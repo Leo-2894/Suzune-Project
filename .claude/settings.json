@@ -1,3 +1,36 @@
 {
-  "autoMemoryEnabled": false
+  "autoMemoryEnabled": false,
+  "enabledPlugins": {
+    "pr-review-toolkit@claude-plugins-official": true
+  },
+  "permissions": {
+    "deny": [
+      "Agent(pr-review-toolkit:code-reviewer)",
+      "Agent(pr-review-toolkit:code-simplifier)",
+      "Agent(pr-review-toolkit:comment-analyzer)",
+      "Agent(pr-review-toolkit:type-design-analyzer)",
+      "Agent(developer)",
+      "Agent(reviewer)",
+      "Agent(planner)"
+    ],
+    "ask": [
+      "Bash(gh pr merge *)",
+      "PowerShell(gh pr merge *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.js"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
 }

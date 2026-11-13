@@ -1,41 +1,68 @@
-# 세션별 도구 및 시작 절차
+# 세션과 도구
 
-## 채택 상태
+## 세션 구성
 
-| 세션 | 채택 또는 시범 구성 | 호출 기준 |
-|---|---|---|
-| A | 시범 권장. Matt Pocock `tdd`, `diagnosing-bugs`, Superpowers `verification-before-completion` | 중요한 로직의 행동 테스트, 재현이 필요한 버그, 제출 근거 확인에 각각 적용한다. |
-| B | 사용자 채택. Matt Pocock `code-review`, Superpowers `verification-before-completion`, Anthropic PR Review Toolkit | 작은 수정은 직접 검토한다. 실질 기능 변경은 명세·코딩 기준을 대조한다. 테스트 공백에는 `pr-test-analyzer`, 실패 경로에는 `silent-failure-hunter`를 사용한다. |
-| C | 시범 권장. Claude 채팅에서 사용자와 기획. Claude Code를 사용할 때 Matt Pocock `grill-with-docs`, `to-spec`, `to-tickets` | 설계 질문이 필요한 주제, 합의 후 명세 정리, 여러 PR로 분할하는 작업에 각각 적용한다. |
-
-채택한 도구의 검토 결과는 증거와 대조한다. B는 전문 리뷰를 중복 실행하지 않고, 제품 수정은 A에게 전달한다. 스킬이 활성화되지 않은 경우 사용할 수 있었던 검증 방법과 미검증 범위를 기록한다.
-
-A의 advisor 기본값은 꺼짐이다. B가 반려에서 필요 여부·이유·질문·재검증 기준을 지정하면 A가 해당 수정 범위에 적용한다. A는 실제 자문 호출과 반영 근거를 적고 수정이 끝나면 원래 상태로 돌아간다.
-
-개발 에이전트의 모델과 effort는 미확정이다. 첫 비교 기준으로 A·B에 Sonnet medium을 제안한다. 어려운 검토만 effort 또는 모델을 조정해 총 사용량, 반려 횟수, 완료 시간을 비교한다. 제품의 Ollama Cloud 모델 정책은 제품 명세를 따른다.
-
-## 첫 실행
-
-1. A는 작업 공간에서 `claude --agent developer`로 시작한다. C가 작성하고 사용자가 승인한 실행 지시를 전달한다.
-2. B는 승인된 운영 파일을 갖춘 별도 작업 공간에서 `claude --agent reviewer`로 새 세션을 시작한다. 기준 checkout에서 역할을 로드하고 제출 커밋은 별도 worktree나 Git 조회로 읽는다. worktree에서 테스트 명령을 실행하는 경우 승인된 절차와 검사 범위를 사용한다.
-3. 시작 헤더에서 역할을 확인한다. B에게는 [평가 요청 양식](../templates/review-request.md)의 짧은 입력을 준다. 새 라운드를 시작할 때 장기 대화나 이전 판정 전체를 복원하지 않는다.
-4. 프로젝트의 `.claude/settings.json`에서 개발 에이전트 자동 메모리를 끈다. 인수인계는 PR과 작업 기록에 남긴다. 사용자·관리 설정이나 훅에서 이전 기록을 다시 주입하는지도 시범 작업에서 확인한다.
-
-## 설치 상태 (2026-11-13 실측, Claude Code 2.1.302)
-
-새 세션을 이 폴더에서 시작해 시스템 컨텍스트에 표시된 이름을 확인했다. 도구를 실제로 호출한 시험은 하지 않았다. 출처·커밋·백업·복구는 [설치 기록](tooling-install-record.md)에 있다.
-
-| 도구 | 출처·범위 | 새 세션 표시 | 비고 |
+| 세션 | 작업 폴더 | 모델·effort | 새 컨텍스트 |
 |---|---|---|---|
-| `tdd`, `diagnosing-bugs`, `code-review` | Matt Pocock 플러그인 1.3.1, 사용자 범위 | 표시됨 (`mattpocock-skills:` 접두사) | 접두사 없는 내장 `code-review`도 함께 보인다. B는 접두사가 있는 쪽을 지정한다. |
-| `grill-with-docs`, `to-spec`, `to-tickets` | 같은 플러그인 | 스킬 목록에는 없음 | 사용자 전용(`disable-model-invocation`)이라 모델에는 보이지 않는다. 플러그인 파일 존재만 확인했다. `/` 메뉴 표시와 실행은 미확인. |
-| `verification-before-completion` | Superpowers v7.0.2 (`22f0b46`), 프로젝트 `.claude/skills/` | 표시됨 | SKILL.md만 있는 단일 스킬. 원본과 바이트 동일. |
-| `pr-test-analyzer`, `silent-failure-hunter` | PR Review Toolkit 1.0.1, 로컬 범위 | 표시됨 (`pr-review-toolkit:` 접두사) | 호출할 때 접두사 포함 이름을 쓴다. |
-| 나머지 Toolkit 에이전트 4종 | 같은 플러그인 | 표시되지 않음 | 로컬 설정에서 호출을 막았다. `review-pr` 스킬은 남아 있으나 한 PR에 전체를 돌리지 않는다. |
-| `session-report` | 공식 플러그인, 로컬 범위 | 표시됨 | 수동 사용량 분석용. 보고서 생성은 실행하지 않았다. |
-| Context7 | 공식 플러그인(원격 MCP), 로컬 범위 | 인증 필요로 표시 | `/mcp`에서 인증하기 전에는 쓸 수 없다. |
-| `clangd-lsp` | 이 프로젝트에는 설치하지 않음 | 해당 없음 | 기술 스택이 미정이다. C/C++로 정해지고 clangd 실행 환경을 확인한 뒤 설치한다. |
+| A 개발 | 기준 폴더 `SUZUNE_P` (작업 브랜치를 여기서 전환) | Sonnet 5.5 · medium | 새 작업마다 |
+| B 평가 | 자기 worktree (`origin/develop`에 맞춰 둠) | Opus 5.5 · high | 라운드마다 |
+| C 기획 | 자기 worktree (`origin/develop`에 맞춰 둠) | Sonnet 5.5 · medium | 주제마다 |
 
-로컬 범위 설정은 `.claude/settings.local.json`(git 제외)에 있다. B를 다른 작업 공간에서 시작하면 그 폴더에서 같은 플러그인을 설치하고(`claude plugin install pr-review-toolkit@claude-plugins-official --scope local`) `verification-before-completion` 폴더를 `.claude/skills/`에 복사해야 한다.
+파일을 고치는 세션은 A뿐이고 A만 기준 폴더에서 브랜치를 바꾼다. B와 C는 자기 worktree에 있어 A의 브랜치 전환과 충돌하지 않는다. B는 평가 대상을 SHA로 고정해 `git diff`·`git show`로 읽고, 실행이 필요할 때만 평가용 worktree를 따로 만든다([reviewer.md](../../.claude/agents/reviewer.md)).
 
-[세션 역할 지정](https://code.claude.com/docs/en/sub-agents#invoke-subagents-explicitly), [프로젝트 자동 메모리 설정](https://code.claude.com/docs/en/memory#enable-or-disable-auto-memory)
+모델과 effort는 2026-11-13에 정한 초기값이다. A·C는 반복 작업이 많아 Sonnet medium으로 시작한다. B는 읽는 양이 적고 놓친 결함이 머지 후 재작업으로 이어지므로 Opus high로 둔다. 실측이 아니므로 반려 횟수와 사용량을 보고 조정한다([하네스의 측정](harness.md#측정)).
+
+## 시작과 재개
+
+역할은 시작 프롬프트로 넣는다. 세션을 만드는 것만으로는 역할이 적용되지 않는다.
+
+**Claude 데스크톱 앱 (확인된 경로).** 2026-11-13에 만든 세션 A·B·C가 사이드바에 있다. 다시 열면 이어서 쓸 수 있다. 새로 만들 때는 이 프로젝트 폴더에서 새 세션을 열고 모델을 고른다. B와 C는 worktree 세션으로 연다. 그다음 아래 프롬프트를 입력한다.
+
+```text
+너는 이 프로젝트의 세션 A(개발)다. .claude/agents/developer.md를 읽고 그 역할로 일한다. 책임, 권한, 완료 조건, 인수인계를 5줄 이내로 재진술하고 현재 브랜치 상태를 한 줄로 보고한 뒤 실행 지시를 기다려라.
+```
+
+```text
+너는 이 프로젝트의 세션 B(평가)다. .claude/agents/reviewer.md를 읽고 '시작' 절차부터 수행하라. 평가 대상: PR #<번호>, 라운드 <N>.
+```
+
+```text
+너는 이 프로젝트의 세션 C(기획)다. .claude/agents/planner.md를 읽고 '절차' 1번부터 수행하라. 주제: <주제>.
+```
+
+B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬프트를 다시 넣는다. worktree와 모델 설정은 유지된다.
+
+**CLI (미확인).** `claude --agent developer`, `claude --worktree b-review --agent reviewer`, `claude --worktree c-plan --agent planner`로 시작할 수 있다. 역할 파일의 프런트매터가 모델, effort, 도구 제한을 적용한다. 공식 문서상 이 방식은 역할 파일 본문이 기본 시스템 프롬프트를 대체한다. 2026-11-13에는 CLI 로그인이 만료되어 실행을 확인하지 못했다. 쓰려면 먼저 터미널에서 `claude`를 실행해 `/login`한다.
+
+## 역할별 도구
+
+| 도구 | 출처 | 버전·커밋 | 범위 | 세션과 호출 조건 | 확인 상태 (2026-11-13, Claude Code 2.1.302) |
+|---|---|---|---|---|---|
+| Ponytail | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | 5.3.2 / `09c434ab73ca` | 사용자 | 모든 세션에 자동 (세션 시작·서브에이전트 시작·프롬프트 제출 훅) | 세션 시작 시 규칙이 주입되는 것을 확인 |
+| `tdd`, `diagnosing-bugs` | [mattpocock/skills](https://github.com/mattpocock/skills), 공식 마켓플레이스 | 1.3.1 / `49dd158d1076` | 사용자 | A. 중요한 로직의 테스트, 재현이 필요한 버그 | 스킬 목록에 표시. 호출은 미확인 |
+| `code-review` | 같은 플러그인 | 같음 | 사용자 | B. 실질 기능 변경의 명세·기준 대조. 서브에이전트 2개를 쓴다 | 목록에 표시(`mattpocock-skills:` 접두사). 호출은 미확인 |
+| `grilling` | 같은 플러그인 | 같음 | 사용자 | C. 설계 질문이 많은 주제 | 목록에 표시. 호출은 미확인 |
+| `verification-before-completion` | [obra/superpowers](https://github.com/obra/superpowers) `skills/` | v7.0.2 / `22f0b463e7a5` | 프로젝트 `.claude/skills/` | A 제출 전, B 판정 전 | 목록에 표시. 원본과 바이트 동일([ORIGIN.md](../../.claude/skills/verification-before-completion/ORIGIN.md)) |
+| `pr-test-analyzer`, `silent-failure-hunter` | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official) `pr-review-toolkit` | 1.0.1 | 프로젝트 (`.claude/settings.json`) | B. 테스트 공백, 오류 처리 변경 | 설치·활성 확인. 나머지 4종은 권한 규칙으로 차단되어 목록에서 빠지는 것을 확인. 호출은 미확인 |
+| `security-review`, `code-review` (내장) | Claude Code | 2.1.302 | 내장 | B. PC 제어·권한·외부 입력 변경 | 목록에 표시 |
+
+같은 일을 하는 도구는 하나만 쓴다. B의 리뷰는 `mattpocock-skills:code-review`이고, `ponytail-review`는 A가 제출 전에 스스로 점검할 때 쓴다. Ponytail의 최소 구현 지침은 A의 구현 방식에 적용한다. 명세의 완료 기준을 줄이는 근거로 쓰지 않는다. 수동으로 복사한 스킬과 플러그인이 같은 스킬을 이중으로 제공하는 경우는 없다(Superpowers 플러그인은 설치하지 않았다).
+
+## 쓰지 않거나 미룬 도구
+
+| 도구 | 상태 | 이유와 복구 |
+|---|---|---|
+| `session-report` | 이 프로젝트에서 제거 | `/usage`와 Ponytail 작업 장부로 충분하다. `claude plugin install session-report@claude-plugins-official --scope project` |
+| Context7 | 이 프로젝트에서 제거 | 인증이 필요하고 기술 스택이 미정이다. 스택을 정한 뒤 `claude plugin install context7@claude-plugins-official --scope project` 후 `/mcp`에서 인증 |
+| `clangd-lsp` | 설치하지 않음 | 스택이 C/C++로 정해지면 설치 |
+| `to-spec`, `to-tickets` | 채택하지 않음 | [작업 명세 양식](../../.github/ISSUE_TEMPLATE/task-spec.md)과 겹친다. 사용자가 직접 호출해도 붙는 라벨은 실행 승인이 아니다 |
+| Trail of Bits `fp-check`, `differential-review` | 제외 (2026-11-10 사용자 결정) | 내장 `security-review`를 쓴다 |
+| Superpowers 전체, `systematic-debugging` | 설치하지 않음 | 기존 A/B/C 흐름, `diagnosing-bugs`와 겹친다 |
+
+다른 프로젝트(`CPP_A`)의 로컬 플러그인 설치는 건드리지 않았다. 변경 전 설정과 플러그인 등록 파일은 기획 폴더의 `tooling-backup\20261113-163830-SUZUNE_P-pre-git\`에 있다.
+
+## Advisor
+
+A의 advisor는 기본으로 끈다. A가 같은 검사를 두 번 연속 실패했거나 B가 반려에서 지정하면 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
+
+[세션을 에이전트로 실행](https://code.claude.com/docs/en/sub-agents#invoke-subagents-explicitly), [worktree 세션](https://code.claude.com/docs/en/worktrees), [advisor](https://code.claude.com/docs/en/advisor), [플러그인 범위](https://code.claude.com/docs/en/settings)
