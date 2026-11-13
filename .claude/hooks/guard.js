@@ -54,7 +54,7 @@ function stripQuoted(cmd) {
 }
 
 // 중첩 셸(bash -c "...", powershell -Command "...", cmd /c "...")은 따옴표 본문도 명령으로 검사한다.
-const NESTED_SHELL = /\b(bash|sh|zsh|dash|cmd|powershell|pwsh)(\.exe)?\s[^|;&\n]*?(-l?c|-Command|\/c)\b/i;
+const NESTED_SHELL = /\b(bash|sh|zsh|dash|cmd|powershell|pwsh)(\.exe)?\s[^|;&\n]*?(-[a-z]*c|-Command|\/c)\b/i;
 function commandTexts(cmd, depth = 0) {
   const stripped = stripQuoted(cmd);
   const texts = [stripped];

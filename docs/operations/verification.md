@@ -7,6 +7,7 @@
 | 검사 | 명령 | 쓰는 때 |
 |---|---|---|
 | 승인 통제 훅 | `node .claude/hooks/guard.test.js` | `.claude/hooks/`나 `.claude/settings.json`을 바꾼 PR |
+| 컨텍스트 훅 | `node .claude/hooks/context.test.js` | `.claude/hooks/context.js`나 훅 설정을 바꾼 PR |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 
 제품의 빌드·테스트 명령은 아직 없다. 기술 스택을 정한 첫 구현 PR에서 이 표에 등록한다.

@@ -36,6 +36,8 @@ B와 C의 프롬프트가 `origin/develop`으로 먼저 맞추는 이유는 두 
 
 B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬프트를 다시 넣는다. worktree와 모델 설정은 유지된다.
 
+시작 프롬프트의 "세션 A(개발)다", "세션 B(평가)다" 문구는 그대로 둔다. 컨텍스트 훅이 이 문구로 세션의 역할을 등록하고, 복구 기록이 있으면 함께 넣어 준다. 그래서 `/clear` 뒤의 복구도 같은 프롬프트를 다시 넣는 것으로 끝난다. C는 등록되더라도 자동 관리 대상이 아니다([하네스](harness.md#컨텍스트-기준)).
+
 **CLI (미확인).** `claude --agent developer`, `claude --worktree b-review --agent reviewer`, `claude --worktree c-plan --agent planner`로 시작할 수 있다. 역할 파일의 프런트매터가 모델, effort, 도구 제한을 적용한다. 공식 문서상 이 방식은 역할 파일 본문이 기본 시스템 프롬프트를 대체한다. 2026-11-13에는 CLI 로그인이 만료되어 실행을 확인하지 못했다. 쓰려면 먼저 터미널에서 `claude`를 실행해 `/login`한다.
 
 ## 역할별 도구
@@ -69,6 +71,6 @@ B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬
 
 ## Advisor
 
-A의 advisor는 기본으로 끈다. A가 같은 검사를 두 번 연속 실패했거나 B가 반려에서 지정하면 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
+A의 advisor는 기본으로 끈다. 쓸지는 B가 판단한다. B가 반려에서 지정하거나, A가 같은 검사를 두 번 연속 실패해 PR에 실패 보고를 남기고 사용자가 B에 판단을 요청한 경우다. B가 필요하다고 적으면 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
 
 [세션을 에이전트로 실행](https://code.claude.com/docs/en/sub-agents#invoke-subagents-explicitly), [worktree 세션](https://code.claude.com/docs/en/worktrees), [advisor](https://code.claude.com/docs/en/advisor), [플러그인 범위](https://code.claude.com/docs/en/settings)

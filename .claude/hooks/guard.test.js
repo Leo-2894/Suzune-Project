@@ -29,6 +29,7 @@ const cases = [
   ['bash -c "git push origin main"', 'deny'],
   ["sh -c 'gh pr merge 2 --merge'", 'deny'],
   ['powershell -Command "gh pr merge 2 --merge"', 'deny'],
+  ['bash -ec "git push origin main"', 'deny'],
   ['bash -c "echo hello world"', undefined],
   // 허용되는 push와 무관한 명령
   ['git push -u origin feat/env/1-dev-environment', undefined],
