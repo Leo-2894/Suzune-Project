@@ -8,7 +8,8 @@ B가 PR 댓글로 남기는 양식이다. 임시 파일에 채워 `gh pr comment
 - PR, 대상 브랜치:
 - 작업 명세와 버전:
 - 평가한 제출 SHA (`gh pr view`로 조회한 값):
-- 기준 SHA:
+- 기준 SHA (작업 브랜치가 분기한 커밋):
+- 평가 당시 대상 브랜치 SHA (`git rev-parse origin/<대상 브랜치>`, 머지 전 재검증의 비교 기준):
 - 역할·규칙을 읽은 기준: origin/develop <SHA>
 
 ### 검증 근거

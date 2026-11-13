@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // PreToolUse 가드. 막는 것: (1) main·develop으로의 push와 강제 push, (2) --match-head-commit 없는
 // gh pr merge와 gh api 머지, (3) B·C 세션의 저장소 파일 편집. gh pr merge는 사용자 확인을 요구한다.
-// shortcut: 명령 문자열 검사라 스크립트 파일·별칭·다른 클라이언트를 통한 실행은 보지 못한다.
-// GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽을 기준으로 삼는다 (docs/operations/harness.md).
+// shortcut: 명령 문자열 검사라 스크립트 파일·별칭·인코딩된 명령·다른 클라이언트를 통한 실행은 보지 못하고,
+// 입력을 해석하지 못하면 판정 없이 통과시킨다. GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽을 기준으로 삼는다
+// (한계 전체는 docs/operations/harness.md).
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -52,8 +53,21 @@ function stripQuoted(cmd) {
     .replace(/[()`{}]/g, ' ');
 }
 
+// 중첩 셸(bash -c "...", powershell -Command "...", cmd /c "...")은 따옴표 본문도 명령으로 검사한다.
+const NESTED_SHELL = /\b(bash|sh|zsh|dash|cmd|powershell|pwsh)(\.exe)?\s[^|;&\n]*?(-l?c|-Command|\/c)\b/i;
+function commandTexts(cmd, depth = 0) {
+  const stripped = stripQuoted(cmd);
+  const texts = [stripped];
+  if (depth < 2 && NESTED_SHELL.test(stripped)) {
+    for (const [, , body] of cmd.matchAll(/(["'])((?:\\.|(?!\1)[^\\])*)\1/g)) {
+      texts.push(...commandTexts(body.replace(/\\(["'])/g, '$1'), depth + 1));
+    }
+  }
+  return texts;
+}
+
 function checkPush(seg, cwd, env) {
-  const m = seg.match(/\bgit\b(.*?)\bpush\b(.*)$/s);
+  const m = seg.match(/\bgit(?:\.exe)?\b(.*?)\bpush\b(.*)$/s);
   if (!m) return null;
   const dir = (m[1].match(/-C\s+(\S+)/) || [])[1];
   const where = dir ? path.resolve(cwd, dir) : cwd;
@@ -70,11 +84,12 @@ function checkPush(seg, cwd, env) {
   return hit ? deny(`${hit} 브랜치에는 직접 push하지 않는다. 작업 브랜치를 push하고 PR을 연다.`) : null;
 }
 
-function checkMerge(seg, mode) {
-  if (/\bgh\b\s+api\b/.test(seg) && /\/merges?\b/.test(seg)) {
-    return deny('gh api로 머지하지 않는다. gh pr merge <번호> --match-head-commit <평가한 SHA>를 쓴다.');
+// raw는 따옴표를 지우기 전 전체 명령이다. GraphQL 변이는 따옴표 안에 있어 raw에서 찾는다.
+function checkMerge(seg, mode, raw) {
+  if (/\bgh(\.exe)?\s+api\b/.test(seg) && /\/merges?\b|mergePullRequest/.test(raw)) {
+    return deny('gh api로 머지하지 않는다. gh pr merge <번호> --merge --match-head-commit <평가한 SHA>를 쓴다.');
   }
-  if (!/\bgh\b\s+pr\s+merge\b/.test(seg) || /\s(--help|-h)(\s|$)/.test(seg)) return null;
+  if (!/\bgh(\.exe)?\s+pr\s+merge\b/.test(seg) || /\s(--help|-h)(\s|$)/.test(seg)) return null;
   if (!/--match-head-commit[=\s]+[0-9a-f]{7,40}\b/i.test(seg)) {
     return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
   }
@@ -96,9 +111,12 @@ function decide(input, env = {}) {
     return deny(`세션 ${role}는 저장소 파일을 수정하지 않는다. 수정이 필요하면 근거와 재검증 기준을 A에 전달한다. 임시 파일은 스크래치패드에 쓴다.`);
   }
   if (tool !== 'Bash' && tool !== 'PowerShell') return null;
-  for (const seg of stripQuoted(String(ti.command || '')).split(/&&|\|\||[;|\n]/)) {
-    const decision = checkPush(seg, cwd, env) || checkMerge(seg, mode);
-    if (decision) return decision;
+  const raw = String(ti.command || '');
+  for (const text of commandTexts(raw)) {
+    for (const seg of text.split(/&&|\|\||[;|\n]/)) {
+      const decision = checkPush(seg, cwd, env) || checkMerge(seg, mode, raw);
+      if (decision) return decision;
+    }
   }
   return null;
 }
