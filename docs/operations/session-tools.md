@@ -25,12 +25,14 @@
 ```
 
 ```text
-너는 이 프로젝트의 세션 B(평가)다. .claude/agents/reviewer.md를 읽고 '시작' 절차부터 수행하라. 평가 대상: PR #<번호>, 라운드 <N>.
+너는 이 프로젝트의 세션 B(평가)다. 먼저 `git fetch origin` 후 `git switch --detach origin/develop`을 실행하고, CLAUDE.md와 .claude/agents/reviewer.md를 읽어 '시작' 절차부터 수행하라. 평가 대상: PR #<번호>, 라운드 <N>.
 ```
 
 ```text
-너는 이 프로젝트의 세션 C(기획)다. .claude/agents/planner.md를 읽고 '절차' 1번부터 수행하라. 주제: <주제>.
+너는 이 프로젝트의 세션 C(기획)다. 먼저 `git fetch origin` 후 `git switch --detach origin/develop`을 실행하고, CLAUDE.md와 .claude/agents/planner.md를 읽어 '절차' 1번부터 수행하라. 주제: <주제>.
 ```
+
+B와 C의 프롬프트가 `origin/develop`으로 먼저 맞추는 이유는 두 가지다. 앱이 worktree를 어느 브랜치에서 만드는지에 기대지 않기 위해서이고(저장소 기본 브랜치 `main`에서 만들어지면 역할 파일이 없거나 오래됐을 수 있다), 승인된 규칙을 기준으로 삼기 위해서다. 이 경우 세션 시작 때 자동 로드된 `CLAUDE.md`는 최신이 아닐 수 있으므로 프롬프트가 다시 읽게 한다.
 
 B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬프트를 다시 넣는다. worktree와 모델 설정은 유지된다.
 
