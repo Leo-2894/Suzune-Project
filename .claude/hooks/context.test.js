@@ -78,5 +78,18 @@ assert.strictEqual(stop('b1', transcript('b80', 800000)), null);
 const afterClear = start('b2', 'B');
 assert.match(afterClear.hookSpecificOutput.additionalContext, /PR #9 라운드 2/);
 
+// 역할 선언만 등록한다 (B 판정 R1-1): 배경에 세 역할을 나열해도, 뒤에 다른 역할을 언급해도 바뀌지 않는다
+const role = (sid) => JSON.parse(fs.readFileSync(path.join(stateDir, `${sid}.json`), 'utf8')).role;
+handle('prompt', { session_id: 'b3', cwd: tmp, prompt: '배경: 세션 A(개발)·B(평가)·C(기획)를 따로 둔다. 너는 이 프로젝트의 세션 B(평가)다. 평가 대상: PR #4.' });
+assert.strictEqual(role('b3'), 'B');
+handle('prompt', { session_id: 'b3', cwd: tmp, prompt: '판정을 세션 A(개발)에 전달할 수 있게 정리해라.' });
+assert.strictEqual(role('b3'), 'B');
+// B worktree의 표식은 잘못된 선언보다 우선한다
+fs.mkdirSync(path.join(tmp, '.git'), { recursive: true });
+fs.writeFileSync(path.join(tmp, '.claude', 'session-role'), 'B');
+handle('prompt', { session_id: 'b4', cwd: tmp, prompt: '너는 이 프로젝트의 세션 A(개발)다.' });
+assert.strictEqual(role('b4'), 'B');
+assert.match(stop('b4', transcript('b4', 700000)).reason, /B가 직접 확인한 사실/);
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('context.test.js: 통과');

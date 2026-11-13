@@ -82,16 +82,16 @@ const writeJson = (file, data) => {
   fs.writeFileSync(file, JSON.stringify({ ...data, updated: new Date().toISOString() }, null, 1));
 };
 
-// 역할은 시작 프롬프트("세션 A(개발)다"), CLI의 --agent, B·C worktree의 표식 파일 순으로 정한다.
-function roleOf(input, p, state) {
-  if (state && state.role) return state.role;
-  const agent = { developer: 'A', reviewer: 'B', planner: 'C' }[input.agent_type];
-  if (agent) return agent;
+// 역할은 B·C worktree의 표식 파일, CLI의 --agent, 시작 프롬프트의 역할 선언 순으로 정한다.
+const marker = (p) => {
   try {
     return fs.readFileSync(path.join(p.top, '.claude', 'session-role'), 'utf8').trim().toUpperCase();
   } catch {
     return '';
   }
+};
+function roleOf(input, p, state) {
+  return marker(p) || { developer: 'A', reviewer: 'B', planner: 'C' }[input.agent_type] || (state && state.role) || '';
 }
 
 const recordPath = (p, role) => path.join(p.dir, `${role}-${p.key}.md`);
@@ -132,11 +132,13 @@ function handle(event, input) {
   const state = readJson(p.session) || {};
 
   if (event === 'prompt') {
-    const m = String(input.prompt || '').match(/세션\s*([ABC])\s*\((개발|평가|기획)\)/);
+    // 역할 선언("세션 B(평가)다")만 등록한다. 다른 역할을 언급만 한 문장으로는 바뀌지 않는다.
+    const m = String(input.prompt || '').match(/세션\s*([ABC])\s*\((개발|평가|기획)\)\s*다/);
     if (!m) return null;
-    writeJson(p.session, { role: m[1], key: p.key, armed: true });
-    if (m[1] === 'C' || !fs.existsSync(recordPath(p, m[1]))) return null;
-    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: recovery(p, m[1], '역할 시작') } };
+    const role = marker(p) || m[1]; // B·C worktree의 표식이 있으면 표식이 우선한다
+    writeJson(p.session, { role, key: p.key, armed: true });
+    if (role === 'C' || !fs.existsSync(recordPath(p, role))) return null;
+    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: recovery(p, role, '역할 시작') } };
   }
 
   const role = roleOf(input, p, state);
