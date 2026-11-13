@@ -31,8 +31,11 @@ function measure(transcriptPath) {
     const fd = fs.openSync(transcriptPath, 'r');
     const len = Math.min(size, 512 * 1024);
     const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, size - len);
-    fs.closeSync(fd);
+    try {
+      fs.readSync(fd, buf, 0, len, size - len);
+    } finally {
+      fs.closeSync(fd);
+    }
     lines = buf.toString('utf8').split('\n');
   } catch {
     return null;

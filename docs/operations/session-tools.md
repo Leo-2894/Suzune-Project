@@ -52,7 +52,7 @@ B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬
 | `pr-test-analyzer`, `silent-failure-hunter` | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official) `pr-review-toolkit` | 1.0.1 | 프로젝트 (`.claude/settings.json`) | B. 테스트 공백, 오류 처리 변경 | 설치·활성 확인. 나머지 4종은 권한 규칙으로 차단되어 목록에서 빠지는 것을 확인. 호출은 미확인 |
 | `security-review`, `code-review` (내장) | Claude Code | 2.1.302 | 내장 | B. PC 제어·권한·외부 입력 변경 | 목록에 표시 |
 
-2026-11-13에 A·B·C 세션을 열어 각 역할의 스킬과 리뷰 에이전트가 목록에 보이는 것을 확인했다. 실제 호출은 첫 제품 PR에서 확인한다.
+2026-11-13에 A·B·C 세션을 열어 각 역할의 스킬과 리뷰 에이전트가 목록에 보이는 것을 확인했다. 2026-11-14에 테스트 세션에서 `tdd`, `diagnosing-bugs`, `code-review`, `grilling`, `verification-before-completion`을 Skill 도구로 로드하고 `pr-test-analyzer`, `silent-failure-hunter`를 실제로 호출했다. 모두 성공했고 플러그인 캐시 폴더 권한 오류는 나오지 않았다. 스킬의 절차 전체를 끝까지 수행하는 것은 첫 제품 PR에서 확인한다. 아래 표의 '호출은 미확인'은 이 문단으로 대체한다.
 
 같은 일을 하는 도구는 하나만 쓴다. B의 리뷰는 `mattpocock-skills:code-review`이고, `ponytail-review`는 A가 제출 전에 스스로 점검할 때 쓴다. Ponytail의 최소 구현 지침은 A의 구현 방식에 적용한다. 명세의 완료 기준을 줄이는 근거로 쓰지 않는다. 수동으로 복사한 스킬과 플러그인이 같은 스킬을 이중으로 제공하는 경우는 없다(Superpowers 플러그인은 설치하지 않았다).
 
