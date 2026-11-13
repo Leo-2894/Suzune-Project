@@ -19,6 +19,8 @@ const cases = [
   ['git push --force origin feat/x', 'deny'],
   ['git push origin +feat/x', 'deny'],
   ['git push --all origin', 'deny'],
+  ['git push origin --delete develop', 'deny'],
+  ['git push origin --delete feat/env/1-dev-environment', undefined],
   ['git push', 'deny', {}, { ...env, pushTarget: () => 'develop' }],
   ['git push origin HEAD', 'deny', {}, { ...env, branch: () => 'main' }],
   ['git push origin main', 'deny', {}, env, 'PowerShell'],

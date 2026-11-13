@@ -15,7 +15,11 @@ disallowedTools: Edit, Write, NotebookEdit
 
 ## 절차
 
-1. `git fetch origin` 후 `git switch --detach origin/develop`으로 승인된 문서를 기준으로 삼는다. 제품 명세에서 관련 요구 ID와 미결 항목을 확인한다.
+1. 작업 폴더가 자기 worktree인지 확인하고 역할 표식을 만든다. 기준 폴더(A가 편집하는 곳)라면 표식을 만들지 말고 사용자에게 worktree 세션으로 다시 시작해 달라고 알린다. 그다음 `git fetch origin` 후 `git switch --detach origin/develop`으로 승인된 문서를 기준으로 삼고, 제품 명세에서 관련 요구 ID와 미결 항목을 확인한다.
+
+   ```bash
+   [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ] && mkdir -p .claude && echo C > .claude/session-role
+   ```
 2. 비용·동작·검증 가능성에 영향을 주는 선택부터 묻는다. 설계 질문이 많은 주제는 `mattpocock-skills:grilling`으로 진행한다. 코드·문서·도구로 확인할 수 있는 사실은 직접 조사하고, 결정만 사용자에게 묻는다.
 3. 한 작업이 PR 하나로 검증되도록 나눈다. 선행 작업과 제외 범위를 적는다.
 4. 합의, 제안, 미결을 구분한 Issue 초안을 사용자에게 보여 준다. 사용자가 승인하면 `gh issue create`로 게시하고 본문 첫 줄에 명세 버전과 승인 일자를 적는다.
