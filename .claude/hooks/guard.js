@@ -16,6 +16,7 @@ const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
 const APPROVAL_TTL_MS = 2 * 60 * 60 * 1000;
 // 프롬프트 전체가 이 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구는 승인이 아니다.
 const APPROVAL = /^\s*PR\s*#?\s*(\d+)(?:\s+([0-9a-f]{7,40}))?\s*(?:머지\s*)?승인[.!]?\s*$/i;
+const LEADING_REMINDERS = /^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
 const VALUE_OPT = /^(-R|--repo|--match-head-commit|-b|--body|-F|--body-file|-t|--subject|-A|--author-email)$/;
 const approvalFile = (pr) => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state', `merge-approval-${pr}.json`);
 
@@ -94,7 +95,8 @@ function checkPush(seg, cwd, env) {
 // shortcut: 셸로 기록 파일을 직접 쓰는 것은 막지 못한다, GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽으로 옮긴다.
 // SHA를 적지 않은 승인은 그 시점의 PR HEAD에 묶는다. HEAD를 조회하지 못하면 PR 번호에만 묶인다.
 function recordApproval(input, env = {}) {
-  const m = String(input.prompt || '').match(APPROVAL);
+  // 앱은 사용자 입력 앞에 <system-reminder> 블록을 붙인다(2026-11-14, PR #6 승인 입력에서 확인). 맨 앞의 그 블록만 떼고 본다.
+  const m = String(input.prompt || '').replace(LEADING_REMINDERS, '').match(APPROVAL);
   if (!m || !input.session_id) return null;
   const sha = (m[2] || (env.head || prField)(m[1], input.cwd || process.cwd(), 'headRefOid') || '').toLowerCase();
   const file = approvalFile(m[1]);
