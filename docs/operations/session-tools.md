@@ -91,6 +91,8 @@ C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다
 |---|---|---|
 | 2026-11-13 | 이전 구조의 A·B·C 앱 세션 | 각 역할의 스킬과 리뷰 에이전트가 목록에 보임 |
 | 2026-11-14 | 일반 테스트 세션(주 대화) | `tdd`, `diagnosing-bugs`, `code-review`, `grilling`, `verification-before-completion`을 Skill 도구로 로드하고 `pr-test-analyzer`, `silent-failure-hunter`를 호출. 모두 성공 |
+| 2026-11-15 | 새 구조의 A 작업 하위 세션 | `mattpocock-skills:tdd`, `mattpocock-skills:diagnosing-bugs`, `verification-before-completion`, `ponytail:ponytail-review`를 Skill 도구로 로드. 모두 성공(로드만 확인, 절차 수행은 안 함) |
+| 2026-11-15 | 새 구조의 B 평가 하위 세션 | PR #10의 판정 댓글에 기록 |
 
 스킬의 절차 전체를 끝까지 수행하는 것은 첫 제품 PR에서 확인한다.
 
