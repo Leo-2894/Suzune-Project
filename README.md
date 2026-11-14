@@ -10,10 +10,10 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 
 ## 시작 방법
 
-1. 기획은 세션 C에서 한다. C가 작업 명세 Issue와 A 실행 지시를 만들고 사용자가 승인한다.
-2. 사용자가 실행 지시를 세션 A에 전달한다. A가 작업 브랜치에서 구현·검증하고 PR을 연다.
-3. 사용자가 PR 번호를 새 컨텍스트의 세션 B에 전달한다. B가 판정을 PR 댓글로 남긴다.
-4. PASS면 사용자가 PR, SHA, 대상 브랜치를 명시해 승인하고 B가 머지한다.
+1. 기획은 세션 C에서 한다. C가 작업 명세 Issue와 마더 실행 지시를 만들고 사용자가 승인한다.
+2. 사용자가 실행 지시를 마더 세션에 전달한다. 마더가 A 관리자에 배정하고, A 작업 하위 세션이 작업 브랜치에서 구현·검증하고 PR을 연다.
+3. 마더가 PR 번호와 제출 SHA를 B 관리자에 전달한다. B 평가 하위 세션이 독립 평가하고 B 관리자가 판정을 PR 댓글로 남긴다.
+4. PASS면 사용자가 B 관리자 세션에 `PR <번호> 승인`을 입력하고 B 관리자가 머지한다.
 
 세션을 여는 방법과 시작 프롬프트는 [세션과 도구](docs/operations/session-tools.md)에 있다.
 
@@ -22,8 +22,9 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 | 문서 | 읽을 때 |
 |---|---|
 | [공통 규칙](CLAUDE.md) | 모든 세션에 자동 로드된다 |
-| [A 개발 역할](.claude/agents/developer.md) | 구현·검증·PR 제출을 맡을 때 |
-| [B 평가 역할](.claude/agents/reviewer.md) | 제출 커밋을 독립 평가하고 머지할 때 |
+| [마더](.claude/agents/mother.md) | 작업 접수·배정·상태 관리를 맡을 때 |
+| [A 관리자](.claude/agents/a-manager.md), [A 작업 하위 세션](.claude/agents/a-worker.md) | 개발 배정과 인수, 구현·검증·PR 제출 |
+| [B 관리자](.claude/agents/b-manager.md), [B 평가 하위 세션](.claude/agents/b-evaluator.md) | 판정 확정과 머지, 제출 커밋 독립 평가 |
 | [C 기획 역할](.claude/agents/planner.md) | 그릴링과 작업 명세 작성을 맡을 때 |
 | [제품 명세](docs/product/spec.md) | 기능 범위, 합격 기준, 미결정 사항을 확인할 때 |
 | [하네스](docs/operations/harness.md) | 작업 루프, 실제로 강제되는 장치, 컨텍스트 기준을 확인할 때 |

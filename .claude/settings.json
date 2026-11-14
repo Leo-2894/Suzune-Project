@@ -9,8 +9,9 @@
       "Agent(pr-review-toolkit:code-simplifier)",
       "Agent(pr-review-toolkit:comment-analyzer)",
       "Agent(pr-review-toolkit:type-design-analyzer)",
-      "Agent(developer)",
-      "Agent(reviewer)",
+      "Agent(mother)",
+      "Agent(a-manager)",
+      "Agent(b-manager)",
       "Agent(planner)"
     ],
     "ask": [
@@ -36,7 +37,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit",
+        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit|Agent|Task",
         "hooks": [
           {
             "type": "command",
