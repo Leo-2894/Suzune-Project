@@ -16,7 +16,7 @@ const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
 const APPROVAL_TTL_MS = 2 * 60 * 60 * 1000;
 // 프롬프트 전체가 이 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구는 승인이 아니다.
 const APPROVAL = /^\s*PR\s*#?\s*(\d+)(?:\s+([0-9a-f]{7,40}))?\s*(?:머지\s*)?승인[.!]?\s*$/i;
-const REPO_OPT = /\s(?:-R|--repo)(?:=|\s+)(\S+)/;
+const VALUE_OPT = /^(-R|--repo|--match-head-commit|-b|--body|-F|--body-file|-t|--subject|-A|--author-email)$/;
 const approvalFile = (pr) => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state', `merge-approval-${pr}.json`);
 
 const out = (permissionDecision, permissionDecisionReason) => ({ permissionDecision, permissionDecisionReason });
@@ -122,16 +122,23 @@ function prField(pr, cwd, field, repo) {
 
 // raw는 따옴표를 지우기 전 전체 명령이다. GraphQL 변이는 따옴표 안에 있어 raw에서 찾는다.
 function checkMerge(seg, mode, raw, input = {}, env = {}) {
-  // gh -R o/r pr merge, gh pr --repo o/r merge처럼 저장소 옵션이 끼어도 같은 명령으로 본다 (PR #6 R1-1)
-  const repo = (seg.match(REPO_OPT) || [])[1];
-  seg = seg.replace(new RegExp(REPO_OPT, 'g'), ' ');
-  if (/\bgh(\.exe)?\s+api\b/.test(seg) && /\/merges?\b|mergePullRequest/.test(raw)) {
+  // gh 뒤의 낱말에서 pr과 그 뒤의 merge를 찾는다. 옵션의 표기(-R o/r, -Ro/r, --repo=o/r)와 위치에
+  // 의존하지 않기 위해서다 (PR #6 R1-1, R2-1). 그래서 `gh pr list --search merge`처럼 두 낱말이 든
+  // 다른 명령도 머지로 보고 막는다. 놓치는 것보다 막는 쪽을 택했다.
+  const gh = seg.match(/\bgh(?:\.exe)?\s+(.*)$/s);
+  if (!gh) return null;
+  const words = gh[1].trim().split(/\s+/);
+  if (words.includes('api') && /\/merges?\b|mergePullRequest/.test(raw)) {
     return deny('gh api로 머지하지 않는다. gh pr merge <번호> --merge --match-head-commit <평가한 SHA>를 쓴다.');
   }
-  if (!/\bgh(\.exe)?\s+pr\s+merge\b/.test(seg) || /\s(--help|-h)(\s|$)/.test(seg)) return null;
+  const at = words.indexOf('merge', words.indexOf('pr') + 1);
+  if (!words.includes('pr') || at < 0 || words.some((w) => w === '--help' || w === '-h')) return null;
   const sha = ((seg.match(/--match-head-commit[=\s]+([0-9a-f]{7,40})\b/i) || [])[1] || '').toLowerCase();
   if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
-  const pr = (seg.match(/\bpr\s+merge\s+#?(\d+)\b/) || [])[1];
+  const repoAt = words.findIndex((w) => /^(-R|--repo)/.test(w));
+  const repo = repoAt < 0 ? '' : words[repoAt].replace(/^(-R|--repo)=?/, '') || words[repoAt + 1] || '';
+  // PR 번호는 merge 뒤의 숫자 낱말이다. 값을 받는 옵션 바로 뒤의 낱말은 그 옵션의 값이라 건너뛴다.
+  const pr = (words.slice(at + 1).find((w, i, rest) => /^#?\d+$/.test(w) && !VALUE_OPT.test(rest[i - 1] || '')) || '').replace('#', '');
   if (!pr) return deny('gh pr merge에 PR 번호를 적는다: gh pr merge <번호> --merge --match-head-commit <평가한 SHA>.');
   const base = (env.base || prField)(pr, input.cwd || process.cwd(), 'baseRefName', repo);
   if (!base || PROTECTED.has(base)) {

@@ -73,12 +73,19 @@ assert.strictEqual(guarded({ ...fresh, sha: 'fff0000' }), 'deny');
 assert.strictEqual(guarded(fresh, { permission_mode: 'bypassPermissions' }), 'deny');
 assert.strictEqual(run('gh pr merge --merge --match-head-commit abc1234'), 'deny'); // PR 번호 없음
 // 저장소 옵션이 끼어도 같은 검사를 받는다 (PR #6 R1-1)
-for (const form of ['gh -R o/r pr merge 7', 'gh pr --repo o/r merge 7', 'gh --repo=o/r pr merge 7', 'gh.exe -R "o/r" pr merge 7', 'gh pr merge -R o/r 7']) {
+for (const form of ['gh -R o/r pr merge 7', 'gh pr --repo o/r merge 7', 'gh --repo=o/r pr merge 7', 'gh.exe -R "o/r" pr merge 7', 'gh pr merge -R o/r 7',
+  // 값을 붙여 쓴 짧은 옵션과 그 밖의 위치 (PR #6 R2-1)
+  'gh -Ro/r pr merge 7', 'gh pr -Ro/r merge 7', 'gh pr merge -Ro/r 7', 'gh -R"o/r" pr merge 7', 'gh -R=o/r pr merge 7', 'gh pr merge --squash 7', 'gh pr merge --admin -R o/r #7']) {
   const withSha = `${form} --merge --match-head-commit abc1234`;
   assert.strictEqual(run(`${form} --merge`, { session_id: 's1' }), 'deny', form);
   assert.strictEqual(run(withSha, { session_id: 's1' }, { ...env, base: () => 'develop', approval: () => null }), 'deny', withSha);
   assert.strictEqual(run(withSha, { session_id: 's1' }, { ...env, base: () => 'develop', approval: () => fresh }), 'ask', withSha);
 }
+// SHA나 저장소 값의 숫자를 PR 번호로 오인하지 않는다: 번호가 없으면 거부, 조회에는 실제 번호와 저장소를 넘긴다
+assert.strictEqual(run('gh pr merge --merge --match-head-commit 1234567', { session_id: 's1' }), 'deny');
+const seen = [];
+run('gh -Ro/r pr merge --match-head-commit 1234567 7 --merge', { session_id: 's1' }, { ...env, base: (pr, cwd, field, repo) => (seen.push(pr, repo), 'integration/x') });
+assert.deepStrictEqual(seen, ['7', 'o/r']);
 // 세션 식별자가 없으면 승인 없음으로 본다 (R1-2)
 assert.strictEqual(run(merge, {}, { ...env, base: () => 'develop', approval: () => ({ pr: 7, sha: '', at: Date.now() }) }), 'deny');
 
