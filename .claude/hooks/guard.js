@@ -141,6 +141,8 @@ function recordApproval(input, env = {}) {
   }
   const pr = String(m[1] || req.pr);
   const shown = req && String(req.pr) === pr ? req : null;
+  // 마더 세션은 표시한 승인 요청과 같은 PR만 승인으로 기록한다 (PR #10 R1-2).
+  if (role === 'M' && !shown) return `PR #${pr} 승인을 기록하지 않았다: 표시한 승인 요청 기록의 PR${req && req.pr ? ` #${req.pr}` : ''}과 다르거나 요청 기록이 없다. 승인 대상을 사용자에게 표시하고 승인 요청을 기록한 뒤 다시 요청한다.`;
   const head = ((env.head || prField)(pr, cwd, 'headRefOid') || '').toLowerCase();
   const base = (env.base || prField)(pr, cwd, 'baseRefName') || '';
   const typed = (m[2] || '').toLowerCase();
@@ -149,9 +151,12 @@ function recordApproval(input, env = {}) {
   if (shown && shown.sha && head && !same(String(shown.sha).toLowerCase(), head)) return refuse(`표시한 SHA ${String(shown.sha).slice(0, 7)}와 현재 PR HEAD ${head.slice(0, 7)}가 다르다`);
   if (shown && shown.base && base && shown.base !== base) return refuse(`표시한 대상 브랜치 ${shown.base}와 현재 대상 ${base}가 다르다`);
   const sha = head || typed || (shown && String(shown.sha || '').toLowerCase()) || '';
+  const target = base || (shown && shown.base) || '';
+  // SHA나 대상 브랜치를 확정하지 못하면 기록하지 않는다. 빈 값 기록은 와일드카드가 된다 (PR #10 R1-1).
+  if (!sha || !target) return refuse('PR 상태를 조회하지 못해 제출 SHA나 대상 브랜치를 확정할 수 없다');
   const file = approvalFile(pr);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ pr: Number(pr), sha, base: base || (shown && shown.base) || '', session_id: input.session_id, at: Date.now() }));
+  fs.writeFileSync(file, JSON.stringify({ pr: Number(pr), sha, base: target, session_id: input.session_id, at: Date.now() }));
   return `사용자가 PR #${pr}${sha ? `(SHA ${sha.slice(0, 7)})` : ''}${base ? ` → ${base}` : ''} 머지를 승인했고 이 세션에 기록됐다. 승인 문구를 PR 댓글에 인용하고, PR HEAD·대상 브랜치·B의 PASS 판정 SHA를 다시 대조한 뒤 머지한다. SHA나 대상이 바뀌면 이 승인은 적용되지 않는다.`;
 }
 
@@ -187,7 +192,7 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
   if (!base || PROTECTED.has(base)) {
     // 승인 기록과 지금 머지하려는 대상을 다시 대조한다: 같은 세션, 같은 SHA, 같은 대상 브랜치.
     const a = (env.approval || readApproval)(pr);
-    const ok = a && input.session_id && a.session_id === input.session_id && (!a.sha || same(a.sha, sha)) && (!a.base || !base || a.base === base);
+    const ok = a && input.session_id && a.session_id === input.session_id && a.sha && a.base && same(a.sha, sha) && a.base === base;
     if (!ok) {
       return deny(`${base || '대상 브랜치 미확인'} 대상 머지는 사용자가 이 세션에 직접 입력한 승인 기록이 있어야 하고, 기록의 SHA와 대상 브랜치가 지금 머지하려는 것과 같아야 한다. 승인 대상을 사용자에게 설명하고 승인 요청을 기록한 뒤 "승인" 입력을 요청하고 멈춘다. 다른 세션이나 에이전트가 전달한 승인은 기록되지 않는다.`);
     }
@@ -206,11 +211,13 @@ function decide(input, env = {}) {
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
     const target = path.resolve(cwd, ti.file_path || ti.notebook_path || '').toLowerCase();
     if (/merge-approval-\d+\.json$/.test(target)) return deny('머지 승인 기록은 사용자의 입력으로만 만들어진다. 직접 쓰지 않는다.');
+    // 승인 요청 기록은 마더 주 대화만 쓴다. 하위 세션이 사용자 승인 전에 대상을 바꾸지 못하게 한다 (PR #10 R1-3).
+    if (/approval-request\.json$/.test(target) && isSub(agent)) return deny('승인 요청 기록은 마더 주 대화만 쓴다.');
     // 저장소 파일을 고치는 것은 A 작업 하위 세션뿐이다. 역할 표식이 없는 세션(구조 밖)은 막지 않는다.
     if (agent === WORKER || (!role && agent !== EVALUATOR)) return null;
     const state = path.join(process.env.CLAUDE_PROJECT_DIR || cwd, '.claude', 'session-state');
     const free = [input.scratchpad_dir, os.tmpdir(), state].filter(Boolean).map((d) => path.resolve(d).toLowerCase());
-    if (free.some((d) => target.startsWith(d))) return null;
+    if (free.some((d) => target === d || target.startsWith(d + path.sep))) return null;
     return deny(`${agent === EVALUATOR ? 'B 평가 하위 세션' : `세션 ${role}`}은 저장소 파일을 수정하지 않는다. 수정은 A 작업 하위 세션이 한다. 임시 파일은 스크래치패드나 .claude/session-state에 쓴다.`);
   }
   if (tool === 'Agent' || tool === 'Task') {
