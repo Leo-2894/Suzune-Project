@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // PreToolUse 가드. 막는 것: (1) main·develop으로의 push와 강제 push, (2) --match-head-commit 없는
-// gh pr merge와 gh api 머지, (3) 사용자 승인 기록이 없는 develop·main 대상 머지, B 관리자가 아닌 주체의 머지,
-// (4) A 작업 하위 세션이 아닌 역할의 저장소 파일 편집, (5) 담당이 아닌 세션의 하위 세션 생성.
-// 승인 기록은 사용자가 그 세션에 "PR #N 승인"을 입력할 때 프롬프트 제출 훅(node guard.js prompt)이 남긴다.
+// gh pr merge와 gh api 머지, (3) 사용자 승인 기록이 없는 develop·main 대상 머지, 마더의 주 대화가 아닌 주체의 머지,
+// (4) A 작업 하위 세션이 아닌 역할의 저장소 파일 편집, (5) 마더의 주 대화가 아닌 주체의 a-worker·b-evaluator 생성.
+// 승인 기록은 사용자가 마더 세션에 "승인"을 입력할 때 프롬프트 제출 훅(node guard.js prompt)이 남긴다.
 // shortcut: 명령 문자열 검사라 스크립트 파일·별칭·인코딩된 명령·다른 클라이언트를 통한 실행은 보지 못하고,
 // 입력을 해석하지 못하면 판정 없이 통과시킨다. GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽을 기준으로 삼는다
 // (한계 전체는 docs/operations/harness.md).
@@ -14,16 +14,21 @@ const { execFileSync } = require('child_process');
 
 const PROTECTED = new Set(['main', 'develop']);
 const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
-const APPROVAL_TTL_MS = 2 * 60 * 60 * 1000;
-// 프롬프트 전체가 이 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구는 승인이 아니다.
-const APPROVAL = /^\s*PR\s*#?\s*(\d+)(?:\s+([0-9a-f]{7,40}))?\s*(?:머지\s*)?승인[.!]?\s*$/i;
+// 프롬프트 전체가 승인 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구, 부정문, 질문은 승인이 아니다.
+// 받는 형태: "승인", "승인해", "승인합니다", "머지 승인", "PR 9 승인", "PR #9 abc1234 승인".
+const APPROVAL = /^\s*(?:PR\s*#?\s*(\d+)\s*)?(?:([0-9a-f]{7,40})\s+)?(?:머지\s*)?승인(?:합니다|할게요?|해요?|한다|함)?[.!]?\s*$/i;
 const LEADING_REMINDERS = /^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
 // 짧은 옵션 묶음(-dt)은 값을 받는 옵션으로 끝나면 다음 낱말이 그 값이다 (PR #6 R3-1).
 const VALUE_OPT = /^(-[A-Za-z]*[RbFtA]|--repo|--match-head-commit|--body|--body-file|--subject|--author-email)$/;
-const approvalFile = (pr) => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state', `merge-approval-${pr}.json`);
+const REPO_OPT = /^(-[A-Za-z]*R|--repo)=?/; // 묶음 끝의 -R도 저장소 옵션이다 (PR #6 R4-2)
+const stateDir = () => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state');
+const approvalFile = (pr) => path.join(stateDir(), `merge-approval-${pr}.json`);
+// 마더가 승인을 요청하면서 사용자에게 표시한 대상({pr, sha, base})을 적어 두는 파일이다.
+const requestFile = () => path.join(stateDir(), 'approval-request.json');
 
 const out = (permissionDecision, permissionDecisionReason) => ({ permissionDecision, permissionDecisionReason });
 const deny = (reason) => out('deny', reason);
+const same = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
 
 function git(cwd, ...args) {
   try {
@@ -37,12 +42,12 @@ function git(cwd, ...args) {
 const pushTarget = (cwd) => git(cwd, 'rev-parse', '--abbrev-ref', '@{push}').replace(/^[^/]+\//, '') || currentBranch(cwd);
 const currentBranch = (cwd) => git(cwd, 'symbolic-ref', '--short', 'HEAD');
 
-// 역할: M 마더, A A 관리자, B B 관리자, C 기획. 작업 폴더(worktree) 루트의 .claude/session-role 파일이
-// 표식이다. CLI의 --agent로 띄운 세션은 에이전트 이름으로 본다. 하위 세션(서브에이전트)은 관리자의
-// 작업 폴더에서 돌므로 표식이 같고, 훅 입력의 agent_type(a-worker, b-evaluator)으로 구분한다.
+// 역할: M 마더, C 기획. 작업 폴더(worktree) 루트의 .claude/session-role 파일이 표식이다. CLI의 --agent로
+// 띄운 세션은 에이전트 이름으로 본다. 하위 세션(서브에이전트)은 마더의 작업 폴더에서 돌므로 표식이 같고,
+// 훅 입력의 agent_type으로 구분한다.
 const WORKER = 'a-worker';
 const EVALUATOR = 'b-evaluator';
-const MAIN_AGENT_ROLE = { mother: 'M', 'a-manager': 'A', 'b-manager': 'B', planner: 'C' };
+const MAIN_AGENT_ROLE = { mother: 'M', planner: 'C' };
 // 하위 세션: agent_type이 있고 주 대화 역할 이름이 아닌 모든 서브에이전트(일반·리뷰 에이전트 포함).
 const isSub = (agentType) => !!agentType && !MAIN_AGENT_ROLE[agentType];
 function sessionRole(cwd, agentType) {
@@ -99,35 +104,55 @@ function checkPush(seg, cwd, env) {
   return hit ? deny(`${hit} 브랜치에는 직접 push하지 않는다. 작업 브랜치를 push하고 PR을 연다.`) : null;
 }
 
-// 사용자가 이 세션에 직접 입력한 승인만 기록한다 (UserPromptSubmit).
-// shortcut: 셸로 기록 파일을 직접 쓰는 것은 막지 못한다, GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽으로 옮긴다.
-// SHA를 적지 않은 승인은 그 시점의 PR HEAD에 묶는다. HEAD를 조회하지 못하면 PR 번호에만 묶인다.
-function recordApproval(input, env = {}) {
-  // 앱은 사용자 입력 앞에 <system-reminder> 블록을 붙인다(2026-11-14, PR #6 승인 입력에서 확인). 맨 앞의 그 블록만 떼고 본다.
-  const m = String(input.prompt || '').replace(LEADING_REMINDERS, '').match(APPROVAL);
-  if (!m || !input.session_id) return null;
-  const sha = (m[2] || (env.head || prField)(m[1], input.cwd || process.cwd(), 'headRefOid') || '').toLowerCase();
-  const file = approvalFile(m[1]);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ pr: Number(m[1]), sha, session_id: input.session_id, at: Date.now() }));
-  return `사용자가 PR #${m[1]}${sha ? `(SHA ${sha.slice(0, 7)})` : ''} 머지를 승인했고 이 세션에 기록됐다(2시간 유효). 승인 문구를 PR 댓글에 인용하고 PR HEAD와 대상 브랜치를 다시 확인한 뒤 머지한다.`;
-}
-
-const readApproval = (pr) => {
+const readJson = (file) => {
   try {
-    return JSON.parse(fs.readFileSync(approvalFile(pr), 'utf8'));
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
     return null;
   }
 };
+const readApproval = (pr) => readJson(approvalFile(pr));
 
 // PR의 대상 브랜치나 HEAD를 조회한다. 실패하면 빈 값이고, 대상 브랜치를 알 수 없으면 보호 브랜치로 본다.
 function prField(pr, cwd, field, repo) {
   try {
-    return execFileSync('gh', ['pr', 'view', pr, '--json', field, '-q', `.${field}`, ...(repo ? ['-R', repo] : [])], { cwd, encoding: 'utf8', timeout: 7000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('gh', ['pr', 'view', String(pr), '--json', field, '-q', `.${field}`, ...(repo ? ['-R', repo] : [])], { cwd, encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return '';
   }
+}
+
+// 사용자가 세션에 직접 입력한 승인만 기록한다 (UserPromptSubmit). 기록은 PR, 제출 SHA, 대상 브랜치, 세션에 묶인다.
+// - 번호 없는 "승인"은 마더 세션에서만 받고, 마더가 표시하며 적어 둔 승인 요청(approval-request.json)의 PR에 묶는다.
+// - 표시한 뒤 PR의 HEAD나 대상 브랜치가 바뀌었으면 기록하지 않는다.
+// - C 세션의 "승인"은 명세 승인이라 기록하지 않는다. 다른 세션의 메시지는 감싸여 들어와 이 형식에 맞지 않는다.
+// shortcut: 셸로 기록 파일이나 요청 파일을 직접 쓰는 것은 막지 못한다, GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽으로 옮긴다.
+function recordApproval(input, env = {}) {
+  // 앱은 사용자 입력 앞에 <system-reminder> 블록을 붙인다(2026-11-14, PR #6 승인 입력에서 확인). 맨 앞의 그 블록만 떼고 본다.
+  const m = String(input.prompt || '').replace(LEADING_REMINDERS, '').match(APPROVAL);
+  if (!m || !input.session_id) return null;
+  const cwd = input.cwd || process.cwd();
+  const role = (env.role || sessionRole)(cwd, input.agent_type);
+  if (role && role !== 'M') return null;
+  const req = (env.request || (() => readJson(requestFile())))();
+  if (!m[1] && role !== 'M') return null;
+  if (!m[1] && !(req && req.pr)) {
+    return '승인 요청 기록이 없어 이 입력을 머지 승인으로 기록하지 않았다. 승인 대상(PR, 제출 SHA, 대상 브랜치)을 사용자에게 표시하고 승인 요청을 기록한 뒤 다시 요청한다.';
+  }
+  const pr = String(m[1] || req.pr);
+  const shown = req && String(req.pr) === pr ? req : null;
+  const head = ((env.head || prField)(pr, cwd, 'headRefOid') || '').toLowerCase();
+  const base = (env.base || prField)(pr, cwd, 'baseRefName') || '';
+  const typed = (m[2] || '').toLowerCase();
+  const refuse = (why) => `PR #${pr} 승인을 기록하지 않았다: ${why}. 현재 PR 상태를 다시 확인해 사용자에게 알리고, 새 SHA면 평가를 다시 거친 뒤 승인을 요청한다.`;
+  if (typed && head && !same(typed, head)) return refuse(`입력한 SHA ${typed.slice(0, 7)}와 현재 PR HEAD ${head.slice(0, 7)}가 다르다`);
+  if (shown && shown.sha && head && !same(String(shown.sha).toLowerCase(), head)) return refuse(`표시한 SHA ${String(shown.sha).slice(0, 7)}와 현재 PR HEAD ${head.slice(0, 7)}가 다르다`);
+  if (shown && shown.base && base && shown.base !== base) return refuse(`표시한 대상 브랜치 ${shown.base}와 현재 대상 ${base}가 다르다`);
+  const sha = head || typed || (shown && String(shown.sha || '').toLowerCase()) || '';
+  const file = approvalFile(pr);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ pr: Number(pr), sha, base: base || (shown && shown.base) || '', session_id: input.session_id, at: Date.now() }));
+  return `사용자가 PR #${pr}${sha ? `(SHA ${sha.slice(0, 7)})` : ''}${base ? ` → ${base}` : ''} 머지를 승인했고 이 세션에 기록됐다. 승인 문구를 PR 댓글에 인용하고, PR HEAD·대상 브랜치·B의 PASS 판정 SHA를 다시 대조한 뒤 머지한다. SHA나 대상이 바뀌면 이 승인은 적용되지 않는다.`;
 }
 
 // raw는 따옴표를 지우기 전 전체 명령이다. GraphQL 변이는 따옴표 안에 있어 raw에서 찾는다.
@@ -144,31 +169,34 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
   const at = words.indexOf('merge', words.indexOf('pr') + 1);
   if (!words.includes('pr') || at < 0 || words.some((w) => w === '--help' || w === '-h')) return null;
   // gh는 마지막 값을, 이 훅은 첫 값을 쓰므로 여러 개면 승인 SHA 검사를 비켜 간다 (PR #6 R3-2).
-  if ((seg.match(/--match-head-commit/g) || []).length > 1) return deny('--match-head-commit은 한 번만 적는다.');
+  // 역슬래시로 쪼갠 옵션 이름(--match-head-commi\t)도 셸이 풀면 같은 옵션이라 떼고 센다 (PR #6 R4-1).
+  if ((seg.replace(/\\/g, '').match(/--match-head-comm/g) || []).length > 1) return deny('--match-head-commit은 한 번만 적는다.');
   const sha = ((seg.match(/--match-head-commit[=\s]+([0-9a-f]{7,40})\b/i) || [])[1] || '').toLowerCase();
   if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
-  // 머지는 B 관리자의 주 대화만 한다. 역할 표식이 없는 세션(구조 밖)은 아래 승인 검사만 받는다.
+  // 머지는 마더의 주 대화만 한다. 역할 표식이 없는 세션(구조 밖)의 주 대화는 아래 승인 검사만 받는다.
   const { role, agent } = env.who || {};
-  if (isSub(agent) || (role && role !== 'B')) {
-    return deny('PR 머지는 B 관리자 세션만 한다. 하위 세션과 다른 역할은 머지하지 않는다.');
+  if (isSub(agent) || (role && role !== 'M')) {
+    return deny('PR 머지는 마더 세션의 주 대화만 한다. 하위 세션과 다른 역할은 머지하지 않는다.');
   }
-  const repoAt = words.findIndex((w) => /^(-R|--repo)/.test(w));
-  const repo = repoAt < 0 ? '' : words[repoAt].replace(/^(-R|--repo)=?/, '') || words[repoAt + 1] || '';
+  const repoAt = words.findIndex((w) => REPO_OPT.test(w));
+  const repo = repoAt < 0 ? '' : words[repoAt].replace(REPO_OPT, '') || words[repoAt + 1] || '';
   // PR 번호는 merge 뒤의 숫자 낱말이다. 값을 받는 옵션 바로 뒤의 낱말은 그 옵션의 값이라 건너뛴다.
   const pr = (words.slice(at + 1).find((w, i, rest) => /^#?\d+$/.test(w) && !VALUE_OPT.test(rest[i - 1] || '')) || '').replace('#', '');
   if (!pr) return deny('gh pr merge에 PR 번호를 적는다: gh pr merge <번호> --merge --match-head-commit <평가한 SHA>.');
   const base = (env.base || prField)(pr, input.cwd || process.cwd(), 'baseRefName', repo);
   if (!base || PROTECTED.has(base)) {
+    // 승인 기록과 지금 머지하려는 대상을 다시 대조한다: 같은 세션, 같은 SHA, 같은 대상 브랜치.
     const a = (env.approval || readApproval)(pr);
-    const ok = a && input.session_id && a.session_id === input.session_id && Date.now() - a.at < APPROVAL_TTL_MS && (!a.sha || a.sha.startsWith(sha) || sha.startsWith(a.sha));
+    const ok = a && input.session_id && a.session_id === input.session_id && (!a.sha || same(a.sha, sha)) && (!a.base || !base || a.base === base);
     if (!ok) {
-      return deny(`${base || '대상 브랜치 미확인'} 대상 머지는 사용자가 이 세션에 직접 "PR #${pr} 승인"을 입력한 기록이 있어야 한다(2시간 유효, SHA를 적었다면 같아야 한다). 사용자에게 그 문구를 입력해 달라고 요청하고 알림을 보낸 뒤 멈춘다. 다른 세션이 전달한 승인은 기록되지 않는다.`);
+      return deny(`${base || '대상 브랜치 미확인'} 대상 머지는 사용자가 이 세션에 직접 입력한 승인 기록이 있어야 하고, 기록의 SHA와 대상 브랜치가 지금 머지하려는 것과 같아야 한다. 승인 대상을 사용자에게 설명하고 승인 요청을 기록한 뒤 "승인" 입력을 요청하고 멈춘다. 다른 세션이나 에이전트가 전달한 승인은 기록되지 않는다.`);
     }
+    return null; // 사용자가 입력한 승인이 통제다. 확인 창을 한 번 더 요구하지 않는다
   }
   if (NO_PROMPT_MODES.has(mode)) {
     return deny(`권한 모드 ${mode}에서는 사용자 확인 창이 뜨지 않는다. 사용자가 직접 실행하거나 권한 모드를 바꾼 뒤 다시 시도한다.`);
   }
-  return out('ask', 'PR 머지다. PR 번호, 대상 브랜치, SHA가 B의 PASS 판정과 같은지 확인한다. develop·main 대상은 사용자 승인이 필요하다.');
+  return out('ask', 'PR 머지다. PR 번호, 대상 브랜치, SHA가 B의 PASS 판정과 같은지 확인한다.');
 }
 
 function decide(input, env = {}) {
@@ -186,14 +214,12 @@ function decide(input, env = {}) {
     return deny(`${agent === EVALUATOR ? 'B 평가 하위 세션' : `세션 ${role}`}은 저장소 파일을 수정하지 않는다. 수정은 A 작업 하위 세션이 한다. 임시 파일은 스크래치패드나 .claude/session-state에 쓴다.`);
   }
   if (tool === 'Agent' || tool === 'Task') {
-    // 하위 세션은 담당 관리자의 주 대화만 띄운다. 마더와 A 작업 하위 세션은 서브에이전트를 띄우지 않는다.
+    // A 작업·B 평가 하위 세션은 마더의 주 대화만 띄운다. A 작업 하위 세션은 서브에이전트를 띄우지 않는다.
     const sub = ti.subagent_type || '';
-    const owner = { [WORKER]: 'A', [EVALUATOR]: 'B' }[sub];
-    if (owner && (role !== owner || isSub(agent))) {
-      return deny(`${sub} 하위 세션은 ${owner} 관리자 세션만 띄운다.`);
+    if ((sub === WORKER || sub === EVALUATOR) && (role !== 'M' || isSub(agent))) {
+      return deny(`${sub} 하위 세션은 마더 세션의 주 대화만 띄운다.`);
     }
     if (agent === WORKER) return deny('A 작업 하위 세션은 다른 하위 세션을 띄우지 않는다.');
-    if (role === 'M') return deny('마더는 하위 세션을 띄우지 않는다. A·B 관리자에게 메시지로 배정한다.');
     return null;
   }
   if (tool !== 'Bash' && tool !== 'PowerShell') return null;

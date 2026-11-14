@@ -10,15 +10,7 @@
       "Agent(pr-review-toolkit:comment-analyzer)",
       "Agent(pr-review-toolkit:type-design-analyzer)",
       "Agent(mother)",
-      "Agent(a-manager)",
-      "Agent(b-manager)",
       "Agent(planner)"
-    ],
-    "ask": [
-      "Bash(gh pr merge *)",
-      "Bash(gh.exe pr merge *)",
-      "PowerShell(gh pr merge *)",
-      "PowerShell(gh.exe pr merge *)"
     ]
   },
   "hooks": {
