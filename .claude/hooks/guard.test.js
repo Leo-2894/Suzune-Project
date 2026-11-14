@@ -86,6 +86,11 @@ assert.strictEqual(run('gh pr merge --merge --match-head-commit 1234567', { sess
 const seen = [];
 run('gh -Ro/r pr merge --match-head-commit 1234567 7 --merge', { session_id: 's1' }, { ...env, base: (pr, cwd, field, repo) => (seen.push(pr, repo), 'integration/x') });
 assert.deepStrictEqual(seen, ['7', 'o/r']);
+// 묶은 짧은 옵션의 값(-dt 6)은 PR 번호가 아니다 (R3-1). --match-head-commit 중복은 거부한다 (R3-2)
+seen.length = 0;
+run('gh pr merge -dt 6 7 --match-head-commit 1234567', { session_id: 's1' }, { ...env, base: (pr) => (seen.push(pr), 'integration/x') });
+assert.deepStrictEqual(seen, ['7']);
+assert.strictEqual(run('gh pr merge 7 --match-head-commit abc1234 --match-head-commit def5678', { session_id: 's1' }, { ...env, base: () => 'integration/x' }), 'deny');
 // 세션 식별자가 없으면 승인 없음으로 본다 (R1-2)
 assert.strictEqual(run(merge, {}, { ...env, base: () => 'develop', approval: () => ({ pr: 7, sha: '', at: Date.now() }) }), 'deny');
 
