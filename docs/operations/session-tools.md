@@ -71,6 +71,6 @@ B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬
 
 ## Advisor
 
-A의 advisor는 기본으로 끈다. 쓸지는 B가 판단한다. B가 반려에서 지정하거나, A가 같은 검사를 두 번 연속 실패해 PR에 실패 보고를 남기고 사용자가 B에 판단을 요청한 경우다. B가 필요하다고 적으면 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
+A의 advisor는 기본으로 끈다. 쓸지는 B가 판단한다. B가 반려에서 지정하거나, A가 같은 검사를 두 번 연속 실패해 PR에 실패 보고를 남기고 사용자가 B에 판단을 요청한 경우다. B가 필요하다고 적으면 알림을 보내고, 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
 
 [세션을 에이전트로 실행](https://code.claude.com/docs/en/sub-agents#invoke-subagents-explicitly), [worktree 세션](https://code.claude.com/docs/en/worktrees), [advisor](https://code.claude.com/docs/en/advisor), [플러그인 범위](https://code.claude.com/docs/en/settings)

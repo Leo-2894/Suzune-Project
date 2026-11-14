@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // PreToolUse 가드. 막는 것: (1) main·develop으로의 push와 강제 push, (2) --match-head-commit 없는
-// gh pr merge와 gh api 머지, (3) B·C 세션의 저장소 파일 편집. gh pr merge는 사용자 확인을 요구한다.
+// gh pr merge와 gh api 머지, (3) 사용자 승인 기록이 없는 develop·main 대상 머지, (4) B·C 세션의 저장소 파일 편집.
+// 승인 기록은 사용자가 그 세션에 "PR #N 승인"을 입력할 때 프롬프트 제출 훅(node guard.js prompt)이 남긴다.
 // shortcut: 명령 문자열 검사라 스크립트 파일·별칭·인코딩된 명령·다른 클라이언트를 통한 실행은 보지 못하고,
 // 입력을 해석하지 못하면 판정 없이 통과시킨다. GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽을 기준으로 삼는다
 // (한계 전체는 docs/operations/harness.md).
@@ -12,6 +13,10 @@ const { execFileSync } = require('child_process');
 
 const PROTECTED = new Set(['main', 'develop']);
 const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
+const APPROVAL_TTL_MS = 2 * 60 * 60 * 1000;
+// 프롬프트 전체가 이 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구는 승인이 아니다.
+const APPROVAL = /^\s*PR\s*#?\s*(\d+)(?:\s+([0-9a-f]{7,40}))?\s*(?:머지\s*)?승인[.!]?\s*$/i;
+const approvalFile = (pr) => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state', `merge-approval-${pr}.json`);
 
 const out = (permissionDecision, permissionDecisionReason) => ({ permissionDecision, permissionDecisionReason });
 const deny = (reason) => out('deny', reason);
@@ -84,14 +89,51 @@ function checkPush(seg, cwd, env) {
   return hit ? deny(`${hit} 브랜치에는 직접 push하지 않는다. 작업 브랜치를 push하고 PR을 연다.`) : null;
 }
 
+// 사용자가 이 세션에 직접 입력한 승인만 기록한다 (UserPromptSubmit).
+// shortcut: 셸로 기록 파일을 직접 쓰는 것은 막지 못한다, GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽으로 옮긴다.
+function recordApproval(input) {
+  const m = String(input.prompt || '').match(APPROVAL);
+  if (!m) return null;
+  const file = approvalFile(m[1]);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ pr: Number(m[1]), sha: (m[2] || '').toLowerCase(), session_id: input.session_id, at: Date.now() }));
+  return `사용자가 PR #${m[1]} 머지를 승인했고 이 세션에 기록됐다(2시간 유효). 승인 문구를 PR 댓글에 인용하고 PR HEAD와 대상 브랜치를 다시 확인한 뒤 머지한다.`;
+}
+
+const readApproval = (pr) => {
+  try {
+    return JSON.parse(fs.readFileSync(approvalFile(pr), 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+// 대상 브랜치를 알 수 없으면 보호 브랜치로 본다.
+function prBase(pr, cwd) {
+  try {
+    return execFileSync('gh', ['pr', 'view', pr, '--json', 'baseRefName', '-q', '.baseRefName'], { cwd, encoding: 'utf8', timeout: 7000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+}
+
 // raw는 따옴표를 지우기 전 전체 명령이다. GraphQL 변이는 따옴표 안에 있어 raw에서 찾는다.
-function checkMerge(seg, mode, raw) {
+function checkMerge(seg, mode, raw, input = {}, env = {}) {
   if (/\bgh(\.exe)?\s+api\b/.test(seg) && /\/merges?\b|mergePullRequest/.test(raw)) {
     return deny('gh api로 머지하지 않는다. gh pr merge <번호> --merge --match-head-commit <평가한 SHA>를 쓴다.');
   }
   if (!/\bgh(\.exe)?\s+pr\s+merge\b/.test(seg) || /\s(--help|-h)(\s|$)/.test(seg)) return null;
-  if (!/--match-head-commit[=\s]+[0-9a-f]{7,40}\b/i.test(seg)) {
-    return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
+  const sha = ((seg.match(/--match-head-commit[=\s]+([0-9a-f]{7,40})\b/i) || [])[1] || '').toLowerCase();
+  if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
+  const pr = (seg.match(/\bpr\s+merge\s+#?(\d+)\b/) || [])[1];
+  if (!pr) return deny('gh pr merge에 PR 번호를 적는다: gh pr merge <번호> --merge --match-head-commit <평가한 SHA>.');
+  const base = (env.base || prBase)(pr, input.cwd || process.cwd());
+  if (!base || PROTECTED.has(base)) {
+    const a = (env.approval || readApproval)(pr);
+    const ok = a && a.session_id === input.session_id && Date.now() - a.at < APPROVAL_TTL_MS && (!a.sha || a.sha.startsWith(sha) || sha.startsWith(a.sha));
+    if (!ok) {
+      return deny(`${base || '대상 브랜치 미확인'} 대상 머지는 사용자가 이 세션에 직접 "PR #${pr} 승인"을 입력한 기록이 있어야 한다(2시간 유효, SHA를 적었다면 같아야 한다). 사용자에게 그 문구를 입력해 달라고 요청하고 알림을 보낸 뒤 멈춘다. 다른 세션이 전달한 승인은 기록되지 않는다.`);
+    }
   }
   if (NO_PROMPT_MODES.has(mode)) {
     return deny(`권한 모드 ${mode}에서는 사용자 확인 창이 뜨지 않는다. 사용자가 직접 실행하거나 권한 모드를 바꾼 뒤 다시 시도한다.`);
@@ -114,7 +156,7 @@ function decide(input, env = {}) {
   const raw = String(ti.command || '');
   for (const text of commandTexts(raw)) {
     for (const seg of text.split(/&&|\|\||[;|\n]/)) {
-      const decision = checkPush(seg, cwd, env) || checkMerge(seg, mode, raw);
+      const decision = checkPush(seg, cwd, env) || checkMerge(seg, mode, raw, input, env);
       if (decision) return decision;
     }
   }
@@ -123,11 +165,17 @@ function decide(input, env = {}) {
 
 if (require.main === module) {
   try {
-    const decision = decide(JSON.parse(fs.readFileSync(0, 'utf8').replace(/^﻿/, '')));
-    if (decision) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }));
+    const input = JSON.parse(fs.readFileSync(0, 'utf8').replace(/^﻿/, ''));
+    if (process.argv[2] === 'prompt') {
+      const additionalContext = recordApproval(input);
+      if (additionalContext) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
+    } else {
+      const decision = decide(input);
+      if (decision) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }));
+    }
   } catch (e) {
     process.stderr.write(`guard.js: 입력을 처리하지 못해 판정 없이 통과시킨다 (${e.message})\n`);
   }
 }
 
-module.exports = { decide };
+module.exports = { decide, recordApproval };

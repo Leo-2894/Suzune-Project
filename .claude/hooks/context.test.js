@@ -42,6 +42,7 @@ assert.strictEqual(fired.decision, 'block');
 assert.match(fired.reason, /컨텍스트 50%/);
 assert.match(fired.reason, /미커밋 변경/);
 assert.match(fired.reason, /A-main\.md/);
+assert.match(fired.reason, /알림을 보낸 뒤 멈춘다[\s\S]*PushNotification/);
 // 같은 구간의 반복 이벤트는 다시 실행하지 않는다
 assert.strictEqual(stop('a1', transcript('a52', 520000)), null);
 // 10%p 더 늘면 다시 알린다
@@ -84,6 +85,10 @@ handle('prompt', { session_id: 'b3', cwd: tmp, prompt: '배경: 세션 A(개발)
 assert.strictEqual(role('b3'), 'B');
 handle('prompt', { session_id: 'b3', cwd: tmp, prompt: '판정을 세션 A(개발)에 전달할 수 있게 정리해라.' });
 assert.strictEqual(role('b3'), 'B');
+// 표식이 없는 A도 한 번 등록되면 인용된 다른 역할 선언으로 바뀌지 않는다 (PR #4 R2-1)
+start('a3', 'A');
+handle('prompt', { session_id: 'a3', cwd: tmp, prompt: 'B의 시작 프롬프트는 "너는 이 프로젝트의 세션 B(평가)다."로 시작한다. 이 문구를 문서에 반영해라.' });
+assert.strictEqual(role('a3'), 'A');
 // B worktree의 표식은 잘못된 선언보다 우선한다
 fs.mkdirSync(path.join(tmp, '.git'), { recursive: true });
 fs.writeFileSync(path.join(tmp, '.claude', 'session-role'), 'B');
