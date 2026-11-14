@@ -17,7 +17,8 @@ const APPROVAL_TTL_MS = 2 * 60 * 60 * 1000;
 // 프롬프트 전체가 이 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구는 승인이 아니다.
 const APPROVAL = /^\s*PR\s*#?\s*(\d+)(?:\s+([0-9a-f]{7,40}))?\s*(?:머지\s*)?승인[.!]?\s*$/i;
 const LEADING_REMINDERS = /^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
-const VALUE_OPT = /^(-R|--repo|--match-head-commit|-b|--body|-F|--body-file|-t|--subject|-A|--author-email)$/;
+// 짧은 옵션 묶음(-dt)은 값을 받는 옵션으로 끝나면 다음 낱말이 그 값이다 (PR #6 R3-1).
+const VALUE_OPT = /^(-[A-Za-z]*[RbFtA]|--repo|--match-head-commit|--body|--body-file|--subject|--author-email)$/;
 const approvalFile = (pr) => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state', `merge-approval-${pr}.json`);
 
 const out = (permissionDecision, permissionDecisionReason) => ({ permissionDecision, permissionDecisionReason });
@@ -135,6 +136,8 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
   }
   const at = words.indexOf('merge', words.indexOf('pr') + 1);
   if (!words.includes('pr') || at < 0 || words.some((w) => w === '--help' || w === '-h')) return null;
+  // gh는 마지막 값을, 이 훅은 첫 값을 쓰므로 여러 개면 승인 SHA 검사를 비켜 간다 (PR #6 R3-2).
+  if ((seg.match(/--match-head-commit/g) || []).length > 1) return deny('--match-head-commit은 한 번만 적는다.');
   const sha = ((seg.match(/--match-head-commit[=\s]+([0-9a-f]{7,40})\b/i) || [])[1] || '').toLowerCase();
   if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
   const repoAt = words.findIndex((w) => /^(-R|--repo)/.test(w));
