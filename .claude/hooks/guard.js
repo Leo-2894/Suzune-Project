@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // PreToolUse 가드. 막는 것: (1) main·develop으로의 push와 강제 push, (2) --match-head-commit 없는
-// gh pr merge와 gh api 머지, (3) 사용자 승인 기록이 없는 develop·main 대상 머지, (4) B·C 세션의 저장소 파일 편집.
+// gh pr merge와 gh api 머지, (3) 사용자 승인 기록이 없는 develop·main 대상 머지, B 관리자가 아닌 주체의 머지,
+// (4) A 작업 하위 세션이 아닌 역할의 저장소 파일 편집, (5) 담당이 아닌 세션의 하위 세션 생성.
 // 승인 기록은 사용자가 그 세션에 "PR #N 승인"을 입력할 때 프롬프트 제출 훅(node guard.js prompt)이 남긴다.
 // shortcut: 명령 문자열 검사라 스크립트 파일·별칭·인코딩된 명령·다른 클라이언트를 통한 실행은 보지 못하고,
 // 입력을 해석하지 못하면 판정 없이 통과시킨다. GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽을 기준으로 삼는다
@@ -35,10 +36,14 @@ function git(cwd, ...args) {
 const pushTarget = (cwd) => git(cwd, 'rev-parse', '--abbrev-ref', '@{push}').replace(/^[^/]+\//, '') || currentBranch(cwd);
 const currentBranch = (cwd) => git(cwd, 'symbolic-ref', '--short', 'HEAD');
 
-// 역할 표식은 작업 폴더(worktree) 루트의 .claude/session-role 파일이다. CLI의 --agent 역할도 본다.
+// 역할: M 마더, A A 관리자, B B 관리자, C 기획. 작업 폴더(worktree) 루트의 .claude/session-role 파일이
+// 표식이다. CLI의 --agent로 띄운 세션은 에이전트 이름으로 본다. 하위 세션(서브에이전트)은 관리자의
+// 작업 폴더에서 돌므로 표식이 같고, 훅 입력의 agent_type(a-worker, b-evaluator)으로 구분한다.
+const WORKER = 'a-worker';
+const EVALUATOR = 'b-evaluator';
+const MAIN_AGENT_ROLE = { mother: 'M', 'a-manager': 'A', 'b-manager': 'B', planner: 'C' };
 function sessionRole(cwd, agentType) {
-  if (agentType === 'reviewer') return 'B';
-  if (agentType === 'planner') return 'C';
+  if (MAIN_AGENT_ROLE[agentType]) return MAIN_AGENT_ROLE[agentType];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, '.git'))) {
       try {
@@ -137,6 +142,11 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
   if (!words.includes('pr') || at < 0 || words.some((w) => w === '--help' || w === '-h')) return null;
   const sha = ((seg.match(/--match-head-commit[=\s]+([0-9a-f]{7,40})\b/i) || [])[1] || '').toLowerCase();
   if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
+  // 머지는 B 관리자의 주 대화만 한다. 역할 표식이 없는 세션(구조 밖)은 아래 승인 검사만 받는다.
+  const { role, agent } = env.who || {};
+  if (agent === WORKER || agent === EVALUATOR || (role && role !== 'B')) {
+    return deny('PR 머지는 B 관리자 세션만 한다. 하위 세션과 다른 역할은 머지하지 않는다.');
+  }
   const repoAt = words.findIndex((w) => /^(-R|--repo)/.test(w));
   const repo = repoAt < 0 ? '' : words[repoAt].replace(/^(-R|--repo)=?/, '') || words[repoAt + 1] || '';
   // PR 번호는 merge 뒤의 숫자 낱말이다. 값을 받는 옵션 바로 뒤의 낱말은 그 옵션의 값이라 건너뛴다.
@@ -159,19 +169,33 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
 function decide(input, env = {}) {
   const { tool_name: tool, tool_input: ti = {}, permission_mode: mode, agent_type: agent } = input;
   const cwd = input.cwd || process.cwd();
+  const role = (env.role || sessionRole)(cwd, agent);
   if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
-    const role = (env.role || sessionRole)(cwd, agent);
-    if (role !== 'B' && role !== 'C') return null;
     const target = path.resolve(cwd, ti.file_path || ti.notebook_path || '').toLowerCase();
-    const temp = [input.scratchpad_dir, os.tmpdir()].filter(Boolean).map((d) => path.resolve(d).toLowerCase());
-    if (temp.some((d) => target.startsWith(d))) return null;
-    return deny(`세션 ${role}는 저장소 파일을 수정하지 않는다. 수정이 필요하면 근거와 재검증 기준을 A에 전달한다. 임시 파일은 스크래치패드에 쓴다.`);
+    if (/merge-approval-\d+\.json$/.test(target)) return deny('머지 승인 기록은 사용자의 입력으로만 만들어진다. 직접 쓰지 않는다.');
+    // 저장소 파일을 고치는 것은 A 작업 하위 세션뿐이다. 역할 표식이 없는 세션(구조 밖)은 막지 않는다.
+    if (agent === WORKER || (!role && agent !== EVALUATOR)) return null;
+    const state = path.join(process.env.CLAUDE_PROJECT_DIR || cwd, '.claude', 'session-state');
+    const free = [input.scratchpad_dir, os.tmpdir(), state].filter(Boolean).map((d) => path.resolve(d).toLowerCase());
+    if (free.some((d) => target.startsWith(d))) return null;
+    return deny(`${agent === EVALUATOR ? 'B 평가 하위 세션' : `세션 ${role}`}은 저장소 파일을 수정하지 않는다. 수정은 A 작업 하위 세션이 한다. 임시 파일은 스크래치패드나 .claude/session-state에 쓴다.`);
+  }
+  if (tool === 'Agent' || tool === 'Task') {
+    // 하위 세션은 담당 관리자의 주 대화만 띄운다. 마더와 A 작업 하위 세션은 서브에이전트를 띄우지 않는다.
+    const sub = ti.subagent_type || '';
+    const owner = { [WORKER]: 'A', [EVALUATOR]: 'B' }[sub];
+    if (owner && (role !== owner || agent === WORKER || agent === EVALUATOR)) {
+      return deny(`${sub} 하위 세션은 ${owner} 관리자 세션만 띄운다.`);
+    }
+    if (agent === WORKER) return deny('A 작업 하위 세션은 다른 하위 세션을 띄우지 않는다.');
+    if (role === 'M' && !agent) return deny('마더는 하위 세션을 띄우지 않는다. A·B 관리자에게 메시지로 배정한다.');
+    return null;
   }
   if (tool !== 'Bash' && tool !== 'PowerShell') return null;
   const raw = String(ti.command || '');
   for (const text of commandTexts(raw)) {
     for (const seg of text.split(/&&|\|\||[;|\n]/)) {
-      const decision = checkPush(seg, cwd, env) || checkMerge(seg, mode, raw, input, env);
+      const decision = checkPush(seg, cwd, env) || checkMerge(seg, mode, raw, input, { ...env, who: { role, agent } });
       if (decision) return decision;
     }
   }

@@ -1,6 +1,6 @@
 # B 평가 기록
 
-B가 PR 댓글로 남기는 양식이다. 임시 파일에 채워 `gh pr comment <번호> --body-file <파일>`로 올린다. 저장소에 커밋하지 않는다.
+B 평가 하위 세션이 판정안으로 채우고, B 관리자가 확인해 확정한 뒤 PR 댓글로 올리는 양식이다. 판정안은 기준 폴더의 `.claude/session-state/eval-pr<번호>-r<라운드>.md`에 쓰고, 관리자가 `gh pr comment <번호> --body-file <파일>`로 올린다. 저장소에 커밋하지 않는다.
 
 ```markdown
 ## B 판정: PASS / NEEDS_WORK / UNVERIFIED / NEEDS_DESIGN (라운드 N)
@@ -11,6 +11,7 @@ B가 PR 댓글로 남기는 양식이다. 임시 파일에 채워 `gh pr comment
 - 기준 SHA (작업 브랜치가 분기한 커밋):
 - 평가 당시 대상 브랜치 SHA (`git rev-parse origin/<대상 브랜치>`, 머지 전 재검증의 비교 기준):
 - 역할·규칙을 읽은 기준: origin/develop <SHA>
+- 평가한 주체: B 평가 하위 세션 <식별자>, 확정: B 관리자 (판정안을 고쳤으면 고친 부분과 이유)
 
 ### 검증 근거
 
@@ -29,7 +30,8 @@ B가 PR 댓글로 남기는 양식이다. 임시 파일에 채워 `gh pr comment
 
 ### Advisor
 
-- A의 advisor 필요 여부, 이유, 자문할 질문, 적용할 수정 범위:
+- 하위 세션의 제안 (필요성, 실패 근거, 자문할 질문):
+- B 관리자의 판단 (필요 여부, 이유, 적용할 수정 범위):
 
 ### 머지 (PASS일 때)
 

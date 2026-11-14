@@ -136,9 +136,41 @@ assert.strictEqual(edit('B', 'src/app.cpp'), 'deny');
 assert.strictEqual(edit('C', 'docs/product/spec.md', 'Write'), 'deny');
 assert.strictEqual(edit('B', path.join(os.tmpdir(), 'pr-comment.md'), 'Write'), undefined);
 assert.strictEqual(edit('', 'src/app.cpp'), undefined);
-assert.strictEqual(edit('A', 'src/app.cpp'), undefined);
+// 새 구조: 저장소 파일은 A 작업 하위 세션만 고친다. 마더와 A 관리자도 막는다
+const d = (tool, tool_input, role, agent_type, extra = {}) =>
+  (decide({ tool_name: tool, tool_input, cwd: process.cwd(), agent_type, session_id: 's1', ...extra }, { ...env, role: () => role }) || {}).permissionDecision;
+assert.strictEqual(edit('A', 'src/app.cpp'), 'deny');
+assert.strictEqual(edit('M', 'docs/a.md', 'Write'), 'deny');
+assert.strictEqual(d('Edit', { file_path: 'src/app.cpp' }, 'A', 'a-worker'), undefined);
+assert.strictEqual(d('Write', { file_path: 'src/app.cpp' }, 'B', 'b-evaluator'), 'deny');
+assert.strictEqual(d('Write', { file_path: 'src/app.cpp' }, '', 'b-evaluator'), 'deny');
+assert.strictEqual(d('Edit', { file_path: 'src/app.cpp' }, 'A', 'general-purpose'), 'deny');
+// 상태 기록 폴더는 쓸 수 있지만 머지 승인 기록은 누구도 직접 쓰지 못한다
+assert.strictEqual(d('Write', { file_path: path.join(process.env.CLAUDE_PROJECT_DIR, '.claude', 'session-state', 'ledger.md') }, 'M'), undefined);
+assert.strictEqual(d('Write', { file_path: '.claude/session-state/merge-approval-7.json' }, 'B'), 'deny');
+assert.strictEqual(d('Write', { file_path: '.claude/session-state/merge-approval-7.json' }, '', undefined), 'deny');
+// 하위 세션은 담당 관리자의 주 대화만 띄운다
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'A'), undefined);
+assert.strictEqual(d('Agent', { subagent_type: 'b-evaluator' }, 'B'), undefined);
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'B'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'b-evaluator' }, 'A'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'M'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, ''), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'A', 'a-worker'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'Explore' }, 'A', 'a-worker'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'Explore' }, 'M'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'pr-review-toolkit:pr-test-analyzer' }, 'B', 'b-evaluator'), undefined);
+// 머지는 B 관리자의 주 대화만 한다 (승인 기록이 있어도)
+const mergeAs = (role, agent) =>
+  (decide({ tool_name: 'Bash', tool_input: { command: merge }, cwd: process.cwd(), agent_type: agent, session_id: 's1', permission_mode: 'auto' }, { ...env, role: () => role, base: () => 'develop', approval: () => fresh }) || {}).permissionDecision;
+assert.strictEqual(mergeAs('B'), 'ask');
+assert.strictEqual(mergeAs('B', 'b-evaluator'), 'deny');
+assert.strictEqual(mergeAs('A'), 'deny');
+assert.strictEqual(mergeAs('A', 'a-worker'), 'deny');
+assert.strictEqual(mergeAs('M'), 'deny');
+assert.strictEqual(mergeAs(''), 'ask');
 // CLI의 --agent 역할
-assert.strictEqual((decide({ tool_name: 'Edit', tool_input: { file_path: 'a.md' }, cwd: process.cwd(), agent_type: 'reviewer' }) || {}).permissionDecision, 'deny');
+assert.strictEqual((decide({ tool_name: 'Edit', tool_input: { file_path: 'a.md' }, cwd: process.cwd(), agent_type: 'b-manager' }) || {}).permissionDecision, 'deny');
 
 // 해석할 수 없는 입력은 판정 없이 통과시킨다 (알려진 한계, harness.md에 기록)
 const { spawnSync } = require('child_process');

@@ -40,7 +40,8 @@ assert.strictEqual(stop('a1', transcript('a49', 499000)), null);
 const fired = stop('a1', transcript('a50', 500000));
 assert.strictEqual(fired.decision, 'block');
 assert.match(fired.reason, /컨텍스트 50%/);
-assert.match(fired.reason, /미커밋 변경/);
+assert.match(fired.reason, /하위 세션 식별자/);
+assert.match(fired.reason, /하위 세션이 아직 실행 중이다/);
 assert.match(fired.reason, /A-main\.md/);
 assert.match(fired.reason, /알림을 보낸 뒤 멈춘다[\s\S]*PushNotification/);
 // 같은 구간의 반복 이벤트는 다시 실행하지 않는다
@@ -85,6 +86,15 @@ handle('prompt', { session_id: 'b3', cwd: tmp, prompt: '배경: 세션 A(개발)
 assert.strictEqual(role('b3'), 'B');
 handle('prompt', { session_id: 'b3', cwd: tmp, prompt: '판정을 세션 A(개발)에 전달할 수 있게 정리해라.' });
 assert.strictEqual(role('b3'), 'B');
+// 새 구조: 마더는 등록돼도 대상이 아니고, 하위 세션의 이벤트에는 관여하지 않는다
+handle('prompt', { session_id: 'm1', cwd: tmp, prompt: '너는 이 프로젝트의 세션 M(마더)다.' });
+assert.strictEqual(role('m1'), 'M');
+assert.strictEqual(stop('m1', transcript('m80', 800000)), null);
+handle('prompt', { session_id: 'a5', cwd: tmp, prompt: '너는 이 프로젝트의 세션 A(개발 관리)다.' });
+assert.strictEqual(role('a5'), 'A');
+assert.strictEqual(stop('a5', transcript('a5w', 800000), { agent_type: 'a-worker' }), null);
+assert.strictEqual(handle('precompact', { session_id: 'a5', cwd: tmp, agent_type: 'a-worker' }), null);
+assert.strictEqual(stop('a5', transcript('a5m', 800000)).decision, 'block');
 // 표식이 없는 A도 한 번 등록되면 인용된 다른 역할 선언으로 바뀌지 않는다 (PR #4 R2-1)
 start('a3', 'A');
 handle('prompt', { session_id: 'a3', cwd: tmp, prompt: 'B의 시작 프롬프트는 "너는 이 프로젝트의 세션 B(평가)다."로 시작한다. 이 문구를 문서에 반영해라.' });

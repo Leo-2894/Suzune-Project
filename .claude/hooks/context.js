@@ -11,8 +11,10 @@ const { execFileSync } = require('child_process');
 const THRESHOLD = 50;
 const REARM_GROWTH = 10; // 같은 구간에서 다시 알리려면 이만큼 더 늘어야 한다
 const WINDOW_1M = /claude-(sonnet-5|opus-5|opus-4-[78]|haiku-5-5|fable)/;
-const ROLE_NAME = { A: '개발', B: '평가' };
-const ROLE_FILE = { A: 'developer.md', B: 'reviewer.md', C: 'planner.md' };
+const ROLE_FILE = { M: 'mother.md', A: 'a-manager.md', B: 'b-manager.md', C: 'planner.md' };
+const MAIN_AGENT_ROLE = { mother: 'M', 'a-manager': 'A', 'b-manager': 'B', planner: 'C' };
+// 하위 세션(서브에이전트)은 관리자의 작업 폴더에서 돌아 표식이 같다. 그 이벤트에는 관여하지 않는다.
+const SUBAGENTS = new Set(['a-worker', 'b-evaluator']);
 
 const git = (cwd, ...args) => {
   try {
@@ -91,7 +93,7 @@ const marker = (p) => {
   }
 };
 function roleOf(input, p, state) {
-  return marker(p) || { developer: 'A', reviewer: 'B', planner: 'C' }[input.agent_type] || (state && state.role) || '';
+  return marker(p) || MAIN_AGENT_ROLE[input.agent_type] || (state && state.role) || '';
 }
 
 const recordPath = (p, role) => path.join(p.dir, `${role}-${p.key}.md`);
@@ -119,9 +121,10 @@ function instruction(role, m, file, afterCompact) {
   }
   return [
     head,
-    `1. 복구 기록을 ${file}에 쓴다(덮어쓰기, 40줄 이내). 항목: 작업·PR·브랜치·SHA / 완료한 검증 / 미해결 지적 / 다음 행동 / 근거 위치.${role === 'A' ? ' 미커밋 변경과 진행 중인 검사도 적는다.' : " 'A의 설명'과 'B가 직접 확인한 사실'을 나눠 적는다."} 이 파일은 저장소 밖 로컬 상태라 Bash로 쓴다.`,
+    `1. 복구 기록을 ${file}에 쓴다(덮어쓰기, 40줄 이내). 항목: 작업·PR·브랜치·SHA / 완료한 검증 / 미해결 지적 / 다음 행동 / 근거 위치.${role === 'A' ? ' 미완료 작업, 실행 중인 하위 세션 식별자, 인수 기록, 마더에 보낼 신호도 적는다.' : " 미완료 평가, 실행 중인 하위 세션 식별자, 승인 대기 중인 PR과 SHA도 적는다. '하위 세션의 보고'와 'B가 직접 확인한 사실'을 나눠 적는다."} 이 파일은 저장소 밖 로컬 상태라 Bash로 쓴다.`,
     '2. 상황을 골라 그대로 한다.',
-    `   - 같은 ${role === 'A' ? '구현 작업' : 'SHA의 평가'}을 계속해야 한다: 사용자에게 "/compact를 입력해 주세요"라고 한 줄로 요청하고, 같은 문구로 알림을 보낸 뒤 멈춘다. 이 환경에는 압축을 프로그램으로 실행하는 수단이 없다.`,
+    '   - 하위 세션이 아직 실행 중이다: 결과를 인수한 뒤에 아래 중 하나를 한다. 그 전에는 압축이나 초기화를 요청하지 않는다.',
+    `   - 같은 ${role === 'A' ? '작업의 수정 라운드' : 'PR의 평가나 승인 대기'}를 계속해야 한다: 사용자에게 "/compact를 입력해 주세요"라고 한 줄로 요청하고, 같은 문구로 알림을 보낸 뒤 멈춘다. 이 환경에는 압축을 프로그램으로 실행하는 수단이 없다.`,
     '   - 작업·평가가 끝났고 다음으로 넘어간다: 결과와 인수인계 기록(PR 댓글)을 확인한 뒤 mcp__ccd_session_mgmt__clear_session을 session_id "self"로 호출한다. 도구가 없거나 거부되면 사용자에게 "/clear를 입력한 뒤 시작 프롬프트를 다시 넣어 주세요"라고 요청하고 같은 문구로 알림을 보낸다. /clear 앞에 /compact를 하지 않는다.',
     '   - 완료 보고나 짧은 검사 하나만 남았다: 그 단계를 먼저 마친다. 기록에 연기 이유와 다음 실행 지점을 적는다.',
     '알림은 PushNotification 도구로 보낸다(없으면 ToolSearch "select:PushNotification"으로 불러온다). 불러올 수 없으면 요청 문구만 적는다.',
@@ -134,16 +137,17 @@ function handle(event, input) {
 
   if (event === 'prompt') {
     // 역할 선언("세션 B(평가)다")만 등록한다. 다른 역할을 언급만 한 문장으로는 바뀌지 않는다.
-    const m = String(input.prompt || '').match(/세션\s*([ABC])\s*\((개발|평가|기획)\)\s*다/);
+    const m = String(input.prompt || '').match(/세션\s*([ABCM])\s*\(([^)\n]{1,12})\)\s*다/);
     if (!m) return null;
     const role = marker(p) || state.role || m[1]; // 표식이 우선하고, 한 번 등록된 역할은 다른 선언으로 바뀌지 않는다
     writeJson(p.session, { role, key: p.key, armed: true });
-    if (role === 'C' || !fs.existsSync(recordPath(p, role))) return null;
+    if ((role !== 'A' && role !== 'B') || !fs.existsSync(recordPath(p, role))) return null;
     return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: recovery(p, role, '역할 시작') } };
   }
 
+  if (SUBAGENTS.has(input.agent_type)) return null;
   const role = roleOf(input, p, state);
-  if (role !== 'A' && role !== 'B') return null; // C와 미등록 세션에는 적용하지 않는다
+  if (role !== 'A' && role !== 'B') return null; // A·B 관리자만 대상이다. 마더, C, 미등록 세션에는 적용하지 않는다
 
   if (event === 'precompact') {
     writeJson(path.join(p.dir, `${role}-${p.key}.snapshot.json`), {
