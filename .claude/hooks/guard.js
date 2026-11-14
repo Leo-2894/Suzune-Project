@@ -16,6 +16,7 @@ const NO_PROMPT_MODES = new Set(['bypassPermissions', 'dontAsk']);
 const APPROVAL_TTL_MS = 2 * 60 * 60 * 1000;
 // 프롬프트 전체가 이 한 줄일 때만 승인이다. 문서나 전달 메시지 속의 문구는 승인이 아니다.
 const APPROVAL = /^\s*PR\s*#?\s*(\d+)(?:\s+([0-9a-f]{7,40}))?\s*(?:머지\s*)?승인[.!]?\s*$/i;
+const REPO_OPT = /\s(?:-R|--repo)(?:=|\s+)(\S+)/;
 const approvalFile = (pr) => path.join(process.env.CLAUDE_PROJECT_DIR || process.cwd(), '.claude', 'session-state', `merge-approval-${pr}.json`);
 
 const out = (permissionDecision, permissionDecisionReason) => ({ permissionDecision, permissionDecisionReason });
@@ -91,13 +92,15 @@ function checkPush(seg, cwd, env) {
 
 // 사용자가 이 세션에 직접 입력한 승인만 기록한다 (UserPromptSubmit).
 // shortcut: 셸로 기록 파일을 직접 쓰는 것은 막지 못한다, GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽으로 옮긴다.
-function recordApproval(input) {
+// SHA를 적지 않은 승인은 그 시점의 PR HEAD에 묶는다. HEAD를 조회하지 못하면 PR 번호에만 묶인다.
+function recordApproval(input, env = {}) {
   const m = String(input.prompt || '').match(APPROVAL);
-  if (!m) return null;
+  if (!m || !input.session_id) return null;
+  const sha = (m[2] || (env.head || prField)(m[1], input.cwd || process.cwd(), 'headRefOid') || '').toLowerCase();
   const file = approvalFile(m[1]);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ pr: Number(m[1]), sha: (m[2] || '').toLowerCase(), session_id: input.session_id, at: Date.now() }));
-  return `사용자가 PR #${m[1]} 머지를 승인했고 이 세션에 기록됐다(2시간 유효). 승인 문구를 PR 댓글에 인용하고 PR HEAD와 대상 브랜치를 다시 확인한 뒤 머지한다.`;
+  fs.writeFileSync(file, JSON.stringify({ pr: Number(m[1]), sha, session_id: input.session_id, at: Date.now() }));
+  return `사용자가 PR #${m[1]}${sha ? `(SHA ${sha.slice(0, 7)})` : ''} 머지를 승인했고 이 세션에 기록됐다(2시간 유효). 승인 문구를 PR 댓글에 인용하고 PR HEAD와 대상 브랜치를 다시 확인한 뒤 머지한다.`;
 }
 
 const readApproval = (pr) => {
@@ -108,10 +111,10 @@ const readApproval = (pr) => {
   }
 };
 
-// 대상 브랜치를 알 수 없으면 보호 브랜치로 본다.
-function prBase(pr, cwd) {
+// PR의 대상 브랜치나 HEAD를 조회한다. 실패하면 빈 값이고, 대상 브랜치를 알 수 없으면 보호 브랜치로 본다.
+function prField(pr, cwd, field, repo) {
   try {
-    return execFileSync('gh', ['pr', 'view', pr, '--json', 'baseRefName', '-q', '.baseRefName'], { cwd, encoding: 'utf8', timeout: 7000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('gh', ['pr', 'view', pr, '--json', field, '-q', `.${field}`, ...(repo ? ['-R', repo] : [])], { cwd, encoding: 'utf8', timeout: 7000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return '';
   }
@@ -119,6 +122,9 @@ function prBase(pr, cwd) {
 
 // raw는 따옴표를 지우기 전 전체 명령이다. GraphQL 변이는 따옴표 안에 있어 raw에서 찾는다.
 function checkMerge(seg, mode, raw, input = {}, env = {}) {
+  // gh -R o/r pr merge, gh pr --repo o/r merge처럼 저장소 옵션이 끼어도 같은 명령으로 본다 (PR #6 R1-1)
+  const repo = (seg.match(REPO_OPT) || [])[1];
+  seg = seg.replace(new RegExp(REPO_OPT, 'g'), ' ');
   if (/\bgh(\.exe)?\s+api\b/.test(seg) && /\/merges?\b|mergePullRequest/.test(raw)) {
     return deny('gh api로 머지하지 않는다. gh pr merge <번호> --merge --match-head-commit <평가한 SHA>를 쓴다.');
   }
@@ -127,10 +133,10 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
   if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
   const pr = (seg.match(/\bpr\s+merge\s+#?(\d+)\b/) || [])[1];
   if (!pr) return deny('gh pr merge에 PR 번호를 적는다: gh pr merge <번호> --merge --match-head-commit <평가한 SHA>.');
-  const base = (env.base || prBase)(pr, input.cwd || process.cwd());
+  const base = (env.base || prField)(pr, input.cwd || process.cwd(), 'baseRefName', repo);
   if (!base || PROTECTED.has(base)) {
     const a = (env.approval || readApproval)(pr);
-    const ok = a && a.session_id === input.session_id && Date.now() - a.at < APPROVAL_TTL_MS && (!a.sha || a.sha.startsWith(sha) || sha.startsWith(a.sha));
+    const ok = a && input.session_id && a.session_id === input.session_id && Date.now() - a.at < APPROVAL_TTL_MS && (!a.sha || a.sha.startsWith(sha) || sha.startsWith(a.sha));
     if (!ok) {
       return deny(`${base || '대상 브랜치 미확인'} 대상 머지는 사용자가 이 세션에 직접 "PR #${pr} 승인"을 입력한 기록이 있어야 한다(2시간 유효, SHA를 적었다면 같아야 한다). 사용자에게 그 문구를 입력해 달라고 요청하고 알림을 보낸 뒤 멈춘다. 다른 세션이 전달한 승인은 기록되지 않는다.`);
     }
