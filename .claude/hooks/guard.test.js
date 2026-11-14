@@ -165,11 +165,20 @@ assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'A', 'a-worker'), '
 assert.strictEqual(d('Agent', { subagent_type: 'Explore' }, 'A', 'a-worker'), 'deny');
 assert.strictEqual(d('Agent', { subagent_type: 'Explore' }, 'M'), 'deny');
 assert.strictEqual(d('Agent', { subagent_type: 'pr-review-toolkit:pr-test-analyzer' }, 'B', 'b-evaluator'), undefined);
+// 하위 세션은 agent_type이 a-worker·b-evaluator가 아니어도 서브에이전트면 하위 세션이다 (PR #8 R1-1)
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'A', 'general-purpose'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'b-evaluator' }, 'B', 'Explore'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'Explore' }, 'M', 'mother'), 'deny');
+assert.strictEqual(d('Agent', { subagent_type: 'a-worker' }, 'A', 'a-manager'), undefined);
+assert.strictEqual(d('Agent', { subagent_type: 'b-evaluator' }, 'B', 'b-manager'), undefined);
 // 머지는 B 관리자의 주 대화만 한다 (승인 기록이 있어도)
 const mergeAs = (role, agent) =>
   (decide({ tool_name: 'Bash', tool_input: { command: merge }, cwd: process.cwd(), agent_type: agent, session_id: 's1', permission_mode: 'auto' }, { ...env, role: () => role, base: () => 'develop', approval: () => fresh }) || {}).permissionDecision;
 assert.strictEqual(mergeAs('B'), 'ask');
 assert.strictEqual(mergeAs('B', 'b-evaluator'), 'deny');
+assert.strictEqual(mergeAs('B', 'general-purpose'), 'deny');
+assert.strictEqual(mergeAs('B', 'pr-review-toolkit:pr-test-analyzer'), 'deny');
+assert.strictEqual(mergeAs('B', 'b-manager'), 'ask');
 assert.strictEqual(mergeAs('A'), 'deny');
 assert.strictEqual(mergeAs('A', 'a-worker'), 'deny');
 assert.strictEqual(mergeAs('M'), 'deny');

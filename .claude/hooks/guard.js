@@ -43,6 +43,8 @@ const currentBranch = (cwd) => git(cwd, 'symbolic-ref', '--short', 'HEAD');
 const WORKER = 'a-worker';
 const EVALUATOR = 'b-evaluator';
 const MAIN_AGENT_ROLE = { mother: 'M', 'a-manager': 'A', 'b-manager': 'B', planner: 'C' };
+// 하위 세션: agent_type이 있고 주 대화 역할 이름이 아닌 모든 서브에이전트(일반·리뷰 에이전트 포함).
+const isSub = (agentType) => !!agentType && !MAIN_AGENT_ROLE[agentType];
 function sessionRole(cwd, agentType) {
   if (MAIN_AGENT_ROLE[agentType]) return MAIN_AGENT_ROLE[agentType];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
@@ -147,7 +149,7 @@ function checkMerge(seg, mode, raw, input = {}, env = {}) {
   if (!sha) return deny('gh pr merge에는 --match-head-commit <평가한 SHA>가 필요하다.');
   // 머지는 B 관리자의 주 대화만 한다. 역할 표식이 없는 세션(구조 밖)은 아래 승인 검사만 받는다.
   const { role, agent } = env.who || {};
-  if (agent === WORKER || agent === EVALUATOR || (role && role !== 'B')) {
+  if (isSub(agent) || (role && role !== 'B')) {
     return deny('PR 머지는 B 관리자 세션만 한다. 하위 세션과 다른 역할은 머지하지 않는다.');
   }
   const repoAt = words.findIndex((w) => /^(-R|--repo)/.test(w));
@@ -187,11 +189,11 @@ function decide(input, env = {}) {
     // 하위 세션은 담당 관리자의 주 대화만 띄운다. 마더와 A 작업 하위 세션은 서브에이전트를 띄우지 않는다.
     const sub = ti.subagent_type || '';
     const owner = { [WORKER]: 'A', [EVALUATOR]: 'B' }[sub];
-    if (owner && (role !== owner || agent === WORKER || agent === EVALUATOR)) {
+    if (owner && (role !== owner || isSub(agent))) {
       return deny(`${sub} 하위 세션은 ${owner} 관리자 세션만 띄운다.`);
     }
     if (agent === WORKER) return deny('A 작업 하위 세션은 다른 하위 세션을 띄우지 않는다.');
-    if (role === 'M' && !agent) return deny('마더는 하위 세션을 띄우지 않는다. A·B 관리자에게 메시지로 배정한다.');
+    if (role === 'M') return deny('마더는 하위 세션을 띄우지 않는다. A·B 관리자에게 메시지로 배정한다.');
     return null;
   }
   if (tool !== 'Bash' && tool !== 'PowerShell') return null;

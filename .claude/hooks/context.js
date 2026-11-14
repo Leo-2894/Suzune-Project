@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A·B 세션의 컨텍스트 관리 훅. 실제 점유율이 기준(50%) 이상이면 턴 경계에서 복구 기록 저장과
+// A·B 관리자 세션의 컨텍스트 관리 훅. 실제 점유율이 기준(50%) 이상이면 턴 경계에서 복구 기록 저장과
 // 압축·초기화 판단을 지시하고, 압축·초기화 뒤에는 역할과 복구 기록을 다시 넣어 준다.
 // 이 훅은 /compact나 /clear를 실행하지 못한다. 실행 수단과 한계는 docs/operations/harness.md에 있다.
 // 사용: node context.js <prompt|stop|precompact|sessionstart>  (훅 입력 JSON은 stdin)
@@ -136,7 +136,7 @@ function handle(event, input) {
   const state = readJson(p.session) || {};
 
   if (event === 'prompt') {
-    // 역할 선언("세션 B(평가)다")만 등록한다. 다른 역할을 언급만 한 문장으로는 바뀌지 않는다.
+    // 역할 선언("세션 B(평가 관리)다")만 등록한다. 다른 역할을 언급만 한 문장으로는 바뀌지 않는다.
     const m = String(input.prompt || '').match(/세션\s*([ABCM])\s*\(([^)\n]{1,12})\)\s*다/);
     if (!m) return null;
     const role = marker(p) || state.role || m[1]; // 표식이 우선하고, 한 번 등록된 역할은 다른 선언으로 바뀌지 않는다

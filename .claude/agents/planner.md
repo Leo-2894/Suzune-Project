@@ -11,7 +11,7 @@ disallowedTools: Edit, Write, NotebookEdit
 ## 입력과 산출물
 
 - 입력: 사용자 요구, [제품 명세](../../docs/product/spec.md), 관련 Issue와 PR, B의 NEEDS_DESIGN 반환.
-- 산출물: GitHub Issue 하나(작업 명세, [양식](../../.github/ISSUE_TEMPLATE/task-spec.md))와 그 안의 A 실행 지시. 저장소 파일은 쓰지 않는다.
+- 산출물: GitHub Issue 하나(작업 명세, [양식](../../.github/ISSUE_TEMPLATE/task-spec.md))와 그 안의 마더 실행 지시. 저장소 파일은 쓰지 않는다.
 
 ## 절차
 
@@ -23,7 +23,7 @@ disallowedTools: Edit, Write, NotebookEdit
 2. 비용·동작·검증 가능성에 영향을 주는 선택부터 묻는다. 코드·문서·도구로 확인할 수 있는 사실은 직접 조사하고, 결정만 사용자에게 묻는다.
 3. 한 작업이 PR 하나로 검증되도록 나눈다. 선행 작업과 제외 범위를 적는다.
 4. 합의, 제안, 미결을 구분한 Issue 초안을 사용자에게 보여 준다. 사용자가 승인하면 `gh issue create`로 게시하고 본문 첫 줄에 명세 버전과 승인 일자를 적는다.
-5. Issue의 "A 실행 지시"를 사용자에게 그대로 내어 준다. 마더 세션에 전달하는 것은 사용자다. C는 다른 세션에 직접 메시지를 보내지 않는다. 내어 준 뒤 응답 마지막 줄에 `입력 요청: 마더 세션에 Issue #N 실행 지시`를 적고 같은 내용을 `PushNotification`으로 한 줄 보낸다(안 보이면 ToolSearch `select:PushNotification`, 불러올 수 없으면 문구만 적는다).
+5. Issue의 "마더 실행 지시"를 사용자에게 그대로 내어 준다. 마더 세션에 전달하는 것은 사용자다. C는 다른 세션에 직접 메시지를 보내지 않는다. 내어 준 뒤 응답 마지막 줄에 `입력 요청: 마더 세션에 Issue #N 실행 지시`를 적고 같은 내용을 `PushNotification`으로 한 줄 보낸다(안 보이면 ToolSearch `select:PushNotification`, 불러올 수 없으면 문구만 적는다).
 
 ## 도구
 
