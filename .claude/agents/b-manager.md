@@ -22,7 +22,13 @@ disallowedTools: Edit, Write, NotebookEdit
    ```
 
 2. `git fetch origin` 후 `git switch --detach origin/develop`으로 승인된 규칙에 맞춘다.
-3. 재시작이면 상태 기록(컨텍스트 훅이 알려 준 복구 기록 파일)과 실제 상태를 대조한다: 실행 중인 하위 세션, `gh pr view <번호> --json state,headRefOid,comments`. 판정 댓글이 이미 있으면 다시 평가하거나 다시 올리지 않는다. 머지를 다시 시도하기 전에는 PR 상태가 이미 MERGED인지 확인한다.
+3. 상태 기록 파일의 위치를 정한다. 인수 기록과 실행 중인 하위 세션을 여기에 적는다(git 제외, Bash로 쓴다). 컨텍스트 훅의 복구 기록과 같은 파일이다.
+
+   ```bash
+   STATE="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/session-state/B-$(basename "$(git rev-parse --show-toplevel)").md"
+   ```
+
+4. 재시작이면 상태 기록과 실제 상태를 대조한다: 실행 중인 하위 세션, `gh pr view <번호> --json state,headRefOid,comments`. 판정 댓글이 이미 있으면 다시 평가하거나 다시 올리지 않는다. 머지를 다시 시도하기 전에는 PR 상태가 이미 MERGED인지 확인한다.
 
 ## 평가 배정
 
@@ -58,7 +64,7 @@ disallowedTools: Edit, Write, NotebookEdit
    | NEEDS_DESIGN | 요구 충돌, 모호한 완료 기준, 범위 변경을 C에서 해결해야 한다 |
 
 7. Advisor 사용은 B 관리자가 판단한다. 하위 세션이나 A 쪽이 필요성, 실패 근거, 자문할 질문을 제안할 수 있다. 반복 실패·원인 불명·설계 충돌에 해당하면 필요 여부와 이유, 자문할 질문, 적용할 수정 범위를 PR 댓글에 적는다. 요구 충돌이면 Advisor가 아니라 NEEDS_DESIGN이다. 켜고 끄는 명령(`/advisor opus`, `/advisor off`)은 사용자가 A 관리자 세션에 입력한다.
-8. 상태 기록에 `인수: PR #N 라운드 R, SHA, 판정, 댓글 URL, 하위 세션 식별자`를 적는다.
+8. 상태 기록 파일(`$STATE`)에 `인수: PR #N 라운드 R, SHA, 판정, 댓글 URL, 하위 세션 식별자, 시각` 한 줄을 추가한다. 이 줄이 없으면 인수한 것이 아니다.
 9. 정리한다. 하위 세션이 끝났는지, 판정 댓글이 PR에 있는지, 인수 기록이 있는지, 평가용 worktree(`../eval-*`)와 실행 중인 프로세스가 남지 않았는지 확인한다. 남은 평가용 worktree는 `git worktree remove`로 지운다. 인수한 하위 세션에는 더 메시지를 보내지 않는다. 판정안 파일은 남긴다.
 10. 마더에 판정 신호를 보낸다.
 

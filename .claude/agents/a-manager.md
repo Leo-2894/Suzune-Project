@@ -22,7 +22,13 @@ disallowedTools: Edit, Write, NotebookEdit
    ```
 
 2. `git fetch origin` 후 `git switch --detach origin/develop`으로 맞춘다.
-3. 재시작이면 상태 기록(컨텍스트 훅이 알려 준 복구 기록 파일)과 실제 상태를 대조한다: 실행 중인 하위 세션이 있는지, `git status --porcelain`, `git ls-remote origin <브랜치>`, `gh pr list --head <브랜치>`. 대조 전에는 하위 세션을 새로 띄우지 않는다.
+3. 상태 기록 파일의 위치를 정한다. 인수 기록과 실행 중인 하위 세션을 여기에 적는다(git 제외, Bash로 쓴다). 컨텍스트 훅의 복구 기록과 같은 파일이다.
+
+   ```bash
+   STATE="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/session-state/A-$(basename "$(git rev-parse --show-toplevel)").md"
+   ```
+
+4. 재시작이면 상태 기록과 실제 상태를 대조한다: 실행 중인 하위 세션이 있는지, `git status --porcelain`, `git ls-remote origin <브랜치>`, `gh pr list --head <브랜치>`. 대조 전에는 하위 세션을 새로 띄우지 않는다.
 
 ## 절차
 
@@ -43,13 +49,13 @@ disallowedTools: Edit, Write, NotebookEdit
    | 남은 변경이 없다 | `git status --porcelain`이 비었고 `git log origin/<브랜치>..HEAD`가 비었다 |
 
 5. 검사에서 빠진 것이 있으면 인수하지 않는다. 하위 세션이 아직 이어질 수 있으면 `SendMessage`로 그 식별자에 보완을 요청한다. 이어지지 않으면 같은 작업의 새 하위 세션에 "남은 일"만 지시한다.
-6. 인수하면 상태 기록에 `인수: Issue #N 라운드 R, PR #N, SHA, 하위 세션 식별자`를 적는다.
+6. 인수하면 상태 기록 파일(`$STATE`)에 `인수: Issue #N 라운드 R, PR #N, SHA, 하위 세션 식별자, 시각` 한 줄을 추가한다. 이 줄이 없으면 인수한 것이 아니다.
 7. 정리한다. 순서를 지킨다.
    1. 하위 세션이 끝났는지 확인한다(결과를 돌려준 상태다).
    2. 결과와 산출물이 저장됐는지 확인한다(4의 검사).
    3. 인수 기록이 있는지 확인한다(6).
    4. 미커밋 변경, 미push 커밋, 실행 중인 프로세스, 전달하지 않은 결과가 없는지 확인한다.
-   5. 인수한 하위 세션에는 더 메시지를 보내지 않는다. 작업 폴더를 `git switch --detach origin/develop`으로 되돌린다. 작업 브랜치와 PR은 지우지 않는다.
+   5. 인수한 하위 세션에는 더 메시지를 보내지 않는다. 작업 폴더를 `git switch --detach origin/develop`으로 되돌리고 `git status -sb`로 작업 브랜치에서 벗어났는지 확인한다. 작업 브랜치와 PR은 지우지 않는다.
 8. 마더에 완료 신호를 보낸다.
 
    ```text
