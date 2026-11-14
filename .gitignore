@@ -1,6 +1,7 @@
 # Local Claude Code settings, session role marker and worktrees
 /.claude/settings.local.json
 /.claude/session-role
+/.claude/session-state/
 /.claude/worktrees/
 
 # Local environment values

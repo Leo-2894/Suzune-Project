@@ -36,6 +36,8 @@ B와 C의 프롬프트가 `origin/develop`으로 먼저 맞추는 이유는 두 
 
 B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬프트를 다시 넣는다. worktree와 모델 설정은 유지된다.
 
+시작 프롬프트의 "세션 A(개발)다", "세션 B(평가)다" 문구는 그대로 둔다. 컨텍스트 훅이 이 문구로 세션의 역할을 등록하고, 복구 기록이 있으면 함께 넣어 준다. 그래서 `/clear` 뒤의 복구도 같은 프롬프트를 다시 넣는 것으로 끝난다. C는 등록되더라도 자동 관리 대상이 아니다([하네스](harness.md#컨텍스트-기준)).
+
 **CLI (미확인).** `claude --agent developer`, `claude --worktree b-review --agent reviewer`, `claude --worktree c-plan --agent planner`로 시작할 수 있다. 역할 파일의 프런트매터가 모델, effort, 도구 제한을 적용한다. 공식 문서상 이 방식은 역할 파일 본문이 기본 시스템 프롬프트를 대체한다. 2026-11-13에는 CLI 로그인이 만료되어 실행을 확인하지 못했다. 쓰려면 먼저 터미널에서 `claude`를 실행해 `/login`한다.
 
 ## 역할별 도구
@@ -50,7 +52,7 @@ B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬
 | `pr-test-analyzer`, `silent-failure-hunter` | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official) `pr-review-toolkit` | 1.0.1 | 프로젝트 (`.claude/settings.json`) | B. 테스트 공백, 오류 처리 변경 | 설치·활성 확인. 나머지 4종은 권한 규칙으로 차단되어 목록에서 빠지는 것을 확인. 호출은 미확인 |
 | `security-review`, `code-review` (내장) | Claude Code | 2.1.302 | 내장 | B. PC 제어·권한·외부 입력 변경 | 목록에 표시 |
 
-2026-11-13에 A·B·C 세션을 열어 각 역할의 스킬과 리뷰 에이전트가 목록에 보이는 것을 확인했다. 실제 호출은 첫 제품 PR에서 확인한다.
+2026-11-13에 A·B·C 세션을 열어 각 역할의 스킬과 리뷰 에이전트가 목록에 보이는 것을 확인했다. 2026-11-14에 테스트 세션에서 `tdd`, `diagnosing-bugs`, `code-review`, `grilling`, `verification-before-completion`을 Skill 도구로 로드하고 `pr-test-analyzer`, `silent-failure-hunter`를 실제로 호출했다. 모두 성공했고 플러그인 캐시 폴더 권한 오류는 나오지 않았다. 스킬의 절차 전체를 끝까지 수행하는 것은 첫 제품 PR에서 확인한다. 아래 표의 '호출은 미확인'은 이 문단으로 대체한다.
 
 같은 일을 하는 도구는 하나만 쓴다. B의 리뷰는 `mattpocock-skills:code-review`이고, `ponytail-review`는 A가 제출 전에 스스로 점검할 때 쓴다. Ponytail의 최소 구현 지침은 A의 구현 방식에 적용한다. 명세의 완료 기준을 줄이는 근거로 쓰지 않는다. 수동으로 복사한 스킬과 플러그인이 같은 스킬을 이중으로 제공하는 경우는 없다(Superpowers 플러그인은 설치하지 않았다).
 
@@ -69,6 +71,6 @@ B의 새 라운드는 기존 B 세션에서 `/clear`를 입력한 뒤 위 프롬
 
 ## Advisor
 
-A의 advisor는 기본으로 끈다. A가 같은 검사를 두 번 연속 실패했거나 B가 반려에서 지정하면 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
+A의 advisor는 기본으로 끈다. 쓸지는 B가 판단한다. B가 반려에서 지정하거나, A가 같은 검사를 두 번 연속 실패해 PR에 실패 보고를 남기고 사용자가 B에 판단을 요청한 경우다. B가 필요하다고 적으면 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A는 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
 
 [세션을 에이전트로 실행](https://code.claude.com/docs/en/sub-agents#invoke-subagents-explicitly), [worktree 세션](https://code.claude.com/docs/en/worktrees), [advisor](https://code.claude.com/docs/en/advisor), [플러그인 범위](https://code.claude.com/docs/en/settings)
