@@ -167,56 +167,57 @@ eq(recordApproval({ prompt: 'PR 9 승인', session_id: 'c1' }, { role: () => 'C'
 eq(recordApproval({ prompt: '승인', session_id: 'x1' }, { role: () => '', head: () => 'abc1234', base: () => 'develop', request: () => request }), null);
 fs.rmSync(process.env.CLAUDE_PROJECT_DIR, { recursive: true, force: true });
 
-// 저장소 파일은 A 작업 하위 세션만 고친다. 마더, C, B 평가 하위 세션, 그 밖의 서브에이전트는 막는다
+// 저장소 파일은 A 개발 세션의 주 대화만 고친다. 마더, B, C와 모든 서브에이전트는 막는다
 const edit = (role, file, tool = 'Edit') =>
   (decide({ tool_name: tool, tool_input: { file_path: file }, cwd: process.cwd() }, { role: () => role }) || {}).permissionDecision;
 const d = (tool, tool_input, role, agent_type, extra = {}) =>
   (decide({ tool_name: tool, tool_input, cwd: process.cwd(), agent_type, session_id: 's1', ...extra }, { ...env, role: () => role }) || {}).permissionDecision;
+eq(edit('A', 'src/app.cpp'), undefined);
+eq(edit('A', 'docs/a.md', 'Write'), undefined);
 eq(edit('M', 'src/app.cpp'), 'deny');
+eq(edit('B', 'src/app.cpp'), 'deny');
 eq(edit('C', 'docs/product/spec.md', 'Write'), 'deny');
 eq(edit('M', path.join(os.tmpdir(), 'pr-comment.md'), 'Write'), undefined);
+eq(edit('B', path.join(os.tmpdir(), 'verdict.md'), 'Write'), undefined);
 eq(edit('', 'src/app.cpp'), undefined);
-eq(d('Edit', { file_path: 'src/app.cpp' }, 'M', 'a-worker'), undefined);
-eq(d('Write', { file_path: 'src/app.cpp' }, 'M', 'b-evaluator'), 'deny');
-eq(d('Write', { file_path: 'src/app.cpp' }, '', 'b-evaluator'), 'deny');
+eq(d('Edit', { file_path: 'src/app.cpp' }, 'A', 'general-purpose'), 'deny');
+eq(d('Edit', { file_path: 'src/app.cpp' }, 'A', 'Explore'), 'deny');
+eq(d('Write', { file_path: 'src/app.cpp' }, 'B', 'pr-review-toolkit:pr-test-analyzer'), 'deny');
 eq(d('Edit', { file_path: 'src/app.cpp' }, 'M', 'general-purpose'), 'deny');
 // 상태 기록 폴더는 쓸 수 있지만 머지 승인 기록은 누구도 직접 쓰지 못한다
 eq(d('Write', { file_path: path.join(process.env.CLAUDE_PROJECT_DIR, '.claude', 'session-state', 'ledger.md') }, 'M'), undefined);
+eq(d('Write', { file_path: path.join(process.env.CLAUDE_PROJECT_DIR, '.claude', 'session-state', 'eval-pr9-r1.md') }, 'B'), undefined);
 eq(d('Write', { file_path: '.claude/session-state/merge-approval-7.json' }, 'M'), 'deny');
+eq(d('Write', { file_path: '.claude/session-state/merge-approval-7.json' }, 'A'), 'deny');
 eq(d('Write', { file_path: '.claude/session-state/merge-approval-7.json' }, '', undefined), 'deny');
-// 승인 요청 기록은 마더 주 대화만 쓴다. 허용 폴더는 구분자까지 맞아야 한다 (PR #10 R1-3)
+// 승인 요청 기록은 마더 주 대화만 쓴다 (PR #10 R1-3, R2-1). 허용 폴더는 구분자까지 맞아야 한다
 const reqFile = path.join(process.env.CLAUDE_PROJECT_DIR, '.claude', 'session-state', 'approval-request.json');
 eq(d('Write', { file_path: reqFile }, 'M', 'general-purpose'), 'deny');
-eq(d('Write', { file_path: reqFile }, 'M', 'a-worker'), 'deny');
+eq(d('Write', { file_path: reqFile }, 'A'), 'deny');
+eq(d('Write', { file_path: reqFile }, 'B'), 'deny');
+eq(d('Write', { file_path: reqFile }, 'C'), 'deny');
 eq(d('Write', { file_path: reqFile }, 'M'), undefined);
 eq(d('Write', { file_path: reqFile }, 'M', 'mother'), undefined);
 eq(d('Write', { file_path: path.join(os.tmpdir() + 'X', 'a.md') }, 'M'), 'deny');
 eq(d('Write', { file_path: '.claude/session-stateX/a.md' }, 'M'), 'deny');
-// A 작업·B 평가 하위 세션은 마더의 주 대화만 띄운다
-eq(d('Agent', { subagent_type: 'a-worker' }, 'M'), undefined);
-eq(d('Agent', { subagent_type: 'b-evaluator' }, 'M'), undefined);
-eq(d('Agent', { subagent_type: 'a-worker' }, 'M', 'mother'), undefined);
-eq(d('Agent', { subagent_type: 'a-worker' }, 'C'), 'deny');
-eq(d('Agent', { subagent_type: 'b-evaluator' }, 'C', 'planner'), 'deny');
-eq(d('Agent', { subagent_type: 'a-worker' }, ''), 'deny');
-eq(d('Agent', { subagent_type: 'b-evaluator' }, ''), 'deny');
-// 하위 세션은 서브에이전트를 거쳐 다시 띄우지 못한다 (PR #8 R1-1). A 작업 하위 세션은 아무것도 띄우지 않는다
-eq(d('Agent', { subagent_type: 'a-worker' }, 'M', 'a-worker'), 'deny');
-eq(d('Agent', { subagent_type: 'b-evaluator' }, 'M', 'b-evaluator'), 'deny');
-eq(d('Agent', { subagent_type: 'a-worker' }, 'M', 'general-purpose'), 'deny');
-eq(d('Agent', { subagent_type: 'b-evaluator' }, 'M', 'Explore'), 'deny');
-eq(d('Agent', { subagent_type: 'Explore' }, 'M', 'a-worker'), 'deny');
-eq(d('Agent', { subagent_type: 'pr-review-toolkit:pr-test-analyzer' }, 'M', 'b-evaluator'), undefined);
+// A·B는 상시 세션이다. 역할 파일 이름으로는 누구도 서브에이전트를 띄우지 못한다
+for (const who of [['M'], ['M', 'mother'], ['A'], ['B'], ['C'], [''], ['M', 'general-purpose']]) {
+  eq(d('Agent', { subagent_type: 'a-worker' }, ...who), 'deny', `a-worker by ${who}`);
+  eq(d('Agent', { subagent_type: 'b-evaluator' }, ...who), 'deny', `b-evaluator by ${who}`);
+}
+// 그 밖의 서브에이전트(탐색, 리뷰 에이전트)는 막지 않는다
+eq(d('Agent', { subagent_type: 'pr-review-toolkit:pr-test-analyzer' }, 'B'), undefined);
+eq(d('Agent', { subagent_type: 'Explore' }, 'A'), undefined);
 eq(d('Agent', { subagent_type: 'Explore' }, 'M'), undefined);
 // 머지는 마더의 주 대화만 한다 (승인 기록이 있어도)
 const mergeAs = (role, agent) =>
   (decide({ tool_name: 'Bash', tool_input: { command: merge }, cwd: process.cwd(), agent_type: agent, session_id: 's1', permission_mode: 'auto' }, { ...env, role: () => role, base: () => 'develop', approval: () => fresh }) || {}).permissionDecision;
 eq(mergeAs('M'), undefined);
 eq(mergeAs('M', 'mother'), undefined);
-eq(mergeAs('M', 'b-evaluator'), 'deny');
-eq(mergeAs('M', 'a-worker'), 'deny');
 eq(mergeAs('M', 'general-purpose'), 'deny');
-eq(mergeAs('M', 'pr-review-toolkit:pr-test-analyzer'), 'deny');
+eq(mergeAs('A'), 'deny');
+eq(mergeAs('B'), 'deny');
+eq(mergeAs('B', 'pr-review-toolkit:pr-test-analyzer'), 'deny');
 eq(mergeAs('C'), 'deny');
 eq(mergeAs('C', 'planner'), 'deny');
 eq(mergeAs(''), undefined); // 구조 밖 세션의 주 대화는 승인 검사만 받는다
