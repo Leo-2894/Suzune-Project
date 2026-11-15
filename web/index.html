@@ -21,7 +21,8 @@
 <div id="list" role="log" aria-live="polite"></div>
 <form id="f"><input id="t" autocomplete="off" placeholder="메시지를 입력해" maxlength="1000" autofocus><button id="b">보내기</button></form>
 <script>
-const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+try { if (token) sessionStorage.setItem("suzuneToken", token); else token = sessionStorage.getItem("suzuneToken") || ""; } catch (e) {}  // F5 새로고침 뒤에도 같은 창에서 이어 쓴다
 history.replaceState(null, "", location.pathname);  // 주소창·기록에 토큰을 남기지 않는다
 const list = document.getElementById("list"), t = document.getElementById("t"), b = document.getElementById("b");
 function add(cls, text) {

@@ -30,8 +30,10 @@ std::string jsonEscape(const std::string& s) {
     return o;
 }
 
+// 난수 생성 실패 시 빈 문자열을 돌려준다. 호출한 쪽이 서버를 시작하지 않아야 한다.
 std::string randomToken() {
-    unsigned char raw[16]; BCryptGenRandom(nullptr, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    unsigned char raw[16] = {};
+    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG))) return {};
     char hex[33]; for (int i = 0; i < 16; ++i) std::snprintf(hex + i * 2, 3, "%02x", raw[i]);
     return hex;
 }
@@ -125,6 +127,7 @@ bool openAppWindow(const std::string& url) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    SetConsoleOutputCP(CP_UTF8);  // 인자 오류 메시지도 UTF-8 로 출력한다
     bool fail = false, open = true; unsigned port = 8765;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -136,23 +139,29 @@ int main(int argc, char** argv) {
             port = static_cast<unsigned>(std::stoul(n));
         } else { std::fprintf(stderr, "지원하지 않는 옵션: %s\n", a.c_str()); return 2; }
     }
-    SetConsoleOutputCP(CP_UTF8);
     WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) { std::fprintf(stderr, "네트워크 초기화 실패\n"); return 1; }
     SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (l == INVALID_SOCKET) { std::fprintf(stderr, "소켓을 만들지 못했어. (오류 %d)\n", WSAGetLastError()); return 1; }
     BOOL excl = TRUE; setsockopt(l, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*>(&excl), sizeof excl);
     sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons(static_cast<u_short>(port));
-    if (l == INVALID_SOCKET || bind(l, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == SOCKET_ERROR || listen(l, 8) == SOCKET_ERROR) {
-        std::fprintf(stderr, "포트 %u 가 사용 중이야. 다른 프로세스는 건드리지 않았어. --port=N 으로 다른 포트를 써.\n", port);
+    if (bind(l, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == SOCKET_ERROR || listen(l, 8) == SOCKET_ERROR) {
+        int e = WSAGetLastError();
+        if (e == WSAEADDRINUSE) std::fprintf(stderr, "포트 %u 가 사용 중이야. 다른 프로세스는 건드리지 않았어. --port=N 으로 다른 포트를 써.\n", port);
+        else std::fprintf(stderr, "포트 %u 를 열지 못했어. (오류 %d) --port=N 으로 다른 포트를 써.\n", port, e);
         return 1;
     }
     auto provider = std::make_shared<MockProvider>(fail);
-    const std::string token = randomToken(), authority = "127.0.0.1:" + std::to_string(port), index = exeDir() + "\\web\\index.html";
+    const std::string token = randomToken();
+    if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
+    const std::string authority = "127.0.0.1:" + std::to_string(port), index = exeDir() + "\\web\\index.html";
     const std::string url = "http://" + authority + "/#token=" + token;
     std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", fail ? "모의 실패 모드" : "모의 응답 모드", url.c_str());
     std::fflush(stdout);
     if (open && !openAppWindow(url)) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
     for (;;) {
-        SOCKET c = accept(l, nullptr, nullptr); if (c == INVALID_SOCKET) continue;
-        std::thread([c, provider, authority, token, index] { handle(c, *provider, authority, token, index); }).detach();
+        SOCKET c = accept(l, nullptr, nullptr);
+        if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
+        try { std::thread([c, provider, authority, token, index] { handle(c, *provider, authority, token, index); }).detach(); }
+        catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
     }
 }
