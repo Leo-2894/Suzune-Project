@@ -17,7 +17,7 @@
 `cmake`가 PATH에 없으므로 개발자 환경을 거친다. `build.cmd`는 아래를 한 번에 한다.
 
 ```bat
-call "C:\Program Files\Microsoft Visual Studio8\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+call "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build --output-on-failure
