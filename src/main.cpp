@@ -1,0 +1,158 @@
+// 로컬 웹 UI 채팅 서버. 참고: CPP_A web_server.hpp (소켓 바인드·SO_EXCLUSIVEADDRUSE·요청 처리 개념), 코드는 새로 작성.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <bcrypt.h>
+#include <cstdio>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <thread>
+#include "chat.hpp"
+#include "guard.hpp"
+
+namespace {
+
+std::string lower(std::string s) { for (auto& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c))); return s; }
+std::string trim(const std::string& s) {
+    auto a = s.find_first_not_of(" \t\r\n"); if (a == std::string::npos) return {};
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+
+std::string jsonEscape(const std::string& s) {
+    std::string o;
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
+        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += static_cast<char>(c);  // UTF-8 바이트는 그대로 둔다
+    }
+    return o;
+}
+
+std::string randomToken() {
+    unsigned char raw[16]; BCryptGenRandom(nullptr, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    char hex[33]; for (int i = 0; i < 16; ++i) std::snprintf(hex + i * 2, 3, "%02x", raw[i]);
+    return hex;
+}
+
+bool readRequest(SOCKET s, Request& r) {
+    std::string buf; char tmp[2048]; size_t headEnd;
+    while ((headEnd = buf.find("\r\n\r\n")) == std::string::npos) {
+        if (buf.size() > 16384) return false;
+        int n = recv(s, tmp, sizeof tmp, 0); if (n <= 0) return false;
+        buf.append(tmp, static_cast<size_t>(n));
+    }
+    std::istringstream in(buf.substr(0, headEnd)); std::string line, version;
+    std::getline(in, line); std::istringstream first(line);
+    first >> r.method >> r.path >> version;
+    if (version != "HTTP/1.1" || r.path.empty() || r.path[0] != '/') return false;
+    while (std::getline(in, line)) {
+        auto c = line.find(':'); if (c == std::string::npos || c == 0) return false;
+        r.headers[lower(line.substr(0, c))] = trim(line.substr(c + 1));
+    }
+    size_t len = 0;
+    if (r.headers.count("content-length")) {
+        const auto& v = r.headers["content-length"];
+        if (v.empty() || v.size() > 5 || v.find_first_not_of("0123456789") != std::string::npos) return false;
+        len = std::stoul(v);
+        if (len > 8192) return false;
+    }
+    r.body = buf.substr(headEnd + 4);
+    while (r.body.size() < len) {
+        int n = recv(s, tmp, sizeof tmp, 0); if (n <= 0) return false;
+        r.body.append(tmp, static_cast<size_t>(n));
+    }
+    r.body.resize(len);
+    return true;
+}
+
+void respond(SOCKET s, int code, const char* type, const std::string& body) {
+    const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
+    std::string all = "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type +
+        "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" + body;
+    for (size_t sent = 0; sent < all.size();) {
+        int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return;
+        sent += static_cast<size_t>(n);
+    }
+}
+
+std::string exeDir() {
+    char p[MAX_PATH]; GetModuleFileNameA(nullptr, p, MAX_PATH);
+    std::string s = p; return s.substr(0, s.find_last_of("\\/"));
+}
+
+void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& indexPath) {
+    DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout);
+    Request r;
+    if (readRequest(s, r)) {
+        const char* json = "application/json; charset=utf-8";
+        if (!originAllowed(r, authority)) respond(s, 403, json, R"({"ok":false,"error":"허용되지 않는 요청이야."})");
+        else if (r.method == "GET" && r.path == "/") {
+            std::ifstream f(indexPath, std::ios::binary); std::stringstream ss; ss << f.rdbuf();
+            if (f) respond(s, 200, "text/html; charset=utf-8", ss.str()); else respond(s, 404, json, R"({"ok":false,"error":"화면 파일이 없어."})");
+        } else if (r.method == "POST" && r.path == "/api/chat") {
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else {
+                auto res = handleChat(provider, r.body);
+                respond(s, 200, json, res.ok ? "{\"ok\":true,\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                                             : "{\"ok\":false,\"error\":\"" + jsonEscape(res.text) + "\"}");
+            }
+        } else respond(s, 404, json, R"({"ok":false,"error":"없는 경로야."})");
+    }
+    closesocket(s);
+}
+
+// Edge 우선, 없으면 Chrome 을 --app 창으로 연다. 토큰이 명령줄에 실리는 점은 문서에 적었다.
+bool openAppWindow(const std::string& url) {
+    const char* candidates[] = {
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"};
+    for (auto exe : candidates) {
+        if (GetFileAttributesA(exe) == INVALID_FILE_ATTRIBUTES) continue;
+        std::string cmd = std::string("\"") + exe + "\" --app=\"" + url + "\"";
+        STARTUPINFOA si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+        if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    bool fail = false, open = true; unsigned port = 8765;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--mock-fail") fail = true;
+        else if (a == "--no-open") open = false;
+        else if (a.rfind("--port=", 0) == 0) {
+            auto n = a.substr(7);
+            if (n.empty() || n.size() > 5 || n.find_first_not_of("0123456789") != std::string::npos || std::stoul(n) < 1024 || std::stoul(n) > 65535) { std::fprintf(stderr, "올바른 포트를 지정해.\n"); return 2; }
+            port = static_cast<unsigned>(std::stoul(n));
+        } else { std::fprintf(stderr, "지원하지 않는 옵션: %s\n", a.c_str()); return 2; }
+    }
+    SetConsoleOutputCP(CP_UTF8);
+    WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) { std::fprintf(stderr, "네트워크 초기화 실패\n"); return 1; }
+    SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    BOOL excl = TRUE; setsockopt(l, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*>(&excl), sizeof excl);
+    sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons(static_cast<u_short>(port));
+    if (l == INVALID_SOCKET || bind(l, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == SOCKET_ERROR || listen(l, 8) == SOCKET_ERROR) {
+        std::fprintf(stderr, "포트 %u 가 사용 중이야. 다른 프로세스는 건드리지 않았어. --port=N 으로 다른 포트를 써.\n", port);
+        return 1;
+    }
+    auto provider = std::make_shared<MockProvider>(fail);
+    const std::string token = randomToken(), authority = "127.0.0.1:" + std::to_string(port), index = exeDir() + "\\web\\index.html";
+    const std::string url = "http://" + authority + "/#token=" + token;
+    std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", fail ? "모의 실패 모드" : "모의 응답 모드", url.c_str());
+    std::fflush(stdout);
+    if (open && !openAppWindow(url)) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
+    for (;;) {
+        SOCKET c = accept(l, nullptr, nullptr); if (c == INVALID_SOCKET) continue;
+        std::thread([c, provider, authority, token, index] { handle(c, *provider, authority, token, index); }).detach();
+    }
+}

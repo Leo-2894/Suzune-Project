@@ -8,3 +8,6 @@
 .env
 .env.*
 !.env.example
+
+# CMake 빌드 출력
+/build/
