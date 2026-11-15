@@ -8,9 +8,29 @@
 |---|---|---|
 | 승인 통제 훅 | `node .claude/hooks/guard.test.js` | `.claude/hooks/`나 `.claude/settings.json`을 바꾼 PR |
 | 컨텍스트 훅 | `node .claude/hooks/context.test.js` | `.claude/hooks/context.js`나 훅 설정을 바꾼 PR |
+| 제품 빌드·자동 검사 | `build.cmd` (VS 18 개발자 환경에서 CMake 구성 → 빌드 → `ctest`) | C++ 코드(`src/`, `tests/`)를 바꾼 PR |
+| 자동 검사만 다시 실행 | VS 개발자 환경에서 `ctest --test-dir build --output-on-failure` | 빌드 후 |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 
-제품의 빌드·테스트 명령은 아직 없다. 기술 스택을 정한 첫 구현 PR에서 이 표에 등록한다.
+## 채팅 앱 빌드·실행·수동 검사 (SZ-01)
+
+`cmake`가 PATH에 없으므로 개발자 환경을 거친다. `build.cmd`는 아래를 한 번에 한다.
+
+```bat
+call "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+| 시나리오 | 실행 | 기대 결과 |
+|---|---|---|
+| 정상 응답 (CHAT-01) | `build\suzune.exe` | Edge(없으면 Chrome) 앱 창이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
+| 모의 실패 (CHAT-02) | `build\suzune.exe --mock-fail` | 메시지를 보내면 내 메시지는 남고 `실패: …` 상태가 보인다. |
+| 접근 제한 (CHAT-05) | `build\suzune.exe --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
+| 포트 충돌 | 같은 포트로 두 번 실행 | 둘째 실행이 오류를 내고 종료한다. 다른 프로세스는 종료하지 않는다. `--port=N`으로 포트를 바꾼다(기본 8765). |
+
+알려진 제한: 앱 창을 여는 명령줄에 이번 실행의 토큰이 들어가므로 같은 PC의 같은 사용자 프로세스는 볼 수 있다. 외부에서는 접근되지 않는다. 토큰은 창의 sessionStorage에도 남아 새로고침(F5) 뒤에도 쓰이며 창을 닫으면 사라진다.
 
 ## 검증 종류
 
