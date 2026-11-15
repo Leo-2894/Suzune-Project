@@ -48,8 +48,8 @@ const fired = stop('m1', transcript('a50', 500000));
 assert.strictEqual(fired.decision, 'block');
 assert.match(fired.reason, /컨텍스트 50%/);
 assert.match(fired.reason, /ledger\.md/);
-assert.match(fired.reason, /인수하지 않은 하위 세션/);
-assert.match(fired.reason, /하위 세션이 아직 실행 중이거나 결과를 인수하지 않았다/);
+assert.match(fired.reason, /아직 인수하지 않은 결과/);
+assert.match(fired.reason, /A·B에 보낸 배정이 진행 중이거나 결과를 인수하지 않았다/);
 assert.match(fired.reason, /입력 요청: 이 세션에 \/compact/);
 assert.match(fired.reason, /사용자가 입력한다[\s\S]*PushNotification/);
 // 같은 구간의 반복 이벤트는 다시 실행하지 않는다
@@ -59,13 +59,13 @@ assert.strictEqual(stop('m1', transcript('a61', 610000)).decision, 'block');
 // 기준 아래로 내려갔다가 다시 넘으면 새로 알린다
 assert.strictEqual(stop('m1', transcript('a30', 300000)), null);
 assert.strictEqual(stop('m1', transcript('a55', 550000)).decision, 'block');
-// 훅이 이어 붙인 턴, 실행 중인 하위 세션, 측정 불가는 건너뛴다
+// 훅이 이어 붙인 턴, 실행 중인 백그라운드 작업, 측정 불가는 건너뛴다
 start('m2', 'M');
 assert.strictEqual(stop('m2', transcript('a70', 700000), { stop_hook_active: true }), null);
 assert.strictEqual(stop('m2', transcript('a70', 700000), { background_tasks: [{ id: 't' }] }), null);
 assert.strictEqual(stop('m2', transcript('unknown2', 700000, 'my-gateway-model')), null);
 assert.strictEqual(JSON.parse(fs.readFileSync(path.join(stateDir, 'm2.json'), 'utf8')).note, '측정 불가');
-// 하위 세션의 이벤트에는 관여하지 않는다 (a-worker, b-evaluator, 일반 서브에이전트)
+// 서브에이전트의 이벤트에는 관여하지 않는다 (a-worker, b-evaluator, 일반 서브에이전트)
 for (const agent of ['a-worker', 'b-evaluator', 'general-purpose']) {
   assert.strictEqual(stop('m2', transcript('sub', 800000), { agent_type: agent }), null, agent);
   assert.strictEqual(handle('precompact', { session_id: 'm2', cwd: tmp, agent_type: agent }), null, agent);
@@ -81,7 +81,7 @@ fs.writeFileSync(path.join(stateDir, 'ledger.md'), '| #9 | 1 | feat/x → develo
 const restored = handle('sessionstart', { session_id: 'm3', cwd: tmp, source: 'compact' });
 assert.match(restored.hookSpecificOutput.additionalContext, /세션 M\(마더\)다/);
 assert.match(restored.hookSpecificOutput.additionalContext, /#10 \| abc1234 \| 2 \| 승인 대기/);
-assert.match(restored.hookSpecificOutput.additionalContext, /대조 전에는 하위 세션을 띄우거나 게시·머지를 하지 않는다/);
+assert.match(restored.hookSpecificOutput.additionalContext, /대조 전에는 배정, 게시, 머지를 하지 않는다/);
 const again = stop('m3', transcript('b66', 660000));
 assert.match(again.reason, /다시 압축하지 않는다/);
 assert.strictEqual(stop('m3', transcript('b80', 800000)), null);

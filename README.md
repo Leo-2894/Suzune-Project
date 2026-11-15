@@ -33,4 +33,4 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 | [검증 계획](docs/operations/verification.md) | 검사 명령과 증거를 정할 때 |
 | [첫 작업 제안](docs/operations/first-task.md) | 기술 스택과 첫 제품 PR을 논의할 때 |
 
-양식은 [작업 명세](.github/ISSUE_TEMPLATE/task-spec.md)(Issue), [PR](.github/pull_request_template.md)(제출과 평가 요청), [B 판정](docs/templates/review-decision.md)(PR 댓글), [하위 세션 결과](docs/templates/handoff.md)다.
+양식은 [작업 명세](.github/ISSUE_TEMPLATE/task-spec.md)(Issue), [PR](.github/pull_request_template.md)(제출과 평가 요청), [B 판정](docs/templates/review-decision.md)(PR 댓글), [인수 양식](docs/templates/handoff.md)다.

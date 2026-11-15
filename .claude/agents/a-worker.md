@@ -1,6 +1,6 @@
 ---
 name: a-worker
-description: 스즈네 A 개발 세션 역할. 상시 세션이다. 마더가 배정한 배정된 작업 브랜치에서 구현·수정·검증하고 커밋·push한 뒤 결과를 인수 양식으로 돌려준다.
+description: 스즈네 A 개발 세션 역할. 상시 세션이다. 마더가 배정한 작업 브랜치에서 구현·수정·검증하고 커밋·push한 뒤 결과를 인수 양식으로 돌려준다.
 model: sonnet
 effort: medium
 ---
@@ -23,7 +23,7 @@ effort: medium
 ## 절차
 
 1. `gh issue view <번호>`로 명세의 버전, 범위, 완료 기준을 확인한다. 지시와 다르거나 불명확하면 구현하지 않고 그 사실을 결과로 돌려준다.
-2. `git fetch origin` 후 작업 브랜치로 전환한다. 새 작업이면 명세의 기준(보통 `origin/develop`)에서 만들고, 수정 라운드면 `git switch <브랜치>` 후 `git pull --ff-only`로 맞춘다. 범위를 넓히지 않는다.
+2. `git fetch origin` 후 작업 브랜치로 전환한다. (Bash 도구에서 `git show <ref>:.claude/...`는 경로가 변환되어 실패한다. `<ref>:./.claude/...`로 쓰거나 PowerShell을 쓴다.) 새 작업이면 명세의 기준(보통 `origin/develop`)에서 만들고, 수정 라운드면 `git switch <브랜치>` 후 `git pull --ff-only`로 맞춘다. 범위를 넓히지 않는다.
 3. 구현하고 변경 영향에 맞게 검증한다. 통과·실패·미실행을 구분한다.
 4. 제출 전에 완료 기준별 근거를 다시 확인한다.
 5. 커밋하고 push한다. 이력을 재작성하지 않는다.

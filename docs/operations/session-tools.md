@@ -125,6 +125,6 @@ C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다
 
 ## Advisor
 
-advisor는 기본으로 끈다. 필요한지는 B 평가 세션이 판단한다. 판정에서 지정하거나, A 개발 세션이 같은 검사를 두 번 연속 실패해 PR에 실패 근거와 자문 질문을 남기고 마더가 그 자료로 B의 판단을 받은 경우다. B가 필요하다고 판정하면 마더가 알림을 보내고, 사용자가 마더 세션에서 `/advisor opus`를 입력한다. 이 설정이 그 세션의 하위 세션에도 적용되는지는 확인하지 않았다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A 개발 세션은 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
+advisor는 기본으로 끈다. 필요한지는 B 평가 세션이 판단한다. 판정에서 지정하거나, A 개발 세션이 같은 검사를 두 번 연속 실패해 PR에 실패 근거와 자문 질문을 남기고 마더가 그 자료로 B의 판단을 받은 경우다. B가 필요하다고 판정하면 마더가 알림을 보내고, 사용자가 A 세션에서 `/advisor opus`를 입력한다. 이 설정은 사용자 설정에 저장되어 다른 세션에도 적용되므로 수정 제출 뒤 `/advisor off`를 입력한다. 자문 시점은 모델이 정하므로 A 개발 세션은 실제 자문 여부와 반영 근거를 PR에 적는다. 구독 사용량에 포함되며 별도 API 과금으로 바꾸지 않는다. 이 계정에서 advisor가 실제로 켜지는지는 확인하지 않았다(실험 기능).
 
 [세션을 에이전트로 실행](https://code.claude.com/docs/en/sub-agents#invoke-subagents-explicitly), [worktree 세션](https://code.claude.com/docs/en/worktrees), [advisor](https://code.claude.com/docs/en/advisor), [플러그인 범위](https://code.claude.com/docs/en/settings)

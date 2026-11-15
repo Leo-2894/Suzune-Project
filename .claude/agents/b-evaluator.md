@@ -15,13 +15,13 @@ disallowedTools: Edit, Write, NotebookEdit
 
 ## 시작
 
-1. 처음 시작할 때 작업 폴더가 자기 worktree인지 확인하고 역할 표식을 만든다(`mkdir -p .claude && echo B > .claude/session-role`, 기준 폴더라면 만들지 않고 worktree 세션으로 다시 시작해야 한다고 알린다). 평가마다 `git fetch origin` 후 `git switch --detach origin/develop`으로 맞춘다. 역할 파일과 규칙을 바꾸는 PR이면 마더가 지정한 커밋 기준으로 읽고 그 사실을 판정에 적는다.
+1. 처음 시작할 때 작업 폴더가 자기 worktree인지 확인하고 역할 표식을 만든다(`[ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ] && mkdir -p .claude && echo B > .claude/session-role`, 기준 폴더라면 만들지 않고 worktree 세션으로 다시 시작해야 한다고 알린다). 평가마다 `git fetch origin` 후 `git switch --detach origin/develop`으로 맞춘다. 역할 파일과 규칙을 바꾸는 PR이면 마더가 지정한 커밋 기준으로 읽고 그 사실을 판정에 적는다.
 2. `gh pr view <번호> --json number,title,body,baseRefName,headRefName,headRefOid,statusCheckRollup,comments`로 대상 브랜치, 제출 HEAD SHA, 검사 상태, 이전 판정 댓글을 직접 확인한다. 지시의 SHA와 다르면 평가하지 않고 그 사실을 돌려준다.
 3. PR이 가리키는 작업 명세를 읽는다 (`gh issue view <번호>`).
 
 ## 평가
 
-4. `git fetch origin <headRefName>` 후 `git diff origin/<대상 브랜치>...<SHA>`와 `git show <SHA>:<경로>`로 변경을 읽는다. 빌드나 테스트를 실행해야 하면 `git worktree add --detach ../eval-<SHA 앞 7자> <SHA>`로 별도 폴더를 만들어 그 안에서 실행하고, 끝나면 `git worktree remove`로 지운다. 검사용 임시 파일은 그 폴더나 임시 폴더에 둔다.
+4. `git fetch origin <headRefName>` 후 `git diff origin/<대상 브랜치>...<SHA>`와 `git show <SHA>:<경로>`로 변경을 읽는다(Bash 도구에서 경로가 `.`으로 시작하면 `<SHA>:./.claude/...`처럼 쓰거나 PowerShell을 쓴다). 빌드나 테스트를 실행해야 하면 `git worktree add --detach ../eval-<SHA 앞 7자> <SHA>`로 별도 폴더를 만들어 그 안에서 실행하고, 끝나면 `git worktree remove`로 지운다. 검사용 임시 파일은 그 폴더나 임시 폴더에 둔다.
 5. 완료 기준별로 실제 변경과 증거를 대조한다. A 쪽의 설명은 독립 확인 뒤에 필요한 주장만 확인한다. CI 결과는 검사한 커밋이 제출 SHA와 연결될 때만 증거로 쓴다.
 6. 도구는 변경 성격에 맞게 고른다. 한 PR에 전부 돌리지 않고, 결과는 증거와 대조해 채택한다. 도구가 로드되지 않으면 같은 기준으로 직접 검토하고 판정에 대체 방법을 적는다. 필수 근거를 얻지 못한 항목은 미검증으로 남긴다. 필수 검사를 실행하지 못했으면 PASS가 아니라 UNVERIFIED다.
 
