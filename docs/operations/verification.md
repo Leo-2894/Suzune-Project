@@ -10,6 +10,7 @@
 | 컨텍스트 훅 | `node .claude/hooks/context.test.js` | `.claude/hooks/context.js`나 훅 설정을 바꾼 PR |
 | 제품 빌드·자동 검사 | `build.cmd` (VS 18 개발자 환경에서 CMake 구성 → 빌드 → `ctest`) | C++ 코드(`src/`, `tests/`)를 바꾼 PR |
 | 자동 검사만 다시 실행 | VS 개발자 환경에서 `ctest --test-dir build --output-on-failure` | 빌드 후 |
+| Ollama 공급자 자동 검사 | `build.cmd`의 `chat_tests`(가짜 HTTP 계층, 실제 호출 없음) | `src/chat.hpp` 공급자를 바꾼 PR |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 
 ## 채팅 앱 빌드·실행·수동 검사 (SZ-01)
@@ -25,10 +26,15 @@ ctest --test-dir build --output-on-failure
 
 | 시나리오 | 실행 | 기대 결과 |
 |---|---|---|
-| 정상 응답 (CHAT-01) | `build\suzune.exe` | Edge(없으면 Chrome) 앱 창이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
+| 정상 응답 (CHAT-01) | `build\suzune.exe --mock` | Edge(없으면 Chrome) 앱 창이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
 | 모의 실패 (CHAT-02) | `build\suzune.exe --mock-fail` | 메시지를 보내면 내 메시지는 남고 `실패: …` 상태가 보인다. |
-| 접근 제한 (CHAT-05) | `build\suzune.exe --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
+| 접근 제한 (CHAT-05) | `build\suzune.exe --mock --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
+| 실제 응답 (NET-01) | `set OLLAMA_API_KEY=<키>` 후 `build\suzune.exe` | 한국어 입력에 GPT-OSS 120B 응답이 표시된다. 키 값은 콘솔·화면 어디에도 없다. 호출은 1~3회, 합계 20회 이내 |
+| 키 없음 (NET-02) | 키 없이 `build\suzune.exe --no-open` 후 `curl`(또는 화면) | `키 없음: …` 실패, 네트워크 호출 없음 |
+| 모의 경로 (NET-04) | `build\suzune.exe --mock` | 키·네트워크 없이 CHAT-01 동작 |
 | 포트 충돌 | 같은 포트로 두 번 실행 | 둘째 실행이 오류를 내고 종료한다. 다른 프로세스는 종료하지 않는다. `--port=N`으로 포트를 바꾼다(기본 8765). |
+
+Ollama Cloud 연결의 근거와 미검증 항목은 [Ollama Cloud 연결](ollama-cloud.md)에 있다.
 
 알려진 제한: 앱 창을 여는 명령줄에 이번 실행의 토큰이 들어가므로 같은 PC의 같은 사용자 프로세스는 볼 수 있다. 외부에서는 접근되지 않는다. 토큰은 창의 sessionStorage에도 남아 새로고침(F5) 뒤에도 쓰이며 창을 닫으면 사라진다.
 

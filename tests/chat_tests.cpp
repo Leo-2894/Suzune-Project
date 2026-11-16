@@ -8,6 +8,16 @@ static int failures = 0;
 
 struct Throwing : ChatProvider { ChatResult reply(const std::string&) override { throw std::runtime_error("x"); } };
 
+// 가짜 HTTP 계층: 받은 요청을 기록하고 미리 정한 응답을 돌려준다. 실제 네트워크는 쓰지 않는다.
+struct FakeHttp : HttpTransport {
+    HttpResponse resp; int calls = 0; std::string auth, body;
+    HttpResponse post(const std::string& a, const std::string& b) override { ++calls; auth = a; body = b; return resp; }
+};
+static HttpResponse http(int status, const std::string& body) { HttpResponse r; r.status = status; r.body = body; return r; }
+static HttpResponse httpErr(HttpResponse::Err e) { HttpResponse r; r.err = e; return r; }
+static const std::string kKey = "sk-test-SECRET-123";
+static bool leaks(const ChatResult& r) { return r.text.find("SECRET") != std::string::npos; }
+
 static Request req(const std::string& host, const std::string& origin, const std::string& auth) {
     Request r; r.method = "POST"; r.path = "/api/chat";
     r.headers["host"] = host;
@@ -42,6 +52,51 @@ int main() {
     CHECK(!apiAllowed(req("evil.example:8765", o, bearer), a, "tok123"));  // 다른 Host
     auto cross = req(a, o, bearer); cross.headers["sec-fetch-site"] = "cross-site";
     CHECK(!apiAllowed(cross, a, "tok123"));
+
+    // NET-02, NET-03: 실패 구분. 재시도 없이 호출은 한 번뿐이고 오류 문구에 키가 없다.
+    {
+        FakeHttp f; OllamaProvider noKey(f, [] { return std::string(); });
+        auto n = handleChat(noKey, "안녕");
+        CHECK(!n.ok && n.text.find("키 없음") != std::string::npos && f.calls == 0);  // 키가 없으면 네트워크를 부르지 않는다
+        OllamaProvider p(f, [] { return kKey; });
+        struct Case { HttpResponse r; const char* want; } cases[] = {
+            {http(401, R"({"error":"unauthorized"})"), "인증 실패"}, {http(403, ""), "인증 실패"},
+            {http(429, R"({"error":"limit"})"), "한도 초과"}, {httpErr(HttpResponse::Err::Connect), "연결 실패"},
+            {httpErr(HttpResponse::Err::Timeout), "시간 초과"}, {http(500, "x"), "서버 오류"},
+            {http(404, R"({"error":"model not found"})"), "서버 오류"},
+            {http(200, "not json"), "응답 형식 오류"}, {http(200, R"({"message":{"role":"assistant"}})"), "응답 형식 오류"}};
+        for (auto& c : cases) {
+            f.calls = 0; f.resp = c.r;
+            auto x = handleChat(p, "안녕");
+            CHECK(!x.ok && x.text.find(c.want) != std::string::npos);
+            CHECK(f.calls == 1);  // 재시도·대체 호출 없음
+            CHECK(!leaks(x));
+        }
+        f.resp = http(500, "echo " + kKey); CHECK(!leaks(handleChat(p, "안녕")));  // 서버 본문을 화면에 내보내지 않는다
+        OllamaProvider badKey(f, [] { return std::string("abc\r\nX-Evil: 1"); });  // 헤더 주입 방지
+        f.calls = 0; CHECK(!handleChat(badKey, "안녕").ok && f.calls == 0);
+    }
+    // NET-01(가짜 계층): 요청 형태, thinking 을 무시하고 content 만 꺼내기, 이스케이프, 길이 상한
+    {
+        FakeHttp f; OllamaProvider p(f, [] { return kKey; });
+        f.resp = http(200, R"({"model":"gpt-oss:120b","message":{"role":"assistant","thinking":"생각 \"content\":\"가짜\"","content":"안녕!\n😀 é"},"done":true})");
+        auto x = handleChat(p, "그는 \"안녕\"이라고 했다\n");
+        CHECK(x.ok && x.text == "안녕!\n\xF0\x9F\x98\x80 \xC3\xA9");
+        CHECK(f.auth == "Bearer " + kKey);
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"user","content":"그는 \"안녕\"이라고 했다\u000a"}]})");
+        CHECK(f.body.find("SECRET") == std::string::npos);  // 요청 본문에 키가 없다
+        f.resp = http(200, R"({"message":{"content":"가","role":"assistant"}})");  // 키 순서 무관
+        CHECK(handleChat(p, "a").text == "가");
+        f.resp = http(200, "{\"message\":{\"content\":\"" + std::string(kMaxReplyBytes + 500, '\xEA') + "\"}}");
+        x = handleChat(p, "a"); CHECK(x.ok && x.text.size() <= kMaxReplyBytes);
+        // 3바이트 한글로 8000바이트 경계가 문자 중간에 걸려도(8000 = 3*2666+2) 온전한 문자만 남긴다
+        std::string han; for (int k = 0; k < 3000; ++k) han += "\xEA\xB0\x80";  // "가"
+        f.resp = http(200, "{\"message\":{\"content\":\"" + han + "\"}}");
+        x = handleChat(p, "a"); CHECK(x.ok && x.text.size() == 3 * 2666 && x.text.compare(0, 3, "\xEA\xB0\x80") == 0);
+        // 너무 긴 키는 "키 없음"이 아니라 형식 오류, 호출 없음
+        OllamaProvider longKey(f, [] { return std::string(kMaxKeyBytes + 1, 'k'); });
+        f.calls = 0; x = handleChat(longKey, "a"); CHECK(!x.ok && x.text.find("형식") != std::string::npos && f.calls == 0);
+    }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
     return failures ? 1 : 0;
