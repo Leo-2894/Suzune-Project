@@ -33,6 +33,8 @@ ctest --test-dir build --output-on-failure
 | 키 없음 (NET-02) | 환경 변수 `OLLAMA_API_KEY`가 없고 `%APPDATA%\Suzune\key.env`도 없는 상태로 `build\suzune.exe --no-open` 후 `curl`(또는 화면) | `키 없음: …` 실패, 네트워크 호출 없음 |
 | 키 파일 연결 (KEY-07) | 환경 변수 없이 `%APPDATA%\Suzune\key.env`(한 줄 `OLLAMA_API_KEY=값`)를 두고 `build\suzune.exe` | 한국어 입력에 실제 응답이 표시된다. 호출 1~2회. 키 값은 어디에도 나오지 않는다 |
 | 키 파일 없음·형식 오류 (KEY-03) | 환경 변수와 파일을 모두 없애고 실행 후 메시지 전송. 이어서 잘못된 줄을 가진 파일로 반복 | `키 없음: … key.env …` / `인증 실패: API 키 형식이 올바르지 않아.`, 네트워크 호출 없음 |
+| 인격 선택 (PER-01) | `build\suzune.exe --persona=없는이름 --no-open` 실행 후 메시지 전송(키 불필요). 기본 인격은 키가 있을 때 `build\suzune.exe` | 없는 이름이면 `인격 파일 없음: …`, 호출 없음. 기본은 `personas\suzune.txt` 인격. `--persona=../x`는 오류로 종료(코드 2) |
+| 인격·맥락 (PER-06) | [인격·맥락 확인](persona-check.md)의 시나리오 8개와 판정 양식, 사용자가 직접 판정 | 사용자 판정. 호출 합계 40회 이내, 선불 $20 상한 |
 | 모의 경로 (NET-04) | `build\suzune.exe --mock` | 키·네트워크 없이 CHAT-01 동작 |
 | 포트 충돌 | 같은 포트로 두 번 실행 | 둘째 실행이 오류를 내고 종료한다. 다른 프로세스는 종료하지 않는다. `--port=N`으로 포트를 바꾼다(기본 8765). |
 

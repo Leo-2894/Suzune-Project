@@ -4,8 +4,11 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
+#include "persona.hpp"
 
 struct ChatResult { bool ok; std::string text; };  // ok=false 이면 text 는 사용자에게 보일 실패 사유
 
@@ -144,15 +147,35 @@ inline bool extractContent(const std::string& j, std::string& out) {
     return member("message", [&] { return member("content", [&] { return str(out); }); });
 }
 
+constexpr size_t kMaxHistoryMessages = 10;  // 최근 맥락: 사용자·응답 합계. 새 입력은 따로 더해진다
+constexpr size_t kMaxContextBytes = 24000;  // 맥락 + 새 입력의 합 상한(시스템 메시지 제외). 넘으면 오래된 쌍부터 뺀다
+
 // 실제 공급자. keyFn 은 호출마다 API 키를 돌려준다(환경 변수 OLLAMA_API_KEY). 키는 요청 헤더 외에는 어디에도 쓰지 않는다.
+// persona 는 시작할 때 읽은 인격 상태다. 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. system 이 비어 있으면 시스템 메시지를 보내지 않는다.
+// 맥락은 메모리에만 둔다. 성공한 주고받기(사용자 입력, 응답)만 쌓는다.
 struct OllamaProvider : ChatProvider {
-    OllamaProvider(HttpTransport& http, std::function<std::string()> keyFn) : http_(http), keyFn_(std::move(keyFn)) {}
+    OllamaProvider(HttpTransport& http, std::function<std::string()> keyFn, PersonaState persona = {})
+        : http_(http), keyFn_(std::move(keyFn)), persona_(std::move(persona)) {}
     ChatResult reply(const std::string& input) override {
+        if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         std::string key = keyFn_();
         if (key.empty()) return {false, "키 없음: 환경 변수 OLLAMA_API_KEY 또는 %APPDATA%\\Suzune\\key.env 파일에 키를 넣어."};
         if (key.size() > kMaxKeyBytes) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
         for (unsigned char c : key) if (c <= 0x20 || c >= 0x7F) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
-        std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}]}";
+        std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
+        if (!persona_.system.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(persona_.system) + "\"},";
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            size_t bytes = input.size(), first = 0;
+            for (const auto& m : history_) bytes += m.second.size();
+            while (first < history_.size() && (history_.size() - first > kMaxHistoryMessages || bytes > kMaxContextBytes)) {
+                bytes -= history_[first].second.size() + history_[first + 1].second.size(); first += 2;  // 쌍 단위로 뺀다
+            }
+            for (size_t i = first; i < history_.size(); ++i)
+                msgs += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
+        }
+        msgs += "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
+        std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false,\"messages\":[" + msgs + "]}";
         HttpResponse r = http_.post("Bearer " + key, body);  // 재시도하지 않는다. 대체 모델도 없다.
         using E = HttpResponse::Err;
         if (r.err == E::Timeout) return {false, "시간 초과: 응답이 너무 늦어."};
@@ -167,11 +190,19 @@ struct OllamaProvider : ChatProvider {
             while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
             text.resize(n);
         }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            history_.emplace_back("user", input); history_.emplace_back("assistant", text);
+            while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
+        }
         return {true, text};
     }
 private:
     HttpTransport& http_;
     std::function<std::string()> keyFn_;
+    PersonaState persona_;
+    std::mutex mu_;
+    std::vector<std::pair<std::string, std::string>> history_;  // (role, content). 항상 user, assistant 쌍이라 짝수 개
 };
 
 constexpr size_t kMaxInputBytes = 4000;

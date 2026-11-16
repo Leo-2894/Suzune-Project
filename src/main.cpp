@@ -11,6 +11,7 @@
 #include <thread>
 #include "chat.hpp"
 #include "keyfile.hpp"
+#include "persona.hpp"
 #include "winhttp.hpp"
 #include "guard.hpp"
 
@@ -128,11 +129,15 @@ bool openAppWindow(const std::string& url) {
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);  // 인자 오류 메시지도 UTF-8 로 출력한다
-    bool fail = false, mock = false, open = true; unsigned port = 8765;
+    bool fail = false, mock = false, open = true; unsigned port = 8765; std::string personaName = "suzune";
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
         else if (a == "--mock") mock = true;
+        else if (a.rfind("--persona=", 0) == 0) {
+            personaName = a.substr(10);
+            if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
+        }
         else if (a == "--no-open") open = false;
         else if (a.rfind("--port=", 0) == 0) {
             auto n = a.substr(7);
@@ -153,11 +158,16 @@ int main(int argc, char** argv) {
     }
     WinHttpTransport http;
     std::shared_ptr<ChatProvider> provider;
+    PersonaState persona;
+    if (!mock) {  // 인격 파일은 실행 파일 옆 personas/ 에서 읽는다. 실패해도 서버는 뜨고 메시지마다 구분된 실패를 보인다.
+        persona = loadPersona(exeDir() + "\\personas", personaName);
+        if (!persona.ok()) std::fprintf(stderr, "%s\n", personaErrorText(persona.err).c_str());
+    }
     if (mock) provider = std::make_shared<MockProvider>(fail);
     else provider = std::make_shared<OllamaProvider>(http, [] {  // 호출마다 환경 변수, 없으면 키 파일에서 읽는다. 키는 어디에도 쓰지 않는다
         std::string appdata = envValue("APPDATA");
         return loadApiKey(envValue("OLLAMA_API_KEY"), appdata.empty() ? std::string() : appdata + "\\Suzune\\key.env");
-    });
+    }, persona);
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), index = exeDir() + "\\web\\index.html";
