@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 #include "chat.hpp"
+#include "keyfile.hpp"
 #include "winhttp.hpp"
 #include "guard.hpp"
 
@@ -68,6 +69,14 @@ void respond(SOCKET s, int code, const char* type, const std::string& body) {
         int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return;
         sent += static_cast<size_t>(n);
     }
+}
+
+std::string envValue(const char* name) {  // 없거나 읽지 못하면 빈 문자열
+    DWORD need = GetEnvironmentVariableA(name, nullptr, 0);  // NUL 포함 길이. 없으면 0
+    if (need == 0) return {};
+    std::string k(need, '\0'); DWORD n = GetEnvironmentVariableA(name, k.data(), need);
+    if (n == 0 || n >= need) return {};
+    k.resize(n); return k;
 }
 
 std::string exeDir() {
@@ -145,12 +154,9 @@ int main(int argc, char** argv) {
     WinHttpTransport http;
     std::shared_ptr<ChatProvider> provider;
     if (mock) provider = std::make_shared<MockProvider>(fail);
-    else provider = std::make_shared<OllamaProvider>(http, [] {  // 키는 호출마다 환경 변수에서만 읽고 어디에도 쓰지 않는다
-        DWORD need = GetEnvironmentVariableA("OLLAMA_API_KEY", nullptr, 0);  // NUL 포함 길이. 없으면 0
-        if (need == 0) return std::string();
-        std::string k(need, '\0'); DWORD n = GetEnvironmentVariableA("OLLAMA_API_KEY", k.data(), need);
-        if (n == 0 || n >= need) return std::string();
-        k.resize(n); return k;
+    else provider = std::make_shared<OllamaProvider>(http, [] {  // 호출마다 환경 변수, 없으면 키 파일에서 읽는다. 키는 어디에도 쓰지 않는다
+        std::string appdata = envValue("APPDATA");
+        return loadApiKey(envValue("OLLAMA_API_KEY"), appdata.empty() ? std::string() : appdata + "\\Suzune\\key.env");
     });
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }

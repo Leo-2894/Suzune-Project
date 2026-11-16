@@ -1,7 +1,10 @@
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include "../src/chat.hpp"
 #include "../src/guard.hpp"
+#include "../src/keyfile.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -96,6 +99,40 @@ int main() {
         // 너무 긴 키는 "키 없음"이 아니라 형식 오류, 호출 없음
         OllamaProvider longKey(f, [] { return std::string(kMaxKeyBytes + 1, 'k'); });
         f.calls = 0; x = handleChat(longKey, "a"); CHECK(!x.ok && x.text.find("형식") != std::string::npos && f.calls == 0);
+    }
+
+    // KEY-01~04: 환경 값과 파일 경로를 주입한다. 임시 폴더의 가짜 파일만 쓰고 실제 키 파일 경로는 쓰지 않는다.
+    {
+        namespace fs = std::filesystem;
+        fs::path dir = fs::temp_directory_path() / "suzune_keyfile_test"; fs::create_directories(dir);
+        auto put = [&](const char* name, const std::string& content) { auto p = (dir / name).string(); std::ofstream(p, std::ios::binary) << content; return p; };
+        const std::string FAKE = "fake-KEYVALUE-123";
+        auto env = put("env.env", "OLLAMA_API_KEY=file-should-not-be-read");
+        CHECK(loadApiKey(FAKE, env) == FAKE);                                     // KEY-01 환경 변수 우선
+        CHECK(loadApiKey("", env) == "file-should-not-be-read");                  // KEY-02 기본 형식
+        CHECK(loadApiKey("", put("a.env", "\xEF\xBB\xBF# 주석\r\n\r\n  OLLAMA_API_KEY = \"" + FAKE + "\"  \r\n")) == FAKE);  // BOM, 주석, CRLF, 공백, 따옴표
+        CHECK(loadApiKey("", put("b.env", "OLLAMA_API_KEY='" + FAKE + "'")) == FAKE);  // 작은따옴표, 끝 줄바꿈 없음
+        CHECK(loadApiKey("", (dir / "none.env").string()).empty());              // KEY-03 파일 없음
+        CHECK(loadApiKey("", "").empty());                                        // 경로 없음(APPDATA 없음)
+        const std::string badFiles[] = {"", "# 주석만\n", "OTHER=x\n", "OLLAMA_API_KEY\n", "OLLAMA_API_KEY=\n", "OLLAMA_API_KEY=\"\"\n",
+                                   "OLLAMA_API_KEY=\"abc\n", "OLLAMA_API_KEY=abc\"\n", "OLLAMA_API_KEY='abc\"\n", "OLLAMA_API_KEY=\"\n",  // 짝이 맞지 않는 따옴표
+                                   "OLLAMA_API_KEY=" + std::string(kMaxKeyFileBytes, 'k')};  // 마지막은 크기 상한 초과
+        for (auto& c : badFiles) CHECK(loadApiKey("", put("bad.env", c)) == kBadKeyFile);
+        // 파일에서 읽은 키도 같은 형식 검사를 받고, 오류·응답 문구에 키 값이 없다(KEY-04).
+        FakeHttp f; f.resp = http(401, "{}");
+        auto pf = [&](const std::string& file) { OllamaProvider p(f, [file] { return loadApiKey("", file); }); return handleChat(p, "안녕"); };
+        f.calls = 0; auto x = pf(put("bad.env", "OLLAMA_API_KEY=ab\tcd-KEYVALUE"));
+        CHECK(!x.ok && x.text.find("형식") != std::string::npos && f.calls == 0 && x.text.find("KEYVALUE") == std::string::npos);
+        f.calls = 0; x = pf(put("bad.env", "OLLAMA_API_KEY=" + std::string(kMaxKeyBytes + 1, 'k')));
+        CHECK(!x.ok && x.text.find("형식") != std::string::npos && f.calls == 0);
+        f.calls = 0; x = pf(put("bad.env", std::string(kMaxKeyFileBytes + 1, 'k')));
+        CHECK(!x.ok && x.text.find("형식") != std::string::npos && f.calls == 0);
+        f.calls = 0; x = pf((dir / "none.env").string());
+        CHECK(!x.ok && x.text.find("키 없음") != std::string::npos && x.text.find("key.env") != std::string::npos && f.calls == 0);
+        f.calls = 0; x = pf(put("ok.env", "OLLAMA_API_KEY=" + FAKE));
+        CHECK(!x.ok && x.text.find("인증 실패") != std::string::npos && f.calls == 1 && x.text.find("KEYVALUE") == std::string::npos);
+        CHECK(f.auth == "Bearer " + FAKE);
+        std::error_code ec; fs::remove_all(dir, ec);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
