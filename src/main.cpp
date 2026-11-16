@@ -146,8 +146,11 @@ int main(int argc, char** argv) {
     std::shared_ptr<ChatProvider> provider;
     if (mock) provider = std::make_shared<MockProvider>(fail);
     else provider = std::make_shared<OllamaProvider>(http, [] {  // 키는 호출마다 환경 변수에서만 읽고 어디에도 쓰지 않는다
-        char buf[512]; DWORD n = GetEnvironmentVariableA("OLLAMA_API_KEY", buf, sizeof buf);
-        return n > 0 && n < sizeof buf ? std::string(buf, n) : std::string();
+        DWORD need = GetEnvironmentVariableA("OLLAMA_API_KEY", nullptr, 0);  // NUL 포함 길이. 없으면 0
+        if (need == 0) return std::string();
+        std::string k(need, '\0'); DWORD n = GetEnvironmentVariableA("OLLAMA_API_KEY", k.data(), need);
+        if (n == 0 || n >= need) return std::string();
+        k.resize(n); return k;
     });
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }

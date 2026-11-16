@@ -89,6 +89,13 @@ int main() {
         CHECK(handleChat(p, "a").text == "가");
         f.resp = http(200, "{\"message\":{\"content\":\"" + std::string(kMaxReplyBytes + 500, '\xEA') + "\"}}");
         x = handleChat(p, "a"); CHECK(x.ok && x.text.size() <= kMaxReplyBytes);
+        // 3바이트 한글로 8000바이트 경계가 문자 중간에 걸려도(8000 = 3*2666+2) 온전한 문자만 남긴다
+        std::string han; for (int k = 0; k < 3000; ++k) han += "\xEA\xB0\x80";  // "가"
+        f.resp = http(200, "{\"message\":{\"content\":\"" + han + "\"}}");
+        x = handleChat(p, "a"); CHECK(x.ok && x.text.size() == 3 * 2666 && x.text.compare(0, 3, "\xEA\xB0\x80") == 0);
+        // 너무 긴 키는 "키 없음"이 아니라 형식 오류, 호출 없음
+        OllamaProvider longKey(f, [] { return std::string(kMaxKeyBytes + 1, 'k'); });
+        f.calls = 0; x = handleChat(longKey, "a"); CHECK(!x.ok && x.text.find("형식") != std::string::npos && f.calls == 0);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

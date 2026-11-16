@@ -26,9 +26,9 @@ ctest --test-dir build --output-on-failure
 
 | 시나리오 | 실행 | 기대 결과 |
 |---|---|---|
-| 정상 응답 (CHAT-01) | `build\suzune.exe` | Edge(없으면 Chrome) 앱 창이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
+| 정상 응답 (CHAT-01) | `build\suzune.exe --mock` | Edge(없으면 Chrome) 앱 창이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
 | 모의 실패 (CHAT-02) | `build\suzune.exe --mock-fail` | 메시지를 보내면 내 메시지는 남고 `실패: …` 상태가 보인다. |
-| 접근 제한 (CHAT-05) | `build\suzune.exe --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
+| 접근 제한 (CHAT-05) | `build\suzune.exe --mock --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
 | 실제 응답 (NET-01) | `set OLLAMA_API_KEY=<키>` 후 `build\suzune.exe` | 한국어 입력에 GPT-OSS 120B 응답이 표시된다. 키 값은 콘솔·화면 어디에도 없다. 호출은 1~3회, 합계 20회 이내 |
 | 키 없음 (NET-02) | 키 없이 `build\suzune.exe --no-open` 후 `curl`(또는 화면) | `키 없음: …` 실패, 네트워크 호출 없음 |
 | 모의 경로 (NET-04) | `build\suzune.exe --mock` | 키·네트워크 없이 CHAT-01 동작 |

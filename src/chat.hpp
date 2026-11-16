@@ -50,6 +50,7 @@ struct HttpTransport {
 };
 
 constexpr const char* kOllamaModel = "gpt-oss:120b";  // 직접 API(ollama.com/api/tags 목록)의 식별자
+constexpr size_t kMaxKeyBytes = 256;                  // 이보다 긴 키는 형식 오류로 본다
 constexpr size_t kMaxReplyBytes = 8000;               // 화면에 보낼 응답 길이 상한
 
 // 응답 JSON 에서 message.content(문자열)를 꺼낸다. thinking 등 다른 필드는 값만 건너뛰고 읽지 않는다. 실패하면 false.
@@ -149,6 +150,7 @@ struct OllamaProvider : ChatProvider {
     ChatResult reply(const std::string& input) override {
         std::string key = keyFn_();
         if (key.empty()) return {false, "키 없음: OLLAMA_API_KEY 환경 변수를 설정해."};
+        if (key.size() > kMaxKeyBytes) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
         for (unsigned char c : key) if (c <= 0x20 || c >= 0x7F) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
         std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}]}";
         HttpResponse r = http_.post("Bearer " + key, body);  // 재시도하지 않는다. 대체 모델도 없다.
