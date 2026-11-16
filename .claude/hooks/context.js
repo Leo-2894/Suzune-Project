@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 마더 세션의 컨텍스트 관리 훅. 실제 점유율이 기준(50%) 이상이면 턴 경계에서 작업 기록 갱신과
 // 압축·초기화 요청을 지시하고, 압축·초기화 뒤에는 역할과 작업 기록을 다시 넣어 준다.
-// C, 하위 세션, 역할이 없는 세션에는 아무 동작도 하지 않는다.
+// C, 서브에이전트, 역할이 없는 세션에는 아무 동작도 하지 않는다.
 // 이 훅은 /compact나 /clear를 실행하지 못한다. 실행 수단과 한계는 docs/operations/harness.md에 있다.
 // 사용: node context.js <prompt|stop|precompact|sessionstart>  (훅 입력 JSON은 stdin)
 'use strict';
@@ -13,7 +13,7 @@ const THRESHOLD = 50;
 const REARM_GROWTH = 10; // 같은 구간에서 다시 알리려면 이만큼 더 늘어야 한다
 const WINDOW_1M = /claude-(sonnet-5|opus-5|opus-4-[78]|haiku-5-5|fable)/;
 const MAIN_AGENT_ROLE = { mother: 'M', planner: 'C' };
-// 하위 세션(서브에이전트)은 마더의 작업 폴더에서 돌아 표식이 같다. 그 이벤트에는 관여하지 않는다.
+// 서브에이전트는 마더의 작업 폴더에서 돌아 표식이 같다. 그 이벤트에는 관여하지 않는다.
 const isSub = (agentType) => !!agentType && !MAIN_AGENT_ROLE[agentType];
 
 const git = (cwd, ...args) => {
@@ -111,7 +111,7 @@ function recovery(p, why) {
     `[컨텍스트 복구: ${why}] 너는 세션 M(마더)다. 역할 파일 .claude/agents/mother.md의 '시작과 재시작'을 다시 수행한다.`,
     snap ? `압축 직전 자동 기록(${snap.at}): 브랜치 ${snap.branch || '(detached)'}, HEAD ${snap.head}, 미커밋 변경 ${snap.dirty.length}개${snap.dirty.length ? ` (${snap.dirty.slice(0, 8).join(', ')})` : ''}.` : '',
     record
-      ? `작업 기록(${file})의 끝부분:\n${record}\n기록의 PR·SHA·하위 세션 상태를 실제 상태(git, gh)와 대조한 뒤에 이어 간다. 대조 전에는 하위 세션을 띄우거나 게시·머지를 하지 않는다.`
+      ? `작업 기록(${file})의 끝부분:\n${record}\n기록의 PR·SHA·A·B 배정 상태를 실제 상태(git, gh)와 대조한 뒤에 이어 간다. 대조 전에는 배정, 게시, 머지를 하지 않는다.`
       : `작업 기록 파일(${file})이 없다. 열린 PR과 git 상태에서 현재 작업을 확인한다.`,
   ]
     .filter(Boolean)
@@ -125,9 +125,9 @@ function instruction(m, file, afterCompact) {
   }
   return [
     head,
-    `1. 작업 기록(${file})을 지금 상태로 고친다: 작업·PR·브랜치·제출 SHA·라운드·상태, 실행 중이거나 인수하지 않은 하위 세션, 승인 대기 중인 PR과 SHA, 미완료 검사, 다음 행동. 이 파일은 저장소 밖 로컬 상태라 Bash로 쓴다.`,
+    `1. 작업 기록(${file})을 지금 상태로 고친다: 작업·PR·브랜치·제출 SHA·라운드·상태, A·B에 보낸 배정과 아직 인수하지 않은 결과, 승인 대기 중인 PR과 SHA, 미완료 검사, 다음 행동. 이 파일은 저장소 밖 로컬 상태라 Bash로 쓴다.`,
     '2. 상황을 골라 그대로 한다.',
-    '   - 하위 세션이 아직 실행 중이거나 결과를 인수하지 않았다: 인수한 뒤에 아래 중 하나를 한다. 그 전에는 압축이나 초기화를 요청하지 않는다.',
+    '   - A·B에 보낸 배정이 진행 중이거나 결과를 인수하지 않았다: 인수한 뒤에 아래 중 하나를 한다. 그 전에는 압축이나 초기화를 요청하지 않는다.',
     '   - 같은 작업이 이어진다(수정 라운드, 승인 대기): 응답 끝에 "입력 요청: 이 세션에 /compact"를 한 줄 적고 같은 문구로 알림을 보낸 뒤 멈춘다.',
     '   - 작업이 완료됐고 다음 작업 전이다: 응답 끝에 "입력 요청: 이 세션에 /clear, 이어서 시작 프롬프트"를 적고 같은 문구로 알림을 보낸다. /clear 앞에 /compact를 하지 않는다.',
     '   - 완료 보고나 짧은 확인 하나만 남았다: 그 단계를 먼저 마친다.',
@@ -172,7 +172,7 @@ function handle(event, input) {
 
   if (event === 'stop') {
     if (input.stop_hook_active) return null;
-    if (Array.isArray(input.background_tasks) && input.background_tasks.length) return null; // 실행 중인 하위 세션이 끝난 경계에서 처리한다
+    if (Array.isArray(input.background_tasks) && input.background_tasks.length) return null; // 실행 중인 백그라운드 작업이 끝난 경계에서 처리한다
     const m = measure(input.transcript_path);
     if (!m) {
       writeJson(p.session, { ...state, role, key: p.key, lastPct: null, note: '측정 불가' });

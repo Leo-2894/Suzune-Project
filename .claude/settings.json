@@ -10,7 +10,9 @@
       "Agent(pr-review-toolkit:comment-analyzer)",
       "Agent(pr-review-toolkit:type-design-analyzer)",
       "Agent(mother)",
-      "Agent(planner)"
+      "Agent(planner)",
+      "Agent(a-worker)",
+      "Agent(b-evaluator)"
     ]
   },
   "hooks": {
