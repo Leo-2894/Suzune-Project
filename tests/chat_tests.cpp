@@ -115,6 +115,7 @@ int main() {
         CHECK(loadApiKey("", (dir / "none.env").string()).empty());              // KEY-03 파일 없음
         CHECK(loadApiKey("", "").empty());                                        // 경로 없음(APPDATA 없음)
         const std::string badFiles[] = {"", "# 주석만\n", "OTHER=x\n", "OLLAMA_API_KEY\n", "OLLAMA_API_KEY=\n", "OLLAMA_API_KEY=\"\"\n",
+                                   "OLLAMA_API_KEY=\"abc\n", "OLLAMA_API_KEY=abc\"\n", "OLLAMA_API_KEY='abc\"\n", "OLLAMA_API_KEY=\"\n",  // 짝이 맞지 않는 따옴표
                                    "OLLAMA_API_KEY=" + std::string(kMaxKeyFileBytes, 'k')};  // 마지막은 크기 상한 초과
         for (auto& c : badFiles) CHECK(loadApiKey("", put("bad.env", c)) == kBadKeyFile);
         // 파일에서 읽은 키도 같은 형식 검사를 받고, 오류·응답 문구에 키 값이 없다(KEY-04).

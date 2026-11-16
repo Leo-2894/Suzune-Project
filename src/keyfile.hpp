@@ -2,7 +2,6 @@
 // API 키 읽기: 환경 변수 값이 있으면 그것, 없으면 키 파일(한 줄 OLLAMA_API_KEY=값). 파일은 읽기만 한다.
 // 환경 값과 파일 경로는 호출한 쪽이 넣는다(자동 검사는 가짜 값과 임시 폴더의 가짜 파일을 쓴다).
 #include <fstream>
-#include <iterator>
 #include <string>
 
 constexpr size_t kMaxKeyFileBytes = 1024;
@@ -20,7 +19,9 @@ inline std::string loadApiKey(const std::string& envValue, const std::string& fi
     if (filePath.empty()) return {};
     std::ifstream f(filePath, std::ios::binary);
     if (!f) return {};  // 파일 없음
-    std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string data(kMaxKeyFileBytes + 1, '\0');  // 상한+1바이트까지만 읽는다. 넘으면 형식 오류
+    f.read(data.data(), static_cast<std::streamsize>(data.size()));
+    data.resize(static_cast<size_t>(f.gcount()));
     if (data.size() > kMaxKeyFileBytes) return kBadKeyFile;
     if (data.compare(0, 3, "\xEF\xBB\xBF") == 0) data.erase(0, 3);  // UTF-8 BOM
     size_t pos = 0;
@@ -32,7 +33,11 @@ inline std::string loadApiKey(const std::string& envValue, const std::string& fi
         auto eq = line.find('=');
         if (eq == std::string::npos || trimWs(line.substr(0, eq)) != "OLLAMA_API_KEY") return kBadKeyFile;
         std::string v = trimWs(line.substr(eq + 1));
-        if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) v = trimWs(v.substr(1, v.size() - 2));
+        auto q = [](char c) { return c == '"' || c == '\''; };
+        if (!v.empty() && (q(v.front()) || q(v.back()))) {  // 따옴표는 앞뒤가 같은 것으로 짝이 맞아야 한다
+            if (v.size() < 2 || v.back() != v.front()) return kBadKeyFile;
+            v = trimWs(v.substr(1, v.size() - 2));
+        }
         return v.empty() ? std::string(kBadKeyFile) : v;
     }
     return kBadKeyFile;  // 키 줄이 없는 파일

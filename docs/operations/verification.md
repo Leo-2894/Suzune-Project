@@ -30,7 +30,7 @@ ctest --test-dir build --output-on-failure
 | 모의 실패 (CHAT-02) | `build\suzune.exe --mock-fail` | 메시지를 보내면 내 메시지는 남고 `실패: …` 상태가 보인다. |
 | 접근 제한 (CHAT-05) | `build\suzune.exe --mock --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
 | 실제 응답 (NET-01) | `set OLLAMA_API_KEY=<키>` 후 `build\suzune.exe` | 한국어 입력에 GPT-OSS 120B 응답이 표시된다. 키 값은 콘솔·화면 어디에도 없다. 호출은 1~3회, 합계 20회 이내 |
-| 키 없음 (NET-02) | 키 없이 `build\suzune.exe --no-open` 후 `curl`(또는 화면) | `키 없음: …` 실패, 네트워크 호출 없음 |
+| 키 없음 (NET-02) | 환경 변수 `OLLAMA_API_KEY`가 없고 `%APPDATA%\Suzune\key.env`도 없는 상태로 `build\suzune.exe --no-open` 후 `curl`(또는 화면) | `키 없음: …` 실패, 네트워크 호출 없음 |
 | 키 파일 연결 (KEY-07) | 환경 변수 없이 `%APPDATA%\Suzune\key.env`(한 줄 `OLLAMA_API_KEY=값`)를 두고 `build\suzune.exe` | 한국어 입력에 실제 응답이 표시된다. 호출 1~2회. 키 값은 어디에도 나오지 않는다 |
 | 키 파일 없음·형식 오류 (KEY-03) | 환경 변수와 파일을 모두 없애고 실행 후 메시지 전송. 이어서 잘못된 줄을 가진 파일로 반복 | `키 없음: … key.env …` / `인증 실패: API 키 형식이 올바르지 않아.`, 네트워크 호출 없음 |
 | 모의 경로 (NET-04) | `build\suzune.exe --mock` | 키·네트워크 없이 CHAT-01 동작 |
