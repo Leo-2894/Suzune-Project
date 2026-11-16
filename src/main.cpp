@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 #include "chat.hpp"
+#include "winhttp.hpp"
 #include "guard.hpp"
 
 namespace {
@@ -18,16 +19,6 @@ std::string lower(std::string s) { for (auto& c : s) c = static_cast<char>(tolow
 std::string trim(const std::string& s) {
     auto a = s.find_first_not_of(" \t\r\n"); if (a == std::string::npos) return {};
     return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
-}
-
-std::string jsonEscape(const std::string& s) {
-    std::string o;
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') { o += '\\'; o += static_cast<char>(c); }
-        else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
-        else o += static_cast<char>(c);  // UTF-8 바이트는 그대로 둔다
-    }
-    return o;
 }
 
 // 난수 생성 실패 시 빈 문자열을 돌려준다. 호출한 쪽이 서버를 시작하지 않아야 한다.
@@ -128,10 +119,11 @@ bool openAppWindow(const std::string& url) {
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);  // 인자 오류 메시지도 UTF-8 로 출력한다
-    bool fail = false, open = true; unsigned port = 8765;
+    bool fail = false, mock = false, open = true; unsigned port = 8765;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--mock-fail") fail = true;
+        if (a == "--mock-fail") { fail = true; mock = true; }
+        else if (a == "--mock") mock = true;
         else if (a == "--no-open") open = false;
         else if (a.rfind("--port=", 0) == 0) {
             auto n = a.substr(7);
@@ -150,12 +142,18 @@ int main(int argc, char** argv) {
         else std::fprintf(stderr, "포트 %u 를 열지 못했어. (오류 %d) --port=N 으로 다른 포트를 써.\n", port, e);
         return 1;
     }
-    auto provider = std::make_shared<MockProvider>(fail);
+    WinHttpTransport http;
+    std::shared_ptr<ChatProvider> provider;
+    if (mock) provider = std::make_shared<MockProvider>(fail);
+    else provider = std::make_shared<OllamaProvider>(http, [] {  // 키는 호출마다 환경 변수에서만 읽고 어디에도 쓰지 않는다
+        char buf[512]; DWORD n = GetEnvironmentVariableA("OLLAMA_API_KEY", buf, sizeof buf);
+        return n > 0 && n < sizeof buf ? std::string(buf, n) : std::string();
+    });
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), index = exeDir() + "\\web\\index.html";
     const std::string url = "http://" + authority + "/#token=" + token;
-    std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", fail ? "모의 실패 모드" : "모의 응답 모드", url.c_str());
+    std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b", url.c_str());
     std::fflush(stdout);
     if (open && !openAppWindow(url)) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
     for (;;) {

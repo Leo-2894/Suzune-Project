@@ -7,7 +7,7 @@ if(MSVC)
 endif()
 
 add_executable(suzune src/main.cpp)
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 add_custom_command(TARGET suzune POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:suzune>/web)
