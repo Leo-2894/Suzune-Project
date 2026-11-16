@@ -149,7 +149,7 @@ struct OllamaProvider : ChatProvider {
     OllamaProvider(HttpTransport& http, std::function<std::string()> keyFn) : http_(http), keyFn_(std::move(keyFn)) {}
     ChatResult reply(const std::string& input) override {
         std::string key = keyFn_();
-        if (key.empty()) return {false, "키 없음: OLLAMA_API_KEY 환경 변수를 설정해."};
+        if (key.empty()) return {false, "키 없음: 환경 변수 OLLAMA_API_KEY 또는 %APPDATA%\\Suzune\\key.env 파일에 키를 넣어."};
         if (key.size() > kMaxKeyBytes) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
         for (unsigned char c : key) if (c <= 0x20 || c >= 0x7F) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
         std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}]}";
