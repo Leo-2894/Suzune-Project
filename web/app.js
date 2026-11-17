@@ -37,7 +37,7 @@
 
   function setName(n) {
     name = n; $("persona-name").textContent = n; input.placeholder = n + "에게 말 걸기…";
-    $("working-text").textContent = n + "가 답을 정리하고 있어요";
+    $("working-text").textContent = n + "의 답을 정리하고 있어요";
   }
   function setBusy(b) { busy = b; working.hidden = !b; updateCount(); }
   function showError(msg) { errorBar.hidden = !msg; errorBar.textContent = msg || ""; }
