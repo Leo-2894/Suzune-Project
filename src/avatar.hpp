@@ -1,6 +1,7 @@
 #pragma once
 // 2D 아바타 그림(정지 PNG) 읽기와 검사. 그림은 사용자가 avatars/<이름>/portrait.png 에 직접 넣는다(저장소에는 올리지 않는다).
 // 서버는 시작할 때 한 번 읽고, 요청에서는 파일 이름이나 경로를 받지 않는다.
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -92,7 +93,7 @@ inline std::string jsonStringField(const std::string& j, const std::string& key)
 inline double jsonNumberField(const std::string& j, const std::string& key) {
     size_t p = j.find("\"" + key + "\""); if (p == std::string::npos) return 0;
     p = j.find(':', p); if (p == std::string::npos) return 0;
-    try { double v = std::stod(j.substr(p + 1, 16)); return v < 0 ? 0 : v > 0.5 ? 0.5 : v; } catch (...) { return 0; }
+    try { double v = std::stod(j.substr(p + 1, 16)); if (!std::isfinite(v)) return 0; return v < 0 ? 0 : v > 0.5 ? 0.5 : v; } catch (...) { return 0; }  // nan·inf 는 0(JSON 이 깨지지 않게)
 }
 
 // dirs 를 차례로 찾아 <dir>/<name>/portrait.png 가 있는 첫 폴더를 쓴다. 파일이 없으면 State::None.

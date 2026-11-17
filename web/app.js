@@ -50,10 +50,14 @@
   // ---- 아바타 패널(정지 그림). 움직임·표정은 없다 ----
   const panel = $("avatar-panel"), avImg = $("avatar-img"), avEmpty = $("avatar-empty"), avNote = $("avatar-note");
   let avUrl = null, avLoaded = false;
+  let avPath = "";
+  // 파일 검사를 통과해도 압축 데이터가 깨졌으면 브라우저가 그리지 못한다. 그때도 이유와 경로를 보인다.
+  avImg.addEventListener("error", () => { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 그리지 못했어(파일이 깨졌을 수 있어): " + avPath; avNote.hidden = true; });
   function setPanel(on) { panel.hidden = !on; $("avatar-open").setAttribute("aria-pressed", on ? "true" : "false"); }
   async function loadAvatar(a) {
     if (avLoaded) return;
     avLoaded = true;
+    avPath = a.path || "";
     if (!a.servable) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = a.message || "그림이 없어."; avNote.hidden = true; return; }
     try {
       const r = await fetch("/avatar/portrait", { method: "POST", headers: { "Authorization": "Bearer " + token } });  // 고정 경로 하나. 파일 이름을 보내지 않는다

@@ -414,6 +414,14 @@ int main() {
         { auto av = loadAvatar({root.string()}, "ok"); CHECK(av.label.empty() && av.bottom == 0); }       // portrait.json 없어도 된다
         put(root, "badjson", "portrait.png", png(8, 8, 6)); put(root, "badjson", "portrait.json", "{\"label\":\"\xC7\xD1\xB1\xDB\",\"credit\":\"ok\"}");  // CP949 글자는 버린다(상태 JSON 보호)
         { auto av = loadAvatar({root.string()}, "badjson"); CHECK(av.state == S::Ok && av.label.empty() && av.credit == "ok"); }
+        // R1-1: bottom 이 nan·inf 여도 상태 응답 JSON 이 깨지지 않는다(유한한 수가 아니면 0)
+        for (const char* v : {"nan", "-nan", "NaN", "inf", "-inf", "infinity", "-Infinity", "1e999", "-1e999"}) {
+            const std::string nm = std::string("bj_") + (v[0] == '-' ? "m" : "p") + std::to_string(std::hash<std::string>()(v) % 100000);
+            put(root, nm, "portrait.png", png(8, 8, 6)); put(root, nm, "portrait.json", std::string("{\"label\":\"x\",\"framing\":{\"bottom\": ") + v + "}}");
+            auto av = loadAvatar({root.string()}, nm); PersonaState pp;
+            const std::string sj = statusJson("mock", pp, av, true);
+            CHECK(av.state == S::Ok && av.bottom == 0 && has(sj, "\"bottom\":0.000000}") && !has(sj, "nan") && !has(sj, "NaN") && !has(sj, "inf"));
+        }
         // 상태 응답: 그림 상태, 패널 상태, 안내가 실제 값
         { PersonaState pp; pp.name = "P"; auto avOk = loadAvatar({root.string()}, "ok"); auto none = loadAvatar({root.string()}, "nobody");
           auto sOk = statusJson("mock", pp, avOk, true), sNone = statusJson("mock", pp, none, false);
