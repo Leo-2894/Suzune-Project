@@ -5,6 +5,7 @@
 #include "../src/chat.hpp"
 #include "../src/guard.hpp"
 #include "../src/keyfile.hpp"
+#include "../src/status.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -208,6 +209,26 @@ int main() {
         { FakeHttp g; g.resp = http(200, R"({"message":{"content":"x"}})"); OllamaProvider q(g, [] { return kKey; }, loadPersona(dir.string(), "b"));
           CHECK(handleChat(q, "a").ok && g.body.find("ID-TWO\\u000a\\u000aV\\u000a\\u000aC") != std::string::npos && g.body.find("ID-ONE") == std::string::npos); }
         std::error_code ec2; fs::remove_all(dir, ec2);
+    }
+
+    // UI-04, UI-05: 상태 응답은 실제 실행 모드·모델·인격 상태를 그대로 알리고, 입력 상한은 서버 상한과 같다.
+    {
+        PersonaState okP; okP.name = "N\"1"; okP.system = "s";
+        PersonaState badP; badP.err = PersonaState::Err::NotFound;
+        const std::string lim = "\"maxInputBytes\":" + std::to_string(kMaxInputBytes);
+        CHECK(lim == "\"maxInputBytes\":4000");  // 화면 카운터 기본값(4,000)과 같다
+        auto live = statusJson("live", okP);
+        CHECK(live == "{\"ok\":true,\"mode\":\"live\",\"model\":\"gpt-oss:120b\"," + lim + ",\"persona\":\"N\\\"1\",\"personaError\":\"\"}");
+        auto liveBad = statusJson("live", badP);
+        CHECK(liveBad.find("\"persona\":\"\"") != std::string::npos && liveBad.find("인격 파일 없음") != std::string::npos);
+        CHECK(statusJson("mock", okP) == "{\"ok\":true,\"mode\":\"mock\",\"model\":\"mock\"," + lim + ",\"persona\":\"\",\"personaError\":\"\"}");  // 모의 모드는 인격을 쓰지 않는다
+        CHECK(statusJson("mock-fail", badP).find("\"mode\":\"mock-fail\"") != std::string::npos && statusJson("mock-fail", badP).find("personaError\":\"\"") != std::string::npos);
+        // 서버 상한: 4000바이트까지 통과, 그 이상은 막힌다(화면 카운터와 같은 바이트 기준)
+        MockProvider okM(false);
+        CHECK(handleChat(okM, std::string(kMaxInputBytes, 'a')).ok && !handleChat(okM, std::string(kMaxInputBytes + 1, 'a')).ok);
+        std::string han1333, han1334; for (int k = 0; k < 1334; ++k) { if (k < 1333) han1333 += "\xEA\xB0\x80"; han1334 += "\xEA\xB0\x80"; }  // "가" 3바이트
+        CHECK(han1333.size() == 3999 && handleChat(okM, han1333).ok);   // 한글은 글자 수가 아니라 바이트로 센다(화면 카운터는 TextEncoder 바이트)
+        CHECK(han1334.size() == 4002 && !handleChat(okM, han1334).ok);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

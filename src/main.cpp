@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -12,6 +13,7 @@
 #include "chat.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
+#include "status.hpp"
 #include "winhttp.hpp"
 #include "guard.hpp"
 
@@ -65,7 +67,9 @@ bool readRequest(SOCKET s, Request& r) {
 void respond(SOCKET s, int code, const char* type, const std::string& body) {
     const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
     std::string all = "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type +
-        "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" + body;
+        "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+        "Connection: close\r\n\r\n" + body;
     for (size_t sent = 0; sent < all.size();) {
         int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return;
         sent += static_cast<size_t>(n);
@@ -85,16 +89,25 @@ std::string exeDir() {
     std::string s = p; return s.substr(0, s.find_last_of("\\/"));
 }
 
-void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& indexPath) {
+// 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
+struct Asset { const char* path; const char* file; const char* type; };
+const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app.css", "app.css", "text/css; charset=utf-8"},
+                         {"/app.js", "app.js", "text/javascript; charset=utf-8"}};
+
+void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::string& status) {
     DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout);
     Request r;
     if (readRequest(s, r)) {
         const char* json = "application/json; charset=utf-8";
         if (!originAllowed(r, authority)) respond(s, 403, json, R"({"ok":false,"error":"허용되지 않는 요청이야."})");
-        else if (r.method == "GET" && r.path == "/") {
-            std::ifstream f(indexPath, std::ios::binary); std::stringstream ss; ss << f.rdbuf();
-            if (f) respond(s, 200, "text/html; charset=utf-8", ss.str()); else respond(s, 404, json, R"({"ok":false,"error":"화면 파일이 없어."})");
+        else if (r.method == "GET" && std::any_of(std::begin(kAssets), std::end(kAssets), [&](const Asset& a) { return r.path == a.path; })) {
+            const Asset& a = *std::find_if(std::begin(kAssets), std::end(kAssets), [&](const Asset& x) { return r.path == x.path; });
+            std::ifstream f(webDir + "\\" + a.file, std::ios::binary); std::stringstream ss; ss << f.rdbuf();
+            if (f) respond(s, 200, a.type, ss.str()); else respond(s, 404, json, R"({"ok":false,"error":"화면 파일이 없어."})");
+        } else if (r.method == "POST" && r.path == "/api/status") {  // 상태줄용. 채팅과 같은 출처·토큰 검사를 거친다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else respond(s, 200, json, status);
         } else if (r.method == "POST" && r.path == "/api/chat") {
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
@@ -170,7 +183,8 @@ int main(int argc, char** argv) {
     }, persona);
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
-    const std::string authority = "127.0.0.1:" + std::to_string(port), index = exeDir() + "\\web\\index.html";
+    const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
+    const std::string status = statusJson(mock ? (fail ? "mock-fail" : "mock") : "live", persona);
     const std::string url = "http://" + authority + "/#token=" + token;
     std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b", url.c_str());
     std::fflush(stdout);
@@ -178,7 +192,7 @@ int main(int argc, char** argv) {
     for (;;) {
         SOCKET c = accept(l, nullptr, nullptr);
         if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
-        try { std::thread([c, provider, authority, token, index] { handle(c, *provider, authority, token, index); }).detach(); }
+        try { std::thread([c, provider, authority, token, webDir, status] { handle(c, *provider, authority, token, webDir, status); }).detach(); }
         catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
     }
 }
