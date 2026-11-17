@@ -1,13 +1,15 @@
 // 채팅 화면. 인라인 스크립트 없이 /app.js 만 쓴다(서버가 CSP 로 막는다). 외부 주소를 부르지 않는다.
+// 화면 구성은 CPP_A web/index.html 을 따르되, 이 저장소 서버가 하는 일(채팅, 상태)만 연결한다. 준비 중인 요소는 disabled 라 아무 호출도 하지 않는다.
 (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
   try { if (token) sessionStorage.setItem("suzuneToken", token); else token = sessionStorage.getItem("suzuneToken") || ""; } catch (e) {}  // F5 새로고침 뒤에도 같은 창에서 이어 쓴다
   history.replaceState(null, "", location.pathname);  // 주소창·기록에 토큰을 남기지 않는다
 
   const $ = (id) => document.getElementById(id);
-  const log = $("log"), input = $("input"), form = $("form"), send = $("send"), count = $("count"), toBottom = $("to-bottom"), working = $("working");
+  const log = $("messages"), input = $("message-input"), form = $("chat-form"), send = $("send-button"), count = $("byte-count"),
+        toBottom = $("scroll-bottom"), working = $("working"), errorBar = $("error");
   const enc = new TextEncoder();
-  let maxBytes = 4000, speaker = "스즈네", busy = false;  // 서버 상태를 받기 전의 기본값. 서버 상한과 같은 값이다.
+  let maxBytes = 4000, name = "스즈네", busy = false;  // 서버 상태를 받기 전의 기본값. 서버 상한과 같은 값이다.
 
   const bytes = (s) => enc.encode(s).length;
   const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -20,10 +22,10 @@
     send.disabled = busy || n === 0 || n > maxBytes;
   }
 
-  function add(kind, who, text) {
-    const follow = atBottom() || kind === "user";
-    const d = document.createElement("div"); d.className = "entry " + kind;
-    if (kind === "fail") d.setAttribute("role", "alert");
+  function add(cls, who, text) {
+    const follow = atBottom() || cls === "user";
+    const d = document.createElement("div"); d.className = "entry " + cls;
+    if (cls.includes("failed")) d.setAttribute("role", "alert");
     const head = document.createElement("div"); head.className = "entry-head";
     const w = document.createElement("span"); w.className = "speaker"; w.textContent = who;
     const t = document.createElement("time"); t.textContent = hhmm();
@@ -33,7 +35,12 @@
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
 
+  function setName(n) {
+    name = n; $("persona-name").textContent = n; input.placeholder = n + "에게 말 걸기…";
+    $("working-text").textContent = n + "가 답을 정리하고 있어요";
+  }
   function setBusy(b) { busy = b; working.hidden = !b; updateCount(); }
+  function showError(msg) { errorBar.hidden = !msg; errorBar.textContent = msg || ""; }
 
   async function post(path, body) {
     const r = await fetch(path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body });
@@ -44,16 +51,22 @@
     try {
       const s = await post("/api/status", "");
       if (!s.ok) throw new Error("status");
-      $("dot").className = "dot online"; $("conn").textContent = "연결됨";
+      $("connection-dot").className = "dot online"; $("connection").textContent = "연결됨";
       $("model").textContent = s.model;
-      const badge = $("badge-mode"); badge.hidden = false;
-      badge.textContent = s.mode === "live" ? "LIVE" : s.mode === "mock-fail" ? "MOCK-FAIL" : "MOCK";
-      badge.className = "badge " + (s.mode === "live" ? "live" : s.mode === "mock-fail" ? "fail" : "mock");
+      const live = s.mode === "live", badge = $("badge-mode"); badge.hidden = false;
+      badge.textContent = live ? "LIVE" : s.mode === "mock-fail" ? "MOCK-FAIL" : "MOCK";
+      badge.className = "mode-badge " + (live ? "live" : s.mode === "mock-fail" ? "fail" : "mock");
+      // 문구는 실제 동작을 따른다: 라이브는 클라우드로 전송, 모의는 어디로도 보내지 않는다.
+      $("welcome-note").textContent = live ? "대화는 Ollama Cloud(" + s.model + ")로 전송되며 이 앱은 대화를 저장하지 않습니다."
+                                           : "모의 모드입니다. 대화는 어디로도 전송되지 않고 저장되지 않습니다.";
+      $("private-label").replaceChildren(live ? "OLLAMA CLOUD" : "MOCK MODE", document.createElement("br"), live ? "UNSAVED SESSION" : "NO TRANSMISSION");
+      $("footnote-text").textContent = live ? "대화는 Ollama Cloud로 전송 · 앱은 대화를 저장하지 않음 · Powered by " + s.model
+                                            : "모의 모드 · 전송과 저장 없음";
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
-      if (s.persona) speaker = s.persona;  // 인격 파일의 name 이 있으면 우선한다
-      const pe = $("persona-error"); pe.hidden = !s.personaError; pe.textContent = s.personaError || "";
+      if (s.persona) setName(s.persona);  // 인격 파일의 name 이 있으면 우선한다
+      showError(s.personaError);
     } catch (_) {
-      $("dot").className = "dot offline"; $("conn").textContent = "연결 끊김";
+      $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";
     }
     updateCount();
   }
@@ -61,11 +74,11 @@
   async function submit() {
     const text = input.value.trim();
     if (busy || !text || bytes(text) > maxBytes) return;
-    input.value = ""; add("user", "YOU", text); setBusy(true);
+    input.value = ""; showError(""); add("user", "YOU", text); setBusy(true);
     try {
       const j = await post("/api/chat", text);
-      if (j.ok) add("bot", speaker, j.reply); else add("fail", "실패", j.error || "알 수 없는 오류");
-    } catch (_) { add("fail", "실패", "서버에 연결하지 못했어."); }
+      if (j.ok) add("assistant", name, j.reply); else add("result failed", "실패", j.error || "알 수 없는 오류");
+    } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
     setBusy(false); input.focus();
   }
 
@@ -78,5 +91,6 @@
   log.addEventListener("scroll", () => { if (atBottom()) toBottom.hidden = true; });
   toBottom.addEventListener("click", () => { log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus(); });
 
+  const tick = () => { $("clock").textContent = hhmm(); }; tick(); setInterval(tick, 30000);
   updateCount(); loadStatus(); input.focus();
 })();
