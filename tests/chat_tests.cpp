@@ -150,6 +150,18 @@ int main() {
         CHECK(parsePersona("본문\n== name ==\nx\n").err == PersonaState::Err::Format);          // 첫 구역 앞에 설명이 아닌 글
         CHECK(parsePersona(P + "== voice ==\nagain\n").err == PersonaState::Err::Format);       // 같은 구역이 둘
         CHECK(parsePersona(std::string(kMaxPersonaFileBytes + 1, 'a')).err == PersonaState::Err::Format);
+        // UTF-8 이 아니면 형식 오류: CP949 "한글"(C7 D1 B1 DB), 잘린 3바이트 문자, 과잉 길이, 서로게이트, 범위 밖
+        const std::string V = "== identity ==\nA\n== voice ==\nB\n== conduct ==\nC\n";
+        CHECK(parsePersona("== name ==\n\xC7\xD1\xB1\xDB\n" + V).err == PersonaState::Err::Format);
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xEA\xB0").err == PersonaState::Err::Format);       // 끝에서 잘린 "가"
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xEA\xB0" "\n").err == PersonaState::Err::Format);  // 중간에서 잘린 "가"
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xC0\x80").err == PersonaState::Err::Format);       // 과잉 길이
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xE0\x80\x80").err == PersonaState::Err::Format);   // 과잉 길이(3바이트)
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xED\xA0\x80").err == PersonaState::Err::Format);   // 서로게이트
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xF4\x90\x80\x80").err == PersonaState::Err::Format);  // U+10FFFF 초과
+        CHECK(parsePersona("== name ==\nx\n" + V + "\xFF").err == PersonaState::Err::Format);          // 잘못된 시작 바이트
+        CHECK(parsePersona("\xEF\xBB\xBF== name ==\n\xEA\xB0\x80\n" + V).ok());                          // BOM + 한글 "가"는 정상
+        CHECK(parsePersona("== name ==\n\xF0\x9F\x98\x80\n" + V).ok());                                // 4바이트 문자도 정상
         CHECK(parsePersona("== name ==\nx\n== identity ==\ny\n== voice ==\nz\n").err == PersonaState::Err::Missing);   // conduct 없음
         CHECK(parsePersona("== name ==\nx\n== identity ==\n\n== voice ==\nz\n== conduct ==\nw\n").err == PersonaState::Err::Missing);  // 빈 구역
         CHECK(personaErrorText(PersonaState::Err::NotFound) != personaErrorText(PersonaState::Err::Format) && personaErrorText(PersonaState::Err::Format) != personaErrorText(PersonaState::Err::Missing));

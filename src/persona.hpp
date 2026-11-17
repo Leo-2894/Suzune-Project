@@ -29,11 +29,39 @@ inline std::string trimBlankLines(std::string s) {
     return s.substr(a, s.find_last_not_of(" \t\n") - a + 1);
 }
 
+// 엄격한 UTF-8 검사: 잘못된 시작 바이트, 이어지는 바이트 부족, 과잉 길이 인코딩, 서로게이트(U+D800~DFFF), U+10FFFF 초과를 거절한다.
+inline bool validUtf8(const std::string& s) {
+    size_t i = 0, n = s.size();
+    auto cont = [&](size_t k) { return k < n && (static_cast<unsigned char>(s[k]) & 0xC0) == 0x80; };
+    while (i < n) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) { ++i; continue; }
+        if (c >= 0xC2 && c <= 0xDF) { if (!cont(i + 1)) return false; i += 2; continue; }
+        if (c >= 0xE0 && c <= 0xEF) {
+            if (!cont(i + 1) || !cont(i + 2)) return false;
+            unsigned char b = static_cast<unsigned char>(s[i + 1]);
+            if (c == 0xE0 && b < 0xA0) return false;  // 과잉 길이
+            if (c == 0xED && b > 0x9F) return false;  // 서로게이트
+            i += 3; continue;
+        }
+        if (c >= 0xF0 && c <= 0xF4) {
+            if (!cont(i + 1) || !cont(i + 2) || !cont(i + 3)) return false;
+            unsigned char b = static_cast<unsigned char>(s[i + 1]);
+            if (c == 0xF0 && b < 0x90) return false;  // 과잉 길이
+            if (c == 0xF4 && b > 0x8F) return false;  // U+10FFFF 초과
+            i += 4; continue;
+        }
+        return false;  // 0x80~0xC1, 0xF5~0xFF
+    }
+    return true;
+}
+
 // 인격 파일 본문을 해석한다. 첫 구역 앞에서는 '#' 설명 줄과 빈 줄만 쓸 수 있다.
 inline PersonaState parsePersona(std::string text) {
     PersonaState st;
     if (text.size() > kMaxPersonaFileBytes) { st.err = PersonaState::Err::Format; return st; }
     if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);  // UTF-8 BOM
+    if (!validUtf8(text)) { st.err = PersonaState::Err::Format; return st; }  // CP949 등 다른 인코딩을 모델에 보내지 않는다
     std::string sec[4], cur; bool have[4] = {false, false, false, false};
     static const char* names[4] = {"name", "identity", "voice", "conduct"};
     int idx = -2;  // -2: 첫 구역 전, -1: 허용하지 않는 구역, 0..3: 읽는 구역
