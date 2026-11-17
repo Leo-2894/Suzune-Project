@@ -6,6 +6,7 @@
 #include "../src/guard.hpp"
 #include "../src/keyfile.hpp"
 #include "../src/status.hpp"
+#include "../src/commands.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -229,6 +230,143 @@ int main() {
         std::string han1333, han1334; for (int k = 0; k < 1334; ++k) { if (k < 1333) han1333 += "\xEA\xB0\x80"; han1334 += "\xEA\xB0\x80"; }  // "가" 3바이트
         CHECK(han1333.size() == 3999 && handleChat(okM, han1333).ok);   // 한글은 글자 수가 아니라 바이트로 센다(화면 카운터는 TextEncoder 바이트)
         CHECK(han1334.size() == 4002 && !handleChat(okM, han1334).ok);
+    }
+
+    // CMD-01~08: 명령 처리. 가짜 HTTP 계층, 가짜 키, 임시 폴더만 쓴다.
+    {
+        namespace fs = std::filesystem;
+        auto has = [](const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; };
+        auto readAll = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
+        fs::path dir = fs::temp_directory_path() / "suzune_cmd_test"; std::error_code ec0; fs::remove_all(dir, ec0); fs::create_directories(dir);
+        auto mk = [&](CommandContext& c) { c.now = [] { return std::string("T0"); }; c.fileStamp = [] { return std::string("20261117-120000"); }; c.info.mode = "live"; c.info.persona = "P1"; c.info.debugDir = dir.string(); };
+
+        // extractMeta: 최상위 필드만 읽고 문자열·중첩 안의 같은 이름은 무시한다
+        { ResponseMeta m; extractMeta(R"({"message":{"content":"x","eval_count":5},"thinking":"\"eval_count\":99","done_reason":"stop","eval_count":12,"prompt_eval_count":34,"done":true})", m);
+          CHECK(m.doneReason == "stop" && m.evalCount == 12 && m.promptEvalCount == 34);
+          ResponseMeta e; extractMeta(R"({"message":{"content":"x"}})", e); CHECK(e.doneReason.empty() && e.evalCount == -1 && e.promptEvalCount == -1); }
+
+        // CMD-01: 명령은 모델을 호출하지 않고 맥락에 들어가지 않는다. //문장 은 /문장 으로 간다. 앞이 공백이면 명령이 아니다.
+        {
+            FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"},"done_reason":"stop","eval_count":12,"prompt_eval_count":34})");
+            OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
+            auto rs = handleInput(p, c, "/help"); CHECK(rs.ok && rs.system && f.calls == 0);
+            CHECK(handleInput(p, c, "Q1").ok && f.calls == 1);
+            CHECK(handleInput(p, c, "/cm").system && handleInput(p, c, "/n").system && f.calls == 1);
+            f.resp = http(200, R"({"message":{"content":"R2"}})");
+            CHECK(handleInput(p, c, "Q2").ok && f.calls == 2);
+            CHECK(has(f.body, "\"Q1\"") && has(f.body, "\"R1\"") && !has(f.body, "/help") && !has(f.body, "/cm") && !has(f.body, "\"/n\""));  // 명령은 맥락에 없다
+            CHECK(c.turns.size() == 2);  // 명령은 대화 기록에도 없다
+            CHECK(handleInput(p, c, "//문장").ok && f.calls == 3 && has(f.body, "\"content\":\"/문장\"") && !has(f.body, "//문장"));
+            CHECK(c.turns.back().user == "/문장");
+            CHECK(handleInput(p, c, " /help").ok && f.calls == 4 && !handleInput(p, c, " /help").system);  // 앞이 공백이면 대화
+            CHECK(handleInput(p, c, "/").system && has(handleInput(p, c, "/").text, "알 수 없는 명령"));
+            CHECK(handleInput(p, c, "").text == handleChat(p, "").text && !handleInput(p, c, std::string(kMaxInputBytes + 1, '/')).ok);  // 빈 입력·너무 긴 입력은 기존 실패 그대로
+        }
+        // CMD-02: 별칭, 대소문자
+        {
+            FakeHttp f; OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
+            auto tx = [&](const std::string& in) { c.resetPending = false; return handleInput(p, c, in).text; };
+            CHECK(tx("/help") == tx("/도움") && tx("/help") == tx("/HELP") && tx("/Help") == tx("/help"));
+            CHECK(tx("/n") == tx("/normal") && tx("/n") == tx("/노말") && tx("/N") == tx("/NORMAL"));
+            CHECK(tx("/reset") == tx("/초기화") && tx("/reset") == tx("/RESET"));
+            CHECK(tx("/cm") == tx("/CM") && f.calls == 0);
+        }
+        // CMD-03: /cm 은 등록표의 모든 명령·별칭·설명·상태를 보이고 /help 와 어긋나지 않는다
+        {
+            const std::string cm = cmText(), help = helpText();
+            for (const auto& cmd : commandTable()) {
+                CHECK(has(cm, cmd.name) && has(cm, cmd.desc) && has(cm, cmd.ready ? "[사용 가능] " + commandNames(cmd) : "[준비 중] " + commandNames(cmd)));
+                for (auto al : cmd.aliases) CHECK(has(cm, al));
+                if (cmd.ready) CHECK(has(help, commandNames(cmd)));  // 사용 가능한 명령은 /help 에도 있다
+                else CHECK(!has(help, std::string(cmd.name) + " —"));  // 준비 중인 명령은 /help 목록에 없다
+            }
+        }
+        // CMD-04: 준비 중 명령과 모르는 명령은 안내만 하고 상태를 바꾸지 않는다
+        {
+            FakeHttp f; OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
+            for (const char* in : {"/test", "/테스트", "/search", "/검색", "/2dOn", "/2don", "/2dOff", "/3dOn", "/3dOff", "/3dm", "/mro", "/mrx", "/fm", "/FM"}) {
+                auto rs = handleInput(p, c, in);
+                CHECK(rs.ok && rs.system && has(rs.text, "아직 지원하지 않아") && f.calls == 0 && !c.resetPending && c.turns.empty() && c.resets.empty());
+            }
+            auto u = handleInput(p, c, "/xxx 인자"); CHECK(u.text == "알 수 없는 명령: /xxx. /cm으로 목록을 확인해." && f.calls == 0);
+        }
+        // CMD-05: /reset 은 두 단계다
+        {
+            FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})");
+            OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
+            CHECK(handleInput(p, c, "Q1").ok);
+            CHECK(has(handleInput(p, c, "/reset").text, "확인") && c.resets.empty());     // 첫 입력은 경고만
+            f.resp = http(200, R"({"message":{"content":"R2"}})");
+            CHECK(handleInput(p, c, "Q2").system && f.calls == 1);                        // 다른 입력은 취소(모델 호출 없음)
+            CHECK(handleInput(p, c, "Q2").ok && has(f.body, "\"Q1\"") && has(f.body, "\"R1\""));  // 취소됐으니 맥락은 그대로
+            handleInput(p, c, "/reset"); handleInput(p, c, "/help");                      // 명령도 취소
+            CHECK(!c.resetPending);
+            auto ok2 = handleInput(p, c, "확인"); CHECK(ok2.ok && !ok2.system && f.calls == 3);  // 대기 중이 아니면 "확인"은 평범한 대화
+            handleInput(p, c, "/reset");
+            auto done = handleInput(p, c, "확인"); CHECK(done.ok && done.system && f.calls == 3 && c.resets.size() == 1);  // 확인은 모델에 가지 않는다
+            f.resp = http(200, R"({"message":{"content":"R3"}})");
+            CHECK(handleInput(p, c, "Q3").ok && !has(f.body, "\"Q1\"") && !has(f.body, "\"R1\"") && !has(f.body, "\"Q2\"") && has(f.body, "\"Q3\""));  // 맥락이 비었다
+            CHECK(c.turns.size() >= 4);  // /debug 용 기록은 남는다(초기화 횟수만 기록)
+        }
+        // CMD-06: /debug 파일
+        {
+            FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"},"done_reason":"stop","eval_count":12,"prompt_eval_count":34})");
+            OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
+            handleInput(p, c, "Q1");
+            f.resp = http(200, R"({"message":{"content":"가나"}})"); handleInput(p, c, "Q2");   // 메타 필드 없는 응답
+            f.resp = http(429, "{}"); handleInput(p, c, "Q3");                                  // 실패
+            fs::path first = dir / "debug-20261117-120000-01.md";
+            auto da = handleInput(p, c, "/debug");
+            CHECK(da.ok && da.system && has(da.text, "debug-20261117-120000-01.md") && fs::exists(first));
+            const std::string body = readAll(first);
+            CHECK(has(body, "- 앱 버전: dev") && has(body, "- 빌드 SHA: unknown") && has(body, "- 실행 모드: live") && has(body, "- 인격 이름: P1"));
+            CHECK(has(body, "- done_reason: stop") && has(body, "- eval_count: 12") && has(body, "- prompt_eval_count: 34") && has(body, "- content 길이(바이트): 2") && has(body, "- 응답 시각: T0"));
+            CHECK(has(body, "- done_reason: 없음") && has(body, "- eval_count: 없음") && has(body, "- content 길이(바이트): 6"));  // "가나" = 6바이트, 필드 없으면 "없음"
+            CHECK(has(body, "### 3. 실패") && has(body, "한도 초과") && has(body, "- 최근 오류: T0: 한도 초과"));
+            CHECK(has(body, "> Q1") && has(body, "> R1") && has(body, "## 대화 (3턴)"));
+            // 덮어쓰지 않는다: 같은 시각에 다시 저장하면 다음 순번, 먼저 있던 파일은 그대로
+            { std::ofstream(dir / "debug-20261117-120000-02.md", std::ios::binary) << "OLD"; }
+            auto b = handleInput(p, c, "/debug");
+            CHECK(b.ok && has(b.text, "-03.md") && fs::exists(dir / "debug-20261117-120000-03.md") && readAll(dir / "debug-20261117-120000-02.md") == "OLD" && readAll(first) == body);
+            // 저장 실패는 원인별로 구분된다
+            { std::ofstream(dir / "afile", std::ios::binary) << "x"; }
+            c.info.debugDir = (dir / "afile" / "sub").string(); auto d1 = handleInput(p, c, "/debug");
+            c.info.debugDir = dir.string(); c.fileStamp = [] { return std::string("a?b"); }; auto d2 = handleInput(p, c, "/debug");
+            c.info.debugDir = ""; auto d3 = handleInput(p, c, "/debug");
+            CHECK(!d1.ok && has(d1.text, "저장 실패(폴더)") && !d2.ok && has(d2.text, "저장 실패(파일)") && !d3.ok && has(d3.text, "정해지지 않았어"));
+            CHECK(d1.text != d2.text && d2.text != d3.text && d1.text != d3.text);
+        }
+        // CMD-07: 키·토큰·헤더·환경 변수 값이 없다
+        {
+            _putenv_s("OLLAMA_API_KEY", "ENVFAKE-999");
+            FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})");
+            OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
+            c.info.args = {"--api-key=ARGSECRET", "--token=ARGTOKEN", "--no-open", "--debug-dir=somewhere"};
+            handleInput(p, c, "Q1");
+            auto dr = handleInput(p, c, "/debug"); CHECK(dr.ok);
+            const std::string body = readAll(fs::u8path(dr.text.substr(dr.text.find('\n') + 1)));  // 응답에 적힌 저장 경로
+            CHECK(!has(body, "SECRET-123") && !has(body, "ENVFAKE-999") && !has(body, "ARGSECRET") && !has(body, "ARGTOKEN") && !has(body, "Bearer") && !has(body, "Authorization") && !has(body, "authorization"));
+            CHECK(has(body, "(제외)") && has(body, "--no-open") && has(body, "--debug-dir=somewhere"));
+            CHECK(!has(dr.text, "SECRET-123") && !has(dr.text, "ENVFAKE-999"));
+            _putenv_s("OLLAMA_API_KEY", "");
+        }
+        // R1-1: /reset 확인 안내가 /debug 기록이 남는다는 사실을 말한다
+        { MockProvider mp(false); CommandContext c; mk(c); handleInput(mp, c, "/reset"); CHECK(has(handleInput(mp, c, "확인").text, "/debug 기록에는 남아 있어")); }
+        // R1-2: /debug 대화 기록은 최근 kMaxDebugTurns 턴만 유지하고 버린 턴 수를 파일에 남긴다
+        {
+            MockProvider mp(false); CommandContext c; mk(c); c.fileStamp = [] { return std::string("20261117-130000"); };
+            for (size_t i = 1; i <= kMaxDebugTurns + 5; ++i) handleInput(mp, c, "q" + std::to_string(i) + "x");
+            CHECK(c.turns.size() == kMaxDebugTurns && c.droppedTurns == 5 && c.turns.front().user == "q6x" && c.turns.back().user == "q105x");
+            auto d = handleInput(mp, c, "/debug"); CHECK(d.ok);
+            const std::string body = readAll(fs::u8path(d.text.substr(d.text.find('\n') + 1)));
+            CHECK(has(body, "## 대화 (100턴, 앞선 5턴 생략)") && has(body, "앞선 5턴은 생략했어") && has(body, "### 6. 사용자") && has(body, "> q6x") && has(body, "### 105. 사용자"));
+            CHECK(!has(body, "> q5x\n") && !has(body, "### 5. 사용자"));
+            CommandContext c2; mk(c2); handleInput(mp, c2, "a");  // 상한 아래에서는 생략 표시가 없다
+            c2.fileStamp = [] { return std::string("20261117-130001"); };
+            auto d2 = handleInput(mp, c2, "/debug"); const std::string b2 = readAll(fs::u8path(d2.text.substr(d2.text.find('\n') + 1)));
+            CHECK(has(b2, "## 대화 (1턴)") && !has(b2, "생략"));
+        }
+        std::error_code ec1; fs::remove_all(dir, ec1);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

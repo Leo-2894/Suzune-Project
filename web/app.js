@@ -16,7 +16,7 @@
   const hhmm = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
 
   function updateCount() {
-    const n = bytes(input.value.trim());
+    const n = bytes(input.value.replace(/\s+$/, ""));
     count.textContent = n.toLocaleString("en-US") + " / " + maxBytes.toLocaleString("en-US");
     count.classList.toggle("over", n > maxBytes);
     send.disabled = busy || n === 0 || n > maxBytes;
@@ -72,12 +72,14 @@
   }
 
   async function submit() {
-    const text = input.value.trim();
-    if (busy || !text || bytes(text) > maxBytes) return;
+    const text = input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
+    if (busy || !text.trim() || bytes(text) > maxBytes) return;
     input.value = ""; showError(""); add("user", "YOU", text); setBusy(true);
     try {
       const j = await post("/api/chat", text);
-      if (j.ok) add("assistant", name, j.reply); else add("result failed", "실패", j.error || "알 수 없는 오류");
+      if (j.ok && j.system) add("result", "시스템 안내", j.reply);
+      else if (j.ok) add("assistant", name, j.reply);
+      else add("result failed", "실패", j.error || "알 수 없는 오류");
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
     setBusy(false); input.focus();
   }
