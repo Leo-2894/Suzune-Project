@@ -350,6 +350,22 @@ int main() {
             CHECK(!has(dr.text, "SECRET-123") && !has(dr.text, "ENVFAKE-999"));
             _putenv_s("OLLAMA_API_KEY", "");
         }
+        // R1-1: /reset 확인 안내가 /debug 기록이 남는다는 사실을 말한다
+        { MockProvider mp(false); CommandContext c; mk(c); handleInput(mp, c, "/reset"); CHECK(has(handleInput(mp, c, "확인").text, "/debug 기록에는 남아 있어")); }
+        // R1-2: /debug 대화 기록은 최근 kMaxDebugTurns 턴만 유지하고 버린 턴 수를 파일에 남긴다
+        {
+            MockProvider mp(false); CommandContext c; mk(c); c.fileStamp = [] { return std::string("20261117-130000"); };
+            for (size_t i = 1; i <= kMaxDebugTurns + 5; ++i) handleInput(mp, c, "q" + std::to_string(i) + "x");
+            CHECK(c.turns.size() == kMaxDebugTurns && c.droppedTurns == 5 && c.turns.front().user == "q6x" && c.turns.back().user == "q105x");
+            auto d = handleInput(mp, c, "/debug"); CHECK(d.ok);
+            const std::string body = readAll(fs::u8path(d.text.substr(d.text.find('\n') + 1)));
+            CHECK(has(body, "## 대화 (100턴, 앞선 5턴 생략)") && has(body, "앞선 5턴은 생략했어") && has(body, "### 6. 사용자") && has(body, "> q6x") && has(body, "### 105. 사용자"));
+            CHECK(!has(body, "> q5x\n") && !has(body, "### 5. 사용자"));
+            CommandContext c2; mk(c2); handleInput(mp, c2, "a");  // 상한 아래에서는 생략 표시가 없다
+            c2.fileStamp = [] { return std::string("20261117-130001"); };
+            auto d2 = handleInput(mp, c2, "/debug"); const std::string b2 = readAll(fs::u8path(d2.text.substr(d2.text.find('\n') + 1)));
+            CHECK(has(b2, "## 대화 (1턴)") && !has(b2, "생략"));
+        }
         std::error_code ec1; fs::remove_all(dir, ec1);
     }
 

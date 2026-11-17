@@ -79,6 +79,10 @@ inline std::string nowStamp(bool forFile = false) {
     return b;
 }
 
+// /debug 기록은 최근 100턴만 유지한다: 한 턴이 최대 약 12KB(입력 4000 + 응답 8000바이트)라 메모리와 파일이 약 1.2MB를 넘지 않게 하면서,
+// 원인을 좁히는 데는 최근 대화로 충분하다. 버린 턴 수는 파일에 "앞선 k턴 생략"으로 남긴다.
+constexpr size_t kMaxDebugTurns = 100;
+
 struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; };
 
 struct AppInfo {
@@ -90,6 +94,7 @@ struct CommandContext {
     AppInfo info;
     std::mutex mu;
     std::vector<Turn> turns;
+    size_t droppedTurns = 0;             // 상한을 넘어 버린 오래된 턴 수
     std::string lastError;               // "시각: 메시지"
     std::vector<std::string> resets;     // 맥락 초기화 시각
     bool resetPending = false;
@@ -119,8 +124,9 @@ inline std::string debugMarkdown(CommandContext& ctx) {
     s += "\n- 맥락 초기화: " + std::to_string(ctx.resets.size()) + "회";
     for (const auto& r : ctx.resets) s += " (" + r + ")";
     s += "\n- 최근 오류: " + (ctx.lastError.empty() ? std::string("없음") : ctx.lastError) + "\n\n";
-    s += "## 대화 (" + std::to_string(ctx.turns.size()) + "턴)\n\n";
-    int n = 0;
+    s += "## 대화 (" + std::to_string(ctx.turns.size()) + "턴" + (ctx.droppedTurns ? ", 앞선 " + std::to_string(ctx.droppedTurns) + "턴 생략" : std::string()) + ")\n\n";
+    if (ctx.droppedTurns) s += "> 기록 상한(최근 " + std::to_string(kMaxDebugTurns) + "턴)을 넘어 앞선 " + std::to_string(ctx.droppedTurns) + "턴은 생략했어. 번호는 전체 대화 기준이야.\n\n";
+    size_t n = ctx.droppedTurns;
     for (const auto& t : ctx.turns) {
         ++n;
         s += "### " + std::to_string(n) + ". 사용자\n\n" + quoteLines(t.user) + "\n\n";
@@ -173,7 +179,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 if (input == "확인") {
                     ctx.resets.push_back(ctx.now());
                     provider.clearContext();
-                    return sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장된 대화나 기억은 원래 없어.)");
+                    return sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장된 대화나 기억은 원래 없어. /debug 기록에는 남아 있어.)");
                 }
                 return sys("초기화를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.");
             }
@@ -185,6 +191,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             r.meta.time = ctx.now();
             std::lock_guard<std::mutex> lk(ctx.mu);
             ctx.turns.push_back({sent, r.ok, r.text, r.meta, r.meta.time});
+            if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
             if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
         }
         return r;
