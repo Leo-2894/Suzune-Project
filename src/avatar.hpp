@@ -1,0 +1,128 @@
+#pragma once
+// 2D 아바타 그림(정지 PNG) 읽기와 검사. 그림은 사용자가 avatars/<이름>/portrait.png 에 직접 넣는다(저장소에는 올리지 않는다).
+// 서버는 시작할 때 한 번 읽고, 요청에서는 파일 이름이나 경로를 받지 않는다.
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+#include "persona.hpp"  // validPersonaName: 이름은 폴더 밖을 가리킬 수 없다
+
+constexpr size_t kMaxAvatarBytes = 8u * 1024 * 1024;  // 파일 크기 상한 8MB
+constexpr uint32_t kMaxAvatarDim = 4096;              // 가로·세로 상한(px)
+
+struct AvatarInfo {
+    enum class State { Ok, NoAlpha, None, BadName, BadFormat, TooLarge, DimTooLarge } state = State::None;
+    std::string name, label, credit, relPath;  // relPath: 화면에 보일 상대 경로(avatars/<이름>/portrait.png)
+    double bottom = 0;                         // portrait.json framing.bottom (하단 여백 비율 0~0.5)
+    std::string png;                           // 읽은 파일 내용(Ok, NoAlpha 일 때만)
+    bool servable() const { return state == State::Ok || state == State::NoAlpha; }
+};
+
+inline const char* avatarStateKey(AvatarInfo::State s) {
+    switch (s) {
+        case AvatarInfo::State::Ok: return "ok";
+        case AvatarInfo::State::NoAlpha: return "noalpha";
+        case AvatarInfo::State::None: return "none";
+        case AvatarInfo::State::BadName: return "badname";
+        case AvatarInfo::State::BadFormat: return "bad";
+        case AvatarInfo::State::TooLarge: return "toolarge";
+        case AvatarInfo::State::DimTooLarge: return "dimtoolarge";
+    }
+    return "none";
+}
+
+// 화면과 명령이 보이는 안내. 정상(Ok)이면 빈 문자열.
+inline std::string avatarMessage(const AvatarInfo& a) {
+    switch (a.state) {
+        case AvatarInfo::State::Ok: return {};
+        case AvatarInfo::State::NoAlpha: return "배경이 있는 그림 같아(알파 채널 없음). 배경 없는 PNG를 쓰면 더 잘 어울려.";
+        case AvatarInfo::State::None: return "그림 없음: " + a.relPath + "에 배경 없는 PNG를 넣어 줘.";
+        case AvatarInfo::State::BadName: return "아바타 이름이 올바르지 않아(경로 문자·점 불가).";
+        case AvatarInfo::State::BadFormat: return "그림 형식 오류: " + a.relPath + "가 올바른 PNG가 아니야.";
+        case AvatarInfo::State::TooLarge: return "그림 크기 초과: 파일은 8MB 이하여야 해.";
+        case AvatarInfo::State::DimTooLarge: return "그림 크기 초과: 가로·세로는 4096px 이하여야 해.";
+    }
+    return {};
+}
+
+inline uint32_t be32(const std::string& s, size_t o) {
+    return (uint32_t(uint8_t(s[o])) << 24) | (uint32_t(uint8_t(s[o + 1])) << 16) | (uint32_t(uint8_t(s[o + 2])) << 8) | uint32_t(uint8_t(s[o + 3]));
+}
+
+// PNG 검사: 시그니처, IHDR(크기·색 종류), 청크 구조, IEND. 알파는 색 종류 4·6 이거나 IDAT 앞에 tRNS 가 있을 때다.
+// shortcut: 청크 CRC 와 압축 데이터는 검사하지 않는다(그림을 직접 해석하지 않고 브라우저가 그린다). 깨진 압축 데이터는 화면에서 그림이 안 보이는 것으로 드러난다.
+inline AvatarInfo::State checkPng(const std::string& d) {
+    using S = AvatarInfo::State;
+    static const unsigned char sigBytes[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    const std::string sig(reinterpret_cast<const char*>(sigBytes), 8);
+    if (d.size() < 8 + 25 + 12 || d.compare(0, 8, sig) != 0) return S::BadFormat;
+    if (be32(d, 8) != 13 || d.compare(12, 4, "IHDR") != 0) return S::BadFormat;
+    const uint32_t w = be32(d, 16), h = be32(d, 20); const uint8_t ctype = uint8_t(d[25]);
+    if (w == 0 || h == 0) return S::BadFormat;
+    if (ctype != 0 && ctype != 2 && ctype != 3 && ctype != 4 && ctype != 6) return S::BadFormat;
+    bool alpha = ctype == 4 || ctype == 6, sawIdat = false, sawEnd = false;
+    for (size_t o = 33; o + 12 <= d.size();) {  // 청크: 길이(4) 종류(4) 데이터 CRC(4)
+        const uint32_t len = be32(d, o);
+        if (len > d.size() || o + 12 + len > d.size()) return S::BadFormat;  // 잘린 파일
+        const std::string type = d.substr(o + 4, 4);
+        if (type == "tRNS" && !sawIdat) alpha = true;
+        if (type == "IDAT") sawIdat = true;
+        if (type == "IEND") { sawEnd = true; break; }
+        o += 12 + len;
+    }
+    if (!sawIdat || !sawEnd) return S::BadFormat;
+    if (w > kMaxAvatarDim || h > kMaxAvatarDim) return S::DimTooLarge;
+    return alpha ? S::Ok : S::NoAlpha;
+}
+
+// portrait.json 의 문자열 필드를 찾는다. shortcut: 최상위·중첩을 가리지 않는 단순 검색이라 같은 이름이 둘이면 앞의 것을 쓴다. 선택 파일이라 이 정도로 둔다.
+inline std::string jsonStringField(const std::string& j, const std::string& key) {
+    size_t p = j.find("\"" + key + "\""); if (p == std::string::npos) return {};
+    p = j.find(':', p); if (p == std::string::npos) return {};
+    p = j.find('"', p); if (p == std::string::npos) return {};
+    std::string out;
+    for (++p; p < j.size() && j[p] != '"'; ++p) {
+        if (j[p] == '\\' && p + 1 < j.size()) { ++p; out += (j[p] == 'n' ? '\n' : j[p]); } else out += j[p];
+        if (out.size() > 200) break;
+    }
+    return out;
+}
+
+inline double jsonNumberField(const std::string& j, const std::string& key) {
+    size_t p = j.find("\"" + key + "\""); if (p == std::string::npos) return 0;
+    p = j.find(':', p); if (p == std::string::npos) return 0;
+    try { double v = std::stod(j.substr(p + 1, 16)); return v < 0 ? 0 : v > 0.5 ? 0.5 : v; } catch (...) { return 0; }
+}
+
+// dirs 를 차례로 찾아 <dir>/<name>/portrait.png 가 있는 첫 폴더를 쓴다. 파일이 없으면 State::None.
+inline AvatarInfo loadAvatar(const std::vector<std::string>& dirs, const std::string& name) {
+    namespace fs = std::filesystem;
+    AvatarInfo a; a.name = name; a.relPath = "avatars/" + name + "/portrait.png";
+    if (!validPersonaName(name)) { a.state = AvatarInfo::State::BadName; return a; }
+    for (const auto& dirText : dirs) {
+        if (dirText.empty()) continue;
+        std::error_code ec; fs::path f = fs::path(dirText) / name / "portrait.png";
+        if (!fs::is_regular_file(f, ec)) continue;
+        const auto size = fs::file_size(f, ec);
+        if (ec) { a.state = AvatarInfo::State::BadFormat; return a; }
+        if (size > kMaxAvatarBytes) { a.state = AvatarInfo::State::TooLarge; return a; }
+        std::ifstream in(f, std::ios::binary);
+        std::string d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        a.state = checkPng(d);
+        if (a.servable()) a.png = std::move(d);
+        std::ifstream jf(fs::path(dirText) / name / "portrait.json", std::ios::binary);  // 선택 파일
+        if (jf) {
+            std::string j((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
+            if (j.size() <= 4096) { a.label = jsonStringField(j, "label"); a.credit = jsonStringField(j, "credit"); a.bottom = jsonNumberField(j, "bottom");
+            if (!validUtf8(a.label)) a.label.clear();    // UTF-8 이 아닌 글자가 섞이면 상태 응답(JSON)이 깨지므로 버린다
+            if (!validUtf8(a.credit)) a.credit.clear(); }
+        }
+        return a;
+    }
+    a.state = AvatarInfo::State::None;
+    return a;
+}
+
+// 아바타 이름: --avatar 가 있으면 그것, 없으면 --persona 값(기본 suzune). --mock 은 인격 파일을 읽지 않지만 이름 값은 같은 규칙으로 정해진다.
+inline std::string avatarName(const std::string& avatarArg, const std::string& personaName) { return avatarArg.empty() ? personaName : avatarArg; }

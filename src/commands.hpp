@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -30,8 +31,8 @@ inline const std::vector<Command>& commandTable() {
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "기억 저장소가 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/search", {"/검색"}, "웹검색에 특화된 모드.", false, "웹 검색 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
-        {"/2dOn", {}, "2D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
-        {"/2dOff", {}, "2D 아바타 끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림만 보여.", true, ""},
+        {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
         {"/3dOn", {}, "3D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/3dOff", {}, "3D 아바타 끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/3dm", {}, "3D 아바타 추가 기능 켜기/끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
@@ -57,18 +58,20 @@ inline std::string commandNames(const Command& c) {
     std::string s = c.name; for (auto a : c.aliases) s += std::string(" · ") + a; return s;
 }
 
-inline std::string helpText() {
+inline std::string helpText(const std::string& extra = "") {
     std::string s = "사용법\n- 그냥 말하면 대화야. `/`로 시작하는 입력(앞에 공백이 없을 때)은 앱 명령이라 모델을 부르지 않고 비용도 들지 않아.\n"
                     "- `/`로 시작하는 문장을 모델에게 보내려면 `//문장`으로 써. 첫 `/` 하나만 벗겨서 보내.\n- 지금 쓸 수 있는 명령:\n";
     for (const auto& c : commandTable()) if (c.ready) s += "  " + commandNames(c) + " — " + c.desc + "\n";
     s += "- `/cm`으로 준비 중인 명령까지 전체 목록을 볼 수 있어.";
+    if (!extra.empty()) s += "\n- " + extra;
     return s;
 }
 
-inline std::string cmText() {
+inline std::string cmText(const std::string& extra = "") {
     std::string s = "명령 목록 (상태: 사용 가능 / 준비 중)\n";
     for (const auto& c : commandTable()) s += std::string(c.ready ? "[사용 가능] " : "[준비 중] ") + commandNames(c) + " — " + c.desc + "\n";
     s += "대소문자는 구분하지 않아.";
+    if (!extra.empty()) s += "\n" + extra;
     return s;
 }
 
@@ -87,6 +90,7 @@ struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; st
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
+    std::string avatarNote;  // 아바타 그림이 정상이 아닐 때의 안내(정상이면 빈 문자열)
     std::vector<std::string> args;  // 실행 인자. 키·토큰·인증 관련 값은 기록 때 가린다
 };
 
@@ -98,6 +102,7 @@ struct CommandContext {
     std::string lastError;               // "시각: 메시지"
     std::vector<std::string> resets;     // 맥락 초기화 시각
     bool resetPending = false;
+    std::atomic<bool> avatarOn{true};   // 2D 아바타 패널이 열려 있는가(기본 On). 패널 버튼과 /2dOn·/2dOff 가 같은 값을 쓴다
     std::function<std::string()> now = [] { return nowStamp(); };
     std::function<std::string()> fileStamp = [] { return nowStamp(true); };
 };
@@ -202,8 +207,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (!c) return sys("알 수 없는 명령: " + token.substr(0, 40) + ". /cm으로 목록을 확인해.", true);
     if (!c->ready) return sys(std::string("아직 지원하지 않아: ") + c->name + "\n" + c->notReady);
     const std::string n = c->name;
-    if (n == "/help") return sys(helpText());
-    if (n == "/cm") return sys(cmText());
+    auto avatarLine = [&] { return std::string("2D 아바타: ") + (ctx.avatarOn ? "켜짐" : "꺼짐") + (ctx.info.avatarNote.empty() ? "" : " (" + ctx.info.avatarNote + ")"); };
+    if (n == "/help") return sys(helpText(avatarLine()));
+    if (n == "/cm") return sys(cmText(avatarLine()));
+    if (n == "/2dOn") { ctx.avatarOn = true; return sys("2D 아바타 패널을 열었어." + (ctx.info.avatarNote.empty() ? std::string() : "\n" + ctx.info.avatarNote)); }
+    if (n == "/2dOff") { ctx.avatarOn = false; return sys("2D 아바타 패널을 닫았어. /2dOn으로 다시 열 수 있어."); }
     if (n == "/n") return sys("일반 모드야. (지금은 일반 모드뿐이라 바뀐 건 없어.)");
     if (n == "/reset") {
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = true; }

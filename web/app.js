@@ -47,6 +47,40 @@
     return r.json();
   }
 
+  // ---- 아바타 패널(정지 그림). 움직임·표정은 없다 ----
+  const panel = $("avatar-panel"), avImg = $("avatar-img"), avEmpty = $("avatar-empty"), avNote = $("avatar-note");
+  let avUrl = null, avLoaded = false;
+  function setPanel(on) { panel.hidden = !on; $("avatar-open").setAttribute("aria-pressed", on ? "true" : "false"); }
+  async function loadAvatar(a) {
+    if (avLoaded) return;
+    avLoaded = true;
+    if (!a.servable) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = a.message || "그림이 없어."; avNote.hidden = true; return; }
+    try {
+      const r = await fetch("/avatar/portrait", { method: "POST", headers: { "Authorization": "Bearer " + token } });  // 고정 경로 하나. 파일 이름을 보내지 않는다
+      if (!r.ok) throw new Error("avatar");
+      if (avUrl) URL.revokeObjectURL(avUrl);
+      avUrl = URL.createObjectURL(await r.blob());
+      avImg.src = avUrl; avImg.hidden = false; avEmpty.hidden = true;
+      avImg.style.paddingBottom = Math.round((a.bottom || 0) * 100) + "%";  // portrait.json framing.bottom: 하단 여백 비율
+      avImg.alt = (a.label ? a.label + " · " : "") + "스즈네 아바타 (정지 그림)";
+      avNote.hidden = !(a.message || a.credit); avNote.textContent = [a.message, a.credit ? "그림: " + a.credit : ""].filter(Boolean).join(" · ");
+    } catch (_) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 불러오지 못했어."; avNote.hidden = true; }
+  }
+  async function togglePanel(on) {
+    try { const s = await post("/api/avatar", on ? "on" : "off"); if (s.ok) setPanel(s.avatarOn); } catch (_) {}
+  }
+
+  // 빠른 명령 단추: 이름과 사용 가능 여부는 서버의 명령 등록표에서만 온다. 사용 가능은 입력한 것과 같이 처리하고 준비 중은 비활성이다.
+  function buildQuick(cmds) {
+    const nav = $("quick-commands"); nav.replaceChildren();
+    for (const c of cmds || []) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = c.name;
+      if (c.ready) b.addEventListener("click", () => submit(c.name));
+      else { b.disabled = true; b.className = "soon"; b.setAttribute("aria-disabled", "true"); b.title = "준비 중"; }
+      nav.appendChild(b);
+    }
+  }
+
   async function loadStatus() {
     try {
       const s = await post("/api/status", "");
@@ -65,18 +99,21 @@
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
       if (s.persona) setName(s.persona);  // 인격 파일의 name 이 있으면 우선한다
       showError(s.personaError);
+      buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
     } catch (_) {
       $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";
     }
     updateCount();
   }
 
-  async function submit() {
-    const text = input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
+  async function submit(fixed) {
+    const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
     if (busy || !text.trim() || bytes(text) > maxBytes) return;
-    input.value = ""; showError(""); add("user", "YOU", text); setBusy(true);
+    if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
+    showError(""); add("user", "YOU", text); setBusy(true);
     try {
       const j = await post("/api/chat", text);
+      if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
       else if (j.ok) add("assistant", name, j.reply);
       else add("result failed", "실패", j.error || "알 수 없는 오류");
@@ -90,6 +127,8 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
   });
   input.addEventListener("input", updateCount);
+  $("avatar-open").addEventListener("click", () => togglePanel(panel.hidden));
+  $("avatar-close").addEventListener("click", () => togglePanel(false));
   log.addEventListener("scroll", () => { if (atBottom()) toBottom.hidden = true; });
   toBottom.addEventListener("click", () => { log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus(); });
 
