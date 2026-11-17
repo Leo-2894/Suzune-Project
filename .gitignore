@@ -12,3 +12,6 @@
 
 # CMake 빌드 출력
 /build/
+
+# /debug 명령이 저장하는 대화 기록(대화 원문이 들어 있어 GitHub 에 올리지 않는다)
+/debug/

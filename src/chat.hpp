@@ -10,11 +10,21 @@
 #include <vector>
 #include "persona.hpp"
 
-struct ChatResult { bool ok; std::string text; };  // ok=false 이면 text 는 사용자에게 보일 실패 사유
+// 응답 메타정보(/debug 용). 메모리에만 있다. 응답에 없는 필드는 -1 또는 빈 문자열이고 /debug 에서 "없음"으로 적힌다.
+struct ResponseMeta {
+    std::string doneReason;
+    long long evalCount = -1, promptEvalCount = -1;
+    size_t contentLen = 0;  // 응답 content 의 바이트 길이(화면 상한으로 자르기 전)
+    std::string time;       // 응답 시각. 명령 처리 계층이 채운다
+};
+
+// ok=false 이면 text 는 사용자에게 보일 실패 사유. system=true 이면 앱이 직접 만든 "시스템 안내"(모델 응답이 아님).
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; };
 
 struct ChatProvider {
     virtual ~ChatProvider() = default;
     virtual ChatResult reply(const std::string& input) = 0;
+    virtual void clearContext() {}  // 메모리의 최근 맥락을 지운다(/reset). 맥락이 없는 공급자는 할 일이 없다
 };
 
 // 모의 공급자. fail=true 이면 항상 실패한다(--mock-fail).
@@ -55,6 +65,33 @@ struct HttpTransport {
 constexpr const char* kOllamaModel = "gpt-oss:120b";  // 직접 API(ollama.com/api/tags 목록)의 식별자
 constexpr size_t kMaxKeyBytes = 256;                  // 이보다 긴 키는 형식 오류로 본다
 constexpr size_t kMaxReplyBytes = 8000;               // 화면에 보낼 응답 길이 상한
+
+// 응답 JSON 의 최상위 done_reason, eval_count, prompt_eval_count 만 읽는다(메타정보). 없으면 그대로 둔다. 파싱 실패는 무시한다.
+inline void extractMeta(const std::string& j, ResponseMeta& m) {
+    size_t i = 0; int depth = 0;
+    auto ws = [&](size_t k) { while (k < j.size() && (j[k] == ' ' || j[k] == '\n' || j[k] == '\r' || j[k] == '\t')) ++k; return k; };
+    while (i < j.size()) {
+        char c = j[i];
+        if (c == '"') {
+            std::string str; ++i;
+            while (i < j.size() && j[i] != '"') { if (j[i] == '\\' && i + 1 < j.size()) { str += j[i + 1]; i += 2; } else str += j[i++]; }
+            ++i;  // 닫는 따옴표
+            if (depth != 1) continue;
+            size_t k = ws(i);
+            if (k >= j.size() || j[k] != ':') continue;  // 키가 아니라 값인 문자열
+            k = ws(k + 1);
+            if (str == "done_reason" && k < j.size() && j[k] == '"') {
+                size_t e = j.find('"', k + 1); if (e != std::string::npos) m.doneReason = j.substr(k + 1, e - k - 1);
+            } else if ((str == "eval_count" || str == "prompt_eval_count") && k < j.size() && j[k] >= '0' && j[k] <= '9') {
+                long long v = 0; for (; k < j.size() && j[k] >= '0' && j[k] <= '9' && v < 1000000000000LL; ++k) v = v * 10 + (j[k] - '0');
+                (str == "eval_count" ? m.evalCount : m.promptEvalCount) = v;
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') ++depth; else if (c == '}' || c == ']') --depth;
+        ++i;
+    }
+}
 
 // 응답 JSON 에서 message.content(문자열)를 꺼낸다. thinking 등 다른 필드는 값만 건너뛰고 읽지 않는다. 실패하면 false.
 inline bool extractContent(const std::string& j, std::string& out) {
@@ -185,6 +222,7 @@ struct OllamaProvider : ChatProvider {
         if (r.status != 200) return {false, "서버 오류: 응답 코드 " + std::to_string(r.status) + "."};
         std::string text;
         if (!extractContent(r.body, text) || text.empty()) return {false, "응답 형식 오류: 응답을 읽지 못했어."};
+        ResponseMeta meta; extractMeta(r.body, meta); meta.contentLen = text.size();
         if (text.size() > kMaxReplyBytes) {  // UTF-8 문자 중간에서 자르지 않는다
             size_t n = kMaxReplyBytes;
             while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
@@ -195,8 +233,9 @@ struct OllamaProvider : ChatProvider {
             history_.emplace_back("user", input); history_.emplace_back("assistant", text);
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
-        return {true, text};
+        ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
+    void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
 private:
     HttpTransport& http_;
     std::function<std::string()> keyFn_;

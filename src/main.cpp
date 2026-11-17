@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <algorithm>
+#include <filesystem>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -11,6 +12,7 @@
 #include <string>
 #include <thread>
 #include "chat.hpp"
+#include "commands.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
 #include "status.hpp"
@@ -94,7 +96,7 @@ struct Asset { const char* path; const char* file; const char* type; };
 const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app.css", "app.css", "text/css; charset=utf-8"},
                          {"/app.js", "app.js", "text/javascript; charset=utf-8"}};
 
-void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::string& status) {
+void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::string& status, CommandContext& cmd) {
     DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout);
     Request r;
@@ -111,8 +113,8 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
         } else if (r.method == "POST" && r.path == "/api/chat") {
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
-                auto res = handleChat(provider, r.body);
-                respond(s, 200, json, res.ok ? "{\"ok\":true,\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                auto res = handleInput(provider, cmd, r.body);  // "/" 명령은 모델을 부르지 않는다
+                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false,\"error\":\"" + jsonEscape(res.text) + "\"}");
             }
         } else respond(s, 404, json, R"({"ok":false,"error":"없는 경로야."})");
@@ -142,12 +144,15 @@ bool openAppWindow(const std::string& url) {
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);  // 인자 오류 메시지도 UTF-8 로 출력한다
-    bool fail = false, mock = false, open = true; unsigned port = 8765; std::string personaName = "suzune";
+    bool fail = false, mock = false, open = true; unsigned port = 8765; std::string personaName = "suzune", debugDir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
         else if (a == "--mock") mock = true;
-        else if (a.rfind("--persona=", 0) == 0) {
+        else if (a.rfind("--debug-dir=", 0) == 0) {
+            debugDir = a.substr(12);
+            if (debugDir.empty()) { std::fprintf(stderr, "올바른 debug 폴더를 지정해.\n"); return 2; }
+        } else if (a.rfind("--persona=", 0) == 0) {
             personaName = a.substr(10);
             if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
         }
@@ -184,6 +189,19 @@ int main(int argc, char** argv) {
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
+    // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>uild\ 에 있으면 저장소 루트)
+    if (debugDir.empty()) debugDir = (std::filesystem::path(exeDir()).parent_path() / "debug").string();
+    auto cmd = std::make_shared<CommandContext>();
+    cmd->info.mode = mock ? (fail ? "mock-fail" : "mock") : "live";
+    cmd->info.persona = (!mock && persona.ok()) ? persona.name : std::string();
+    cmd->info.debugDir = debugDir;
+#ifdef SUZUNE_VERSION
+    cmd->info.version = SUZUNE_VERSION;
+#endif
+#ifdef SUZUNE_BUILD_SHA
+    cmd->info.buildSha = SUZUNE_BUILD_SHA;
+#endif
+    for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     const std::string status = statusJson(mock ? (fail ? "mock-fail" : "mock") : "live", persona);
     const std::string url = "http://" + authority + "/#token=" + token;
     std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b", url.c_str());
@@ -192,7 +210,7 @@ int main(int argc, char** argv) {
     for (;;) {
         SOCKET c = accept(l, nullptr, nullptr);
         if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
-        try { std::thread([c, provider, authority, token, webDir, status] { handle(c, *provider, authority, token, webDir, status); }).detach(); }
+        try { std::thread([c, provider, authority, token, webDir, status, cmd] { handle(c, *provider, authority, token, webDir, status, *cmd); }).detach(); }
         catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
     }
 }

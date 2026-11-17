@@ -1,0 +1,212 @@
+#pragma once
+// 앱 명령('/' 로 시작하는 입력)과 /debug 기록. 명령은 모델을 호출하지 않고 대화 맥락에도 들어가지 않는다.
+// 근거: 사용자 기획 문서 "모드 변경 명령어". 아직 기반이 없는 명령은 등록표에 "준비 중"으로만 있고 안내만 한다.
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "chat.hpp"
+
+// ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
+struct Command {
+    const char* name;                    // 정식 이름(소문자 비교)
+    std::vector<const char*> aliases;
+    const char* desc;
+    bool ready;                          // false 이면 "아직 지원하지 않아" 안내만
+    const char* notReady;                // 준비 중인 이유와 예정
+};
+
+inline const std::vector<Command>& commandTable() {
+    static const std::vector<Command> t = {
+        {"/help", {"/도움"}, "전체 사용법과 중요한 기능을 짧게 알려줘.", true, ""},
+        {"/cm", {}, "명령의 종류와 설명, 상태를 모두 나열해.", true, ""},
+        {"/n", {"/normal", "/노말"}, "일반 모드(평소 대화)로 돌아와. 지금은 일반 모드뿐이야.", true, ""},
+        {"/reset", {"/초기화"}, "최근 대화 맥락을 지워(경고 뒤 `확인` 입력이 필요해). 지금은 메모리의 맥락만 지워.", true, ""},
+        {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
+        {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "기억 저장소가 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/search", {"/검색"}, "웹검색에 특화된 모드.", false, "웹 검색 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/2dOn", {}, "2D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/2dOff", {}, "2D 아바타 끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/3dOn", {}, "3D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
+        {"/3dOff", {}, "3D 아바타 끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
+        {"/3dm", {}, "3D 아바타 추가 기능 켜기/끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
+        {"/mro", {}, "화면 모니터링 켜기.", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/mrx", {}, "화면 모니터링 끄기(기본값).", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/fm", {}, "투명 모드.", false, "투명 창 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+    };
+    return t;
+}
+
+inline std::string asciiLower(std::string s) { for (auto& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a'); return s; }
+
+inline const Command* findCommand(const std::string& token) {  // 이름은 대소문자를 구분하지 않는다
+    const std::string t = asciiLower(token);
+    for (const auto& c : commandTable()) {
+        if (asciiLower(c.name) == t) return &c;
+        for (auto a : c.aliases) if (asciiLower(a) == t) return &c;
+    }
+    return nullptr;
+}
+
+inline std::string commandNames(const Command& c) {
+    std::string s = c.name; for (auto a : c.aliases) s += std::string(" · ") + a; return s;
+}
+
+inline std::string helpText() {
+    std::string s = "사용법\n- 그냥 말하면 대화야. `/`로 시작하는 입력(앞에 공백이 없을 때)은 앱 명령이라 모델을 부르지 않고 비용도 들지 않아.\n"
+                    "- `/`로 시작하는 문장을 모델에게 보내려면 `//문장`으로 써. 첫 `/` 하나만 벗겨서 보내.\n- 지금 쓸 수 있는 명령:\n";
+    for (const auto& c : commandTable()) if (c.ready) s += "  " + commandNames(c) + " — " + c.desc + "\n";
+    s += "- `/cm`으로 준비 중인 명령까지 전체 목록을 볼 수 있어.";
+    return s;
+}
+
+inline std::string cmText() {
+    std::string s = "명령 목록 (상태: 사용 가능 / 준비 중)\n";
+    for (const auto& c : commandTable()) s += std::string(c.ready ? "[사용 가능] " : "[준비 중] ") + commandNames(c) + " — " + c.desc + "\n";
+    s += "대소문자는 구분하지 않아.";
+    return s;
+}
+
+// ---- 대화 기록(/debug 용). 메모리에만 있고 /debug 때만 파일로 나간다 ----
+inline std::string nowStamp(bool forFile = false) {
+    std::time_t t = std::time(nullptr); std::tm tm{}; localtime_s(&tm, &t);
+    char b[32]; std::strftime(b, sizeof b, forFile ? "%Y%m%d-%H%M%S" : "%Y-%m-%d %H:%M:%S", &tm);
+    return b;
+}
+
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; };
+
+struct AppInfo {
+    std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
+    std::vector<std::string> args;  // 실행 인자. 키·토큰·인증 관련 값은 기록 때 가린다
+};
+
+struct CommandContext {
+    AppInfo info;
+    std::mutex mu;
+    std::vector<Turn> turns;
+    std::string lastError;               // "시각: 메시지"
+    std::vector<std::string> resets;     // 맥락 초기화 시각
+    bool resetPending = false;
+    std::function<std::string()> now = [] { return nowStamp(); };
+    std::function<std::string()> fileStamp = [] { return nowStamp(true); };
+};
+
+// ---- /debug ----
+inline bool sensitiveArg(const std::string& a) {
+    const std::string l = asciiLower(a);
+    return l.find("key") != std::string::npos || l.find("token") != std::string::npos || l.find("auth") != std::string::npos ||
+           l.find("secret") != std::string::npos || l.find("password") != std::string::npos;
+}
+
+inline std::string quoteLines(const std::string& s) {  // 대화 원문을 인용 블록으로 넣어 마크다운이 깨지지 않게 한다
+    std::string o = "> "; for (char c : s) { if (c == '\r') continue; o += c; if (c == '\n') o += "> "; } return o;
+}
+
+inline std::string debugMarkdown(CommandContext& ctx) {
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    auto num = [](long long v) { return v < 0 ? std::string("없음") : std::to_string(v); };
+    std::string s = "# Suzune debug\n\n";
+    s += "- 저장 시각: " + ctx.now() + "\n- 앱 버전: " + ctx.info.version + "\n- 빌드 SHA: " + ctx.info.buildSha + "\n";
+    s += "- 실행 모드: " + ctx.info.mode + "\n- 인격 이름: " + (ctx.info.persona.empty() ? "없음" : ctx.info.persona) + "\n- 실행 인자:";
+    if (ctx.info.args.empty()) s += " 없음";
+    for (const auto& a : ctx.info.args) s += " " + (sensitiveArg(a) ? std::string("(제외)") : a);
+    s += "\n- 맥락 초기화: " + std::to_string(ctx.resets.size()) + "회";
+    for (const auto& r : ctx.resets) s += " (" + r + ")";
+    s += "\n- 최근 오류: " + (ctx.lastError.empty() ? std::string("없음") : ctx.lastError) + "\n\n";
+    s += "## 대화 (" + std::to_string(ctx.turns.size()) + "턴)\n\n";
+    int n = 0;
+    for (const auto& t : ctx.turns) {
+        ++n;
+        s += "### " + std::to_string(n) + ". 사용자\n\n" + quoteLines(t.user) + "\n\n";
+        s += "### " + std::to_string(n) + (t.ok ? ". 응답" : ". 실패") + "\n\n" + quoteLines(t.text) + "\n\n";
+        s += "- done_reason: " + (t.meta.doneReason.empty() ? std::string("없음") : t.meta.doneReason) + "\n";
+        s += "- eval_count: " + num(t.meta.evalCount) + "\n- prompt_eval_count: " + num(t.meta.promptEvalCount) + "\n";
+        s += std::string("- content 길이(바이트): ") + (t.ok ? std::to_string(t.meta.contentLen) : std::string("없음")) + "\n";
+        s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n\n";
+    }
+    return s;
+}
+
+struct DebugSave { bool ok; std::string text; };  // ok 이면 text 는 저장한 경로(UTF-8), 아니면 구분된 실패 사유
+
+// dir 아래에 debug-<시각>-<순번>.md 를 만든다. 이미 있는 파일은 덮어쓰지 않고("x" 모드) 다음 순번으로 간다.
+inline DebugSave saveDebugFile(const std::string& dirText, const std::string& stamp, const std::string& content) {
+    namespace fs = std::filesystem;
+    if (dirText.empty()) return {false, "저장 실패: 저장 폴더가 정해지지 않았어."};
+    std::error_code ec; fs::path dir(dirText);
+    fs::create_directories(dir, ec);
+    if (ec || !fs::is_directory(dir, ec)) return {false, "저장 실패(폴더): 저장 폴더를 만들지 못했어. 경로를 확인해."};
+    for (int i = 1; i <= 99; ++i) {
+        char seq[8]; std::snprintf(seq, sizeof seq, "%02d", i);
+        fs::path p = dir / ("debug-" + stamp + "-" + seq + ".md");
+        FILE* f = nullptr;
+        errno_t e = _wfopen_s(&f, p.c_str(), L"wbx");  // x: 있으면 실패한다(덮어쓰기 금지)
+        if (e == EEXIST) continue;
+        if (e != 0 || !f) return {false, "저장 실패(파일): 파일을 만들지 못했어. 쓰기 권한이나 경로를 확인해."};
+        size_t w = std::fwrite(content.data(), 1, content.size(), f);
+        bool closed = std::fclose(f) == 0;
+        if (w != content.size() || !closed) return {false, "저장 실패(쓰기): 파일에 쓰는 중 오류가 났어. 디스크 공간을 확인해."};
+        return {true, p.u8string()};
+    }
+    return {false, "저장 실패(이름): 같은 시각의 파일이 너무 많아. 잠시 뒤 다시 해."};
+}
+
+// ---- 입력 처리 ----
+inline ChatResult sys(const std::string& text, bool ok = true) { ChatResult r{ok, text}; r.system = true; return r; }
+
+// 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
+    if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
+    const bool escaped = input.compare(0, 2, "//") == 0;
+    const bool isCmd = input[0] == '/' && !escaped;
+    if (!isCmd) {
+        {
+            std::lock_guard<std::mutex> lk(ctx.mu);
+            if (ctx.resetPending) {
+                ctx.resetPending = false;
+                if (input == "확인") {
+                    ctx.resets.push_back(ctx.now());
+                    provider.clearContext();
+                    return sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장된 대화나 기억은 원래 없어.)");
+                }
+                return sys("초기화를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.");
+            }
+        }
+        const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
+        ChatResult r = handleChat(provider, sent);
+        if (!r.system) {
+            if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
+            r.meta.time = ctx.now();
+            std::lock_guard<std::mutex> lk(ctx.mu);
+            ctx.turns.push_back({sent, r.ok, r.text, r.meta, r.meta.time});
+            if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
+        }
+        return r;
+    }
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화를 취소한다
+    std::string token = input.substr(0, input.find_first_of(" \t\r\n"));
+    const Command* c = findCommand(token);
+    if (!c) return sys("알 수 없는 명령: " + token.substr(0, 40) + ". /cm으로 목록을 확인해.", true);
+    if (!c->ready) return sys(std::string("아직 지원하지 않아: ") + c->name + "\n" + c->notReady);
+    const std::string n = c->name;
+    if (n == "/help") return sys(helpText());
+    if (n == "/cm") return sys(cmText());
+    if (n == "/n") return sys("일반 모드야. (지금은 일반 모드뿐이라 바뀐 건 없어.)");
+    if (n == "/reset") {
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = true; }
+        return sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 영속 저장소가 아직 없어서 저장된 대화나 기억은 지울 것이 없고, 이 앱을 다시 실행해도 맥락은 사라져.\n"
+                   "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야.");
+    }
+    if (n == "/debug") {
+        DebugSave d = saveDebugFile(ctx.info.debugDir, ctx.fileStamp(), debugMarkdown(ctx));
+        if (!d.ok) return sys(d.text, false);
+        return sys("debug 파일을 저장했어:\n" + d.text);
+    }
+    return sys("처리하지 못한 명령이야.", false);
+}
