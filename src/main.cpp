@@ -15,6 +15,7 @@
 #include "commands.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
+#include "avatar.hpp"
 #include "status.hpp"
 #include "winhttp.hpp"
 #include "guard.hpp"
@@ -70,7 +71,7 @@ void respond(SOCKET s, int code, const char* type, const std::string& body) {
     const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
     std::string all = "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type +
         "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
         "Connection: close\r\n\r\n" + body;
     for (size_t sent = 0; sent < all.size();) {
         int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return;
@@ -96,7 +97,7 @@ struct Asset { const char* path; const char* file; const char* type; };
 const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app.css", "app.css", "text/css; charset=utf-8"},
                          {"/app.js", "app.js", "text/javascript; charset=utf-8"}};
 
-void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::string& status, CommandContext& cmd) {
+void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::function<std::string()>& status, const AvatarInfo& avatar, CommandContext& cmd) {
     DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout);
     Request r;
@@ -109,12 +110,20 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (f) respond(s, 200, a.type, ss.str()); else respond(s, 404, json, R"({"ok":false,"error":"화면 파일이 없어."})");
         } else if (r.method == "POST" && r.path == "/api/status") {  // 상태줄용. 채팅과 같은 출처·토큰 검사를 거친다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
-            else respond(s, 200, json, status);
+            else respond(s, 200, json, status());
+        } else if (r.method == "POST" && r.path == "/api/avatar") {  // 패널 열기·닫기 단추. /2dOn·/2dOff 와 같은 상태(cmd.avatarOn)를 쓴다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (r.body == "on" || r.body == "off") { cmd.avatarOn = r.body == "on"; respond(s, 200, json, status()); }
+            else respond(s, 400, json, R"({"ok":false,"error":"on 또는 off 만 받아."})");
+        } else if (r.method == "POST" && r.path == "/avatar/portrait") {  // 그림은 이 고정 경로 하나로만 나간다. 요청에서 파일 이름·경로를 받지 않는다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!avatar.servable()) respond(s, 404, json, R"({"ok":false,"error":"아바타 그림이 없어."})");
+            else respond(s, 200, "image/png", avatar.png);
         } else if (r.method == "POST" && r.path == "/api/chat") {
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
                 auto res = handleInput(provider, cmd, r.body);  // "/" 명령은 모델을 부르지 않는다
-                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false,\"error\":\"" + jsonEscape(res.text) + "\"}");
             }
         } else respond(s, 404, json, R"({"ok":false,"error":"없는 경로야."})");
@@ -144,7 +153,7 @@ bool openAppWindow(const std::string& url) {
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);  // 인자 오류 메시지도 UTF-8 로 출력한다
-    bool fail = false, mock = false, open = true; unsigned port = 8765; std::string personaName = "suzune", debugDir;
+    bool fail = false, mock = false, open = true; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -152,6 +161,12 @@ int main(int argc, char** argv) {
         else if (a.rfind("--debug-dir=", 0) == 0) {
             debugDir = a.substr(12);
             if (debugDir.empty()) { std::fprintf(stderr, "올바른 debug 폴더를 지정해.\n"); return 2; }
+        } else if (a.rfind("--avatar=", 0) == 0) {
+            avatarArg = a.substr(9);
+            if (!validPersonaName(avatarArg)) { std::fprintf(stderr, "올바른 아바타 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
+        } else if (a.rfind("--avatar-dir=", 0) == 0) {
+            avatarDir = a.substr(13);
+            if (avatarDir.empty()) { std::fprintf(stderr, "올바른 아바타 폴더를 지정해.\n"); return 2; }
         } else if (a.rfind("--persona=", 0) == 0) {
             personaName = a.substr(10);
             if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
@@ -202,7 +217,17 @@ int main(int argc, char** argv) {
     cmd->info.buildSha = SUZUNE_BUILD_SHA;
 #endif
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
-    const std::string status = statusJson(mock ? (fail ? "mock-fail" : "mock") : "live", persona);
+    // 아바타 그림: 기본 폴더는 실행 파일 폴더의 상위(저장소 루트) 아래 avatars, 없으면 %APPDATA%\\Suzune\\avatars. 시작할 때 한 번 읽는다.
+    std::vector<std::string> avatarDirs;
+    if (!avatarDir.empty()) avatarDirs.push_back(avatarDir);
+    else {
+        avatarDirs.push_back((std::filesystem::path(exeDir()).parent_path() / "avatars").string());
+        std::string appdata = envValue("APPDATA"); if (!appdata.empty()) avatarDirs.push_back(appdata + "\\Suzune\\avatars");
+    }
+    auto avatar = std::make_shared<AvatarInfo>(loadAvatar(avatarDirs, avatarName(avatarArg, personaName)));
+    cmd->info.avatarNote = avatarMessage(*avatar);
+    const std::string modeName = mock ? (fail ? "mock-fail" : "mock") : "live";
+    const std::function<std::string()> status = [modeName, persona, avatar, cmd] { return statusJson(modeName, persona, *avatar, cmd->avatarOn); };
     const std::string url = "http://" + authority + "/#token=" + token;
     std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b", url.c_str());
     std::fflush(stdout);
@@ -210,7 +235,7 @@ int main(int argc, char** argv) {
     for (;;) {
         SOCKET c = accept(l, nullptr, nullptr);
         if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
-        try { std::thread([c, provider, authority, token, webDir, status, cmd] { handle(c, *provider, authority, token, webDir, status, *cmd); }).detach(); }
+        try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd] { handle(c, *provider, authority, token, webDir, status, *avatar, *cmd); }).detach(); }
         catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
     }
 }

@@ -219,10 +219,10 @@ int main() {
         const std::string lim = "\"maxInputBytes\":" + std::to_string(kMaxInputBytes);
         CHECK(lim == "\"maxInputBytes\":4000");  // 화면 카운터 기본값(4,000)과 같다
         auto live = statusJson("live", okP);
-        CHECK(live == "{\"ok\":true,\"mode\":\"live\",\"model\":\"gpt-oss:120b\"," + lim + ",\"persona\":\"N\\\"1\",\"personaError\":\"\"}");
+        CHECK(live.rfind("{\"ok\":true,\"mode\":\"live\",\"model\":\"gpt-oss:120b\"," + lim + ",\"persona\":\"N\\\"1\",\"personaError\":\"\",", 0) == 0);
         auto liveBad = statusJson("live", badP);
         CHECK(liveBad.find("\"persona\":\"\"") != std::string::npos && liveBad.find("인격 파일 없음") != std::string::npos);
-        CHECK(statusJson("mock", okP) == "{\"ok\":true,\"mode\":\"mock\",\"model\":\"mock\"," + lim + ",\"persona\":\"\",\"personaError\":\"\"}");  // 모의 모드는 인격을 쓰지 않는다
+        CHECK(statusJson("mock", okP).rfind("{\"ok\":true,\"mode\":\"mock\",\"model\":\"mock\"," + lim + ",\"persona\":\"\",\"personaError\":\"\",", 0) == 0);  // 모의 모드는 인격을 쓰지 않는다
         CHECK(statusJson("mock-fail", badP).find("\"mode\":\"mock-fail\"") != std::string::npos && statusJson("mock-fail", badP).find("personaError\":\"\"") != std::string::npos);
         // 서버 상한: 4000바이트까지 통과, 그 이상은 막힌다(화면 카운터와 같은 바이트 기준)
         MockProvider okM(false);
@@ -284,7 +284,7 @@ int main() {
         // CMD-04: 준비 중 명령과 모르는 명령은 안내만 하고 상태를 바꾸지 않는다
         {
             FakeHttp f; OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
-            for (const char* in : {"/test", "/테스트", "/search", "/검색", "/2dOn", "/2don", "/2dOff", "/3dOn", "/3dOff", "/3dm", "/mro", "/mrx", "/fm", "/FM"}) {
+            for (const char* in : {"/test", "/테스트", "/search", "/검색", "/3dOn", "/3dOff", "/3dm", "/mro", "/mrx", "/fm", "/FM"}) {
                 auto rs = handleInput(p, c, in);
                 CHECK(rs.ok && rs.system && has(rs.text, "아직 지원하지 않아") && f.calls == 0 && !c.resetPending && c.turns.empty() && c.resets.empty());
             }
@@ -367,6 +367,87 @@ int main() {
             CHECK(has(b2, "## 대화 (1턴)") && !has(b2, "생략"));
         }
         std::error_code ec1; fs::remove_all(dir, ec1);
+    }
+
+    // AVT-01~05, 07, 10: 아바타 그림 검사, 상태 응답, /2dOn·/2dOff, 단추와 등록표. 임시 폴더의 합성 PNG(몇 바이트)만 쓴다. 실제 그림은 쓰지 않는다.
+    {
+        namespace fs = std::filesystem;
+        auto has = [](const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; };
+        auto be = [](uint32_t v) { std::string s(4, '\0'); s[0] = char(v >> 24); s[1] = char(v >> 16); s[2] = char(v >> 8); s[3] = char(v); return s; };
+        auto chunk = [&](const char* t, const std::string& d) { return be(uint32_t(d.size())) + std::string(t, 4) + d + std::string(4, '\0'); };  // CRC 는 검사하지 않는다
+        auto png = [&](uint32_t w, uint32_t h, int ct, bool trns = false, bool iend = true) {
+            std::string d("\x89PNG\r\n\x1a\n", 8);
+            d += chunk("IHDR", be(w) + be(h) + std::string("\x08", 1) + std::string(1, char(ct)) + std::string(3, '\0'));
+            if (trns) d += chunk("tRNS", std::string(3, '\x01'));
+            d += chunk("IDAT", std::string(4, 'x')); if (iend) d += chunk("IEND", "");
+            return d;
+        };
+        fs::path root = fs::temp_directory_path() / "suzune_avatar_test"; std::error_code ec0; fs::remove_all(root, ec0);
+        auto put = [&](const fs::path& dir, const std::string& name, const std::string& file, const std::string& data) { fs::create_directories(dir / name); std::ofstream(dir / name / file, std::ios::binary) << data; };
+        using S = AvatarInfo::State;
+        // AVT-01, 03: 정상·알파 없음·형식 오류·크기 초과는 서로 다른 상태
+        put(root, "ok", "portrait.png", png(64, 96, 6));
+        { auto av = loadAvatar({root.string()}, "ok"); CHECK(av.state == S::Ok && av.servable() && av.png.size() > 40 && avatarMessage(av).empty()); }
+        put(root, "rgb", "portrait.png", png(64, 96, 2));
+        { auto av = loadAvatar({root.string()}, "rgb"); CHECK(av.state == S::NoAlpha && av.servable() && has(avatarMessage(av), "배경이 있는 그림 같아")); }
+        put(root, "pal", "portrait.png", png(8, 8, 3, true));      CHECK(loadAvatar({root.string()}, "pal").state == S::Ok);       // 팔레트 + tRNS 는 알파
+        put(root, "pal2", "portrait.png", png(8, 8, 3, false));    CHECK(loadAvatar({root.string()}, "pal2").state == S::NoAlpha);
+        put(root, "edge", "portrait.png", png(4096, 4096, 6));     CHECK(loadAvatar({root.string()}, "edge").state == S::Ok);       // 상한 경계
+        put(root, "wide", "portrait.png", png(4097, 10, 6));       { auto av = loadAvatar({root.string()}, "wide"); CHECK(av.state == S::DimTooLarge && !av.servable() && av.png.empty() && has(avatarMessage(av), "4096px")); }
+        put(root, "text", "portrait.png", "이건 PNG가 아니야");     { auto av = loadAvatar({root.string()}, "text"); CHECK(av.state == S::BadFormat && !av.servable() && has(avatarMessage(av), "형식 오류")); }
+        put(root, "cut", "portrait.png", png(8, 8, 6, false, false)); CHECK(loadAvatar({root.string()}, "cut").state == S::BadFormat);   // IEND 없이 잘림
+        put(root, "zero", "portrait.png", png(0, 8, 6));           CHECK(loadAvatar({root.string()}, "zero").state == S::BadFormat);
+        put(root, "ct5", "portrait.png", png(8, 8, 5));            CHECK(loadAvatar({root.string()}, "ct5").state == S::BadFormat);    // 없는 색 종류
+        put(root, "big", "portrait.png", std::string(kMaxAvatarBytes + 1, '\0')); { auto av = loadAvatar({root.string()}, "big"); CHECK(av.state == S::TooLarge && av.png.empty() && has(avatarMessage(av), "8MB")); }
+        // AVT-02: 그림이 없으면 어디에 넣는지 알려 준다
+        { auto av = loadAvatar({root.string()}, "nobody"); CHECK(av.state == S::None && !av.servable() && has(avatarMessage(av), "avatars/nobody/portrait.png") && has(avatarMessage(av), "넣어")); }
+        // AVT-04: 이름으로 폴더 밖을 가리킬 수 없다
+        for (const char* badn : {"../ok", "a/b", "a\\b", "C:x", "a.b", ""}) CHECK(loadAvatar({root.string()}, badn).state == S::BadName);
+        // AVT-05: 이름 결정(--avatar 가 있으면 그것, 없으면 --persona 값), 폴더 우선순위(--avatar-dir 또는 기본 폴더 다음 대체 폴더)
+        CHECK(avatarName("", "suzune") == "suzune" && avatarName("miku", "suzune") == "miku" && avatarName("", "다른인격") == "다른인격");
+        { fs::path d1 = root / "d1", d2 = root / "d2"; put(d2, "hero", "portrait.png", png(10, 10, 6)); put(d1, "hero", "portrait.png", png(20, 20, 6));
+          CHECK(loadAvatar({(root / "none").string(), d2.string()}, "hero").state == S::Ok);                  // 앞 폴더에 없으면 다음 폴더
+          auto both = loadAvatar({d1.string(), d2.string()}, "hero"); CHECK(both.state == S::Ok && both.png == png(20, 20, 6)); }   // 둘 다 있으면 앞 폴더
+        // portrait.json(선택): label, credit, framing.bottom(0~0.5로 제한)
+        put(root, "meta", "portrait.png", png(8, 8, 6)); put(root, "meta", "portrait.json", R"({"label":"테스트 그림","credit":"만든 이","framing":{"bottom":0.9}})");
+        { auto av = loadAvatar({root.string()}, "meta"); CHECK(av.label == "테스트 그림" && av.credit == "만든 이" && av.bottom == 0.5); }
+        { auto av = loadAvatar({root.string()}, "ok"); CHECK(av.label.empty() && av.bottom == 0); }       // portrait.json 없어도 된다
+        put(root, "badjson", "portrait.png", png(8, 8, 6)); put(root, "badjson", "portrait.json", "{\"label\":\"\xC7\xD1\xB1\xDB\",\"credit\":\"ok\"}");  // CP949 글자는 버린다(상태 JSON 보호)
+        { auto av = loadAvatar({root.string()}, "badjson"); CHECK(av.state == S::Ok && av.label.empty() && av.credit == "ok"); }
+        // R1-1: bottom 이 nan·inf 여도 상태 응답 JSON 이 깨지지 않는다(유한한 수가 아니면 0)
+        for (const char* v : {"nan", "-nan", "NaN", "inf", "-inf", "infinity", "-Infinity", "1e999", "-1e999"}) {
+            const std::string nm = std::string("bj_") + (v[0] == '-' ? "m" : "p") + std::to_string(std::hash<std::string>()(v) % 100000);
+            put(root, nm, "portrait.png", png(8, 8, 6)); put(root, nm, "portrait.json", std::string("{\"label\":\"x\",\"framing\":{\"bottom\": ") + v + "}}");
+            auto av = loadAvatar({root.string()}, nm); PersonaState pp;
+            const std::string sj = statusJson("mock", pp, av, true);
+            CHECK(av.state == S::Ok && av.bottom == 0 && has(sj, "\"bottom\":0.000000}") && !has(sj, "nan") && !has(sj, "NaN") && !has(sj, "inf"));
+        }
+        // 상태 응답: 그림 상태, 패널 상태, 안내가 실제 값
+        { PersonaState pp; pp.name = "P"; auto avOk = loadAvatar({root.string()}, "ok"); auto none = loadAvatar({root.string()}, "nobody");
+          auto sOk = statusJson("mock", pp, avOk, true), sNone = statusJson("mock", pp, none, false);
+          CHECK(has(sOk, "\"avatarOn\":true") && has(sOk, "\"state\":\"ok\"") && has(sOk, "\"servable\":true") && has(sOk, "\"path\":\"avatars/ok/portrait.png\""));
+          CHECK(has(sNone, "\"avatarOn\":false") && has(sNone, "\"state\":\"none\"") && has(sNone, "\"servable\":false") && has(sNone, "넣어")); }
+        // AVT-10: 단추의 출처는 등록표 하나. 상태 응답의 명령 목록이 등록표와 정확히 같고 /think·/3d 는 없다.
+        { const std::string cj = commandsJson(); size_t cnt = 0, p = 0; while ((p = cj.find("\"name\":", p)) != std::string::npos) { ++cnt; p += 7; }
+          CHECK(cnt == commandTable().size());
+          for (const auto& c : commandTable()) CHECK(has(cj, std::string("{\"name\":\"") + c.name + "\",\"ready\":" + (c.ready ? "true" : "false") + "}"));
+          CHECK(!has(cj, "\"/think\"") && !has(cj, "\"/3d\"") && !findCommand("/think") && !findCommand("/3d"));
+          CHECK(has(cj, "{\"name\":\"/2dOn\",\"ready\":true}") && has(cj, "{\"name\":\"/3dOn\",\"ready\":false}")); }
+        // 화면 파일에는 단추 이름이 적혀 있지 않다(등록표에서만 만들어진다)
+        { std::ifstream f(fs::path(WEB_DIR) / "index.html", std::ios::binary); std::string h((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+          size_t na = h.find("quick-commands"), nb = h.find("</nav>", na); CHECK(!h.empty() && na != std::string::npos && nb != std::string::npos);
+          const std::string nav = h.substr(na, nb - na); CHECK(!has(nav, "<button") && !has(nav, "/think") && !has(nav, "/3d") && !has(nav, "/test")); }
+        // AVT-07: /2dOn·/2dOff 는 모델을 부르지 않고 패널 상태를 바꾼다. /cm·/help 가 새 상태를 보인다. 3D 는 준비 중 그대로.
+        { FakeHttp f; OllamaProvider p(f, [] { return kKey; }); CommandContext c; c.now = [] { return std::string("T"); };
+          c.info.avatarNote = "그림 없음: avatars/x/portrait.png에 배경 없는 PNG를 넣어 줘.";
+          CHECK(c.avatarOn);                                                                                   // 기본 On
+          auto off = handleInput(p, c, "/2dOff"); CHECK(off.ok && off.system && !c.avatarOn && has(off.text, "닫았어") && f.calls == 0);
+          CHECK(has(handleInput(p, c, "/cm").text, "2D 아바타: 꺼짐") && has(handleInput(p, c, "/help").text, "2D 아바타: 꺼짐"));
+          auto on = handleInput(p, c, "/2DON"); CHECK(on.ok && c.avatarOn && has(on.text, "열었어") && has(on.text, "그림 없음") && f.calls == 0);  // 대소문자 무관, 그림 상태 안내
+          CHECK(has(handleInput(p, c, "/cm").text, "2D 아바타: 켜짐") && has(handleInput(p, c, "/cm").text, "[사용 가능] /2dOn") && has(handleInput(p, c, "/cm").text, "[사용 가능] /2dOff"));
+          for (const char* in : {"/3dOn", "/3dOff", "/3dm"}) { auto r3 = handleInput(p, c, in); CHECK(has(r3.text, "아직 지원하지 않아") && c.avatarOn && f.calls == 0); }
+          CHECK(c.turns.empty()); }   // 명령은 대화 기록에도 없다
+        std::error_code ec2; fs::remove_all(root, ec2);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

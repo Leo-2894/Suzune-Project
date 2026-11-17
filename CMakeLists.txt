@@ -21,5 +21,5 @@ add_custom_command(TARGET suzune POST_BUILD
 
 enable_testing()
 add_executable(chat_tests tests/chat_tests.cpp)
-target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas")  # 배포하는 인격 파일이 읽히는지 검사한다
+target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
