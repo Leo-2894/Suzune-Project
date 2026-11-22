@@ -96,7 +96,7 @@ Ollama Cloud 연결의 근거와 미검증 항목은 [Ollama Cloud 연결](ollam
 
 ### 사용자 확인 절차 (SHL-01·02·07, Issue #34)
 
-실제 호출 없이 `--mock`, `--mock-fail`로 한다. 바탕화면 실행 파일 없이 빌드 폴더의 exe 하나로 한다: `<저장소>uild\suzune.exe`(탐색기에서 더블클릭하거나 `cmd`에서 인자를 붙여 실행). 인격 파일은 `--mock`에서 읽지 않는다.
+실제 호출 없이 `--mock`, `--mock-fail`로 한다. 바탕화면 실행 파일 없이 빌드 폴더의 exe 하나로 한다: `<저장소>\build\suzune.exe`(탐색기에서 더블클릭하거나 `cmd`에서 인자를 붙여 실행). 인격 파일은 `--mock`에서 읽지 않는다.
 
 1. **창(SHL-01)**: `build\suzune.exe`를 더블클릭하지 않고 먼저 `cmd`에서 `build\suzune.exe --mock`을 실행 → 제목 `스즈네`인 앱 창이 열리고 브라우저 창·콘솔 창이 따로 뜨지 않는다. 창을 닫으면 작업 관리자에서 `suzune.exe`와 `Microsoft Edge WebView2` 항목이 사라진다. 한 번은 탐색기에서 더블클릭해도 같은지 본다.
 2. **화면 회귀(SHL-02)**: 같은 창에서 대화(`안녕`), `/help`, `/cm`, `/2dOff`·`/2dOn`(아바타 패널), 빠른 명령 단추, 한글 입력(조합 중 Enter는 전송되지 않고 Shift+Enter는 줄바꿈)을 해 보고, `build\suzune.exe --mock-fail`로 켜 메시지를 보내면 `실패` 줄이 보인다. 창 너비를 520px 이하로 줄였다 넓혀 본다.

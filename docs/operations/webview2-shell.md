@@ -19,6 +19,7 @@
 - **토큰은 명령줄에 남지 않는다.** 셸은 토큰을 프로세스 인자나 주소의 `#fragment`에 싣지 않고, 문서가 만들어질 때 실행되는 스크립트로 `window.__suzuneToken`에 넣는다(화면이 이 값을 읽는다). 토큰은 16진수일 때만 스크립트에 넣는다. 확인: 실행 중 전체 프로세스의 명령줄에 토큰이 없다(`Get-CimInstance Win32_Process`).
 - 기존 브라우저 대체(Edge/Chrome `--app=<주소>`)는 이 제한이 그대로 남는다: 앱 창을 여는 명령줄에 이번 실행의 토큰이 들어가 같은 PC의 같은 사용자 프로세스가 볼 수 있다. 토큰은 실행마다 새로 만들어지고 앱이 끝나면 쓸모가 없다.
 - 개발자 도구는 `--devtools`일 때만 열린다.
+- 환경 변수 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`(예: `--remote-debugging-port=<포트>`)는 `--devtools`와 별개로 WebView2의 원격 디버깅을 켤 수 있다. 이 앱의 제어 밖이다. 환경 변수를 정하려면 같은 사용자 권한의 프로세스여야 하므로 이 앱의 보안 경계 밖(같은 사용자 프로세스는 어차피 메모리·파일을 볼 수 있다)이며, 개발 중 화면 점검에만 쓰고 사용자 환경에는 설정하지 않는다.
 
 ## 사용자 데이터 폴더
 
@@ -27,7 +28,7 @@
 ## SDK와 빌드
 
 - 입수·버전·SHA-256·라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 현재 `Microsoft.Web.WebView2 1.0.4314.35`.
-- CMake가 구성 단계에서 NuGet 패키지를 `build/_deps`에 받고 SHA-256을 확인한다(`file(DOWNLOAD … EXPECTED_HASH SHA256=…)`). 해시가 다르면 빌드를 멈춘다. 필요한 파일(헤더, x64 정적 로더, 라이선스)만 풀어 쓰고 정적 로더(`WebView2LoaderStatic.lib`)로 링크하므로 `suzune.exe` 하나로 실행된다(별도 `WebView2Loader.dll` 없음). 저장소에는 SDK 바이너리·헤더가 없다.
+- CMake가 구성 단계에서 NuGet 패키지를 `build/_deps`에 받고 SHA-256을 확인한다(`file(DOWNLOAD)`와 `file(SHA256)`). 해시가 다르거나 받기에 실패하면 받은 파일을 지우고 `FATAL_ERROR`로 구성을 멈춘다(`file(DOWNLOAD … EXPECTED_HASH)`의 불일치는 구성이 끝까지 도는 일반 오류라 쓰지 않고, 받은 뒤 `file(SHA256)`으로 직접 비교한다. 잘못된 해시와 없는 URL로 실제 구성을 돌려 둘 다 압축 해제 없이 멈추고 파일이 남지 않는 것을 확인했다). 필요한 파일(헤더, x64 정적 로더, 라이선스)만 풀어 쓰고 정적 로더(`WebView2LoaderStatic.lib`)로 링크하므로 `suzune.exe` 하나로 실행된다(별도 `WebView2Loader.dll` 없음). 저장소에는 SDK 바이너리·헤더가 없다.
 - `build.cmd` 한 번으로 빌드된다. 첫 빌드는 인터넷이 필요하다(약 9.8MB 다운로드). 이후에는 `build\_deps`를 쓴다. `build` 폴더를 지우면 다시 받는다.
 - 앱은 실행 중에 아무것도 내려받지 않는다.
 

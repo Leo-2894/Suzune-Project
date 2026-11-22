@@ -228,7 +228,7 @@ static int run(int argc, char** argv) {
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
-    // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>uild\ 에 있으면 저장소 루트)
+    // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>\build\ 에 있으면 저장소 루트)
     if (debugDir.empty()) debugDir = (std::filesystem::path(exeDir()).parent_path() / "debug").string();
     auto cmd = std::make_shared<CommandContext>();
     cmd->info.mode = mock ? (fail ? "mock-fail" : "mock") : "live";
