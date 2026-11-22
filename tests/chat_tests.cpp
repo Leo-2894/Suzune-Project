@@ -7,6 +7,7 @@
 #include "../src/keyfile.hpp"
 #include "../src/status.hpp"
 #include "../src/commands.hpp"
+#include "../src/shellopts.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -448,6 +449,28 @@ int main() {
           for (const char* in : {"/3dOn", "/3dOff", "/3dm"}) { auto r3 = handleInput(p, c, in); CHECK(has(r3.text, "아직 지원하지 않아") && c.avatarOn && f.calls == 0); }
           CHECK(c.turns.empty()); }   // 명령은 대화 기록에도 없다
         std::error_code ec2; fs::remove_all(root, ec2);
+    }
+
+    // SHL-04, 05: 셸 선택과 주소 검사(WebView2 를 쓰지 않는 순수 함수)
+    {
+        auto has = [](const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; };
+        // 런타임 분기: 창을 여는 경우에만 런타임을 본다. 없으면(또는 시험용으로 없다고 하면) 브라우저 앱 창으로 대신한다.
+        CHECK(chooseShell(true, false, true) == ShellMode::Window);
+        CHECK(chooseShell(true, false, false) == ShellMode::Browser);
+        CHECK(chooseShell(true, true, true) == ShellMode::Browser);     // --force-no-webview2
+        CHECK(chooseShell(true, true, false) == ShellMode::Browser);
+        CHECK(chooseShell(false, false, true) == ShellMode::None && chooseShell(false, true, false) == ShellMode::None);  // --no-open
+        // 안내: 이유, 설치 안내 주소, 자동 설치를 하지 않는다는 말
+        { auto m = noRuntimeMessage(false), f = noRuntimeMessage(true);
+          CHECK(has(m, "WebView2 런타임을 찾지 못했어") && has(m, kWebView2Page) && has(m, "Edge/Chrome") && has(m, "자동으로 설치하거나 내려받지 않아"));
+          CHECK(has(f, "--force-no-webview2") && has(f, kWebView2Page) && f != m); }
+        // 앱 주소만 허용: 같은 포트의 127.0.0.1 만, 경로·쿼리·해시는 허용, 속임수는 거절
+        CHECK(isAppUri("http://127.0.0.1:8765/", 8765) && isAppUri("http://127.0.0.1:8765", 8765) && isAppUri("http://127.0.0.1:8765/avatar/portrait?x=1#y", 8765));
+        for (const char* badUri : {"https://127.0.0.1:8765/", "http://127.0.0.1:8766/", "http://127.0.0.1:87651/", "http://127.0.0.1:876/", "http://localhost:8765/",
+                                "http://127.0.0.1:8765@evil.example/", "http://127.0.0.1.evil.example:8765/", "http://evil.example/", "https://example.com/", "file:///c:/x", "about:blank", "", "javascript:alert(1)", "HTTP://127.0.0.1:8765/"})
+            CHECK(!isAppUri(badUri, 8765));
+        // 토큰은 16진수만 스크립트에 넣는다
+        CHECK(isHexToken("0123456789abcdef0123456789abcdef") && !isHexToken("") && !isHexToken("abc\";alert(1);//") && !isHexToken("ABC") && !isHexToken(std::string(129, 'a')));
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
