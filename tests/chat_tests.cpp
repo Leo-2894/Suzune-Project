@@ -471,24 +471,14 @@ int main() {
         // 402 뒤에도 맥락에 넣지 않고(성공만 쌓는다) 다음 성공 요청이 정상으로 간다
         f.resp = http(402, ""); handleChat(p, "Q-402"); f.resp = http(200, R"({"message":{"content":"R"}})"); CHECK(handleChat(p, "Q-ok").ok && !has(f.body, "Q-402"));
     }
-    // PRV-03: 응답 대기 시간. WinHTTP 는 제한을 4초 칸으로만 확인하므로(실측, timeouts.hpp) 각 단계가 실제로 기다리는 시간이 맡은 몫을 넘지 않게 값을 보정한다.
+    // PRV-03: 응답 대기 시간. 마감은 감시 스레드가 지키고(실제 지연은 transport_tests 가 잰다), WinHTTP 자체 제한은 마감보다 항상 뒤에 오는 안전망이다.
     {
-        for (long long rem : {60000LL, 59999LL, 47000LL, 30001LL, 20000LL, 12000LL, 8000LL, 4000LL}) {
-            auto st = stageTimeouts(rem, true), q = stageTimeouts(rem, false);
-            // 보내는 단계: 이름 확인·연결·전송이 실제로 기다리는 시간의 합이 남은 시간을 넘지 않는다. 받는 단계: 실제 대기가 남은 시간 이내다.
-            const long long sum = winHttpEffectiveWaitMs(st.resolve) + winHttpEffectiveWaitMs(st.connect) + winHttpEffectiveWaitMs(st.send);
-            if (rem >= 3 * kWinHttpGridMs) CHECK(sum <= rem);                                  // 12초 이상 남았으면 세 단계 합이 남은 시간을 넘지 않는다
-            else CHECK(sum == 3 * kWinHttpGridMs && winHttpEffectiveWaitMs(st.resolve) == kWinHttpGridMs);  // 12초 미만: 각 단계가 최소 한 칸(4초)이라 합은 12초(알려진 한계, 문서에 적음)
-            CHECK(winHttpEffectiveWaitMs(q.receive) <= rem && winHttpEffectiveWaitMs(st.receive) <= rem);
-            CHECK(st.resolve >= 1 && st.connect >= 1 && st.send >= 1 && st.receive >= 1 && q.resolve >= 1);   // 0 은 무제한이라 만들지 않는다
+        for (unsigned long long d : {1ULL, 2000ULL, 4000ULL, 8000ULL, 60000ULL, 3600000ULL}) {
+            const int b = winHttpBackstopMs(d);
+            CHECK(b > 0 && static_cast<unsigned long long>(b) >= d + 8000ULL);   // 4초 간격 시계의 오차(약 4초 짧게)보다 크게 뒤라서 마감 전에 걸리지 않는다
         }
-        // 이전 방식(남은 시간 그대로)의 실제 대기: 60초 제한이 64초, 합치면 더 커진다 — 보정 뒤에는 60초 이내
-        CHECK(winHttpEffectiveWaitMs(60000) == 64000 && winHttpEffectiveWaitMs(stageTimeouts(60000, false).receive) == 60000);
-        CHECK(stageTimeouts(60000, false).receive == 59000 && stageTimeouts(60000, true).resolve == 19000);
-        // 4초보다 짧게 남으면 한 칸보다 줄일 수 없어 가장 작은 값(1ms)을 쓴다. 이 구간에서만 최대 4초를 넘을 수 있다(문서에 적음).
-        for (long long rem : {3999LL, 2000LL, 100LL, 3LL, 1LL, 0LL, -5LL}) { auto st = stageTimeouts(rem, true); CHECK(st.resolve == 1 && st.connect == 1 && st.send == 1 && st.receive == 1); }
-        // 너무 큰 값도 넘치지 않는다
-        CHECK(stageTimeouts(0x7fffffffffLL, false).receive > 0);
+        CHECK(winHttpBackstopMs(60000) == 68000);
+        CHECK(winHttpBackstopMs(0xffffffffULL) > 0 && winHttpBackstopMs(0xffffffffffffULL) == 0x7fffffff);   // 너무 큰 값도 넘치지 않는다
     }
 
     // SHL-04, 05: 셸 선택과 주소 검사(WebView2 를 쓰지 않는 순수 함수)

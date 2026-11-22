@@ -57,7 +57,7 @@ ctest --test-dir build --output-on-failure
 | 토큰이 명령줄에 없음 (SHL-06) | 셸 실행 중 PowerShell: `$t = <이번 실행의 토큰>; Get-CimInstance Win32_Process \| Where-Object { $_.CommandLine -and $_.CommandLine.Contains($t) } \| Measure-Object`(토큰은 `--devtools` 콘솔의 `window.__suzuneToken`에서 얻고 기록에 올리지 않는다) | 개수 0. 브라우저 대체(Edge/Chrome 앱 창)에서는 명령줄에 남는 것이 알려진 제한이다 |
 | 런타임 없음 대체 (SHL-04) | `build\suzune.exe --mock --force-no-webview2` | 이유와 설치 안내 주소가 콘솔(또는 `cmd` 부모 콘솔)에 나오고 기존 Edge/Chrome 앱 창으로 열린다. 자동 설치·다운로드 없음 |
 | 402·429 구분 (PRV-01, 02) | 자동 검사만(`build.cmd`의 `chat_tests`, 가짜 HTTP 계층). 실제 호출·실제 크레딧 소진을 하지 않는다 | 402는 `잔액 부족: Ollama 크레딧을 확인해.`, 429는 `한도 초과: …`, 400·404·500·502 등은 `서버 오류: 응답 코드 N.`, 401·403은 `인증 실패`. 각 호출은 한 번뿐이고 키·서버 본문이 문구에 없다 |
-| 응답 대기 시간 상한 (PRV-03) | `build.cmd`의 `transport_tests`(약 14초): 응답 없는 로컬 서버로 제한 4초·8초를 재서 제한 안에 시간 초과로 끝나는지 확인. 값 계산은 `chat_tests`의 `stageTimeouts` 검사 | 제한 4000ms → 약 4010ms, 8000ms → 약 8000ms(제한을 넘지 않음). 설명과 근거는 [Ollama Cloud 연결](ollama-cloud.md#응답-대기-시간-상한-issue-35-방식-가) |
+| 응답 대기 시간 상한 (PRV-03) | `build.cmd`의 `transport_tests`(약 25초): 응답 없는 로컬 서버에 제한 2초를 주고 시작 시점을 0.5초씩 어긋나게 8번 재고, 막힌 주소(`192.0.2.1`)로 제한 3초를 잰다. 값 계산은 `chat_tests`(`winHttpBackstopMs`) | 8번 모두 제한(2000ms)에서 앞 0.1초·뒤 0.4초 이내(실측 2001~2020ms)이고 막힌 주소도 제한 근처에서 끝난다. WinHTTP 자체 제한은 시작 시점에 따라 T−4초~T+4.5초로 흔들려 마감 감시 스레드로 지킨다. 근거: [Ollama Cloud 연결](ollama-cloud.md#응답-대기-시간-상한-issue-35-방식-가-마감에-핸들을-닫아-취소) |
 | 모의 경로 (NET-04) | `build\suzune.exe --mock` | 키·네트워크 없이 CHAT-01 동작 |
 | 포트 충돌 | 같은 포트로 두 번 실행 | 둘째 실행이 오류를 내고 종료한다. 다른 프로세스는 종료하지 않는다. `--port=N`으로 포트를 바꾼다(기본 8765). |
 

@@ -52,14 +52,20 @@ int main() {
     auto ms = [](clock::time_point a, clock::time_point b) { return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };
     WinHttpTransport::Target t; t.host = L"127.0.0.1"; t.port = srv.port; t.path = L"/api/chat"; t.secure = false;
 
-    // 응답이 없으면 설정한 전체 제한 안에 시간 초과로 끝난다(PRV-03). WinHTTP 가 제한을 4초 칸으로만 확인하는 점을 보정하므로(timeouts.hpp)
-    // 제한을 넘지 않고, 너무 일찍 끊지도 않는다(제한에서 한 칸 이내). 보정 전에는 4초 제한이 8초, 8초 제한이 12초로 끝났다.
-    for (DWORD limit : {4000u, 8000u}) {
-        t.timeoutMs = limit; WinHttpTransport tr(t); srv.mode = 0; auto a = clock::now();
-        auto r = tr.post("Bearer fake", "{}"); auto d = ms(a, clock::now());
-        CHECK(r.err == HttpResponse::Err::Timeout);
-        CHECK(d >= static_cast<long long>(limit) - 1500 && d <= static_cast<long long>(limit) + 500);
-        std::printf("수신 대기 시간 초과: %lldms (제한 %lums)\n", static_cast<long long>(d), static_cast<unsigned long>(limit));
+    // 응답이 없으면 설정한 전체 제한(마감)에 맞춰 시간 초과로 끝난다(PRV-03). WinHTTP 자체 시계는 4초 간격 전역 시계라 요청 시작 시점에 따라 설정값보다
+    // 약 4초 짧거나 4.5초 길게 끝나지만(실측, timeouts.hpp), 제품 전송 계층은 마감에 감시 스레드가 핸들을 닫아 호출을 취소하므로 시작 시점과 무관하게 제한에 맞다.
+    // 시작 시점을 0.5초 간격으로 어긋나게 8번 잰다(2초 제한 + 0.5초 쉼 = 2.5초 주기라 4초 시계의 8가지 위치를 모두 지난다).
+    {
+        long long lo = 1 << 30, hi = 0;
+        for (int i = 0; i < 8; ++i) {
+            t.timeoutMs = 2000; WinHttpTransport tr(t); srv.mode = 0; auto a = clock::now();
+            auto r = tr.post("Bearer fake", "{}"); auto d = ms(a, clock::now());
+            CHECK(r.err == HttpResponse::Err::Timeout);
+            CHECK(d >= 1900 && d <= 2400);   // 제한(2000ms)에서 앞 0.1초·뒤 0.4초 이내
+            lo = d < lo ? d : lo; hi = d > hi ? d : hi;
+            Sleep(500);
+        }
+        std::printf("시작 시점을 바꿔 8번 잰 수신 대기: 최소 %lldms ~ 최대 %lldms (제한 2000ms)\n", lo, hi);
     }
     // 상태 코드와 본문은 그대로 올라온다(402 도 서버 오류로 뭉개지지 않는다).
     { t.timeoutMs = 5000; WinHttpTransport tr(t); srv.mode = 1; auto r = tr.post("Bearer fake", "{}");
@@ -70,6 +76,12 @@ int main() {
     // 아무도 듣지 않는 포트: 연결 거부로 바로 끝난다.
     { WinHttpTransport::Target dead = t; dead.port = 1; dead.timeoutMs = 5000; WinHttpTransport tr(dead); auto a = clock::now(); auto r = tr.post("Bearer fake", "{}"); auto d = ms(a, clock::now());
       CHECK(r.err != HttpResponse::Err::None && d < 4500); }
+
+    // 연결이 막힌 주소(192.0.2.1, 문서용 비라우팅 주소. 외부 서비스가 아니다)로 보내도 마감에 맞춰 끝난다. 네트워크에 따라 즉시 거부될 수 있어 상한만 확인한다(마감 + 0.4초 이내).
+    { WinHttpTransport::Target blackhole = t; blackhole.host = L"192.0.2.1"; blackhole.port = 80; blackhole.timeoutMs = 3000;
+      WinHttpTransport tr(blackhole); auto a = clock::now(); auto r = tr.post("Bearer fake", "{}"); auto d = ms(a, clock::now());
+      CHECK(r.err != HttpResponse::Err::None && d <= 3400);
+      std::printf("막힌 주소 연결: %s, %lldms (제한 3000ms)\n", r.err == HttpResponse::Err::Timeout ? "시간 초과" : "연결 실패", static_cast<long long>(d)); }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
     return failures ? 1 : 0;

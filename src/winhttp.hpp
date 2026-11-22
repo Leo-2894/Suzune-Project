@@ -1,13 +1,23 @@
 #pragma once
 // WinHTTP 로 https://ollama.com/api/chat 에 POST 한다. 새 의존성 없이 Windows 기본 라이브러리만 쓴다.
+//
+// 전체 시간 상한(기본 60초)은 마감 시각에 감시 스레드가 WinHTTP 핸들을 닫아 막혀 있는 호출을 취소하는 방식으로 지킨다.
+// WinHTTP 자체의 시간 제한은 4초 간격 전역 시계로 확인되어 요청 시작 시점에 따라 설정값보다 최대 약 4초 짧거나 길게 끝나므로(실측, timeouts.hpp)
+// 정확한 상한을 약속할 수 없다. 그래서 WinHTTP 의 제한은 마감 뒤로 미뤄 두는 안전망으로만 쓴다.
 #include <windows.h>
 #include <winhttp.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include "chat.hpp"
 #include "timeouts.hpp"
 
 struct WinHttpTransport : HttpTransport {
-    static constexpr DWORD kTimeoutMs = 60000;         // 요청 전체 제한. 각 호출 전에 남은 시간으로 다시 건다(보내는 단계는 셋으로 나눠 합이 넘지 않게 한다)
+    static constexpr DWORD kTimeoutMs = 60000;         // 요청 전체 제한(마감까지 걸리는 시간)
     static constexpr size_t kMaxBodyBytes = 1 << 20;   // 응답 본문 상한
 
     // 보낼 곳. 기본값이 제품(Ollama Cloud)이다. 다른 값은 자동 검사가 로컬 서버로 시간 제한을 확인할 때만 쓴다.
@@ -16,55 +26,70 @@ struct WinHttpTransport : HttpTransport {
     WinHttpTransport() = default;
     explicit WinHttpTransport(Target t) : target(std::move(t)) {}
 
+private:
+    // 핸들 묶음. 감시 스레드와 요청 스레드가 같이 닫을 수 있어 한 번만 닫도록 잠금과 플래그로 관리한다.
+    struct Guard {
+        std::mutex m; std::condition_variable cv; bool done = false, closed = false; std::atomic<bool> fired{false};
+        HINTERNET h[3] = {nullptr, nullptr, nullptr};  // 0 세션, 1 연결, 2 요청
+        void closeLocked() { if (closed) return; closed = true; for (int i = 2; i >= 0; --i) if (h[i]) WinHttpCloseHandle(h[i]); }
+        // 핸들을 등록한다. 이미 마감으로 닫혔으면 바로 닫고 false.
+        bool reg(int i, HINTERNET x) {
+            std::lock_guard<std::mutex> lk(m);
+            if (!x) return false;
+            if (closed) { WinHttpCloseHandle(x); return false; }
+            h[i] = x; return true;
+        }
+        HINTERNET get(int i) { std::lock_guard<std::mutex> lk(m); return closed ? nullptr : h[i]; }
+    };
+
+public:
     HttpResponse post(const std::string& authorization, const std::string& jsonBody) override {
         using E = HttpResponse::Err;
         HttpResponse out;
-        struct Handle { HINTERNET h; ~Handle() { if (h) WinHttpCloseHandle(h); } };
-        const ULONGLONG deadline = GetTickCount64() + target.timeoutMs;
-        auto fail = [&](DWORD e) { out.err = (e == ERROR_WINHTTP_TIMEOUT || GetTickCount64() >= deadline) ? E::Timeout : E::Connect; return out; };
-        // 각 WinHTTP 호출 전에 남은 시간으로 제한을 다시 건다. 남은 시간이 없으면 false.
-        auto arm = [&](HINTERNET h, bool sending = false) {
-            ULONGLONG now = GetTickCount64(); if (now >= deadline) return false;
-            const StageTimeouts t = stageTimeouts(static_cast<long long>(deadline - now), sending);
-            return WinHttpSetTimeouts(h, t.resolve, t.connect, t.send, t.receive) != FALSE;
-        };
+        auto g = std::make_shared<Guard>();
+        // 감시 스레드: 마감까지 끝나지 않으면 핸들을 닫아 막힌 호출을 취소한다(ERROR_WINHTTP_OPERATION_CANCELLED).
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(target.timeoutMs);
+        std::thread watchdog([g, deadline] {
+            std::unique_lock<std::mutex> lk(g->m);
+            if (!g->cv.wait_until(lk, deadline, [&] { return g->done; })) { g->fired = true; g->closeLocked(); }
+        });
+        struct Finish { std::shared_ptr<Guard> g; std::thread& t; ~Finish() { { std::lock_guard<std::mutex> lk(g->m); g->done = true; g->closeLocked(); } g->cv.notify_all(); if (t.joinable()) t.join(); } } finish{g, watchdog};
+        auto fail = [&](DWORD e) { out.err = (g->fired || e == ERROR_WINHTTP_TIMEOUT || e == ERROR_WINHTTP_OPERATION_CANCELLED) ? E::Timeout : E::Connect; return out; };
 
-        Handle ses{WinHttpOpen(L"suzune/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
-        if (!ses.h) return fail(GetLastError());
+        if (!g->reg(0, WinHttpOpen(L"suzune/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0))) return fail(GetLastError());
+        // WinHTTP 자체 제한은 안전망이다: 마감(timeoutMs)보다 충분히 뒤로 두어(4초 간격 시계의 오차보다 크게) 감시 스레드가 항상 먼저 마감을 지킨다.
+        const int backstop = winHttpBackstopMs(target.timeoutMs);
+        WinHttpSetTimeouts(g->get(0), backstop, backstop, backstop, backstop);
         DWORD noRedirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;  // 키(Authorization)를 다른 호스트로 보내지 않는다
-        if (!arm(ses.h) || !WinHttpSetOption(ses.h, WINHTTP_OPTION_REDIRECT_POLICY, &noRedirect, sizeof noRedirect)) return fail(GetLastError());
-        Handle con{WinHttpConnect(ses.h, target.host.c_str(), target.port, 0)};
-        if (!con.h) return fail(GetLastError());
-        Handle req{WinHttpOpenRequest(con.h, L"POST", target.path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, target.secure ? WINHTTP_FLAG_SECURE : 0)};
-        if (!req.h) return fail(GetLastError());
+        if (!WinHttpSetOption(g->get(0), WINHTTP_OPTION_REDIRECT_POLICY, &noRedirect, sizeof noRedirect)) return fail(GetLastError());
+        if (!g->reg(1, WinHttpConnect(g->get(0), target.host.c_str(), target.port, 0))) return fail(GetLastError());
+        if (!g->reg(2, WinHttpOpenRequest(g->get(1), L"POST", target.path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, target.secure ? WINHTTP_FLAG_SECURE : 0))) return fail(GetLastError());
 
         std::string hdr = "Content-Type: application/json\r\nAuthorization: " + authorization;
         std::wstring whdr(hdr.size(), L'\0');  // 헤더는 ASCII 만 온다(공급자가 키 문자를 검사한다)
         for (size_t i = 0; i < hdr.size(); ++i) whdr[i] = static_cast<wchar_t>(static_cast<unsigned char>(hdr[i]));
-        // 본문을 SendRequest 에 함께 넘기면 그 호출 안에서 응답까지 기다려(실측) 단계별 시간 계산이 어긋난다. 그래서 헤더만 보내고 본문은 WriteData 로 따로 쓴다.
-        // 이름 확인·연결·전송 단계는 남은 시간을 셋으로 나눠 각각 기다리게 하고(timeouts.hpp), 응답 대기는 ReceiveResponse 직전에 남은 시간으로 다시 건다.
-        if (!arm(req.h, true)) { out.err = E::Timeout; return out; }
-        if (!WinHttpSendRequest(req.h, whdr.c_str(), static_cast<DWORD>(whdr.size()), WINHTTP_NO_REQUEST_DATA, 0, static_cast<DWORD>(jsonBody.size()), 0))
-            return fail(GetLastError());
-        if (!arm(req.h, true)) { out.err = E::Timeout; return out; }
+        // 본문을 SendRequest 에 함께 넘기면 그 호출 안에서 응답까지 기다리는 것이 실측되어, 헤더만 보내고 본문은 WriteData 로 따로 쓴다.
+        HINTERNET req = g->get(2); if (!req) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
+        if (!WinHttpSendRequest(req, whdr.c_str(), static_cast<DWORD>(whdr.size()), WINHTTP_NO_REQUEST_DATA, 0, static_cast<DWORD>(jsonBody.size()), 0)) return fail(GetLastError());
+        if (!(req = g->get(2))) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
         DWORD written = 0;
-        if (!WinHttpWriteData(req.h, jsonBody.data(), static_cast<DWORD>(jsonBody.size()), &written) || written != jsonBody.size()) return fail(GetLastError());
-        if (!arm(req.h)) { out.err = E::Timeout; return out; }
-        if (!WinHttpReceiveResponse(req.h, nullptr)) return fail(GetLastError());
+        if (!WinHttpWriteData(req, jsonBody.data(), static_cast<DWORD>(jsonBody.size()), &written) || written != jsonBody.size()) return fail(GetLastError());
+        if (!(req = g->get(2))) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
+        if (!WinHttpReceiveResponse(req, nullptr)) return fail(GetLastError());
 
         DWORD status = 0, sz = sizeof status;
-        if (!WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX))
-            return fail(GetLastError());
+        if (!(req = g->get(2))) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
+        if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX)) return fail(GetLastError());
         out.status = static_cast<int>(status);
         for (;;) {
-            if (!arm(req.h)) { out.err = E::Timeout; return out; }
+            if (!(req = g->get(2))) { out.err = E::Timeout; out.status = 0; out.body.clear(); return out; }  // 본문을 읽는 도중 마감: 시간 초과
             DWORD avail = 0;
-            if (!WinHttpQueryDataAvailable(req.h, &avail)) return fail(GetLastError());
+            if (!WinHttpQueryDataAvailable(req, &avail)) return fail(GetLastError());
             if (avail == 0) break;
             if (out.body.size() + avail > kMaxBodyBytes) { out.body.clear(); return out; }  // 상한 초과: 빈 본문이 되어 응답 형식 오류로 처리된다
-            if (!arm(req.h)) { out.err = E::Timeout; return out; }
             std::string chunk(avail, '\0'); DWORD got = 0;
-            if (!WinHttpReadData(req.h, chunk.data(), avail, &got)) return fail(GetLastError());
+            if (!(req = g->get(2))) { out.err = E::Timeout; out.status = 0; out.body.clear(); return out; }
+            if (!WinHttpReadData(req, chunk.data(), avail, &got)) return fail(GetLastError());
             out.body.append(chunk, 0, got);
         }
         return out;

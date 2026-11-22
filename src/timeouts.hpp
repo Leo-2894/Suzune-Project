@@ -1,31 +1,15 @@
 #pragma once
-// 요청 전체 시간 제한을 WinHTTP 단계별 제한으로 바꾼다(Windows 헤더 없이 검사할 수 있는 순수 함수).
+// 응답 대기 시간 상한(Windows 헤더 없이 검사할 수 있는 순수 함수와 실측 기록).
 //
-// 실측(2026-11-23, Windows 11 26200, 응답 없는 로컬 서버): WinHTTP 는 시간 제한을 4초 간격으로만 확인한다. 설정값 T 로 기다리면 실제로는
-//   T 보다 크면서 가장 가까운 4000ms 의 배수까지 기다린다(500~3999ms → 4초, 4000~7999ms → 8초, 9000ms → 12초, 20000ms → 24초).
-// 그래서 "남은 시간 그대로"를 설정하면 최대 4초(작은 값은 몇 배) 초과하고, 보내기 한 번 안의 이름 확인·연결·전송 세 단계가 각각 기다리면 합이 더 커진다.
-// 해결: 각 단계가 기다릴 수 있는 시간 x 를 정하고, 그 안에 끝나도록 4초 칸의 안쪽 값(칸 경계 1초 전)을 설정한다.
-// 보내는 단계는 남은 시간을 셋으로 나눈 x 를, 받는 단계는 남은 시간 x 를 쓴다.
-// shortcut: 남은 시간이 12초(세 단계 × 한 칸)보다 짧으면 각 단계가 최소 한 칸(4초)이라 보내기 한 번의 최악 합이 12초가 되어 그 구간에서만 전체 제한을 최대 약 4초 넘을 수 있다.
-//           서버 이름이 여러 주소로 풀리면 주소마다 연결 제한이 따로 적용될 수 있어 연결 단계의 정확한 상한은 아니다. 필요하면 비동기 모드로 올린다. 칸 크기(4초)는 이 환경의 실측값이다.
+// 실측(2026-11-23, Windows 11 26200, 응답 없는 로컬 서버): WinHTTP 의 시간 제한은 4초 간격 전역 시계로 확인된다. 같은 설정값이어도 요청을 시작한 시점이
+// 그 시계의 어디에 있는지에 따라 실제 대기가 달라진다. 받기 제한 7000ms 로 시작 시점을 0.5초씩 어긋나게 8번 재면 7.99, 11.50, 10.97, 10.49, 9.99, 9.51, 8.99, 8.48초로
+// 끝나서 설정값 T 보다 짧게는 약 4초(작은 값은 T 가 4초 미만이면 4초 안쪽), 길게는 약 4.5초 차이가 난다(대략 T-4초 ~ T+4.5초).
+// 그래서 WinHTTP 제한만으로는 "전체 60초 안에 끝난다"를 약속할 수 없다. 제품 전송 계층(winhttp.hpp)은 마감 시각에 감시 스레드가 핸들을 닫아 호출을 취소하는 방식으로
+// 정확한 상한을 지키고, WinHTTP 자체 제한은 마감보다 항상 뒤에 오는 안전망으로만 쓴다.
 #include <climits>
 
-struct StageTimeouts { int resolve, connect, send, receive; };
-
-constexpr long long kWinHttpGridMs = 4000;
-
-// WinHTTP 가 설정값 t(ms)에 대해 실제로 기다리는 시간의 모델: t 보다 큰 4000ms 의 배수(실측). 자동 검사가 이 모델로 상한을 확인한다.
-constexpr long long winHttpEffectiveWaitMs(long long t) { return (t / kWinHttpGridMs + 1) * kWinHttpGridMs; }
-
-// x(ms) 안에 끝나도록 WinHTTP 에 설정할 값. 0 은 "무제한"이라 1 이상이어야 한다.
-inline int limitWithin(long long x) {
-    if (x < kWinHttpGridMs) return 1;  // 한 칸보다 짧은 구간: 가장 작은 값(최대 한 칸=4초 초과 가능)
-    const long long v = (x / kWinHttpGridMs) * kWinHttpGridMs - 1000;
-    return static_cast<int>(v > INT_MAX ? INT_MAX : v);
-}
-
-inline StageTimeouts stageTimeouts(long long remainingMs, bool sending) {
-    if (!sending) { const int r = limitWithin(remainingMs); return {r, r, r, r}; }  // 받는 단계: 연결은 끝났으니 수신 제한만 쓰인다
-    const int third = limitWithin(remainingMs / 3);                                  // 보내는 단계: 이름 확인·연결·전송이 각각 기다릴 수 있다
-    return {third, third, third, limitWithin(remainingMs)};                         // 보내기 안에서 응답을 기다릴 수도 있어 수신 제한은 남은 시간 전체
+// WinHTTP 자체 제한(안전망)에 줄 값: 마감 + 8초. 4초 간격 시계의 오차(최대 약 4초 짧게)보다 충분히 커서 이 제한은 마감 전에 걸리지 않는다. int 범위를 넘지 않는다.
+inline int winHttpBackstopMs(unsigned long long deadlineMs) {
+    const unsigned long long v = deadlineMs + 8000ULL;
+    return v > static_cast<unsigned long long>(INT_MAX) ? INT_MAX : static_cast<int>(v);
 }
