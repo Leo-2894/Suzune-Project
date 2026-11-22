@@ -218,6 +218,7 @@ struct OllamaProvider : ChatProvider {
         if (r.err == E::Timeout) return {false, "시간 초과: 응답이 너무 늦어."};
         if (r.err == E::Connect) return {false, "연결 실패: 서버에 닿지 못했어."};
         if (r.status == 401 || r.status == 403) return {false, "인증 실패: API 키를 확인해."};
+        if (r.status == 402) return {false, "잔액 부족: Ollama 크레딧을 확인해."};  // 서버 본문·키는 내보내지 않는다
         if (r.status == 429) return {false, "한도 초과: 사용 한도에 도달했어."};
         if (r.status != 200) return {false, "서버 오류: 응답 코드 " + std::to_string(r.status) + "."};
         std::string text;

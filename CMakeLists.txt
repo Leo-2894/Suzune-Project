@@ -50,3 +50,7 @@ enable_testing()
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
+# 전송 계층 시간 제한 검사: 이 PC 의 로컬 서버(127.0.0.1)만 쓴다. 외부 서버나 Ollama 를 부르지 않는다.
+add_executable(transport_tests tests/transport_tests.cpp)
+target_link_libraries(transport_tests PRIVATE ws2_32 winhttp)
+add_test(NAME transport_tests COMMAND transport_tests)

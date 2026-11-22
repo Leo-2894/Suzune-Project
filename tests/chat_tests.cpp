@@ -8,6 +8,7 @@
 #include "../src/status.hpp"
 #include "../src/commands.hpp"
 #include "../src/shellopts.hpp"
+#include "../src/timeouts.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -449,6 +450,35 @@ int main() {
           for (const char* in : {"/3dOn", "/3dOff", "/3dm"}) { auto r3 = handleInput(p, c, in); CHECK(has(r3.text, "아직 지원하지 않아") && c.avatarOn && f.calls == 0); }
           CHECK(c.turns.empty()); }   // 명령은 대화 기록에도 없다
         std::error_code ec2; fs::remove_all(root, ec2);
+    }
+
+    // PRV-01, 02: 402 는 "잔액 부족", 429 는 "한도 초과"로 구분되고 그 밖의 코드는 기존처럼 서버 오류다. 호출은 한 번뿐(재시도·대체 호출 없음)이고 키·서버 본문은 내보내지 않는다.
+    {
+        auto has = [](const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; };
+        FakeHttp f; OllamaProvider p(f, [] { return kKey; });
+        f.resp = http(402, "{\"error\":\"payment required SECRET-SERVER-BODY " + kKey + "\"}"); f.calls = 0;
+        auto r402 = handleChat(p, "안녕");
+        CHECK(!r402.ok && r402.text == "잔액 부족: Ollama 크레딧을 확인해." && f.calls == 1);
+        CHECK(!has(r402.text, "SECRET") && !has(r402.text, "payment") && !has(r402.text, "402") && !has(r402.text, "서버 오류") && !has(r402.text, "한도 초과"));
+        f.resp = http(429, "{\"error\":\"limit\"}"); f.calls = 0;
+        auto r429 = handleChat(p, "안녕");
+        CHECK(!r429.ok && has(r429.text, "한도 초과") && !has(r429.text, "잔액 부족") && f.calls == 1 && r429.text != r402.text);
+        for (int code : {400, 404, 413, 500, 502, 503}) {  // 기존 구분 유지: 그 밖의 비정상 코드는 코드를 보이는 서버 오류
+            f.resp = http(code, "x"); f.calls = 0; auto rx = handleChat(p, "안녕");
+            CHECK(!rx.ok && has(rx.text, "서버 오류") && has(rx.text, std::to_string(code)) && !has(rx.text, "잔액 부족") && f.calls == 1);
+        }
+        f.resp = http(401, "x"); CHECK(has(handleChat(p, "안녕").text, "인증 실패"));  // 401·403 매핑은 그대로
+        // 402 뒤에도 맥락에 넣지 않고(성공만 쌓는다) 다음 성공 요청이 정상으로 간다
+        f.resp = http(402, ""); handleChat(p, "Q-402"); f.resp = http(200, R"({"message":{"content":"R"}})"); CHECK(handleChat(p, "Q-ok").ok && !has(f.body, "Q-402"));
+    }
+    // PRV-03: 응답 대기 시간. 마감은 감시 스레드가 지키고(실제 지연은 transport_tests 가 잰다), WinHTTP 자체 제한은 마감보다 항상 뒤에 오는 안전망이다.
+    {
+        for (unsigned long long d : {1ULL, 2000ULL, 4000ULL, 8000ULL, 60000ULL, 3600000ULL}) {
+            const int b = winHttpBackstopMs(d);
+            CHECK(b > 0 && static_cast<unsigned long long>(b) >= d + 8000ULL);   // 4초 간격 시계의 오차(약 4초 짧게)보다 크게 뒤라서 마감 전에 걸리지 않는다
+        }
+        CHECK(winHttpBackstopMs(60000) == 68000);
+        CHECK(winHttpBackstopMs(0xffffffffULL) > 0 && winHttpBackstopMs(0xffffffffffffULL) == 0x7fffffff);   // 너무 큰 값도 넘치지 않는다
     }
 
     // SHL-04, 05: 셸 선택과 주소 검사(WebView2 를 쓰지 않는 순수 함수)
