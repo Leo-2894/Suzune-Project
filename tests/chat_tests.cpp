@@ -8,6 +8,7 @@
 #include "../src/status.hpp"
 #include "../src/commands.hpp"
 #include "../src/shellopts.hpp"
+#include "../src/timeouts.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -449,6 +450,45 @@ int main() {
           for (const char* in : {"/3dOn", "/3dOff", "/3dm"}) { auto r3 = handleInput(p, c, in); CHECK(has(r3.text, "아직 지원하지 않아") && c.avatarOn && f.calls == 0); }
           CHECK(c.turns.empty()); }   // 명령은 대화 기록에도 없다
         std::error_code ec2; fs::remove_all(root, ec2);
+    }
+
+    // PRV-01, 02: 402 는 "잔액 부족", 429 는 "한도 초과"로 구분되고 그 밖의 코드는 기존처럼 서버 오류다. 호출은 한 번뿐(재시도·대체 호출 없음)이고 키·서버 본문은 내보내지 않는다.
+    {
+        auto has = [](const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; };
+        FakeHttp f; OllamaProvider p(f, [] { return kKey; });
+        f.resp = http(402, "{\"error\":\"payment required SECRET-SERVER-BODY " + kKey + "\"}"); f.calls = 0;
+        auto r402 = handleChat(p, "안녕");
+        CHECK(!r402.ok && r402.text == "잔액 부족: Ollama 크레딧을 확인해." && f.calls == 1);
+        CHECK(!has(r402.text, "SECRET") && !has(r402.text, "payment") && !has(r402.text, "402") && !has(r402.text, "서버 오류") && !has(r402.text, "한도 초과"));
+        f.resp = http(429, "{\"error\":\"limit\"}"); f.calls = 0;
+        auto r429 = handleChat(p, "안녕");
+        CHECK(!r429.ok && has(r429.text, "한도 초과") && !has(r429.text, "잔액 부족") && f.calls == 1 && r429.text != r402.text);
+        for (int code : {400, 404, 413, 500, 502, 503}) {  // 기존 구분 유지: 그 밖의 비정상 코드는 코드를 보이는 서버 오류
+            f.resp = http(code, "x"); f.calls = 0; auto rx = handleChat(p, "안녕");
+            CHECK(!rx.ok && has(rx.text, "서버 오류") && has(rx.text, std::to_string(code)) && !has(rx.text, "잔액 부족") && f.calls == 1);
+        }
+        f.resp = http(401, "x"); CHECK(has(handleChat(p, "안녕").text, "인증 실패"));  // 401·403 매핑은 그대로
+        // 402 뒤에도 맥락에 넣지 않고(성공만 쌓는다) 다음 성공 요청이 정상으로 간다
+        f.resp = http(402, ""); handleChat(p, "Q-402"); f.resp = http(200, R"({"message":{"content":"R"}})"); CHECK(handleChat(p, "Q-ok").ok && !has(f.body, "Q-402"));
+    }
+    // PRV-03: 응답 대기 시간. WinHTTP 는 제한을 4초 칸으로만 확인하므로(실측, timeouts.hpp) 각 단계가 실제로 기다리는 시간이 맡은 몫을 넘지 않게 값을 보정한다.
+    {
+        for (long long rem : {60000LL, 59999LL, 47000LL, 30001LL, 20000LL, 12000LL, 8000LL, 4000LL}) {
+            auto st = stageTimeouts(rem, true), q = stageTimeouts(rem, false);
+            // 보내는 단계: 이름 확인·연결·전송이 실제로 기다리는 시간의 합이 남은 시간을 넘지 않는다. 받는 단계: 실제 대기가 남은 시간 이내다.
+            const long long sum = winHttpEffectiveWaitMs(st.resolve) + winHttpEffectiveWaitMs(st.connect) + winHttpEffectiveWaitMs(st.send);
+            if (rem >= 3 * kWinHttpGridMs) CHECK(sum <= rem);                                  // 12초 이상 남았으면 세 단계 합이 남은 시간을 넘지 않는다
+            else CHECK(sum == 3 * kWinHttpGridMs && winHttpEffectiveWaitMs(st.resolve) == kWinHttpGridMs);  // 12초 미만: 각 단계가 최소 한 칸(4초)이라 합은 12초(알려진 한계, 문서에 적음)
+            CHECK(winHttpEffectiveWaitMs(q.receive) <= rem && winHttpEffectiveWaitMs(st.receive) <= rem);
+            CHECK(st.resolve >= 1 && st.connect >= 1 && st.send >= 1 && st.receive >= 1 && q.resolve >= 1);   // 0 은 무제한이라 만들지 않는다
+        }
+        // 이전 방식(남은 시간 그대로)의 실제 대기: 60초 제한이 64초, 합치면 더 커진다 — 보정 뒤에는 60초 이내
+        CHECK(winHttpEffectiveWaitMs(60000) == 64000 && winHttpEffectiveWaitMs(stageTimeouts(60000, false).receive) == 60000);
+        CHECK(stageTimeouts(60000, false).receive == 59000 && stageTimeouts(60000, true).resolve == 19000);
+        // 4초보다 짧게 남으면 한 칸보다 줄일 수 없어 가장 작은 값(1ms)을 쓴다. 이 구간에서만 최대 4초를 넘을 수 있다(문서에 적음).
+        for (long long rem : {3999LL, 2000LL, 100LL, 3LL, 1LL, 0LL, -5LL}) { auto st = stageTimeouts(rem, true); CHECK(st.resolve == 1 && st.connect == 1 && st.send == 1 && st.receive == 1); }
+        // 너무 큰 값도 넘치지 않는다
+        CHECK(stageTimeouts(0x7fffffffffLL, false).receive > 0);
     }
 
     // SHL-04, 05: 셸 선택과 주소 검사(WebView2 를 쓰지 않는 순수 함수)
