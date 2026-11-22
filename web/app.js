@@ -1,7 +1,7 @@
 // 채팅 화면. 인라인 스크립트 없이 /app.js 만 쓴다(서버가 CSP 로 막는다). 외부 주소를 부르지 않는다.
 // 화면 구성은 CPP_A web/index.html 을 따르되, 이 저장소 서버가 하는 일(채팅, 상태)만 연결한다. 준비 중인 요소는 disabled 라 아무 호출도 하지 않는다.
 (() => {
-  let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+  let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
   try { if (token) sessionStorage.setItem("suzuneToken", token); else token = sessionStorage.getItem("suzuneToken") || ""; } catch (e) {}  // F5 새로고침 뒤에도 같은 창에서 이어 쓴다
   history.replaceState(null, "", location.pathname);  // 주소창·기록에 토큰을 남기지 않는다
 

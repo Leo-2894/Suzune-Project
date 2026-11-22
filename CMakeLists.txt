@@ -6,14 +6,41 @@ if(MSVC)
   add_compile_options(/W4 /WX /utf-8 /EHsc)
 endif()
 
-add_executable(suzune src/main.cpp)
+# WebView2 SDK(Microsoft.Web.WebView2 NuGet 패키지). 빌드(구성) 때 고정 버전을 받아 SHA-256 을 확인하고 정적 로더로 링크한다. 저장소에는 올리지 않는다.
+# 앱은 실행 중에 아무것도 내려받지 않는다. 출처·버전·해시·라이선스: docs/operations/webview2-shell.md, THIRD_PARTY.md
+set(WEBVIEW2_VERSION 1.0.4314.35)
+set(WEBVIEW2_SHA256 90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4)
+set(WEBVIEW2_URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2_VERSION}/microsoft.web.webview2.${WEBVIEW2_VERSION}.nupkg)
+set(WEBVIEW2_DIR ${CMAKE_BINARY_DIR}/_deps/webview2-${WEBVIEW2_VERSION})
+if(NOT EXISTS ${WEBVIEW2_DIR}/build/native/include/WebView2.h OR NOT EXISTS ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib)
+  set(WEBVIEW2_PKG ${CMAKE_BINARY_DIR}/_deps/webview2-${WEBVIEW2_VERSION}.nupkg)
+  message(STATUS "WebView2 SDK ${WEBVIEW2_VERSION} 을 받아 SHA-256 을 확인해")
+  # file(DOWNLOAD ... EXPECTED_HASH)의 불일치는 FATAL 이 아니라 일반 오류라 구성이 끝까지 돌며 그 파일을 풀어 버린다(실측으로 확인). 그래서 받은 뒤 SHA-256 을 직접 비교해
+  # 다르면 파일을 지우고 FATAL_ERROR 로 바로 멈춘다. 압축 해제는 해시가 맞은 파일에만 실행된다.
+  file(DOWNLOAD ${WEBVIEW2_URL} ${WEBVIEW2_PKG} TLS_VERIFY ON STATUS WEBVIEW2_DL)
+  list(GET WEBVIEW2_DL 0 WEBVIEW2_DL_CODE)
+  if(NOT WEBVIEW2_DL_CODE EQUAL 0)
+    file(REMOVE ${WEBVIEW2_PKG})
+    message(FATAL_ERROR "WebView2 SDK 를 받지 못했어: ${WEBVIEW2_DL} (${WEBVIEW2_URL})")
+  endif()
+  file(SHA256 ${WEBVIEW2_PKG} WEBVIEW2_ACTUAL_SHA256)
+  if(NOT WEBVIEW2_ACTUAL_SHA256 STREQUAL WEBVIEW2_SHA256)
+    file(REMOVE ${WEBVIEW2_PKG})
+    message(FATAL_ERROR "WebView2 SDK 의 SHA-256 이 달라. 기대=${WEBVIEW2_SHA256} 실제=${WEBVIEW2_ACTUAL_SHA256} (${WEBVIEW2_URL})")
+  endif()
+  file(REMOVE_RECURSE ${WEBVIEW2_DIR})
+  file(ARCHIVE_EXTRACT INPUT ${WEBVIEW2_PKG} DESTINATION ${WEBVIEW2_DIR} PATTERNS build/native/include/* build/native/x64/* LICENSE.txt NOTICE.txt)
+endif()
+
+add_executable(suzune WIN32 src/main.cpp)
+target_include_directories(suzune PRIVATE ${WEBVIEW2_DIR}/build/native/include)
 # /debug 파일에 적는 버전과 빌드 SHA. git 이 없거나 SHA 를 못 얻으면 정의하지 않고 코드가 "unknown" 을 쓴다. SHA 는 구성(configure) 시점 값이다.
 target_compile_definitions(suzune PRIVATE SUZUNE_VERSION="${PROJECT_VERSION}")
 execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE SUZUNE_GIT_SHA OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE SUZUNE_GIT_RC)
 if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
   target_compile_definitions(suzune PRIVATE SUZUNE_BUILD_SHA="${SUZUNE_GIT_SHA}")
 endif()
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 add_custom_command(TARGET suzune POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:suzune>/web

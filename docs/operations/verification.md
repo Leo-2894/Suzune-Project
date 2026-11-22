@@ -26,7 +26,7 @@ ctest --test-dir build --output-on-failure
 
 | 시나리오 | 실행 | 기대 결과 |
 |---|---|---|
-| 정상 응답 (CHAT-01) | `build\suzune.exe --mock` | Edge(없으면 Chrome) 앱 창이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
+| 정상 응답 (CHAT-01) | `build\suzune.exe --mock` | 자체 앱 창(WebView2, 런타임이 없으면 Edge/Chrome 앱 창)이 열린다. `안녕, 오늘 뭐 해?` 입력 시 내 메시지와 `(모의 응답) "안녕, 오늘 뭐 해?"을 받았어.`가 차례로 보이고 한글이 깨지지 않는다. |
 | 모의 실패 (CHAT-02) | `build\suzune.exe --mock-fail` | 메시지를 보내면 내 메시지는 남고 `실패: …` 상태가 보인다. |
 | 접근 제한 (CHAT-05) | `build\suzune.exe --mock --no-open` 후 콘솔에 나온 토큰으로 `curl` | 토큰 없음·틀린 토큰·다른 Origin·다른 Host는 403. 서버는 `127.0.0.1`에만 바인드(`netstat -ano`로 확인), PC의 다른 IP로는 연결 거부. |
 | 실제 응답 (NET-01) | `set OLLAMA_API_KEY=<키>` 후 `build\suzune.exe` | 한국어 입력에 GPT-OSS 120B 응답이 표시된다. 키 값은 콘솔·화면 어디에도 없다. 호출은 1~3회, 합계 20회 이내 |
@@ -52,6 +52,10 @@ ctest --test-dir build --output-on-failure
 | 패널 열기·닫기 (AVT-07) | 입력창에 `/2dOff`, `/2dOn`, `/cm`, 패널의 `×`, 상태줄의 `AVATAR` 단추, 창 너비 520px 이하 | 패널이 닫히고 열린다. 단추와 명령이 같은 상태를 쓴다(단추로 닫은 뒤 `/cm`이 `2D 아바타: 꺼짐`). 좁은 창에서는 패널이 위로 올라가도 레이아웃이 깨지지 않는다. 그림은 움직이지 않는다 |
 | 빠른 명령 단추 (AVT-10) | 화면의 빠른 명령 줄을 `/cm`과 비교하고 단추를 눌러 본다 | 단추 이름이 `/cm`의 명령과 같다(`/think`·`/3d` 없음). 사용 가능 명령 단추는 누르면 입력한 것과 같이 `시스템 안내`가 나오고, 준비 중 단추(`/test`·`/search`·`/3dOn` 등)는 비활성이며 눌러도 아무 일이 없다 |
 | 아바타 경로 보안 (AVT-04) | 토큰을 알면 `curl -X POST http://127.0.0.1:<포트>/avatar/portrait -H "Origin: http://127.0.0.1:<포트>" -H "Authorization: Bearer <토큰>"` 및 토큰 없음·다른 Origin·다른 Host·`GET`·`/avatar/../x`·`?name=..` 변형 | 정상만 `200 image/png`(`Cache-Control: no-store`), 나머지 인증 실패는 403, 경로·방식이 다르면 404. 요청에서 파일 이름을 받지 않는다 |
+| 자체 앱 창 (SHL-01, 03) | `build\suzune.exe --mock`(더블클릭도 같다. 설명: [WebView2 셸](webview2-shell.md)) | 브라우저 창과 콘솔 창 없이 제목 `스즈네`인 창 하나가 열리고 채팅 화면이 보인다. 창 `×`로 닫으면 작업 관리자에 `suzune.exe`가 남지 않는다 |
+| 이동·새 창 차단 (SHL-05) | 창 안에서 외부 주소로 가는 링크·`window.open`을 시도(개발용: `--devtools` 콘솔에서 `location.href='https://example.com/'`, `window.open(...)`) 및 `curl`로 토큰 없음·다른 Origin·다른 Host | 화면이 그대로 앱 주소에 머물고 새 창이 열리지 않는다. 서버는 403, 바인드는 `127.0.0.1`만 |
+| 토큰이 명령줄에 없음 (SHL-06) | 셸 실행 중 PowerShell: `$t = <이번 실행의 토큰>; Get-CimInstance Win32_Process \| Where-Object { $_.CommandLine -and $_.CommandLine.Contains($t) } \| Measure-Object`(토큰은 `--devtools` 콘솔의 `window.__suzuneToken`에서 얻고 기록에 올리지 않는다) | 개수 0. 브라우저 대체(Edge/Chrome 앱 창)에서는 명령줄에 남는 것이 알려진 제한이다 |
+| 런타임 없음 대체 (SHL-04) | `build\suzune.exe --mock --force-no-webview2` | 이유와 설치 안내 주소가 콘솔(또는 `cmd` 부모 콘솔)에 나오고 기존 Edge/Chrome 앱 창으로 열린다. 자동 설치·다운로드 없음 |
 | 모의 경로 (NET-04) | `build\suzune.exe --mock` | 키·네트워크 없이 CHAT-01 동작 |
 | 포트 충돌 | 같은 포트로 두 번 실행 | 둘째 실행이 오류를 내고 종료한다. 다른 프로세스는 종료하지 않는다. `--port=N`으로 포트를 바꾼다(기본 8765). |
 
@@ -88,7 +92,15 @@ Ollama Cloud 연결의 근거와 미검증 항목은 [Ollama Cloud 연결](ollam
 3. **실패 줄**: `build\suzune.exe --mock-fail`로 켜 메시지를 보내면 내 메시지가 남고 `실패` 줄이 보인다.
 4. **창 폭·키보드·스크린 리더**: Tab 키로 입력창·보내기 단추·빠른 명령 단추까지 이동되고, 스크린 리더(내레이터 등)가 새 응답과 실패 줄을 읽는다.
 
-알려진 제한: 앱 창을 여는 명령줄에 이번 실행의 토큰이 들어가므로 같은 PC의 같은 사용자 프로세스는 볼 수 있다. 외부에서는 접근되지 않는다. 토큰은 창의 sessionStorage에도 남아 새로고침(F5) 뒤에도 쓰이며 창을 닫으면 사라진다.
+알려진 제한(브라우저 대체 경로에만 해당. 자체 창은 토큰이 명령줄에 남지 않는다, [WebView2 셸](webview2-shell.md)): 앱 창을 여는 명령줄에 이번 실행의 토큰이 들어가므로 같은 PC의 같은 사용자 프로세스는 볼 수 있다. 외부에서는 접근되지 않는다. 토큰은 창의 sessionStorage에도 남아 새로고침(F5) 뒤에도 쓰이며 창을 닫으면 사라진다.
+
+### 사용자 확인 절차 (SHL-01·02·07, Issue #34)
+
+실제 호출 없이 `--mock`, `--mock-fail`로 한다. 바탕화면 실행 파일 없이 빌드 폴더의 exe 하나로 한다: `<저장소>\build\suzune.exe`(탐색기에서 더블클릭하거나 `cmd`에서 인자를 붙여 실행). 인격 파일은 `--mock`에서 읽지 않는다.
+
+1. **창(SHL-01)**: `build\suzune.exe`를 더블클릭하지 않고 먼저 `cmd`에서 `build\suzune.exe --mock`을 실행 → 제목 `스즈네`인 앱 창이 열리고 브라우저 창·콘솔 창이 따로 뜨지 않는다. 창을 닫으면 작업 관리자에서 `suzune.exe`와 `Microsoft Edge WebView2` 항목이 사라진다. 한 번은 탐색기에서 더블클릭해도 같은지 본다.
+2. **화면 회귀(SHL-02)**: 같은 창에서 대화(`안녕`), `/help`, `/cm`, `/2dOff`·`/2dOn`(아바타 패널), 빠른 명령 단추, 한글 입력(조합 중 Enter는 전송되지 않고 Shift+Enter는 줄바꿈)을 해 보고, `build\suzune.exe --mock-fail`로 켜 메시지를 보내면 `실패` 줄이 보인다. 창 너비를 520px 이하로 줄였다 넓혀 본다.
+3. **스크린 리더(SHL-07, 내레이터)**: 내레이터를 켠다(Win+Ctrl+Enter). `--mock` 창에서 메시지를 보내 새 응답을 내레이터가 읽는지, `--mock-fail`에서 `실패` 줄이 알림으로 읽히는지, Tab으로 입력창·보내기 단추·빠른 명령 단추로 이동되는지 본다.
 
 ## 검증 종류
 

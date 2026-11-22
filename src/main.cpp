@@ -18,6 +18,8 @@
 #include "avatar.hpp"
 #include "status.hpp"
 #include "winhttp.hpp"
+#include "shell.hpp"
+#include "shellopts.hpp"
 #include "guard.hpp"
 
 namespace {
@@ -151,9 +153,28 @@ bool openAppWindow(const std::string& url) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    SetConsoleOutputCP(CP_UTF8);  // 인자 오류 메시지도 UTF-8 로 출력한다
-    bool fail = false, mock = false, open = true; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir;
+// 콘솔: GUI 프로그램이라 더블클릭하면 콘솔이 없다. cmd 같은 부모 콘솔이 있으면 거기에 붙고, 파이프·파일로 리다이렉트된 출력은 그대로 쓴다.
+// --console 이면 부모 콘솔이 없을 때 새 콘솔을 연다. 표준 출력이 이미 유효하면(리다이렉트) 건드리지 않는다.
+static bool stdoutValid() { HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE); return o && o != INVALID_HANDLE_VALUE; }
+static void bindConsole() {
+    FILE* f = nullptr;
+    freopen_s(&f, "CONOUT$", "w", stdout); freopen_s(&f, "CONOUT$", "w", stderr);
+    SetConsoleOutputCP(CP_UTF8);  // 한글 출력
+}
+static void setupConsole(bool force) {
+    if (stdoutValid()) { SetConsoleOutputCP(CP_UTF8); return; }
+    if (AttachConsole(ATTACH_PARENT_PROCESS) || (force && AllocConsole())) bindConsole();
+}
+static void ensureConsole() {  // 브라우저 대체·창 없음에서는 콘솔이 있어야 사용자가 끝낼 수 있다
+    if (GetConsoleWindow() || stdoutValid()) return;
+    if (AllocConsole()) bindConsole();
+}
+
+static int run(int argc, char** argv) {
+    bool wantConsole = false;
+    for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
+    setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -172,6 +193,9 @@ int main(int argc, char** argv) {
             if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
         }
         else if (a == "--no-open") open = false;
+        else if (a == "--console") {}  // 위에서 처리했다
+        else if (a == "--devtools") devtools = true;
+        else if (a == "--force-no-webview2") forceNoRuntime = true;  // 시험용: WebView2 런타임이 없는 것처럼 동작한다
         else if (a.rfind("--port=", 0) == 0) {
             auto n = a.substr(7);
             if (n.empty() || n.size() > 5 || n.find_first_not_of("0123456789") != std::string::npos || std::stoul(n) < 1024 || std::stoul(n) > 65535) { std::fprintf(stderr, "올바른 포트를 지정해.\n"); return 2; }
@@ -204,7 +228,7 @@ int main(int argc, char** argv) {
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
-    // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>uild\ 에 있으면 저장소 루트)
+    // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>\build\ 에 있으면 저장소 루트)
     if (debugDir.empty()) debugDir = (std::filesystem::path(exeDir()).parent_path() / "debug").string();
     auto cmd = std::make_shared<CommandContext>();
     cmd->info.mode = mock ? (fail ? "mock-fail" : "mock") : "live";
@@ -228,14 +252,36 @@ int main(int argc, char** argv) {
     cmd->info.avatarNote = avatarMessage(*avatar);
     const std::string modeName = mock ? (fail ? "mock-fail" : "mock") : "live";
     const std::function<std::string()> status = [modeName, persona, avatar, cmd] { return statusJson(modeName, persona, *avatar, cmd->avatarOn); };
-    const std::string url = "http://" + authority + "/#token=" + token;
-    std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b", url.c_str());
+    const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
+    const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b";
+    // 서버: 연결을 받아 스레드 하나씩 처리한다. 셸이 있으면 별도 스레드에서, 없으면 이 스레드에서 돈다.
+    auto serve = [l, provider, authority, token, webDir, status, avatar, cmd] {
+        for (;;) {
+            SOCKET c = accept(l, nullptr, nullptr);
+            if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
+            try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd] { handle(c, *provider, authority, token, webDir, status, *avatar, *cmd); }).detach(); }
+            catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
+        }
+    };
+
+    bool runtimeFound = false; std::string runtimeVersion;
+    if (open && !forceNoRuntime) runtimeFound = shell::runtimeAvailable(runtimeVersion);
+    const ShellMode shellMode = chooseShell(open, forceNoRuntime, runtimeFound);
+    std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다
+    if (shellMode == ShellMode::Window) {
+        std::printf("스즈네 (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
+        std::string why;
+        if (shell::run({port, token, devtools}, why)) { std::fflush(stdout); ExitProcess(0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
+        std::fprintf(stderr, "자체 창을 열지 못했어(%s). Edge/Chrome 앱 창으로 대신 열어.\n", why.c_str());
+    }
+    // 브라우저 대체 또는 창 없음: 콘솔을 닫으면 끝나는 기존 방식. 콘솔이 없으면 만든다(보이지 않는 프로세스가 남지 않게).
+    ensureConsole();
+    if (shellMode != ShellMode::None && shellMode != ShellMode::Window) std::fprintf(stderr, "%s\n", noRuntimeMessage(forceNoRuntime).c_str());
+    std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", modeText, url.c_str());
     std::fflush(stdout);
     if (open && !openAppWindow(url)) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
-    for (;;) {
-        SOCKET c = accept(l, nullptr, nullptr);
-        if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
-        try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd] { handle(c, *provider, authority, token, webDir, status, *avatar, *cmd); }).detach(); }
-        catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
-    }
+    Sleep(INFINITE);  // 콘솔을 닫으면 프로세스가 끝난다
+    return 0;
 }
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) { return run(__argc, __argv); }
