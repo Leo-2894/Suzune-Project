@@ -176,7 +176,43 @@ eq(edit('A', 'src/app.cpp'), undefined);
 eq(edit('A', 'docs/a.md', 'Write'), undefined);
 eq(edit('M', 'src/app.cpp'), 'deny');
 eq(edit('B', 'src/app.cpp'), 'deny');
-eq(edit('C', 'docs/product/spec.md', 'Write'), 'deny');
+// C의 주 대화는 docs/product/spec.md 한 파일만 고친다 (Issue #42 OPS-01). 그 밖의 경로는 모두 막는다
+const cEdit = (file, agent, tool = 'Edit') =>
+  (decide({ tool_name: tool, tool_input: { file_path: file }, cwd: process.cwd(), agent_type: agent }, { role: () => 'C' }) || {}).permissionDecision;
+eq(cEdit('docs/product/spec.md'), undefined);
+eq(cEdit('docs/product/spec.md', undefined, 'Write'), undefined);
+eq(cEdit(path.join(process.cwd(), 'docs', 'product', 'spec.md')), undefined);
+eq(cEdit('docs/product/SPEC.MD'), undefined); // Windows는 대소문자를 구분하지 않아 같은 파일이다
+eq(cEdit('docs/product/../product/spec.md'), undefined); // 정규화하면 같은 파일
+for (const f of [
+  'docs/product/spec.md.bak', 'docs/product/spec.mdx', 'docs/product/spec.md/x', 'docs/product/other.md',
+  'docs/product/../../CLAUDE.md', 'docs/operations/harness.md', 'src/app.cpp', '.claude/hooks/guard.js',
+  '.claude/settings.json', '.claude/agents/planner.md', 'spec.md', 'docs/spec.md', '../spec.md',
+  path.join(os.tmpdir(), '..', 'docs', 'product', 'spec.md'),
+]) eq(cEdit(f), 'deny', `C ${f}`);
+eq(cEdit('docs/product/spec.md', 'general-purpose'), 'deny'); // C의 서브에이전트는 막는다
+eq(cEdit('docs/product/spec.md', 'Explore', 'Write'), 'deny');
+// R1-1: agent_type이 planner·mother인 호출은 훅이 표식과 무관하게 C·M으로 본다(실제 sessionRole). spec.md 예외는 agent_type이 없는 주 대화에만 연다.
+// 표식 C 폴더의 planner 유형(서브에이전트인지 CLI --agent planner인지 구분 불가)도 닫는다. 의도: 구분 못 하면 연 채로 두지 않는다.
+const realRole = (marker) => (cwd, agent) => ({ mother: 'M', planner: 'C' })[agent] || marker;
+const asAgent = (marker, agent, tool = 'Edit') =>
+  (decide({ tool_name: tool, tool_input: { file_path: 'docs/product/spec.md' }, cwd: process.cwd(), agent_type: agent }, { role: realRole(marker) }) || {}).permissionDecision;
+eq(asAgent('B', 'planner'), 'deny');
+eq(asAgent('M', 'planner', 'Write'), 'deny');
+eq(asAgent('C', 'planner'), 'deny');
+eq(asAgent('A', 'planner'), 'deny');
+eq(asAgent('B', 'mother'), 'deny');
+eq(asAgent('C', undefined), undefined); // 표식 C의 주 대화(agent_type 없음)는 열린다
+eq(asAgent('B', undefined), 'deny');
+// planner·mother 유형 서브에이전트 기동은 a-worker·b-evaluator처럼 막는다(settings.json 권한 규칙과 같은 방향)
+for (const who of [['M'], ['B'], ['C'], ['A'], ['']]) {
+  eq(d('Agent', { subagent_type: 'planner' }, ...who), 'deny', `planner by ${who}`);
+  eq(d('Agent', { subagent_type: 'mother' }, ...who), 'deny', `mother by ${who}`);
+}
+eq(edit('A', 'docs/product/spec.md'), undefined);
+eq(edit('B', 'docs/product/spec.md'), 'deny'); // spec.md 허용은 C에게만
+eq(edit('M', 'docs/product/spec.md'), 'deny');
+eq(d('Edit', { file_path: 'docs/product/spec.md' }, 'B'), 'deny');
 eq(edit('M', path.join(os.tmpdir(), 'pr-comment.md'), 'Write'), undefined);
 eq(edit('B', path.join(os.tmpdir(), 'verdict.md'), 'Write'), undefined);
 eq(edit('', 'src/app.cpp'), undefined);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PreToolUse 가드. 막는 것: (1) main·develop으로의 push와 강제 push, (2) --match-head-commit 없는
 // gh pr merge와 gh api 머지, (3) 사용자 승인 기록이 없는 develop·main 대상 머지, 마더의 주 대화가 아닌 주체의 머지,
-// (4) A 개발 세션의 주 대화가 아닌 주체의 저장소 파일 편집, (5) a-worker·b-evaluator를 서브에이전트로 띄우는 것.
+// (4) A 개발 세션의 주 대화가 아닌 주체의 저장소 파일 편집(C의 주 대화가 docs/product/spec.md 한 파일을 고치는 것만 예외), (5) a-worker·b-evaluator를 서브에이전트로 띄우는 것.
 // 승인 기록은 사용자가 마더 세션에 "승인"을 입력할 때 프롬프트 제출 훅(node guard.js prompt)이 남긴다.
 // shortcut: 명령 문자열 검사라 스크립트 파일·별칭·인코딩된 명령·다른 클라이언트를 통한 실행은 보지 못하고,
 // 입력을 해석하지 못하면 판정 없이 통과시킨다. GitHub 브랜치 보호를 쓸 수 있게 되면 그쪽을 기준으로 삼는다
@@ -62,6 +62,14 @@ function sessionRole(cwd, agentType) {
       }
     }
     if (path.dirname(dir) === dir) return '';
+  }
+}
+
+// 작업 폴더가 속한 저장소(worktree) 루트. .git이 없으면 작업 폴더 자체다.
+function repoRoot(cwd) {
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    if (path.dirname(dir) === dir) return path.resolve(cwd);
   }
 }
 
@@ -214,8 +222,12 @@ function decide(input, env = {}) {
     if (/merge-approval-\d+\.json$/.test(target)) return deny('머지 승인 기록은 사용자의 입력으로만 만들어진다. 직접 쓰지 않는다.');
     // 승인 요청 기록은 마더 주 대화만 쓴다. 다른 역할이나 서브에이전트가 사용자 승인 전에 대상을 바꾸지 못하게 한다 (PR #10 R1-3, R2-1).
     if (/approval-request\.json$/.test(target) && (isSub(agent) || (role && role !== 'M'))) return deny('승인 요청 기록은 마더 주 대화만 쓴다.');
-    // 저장소 파일을 고치는 것은 A 개발 세션의 주 대화뿐이다. 역할 표식이 없는 세션(구조 밖)은 막지 않는다.
+    // 저장소 파일을 고치는 것은 A 개발 세션의 주 대화뿐이다(아래 C의 spec.md 예외 제외). 역할 표식이 없는 세션(구조 밖)은 막지 않는다.
     if (!role || (role === 'A' && !isSub(agent))) return null;
+    // 예외: C의 주 대화는 자기 worktree의 docs/product/spec.md 한 파일만 고친다(Issue #42). 서브에이전트와 다른 경로는 아래에서 막는다.
+    // shortcut: 심볼릭 링크·junction은 풀지 않는다. 사용자 요청·승인 범위 안인지는 훅이 알 수 없어 C 세션 규칙(planner.md)에 맡긴다.
+    // agent_type이 있으면(planner 유형 서브에이전트, CLI --agent planner 포함) 표식과 무관하게 C로 보이므로 구분하지 못해 열지 않는다(PR #43 R1-1).
+    if (role === 'C' && !agent && target === path.join(repoRoot(cwd), 'docs', 'product', 'spec.md').toLowerCase()) return null;
     const state = path.join(process.env.CLAUDE_PROJECT_DIR || cwd, '.claude', 'session-state');
     const free = [input.scratchpad_dir, os.tmpdir(), state].filter(Boolean).map((d) => path.resolve(d).toLowerCase());
     if (free.some((d) => target === d || target.startsWith(d + path.sep))) return null;
@@ -226,6 +238,10 @@ function decide(input, env = {}) {
     const sub = ti.subagent_type || '';
     if (sub === WORKER || sub === EVALUATOR) {
       return deny(`${sub}는 서브에이전트로 띄우지 않는다. A·B는 상시 세션이다. 그 세션 식별자로 메시지를 보낸다.`);
+    }
+    // planner·mother 유형은 훅이 표식과 무관하게 C·M으로 보므로 서브에이전트로도 띄우지 않는다(settings.json 권한 규칙과 같은 방향, PR #43 R1-1).
+    if (sub === 'planner' || sub === 'mother') {
+      return deny(`${sub}는 서브에이전트로 띄우지 않는다. C·마더는 상시 세션이다.`);
     }
     return null;
   }
