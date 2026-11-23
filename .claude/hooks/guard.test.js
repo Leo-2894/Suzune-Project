@@ -176,7 +176,26 @@ eq(edit('A', 'src/app.cpp'), undefined);
 eq(edit('A', 'docs/a.md', 'Write'), undefined);
 eq(edit('M', 'src/app.cpp'), 'deny');
 eq(edit('B', 'src/app.cpp'), 'deny');
-eq(edit('C', 'docs/product/spec.md', 'Write'), 'deny');
+// C의 주 대화는 docs/product/spec.md 한 파일만 고친다 (Issue #42 OPS-01). 그 밖의 경로는 모두 막는다
+const cEdit = (file, agent, tool = 'Edit') =>
+  (decide({ tool_name: tool, tool_input: { file_path: file }, cwd: process.cwd(), agent_type: agent }, { role: () => 'C' }) || {}).permissionDecision;
+eq(cEdit('docs/product/spec.md'), undefined);
+eq(cEdit('docs/product/spec.md', undefined, 'Write'), undefined);
+eq(cEdit(path.join(process.cwd(), 'docs', 'product', 'spec.md')), undefined);
+eq(cEdit('docs/product/SPEC.MD'), undefined); // Windows는 대소문자를 구분하지 않아 같은 파일이다
+eq(cEdit('docs/product/../product/spec.md'), undefined); // 정규화하면 같은 파일
+for (const f of [
+  'docs/product/spec.md.bak', 'docs/product/spec.mdx', 'docs/product/spec.md/x', 'docs/product/other.md',
+  'docs/product/../../CLAUDE.md', 'docs/operations/harness.md', 'src/app.cpp', '.claude/hooks/guard.js',
+  '.claude/settings.json', '.claude/agents/planner.md', 'spec.md', 'docs/spec.md', '../spec.md',
+  path.join(os.tmpdir(), '..', 'docs', 'product', 'spec.md'),
+]) eq(cEdit(f), 'deny', `C ${f}`);
+eq(cEdit('docs/product/spec.md', 'general-purpose'), 'deny'); // C의 서브에이전트는 막는다
+eq(cEdit('docs/product/spec.md', 'Explore', 'Write'), 'deny');
+eq(edit('A', 'docs/product/spec.md'), undefined);
+eq(edit('B', 'docs/product/spec.md'), 'deny'); // spec.md 허용은 C에게만
+eq(edit('M', 'docs/product/spec.md'), 'deny');
+eq(d('Edit', { file_path: 'docs/product/spec.md' }, 'B'), 'deny');
 eq(edit('M', path.join(os.tmpdir(), 'pr-comment.md'), 'Write'), undefined);
 eq(edit('B', path.join(os.tmpdir(), 'verdict.md'), 'Write'), undefined);
 eq(edit('', 'src/app.cpp'), undefined);
