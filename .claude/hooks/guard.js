@@ -226,7 +226,8 @@ function decide(input, env = {}) {
     if (!role || (role === 'A' && !isSub(agent))) return null;
     // 예외: C의 주 대화는 자기 worktree의 docs/product/spec.md 한 파일만 고친다(Issue #42). 서브에이전트와 다른 경로는 아래에서 막는다.
     // shortcut: 심볼릭 링크·junction은 풀지 않는다. 사용자 요청·승인 범위 안인지는 훅이 알 수 없어 C 세션 규칙(planner.md)에 맡긴다.
-    if (role === 'C' && !isSub(agent) && target === path.join(repoRoot(cwd), 'docs', 'product', 'spec.md').toLowerCase()) return null;
+    // agent_type이 있으면(planner 유형 서브에이전트, CLI --agent planner 포함) 표식과 무관하게 C로 보이므로 구분하지 못해 열지 않는다(PR #43 R1-1).
+    if (role === 'C' && !agent && target === path.join(repoRoot(cwd), 'docs', 'product', 'spec.md').toLowerCase()) return null;
     const state = path.join(process.env.CLAUDE_PROJECT_DIR || cwd, '.claude', 'session-state');
     const free = [input.scratchpad_dir, os.tmpdir(), state].filter(Boolean).map((d) => path.resolve(d).toLowerCase());
     if (free.some((d) => target === d || target.startsWith(d + path.sep))) return null;
@@ -237,6 +238,10 @@ function decide(input, env = {}) {
     const sub = ti.subagent_type || '';
     if (sub === WORKER || sub === EVALUATOR) {
       return deny(`${sub}는 서브에이전트로 띄우지 않는다. A·B는 상시 세션이다. 그 세션 식별자로 메시지를 보낸다.`);
+    }
+    // planner·mother 유형은 훅이 표식과 무관하게 C·M으로 보므로 서브에이전트로도 띄우지 않는다(settings.json 권한 규칙과 같은 방향, PR #43 R1-1).
+    if (sub === 'planner' || sub === 'mother') {
+      return deny(`${sub}는 서브에이전트로 띄우지 않는다. C·마더는 상시 세션이다.`);
     }
     return null;
   }

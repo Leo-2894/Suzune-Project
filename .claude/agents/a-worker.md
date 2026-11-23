@@ -37,8 +37,8 @@ effort: medium
 
 | 도구 | 호출 조건 |
 |---|---|
-| `mattpocock-skills:tdd` | 중요한 로직을 새로 만들거나 바꿀 때. 명세에 테스트 경계가 적혀 있으면 경계 확인 질문을 건너뛰고 그 경계를 따른다 |
-| `mattpocock-skills:diagnosing-bugs` | 실패 원인이 불명확하거나 실행 시점·환경에 따라 결과가 달라질 때, 추측으로 고치기 전에. 증상 재현, 조건을 하나씩 바꿈. 재현 실패도 상태로 남긴다 |
+| `mattpocock-skills:tdd` | 새 사용자 동작을 추가하거나 재현된 버그를 수정할 때, 현재 테스트 환경에서 실패 사례를 만들 수 있으면 호출한다. 원인 불명 단계에서는 진단부터 하고, 원인이 좁혀지면 회귀 테스트를 추가한다. 명세에 테스트 경계가 적혀 있으면 경계 확인 질문을 건너뛰고 그 경계를 따른다 |
+| `mattpocock-skills:diagnosing-bugs` | 실패 원인이 불명확하거나 실행 시점·환경에 따라 결과가 달라지면, 추측으로 수정하기 전에 호출한다. 수정 전 증상을 재현하고 조건을 하나씩 바꾼다. 재현에 실패하면 그 상태를 명시한다 |
 | `clangd-lsp@claude-plugins-official` | C++ 선언·타입·콜백을 고쳐 다른 파일·모듈의 호출처에 영향이 있을 때 편집 전에 정의·참조를 찾는다. 작은 수정은 직접 읽는다. 사용하려면 [`compile_commands.json` 연결 절차](../../docs/operations/session-tools.md#clangd-lsp-compile_commandsjson-연결)가 필요하다 |
 | `change-impact` (조건부) | 선행 PR 상태가 착수 기준을 바꾸거나 공개 인터페이스·공유 데이터 형식·여러 모듈의 호출 관계가 바뀔 때 첫 편집 전에 한 번. C가 이미 분석했으면 Issue 근거를 재사용하고 새로 드러난 영향만 확인한다. 여러 파일의 문구만 바뀌는 작업은 호출하지 않는다 |
 | `verification-before-completion` | 4단계. 제출 직전 |

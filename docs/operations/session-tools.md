@@ -84,8 +84,8 @@ C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다
 | 도구 | 호출 이름 | 출처와 버전 | 설치 범위 | 쓰는 역할과 시점 |
 |---|---|---|---|---|
 | Ponytail | 자동 주입, `ponytail:ponytail-review` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) 5.3.2 / `09c434ab73ca` | 사용자 | 모든 세션과 서브에이전트에 자동(세션 시작·서브에이전트 시작·프롬프트 제출 훅). 리뷰 스킬은 A 개발 세션의 제출 전 자체 점검(선택) |
-| `tdd` | `mattpocock-skills:tdd` | [mattpocock/skills](https://github.com/mattpocock/skills), 공식 마켓플레이스 1.3.1 / `49dd158d1076` | 사용자 | A 개발 세션. 중요한 로직을 새로 만들거나 바꿀 때 |
-| `diagnosing-bugs` | `mattpocock-skills:diagnosing-bugs` | 같음 | 사용자 | A 개발 세션. 재현이 필요한 버그, 원인이 불분명한 실패 |
+| `tdd` | `mattpocock-skills:tdd` | [mattpocock/skills](https://github.com/mattpocock/skills), 공식 마켓플레이스 1.3.1 / `49dd158d1076` | 사용자 | A 개발 세션. 새 사용자 동작을 추가하거나 재현된 버그를 수정할 때, 현재 테스트 환경에서 실패 사례를 만들 수 있으면 호출한다. 원인 불명 단계에서는 진단부터 하고, 원인이 좁혀지면 회귀 테스트를 추가한다 |
+| `diagnosing-bugs` | `mattpocock-skills:diagnosing-bugs` | 같음 | 사용자 | A 개발 세션. 실패 원인이 불명확하거나 실행 시점·환경에 따라 결과가 달라지면, 추측으로 수정하기 전에 호출한다. 수정 전 증상을 재현하고 조건을 하나씩 바꾼다 |
 | `code-review` | `mattpocock-skills:code-review` | 같음 | 사용자 | B 평가 세션, 조건부. 여러 모듈에 걸친 큰 PR의 명세·코딩 기준 검토. 기본 평가에서는 뺀다. 서브에이전트 2개를 쓴다(2단계 중첩) |
 | `grilling` | `mattpocock-skills:grilling` | 같음 | 사용자 | C. 선택에 따라 범위·완료 기준·사용자 확인 방법이 달라지고 코드·공식 문서로 정할 수 없을 때. 승인된 명세를 전달하는 단계는 바로 진행 |
 | `clangd-lsp` | LSP 도구(플러그인 `clangd-lsp@claude-plugins-official`) | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/clangd-lsp) 1.0.0. 서버는 이 PC의 clangd 23.1.0(PATH) | 프로젝트 (`.claude/settings.json` `enabledPlugins`, Issue #42) | A 개발 세션. C++ 선언·타입·콜백을 고쳐 여러 파일의 호출처에 영향이 있을 때 편집 전에 정의·참조 조회. [연결 절차](#clangd-lsp-compile_commandsjson-연결) |
