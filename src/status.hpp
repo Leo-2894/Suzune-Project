@@ -13,7 +13,8 @@ inline std::string commandsJson() {
 }
 
 // mode: "live"(Ollama Cloud) | "mock" | "mock-fail". persona 는 live 에서만 의미가 있다.
-inline std::string statusJson(const std::string& mode, const PersonaState& persona, const AvatarInfo& avatar = AvatarInfo(), bool avatarOn = true) {
+// overlayNote: 상태 오버레이의 단축키를 등록하지 못했을 때의 안내(정상이면 빈 문자열). 화면이 오류 줄에 보인다.
+inline std::string statusJson(const std::string& mode, const PersonaState& persona, const AvatarInfo& avatar = AvatarInfo(), bool avatarOn = true, const std::string& overlayNote = std::string()) {
     const bool live = mode == "live";
     std::string s = "{\"ok\":true,\"mode\":\"" + jsonEscape(mode) + "\",\"model\":\"" + (live ? kOllamaModel : "mock") + "\"";
     s += ",\"maxInputBytes\":" + std::to_string(kMaxInputBytes);
@@ -23,6 +24,7 @@ inline std::string statusJson(const std::string& mode, const PersonaState& perso
     s += std::string(",\"avatar\":{\"state\":\"") + avatarStateKey(avatar.state) + "\",\"servable\":" + (avatar.servable() ? "true" : "false") +
          ",\"path\":\"" + jsonEscape(avatar.relPath) + "\",\"message\":\"" + jsonEscape(avatarMessage(avatar)) + "\",\"label\":\"" + jsonEscape(avatar.label) +
          "\",\"credit\":\"" + jsonEscape(avatar.credit) + "\",\"bottom\":" + std::to_string(avatar.bottom) + "}";
+    s += ",\"overlayNote\":\"" + jsonEscape(overlayNote) + "\"";
     s += ",\"commands\":" + commandsJson() + "}";
     return s;
 }

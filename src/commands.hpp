@@ -105,6 +105,8 @@ struct CommandContext {
     std::atomic<bool> avatarOn{true};   // 2D 아바타 패널이 열려 있는가(기본 On). 패널 버튼과 /2dOn·/2dOff 가 같은 값을 쓴다
     std::function<std::string()> now = [] { return nowStamp(); };
     std::function<std::string()> fileStamp = [] { return nowStamp(true); };
+    TokenTally tokens;  // 이번 실행의 성공한 모델 응답 토큰 합계(mu 로 보호). 상태 오버레이가 읽는다
+    TokenTally tokenTally() { std::lock_guard<std::mutex> lk(mu); return tokens; }
 };
 
 // ---- /debug ----
@@ -199,6 +201,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             ctx.turns.push_back({sent, r.ok, r.text, r.meta, r.meta.time});
             if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
             if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
+            else ctx.tokens.add(r.meta);
         }
         return r;
     }
