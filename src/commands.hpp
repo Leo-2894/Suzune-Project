@@ -139,7 +139,8 @@ inline std::string debugMarkdown(CommandContext& ctx) {
         s += "- done_reason: " + (t.meta.doneReason.empty() ? std::string("없음") : t.meta.doneReason) + "\n";
         s += "- eval_count: " + num(t.meta.evalCount) + "\n- prompt_eval_count: " + num(t.meta.promptEvalCount) + "\n";
         s += std::string("- content 길이(바이트): ") + (t.ok ? std::to_string(t.meta.contentLen) : std::string("없음")) + "\n";
-        s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n\n";
+        s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n";
+        s += "- 입력 검사 감지: " + (t.meta.guard.empty() ? std::string("없음") : t.meta.guard) + "\n\n";  // 패턴 이름뿐이다(입력 원문 아님)
     }
     return s;
 }
