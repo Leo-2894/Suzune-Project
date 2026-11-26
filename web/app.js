@@ -32,8 +32,32 @@
     head.append(w, t);
     const p = document.createElement("p"); p.className = "speech"; p.textContent = text;
     d.append(head, p); log.appendChild(d);
+    markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
+
+  // ---- /fm 투명 모드 ----
+  // 켜고 끄는 것은 앱 창이 정한다. 화면은 알림을 받아 모양만 바꾼다. 대화 기록은 그대로라 돌아오면 모두 보인다.
+  function markLastPair() {  // 투명 모드에서 보일 마지막 대화 한 쌍: 마지막 내 말부터 끝까지
+    const entries = [...log.querySelectorAll(".entry")];
+    let from = entries.length;
+    entries.forEach((e, i) => { if (e.classList.contains("user")) from = i; });
+    entries.forEach((e, i) => e.classList.toggle("fm-last", i >= from));
+  }
+  const inFm = () => document.body.classList.contains("fm");
+  function setFm(on) {
+    if (inFm() === on) return;
+    document.body.classList.toggle("fm", on);
+    markLastPair(); log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
+  }
+  window.chrome?.webview?.addEventListener("message", (e) => {
+    const m = String(e.data);
+    if (m === "fm:on" || m === "fm:off") setFm(m === "fm:on");
+    else if (m.startsWith("fm:error:")) showError(m.slice(9));
+  });
+  window.addEventListener("focus", () => { if (inFm()) input.focus(); });  // 다른 앱을 쓰다 입력창을 누르면 바로 입력한다
+  // 답을 기다리는 중에도 돌아올 수 있게 입력 흐름(busy)을 거치지 않고 /n 명령을 보낸다. 서버의 같은 검사를 거친다.
+  $("fm-close").addEventListener("click", () => post("/api/chat", "/n").catch(() => showError("서버에 연결하지 못했어. Alt+F4 로도 돌아갈 수 있어.")));
 
   function setName(n) {
     name = n; $("persona-name").textContent = n; input.placeholder = n + "에게 말 걸기…";

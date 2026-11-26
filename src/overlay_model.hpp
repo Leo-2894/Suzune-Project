@@ -1,6 +1,6 @@
 #pragma once
 // 상태 오버레이의 순수 로직(Windows 헤더 없음): 잔액 응답 해석, 조회 상태와 주기, 화면 행 구성, 단축키 해석. 창과 스레드는 overlay_window.hpp.
-// 잔액 응답 형식은 공개 문서(https://docs.ollama.com/api/balance.md, 2026-11-25 확인)의 것이다. 실제 계정 응답은 실측 전이다.
+// 잔액 응답 형식은 공개 문서(https://docs.ollama.com/api/balance.md, 2026-11-25 확인)의 것이다. 2026-11-26 사용자 계정에서 표시값 일치를 확인했다(응답 원문과 플랜 형식은 기록하지 않았다).
 // 키와 서버 본문은 어떤 문구에도 넣지 않는다.
 #include <cmath>
 #include <cstdint>

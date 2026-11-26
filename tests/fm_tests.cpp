@@ -1,0 +1,138 @@
+// /fm 투명 모드의 순수 로직 검사(Issue #48): 전환 상태와 복귀, 배치, 명령, 단축키 해석. 창·네트워크·실제 파일을 쓰지 않는다.
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include "../src/chat.hpp"
+#include "../src/commands.hpp"
+#include "../src/fm.hpp"
+#include "../src/overlay_model.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+static bool has(const std::string& s, const std::string& t) { return s.find(t) != std::string::npos; }
+
+// 창·오버레이를 흉내 낸다. 실제 코드와 같이 Mode 는 Ops 로만 바깥을 만진다.
+struct Fake {
+    bool windowFm = false, overlay = false, failEnter = false, notified = false;
+    int enters = 0, leaves = 0, changes = 0;
+    fm::Ops ops() {
+        fm::Ops o;
+        o.enterWindow = [this](std::string& why) { ++enters; windowFm = true; if (failEnter) { why = "창을 바꾸지 못했어."; return false; } return true; };
+        o.leaveWindow = [this] { ++leaves; windowFm = false; };
+        o.overlayShown = [this] { return overlay; };
+        o.showOverlay = [this](bool v) { overlay = v; };
+        o.changed = [this](bool v) { ++changes; notified = v; };
+        return o;
+    }
+};
+
+static bool overlaps(const fm::Box& a, const fm::Box& b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }
+static bool inside(const fm::Box& a, const fm::Box& w) { return a.left >= w.left && a.top >= w.top && a.right <= w.right && a.bottom <= w.bottom && a.right > a.left && a.bottom > a.top; }
+
+int main() {
+    std::string why;
+    // ---- FM-03: 켜면 오버레이를 함께 열고, 끄면 이전 상태로 돌린다 ----
+    for (const bool before : {false, true}) {
+        Fake f; f.overlay = before; fm::Mode m; const auto o = f.ops();
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::On && m.on() && f.windowFm && f.overlay && f.notified);
+        f.overlay = !f.overlay;  // /fm 중에 오버레이 단축키로 닫고 연다
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::Off && !m.on() && !f.windowFm && f.overlay == before && !f.notified);
+    }
+    // ---- FM-02: /n 은 끄기만 한다. 이미 꺼져 있으면 아무것도 만지지 않는다 ----
+    {
+        Fake f; fm::Mode m; const auto o = f.ops();
+        CHECK(m.apply(fm::Ask::Off, o, why) == fm::Outcome::AlreadyOff && f.enters == 0 && f.leaves == 0 && f.changes == 0);
+        m.apply(fm::Ask::Toggle, o, why);
+        CHECK(m.apply(fm::Ask::Off, o, why) == fm::Outcome::Off && !m.on() && !f.windowFm);
+        CHECK(m.apply(fm::Ask::Off, o, why) == fm::Outcome::AlreadyOff && f.leaves == 1);
+    }
+    // ---- FM-07: 구성에 실패하면 원래 창을 되돌리고 오버레이는 그대로 둔다 ----
+    for (const bool before : {false, true}) {
+        Fake f; f.overlay = before; f.failEnter = true; fm::Mode m; const auto o = f.ops();
+        why.clear();
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::Failed && !m.on() && !f.windowFm && f.leaves == 1 && f.overlay == before && f.changes == 0 && !why.empty());
+        f.failEnter = false;  // 실패 뒤에도 다시 켤 수 있다
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::On && m.on());
+    }
+    // ---- FM-08: 전환 도중에 끼어든 요청은 아무것도 만지지 않는다(창을 바꾸는 중에 다른 스레드가 보낸 메시지가 처리될 수 있다) ----
+    {
+        Fake f; fm::Mode m; auto o = f.ops();
+        const auto enter = o.enterWindow; const auto leave = o.leaveWindow;
+        fm::Outcome inside = fm::Outcome::On;
+        o.enterWindow = [&](std::string& w) { std::string e; inside = m.apply(fm::Ask::Toggle, o, e); CHECK(!e.empty()); return enter(w); };
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::On && inside == fm::Outcome::Failed && f.enters == 1 && f.leaves == 0 && m.on());
+        o.enterWindow = enter;
+        o.leaveWindow = [&] { std::string e; inside = m.apply(fm::Ask::Toggle, o, e); leave(); };
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::Off && inside == fm::Outcome::Failed && f.enters == 1 && f.leaves == 1 && !m.on() && !f.windowFm);
+    }
+    // ---- FM-08: 반복 전환 ----
+    {
+        Fake f; fm::Mode m; const auto o = f.ops();
+        for (int i = 0; i < 100; ++i) { m.apply(fm::Ask::Toggle, o, why); m.apply(fm::Ask::Toggle, o, why); }
+        CHECK(!m.on() && !f.windowFm && !f.overlay && f.enters == 100 && f.leaves == 100);
+    }
+    // ---- 안내 문구: 돌아오는 방법을 알려 주고, 등록하지 못한 단축키는 말하지 않는다 ----
+    {
+        const std::string with = fm::replyText(fm::Outcome::On, "Ctrl+Alt+M", ""), without = fm::replyText(fm::Outcome::On, "", "");
+        for (const std::string& s : {with, without}) CHECK(has(s, "/fm") && has(s, "/n") && has(s, "원래 창") && has(s, "Alt+F4"));
+        CHECK(has(with, "Ctrl+Alt+M") && !has(without, "Ctrl+Alt+M"));
+        CHECK(has(fm::replyText(fm::Outcome::Failed, "", "이유X"), "이유X") && has(fm::replyText(fm::Outcome::Failed, "", "이유X"), "원래 창은 그대로"));
+        CHECK(has(fm::replyText(fm::Outcome::Off, "", ""), "원래 창"));
+    }
+    // ---- FM-02: 명령. /fm 은 사용 가능이고 모델을 부르지 않는다. /n 은 투명 모드를 끈다 ----
+    {
+        MockProvider p(false); CommandContext c;
+        const Command* cmd = findCommand("/FM");
+        CHECK(cmd && cmd->ready && has(cmText(), "[사용 가능] /fm") && has(helpText(), "/fm"));
+        auto r = handleInput(p, c, "/fm");  // 자체 창이 아니면(후크 없음) 안내만
+        CHECK(r.ok && r.system && r.text == fm::kUnsupported);
+        CHECK(handleInput(p, c, "/n").ok && has(handleInput(p, c, "/n").text, "일반 모드"));
+        std::vector<fm::Ask> asks; fm::Outcome next = fm::Outcome::On;
+        c.fm = [&](fm::Ask a) { asks.push_back(a); return fm::Reply{next, "답:" + std::to_string(static_cast<int>(next))}; };
+        r = handleInput(p, c, "/fm"); CHECK(r.ok && r.system && r.text == "답:0" && asks.size() == 1 && asks[0] == fm::Ask::Toggle);
+        next = fm::Outcome::Failed; r = handleInput(p, c, "/fm"); CHECK(!r.ok && r.system);
+        for (const char* in : {"/n", "/normal", "/노말"}) { next = fm::Outcome::Off; asks.clear(); r = handleInput(p, c, in); CHECK(r.ok && r.text == "답:1" && asks.size() == 1 && asks[0] == fm::Ask::Off); }
+        next = fm::Outcome::AlreadyOff; r = handleInput(p, c, "/n"); CHECK(r.ok && has(r.text, "일반 모드"));
+        CHECK(c.turns.empty());  // 명령은 대화 기록에 들어가지 않는다
+    }
+    // ---- FM-02: 단축키 해석(오버레이와 같은 해석기)과 실패 안내 ----
+    {
+        overlay::Hotkey k; std::string e;
+        CHECK(overlay::parseHotkey(fm::kDefaultHotkey, k, e) && k.vk == 'M' && k.mods == (overlay::kModControl | overlay::kModAlt) && k.name == "Ctrl+Alt+M");
+        CHECK(!overlay::parseHotkey("Foo+M", k, e) && !e.empty());
+        const std::string used = fm::hotkeyNote("Ctrl+Alt+M", 1409), bad = fm::hotkeyNote("Ctrl+Alt+M", 5);
+        CHECK(has(used, "Ctrl+Alt+M") && has(used, "이미 쓰고") && has(used, "--fm-hotkey") && has(used, "/fm"));
+        CHECK(has(bad, "5") && has(bad, "--fm-hotkey") && !has(bad, "--overlay-hotkey"));
+    }
+    // ---- FM-03·06: 배치. 모두 작업 영역 안에 있고 서로 겹치지 않는다 ----
+    {
+        struct Screen { fm::Box work; unsigned dpi; };
+        const Screen screens[] = {{{0, 0, 2560, 1528}, 144}, {{0, 0, 1920, 1032}, 144}, {{0, 0, 1920, 1040}, 96}, {{0, 0, 1366, 728}, 96},
+                                  {{0, 0, 1280, 672}, 144}, {{0, 0, 3840, 2112}, 192}, {{80, 40, 1920, 1080}, 120}, {{-1920, 0, 0, 1040}, 96}, {{0, 0, 2560, 1400}, 96}};
+        const int images[][2] = {{800, 1600}, {1000, 1000}, {1600, 800}, {300, 3000}, {0, 0}};
+        for (const Screen& s : screens) for (const int overlayDip : {120, 244, 330}) for (const auto& img : images) {
+            auto dip = [&](int v) { return v * static_cast<int>(s.dpi) / 96; };
+            const int oh = dip(overlayDip), m = dip(14);
+            const fm::Box over{s.work.right - m - dip(300), s.work.top + m, s.work.right - m, s.work.top + m + oh};  // 오버레이가 스스로 놓는 자리
+            const fm::Layout l = fm::layout(s.work, s.dpi, img[0], img[1], oh);
+            const bool ok = inside(l.dock, s.work) && !overlaps(l.dock, over) && l.dock.right - l.dock.left >= dip(300) && l.dock.bottom - l.dock.top >= dip(150) &&
+                            (img[0] ? true : !l.avatarShown) && (!l.avatarShown || (inside(l.avatar, s.work) && !overlaps(l.avatar, over) && !overlaps(l.avatar, l.dock)));
+            CHECK(ok);
+            if (!ok) std::printf("  work=(%d,%d,%d,%d) dpi=%u overlay=%d image=%dx%d\n", s.work.left, s.work.top, s.work.right, s.work.bottom, s.dpi, overlayDip, img[0], img[1]);
+            if (l.avatarShown && img[0]) {  // 비율 유지(1px 반올림)
+                const int w = l.avatar.right - l.avatar.left, h = l.avatar.bottom - l.avatar.top;
+                CHECK(std::abs(static_cast<long long>(w) * img[1] - static_cast<long long>(h) * img[0]) <= (img[0] > img[1] ? img[0] : img[1]));
+            }
+        }
+        // 공간이 넉넉하면 위에서부터 오버레이, 아바타, 입력창 순서로 오른쪽에 선다
+        const fm::Layout wide = fm::layout({0, 0, 2560, 1528}, 144, 800, 1600, 366);
+        CHECK(wide.avatarShown && !wide.avatarBeside && wide.dock.right == 2560 - 21 && wide.dock.bottom == 1528 - 21 && wide.avatar.right == wide.dock.right && wide.avatar.bottom < wide.dock.top && wide.avatar.top > 21 + 366);
+        // 세로가 모자라면 아바타를 입력창 왼쪽에 세운다
+        const fm::Layout low = fm::layout({0, 0, 1920, 1032}, 144, 800, 1600, 366);
+        CHECK(low.avatarShown && low.avatarBeside && low.avatar.right < low.dock.left && low.avatar.bottom == 1032 - 21);
+    }
+    if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
+    std::printf("ok\n");
+    return 0;
+}

@@ -175,7 +175,7 @@ static int run(int argc, char** argv) {
     bool wantConsole = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
-    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey;
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -194,6 +194,7 @@ static int run(int argc, char** argv) {
             if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
         }
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
+        else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a == "--no-open") open = false;
         else if (a == "--console") {}  // 위에서 처리했다
         else if (a == "--devtools") devtools = true;
@@ -265,7 +266,11 @@ static int run(int argc, char** argv) {
     overlay::Overlay statusOverlay(std::move(overlayOptions));
     const std::string overlayNote = statusOverlay.start();
     if (!overlayNote.empty()) { std::fprintf(stderr, "%s\n", overlayNote.c_str()); std::fflush(stderr); }
-    const std::function<std::string()> status = [modeName, persona, avatar, cmd, overlayNote] { return statusJson(modeName, persona, *avatar, cmd->avatarOn, overlayNote); };
+    const auto fmLink = std::make_shared<fmwin::Link>();  // /fm: 서버 스레드와 앱 창을 잇는다
+    const std::function<std::string()> status = [modeName, persona, avatar, cmd, overlayNote, fmLink] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
+        const std::string fmNote = fmwin::note(*fmLink);
+        return statusJson(modeName, persona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote);
+    };
     const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
     const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b";
     // 서버: 연결을 받아 스레드 하나씩 처리한다. 셸이 있으면 별도 스레드에서, 없으면 이 스레드에서 돈다.
@@ -281,11 +286,20 @@ static int run(int argc, char** argv) {
     bool runtimeFound = false; std::string runtimeVersion;
     if (open && !forceNoRuntime) runtimeFound = shell::runtimeAvailable(runtimeVersion);
     const ShellMode shellMode = chooseShell(open, forceNoRuntime, runtimeFound);
+    if (shellMode == ShellMode::Window) cmd->fm = [fmLink](fm::Ask ask) { return fmwin::request(*fmLink, ask); };  // 서버 스레드를 띄우기 전에 넣는다
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다
     if (shellMode == ShellMode::Window) {
         std::printf("스즈네 (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;
-        if (shell::run({port, token, devtools}, why)) { const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
+        shell::Options shellOptions;
+        shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey;
+        shellOptions.fm.link = fmLink;
+        shellOptions.fm.overlayShown = [&statusOverlay] { return statusOverlay.wanted(); };
+        shellOptions.fm.showOverlay = [&statusOverlay](bool on) { if (on) statusOverlay.show(); else statusOverlay.hide(); };
+        shellOptions.fm.overlayWindow = [&statusOverlay] { return statusOverlay.window(); };
+        shellOptions.fm.avatarOn = [cmd] { return cmd->avatarOn.load(); };
+        shellOptions.fm.avatarPng = std::shared_ptr<const std::string>(avatar, &avatar->png);
+        if (shell::run(shellOptions, why)) { const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
         std::fprintf(stderr, "자체 창을 열지 못했어(%s). Edge/Chrome 앱 창으로 대신 열어.\n", why.c_str());
     }
     // 브라우저 대체 또는 창 없음: 콘솔을 닫으면 끝나는 기존 방식. 콘솔이 없으면 만든다(보이지 않는 프로세스가 남지 않게).

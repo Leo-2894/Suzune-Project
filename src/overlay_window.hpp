@@ -110,10 +110,12 @@ public:
     }
     // 단축키 처리와 분리한 켜기·끄기(다음 작업 /fm 이 같은 창을 부른다). 어느 스레드에서든 부를 수 있다.
     void toggle() { post(kToggle); }
-    void show() { post(kShow); }
-    void hide() { post(kHide); }
+    void show() { want(true); post(kShow); }
+    void hide() { want(false); post(kHide); }
     HWND window() const { return s_->window; }
     bool visible() const { std::lock_guard<std::mutex> lk(s_->m); return s_->visible; }
+    // 마지막으로 정해진 켜짐·꺼짐. show()·hide() 직후, 창 스레드가 아직 처리하기 전에도 그 값이다(/fm 이 이전 상태를 기억할 때 쓴다).
+    bool wanted() const { std::lock_guard<std::mutex> lk(s_->m); return s_->wanted; }
 
     // 창·단축키·스레드를 정리한다. 조회가 진행 중이면 그 스레드는 놓아 준다(공유 상태가 살아 있어 안전하고, 앱은 곧 끝난다).
     // PC 측정이 kStopWaitMs 안에 끝나지 않으면(센서 호출이 돌아오지 않음) 그 스레드도 놓아 두고 false 를 돌려준다.
@@ -146,12 +148,13 @@ private:
     struct Shared {
         Options opt;
         mutable std::mutex m; std::condition_variable cv;
-        bool stop = false, visible = false, samplerDone = false;
+        bool stop = false, visible = false, wanted = false, samplerDone = false;
         PcSnapshot pc; BalanceTracker balance;
         std::atomic<HWND> window{nullptr};
         int rows = 0;  // 창 스레드만 쓴다
     };
     void post(UINT message) { if (HWND h = s_->window) PostMessageW(h, message, 0, 0); }
+    void want(bool on) { std::lock_guard<std::mutex> lk(s_->m); s_->wanted = on; }
 
     static long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static std::string clockText(bool seconds = false) {
@@ -281,7 +284,7 @@ private:
         auto* s = reinterpret_cast<Shared*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         if (s) {
             switch (m) {
-                case WM_HOTKEY: case kToggle: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = !s->visible; } setVisible(h, *s, on); return 0; }
+                case WM_HOTKEY: case kToggle: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = !s->visible; s->wanted = on; } setVisible(h, *s, on); return 0; }
                 case kShow: setVisible(h, *s, true); return 0;
                 case kHide: setVisible(h, *s, false); return 0;
                 case kQuit: setVisible(h, *s, false); PostQuitMessage(0); return 0;
@@ -291,7 +294,7 @@ private:
                 case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = s->visible; } if (on) { place(h, *s); InvalidateRect(h, nullptr, FALSE); } return 0; }
                 case WM_NCHITTEST: return HTTRANSPARENT;
                 case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-                case WM_CLOSE: setVisible(h, *s, false); return 0;  // 창을 닫는 요청은 숨기기다
+                case WM_CLOSE: { { std::lock_guard<std::mutex> lk(s->m); s->wanted = false; } setVisible(h, *s, false); return 0; }  // 창을 닫는 요청은 숨기기다
             }
         }
         return DefWindowProcW(h, m, w, l);

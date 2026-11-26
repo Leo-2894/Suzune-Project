@@ -9,18 +9,21 @@
 #include "WebView2.h"
 #pragma warning(pop)
 #include "shellopts.hpp"
+#include "fm_window.hpp"
+#include "overlay_model.hpp"  // parseHotkey
 
 namespace shell {
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 
-struct Options { unsigned port = 0; std::string token; bool devtools = false; };
+struct Options { unsigned port = 0; std::string token; bool devtools = false; fmwin::Host fm; std::string fmHotkey = fm::kDefaultHotkey; };
 
 struct State {
     Options opt; HWND hwnd = nullptr;
     ComPtr<ICoreWebView2Controller> ctl; ComPtr<ICoreWebView2> wv;
     bool ready = false, failed = false; std::string reason;
+    fmwin::FmWindow fm;  // /fm 투명 모드
 };
 
 inline std::wstring widen(const std::string& s) {
@@ -50,14 +53,22 @@ inline void fitBounds(State* st) {
     if (!st->ctl) return;
     RECT rc; GetClientRect(st->hwnd, &rc); st->ctl->put_Bounds(rc);
 }
+inline void tellPage(State* st, const std::string& message) { if (st->ready && st->wv) st->wv->PostWebMessageAsString(widen(message).c_str()); }
 
 inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     State* st = reinterpret_cast<State*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     switch (m) {
         case WM_NCCREATE: SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams)); break;
         case WM_SIZE: if (st) fitBounds(st); return 0;
-        case WM_GETMINMAXINFO: { auto* mm = reinterpret_cast<MINMAXINFO*>(l); mm->ptMinTrackSize.x = 480; mm->ptMinTrackSize.y = 520; return 0; }
-        case WM_DESTROY: PostQuitMessage(0); return 0;
+        case WM_GETMINMAXINFO: { if (st && st->fm.changed()) break; auto* mm = reinterpret_cast<MINMAXINFO*>(l); mm->ptMinTrackSize.x = 480; mm->ptMinTrackSize.y = 520; return 0; }
+        // 투명 모드에서 창 닫기(Alt+F4, 작업 표시줄의 닫기)는 앱 종료가 아니라 원래 창 복귀다.
+        case WM_CLOSE: if (st && st->fm.changed() && !st->failed) { st->fm.ask(fm::Ask::Off); return 0; } break;  // 바꾸는 중에 와도 앱을 끝내지 않는다
+        case fmwin::kAskMessage: return st ? static_cast<LRESULT>(st->fm.ask(static_cast<fm::Ask>(w))) + 1 : 0;
+        case WM_HOTKEY: if (st && w == fmwin::kHotkeyId) { st->fm.ask(fm::Ask::Toggle); return 0; } break;
+        case WM_TIMER: if (st && w == fmwin::kTimerId) { st->fm.place(); return 0; } break;
+        case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: if (st) st->fm.place(); break;
+        case WM_ACTIVATE: if (st && st->fm.on() && LOWORD(w) != WA_INACTIVE && st->ctl) { st->ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return 0; } break;
+        case WM_DESTROY: if (st) st->fm.detach(); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -72,6 +83,15 @@ inline bool run(const Options& opt, std::string& reason) {
     if (!RegisterClassExW(&wc)) { reason = "창 클래스 등록 실패"; return false; }
     st.hwnd = CreateWindowExW(0, wc.lpszClassName, L"스즈네" /* 스즈네 */, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, wc.hInstance, &st);
     if (!st.hwnd) { reason = "창 만들기 실패"; return false; }
+    if (opt.fm.link) {  // /fm: 앱 창을 알리고 단축키를 등록한다. 조합을 알 수 없거나 이미 쓰이면 이유만 남긴다(/fm 명령은 동작한다).
+        State* s = &st;
+        st.fm.attach(st.hwnd, opt.fm, {[s] { return s->ready; }, [s] { fitBounds(s); },
+                                       [s] { if (s->ctl) s->ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); },
+                                       [s](const std::string& m) { tellPage(s, m); }});
+        overlay::Hotkey key; std::string why;
+        if (overlay::parseHotkey(opt.fmHotkey, key, why)) st.fm.registerHotkey(key.mods, key.vk, key.name);
+        else { std::lock_guard<std::mutex> lk(opt.fm.link->m); opt.fm.link->note = "투명 모드 단축키 조합을 알 수 없어 등록하지 않았어: " + why + " /fm 명령은 그대로 동작해."; }
+    }
 
     // 사용자 데이터 폴더: %LOCALAPPDATA%\Suzune\WebView2 (화면이 쓰는 값만. 앱은 대화를 저장하지 않는다)
     std::wstring udf;
@@ -100,6 +120,14 @@ inline bool run(const Options& opt, std::string& reason) {
                         return S_OK; }).Get(), &t1);
                     sp->wv->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
                         a->put_Handled(TRUE); return S_OK; }).Get(), &t2);
+                    // 브라우저 쪽 프로세스가 죽으면 화면의 "원래 창" 단추가 없어지므로 투명 모드를 끈다.
+                    EventRegistrationToken t3, t4;
+                    sp->wv->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([sp](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
+                        if (sp->fm.on()) PostMessageW(sp->hwnd, fmwin::kAskMessage, static_cast<WPARAM>(fm::Ask::Off), 0);
+                        return S_OK; }).Get(), &t3);
+                    // 새로 고침한 화면에도 지금 상태를 알린다.
+                    sp->wv->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([sp](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                        tellPage(sp, sp->fm.on() ? "fm:on" : "fm:off"); return S_OK; }).Get(), &t4);
                     fitBounds(sp); sp->ctl->put_IsVisible(TRUE);
                     // 토큰은 주소가 아니라 문서가 만들어질 때 넣는 스크립트로 전달한다(명령줄·주소에 남지 않는다).
                     std::wstring script = isHexToken(sp->opt.token) ? L"window.__suzuneToken=\"" + widen(sp->opt.token) + L"\";" : L"";

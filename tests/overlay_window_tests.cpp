@@ -55,7 +55,9 @@ int main(int argc, char** argv) {
     // 측정이 정상이면 stop() 이 깨끗하게 끝난다.
     {
         overlay::Overlay::Options n; n.hotkey = ""; n.mock = true; n.measure = [] { overlay::PcSnapshot p; p.ready = true; return p; };
-        overlay::Overlay o(std::move(n)); o.start(); o.show(); Sleep(1500);
+        overlay::Overlay o(std::move(n)); o.start();
+        // /fm 이 이전 상태를 기억할 때 쓰는 값: 창 스레드가 처리하기 전에도 마지막 요청을 따른다.
+        CHECK(!o.wanted()); o.show(); CHECK(o.wanted()); o.hide(); CHECK(!o.wanted()); o.show(); CHECK(o.wanted()); Sleep(1500);
         const auto t0 = clock::now(); const bool clean = o.stop();
         CHECK(clean && std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count() < 1000);
     }
