@@ -122,9 +122,9 @@ int main() {
     }
     // ---- 안내 문구: 돌아오는 방법을 알려 주고, 등록하지 못한 단축키는 말하지 않는다 ----
     {
-        const std::string with = fm::replyText(fm::Outcome::On, "Ctrl+Alt+M", ""), without = fm::replyText(fm::Outcome::On, "", "");
+        const std::string with = fm::replyText(fm::Outcome::On, "Ctrl+Alt+K", ""), without = fm::replyText(fm::Outcome::On, "", "");
         for (const std::string& s : {with, without}) CHECK(has(s, "/fm") && has(s, "/n") && has(s, "원래 창") && has(s, "Alt+F4"));
-        CHECK(has(with, "Ctrl+Alt+M") && !has(without, "Ctrl+Alt+M"));
+        CHECK(has(with, "Ctrl+Alt+K") && !has(without, "Ctrl+Alt+K"));
         CHECK(has(fm::replyText(fm::Outcome::Failed, "", "이유X"), "이유X") && has(fm::replyText(fm::Outcome::Failed, "", "이유X"), "원래 창은 그대로"));
         CHECK(has(fm::replyText(fm::Outcome::Off, "", ""), "원래 창"));
     }
@@ -147,10 +147,12 @@ int main() {
     // ---- FM-02: 단축키 해석(오버레이와 같은 해석기)과 실패 안내 ----
     {
         overlay::Hotkey k; std::string e;
-        CHECK(overlay::parseHotkey(fm::kDefaultHotkey, k, e) && k.vk == 'M' && k.mods == (overlay::kModControl | overlay::kModAlt) && k.name == "Ctrl+Alt+M");
-        CHECK(!overlay::parseHotkey("Foo+M", k, e) && !e.empty());
-        const std::string used = fm::hotkeyNote("Ctrl+Alt+M", 1409), bad = fm::hotkeyNote("Ctrl+Alt+M", 5);
-        CHECK(has(used, "Ctrl+Alt+M") && has(used, "이미 쓰고") && has(used, "--fm-hotkey") && has(used, "/fm"));
+        CHECK(overlay::parseHotkey(fm::kDefaultHotkey, k, e) && k.vk == 'K' && k.mods == (overlay::kModControl | overlay::kModAlt) && k.name == "Ctrl+Alt+K");
+        overlay::Hotkey status;  // 상태 오버레이의 기본 단축키와 겹치지 않는다
+        CHECK(overlay::parseHotkey(overlay::kDefaultHotkey, status, e) && (status.vk != k.vk || status.mods != k.mods));
+        CHECK(!overlay::parseHotkey("Foo+K", k, e) && !e.empty());
+        const std::string used = fm::hotkeyNote("Ctrl+Alt+K", 1409), bad = fm::hotkeyNote("Ctrl+Alt+K", 5);
+        CHECK(has(used, "Ctrl+Alt+K") && has(used, "이미 쓰고") && has(used, "--fm-hotkey") && has(used, "/fm"));
         CHECK(has(bad, "5") && has(bad, "--fm-hotkey") && !has(bad, "--overlay-hotkey"));
     }
     // ---- FM-03·06: 배치. 모두 작업 영역 안에 있고 서로 겹치지 않는다 ----

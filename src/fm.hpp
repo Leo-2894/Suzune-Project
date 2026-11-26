@@ -7,7 +7,7 @@
 
 namespace fm {
 
-constexpr const char* kDefaultHotkey = "Ctrl+Alt+M";
+constexpr const char* kDefaultHotkey = "Ctrl+Alt+K";
 constexpr const char* kUnsupported = "투명 모드는 자체 앱 창에서만 지원해. 브라우저 대체 실행과 --no-open 에서는 쓸 수 없어.";
 
 enum class Ask { Toggle, Off };
