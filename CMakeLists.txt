@@ -50,6 +50,14 @@ enable_testing()
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
+# 상태 오버레이의 순수 로직(잔액 해석·조회 주기·토큰 합계·행 구성·단축키 해석). 가짜 HTTP·가짜 시계만 쓴다.
+add_executable(overlay_tests tests/overlay_tests.cpp)
+add_test(NAME overlay_tests COMMAND overlay_tests)
+# 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
+add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
+target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)
+add_test(NAME overlay_window_tests COMMAND overlay_window_tests)
+set_tests_properties(overlay_window_tests PROPERTIES TIMEOUT 60)
 # 전송 계층 시간 제한 검사: 이 PC 의 로컬 서버(127.0.0.1)만 쓴다. 외부 서버나 Ollama 를 부르지 않는다.
 add_executable(transport_tests tests/transport_tests.cpp)
 target_link_libraries(transport_tests PRIVATE ws2_32 winhttp)

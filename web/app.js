@@ -102,7 +102,7 @@
                                             : "모의 모드 · 전송과 저장 없음";
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
       if (s.persona) setName(s.persona);  // 인격 파일의 name 이 있으면 우선한다
-      showError(s.personaError);
+      showError([s.personaError, s.overlayNote].filter(Boolean).join(" · "));
       buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
     } catch (_) {
       $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";

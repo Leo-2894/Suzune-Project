@@ -19,6 +19,18 @@ struct ResponseMeta {
     std::string time;       // 응답 시각. 명령 처리 계층이 채운다
 };
 
+// 이번 실행에서 성공한 모델 응답의 토큰 합계(상태 오버레이용, 메모리에만 있다). 응답에 값이 없으면 그 항목은 합산하지 않고 missing 으로 센다.
+struct TokenTally {
+    long long in = 0, out = 0;
+    int responses = 0, missing = 0;
+    void add(const ResponseMeta& m) {
+        ++responses;
+        if (m.promptEvalCount >= 0) in += m.promptEvalCount;
+        if (m.evalCount >= 0) out += m.evalCount;
+        if (m.promptEvalCount < 0 || m.evalCount < 0) ++missing;
+    }
+};
+
 // ok=false 이면 text 는 사용자에게 보일 실패 사유. system=true 이면 앱이 직접 만든 "시스템 안내"(모델 응답이 아님).
 struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; };
 
@@ -126,6 +138,7 @@ struct HttpResponse {
     enum class Err { None, Connect, Timeout } err = Err::None;  // None 이 아니면 status/body 는 무의미
     int status = 0;
     std::string body;
+    long retryAfterSec = -1;  // Retry-After 헤더(초). 없거나 숫자가 아니면 -1
 };
 
 struct HttpTransport {
@@ -259,6 +272,13 @@ inline bool extractContent(const std::string& j, std::string& out) {
 constexpr size_t kMaxHistoryMessages = 10;  // 최근 맥락: 사용자·응답 합계. 새 입력은 따로 더해진다
 constexpr size_t kMaxContextBytes = 24000;  // 맥락 + 새 입력의 합 상한(시스템 메시지 제외). 넘으면 오래된 쌍부터 뺀다
 
+// 헤더에 넣어도 되는 키인지(길이, 공백·제어 문자·비 ASCII 없음). 비어 있지 않은 키에만 쓴다.
+inline bool validApiKey(const std::string& key) {
+    if (key.size() > kMaxKeyBytes) return false;
+    for (unsigned char c : key) if (c <= 0x20 || c >= 0x7F) return false;
+    return true;
+}
+
 // 실제 공급자. keyFn 은 호출마다 API 키를 돌려준다(환경 변수 OLLAMA_API_KEY). 키는 요청 헤더 외에는 어디에도 쓰지 않는다.
 // persona 는 시작할 때 읽은 인격 상태다. 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. system 이 비어 있으면 시스템 메시지를 보내지 않는다.
 // 맥락은 메모리에만 둔다. 성공한 주고받기(사용자 입력, 응답)만 쌓는다.
@@ -278,8 +298,7 @@ private:
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         std::string key = keyFn_();
         if (key.empty()) return {false, "키 없음: 환경 변수 OLLAMA_API_KEY 또는 %APPDATA%\\Suzune\\key.env 파일에 키를 넣어."};
-        if (key.size() > kMaxKeyBytes) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
-        for (unsigned char c : key) if (c <= 0x20 || c >= 0x7F) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
+        if (!validApiKey(key)) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
         if (!persona_.system.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(persona_.system) + "\"},";
         {

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -15,7 +16,7 @@ static int failures = 0;
 
 // 연결을 받아 요청을 읽은 뒤 mode 에 따라 응답한다: 0 응답 없이 붙잡아 둔다(수신 대기), 1 402 응답, 2 바로 끊는다.
 struct LocalServer {
-    SOCKET l = INVALID_SOCKET; unsigned short port = 0; std::atomic<int> mode{0}; std::atomic<bool> stop{false}; std::thread th; std::vector<std::thread> workers;
+    SOCKET l = INVALID_SOCKET; unsigned short port = 0; std::atomic<int> mode{0}, hits{0}; std::atomic<bool> stop{false}; std::mutex lm; std::string last, location; std::thread th; std::vector<std::thread> workers;
     LocalServer() {
         WSADATA w{}; WSAStartup(MAKEWORD(2, 2), &w);
         l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -27,7 +28,7 @@ struct LocalServer {
                 fd_set fds; FD_ZERO(&fds); FD_SET(l, &fds); timeval tv{0, 100000};
                 if (select(0, &fds, nullptr, nullptr, &tv) <= 0) continue;
                 SOCKET c = accept(l, nullptr, nullptr); if (c == INVALID_SOCKET) continue;
-                const int m = mode.load();
+                const int m = mode.load(); ++hits;
                 workers.emplace_back([this, c, m] { handle(c, m); });
             }
         });
@@ -39,7 +40,10 @@ struct LocalServer {
             int g = recv(c, buf, sizeof buf, 0); if (g <= 0) break; req.append(buf, static_cast<size_t>(g));
             size_t he = req.find("\r\n\r\n"); if (he != std::string::npos && req.size() >= he + 4 + 2) break;  // 본문 2바이트("{}")
         }
-        if (m == 1) { const char r[] = "HTTP/1.1 402 Payment Required\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"; send(c, r, sizeof r - 1, 0); }
+        { std::lock_guard<std::mutex> lk(lm); last = req; }
+        if (m == 3) { const char r[] = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 42\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; send(c, r, sizeof r - 1, 0); }
+        else if (m == 4) { const std::string r = "HTTP/1.1 302 Found\r\nLocation: " + location + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; send(c, r.data(), static_cast<int>(r.size()), 0); }
+        else if (m == 1) {const char r[] = "HTTP/1.1 402 Payment Required\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"; send(c, r, sizeof r - 1, 0); }
         else if (m == 0) { while (!stop) Sleep(50); }  // 응답하지 않고 붙잡아 둔다
         closesocket(c);
     }
@@ -82,6 +86,23 @@ int main() {
       WinHttpTransport tr(blackhole); auto a = clock::now(); auto r = tr.post("Bearer fake", "{}"); auto d = ms(a, clock::now());
       CHECK(r.err != HttpResponse::Err::None && d <= 3400);
       std::printf("막힌 주소 연결: %s, %lldms (제한 3000ms)\n", r.err == HttpResponse::Err::Timeout ? "시간 초과" : "연결 실패", static_cast<long long>(d)); }
+
+    // 상태 오버레이의 잔액 조회(OVL-06): 보낼 곳은 ollama.com 의 /api/balance(HTTPS) 하나이고, 본문 없는 GET 이며 리디렉션을 따라가지 않는다.
+    {
+        const auto b = WinHttpTransport::balanceTarget();
+        CHECK(b.host == L"ollama.com" && b.port == INTERNET_DEFAULT_HTTPS_PORT && b.secure && b.path == L"/api/balance" && b.timeoutMs == 15000);
+        WinHttpTransport::Target l = t; l.path = L"/api/balance"; l.timeoutMs = 5000;
+        WinHttpTransport tr(l); srv.mode = 3; auto r = tr.get("Bearer fake-key");
+        CHECK(r.err == HttpResponse::Err::None && r.status == 429 && r.retryAfterSec == 42);
+        std::string seen; { std::lock_guard<std::mutex> lk(srv.lm); seen = srv.last; }
+        CHECK(seen.compare(0, 18, "GET /api/balance H") == 0 && seen.find("Authorization: Bearer fake-key\r\n") != std::string::npos);
+        CHECK(seen.find("Content-Type") == std::string::npos && seen.find("\r\n\r\n") + 4 == seen.size());  // 본문이 없다
+        srv.mode = 1; r = tr.get("Bearer fake-key"); CHECK(r.status == 402 && r.retryAfterSec == -1);  // 헤더가 없으면 -1
+        LocalServer other; other.mode = 1;
+        srv.location = "http://127.0.0.1:" + std::to_string(other.port) + "/steal"; srv.mode = 4;
+        r = tr.get("Bearer fake-key"); Sleep(300);
+        CHECK(r.err == HttpResponse::Err::None && r.status == 302 && other.hits == 0);  // 키가 다른 곳으로 가지 않는다
+    }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
     return failures ? 1 : 0;

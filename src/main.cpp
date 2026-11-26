@@ -21,6 +21,7 @@
 #include "shell.hpp"
 #include "shellopts.hpp"
 #include "guard.hpp"
+#include "overlay_window.hpp"
 
 namespace {
 
@@ -174,7 +175,7 @@ static int run(int argc, char** argv) {
     bool wantConsole = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
-    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir;
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -192,6 +193,7 @@ static int run(int argc, char** argv) {
             personaName = a.substr(10);
             if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
         }
+        else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a == "--no-open") open = false;
         else if (a == "--console") {}  // 위에서 처리했다
         else if (a == "--devtools") devtools = true;
@@ -220,11 +222,13 @@ static int run(int argc, char** argv) {
         persona = loadPersona(exeDir() + "\\personas", personaName);
         if (!persona.ok()) std::fprintf(stderr, "%s\n", personaErrorText(persona.err).c_str());
     }
-    if (mock) provider = std::make_shared<MockProvider>(fail);
-    else provider = std::make_shared<OllamaProvider>(http, [] {  // 호출마다 환경 변수, 없으면 키 파일에서 읽는다. 키는 어디에도 쓰지 않는다
+    // 호출마다 환경 변수, 없으면 키 파일에서 읽는다. 키는 요청 헤더 말고는 어디에도 쓰지 않는다. 채팅과 잔액 조회가 같은 함수를 쓴다.
+    const std::function<std::string()> apiKey = [] {
         std::string appdata = envValue("APPDATA");
         return loadApiKey(envValue("OLLAMA_API_KEY"), appdata.empty() ? std::string() : appdata + "\\Suzune\\key.env");
-    }, persona);
+    };
+    if (mock) provider = std::make_shared<MockProvider>(fail);
+    else provider = std::make_shared<OllamaProvider>(http, apiKey, persona);
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
@@ -251,7 +255,17 @@ static int run(int argc, char** argv) {
     auto avatar = std::make_shared<AvatarInfo>(loadAvatar(avatarDirs, avatarName(avatarArg, personaName)));
     cmd->info.avatarNote = avatarMessage(*avatar);
     const std::string modeName = mock ? (fail ? "mock-fail" : "mock") : "live";
-    const std::function<std::string()> status = [modeName, persona, avatar, cmd] { return statusJson(modeName, persona, *avatar, cmd->avatarOn); };
+    // 상태 오버레이: 시작할 때는 닫혀 있고 단축키로 켠다. 모의 모드는 잔액을 조회하지 않는다. 등록 실패 안내는 콘솔과 채팅 화면에 보인다.
+    overlay::Overlay::Options overlayOptions;
+    overlayOptions.hotkey = overlayHotkey; overlayOptions.mock = mock; overlayOptions.mockFail = fail;
+    overlayOptions.tokens = [cmd] { return cmd->tokenTally(); };
+    if (!mock) overlayOptions.query = [apiKey] {
+        return overlay::queryBalance(apiKey, [](const std::string& auth) { WinHttpTransport t(WinHttpTransport::balanceTarget()); return t.get(auth); });
+    };
+    overlay::Overlay statusOverlay(std::move(overlayOptions));
+    const std::string overlayNote = statusOverlay.start();
+    if (!overlayNote.empty()) { std::fprintf(stderr, "%s\n", overlayNote.c_str()); std::fflush(stderr); }
+    const std::function<std::string()> status = [modeName, persona, avatar, cmd, overlayNote] { return statusJson(modeName, persona, *avatar, cmd->avatarOn, overlayNote); };
     const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
     const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b";
     // 서버: 연결을 받아 스레드 하나씩 처리한다. 셸이 있으면 별도 스레드에서, 없으면 이 스레드에서 돈다.
@@ -271,7 +285,7 @@ static int run(int argc, char** argv) {
     if (shellMode == ShellMode::Window) {
         std::printf("스즈네 (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;
-        if (shell::run({port, token, devtools}, why)) { std::fflush(stdout); ExitProcess(0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
+        if (shell::run({port, token, devtools}, why)) { const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
         std::fprintf(stderr, "자체 창을 열지 못했어(%s). Edge/Chrome 앱 창으로 대신 열어.\n", why.c_str());
     }
     // 브라우저 대체 또는 창 없음: 콘솔을 닫으면 끝나는 기존 방식. 콘솔이 없으면 만든다(보이지 않는 프로세스가 남지 않게).

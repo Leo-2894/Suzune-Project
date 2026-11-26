@@ -11,6 +11,7 @@
 | 제품 빌드·자동 검사 | `build.cmd` (VS 18 개발자 환경에서 CMake 구성 → 빌드 → `ctest`) | C++ 코드(`src/`, `tests/`)를 바꾼 PR |
 | 자동 검사만 다시 실행 | VS 개발자 환경에서 `ctest --test-dir build --output-on-failure` | 빌드 후 |
 | Ollama 공급자 자동 검사 | `build.cmd`의 `chat_tests`(가짜 HTTP 계층, 실제 호출 없음) | `src/chat.hpp` 공급자를 바꾼 PR |
+| 상태 오버레이 자동 검사 | `build.cmd`의 `overlay_tests`(잔액 해석·조회 주기·측정 시각·오래됨 표시·토큰 합계·행 구성·단축키, 가짜 HTTP·가짜 시계), `overlay_window_tests`(돌아오지 않는 측정에서 종료 시간 상한. 검사 동안 오버레이 창이 잠깐 보인다)와 `transport_tests`(잔액 GET·`Retry-After`·리디렉션 금지, 로컬 서버) | `src/overlay_*.hpp`, `src/winhttp.hpp`를 바꾼 PR. 사용자 확인 절차는 [상태 오버레이](status-overlay.md#사용자-확인-절차-ovl-010203080911) |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 | 제어 문자 | `git grep -nP "[\x00-\x08\x0b\x0c\x0e-\x1f]" <제출 SHA>` (0건) | 모든 PR의 제출 SHA ([규칙](#작업-루프-검증-규칙)) |
 
