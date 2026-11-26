@@ -45,14 +45,27 @@
     entries.forEach((e, i) => e.classList.toggle("fm-last", i >= from));
   }
   const inFm = () => document.body.classList.contains("fm");
+  let focusKey = "", keyError = "";  // 켜져 있는 동안의 앞으로 가져오기 단축키와 그 안내
+  function setPlaceholder() {  // 단축키로 켜도 가로챈다는 점이 보이게 빈 입력칸에 적는다
+    input.placeholder = inFm() && focusKey ? focusKey + ": 앞으로 가져오기 (켜진 동안 다른 앱은 못 받아)" : name + "에게 말 걸기…";
+  }
   function setFm(on) {
+    if (!on) {
+      focusKey = "";
+      if (keyError && errorBar.textContent === keyError) showError("");
+      keyError = "";
+    }
     if (inFm() === on) return;
     document.body.classList.toggle("fm", on);
+    setPlaceholder();
     markLastPair(); log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
   }
   window.chrome?.webview?.addEventListener("message", (e) => {
     const m = String(e.data);
     if (m === "fm:on" || m === "fm:off") setFm(m === "fm:on");
+    else if (m === "fm:focus") input.focus();
+    else if (m.startsWith("fm:key:")) { focusKey = m.slice(7); setPlaceholder(); }
+    else if (m.startsWith("fm:key-error:")) { keyError = m.slice(13); showError(keyError); }
     else if (m.startsWith("fm:error:")) showError(m.slice(9));
   });
   window.addEventListener("focus", () => { if (inFm()) input.focus(); });  // 다른 앱을 쓰다 입력창을 누르면 바로 입력한다
@@ -60,7 +73,7 @@
   $("fm-close").addEventListener("click", () => post("/api/chat", "/n").catch(() => showError("서버에 연결하지 못했어. Alt+F4 로도 돌아갈 수 있어.")));
 
   function setName(n) {
-    name = n; $("persona-name").textContent = n; input.placeholder = n + "에게 말 걸기…";
+    name = n; $("persona-name").textContent = n; setPlaceholder();
     $("working-text").textContent = n + "의 답을 정리하고 있어요";
   }
   function setBusy(b) { busy = b; working.hidden = !b; updateCount(); }

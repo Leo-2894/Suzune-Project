@@ -189,6 +189,45 @@ int main() {
         const fm::Layout low = fm::layout({0, 0, 1920, 1032}, 144, 800, 1600, 366);
         CHECK(low.avatarShown && low.avatarBeside && low.avatar.right < low.dock.left && low.avatar.bottom == 1032 - 21);
     }
+    // ---- FM-14: Ctrl+Enter 해석, 켜짐 안내(가로챈다는 점), 등록 실패 안내 ----
+    {
+        overlay::Hotkey k, toggle; std::string e;
+        CHECK(std::string(fm::kDefaultFocusHotkey) == "Ctrl+Enter");
+        CHECK(overlay::parseHotkey(fm::kDefaultFocusHotkey, k, e) && k.vk == 0x0D && k.mods == overlay::kModControl && k.name == "Ctrl+Enter");
+        CHECK(overlay::parseHotkey(" alt + ENTER ", k, e) && k.vk == 0x0D && k.mods == overlay::kModAlt && k.name == "Alt+Enter");
+        CHECK(!overlay::parseHotkey("Enter", k, e) && !overlay::parseHotkey("Shift+Enter", k, e));  // 보조 키 없이 가로채지 않는다
+        CHECK(overlay::parseHotkey(fm::kDefaultHotkey, toggle, e) && overlay::parseHotkey(fm::kDefaultFocusHotkey, k, e) && (toggle.vk != k.vk || toggle.mods != k.mods));
+        const std::string on = fm::replyText(fm::Outcome::On, "Ctrl+Alt+K", "", "Ctrl+Enter", "");
+        CHECK(has(on, "Ctrl+Enter") && has(on, "앞으로") && has(on, "다른 앱") && has(on, "받지 못해"));
+        const std::string failed = fm::replyText(fm::Outcome::On, "Ctrl+Alt+K", "", "", fm::focusHotkeyNote("Ctrl+Enter", 1409));
+        CHECK(has(failed, "투명 모드를 켰어") && has(failed, "이미 쓰고") && has(failed, "--fm-focus-hotkey") && !has(failed, "받지 못해"));
+        CHECK(has(fm::focusHotkeyNote("Ctrl+Enter", 5), "5") && !has(fm::focusHotkeyNote("Ctrl+Enter", 5), "이미 쓰고"));
+        for (const fm::Outcome o : {fm::Outcome::Off, fm::Outcome::AlreadyOff, fm::Outcome::Failed, fm::Outcome::Busy}) CHECK(!has(fm::replyText(o, "", "", "Ctrl+Enter", ""), "Ctrl+Enter"));
+    }
+    // ---- FM-12: 끌어 옮긴 아바타의 위치 ----
+    {
+        const fm::Box work{0, 0, 1920, 1040}, automatic{1500, 400, 1700, 800};  // 200×400
+        fm::Spot spot;
+        CHECK(fm::placeAvatar(automatic, spot, work, 96) == automatic);  // 옮기지 않았으면 자동 배치
+        spot = {true, 100, 900, 200, 400, 96};                            // 왼쪽 아래와 크기를 기억한다
+        CHECK((fm::placeAvatar(automatic, spot, work, 96) == fm::Box{100, 500, 300, 900}));
+        // 오버레이 높이가 바뀌어 자동 배치의 크기·자리가 달라져도, 옮긴 아바타는 그대로다
+        CHECK((fm::placeAvatar({0, 0, 100, 200}, spot, work, 96) == fm::Box{100, 500, 300, 900}));
+        CHECK((fm::placeAvatar(automatic, spot, work, 144) == fm::Box{100, 300, 400, 900}));  // 배율이 바뀌면 크기만 따라 바꾼다
+        // 작업 영역이 줄면 안으로만 맞추고, 다시 넓어지면 옮긴 자리다
+        CHECK((fm::placeAvatar(automatic, spot, {0, 0, 800, 600}, 96) == fm::Box{100, 200, 300, 600}));
+        CHECK((fm::placeAvatar(automatic, spot, work, 96) == fm::Box{100, 500, 300, 900}));
+        // 기억한 크기가 영역에 들어가지 않으면 자동 배치의 크기를 쓴다
+        CHECK((fm::placeAvatar({0, 0, 100, 200}, spot, {0, 0, 800, 300}, 96) == fm::Box{100, 100, 200, 300}));
+        // 네 방향 어디로 끌어도 영역 밖으로 나가지 않는다(원점이 0 이 아닌 영역 포함)
+        for (const fm::Box& w : {fm::Box{0, 0, 1920, 1040}, fm::Box{80, 40, 1920, 1080}, fm::Box{-1920, 0, 0, 1040}})
+            for (const int x : {-100000, w.left, w.left + 5, w.right, 100000}) for (const int y : {-100000, w.top, w.bottom - 7, 100000}) {
+                const fm::Box b = fm::keepInside({x, y, x + 200, y + 400}, w);
+                CHECK(inside(b, w) && b.right - b.left == 200 && b.bottom - b.top == 400);
+            }
+        CHECK((fm::keepInside({10, 20, 210, 420}, work) == fm::Box{10, 20, 210, 420}));          // 안에 있으면 그대로
+        CHECK((fm::keepInside({50, 50, 2050, 1250}, work) == fm::Box{0, 0, 2000, 1200}));        // 영역보다 크면 왼쪽 위에 맞춘다
+    }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("ok\n");
     return 0;

@@ -8,6 +8,7 @@
 namespace fm {
 
 constexpr const char* kDefaultHotkey = "Ctrl+Alt+K";
+constexpr const char* kDefaultFocusHotkey = "Ctrl+Enter";  // 켜져 있는 동안에만 등록한다: 세 창을 앞으로 가져와 입력한다
 constexpr const char* kUnsupported = "투명 모드는 자체 앱 창에서만 지원해. 브라우저 대체 실행과 --no-open 에서는 쓸 수 없어.";
 
 enum class Ask { Toggle, Off };
@@ -59,10 +60,12 @@ private:
     bool on_ = false, overlayBefore_ = false, busy_ = false;
 };
 
-// hotkey: 등록에 성공한 단축키 이름. 등록하지 못했으면 빈 문자열(없는 방법을 안내하지 않는다).
-inline std::string replyText(Outcome o, const std::string& hotkey, const std::string& why) {
+// hotkey·focusKey: 등록에 성공한 단축키 이름. 등록하지 못했으면 빈 문자열(없는 방법을 안내하지 않는다). focusNote: 앞으로 가져오기 단축키를 등록하지 못한 이유.
+inline std::string replyText(Outcome o, const std::string& hotkey, const std::string& why, const std::string& focusKey = {}, const std::string& focusNote = {}) {
     switch (o) {
-        case Outcome::On: return "투명 모드를 켰어. 돌아오려면 /fm, /n, \"원래 창\" 단추, Alt+F4" + (hotkey.empty() ? std::string() : ", " + hotkey) + ".";
+        case Outcome::On: return "투명 모드를 켰어. 돌아오려면 /fm, /n, \"원래 창\" 단추, Alt+F4" + (hotkey.empty() ? std::string() : ", " + hotkey) + "."
+            + (!focusKey.empty() ? " " + focusKey + " 를 누르면 세 창이 앞으로 와(켜져 있는 동안 다른 앱은 " + focusKey + " 를 받지 못해)."
+                                 : focusNote.empty() ? std::string() : " " + focusNote);
         case Outcome::Off: return "원래 창으로 돌아왔어.";
         case Outcome::Failed: return "투명 모드를 켜지 못했어: " + why + " 원래 창은 그대로야.";
         case Outcome::Busy: return "창을 바꾸는 중이라 이 요청은 처리하지 않았어. 잠시 뒤 다시 해.";  // 켜기·끄기 어느 쪽도 될 수 있다
@@ -72,9 +75,14 @@ inline std::string replyText(Outcome o, const std::string& hotkey, const std::st
 }
 
 // RegisterHotKey 실패 안내. 1409 = ERROR_HOTKEY_ALREADY_REGISTERED
+inline std::string hotkeyFailure(unsigned long error) {
+    return error == 1409 ? "는 다른 프로그램(또는 이 앱의 다른 단축키)이 이미 쓰고 있어 등록하지 못했어." : "를 등록하지 못했어(오류 " + std::to_string(error) + ").";
+}
 inline std::string hotkeyNote(const std::string& name, unsigned long error) {
-    const std::string why = error == 1409 ? "는 다른 프로그램(또는 오버레이 단축키)이 이미 쓰고 있어 등록하지 못했어." : "를 등록하지 못했어(오류 " + std::to_string(error) + ").";
-    return "투명 모드 단축키 " + name + " " + why + " --fm-hotkey=<조합> 으로 바꿀 수 있어. /fm 명령은 그대로 동작해.";
+    return "투명 모드 단축키 " + name + " " + hotkeyFailure(error) + " --fm-hotkey=<조합> 으로 바꿀 수 있어. /fm 명령은 그대로 동작해.";
+}
+inline std::string focusHotkeyNote(const std::string& name, unsigned long error) {
+    return "앞으로 가져오기 단축키 " + name + " " + hotkeyFailure(error) + " --fm-focus-hotkey=<조합> 으로 바꿀 수 있어. 투명 모드는 그대로 동작해.";
 }
 
 // ---- 배치 ----
@@ -117,6 +125,25 @@ inline Layout layout(const Box& work, unsigned dpi, int imageWidth, int imageHei
     out.avatar = {avatarRight - w, bottom - h, avatarRight, bottom};
     out.avatarShown = true;
     return out;
+}
+
+// ---- 끌어 옮긴 아바타 ----
+// 옮긴 뒤의 왼쪽 아래(발 위치)와 그때의 크기·배율. 앱을 실행하는 동안만 기억한다.
+struct Spot { bool moved = false; int left = 0, bottom = 0, width = 0, height = 0; unsigned dpi = 96; };
+// 크기를 유지한 채 작업 영역 안으로 옮긴다. 영역보다 크면 왼쪽 위에 맞춘다.
+inline Box keepInside(const Box& box, const Box& work) {
+    const int w = box.right - box.left, h = box.bottom - box.top;
+    const int left = (std::max)(work.left, (std::min)(box.left, work.right - w)), top = (std::max)(work.top, (std::min)(box.top, work.bottom - h));
+    return {left, top, left + w, top + h};
+}
+// 옮긴 적이 없으면 자동 배치. 옮겼으면 그 자리·크기 그대로다(오버레이 높이가 바뀌어도 따라 바뀌지 않는다). 배율이 바뀌면 크기만 맞춘다.
+// 그 크기가 작업 영역에 들어가지 않으면 자동 배치의 크기를 쓴다. 영역 때문에 안으로 맞춰도 기억한 값은 바꾸지 않는다.
+inline Box placeAvatar(const Box& automatic, const Spot& spot, const Box& work, unsigned dpi) {
+    if (!spot.moved) return automatic;
+    auto scaled = [&](int v) { return static_cast<int>((static_cast<long long>(v) * (dpi ? dpi : 96) + (spot.dpi ? spot.dpi : 96) / 2) / (spot.dpi ? spot.dpi : 96)); };
+    int w = scaled(spot.width), h = scaled(spot.height);
+    if (w > work.right - work.left || h > work.bottom - work.top) { w = automatic.right - automatic.left; h = automatic.bottom - automatic.top; }
+    return keepInside({spot.left, spot.bottom - h, spot.left + w, spot.bottom}, work);
 }
 
 }  // namespace fm

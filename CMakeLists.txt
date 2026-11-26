@@ -61,6 +61,11 @@ add_executable(fm_window_tests tests/fm_window_tests.cpp)
 target_link_libraries(fm_window_tests PRIVATE user32 gdi32 ole32 windowscodecs)
 add_test(NAME fm_window_tests COMMAND fm_window_tests)
 set_tests_properties(fm_window_tests PROPERTIES TIMEOUT 60)
+# 두 스레드가 동시에 창 순서를 바꿔도 항상 위가 남지 않는지(실제 창. 검사 동안 작은 빈 창이 잠깐 보인다).
+add_executable(zorder_tests tests/zorder_tests.cpp)
+target_link_libraries(zorder_tests PRIVATE user32 gdi32)
+add_test(NAME zorder_tests COMMAND zorder_tests)
+set_tests_properties(zorder_tests PROPERTIES TIMEOUT 60)
 # 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
 add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
 target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)

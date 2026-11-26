@@ -17,7 +17,7 @@ namespace shell {
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 
-struct Options { unsigned port = 0; std::string token; bool devtools = false; fmwin::Host fm; std::string fmHotkey = fm::kDefaultHotkey; };
+struct Options { unsigned port = 0; std::string token; bool devtools = false; fmwin::Host fm; std::string fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey; };
 
 struct State {
     Options opt; HWND hwnd = nullptr;
@@ -64,10 +64,20 @@ inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         // 투명 모드에서 창 닫기(Alt+F4, 작업 표시줄의 닫기)는 앱 종료가 아니라 원래 창 복귀다.
         case WM_CLOSE: if (st && st->fm.changed() && !st->failed) { st->fm.ask(fm::Ask::Off); return 0; } break;  // 바꾸는 중에 와도 앱을 끝내지 않는다
         case fmwin::kAskMessage: return st ? static_cast<LRESULT>(st->fm.ask(static_cast<fm::Ask>(w))) + 1 : 0;
-        case WM_HOTKEY: if (st && w == fmwin::kHotkeyId) { st->fm.ask(fm::Ask::Toggle); return 0; } break;
+        case WM_HOTKEY:
+            if (st && w == fmwin::kHotkeyId) { st->fm.ask(fm::Ask::Toggle); return 0; }
+            if (st && w == fmwin::kFocusHotkeyId) { st->fm.front(); return 0; }
+            break;
         case WM_TIMER: if (st && w == fmwin::kTimerId) { st->fm.place(); return 0; } break;
         case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: if (st) st->fm.place(); break;
-        case WM_ACTIVATE: if (st && st->fm.on() && LOWORD(w) != WA_INACTIVE && st->ctl) { st->ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return 0; } break;
+        // 투명 모드에서 입력창을 누르거나 작업 표시줄에서 고르면 나머지 두 창도 함께 앞으로 온다(활성화가 끝난 뒤에 올린다).
+        case WM_ACTIVATE:
+            if (st && st->fm.on() && LOWORD(w) != WA_INACTIVE) {
+                PostMessageW(h, fmwin::kRaiseMessage, 0, 0);
+                if (st->ctl) { st->ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); return 0; }
+            }
+            break;
+        case fmwin::kRaiseMessage: if (st) st->fm.raiseCompanions(); return 0;
         case WM_DESTROY: if (st) st->fm.detach(); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
@@ -91,6 +101,10 @@ inline bool run(const Options& opt, std::string& reason) {
         overlay::Hotkey key; std::string why;
         if (overlay::parseHotkey(opt.fmHotkey, key, why)) st.fm.registerHotkey(key.mods, key.vk, key.name);
         else { std::lock_guard<std::mutex> lk(opt.fm.link->m); opt.fm.link->note = "투명 모드 단축키 조합을 알 수 없어 등록하지 않았어: " + why + " /fm 명령은 그대로 동작해."; }
+        // 앞으로 가져오기 단축키는 켜질 때 등록한다. 여기서는 조합만 해석한다.
+        overlay::Hotkey focus; std::string focusWhy;
+        if (overlay::parseHotkey(opt.fmFocusHotkey, focus, focusWhy)) st.fm.setFocusHotkey(focus.mods, focus.vk, focus.name);
+        else st.fm.setFocusHotkeyProblem("앞으로 가져오기 단축키 조합을 알 수 없어 등록하지 않았어: " + focusWhy + " 투명 모드는 그대로 동작해.");
     }
 
     // 사용자 데이터 폴더: %LOCALAPPDATA%\Suzune\WebView2 (화면이 쓰는 값만. 앱은 대화를 저장하지 않는다)
@@ -127,7 +141,7 @@ inline bool run(const Options& opt, std::string& reason) {
                         return S_OK; }).Get(), &t3);
                     // 새로 고침한 화면에도 지금 상태를 알린다.
                     sp->wv->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([sp](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-                        tellPage(sp, sp->fm.on() ? "fm:on" : "fm:off"); return S_OK; }).Get(), &t4);
+                        sp->fm.announce(); return S_OK; }).Get(), &t4);
                     fitBounds(sp); sp->ctl->put_IsVisible(TRUE);
                     // 토큰은 주소가 아니라 문서가 만들어질 때 넣는 스크립트로 전달한다(명령줄·주소에 남지 않는다).
                     std::wstring script = isHexToken(sp->opt.token) ? L"window.__suzuneToken=\"" + widen(sp->opt.token) + L"\";" : L"";

@@ -315,7 +315,8 @@ inline bool parseHotkey(const std::string& text, Hotkey& out, std::string& why) 
             const int n = std::atoi(t.c_str() + 1);
             if (n >= 1 && n <= 24) { key = "F" + std::to_string(n); k.vk = 0x70u + static_cast<unsigned>(n - 1); continue; }
         }
-        why = "알 수 없는 키가 있어. Ctrl, Alt, Shift, Win 과 A~Z, 0~9, F1~F24 만 써.";
+        if (t == "enter") { key = "Enter"; k.vk = 0x0D; continue; }  // VK_RETURN(숫자판 Enter 포함)
+        why = "알 수 없는 키가 있어. Ctrl, Alt, Shift, Win 과 A~Z, 0~9, F1~F24, Enter 만 써.";
         return false;
     }
     if (!k.vk) { why = "보조 키만 있고 키가 없어. 예: Ctrl+Alt+O"; return false; }

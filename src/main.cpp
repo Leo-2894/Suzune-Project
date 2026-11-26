@@ -175,7 +175,7 @@ static int run(int argc, char** argv) {
     bool wantConsole = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
-    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey;
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -195,6 +195,7 @@ static int run(int argc, char** argv) {
         }
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
+        else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a == "--no-open") open = false;
         else if (a == "--console") {}  // 위에서 처리했다
         else if (a == "--devtools") devtools = true;
@@ -292,11 +293,13 @@ static int run(int argc, char** argv) {
         std::printf("스즈네 (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;
         shell::Options shellOptions;
-        shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey;
+        shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey; shellOptions.fmFocusHotkey = fmFocusHotkey;
         shellOptions.fm.link = fmLink;
         shellOptions.fm.overlayShown = [&statusOverlay] { return statusOverlay.wanted(); };
         shellOptions.fm.showOverlay = [&statusOverlay](bool on) { if (on) statusOverlay.show(); else statusOverlay.hide(); };
         shellOptions.fm.overlayWindow = [&statusOverlay] { return statusOverlay.window(); };
+        shellOptions.fm.overlayTopmost = [&statusOverlay](bool on) { statusOverlay.setTopmost(on); };
+        shellOptions.fm.raiseOverlay = [&statusOverlay] { statusOverlay.raise(); };
         shellOptions.fm.avatarOn = [cmd] { return cmd->avatarOn.load(); };
         shellOptions.fm.avatarPng = std::shared_ptr<const std::string>(avatar, &avatar->png);
         if (shell::run(shellOptions, why)) { const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)

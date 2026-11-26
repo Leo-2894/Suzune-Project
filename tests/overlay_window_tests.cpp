@@ -4,10 +4,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <future>
 #include <string>
 #include <thread>
 #include "../src/overlay_window.hpp"
+#include "zorder_probe.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); std::fflush(stdout); ++failures; } } while (0)
@@ -21,6 +23,12 @@ static overlay::Overlay::Options hungOptions() {
     o.mock = true;
     o.measure = []() -> overlay::PcSnapshot { entered = true; Sleep(INFINITE); return {}; };
     return o;
+}
+
+// 오버레이 창 스레드가 게시 메시지를 처리할 때까지 기다린다.
+static bool eventually(const std::function<bool()>& ok) {
+    for (int i = 0; i < 300; ++i) { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg); if (ok()) return true; Sleep(10); }
+    return false;
 }
 
 static bool waitEntered() { for (int i = 0; i < 500 && !entered; ++i) Sleep(10); return entered; }
@@ -62,6 +70,27 @@ int main(int argc, char** argv) {
         SendMessageW(o.window(), WM_HOTKEY, 1, 0); CHECK(!o.wanted() && !o.visible());
         SendMessageW(o.window(), WM_HOTKEY, 1, 0); CHECK(o.wanted() && o.visible());
         SendMessageW(o.window(), WM_CLOSE, 0, 0); CHECK(!o.wanted() && !o.visible());
+        // FM-13(Issue #48 v3): /fm 중에는 항상 위가 아니다. 열 때는 보통 창들 앞에 뜨고, 다시 놓기만 할 때는 앞으로 나오지 않는다.
+        const HWND mine = o.window(), other = otherAppWindow();
+        CHECK(other && topmost(mine));
+        o.setTopmost(false); o.show();
+        CHECK(eventually([&] { return o.visible() && !topmost(mine); }));
+        o.hide(); CHECK(eventually([&] { return !o.visible(); }));
+        zorder::bringForward(other); CHECK(above(other, mine));
+        // bringForward 는 두 번의 호출이라, 끝난 상태(앞에 있고 항상 위가 아님)를 한 조건으로 기다린다.
+        const auto front = [&] { return above(mine, other) && !topmost(mine); };
+        o.show(); CHECK(eventually(front));
+        zorder::bringForward(other); CHECK(above(other, mine));
+        SendMessageW(mine, WM_DISPLAYCHANGE, 0, 0); Sleep(300); CHECK(above(other, mine) && !topmost(mine));  // 재배치는 순서를 바꾸지 않는다
+        o.raise(); CHECK(eventually(front));
+        SendMessageW(mine, WM_HOTKEY, 1, 0); CHECK(!o.visible());
+        zorder::bringForward(other);
+        SendMessageW(mine, WM_HOTKEY, 1, 0); CHECK(o.visible() && eventually(front));  // 단축키로 열면 앞에 뜬다
+        o.hide(); CHECK(eventually([&] { return !o.visible(); }));
+        zorder::bringForward(other); o.raise(); Sleep(200); CHECK(!o.visible() && above(other, mine));  // 닫힌 창은 올리지 않는다
+        o.setTopmost(true); CHECK(eventually([&] { return topmost(mine); }));  // /fm 을 끄면 평소의 항상 위
+        o.show(); CHECK(eventually([&] { return o.visible(); }) && topmost(mine) && above(mine, other));
+        DestroyWindow(other);
         const auto t0 = clock::now(); const bool clean = o.stop();
         CHECK(clean && std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count() < 1000);
     }

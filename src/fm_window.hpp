@@ -1,5 +1,5 @@
 #pragma once
-// /fm 투명 모드(Issue #48)의 창 쪽. 새 채팅 창을 만들지 않고 기존 앱 창을 항상 위·반투명·테두리 없는 입력창으로 바꿨다가 되돌린다
+// /fm 투명 모드(Issue #48)의 창 쪽. 새 채팅 창을 만들지 않고 기존 앱 창을 반투명·테두리 없는 입력창으로 바꿨다가 되돌린다
 // (같은 페이지라 대화·답 대기·토큰이 그대로 이어지고 새 주소나 토큰 전달이 없다). 2D 아바타는 픽셀 알파를 쓰는 별도 네이티브 창이다.
 // 상태 전환과 배치 계산은 fm.hpp. 여기의 FmWindow 는 앱 창 스레드에서만 부른다. 다른 스레드는 request() 만 쓴다.
 #include <windows.h>
@@ -10,16 +10,19 @@
 #include <mutex>
 #include <string>
 #include "fm.hpp"
+#include "zorder.hpp"
 
 namespace fmwin {
 
 constexpr BYTE kOpacity = 190;                     // 입력창 전체 불투명도(/255)
 constexpr UINT kAskMessage = WM_APP + 20;          // wParam = fm::Ask. 결과 = fm::Outcome + 1
+constexpr UINT kRaiseMessage = WM_APP + 21;        // 활성화 뒤 아바타·오버레이를 앞으로
 constexpr UINT_PTR kTimerId = 20;                  // 켜져 있는 동안 배치·아바타 On/Off 를 맞춘다
 constexpr UINT kTickMs = 200;
 constexpr int kBusyAttempts = 50;                  // 서버 스레드가 Busy 를 다시 시도하는 횟수와 간격
 constexpr DWORD kBusyWaitMs = 20;
 constexpr int kHotkeyId = 20;
+constexpr int kFocusHotkeyId = 21;                 // 앞으로 가져오기. 켜져 있는 동안에만 등록한다
 constexpr const wchar_t* kAvatarClass = L"SuzuneFmAvatar";
 
 // 서버 스레드와 창 스레드가 함께 보는 값.
@@ -29,9 +32,14 @@ struct Link {
     HWND window = nullptr;     // 앱 창이 있는 동안
     std::string hotkeyName;    // 등록에 성공한 단축키
     std::string note;          // 단축키를 등록하지 못한 이유(화면의 오류 줄)
+    std::string focusName;     // 켜져 있는 동안 등록에 성공한 앞으로 가져오기 단축키
+    std::string focusNote;     // 켜져 있는데 그 단축키를 등록하지 못한 이유
     std::string why;           // 마지막 전환 실패 이유
 };
-inline std::string note(Link& link) { std::lock_guard<std::mutex> lk(link.m); return link.note; }
+inline std::string note(Link& link) {
+    std::lock_guard<std::mutex> lk(link.m);
+    return link.note.empty() || link.focusNote.empty() ? link.note + link.focusNote : link.note + " · " + link.focusNote;
+}
 
 // 어느 스레드에서든: 앱 창에 전환을 맡기고 결과를 기다린다. 앱 창이 없으면(대체 실행) 안내만 한다.
 inline fm::Reply request(Link& link, fm::Ask ask) {
@@ -48,7 +56,7 @@ inline fm::Reply request(Link& link, fm::Ask ask) {
         outcome = static_cast<fm::Outcome>(result - 1);
     }
     std::lock_guard<std::mutex> lk(link.m);
-    return {outcome, fm::replyText(outcome, link.hotkeyName, link.why)};
+    return {outcome, fm::replyText(outcome, link.hotkeyName, link.why, link.focusName, link.focusNote)};
 }
 
 // 앱(main)이 채우는 것.
@@ -57,11 +65,15 @@ struct Host {
     std::function<bool()> overlayShown;
     std::function<void(bool)> showOverlay;
     std::function<HWND()> overlayWindow;
+    std::function<void(bool)> overlayTopmost;  // /fm 중에는 false
+    std::function<void()> raiseOverlay;        // 열려 있으면 앞으로
     std::function<bool()> avatarOn;
     std::shared_ptr<const std::string> avatarPng;  // 검사를 통과한 그림(없으면 빈 값)
+    std::function<POINT()> cursor;                 // 시험용: 비어 있으면 GetCursorPos(아바타 끌기)
 };
 
 // PNG 의 픽셀 알파를 그대로 띄우는 창. 완전히 투명한 곳의 클릭은 Windows 가 뒤 창으로 보낸다. 포커스를 받지 않고 작업 표시줄에 없다.
+// 보이는 부분을 왼쪽 단추로 끌면 주 모니터 작업 영역 안에서 따라 움직인다.
 class AvatarWindow {
 public:
     AvatarWindow() = default;
@@ -69,6 +81,8 @@ public:
     AvatarWindow& operator=(const AvatarWindow&) = delete;
     ~AvatarWindow() { destroy(); }
     HWND window() const { return hwnd_; }
+    std::function<POINT()> cursor;                // 비어 있으면 GetCursorPos
+    std::function<void(const fm::Box&)> moved;    // 끌어서 자리가 바뀔 때마다
     // 그림 크기. 해석할 수 없으면 false(아바타 없이 /fm 은 동작한다).
     static bool imageSize(const std::string& png, int& w, int& h) {
         Microsoft::WRL::ComPtr<IWICBitmapSource> source;
@@ -78,23 +92,52 @@ public:
     }
     bool show(const std::string& png, const fm::Box& box) {
         const int w = box.right - box.left, h = box.bottom - box.top;
-        if (!hwnd_) {
+        const bool created = !hwnd_;
+        if (created) {
             const HINSTANCE instance = GetModuleHandleW(nullptr);
             WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = instance; wc.lpszClassName = kAvatarClass;
             wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
             RegisterClassExW(&wc);  // 이미 있으면 실패해도 된다
-            hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kAvatarClass, L"스즈네 아바타", WS_POPUP,
+            hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kAvatarClass, L"스즈네 아바타", WS_POPUP,
                                     box.left, box.top, w, h, nullptr, nullptr, instance, nullptr);
             if (!hwnd_) return false;
+            SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         }
         if (!paint(png, box.left, box.top, w, h)) { destroy(); return false; }
-        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (created) { ShowWindow(hwnd_, SW_SHOWNOACTIVATE); zorder::bringForward(hwnd_); }  // 새로 띄울 때만 앞으로. 다시 그릴 때는 순서를 그대로 둔다
         return true;
     }
     void destroy() { if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; } }
 
 private:
+    POINT point() const { if (cursor) return cursor(); POINT p{}; GetCursorPos(&p); return p; }
+    void release() { if (dragging_) { dragging_ = false; ReleaseCapture(); } }
+    void follow() {  // 잡은 곳이 커서를 따라간다
+        RECT now{}, area{};
+        if (!GetWindowRect(hwnd_, &now) || !SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return;
+        const POINT c = point();
+        const int left = c.x - grab_.x, top = c.y - grab_.y;
+        const fm::Box box = fm::keepInside({left, top, left + (now.right - now.left), top + (now.bottom - now.top)}, {area.left, area.top, area.right, area.bottom});
+        if (box.left == now.left && box.top == now.top) return;  // 누르기만 한 것은 옮긴 것이 아니다
+        SetWindowPos(hwnd_, nullptr, box.left, box.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (moved) moved(box);
+    }
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+        if (auto* self = reinterpret_cast<AvatarWindow*>(GetWindowLongPtrW(h, GWLP_USERDATA))) {
+            switch (m) {
+                case WM_LBUTTONDOWN: {
+                    RECT r{}; GetWindowRect(h, &r);
+                    const POINT c = self->point();
+                    self->grab_ = {c.x - r.left, c.y - r.top}; self->dragging_ = true;
+                    SetCapture(h);
+                    zorder::bringForward(h);  // 끄는 동안 보이게(포커스는 옮기지 않는다)
+                    return 0;
+                }
+                case WM_MOUSEMOVE: if (self->dragging_) { if (w & MK_LBUTTON) self->follow(); else self->release(); } return 0;  // 단추를 놓친 경우
+                case WM_LBUTTONUP: self->release(); return 0;
+                case WM_CAPTURECHANGED: self->dragging_ = false; return 0;
+            }
+        }
         if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
         if (m == WM_CLOSE) return 0;  // 아바타만 따로 닫지 않는다(/2dOff 로 끈다)
         return DefWindowProcW(h, m, w, l);
@@ -139,6 +182,8 @@ private:
         return ok;
     }
     HWND hwnd_ = nullptr;
+    bool dragging_ = false;
+    POINT grab_{};  // 창 왼쪽 위에서 잡은 곳까지
 };
 
 class FmWindow {
@@ -150,6 +195,8 @@ public:
     };
     void attach(HWND main, Host host, View view) {
         main_ = main; host_ = std::move(host); view_ = std::move(view);
+        avatar_.cursor = host_.cursor;
+        avatar_.moved = [this](const fm::Box& b) { spot_ = {true, b.left, b.bottom, b.right - b.left, b.bottom - b.top, GetDpiForWindow(main_)}; };
         if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->window = main_; }
     }
     // 단축키 등록. 실패하면 이유를 남기고 계속한다(/fm 명령은 동작한다). name 은 해석된 조합 이름, 해석 실패는 호출한 쪽이 note 로 남긴다.
@@ -159,11 +206,25 @@ public:
         std::lock_guard<std::mutex> lk(host_.link->m);
         if (registered_) host_.link->hotkeyName = name; else host_.link->note = fm::hotkeyNote(name, error);
     }
+    // 앞으로 가져오기 단축키의 조합. 등록은 켜질 때 하고 끌 때 해제한다. 조합을 알 수 없으면 이유만 받는다.
+    void setFocusHotkey(unsigned mods, unsigned vk, const std::string& name) { focusMods_ = mods; focusVk_ = vk; focusName_ = name; focusProblem_.clear(); }
+    void setFocusHotkeyProblem(const std::string& why) { focusVk_ = 0; focusProblem_ = why; }
+    // 화면에 지금 상태를 알린다(전환 때, 새로 고침 뒤).
+    void announce() {
+        if (!main_) return;
+        view_.tell(mode_.on() ? "fm:on" : "fm:off");
+        if (!mode_.on() || !host_.link) return;
+        std::string name, note; { std::lock_guard<std::mutex> lk(host_.link->m); name = host_.link->focusName; note = host_.link->focusNote; }
+        if (!name.empty()) view_.tell("fm:key:" + name);
+        if (!note.empty()) view_.tell("fm:key-error:" + note);
+    }
     void detach() {  // 앱 창이 사라지기 전에
         if (!main_) return;
+        unregisterFocusHotkey();
         if (registered_) { UnregisterHotKey(main_, kHotkeyId); registered_ = false; }
         KillTimer(main_, kTimerId);
         avatar_.destroy();
+        if (changed_ && host_.overlayTopmost) host_.overlayTopmost(true);
         // 창이 없어지면(종료, 브라우저 대체) 단축키 안내도 지운다: "/fm 은 동작해"가 더는 맞지 않는다.
         if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->window = nullptr; host_.link->hotkeyName.clear(); host_.link->note.clear(); }
         main_ = nullptr;
@@ -180,8 +241,8 @@ public:
         ops.overlayShown = [this] { return host_.overlayShown && host_.overlayShown(); };
         ops.showOverlay = [this](bool v) { if (host_.showOverlay) host_.showOverlay(v); };
         ops.changed = [this](bool v) {
-            if (v) { SetTimer(main_, kTimerId, kTickMs, nullptr); placeNow(); view_.focus(); }  // 이미 겹침 방지 안이다
-            view_.tell(v ? "fm:on" : "fm:off");
+            if (v) { SetTimer(main_, kTimerId, kTickMs, nullptr); placeNow(); registerFocusHotkey(); view_.focus(); }  // 이미 겹침 방지 안이다
+            announce();
         };
         const fm::Outcome outcome = mode_.apply(a, ops, why);
         if (outcome == fm::Outcome::Busy) return outcome;  // 진행 중인 전환의 상태를 건드리지 않는다
@@ -192,8 +253,39 @@ public:
 
     // 작업 영역·DPI·오버레이 높이·아바타 On/Off 가 바뀌면 다시 놓는다. 켜져 있을 때만이고, 놓는 동안의 전환 요청은 Busy 다.
     void place() { mode_.arrange([this] { placeNow(); }); }
+    // 입력창이 활성화됐을 때(누름, 작업 표시줄): 나머지 두 창도 앞으로.
+    void raiseCompanions() { mode_.arrange([this] { raiseCompanionsNow(); }); }
+    // 앞으로 가져오기 단축키: 세 창을 앞으로 가져오고 입력칸에 커서를 둔다.
+    void front() {
+        mode_.arrange([this] {
+            if (IsIconic(main_)) ShowWindow(main_, SW_RESTORE);
+            // 앞 창이 된 뒤에야 입력창의 순서를 올릴 수 있다(단축키를 받은 직후라 허용된다).
+            const bool focused = SetForegroundWindow(main_) != FALSE;
+            zorder::bringForward(main_);
+            raiseCompanionsNow();
+            view_.focus();
+            view_.tell("fm:focus");
+            if (!focused) view_.tell("fm:key-error:창은 앞으로 가져왔지만 입력 커서를 옮기지 못했어. 입력창을 눌러 줘.");
+        });
+    }
 
 private:
+    void registerFocusHotkey() {
+        std::string name, note = focusProblem_;
+        if (focusVk_) {
+            focusRegistered_ = RegisterHotKey(main_, kFocusHotkeyId, focusMods_ | MOD_NOREPEAT, focusVk_) != FALSE;
+            if (focusRegistered_) name = focusName_; else note = fm::focusHotkeyNote(focusName_, GetLastError());
+        }
+        if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->focusName = name; host_.link->focusNote = note; }
+    }
+    void unregisterFocusHotkey() {
+        if (focusRegistered_) { UnregisterHotKey(main_, kFocusHotkeyId); focusRegistered_ = false; }
+        if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->focusName.clear(); host_.link->focusNote.clear(); }
+    }
+    void raiseCompanionsNow() {
+        if (host_.raiseOverlay) host_.raiseOverlay();
+        if (avatar_.window()) zorder::bringForward(avatar_.window());  // 겹쳐 놓았으면 아바타가 위
+    }
     void placeNow() {
         if (!main_ || IsIconic(main_)) return;
         RECT area{}; if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return;
@@ -203,18 +295,16 @@ private:
         if (overlay && IsWindowVisible(overlay) && GetWindowRect(overlay, &o) && o.bottom - o.top > scale(40, dpi)) overlayHeight_ = o.bottom - o.top;
         const int reserve = overlayHeight_ ? overlayHeight_ : scale(300, dpi);  // 닫혀 있어도 자리를 남긴다(다시 열 때 겹치지 않게)
         const fm::Layout next = fm::layout({area.left, area.top, area.right, area.bottom}, dpi, imageW_, imageH_, reserve, host_.avatarOn && host_.avatarOn());
-        RECT now{}; GetWindowRect(main_, &now);
-        if (!(fm::Box{now.left, now.top, now.right, now.bottom} == next.dock)) move(next.dock, SWP_NOACTIVATE);
-        const bool shown = avatar_.window() != nullptr;
-        if (!next.avatarShown) avatar_.destroy();
-        else if (!shown || !(next.avatar == avatarBox_)) {
-            if (avatar_.show(*host_.avatarPng, next.avatar)) avatarBox_ = next.avatar;
-            else imageW_ = imageH_ = 0;  // 그릴 수 없는 그림: 다음에 켤 때까지 아바타 없이
-        }
+        auto boxOf = [](HWND h) { RECT r{}; GetWindowRect(h, &r); return fm::Box{r.left, r.top, r.right, r.bottom}; };
+        if (!(boxOf(main_) == next.dock)) move(next.dock, SWP_NOACTIVATE);
+        if (!next.avatarShown) { avatar_.destroy(); return; }
+        const fm::Box box = fm::placeAvatar(next.avatar, spot_, {area.left, area.top, area.right, area.bottom}, dpi);  // 끌어 옮겼으면 그 자리·크기
+        if ((!avatar_.window() || !(boxOf(avatar_.window()) == box)) && !avatar_.show(*host_.avatarPng, box))
+            imageW_ = imageH_ = 0;  // 그릴 수 없는 그림: 다음에 켤 때까지 아바타 없이
     }
 
     static int scale(int dip, UINT dpi) { return MulDiv(dip, static_cast<int>(dpi ? dpi : 96), 96); }
-    BOOL move(const fm::Box& b, UINT flags) { return SetWindowPos(main_, HWND_TOPMOST, b.left, b.top, b.right - b.left, b.bottom - b.top, flags); }
+    BOOL move(const fm::Box& b, UINT flags) { return SetWindowPos(main_, nullptr, b.left, b.top, b.right - b.left, b.bottom - b.top, flags | SWP_NOZORDER); }
     static bool setLong(HWND h, int index, LONG_PTR value) { SetLastError(0); return SetWindowLongPtrW(h, index, value) != 0 || GetLastError() == 0; }
 
     bool enterWindow(std::string& why) {
@@ -224,23 +314,24 @@ private:
         if (IsIconic(main_) || IsZoomed(main_)) ShowWindow(main_, SW_SHOWNORMAL);
         style_ = GetWindowLongPtrW(main_, GWL_STYLE); exStyle_ = GetWindowLongPtrW(main_, GWL_EXSTYLE);
         changed_ = true;  // 여기부터는 leaveWindow 가 되돌린다
+        if (host_.overlayTopmost) host_.overlayTopmost(false);
         if (!setLong(main_, GWL_STYLE, static_cast<LONG_PTR>(WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_SYSMENU)) || !setLong(main_, GWL_EXSTYLE, exStyle_ | WS_EX_LAYERED) ||
             !SetLayeredWindowAttributes(main_, 0, kOpacity, LWA_ALPHA)) { why = "창을 반투명하게 바꾸지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
         // 주 모니터로 옮겨 DPI 를 맞춘 뒤 place() 가 다시 계산한다.
         RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
         const fm::Layout first = fm::layout({area.left, area.top, area.right, area.bottom}, GetDpiForWindow(main_), 0, 0, scale(300, GetDpiForWindow(main_)));
-        if (!move(first.dock, SWP_FRAMECHANGED | SWP_SHOWWINDOW)) { why = "창을 항상 위로 옮기지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
+        if (!move(first.dock, SWP_FRAMECHANGED | SWP_SHOWWINDOW)) { why = "창을 옮기지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
         view_.fit();
-        SetForegroundWindow(main_);
-        avatarBox_ = {};
+        SetForegroundWindow(main_);  // 앞 창이 된 뒤에야 순서를 올릴 수 있다
+        zorder::bringForward(main_);
         if (!host_.avatarPng || !AvatarWindow::imageSize(*host_.avatarPng, imageW_, imageH_)) imageW_ = imageH_ = 0;
         return true;
     }
     void leaveWindow() {
         if (!changed_) return;
+        unregisterFocusHotkey();
         KillTimer(main_, kTimerId);
         avatar_.destroy();
-        SetWindowPos(main_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         SetWindowLongPtrW(main_, GWL_EXSTYLE, exStyle_);
         SetWindowLongPtrW(main_, GWL_STYLE, style_);
         changed_ = false;
@@ -251,7 +342,9 @@ private:
         SetWindowPlacement(main_, &placement_);
         ShowWindow(main_, static_cast<int>(placement_.showCmd));
         view_.fit();
-        SetForegroundWindow(main_);
+        SetForegroundWindow(main_);  // 끄면 원래 창이 앞에 온다
+        zorder::bringForward(main_);
+        if (host_.overlayTopmost) host_.overlayTopmost(true);  // 창 순서를 바꾼 뒤에 오버레이를 항상 위로 되돌린다
         view_.focus();
     }
 
@@ -259,7 +352,8 @@ private:
     bool registered_ = false, changed_ = false;
     LONG_PTR style_ = 0, exStyle_ = 0; WINDOWPLACEMENT placement_{};
     int imageW_ = 0, imageH_ = 0, overlayHeight_ = 0;
-    fm::Box avatarBox_;
+    fm::Spot spot_;  // 끌어 옮긴 아바타 자리. 앱을 실행하는 동안만(파일에 저장하지 않는다)
+    unsigned focusMods_ = 0, focusVk_ = 0; std::string focusName_, focusProblem_; bool focusRegistered_ = false;
 };
 
 }  // namespace fmwin
