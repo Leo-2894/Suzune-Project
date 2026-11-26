@@ -164,6 +164,57 @@ int main() {
         BalanceTracker mf; mf.begin(0); mf.finish(mockBalance(true), 1, "T"); c = all(overlayRows(pc, mf, tk, true)); CHECK(has(c, "크레딧|[모의] 조회 불가"));
         BalanceTracker m0; CHECK(has(all(overlayRows(pc, m0, tk, true)), "[모의]"));
     }
+    // ---- OVL-11: PC 지표의 마지막 측정 시각(가짜 시계) ----
+    {
+        PcSnapshot before;  // 첫 측정 전
+        CHECK(before.at.empty() && !has(all(overlayRows(before, BalanceTracker{}, TokenTally{}, false)), "측정|"));
+        PcSnapshot ok; ok.ready = true; ok.cpu = 5; ok.ramPercent = 10; ok.diskFreeGb = 100; ok.gpu = PcSnapshot::Gpu::Ok; ok.gpuTemp = 40;
+        PcSnapshot a = stampMeasurement(ok, before, "11:00:00"); CHECK(a.at == "11:00:00" && has(all(overlayRows(a, BalanceTracker{}, TokenTally{}, false)), "측정|11:00:00"));
+        PcSnapshot b = stampMeasurement(ok, a, "11:00:02"); CHECK(b.at == "11:00:02");                      // 갱신마다 바뀐다
+        PcSnapshot part; part.ready = true; part.cpu = 7;  // 일부만 성공(나머지는 읽기 실패): 성공한 측정이 있으니 시각이 바뀐다
+        CHECK(stampMeasurement(part, b, "11:00:04").at == "11:00:04");
+        for (int only = 0; only < 3; ++only) { PcSnapshot p; p.ready = true; if (only == 0) p.ramPercent = 1; if (only == 1) p.diskFreeGb = 0; if (only == 2) p.gpu = PcSnapshot::Gpu::Ok; CHECK(stampMeasurement(p, b, "T2").at == "T2"); }
+        PcSnapshot none; none.ready = true; none.gpu = PcSnapshot::Gpu::ReadFail;  // 전부 실패: 마지막 성공 시각이 남는다(멈춰 보인다)
+        PcSnapshot c = stampMeasurement(none, b, "11:00:06"); CHECK(c.at == "11:00:02" && has(all(overlayRows(c, BalanceTracker{}, TokenTally{}, false)), "측정|11:00:02"));
+        PcSnapshot first = stampMeasurement(none, PcSnapshot{}, "11:00:08"); CHECK(first.at.empty() && !has(all(overlayRows(first, BalanceTracker{}, TokenTally{}, false)), "측정|"));  // 성공한 적이 없으면 만들지 않는다
+        // 크레딧의 "마지막 확인"과 구분된다
+        BalanceTracker t; t.begin(0); t.finish(interpretBalance(http(200, kCurrent)), 1, "10:59");
+        const std::string s = all(overlayRows(a, t, TokenTally{}, false)); CHECK(has(s, "측정|11:00:00") && has(s, "마지막 확인 10:59"));
+    }
+    // ---- OVL-13: null 이 섞인 응답과 weekly 없는 구 플랜 ----
+    {
+        BalanceData d; CHECK(parseBalance(R"({"included":{"balance_usd":72.5,"allowance_usd":100,"session":null,"weekly":null},"purchased":{"balance_usd":25}})", d) && !d.legacy && d.included.has && !d.session.has);
+        BalanceData o; CHECK(parseBalance(R"({"included":{"balance_usd":5,"session":7,"weekly":"x"},"purchased":{"balance_usd":1}})", o) && !o.legacy);
+        auto rowsFor = [](const char* body) { BalanceTracker t; t.begin(0); t.finish(interpretBalance(http(200, body)), 1, "T"); return all(overlayRows(PcSnapshot{}, t, TokenTally{}, false)); };
+        std::string c = rowsFor(R"({"included":{"balance_usd":72.5,"allowance_usd":100,"session":null},"purchased":{"balance_usd":25}})");
+        CHECK(has(c, "포함 $72.50 / $100.00") && !has(c, "세션") && !has(c, "주간"));
+        c = rowsFor(R"({"included":{"session":{"remaining_percent":10}},"purchased":{"balance_usd":2}})"); CHECK(has(c, "세션 10% 남음 · 주간 응답에 없음"));
+        c = rowsFor(R"({"included":{"weekly":{"remaining_percent":8}},"purchased":{"balance_usd":2}})"); CHECK(has(c, "세션 응답에 없음 · 주간 8% 남음"));
+        c = rowsFor(kLegacy); CHECK(has(c, "세션 75% · 주간 40% 남음"));
+        c = rowsFor(R"({"included":{"session":{},"weekly":{}},"purchased":{"balance_usd":2}})"); CHECK(has(c, "세션 응답에 없음 · 주간 응답에 없음") && !has(c, "남음") && !has(c, "%"));
+        c = rowsFor(R"({"included":{"balance_usd":3,"session":{"remaining_percent":50}},"purchased":{"balance_usd":2}})"); CHECK(has(c, "세션 50% 남음") && has(c, "포함 $3.00"));  // 있는 값은 숨기지 않는다
+    }
+    // ---- OVL-14: 오래 숨겼다 연 경우(가짜 시계) ----
+    {
+        auto rows = [](const BalanceTracker& t) { return all(overlayRows(PcSnapshot{}, t, TokenTally{}, false)); };
+        const std::string stale = "오래된 값(새로 확인 중)";
+        BalanceTracker t; t.shown(0); CHECK(!t.stale() && !has(rows(t), stale));                       // 값이 없으면 표시하지 않는다
+        t.begin(0); t.finish(interpretBalance(http(200, kCurrent)), 100, "10:00"); CHECK(!t.stale());     // 이번에 받은 값
+        CHECK(t.due(60100, true)); t.begin(60100); CHECK(!t.stale() && !has(rows(t), stale));             // 계속 보이는 동안의 갱신 중에는 표시하지 않는다
+        t.finish(interpretBalance(http(200, kCurrent)), 60200, "10:01");
+        t.shown(90000); CHECK(!t.stale());                                                              // 1분 안에 다시 열면 새 값이다
+        t.shown(60200 + 59999); CHECK(!t.stale());
+        t.shown(60200 + 60000); CHECK(t.stale() && has(rows(t), stale) && has(rows(t), "구매 $25.00") && has(rows(t), "마지막 확인 10:01"));
+        // 새 조회는 여전히 1분에 한 번 이하이고, 새 값이 오면 표시가 사라진다
+        const long long open = 3600000; t.shown(open); CHECK(t.due(open, true)); t.begin(open); CHECK(t.stale() && !t.due(open + 1, true));
+        t.finish(interpretBalance(http(200, kCurrent)), open + 300, "11:00"); CHECK(!t.stale() && !has(rows(t), stale) && !t.due(open + 59999, true));
+        // 새 조회가 실패하면 갱신 실패 표시로 구분한다(이중 표시하지 않는다)
+        t.shown(open * 2); CHECK(t.stale()); t.begin(open * 2); BalanceResult net; net.err = BalanceError::Network; t.finish(net, open * 2 + 5, "12:00");
+        CHECK(!t.stale() && has(rows(t), "갱신 실패(이전 값)") && !has(rows(t), stale));
+        // 429 대기 중에 오래 지나 다시 열면 조회하지 않고 실패 표시가 남는다
+        BalanceTracker r; r.shown(0); r.begin(0); r.finish(interpretBalance(http(200, kCurrent)), 1, "T"); r.begin(60000); BalanceResult lim; lim.err = BalanceError::RateLimited; lim.retryAfterSec = 7200; r.finish(lim, 60001, "T");
+        r.shown(600000); CHECK(!r.due(600000, true) && has(rows(r), "갱신 실패(이전 값)") && !has(rows(r), stale));
+    }
     // ---- OVL-06: 키와 서버 본문이 화면 행과 /debug 에 없다 ----
     {
         for (int status : {200, 401, 403, 429, 503, 400}) {

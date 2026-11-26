@@ -36,7 +36,15 @@ struct PcSnapshot {
     char drive = 'C';
     Gpu gpu = Gpu::NoSensor;
     int gpuTemp = 0;
+    std::string at;                      // 마지막으로 성공한 PC 측정의 시각(HH:MM:SS). 성공한 적이 없으면 비어 있다
 };
+
+// 측정 시각: 이번 측정에서 하나라도 읽었으면 now, 전부 실패했으면 이전 시각을 남긴다(시각이 멈춰 값이 새것이 아님이 보인다). 일부만 실패하면 그 행이 "읽기 실패"다.
+inline PcSnapshot stampMeasurement(PcSnapshot fresh, const PcSnapshot& previous, const std::string& now) {
+    const bool any = fresh.cpu >= 0 || fresh.ramPercent >= 0 || fresh.diskFreeGb >= 0 || fresh.gpu == PcSnapshot::Gpu::Ok;
+    fresh.at = any ? now : previous.at;
+    return fresh;
+}
 
 inline std::string formatCount(long long v) {
     std::string s = std::to_string(v);
@@ -143,7 +151,7 @@ inline bool parseBalance(const std::string& body, BalanceData& out) {
     num(inc, "allowance_usd", d.allowance);
     for (auto& w : {std::make_pair("session", &d.session), std::make_pair("weekly", &d.weekly)}) {
         const json::Value* o = inc ? inc->get(w.first) : nullptr;
-        if (!o) continue;
+        if (!o || o->type != json::Value::Type::Object) continue;  // null 등은 구 플랜 표시가 아니다
         d.legacy = true;
         num(o, "remaining_percent", *w.second);
         if (w.second->value < 0 || w.second->value > 100) *w.second = Amount{};
@@ -208,7 +216,7 @@ struct BalanceTracker {
     static constexpr long long kIntervalMs = 60000;
     static constexpr long kMaxRetrySec = 86400;
     bool inFlight = false, started = false, hasData = false;
-    long long nextMs = 0;
+    long long nextMs = 0, successMs = 0, shownMs = 0;
     BalanceData data;
     std::string successTime;
     BalanceError error = BalanceError::None;
@@ -217,12 +225,15 @@ struct BalanceTracker {
     void finish(const BalanceResult& r, long long nowMs, const std::string& wallTime) {
         inFlight = false;
         error = r.err;
-        if (r.err == BalanceError::None) { data = r.data; hasData = true; successTime = wallTime; }
+        if (r.err == BalanceError::None) { data = r.data; hasData = true; successTime = wallTime; successMs = nowMs; }
         if (r.retryAfterSec > 0) {
             const long long until = nowMs + static_cast<long long>(r.retryAfterSec < kMaxRetrySec ? r.retryAfterSec : kMaxRetrySec) * 1000;
             if (until > nextMs) nextMs = until;
         }
     }
+    void shown(long long nowMs) { shownMs = nowMs; }  // 창을 열 때마다 부른다
+    // 창을 열었을 때 이미 1분 이상 지난 값이고 새 결과가 아직 없으면 오래된 값이다. 실패한 경우는 "갱신 실패"로 따로 구분한다.
+    bool stale() const { return hasData && error == BalanceError::None && successMs < shownMs && shownMs - successMs >= kIntervalMs; }
 };
 
 // ---- 화면 행 ----
@@ -241,6 +252,7 @@ inline std::vector<Row> overlayRows(const PcSnapshot& pc, const BalanceTracker& 
         else rows.push_back({"GPU", pc.gpu == PcSnapshot::Gpu::ReadFail ? "센서 없음(읽기 실패)" : "센서 없음", Level::Dim});
         rows.push_back(pc.diskFreeGb < 0 ? Row{"DISK", failed, Level::Dim}
                        : Row{"DISK", std::string(1, pc.drive) + ": " + std::to_string(static_cast<long long>(pc.diskFreeGb)) + " GB 남음", diskLevel(pc.diskFreeGb)});
+        if (!pc.at.empty()) rows.push_back({"측정", pc.at, Level::Dim});
     }
 
     const std::string tag = mock ? "[모의] " : "";
@@ -253,13 +265,15 @@ inline std::vector<Row> overlayRows(const PcSnapshot& pc, const BalanceTracker& 
     } else {
         const BalanceData& d = bal.data;
         rows.push_back({"크레딧", tag + (d.purchased.has ? "구매 " + formatUsd(d.purchased.value) : std::string("구매: 응답에 없음")), d.purchased.has ? Level::Normal : Level::Dim});
-        if (d.legacy) {
-            auto pct = [](const Amount& a) { return a.has ? std::to_string(static_cast<int>(a.value + 0.5)) + "%" : std::string("응답에 없음"); };
-            rows.push_back({"", "세션 " + pct(d.session) + " · 주간 " + pct(d.weekly) + (d.weekly.has ? " 남음" : ""), Level::Normal});
-        } else if (d.included.has) {
-            rows.push_back({"", "포함 " + formatUsd(d.included.value) + (d.allowance.has ? " / " + formatUsd(d.allowance.value) : std::string()), Level::Normal});
-        } else rows.push_back({"", "포함: 응답에 없음", Level::Dim});
+        if (d.legacy) {  // 값은 남은 비율이다. 둘 다 있으면 "남음"을 한 번, 하나만 있으면 그 값에 붙인다
+            const bool both = d.session.has && d.weekly.has;
+            auto pct = [both](const Amount& a) { return a.has ? std::to_string(static_cast<int>(a.value + 0.5)) + "%" + (both ? "" : " 남음") : std::string("응답에 없음"); };
+            rows.push_back({"", "세션 " + pct(d.session) + " · 주간 " + pct(d.weekly) + (both ? " 남음" : ""), Level::Normal});
+        }
+        if (d.included.has) rows.push_back({"", "포함 " + formatUsd(d.included.value) + (d.allowance.has ? " / " + formatUsd(d.allowance.value) : std::string()), Level::Normal});
+        else if (!d.legacy) rows.push_back({"", "포함: 응답에 없음", Level::Dim});
         rows.push_back({"", "마지막 확인 " + bal.successTime, Level::Dim});
+        if (bal.stale()) rows.push_back({"", "오래된 값(새로 확인 중)", Level::Warm});
         if (bal.error != BalanceError::None) {
             rows.push_back({"", "갱신 실패(이전 값)", Level::Warm});
             rows.push_back({"", balanceErrorText(bal.error), Level::Warm});

@@ -91,6 +91,7 @@ public:
         bool mock = false, mockFail = false;
         std::function<BalanceResult()> query;   // 실제 조회(모의 모드에서는 부르지 않는다). 별도 스레드에서 부른다
         std::function<TokenTally()> tokens;     // 이번 실행 토큰 합계
+        std::function<PcSnapshot()> measure;    // 시험용: 비어 있으면 PcSampler 로 실제 PC 를 잰다
     };
 
     explicit Overlay(Options o) : s_(std::make_shared<Shared>()) { s_->opt = std::move(o); }
@@ -115,25 +116,37 @@ public:
     bool visible() const { std::lock_guard<std::mutex> lk(s_->m); return s_->visible; }
 
     // 창·단축키·스레드를 정리한다. 조회가 진행 중이면 그 스레드는 놓아 준다(공유 상태가 살아 있어 안전하고, 앱은 곧 끝난다).
-    void stop() {
-        { std::lock_guard<std::mutex> lk(s_->m); if (s_->stop) return; s_->stop = true; }
+    // PC 측정이 kStopWaitMs 안에 끝나지 않으면(센서 호출이 돌아오지 않음) 그 스레드도 놓아 두고 false 를 돌려준다.
+    // 그때는 프로세스를 exitAfterStop 으로 끝낸다(막힌 호출이 남은 상태에서 DLL 정리를 돌리지 않는다).
+    bool stop() {
+        {
+            std::lock_guard<std::mutex> lk(s_->m);
+            if (s_->stop) return clean_;
+            s_->stop = true;
+        }
         s_->cv.notify_all();
         post(kQuit);
         if (ui_.joinable()) ui_.join();
-        if (sampler_.joinable()) sampler_.join();
+        if (sampler_.joinable()) {
+            bool done;
+            { std::unique_lock<std::mutex> lk(s_->m); done = s_->cv.wait_for(lk, std::chrono::milliseconds(kStopWaitMs), [&] { return s_->samplerDone; }); }
+            if (done) sampler_.join(); else { sampler_.detach(); clean_ = false; }
+        }
         if (balance_.joinable()) {
             bool busy; { std::lock_guard<std::mutex> lk(s_->m); busy = s_->balance.inFlight; }
             if (busy) balance_.detach(); else balance_.join();
         }
+        return clean_;
     }
 
 private:
     static constexpr UINT kToggle = WM_APP + 1, kShow = WM_APP + 2, kHide = WM_APP + 3, kQuit = WM_APP + 4;
     static constexpr int kHotkeyId = 1;
+    static constexpr int kStopWaitMs = 1000;  // 종료 때 PC 측정 스레드를 기다리는 상한
     struct Shared {
         Options opt;
         mutable std::mutex m; std::condition_variable cv;
-        bool stop = false, visible = false;
+        bool stop = false, visible = false, samplerDone = false;
         PcSnapshot pc; BalanceTracker balance;
         std::atomic<HWND> window{nullptr};
         int rows = 0;  // 창 스레드만 쓴다
@@ -141,9 +154,20 @@ private:
     void post(UINT message) { if (HWND h = s_->window) PostMessageW(h, message, 0, 0); }
 
     static long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-    static std::string clockText() { SYSTEMTIME t; GetLocalTime(&t); char b[8]; std::snprintf(b, sizeof b, "%02u:%02u", t.wHour, t.wMinute); return b; }
+    static std::string clockText(bool seconds = false) {
+        SYSTEMTIME t; GetLocalTime(&t); char b[16];
+        if (seconds) std::snprintf(b, sizeof b, "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
+        else std::snprintf(b, sizeof b, "%02u:%02u", t.wHour, t.wMinute);
+        return b;
+    }
 
     static void samplerThread(std::shared_ptr<Shared> s) {
+        sampleLoop(*s);  // PcSampler 의 정리(nvmlShutdown 포함)까지 끝난 뒤에 완료를 알린다
+        { std::lock_guard<std::mutex> lk(s->m); s->samplerDone = true; }
+        s->cv.notify_all();
+    }
+    static void sampleLoop(Shared& shared) {
+        Shared* s = &shared;
         PcSampler sampler;
         std::unique_lock<std::mutex> lk(s->m);
         for (;;) {
@@ -152,9 +176,9 @@ private:
             lk.unlock(); sampler.baseline(); lk.lock();
             auto wait = std::chrono::milliseconds(1000);  // 첫 값은 1초 뒤, 그다음부터 2초마다
             while (!s->cv.wait_for(lk, wait, [&] { return s->stop || !s->visible; })) {
-                lk.unlock(); const PcSnapshot pc = sampler.sample(); lk.lock();
+                lk.unlock(); const PcSnapshot pc = s->opt.measure ? s->opt.measure() : sampler.sample(); lk.lock();
                 if (!s->visible || s->stop) break;
-                s->pc = pc; wait = std::chrono::milliseconds(2000);
+                s->pc = stampMeasurement(pc, s->pc, clockText(true)); wait = std::chrono::milliseconds(2000);
             }
             s->pc = PcSnapshot{};  // 다시 열면 "측정 중…"부터
         }
@@ -212,7 +236,7 @@ private:
         SetWindowPos(h, HWND_TOPMOST, area.right - w - margin, area.top + margin, w, height, SWP_NOACTIVATE);
     }
     static void setVisible(HWND h, Shared& s, bool on) {
-        { std::lock_guard<std::mutex> lk(s.m); s.visible = on; if (!on) s.pc = PcSnapshot{}; }
+        { std::lock_guard<std::mutex> lk(s.m); if (on && !s.visible) s.balance.shown(nowMs()); s.visible = on; if (!on) s.pc = PcSnapshot{}; }
         s.cv.notify_all();
         if (on) {
             place(h, s);  // 먼저 주 모니터로 옮겨 DPI 를 맞춘 뒤 크기를 다시 계산한다
@@ -275,6 +299,14 @@ private:
 
     std::shared_ptr<Shared> s_;
     std::thread ui_, sampler_, balance_;
+    bool clean_ = true;
 };
+
+// stop() 뒤에 프로세스를 끝낸다. 놓아 둔 측정 스레드가 있으면 ExitProcess 의 DLL 정리가 막힌 호출의 잠금에 걸릴 수 있어 TerminateProcess 로 끝낸다.
+// 이 앱은 종료 때 저장하는 상태가 없다(/debug 파일은 명령 때 바로 쓴다). 커널에서 돌아오지 않는 드라이버 호출은 Windows 가 끝날 때까지 프로세스를 붙잡을 수 있다.
+[[noreturn]] inline void exitAfterStop(bool clean, UINT code) {
+    if (!clean) TerminateProcess(GetCurrentProcess(), code);
+    ExitProcess(code);
+}
 
 }  // namespace overlay
