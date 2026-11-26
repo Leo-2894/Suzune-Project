@@ -221,10 +221,10 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (n == "/fm") {
         if (!ctx.fm) return sys(fm::kUnsupported);
         const fm::Reply r = ctx.fm(fm::Ask::Toggle);
-        return sys(r.text, r.outcome != fm::Outcome::Failed);
+        return sys(r.text, fm::succeeded(r.outcome));
     }
     if (n == "/n") {
-        if (ctx.fm) { const fm::Reply r = ctx.fm(fm::Ask::Off); if (r.outcome != fm::Outcome::AlreadyOff) return sys(r.text, r.outcome != fm::Outcome::Failed); }
+        if (ctx.fm) { const fm::Reply r = ctx.fm(fm::Ask::Off); if (r.outcome != fm::Outcome::AlreadyOff) return sys(r.text, fm::succeeded(r.outcome)); }
         return sys("일반 모드야. (이미 원래 창이라 바뀐 건 없어.)");
     }
     if (n == "/reset") {

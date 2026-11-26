@@ -17,6 +17,8 @@ constexpr BYTE kOpacity = 190;                     // 입력창 전체 불투명
 constexpr UINT kAskMessage = WM_APP + 20;          // wParam = fm::Ask. 결과 = fm::Outcome + 1
 constexpr UINT_PTR kTimerId = 20;                  // 켜져 있는 동안 배치·아바타 On/Off 를 맞춘다
 constexpr UINT kTickMs = 200;
+constexpr int kBusyAttempts = 50;                  // 서버 스레드가 Busy 를 다시 시도하는 횟수와 간격
+constexpr DWORD kBusyWaitMs = 20;
 constexpr int kHotkeyId = 20;
 constexpr const wchar_t* kAvatarClass = L"SuzuneFmAvatar";
 
@@ -37,9 +39,14 @@ inline fm::Reply request(Link& link, fm::Ask ask) {
     HWND window; { std::lock_guard<std::mutex> lk(link.m); window = link.window; }
     if (!window) return {fm::Outcome::AlreadyOff, fm::kUnsupported};
     DWORD_PTR result = 0;
-    if (!SendMessageTimeoutW(window, kAskMessage, static_cast<WPARAM>(ask), 0, SMTO_NORMAL, 5000, &result) || result == 0)
-        return {fm::Outcome::Failed, "앱 창이 응답하지 않아. 잠시 뒤 다시 해."};
-    const auto outcome = static_cast<fm::Outcome>(result - 1);
+    fm::Outcome outcome = fm::Outcome::Busy;
+    // 창을 바꾸거나 다시 놓는 중이면(Busy) 아무 일도 일어나지 않았으므로 잠깐 뒤에 다시 보낸다(최대 약 1초).
+    for (int attempt = 0; attempt < kBusyAttempts && outcome == fm::Outcome::Busy; ++attempt) {
+        if (attempt) Sleep(kBusyWaitMs);
+        if (!SendMessageTimeoutW(window, kAskMessage, static_cast<WPARAM>(ask), 0, SMTO_NORMAL, 5000, &result) || result == 0)
+            return {fm::Outcome::Failed, "앱 창이 응답하지 않아. 잠시 뒤 다시 해."};
+        outcome = static_cast<fm::Outcome>(result - 1);
+    }
     std::lock_guard<std::mutex> lk(link.m);
     return {outcome, fm::replyText(outcome, link.hotkeyName, link.why)};
 }
@@ -173,37 +180,39 @@ public:
         ops.overlayShown = [this] { return host_.overlayShown && host_.overlayShown(); };
         ops.showOverlay = [this](bool v) { if (host_.showOverlay) host_.showOverlay(v); };
         ops.changed = [this](bool v) {
-            if (v) { SetTimer(main_, kTimerId, kTickMs, nullptr); place(); view_.focus(); }
+            if (v) { SetTimer(main_, kTimerId, kTickMs, nullptr); placeNow(); view_.focus(); }  // 이미 겹침 방지 안이다
             view_.tell(v ? "fm:on" : "fm:off");
         };
         const fm::Outcome outcome = mode_.apply(a, ops, why);
+        if (outcome == fm::Outcome::Busy) return outcome;  // 진행 중인 전환의 상태를 건드리지 않는다
         if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->why = why; }
         if (outcome == fm::Outcome::Failed) view_.tell("fm:error:" + fm::replyText(outcome, std::string(), why));  // 단축키로 켜다 실패해도 이유가 보인다
         return outcome;
     }
 
-    // 작업 영역·DPI·오버레이 높이·아바타 On/Off 가 바뀌면 다시 놓는다. 켜져 있을 때만.
-    void place() {
-        if (!mode_.on() || !main_ || IsIconic(main_)) return;
+    // 작업 영역·DPI·오버레이 높이·아바타 On/Off 가 바뀌면 다시 놓는다. 켜져 있을 때만이고, 놓는 동안의 전환 요청은 Busy 다.
+    void place() { mode_.arrange([this] { placeNow(); }); }
+
+private:
+    void placeNow() {
+        if (!main_ || IsIconic(main_)) return;
         RECT area{}; if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return;
         const UINT dpi = GetDpiForWindow(main_);
         const HWND overlay = host_.overlayWindow ? host_.overlayWindow() : nullptr;
         RECT o{};
         if (overlay && IsWindowVisible(overlay) && GetWindowRect(overlay, &o) && o.bottom - o.top > scale(40, dpi)) overlayHeight_ = o.bottom - o.top;
         const int reserve = overlayHeight_ ? overlayHeight_ : scale(300, dpi);  // 닫혀 있어도 자리를 남긴다(다시 열 때 겹치지 않게)
-        const bool wantAvatar = imageW_ > 0 && host_.avatarOn && host_.avatarOn();
-        const fm::Layout next = fm::layout({area.left, area.top, area.right, area.bottom}, dpi, wantAvatar ? imageW_ : 0, wantAvatar ? imageH_ : 0, reserve);
+        const fm::Layout next = fm::layout({area.left, area.top, area.right, area.bottom}, dpi, imageW_, imageH_, reserve, host_.avatarOn && host_.avatarOn());
         RECT now{}; GetWindowRect(main_, &now);
         if (!(fm::Box{now.left, now.top, now.right, now.bottom} == next.dock)) move(next.dock, SWP_NOACTIVATE);
         const bool shown = avatar_.window() != nullptr;
         if (!next.avatarShown) avatar_.destroy();
         else if (!shown || !(next.avatar == avatarBox_)) {
             if (avatar_.show(*host_.avatarPng, next.avatar)) avatarBox_ = next.avatar;
-            else imageW_ = imageH_ = 0;  // 그릴 수 없는 그림: 이번 실행에서는 아바타 없이
+            else imageW_ = imageH_ = 0;  // 그릴 수 없는 그림: 다음에 켤 때까지 아바타 없이
         }
     }
 
-private:
     static int scale(int dip, UINT dpi) { return MulDiv(dip, static_cast<int>(dpi ? dpi : 96), 96); }
     BOOL move(const fm::Box& b, UINT flags) { return SetWindowPos(main_, HWND_TOPMOST, b.left, b.top, b.right - b.left, b.bottom - b.top, flags); }
     static bool setLong(HWND h, int index, LONG_PTR value) { SetLastError(0); return SetWindowLongPtrW(h, index, value) != 0 || GetLastError() == 0; }

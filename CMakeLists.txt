@@ -56,6 +56,11 @@ add_test(NAME overlay_tests COMMAND overlay_tests)
 # /fm 투명 모드의 순수 로직(전환 상태·복귀·배치·명령·단축키 해석)
 add_executable(fm_tests tests/fm_tests.cpp)
 add_test(NAME fm_tests COMMAND fm_tests)
+# /fm 창 쪽의 겹침(재배치 중의 전환 요청). 실제 창을 쓴다(검사 동안 시험 창이 잠깐 보인다).
+add_executable(fm_window_tests tests/fm_window_tests.cpp)
+target_link_libraries(fm_window_tests PRIVATE user32 gdi32 ole32 windowscodecs)
+add_test(NAME fm_window_tests COMMAND fm_window_tests)
+set_tests_properties(fm_window_tests PROPERTIES TIMEOUT 60)
 # 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
 add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
 target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)

@@ -60,11 +60,59 @@ int main() {
         Fake f; fm::Mode m; auto o = f.ops();
         const auto enter = o.enterWindow; const auto leave = o.leaveWindow;
         fm::Outcome inside = fm::Outcome::On;
-        o.enterWindow = [&](std::string& w) { std::string e; inside = m.apply(fm::Ask::Toggle, o, e); CHECK(!e.empty()); return enter(w); };
-        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::On && inside == fm::Outcome::Failed && f.enters == 1 && f.leaves == 0 && m.on());
+        o.enterWindow = [&](std::string& w) { std::string e; inside = m.apply(fm::Ask::Toggle, o, e); CHECK(!m.arrange([] {})); return enter(w); };
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::On && inside == fm::Outcome::Busy && f.enters == 1 && f.leaves == 0 && m.on());
         o.enterWindow = enter;
-        o.leaveWindow = [&] { std::string e; inside = m.apply(fm::Ask::Toggle, o, e); leave(); };
-        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::Off && inside == fm::Outcome::Failed && f.enters == 1 && f.leaves == 1 && !m.on() && !f.windowFm);
+        o.leaveWindow = [&] { std::string e; inside = m.apply(fm::Ask::Toggle, o, e); CHECK(!m.arrange([] {})); leave(); };
+        CHECK(m.apply(fm::Ask::Toggle, o, why) == fm::Outcome::Off && inside == fm::Outcome::Busy && f.enters == 1 && f.leaves == 1 && !m.on() && !f.windowFm);
+    }
+    // ---- R1-1: 재배치도 같은 겹침 방지 안이다 ----
+    {
+        Fake f; fm::Mode m; const auto o = f.ops();
+        int runs = 0;
+        CHECK(!m.arrange([&] { ++runs; }) && runs == 0);  // 꺼져 있으면 놓지 않는다
+        m.apply(fm::Ask::Toggle, o, why);
+        CHECK(m.arrange([&] {
+            ++runs; std::string e;
+            CHECK(m.apply(fm::Ask::Off, o, e) == fm::Outcome::Busy && m.apply(fm::Ask::Toggle, o, e) == fm::Outcome::Busy);
+            CHECK(!m.arrange([&] { ++runs; }));  // 겹친 재배치도 하지 않는다
+        }));
+        CHECK(runs == 1 && m.on() && f.windowFm && f.leaves == 0);
+        CHECK(m.apply(fm::Ask::Off, o, why) == fm::Outcome::Off && !f.windowFm);  // 끝난 뒤에는 처리한다
+    }
+    // ---- FM-05: 투명 모드를 오가도(답을 기다리는 중 포함) 대화·맥락·토큰 합계가 이어지고 요청은 한 번이다 ----
+    {
+        struct Counting : ChatProvider {
+            CommandContext* c = nullptr; std::vector<std::string> sent; bool switchWhileWaiting = false;
+            ChatResult reply(const std::string& input) override {
+                sent.push_back(input);
+                if (switchWhileWaiting) { switchWhileWaiting = false; handleInput(*this, *c, "/fm"); }  // 답이 오기 전에 전환 명령이 처리된다
+                ChatResult r{true, "답:" + input}; r.meta.promptEvalCount = 10; r.meta.evalCount = 5; return r;
+            }
+            void clearContext() override { sent.push_back("(clear)"); }
+        };
+        CommandContext c; Counting p; p.c = &c; Fake f; fm::Mode m; const auto o = f.ops();
+        c.fm = [&](fm::Ask a) { std::string e; const fm::Outcome r = m.apply(a, o, e); return fm::Reply{r, fm::replyText(r, "", e)}; };
+        handleInput(p, c, "Q1");
+        CHECK(handleInput(p, c, "/fm").ok && m.on());
+        handleInput(p, c, "Q2");
+        p.switchWhileWaiting = true;
+        const ChatResult late = handleInput(p, c, "Q3");
+        CHECK(late.ok && late.text == "답:Q3" && !m.on() && !f.windowFm);
+        handleInput(p, c, "/n");
+        CHECK(p.sent == std::vector<std::string>({"Q1", "Q2", "Q3"}));  // 중복 전송도 맥락 초기화도 없다
+        CHECK(c.turns.size() == 3 && c.turns[0].user == "Q1" && c.turns[2].user == "Q3" && c.turns[2].text == "답:Q3");
+        const TokenTally t = c.tokenTally();
+        CHECK(t.in == 30 && t.out == 15 && t.responses == 3 && t.missing == 0);
+    }
+    // ---- O-3: 겹쳐서 처리하지 못한 요청은 "켜지 못했어"라고 하지 않는다 ----
+    {
+        MockProvider p(false); CommandContext c;
+        c.fm = [](fm::Ask) { return fm::Reply{fm::Outcome::Busy, fm::replyText(fm::Outcome::Busy, "", "")}; };
+        for (const char* in : {"/fm", "/n"}) {
+            const ChatResult r = handleInput(p, c, in);
+            CHECK(!r.ok && r.system && has(r.text, "처리하지 않았어") && !has(r.text, "켜지 못했어") && !has(r.text, "원래 창은 그대로"));
+        }
     }
     // ---- FM-08: 반복 전환 ----
     {
@@ -128,6 +176,13 @@ int main() {
         // 공간이 넉넉하면 위에서부터 오버레이, 아바타, 입력창 순서로 오른쪽에 선다
         const fm::Layout wide = fm::layout({0, 0, 2560, 1528}, 144, 800, 1600, 366);
         CHECK(wide.avatarShown && !wide.avatarBeside && wide.dock.right == 2560 - 21 && wide.dock.bottom == 1528 - 21 && wide.avatar.right == wide.dock.right && wide.avatar.bottom < wide.dock.top && wide.avatar.top > 21 + 366);
+        // 넉넉한 화면에서는 세로·정사각·가로 그림이 모두 보이고, /2dOff 면 보이지 않는다(입력창 자리는 같다).
+        // 1:10 처럼 가느다란 그림은 폭이 60 DIP 미만이 되어 띄우지 않는다(fm-mode.md 의 한계).
+        for (const auto& img : images) {
+            const fm::Layout on = fm::layout({0, 0, 2560, 1528}, 144, img[0], img[1], 366), off = fm::layout({0, 0, 2560, 1528}, 144, img[0], img[1], 366, false);
+            const bool thin = img[0] * 10 <= img[1];
+            CHECK(on.avatarShown == (img[0] > 0 && !thin) && !off.avatarShown && off.dock == on.dock);
+        }
         // 세로가 모자라면 아바타를 입력창 왼쪽에 세운다
         const fm::Layout low = fm::layout({0, 0, 1920, 1032}, 144, 800, 1600, 366);
         CHECK(low.avatarShown && low.avatarBeside && low.avatar.right < low.dock.left && low.avatar.bottom == 1032 - 21);

@@ -11,8 +11,9 @@ constexpr const char* kDefaultHotkey = "Ctrl+Alt+M";
 constexpr const char* kUnsupported = "투명 모드는 자체 앱 창에서만 지원해. 브라우저 대체 실행과 --no-open 에서는 쓸 수 없어.";
 
 enum class Ask { Toggle, Off };
-enum class Outcome { On, Off, AlreadyOff, Failed };
+enum class Outcome { On, Off, AlreadyOff, Failed, Busy };  // Busy: 창을 바꾸거나 다시 놓는 중이라 아무것도 하지 않았다
 struct Reply { Outcome outcome; std::string text; };
+inline bool succeeded(Outcome o) { return o != Outcome::Failed && o != Outcome::Busy; }
 
 // 바깥(창·오버레이·화면)을 만지는 일. 모두 같은 스레드(창 스레드)에서 부른다.
 struct Ops {
@@ -28,8 +29,8 @@ public:
     bool on() const { return on_; }
     Outcome apply(Ask ask, const Ops& ops, std::string& why) {
         // 창을 바꾸는 호출 안에서 다른 스레드가 보낸 요청이 처리될 수 있다. 그때 겹쳐 바꾸면 되돌릴 원래 모양을 잃는다.
-        if (busy_) { why = "전환하는 중이야. 잠시 뒤 다시 해."; return Outcome::Failed; }
-        struct Busy { bool& flag; explicit Busy(bool& f) : flag(f) { flag = true; } ~Busy() { flag = false; } } busy(busy_);
+        if (busy_) return Outcome::Busy;
+        const Hold hold(busy_);
         if (on_) {
             on_ = false;
             ops.leaveWindow();
@@ -45,7 +46,16 @@ public:
         ops.changed(true);
         return Outcome::On;
     }
+    // 켜져 있는 동안 창을 다시 놓는 일. 창을 옮기는 호출 안에서도 요청이 처리되므로 같은 겹침 방지 안에서 한다.
+    // 꺼져 있거나 이미 바꾸거나 놓는 중이면 하지 않고 false.
+    bool arrange(const std::function<void()>& work) {
+        if (busy_ || !on_) return false;
+        const Hold hold(busy_);
+        work();
+        return true;
+    }
 private:
+    struct Hold { bool& flag; explicit Hold(bool& f) : flag(f) { flag = true; } ~Hold() { flag = false; } };
     bool on_ = false, overlayBefore_ = false, busy_ = false;
 };
 
@@ -55,6 +65,7 @@ inline std::string replyText(Outcome o, const std::string& hotkey, const std::st
         case Outcome::On: return "투명 모드를 켰어. 돌아오려면 /fm, /n, \"원래 창\" 단추, Alt+F4" + (hotkey.empty() ? std::string() : ", " + hotkey) + ".";
         case Outcome::Off: return "원래 창으로 돌아왔어.";
         case Outcome::Failed: return "투명 모드를 켜지 못했어: " + why + " 원래 창은 그대로야.";
+        case Outcome::Busy: return "창을 바꾸는 중이라 이 요청은 처리하지 않았어. 잠시 뒤 다시 해.";  // 켜기·끄기 어느 쪽도 될 수 있다
         case Outcome::AlreadyOff: break;
     }
     return {};
@@ -76,8 +87,8 @@ constexpr int kMarginDip = 14, kGapDip = 10, kOverlayWidthDip = 300;  // 오버�
 constexpr int kDockWidthDip = 380, kDockHeightDip = 260, kDockMinHeightDip = 160;
 constexpr int kAvatarMaxHeightDip = 640, kAvatarStackMinDip = 220, kAvatarMinWidthDip = 60;
 
-// work: 주 모니터 작업 영역(px). image: 아바타 그림 크기(없거나 끄면 0). overlayHeight: 오른쪽 위 오버레이의 높이(px).
-inline Layout layout(const Box& work, unsigned dpi, int imageWidth, int imageHeight, int overlayHeight) {
+// work: 주 모니터 작업 영역(px). image: 아바타 그림 크기(없으면 0). overlayHeight: 오른쪽 위 오버레이의 높이(px). avatarOn: /2dOn·/2dOff.
+inline Layout layout(const Box& work, unsigned dpi, int imageWidth, int imageHeight, int overlayHeight, bool avatarOn = true) {
     auto dip = [dpi](int v) { return static_cast<int>((static_cast<long long>(v) * (dpi ? dpi : 96) + 48) / 96); };
     const int margin = dip(kMarginDip), gap = dip(kGapDip), workW = work.right - work.left, workH = work.bottom - work.top;
     const int overlayBottom = work.top + margin + overlayHeight;
@@ -92,7 +103,7 @@ inline Layout layout(const Box& work, unsigned dpi, int imageWidth, int imageHei
         width = (std::min)(width, right - (work.left + margin));
     } else height = (std::min)(height, under);
     out.dock = {right - width, work.bottom - margin - height, right, work.bottom - margin};
-    if (imageWidth <= 0 || imageHeight <= 0) return out;
+    if (!avatarOn || imageWidth <= 0 || imageHeight <= 0) return out;
     const int tallest = (std::min)({dip(kAvatarMaxHeightDip), workH * 62 / 100, workH - 2 * margin});
     const int room = out.dock.top - gap - (overlayBottom + gap);
     out.avatarBeside = shifted || room < dip(kAvatarStackMinDip);

@@ -58,6 +58,10 @@ int main(int argc, char** argv) {
         overlay::Overlay o(std::move(n)); o.start();
         // /fm 이 이전 상태를 기억할 때 쓰는 값: 창 스레드가 처리하기 전에도 마지막 요청을 따른다.
         CHECK(!o.wanted()); o.show(); CHECK(o.wanted()); o.hide(); CHECK(!o.wanted()); o.show(); CHECK(o.wanted()); Sleep(1500);
+        // 단축키와 창 닫기 요청으로 바뀐 상태도 wanted() 가 따른다(SendMessage 는 창 스레드가 처리한 뒤 돌아온다).
+        SendMessageW(o.window(), WM_HOTKEY, 1, 0); CHECK(!o.wanted() && !o.visible());
+        SendMessageW(o.window(), WM_HOTKEY, 1, 0); CHECK(o.wanted() && o.visible());
+        SendMessageW(o.window(), WM_CLOSE, 0, 0); CHECK(!o.wanted() && !o.visible());
         const auto t0 = clock::now(); const bool clean = o.stop();
         CHECK(clean && std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t0).count() < 1000);
     }
