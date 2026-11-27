@@ -22,7 +22,7 @@ title: ""
 
 ## 완료 기준
 
-시험 담당: A=구현 검증, B=독립 검증, U=사용자. 필수 증거가 없으면 `UNVERIFIED`([규칙](../../docs/operations/verification.md#작업-루프-검증-규칙) 2~3).
+시험 담당: A=구현 검증, B=독립 검증, U=사용자. 필수 증거가 없으면 `UNVERIFIED`([규칙](../../docs/operations/verification.md#작업-루프-검증-규칙) 2~3). `U`는 [사용자 확인 최소화](../../docs/operations/verification.md#사용자-확인-최소화-issue-50)의 경우에만 두고, 사용자 절차는 5단계 이내를 원칙으로 한다(넘으면 이유를 적는다).
 
 | 기준 ID | 기대 동작 | 시험 담당 | 검증 방법과 증거 |
 |---|---|---|---|
