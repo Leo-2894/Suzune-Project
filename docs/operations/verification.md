@@ -12,6 +12,7 @@
 | 자동 검사만 다시 실행 | VS 개발자 환경에서 `ctest --test-dir build --output-on-failure` | 빌드 후 |
 | Ollama 공급자 자동 검사 | `build.cmd`의 `chat_tests`(가짜 HTTP 계층, 실제 호출 없음) | `src/chat.hpp` 공급자를 바꾼 PR |
 | 상태 오버레이 자동 검사 | `build.cmd`의 `overlay_tests`(잔액 해석·조회 주기·측정 시각·오래됨 표시·토큰 합계·행 구성·단축키, 가짜 HTTP·가짜 시계), `overlay_window_tests`(돌아오지 않는 측정에서 종료 시간 상한. 검사 동안 오버레이 창이 잠깐 보인다)와 `transport_tests`(잔액 GET·`Retry-After`·리디렉션 금지, 로컬 서버) | `src/overlay_*.hpp`, `src/winhttp.hpp`를 바꾼 PR. 사용자 확인 절차는 [상태 오버레이](status-overlay.md#사용자-확인-절차-ovl-010203080911) |
+| 투명 모드 자동 검사 | `build.cmd`의 `fm_tests`(전환·복귀·실패·겹친 요청, 대화·토큰 연속, 배치, 아바타 자리, 명령, 단축키 해석. 창을 만들지 않는다), `fm_window_tests`(창을 옮기는 중의 전환 요청, 창 순서, 켜진 동안만의 단축키 등록, 아바타 끌기), `zorder_tests`(두 스레드의 동시 창 올리기), `fm_overlay_tests`(끈 뒤 오버레이의 항상 위 복원 600회, 약 1분 30초)와 `overlay_window_tests`의 `/fm` 창 순서(창 검사 동안 시험 창이 잠깐 보인다) | `src/fm*.hpp`, `src/zorder.hpp`, `src/shell.hpp`를 바꾼 PR. 창 동작과 사용자 확인 절차는 [투명 모드](fm-mode.md#검증) |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 | 제어 문자 | `git grep -nP "[\x00-\x08\x0b\x0c\x0e-\x1f]" <제출 SHA>` (0건) | 모든 PR의 제출 SHA ([규칙](#작업-루프-검증-규칙)) |
 
@@ -67,7 +68,7 @@ Ollama Cloud 연결의 근거와 미검증 항목은 [Ollama Cloud 연결](ollam
 
 ### 앱 명령과 /debug 파일 운영 (Issue #29)
 
-- 명령은 `/`로 시작하는 입력(앞이 공백이면 대화)이며 모델을 호출하지 않고 대화 맥락과 `/debug` 대화 기록에도 들어가지 않는다. 지금 쓸 수 있는 명령은 `/help`·`/도움`, `/cm`, `/n`·`/normal`·`/노말`, `/reset`·`/초기화`(확인 뒤 지움), `/debug`이다. `/test`, `/search`, `/2dOn·Off`, `/3dOn·Off·m`, `/mro`·`/mrx`, `/fm`은 안내만 하는 준비 중 명령이다. 목록은 `/cm`으로 본다(등록표 `src/commands.hpp`).
+- 명령은 `/`로 시작하는 입력(앞이 공백이면 대화)이며 모델을 호출하지 않고 대화 맥락과 `/debug` 대화 기록에도 들어가지 않는다. 지금 쓸 수 있는 명령은 `/help`·`/도움`, `/cm`, `/n`·`/normal`·`/노말`, `/reset`·`/초기화`(확인 뒤 지움), `/debug`, `/2dOn·Off`, `/fm`([투명 모드](fm-mode.md))이다. `/test`, `/search`, `/3dOn·Off·m`, `/mro`·`/mrx`는 안내만 하는 준비 중 명령이다. 목록은 `/cm`으로 본다(등록표 `src/commands.hpp`).
 - `/debug`는 `debug-<날짜-시각>-<순번>.md`를 만든다. 저장 위치는 기본이 실행 파일 폴더의 상위 폴더 아래 `debug\`(빌드가 `<저장소>\build\`에 있으면 저장소 루트의 `debug\`)이고 `--debug-dir=경로`로 바꾼다. 이미 있는 파일은 덮어쓰지 않는다. 대화 기록은 최근 100턴만 유지하고(메모리·파일 크기 상한), 넘어서 버린 턴 수는 파일에 `앞선 k턴 생략`으로 남는다. `debug/`는 `.gitignore`에 있어 git에 올라가지 않는다. 저장 실패는 `저장 실패(폴더)`, `(파일)`, `(쓰기)`, `(이름)`으로 구분된다.
 - **파일에는 대화 원문이 들어 있다(규칙 9).** GitHub(PR 본문·댓글·문서·로그)에 올리지 않는다. 마더와 B는 로컬에서 파일을 읽기만 하고, GitHub 기록에는 요약(어느 턴에서 어떤 오류·`done_reason`이 나왔는지)만 남긴다. 증거로 남길 파일이 필요하면 가짜 대화(`--mock`)로 만든 것만 쓴다. 파일에 키·토큰·`Authorization` 헤더·환경 변수 값은 쓰이지 않는다(자동 검사).
 - 사용자 확인(CMD-10, 그리고 PR #30에서 규칙 11로 미룬 화면 항목 UI-02·03·07): 모두 실제 호출 없이 `--mock`, `--mock-fail`로 한다.

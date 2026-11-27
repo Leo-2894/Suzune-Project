@@ -1,5 +1,5 @@
 #pragma once
-// 상태 오버레이 창(Issue #46). 모양은 CPP_A 의 overlay.hpp 를 참고해 새로 썼다: 오른쪽 위, 항상 위, 클릭 통과, 포커스를 뺏지 않는 작은 반투명 창.
+// 상태 오버레이 창(Issue #46). 모양은 CPP_A 의 overlay.hpp 를 참고해 새로 썼다: 오른쪽 위, 항상 위(/fm 중에는 아님), 클릭 통과, 포커스를 뺏지 않는 작은 반투명 창.
 // 스레드 셋을 따로 둔다. 창(메시지 루프·단축키), PC 지표 측정(2초), 잔액 조회(HTTP). 느린 측정이나 느린 네트워크가 창·단축키·채팅을 멈추지 않게 하기 위해서다.
 // 채팅 창(WebView2)이나 브라우저 대체 실행의 메시지 루프에 얹지 않는다. 그래서 두 방식과 --no-open 에서 똑같이 동작한다.
 #include <windows.h>
@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 #include "overlay_model.hpp"
+#include "zorder.hpp"
 
 namespace overlay {
 
@@ -110,10 +111,15 @@ public:
     }
     // 단축키 처리와 분리한 켜기·끄기(다음 작업 /fm 이 같은 창을 부른다). 어느 스레드에서든 부를 수 있다.
     void toggle() { post(kToggle); }
-    void show() { post(kShow); }
-    void hide() { post(kHide); }
+    void show() { want(true); post(kShow); }
+    void hide() { want(false); post(kHide); }
+    // /fm 중에는 항상 위가 아니다(false). 그동안 열면 보통 창들 앞에 뜨고, raise() 로 열려 있는 창을 다시 앞에 가져온다. 포커스는 옮기지 않는다.
+    void setTopmost(bool on) { post(kTopmost, on ? 1 : 0); }
+    void raise() { post(kRaise); }
     HWND window() const { return s_->window; }
     bool visible() const { std::lock_guard<std::mutex> lk(s_->m); return s_->visible; }
+    // 마지막으로 정해진 켜짐·꺼짐. show()·hide() 직후, 창 스레드가 아직 처리하기 전에도 그 값이다(/fm 이 이전 상태를 기억할 때 쓴다).
+    bool wanted() const { std::lock_guard<std::mutex> lk(s_->m); return s_->wanted; }
 
     // 창·단축키·스레드를 정리한다. 조회가 진행 중이면 그 스레드는 놓아 준다(공유 상태가 살아 있어 안전하고, 앱은 곧 끝난다).
     // PC 측정이 kStopWaitMs 안에 끝나지 않으면(센서 호출이 돌아오지 않음) 그 스레드도 놓아 두고 false 를 돌려준다.
@@ -140,18 +146,21 @@ public:
     }
 
 private:
-    static constexpr UINT kToggle = WM_APP + 1, kShow = WM_APP + 2, kHide = WM_APP + 3, kQuit = WM_APP + 4;
+    static constexpr UINT kToggle = WM_APP + 1, kShow = WM_APP + 2, kHide = WM_APP + 3, kQuit = WM_APP + 4, kTopmost = WM_APP + 5, kRaise = WM_APP + 6;
     static constexpr int kHotkeyId = 1;
+    static constexpr UINT_PTR kRefreshTimer = 1, kOrderTimer = 2;
     static constexpr int kStopWaitMs = 1000;  // 종료 때 PC 측정 스레드를 기다리는 상한
     struct Shared {
         Options opt;
         mutable std::mutex m; std::condition_variable cv;
-        bool stop = false, visible = false, samplerDone = false;
+        bool stop = false, visible = false, wanted = false, samplerDone = false;
         PcSnapshot pc; BalanceTracker balance;
         std::atomic<HWND> window{nullptr};
-        int rows = 0;  // 창 스레드만 쓴다
+        int rows = 0;         // 창 스레드만 쓴다
+        bool topmost = true;  // 창 스레드만 쓴다
     };
-    void post(UINT message) { if (HWND h = s_->window) PostMessageW(h, message, 0, 0); }
+    void post(UINT message, WPARAM value = 0) { if (HWND h = s_->window) PostMessageW(h, message, value, 0); }
+    void want(bool on) { std::lock_guard<std::mutex> lk(s_->m); s_->wanted = on; }
 
     static long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     static std::string clockText(bool seconds = false) {
@@ -233,7 +242,11 @@ private:
         RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
         s.rows = static_cast<int>(rowsNow(s).size());
         const int w = scale(h, kWidth), height = scale(h, 8 + 20 + s.rows * kRow + 6), margin = scale(h, kMargin);
-        SetWindowPos(h, HWND_TOPMOST, area.right - w - margin, area.top + margin, w, height, SWP_NOACTIVATE);
+        SetWindowPos(h, s.topmost ? HWND_TOPMOST : nullptr, area.right - w - margin, area.top + margin, w, height, SWP_NOACTIVATE | (s.topmost ? 0u : static_cast<UINT>(SWP_NOZORDER)));
+    }
+    // 항상 위 여부를 s.topmost 에 맞춘다. 반영되지 않으면 조용히 두지 않고 맞을 때까지 타이머로 다시 한다(창이 숨겨져 있어도).
+    static void applyOrder(HWND h, Shared& s) {
+        if (zorder::setTopmost(h, s.topmost)) KillTimer(h, kOrderTimer); else SetTimer(h, kOrderTimer, 250, nullptr);
     }
     static void setVisible(HWND h, Shared& s, bool on) {
         { std::lock_guard<std::mutex> lk(s.m); if (on && !s.visible) s.balance.shown(nowMs()); s.visible = on; if (!on) s.pc = PcSnapshot{}; }
@@ -242,9 +255,11 @@ private:
             place(h, s);  // 먼저 주 모니터로 옮겨 DPI 를 맞춘 뒤 크기를 다시 계산한다
             place(h, s);
             ShowWindow(h, SW_SHOWNOACTIVATE);
-            SetTimer(h, 1, 250, nullptr);  // 행이 늘면 이 주기 안에 창 높이를 맞춘다
+            if (!s.topmost) zorder::bringForward(h);  // /fm 중에 열어도 보이게
+            else if (!zorder::isTopmost(h)) applyOrder(h, s);  // 열 때도 어긋나 있으면 맞춘다
+            SetTimer(h, kRefreshTimer, 250, nullptr);  // 행이 늘면 이 주기 안에 창 높이를 맞춘다
             InvalidateRect(h, nullptr, FALSE);
-        } else { KillTimer(h, 1); ShowWindow(h, SW_HIDE); }
+        } else { KillTimer(h, kRefreshTimer); ShowWindow(h, SW_HIDE); }
     }
     static void paint(HWND h, Shared& s, HDC target) {
         RECT box{}; GetClientRect(h, &box);
@@ -281,17 +296,23 @@ private:
         auto* s = reinterpret_cast<Shared*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         if (s) {
             switch (m) {
-                case WM_HOTKEY: case kToggle: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = !s->visible; } setVisible(h, *s, on); return 0; }
+                case WM_HOTKEY: case kToggle: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = !s->visible; s->wanted = on; } setVisible(h, *s, on); return 0; }
                 case kShow: setVisible(h, *s, true); return 0;
                 case kHide: setVisible(h, *s, false); return 0;
+                case kTopmost: s->topmost = w != 0; applyOrder(h, *s); return 0;
+                case kRaise: if (!s->topmost && IsWindowVisible(h)) zorder::bringForward(h); return 0;
                 case kQuit: setVisible(h, *s, false); PostQuitMessage(0); return 0;
-                case WM_TIMER: if (static_cast<int>(rowsNow(*s).size()) != s->rows) place(h, *s); InvalidateRect(h, nullptr, FALSE); return 0;
+                case WM_TIMER:
+                    if (w == kOrderTimer) { applyOrder(h, *s); return 0; }
+                    if (static_cast<int>(rowsNow(*s).size()) != s->rows) place(h, *s);
+                    if (s->topmost && !zorder::isTopmost(h)) applyOrder(h, *s);
+                    InvalidateRect(h, nullptr, FALSE); return 0;
                 case WM_PAINT: { PAINTSTRUCT ps{}; HDC dc = BeginPaint(h, &ps); paint(h, *s, dc); EndPaint(h, &ps); return 0; }
                 case WM_ERASEBKGND: return 1;
                 case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = s->visible; } if (on) { place(h, *s); InvalidateRect(h, nullptr, FALSE); } return 0; }
                 case WM_NCHITTEST: return HTTRANSPARENT;
                 case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-                case WM_CLOSE: setVisible(h, *s, false); return 0;  // 창을 닫는 요청은 숨기기다
+                case WM_CLOSE: { { std::lock_guard<std::mutex> lk(s->m); s->wanted = false; } setVisible(h, *s, false); return 0; }  // 창을 닫는 요청은 숨기기다
             }
         }
         return DefWindowProcW(h, m, w, l);

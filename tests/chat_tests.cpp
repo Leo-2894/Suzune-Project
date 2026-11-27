@@ -286,7 +286,7 @@ int main() {
         // CMD-04: 준비 중 명령과 모르는 명령은 안내만 하고 상태를 바꾸지 않는다
         {
             FakeHttp f; OllamaProvider p(f, [] { return kKey; }); CommandContext c; mk(c);
-            for (const char* in : {"/test", "/테스트", "/search", "/검색", "/3dOn", "/3dOff", "/3dm", "/mro", "/mrx", "/fm", "/FM"}) {
+            for (const char* in : {"/test", "/테스트", "/search", "/검색", "/3dOn", "/3dOff", "/3dm", "/mro", "/mrx"}) {
                 auto rs = handleInput(p, c, in);
                 CHECK(rs.ok && rs.system && has(rs.text, "아직 지원하지 않아") && f.calls == 0 && !c.resetPending && c.turns.empty() && c.resets.empty());
             }

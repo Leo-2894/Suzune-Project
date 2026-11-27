@@ -40,7 +40,7 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_SOU
 if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
   target_compile_definitions(suzune PRIVATE SUZUNE_BUILD_SHA="${SUZUNE_GIT_SHA}")
 endif()
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 add_custom_command(TARGET suzune POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:suzune>/web
@@ -53,6 +53,24 @@ add_test(NAME chat_tests COMMAND chat_tests)
 # 상태 오버레이의 순수 로직(잔액 해석·조회 주기·토큰 합계·행 구성·단축키 해석). 가짜 HTTP·가짜 시계만 쓴다.
 add_executable(overlay_tests tests/overlay_tests.cpp)
 add_test(NAME overlay_tests COMMAND overlay_tests)
+# /fm 투명 모드의 순수 로직(전환 상태·복귀·배치·명령·단축키 해석)
+add_executable(fm_tests tests/fm_tests.cpp)
+add_test(NAME fm_tests COMMAND fm_tests)
+# /fm 창 쪽의 겹침(재배치 중의 전환 요청). 실제 창을 쓴다(검사 동안 시험 창이 잠깐 보인다).
+add_executable(fm_window_tests tests/fm_window_tests.cpp)
+target_link_libraries(fm_window_tests PRIVATE user32 gdi32 ole32 windowscodecs)
+add_test(NAME fm_window_tests COMMAND fm_window_tests)
+set_tests_properties(fm_window_tests PROPERTIES TIMEOUT 60)
+# 두 스레드가 동시에 창 순서를 바꿔도 항상 위가 남지 않는지(실제 창. 검사 동안 작은 빈 창이 잠깐 보인다).
+add_executable(zorder_tests tests/zorder_tests.cpp)
+target_link_libraries(zorder_tests PRIVATE user32 gdi32)
+add_test(NAME zorder_tests COMMAND zorder_tests)
+set_tests_properties(zorder_tests PROPERTIES TIMEOUT 60)
+# /fm 과 실제 오버레이: 끄면 오버레이의 항상 위가 매번 돌아오는지(실제 창. 검사 동안 시험 창이 잠깐씩 보인다).
+add_executable(fm_overlay_tests tests/fm_overlay_tests.cpp)
+target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs)
+add_test(NAME fm_overlay_tests COMMAND fm_overlay_tests)
+set_tests_properties(fm_overlay_tests PROPERTIES TIMEOUT 300)
 # 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
 add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
 target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)

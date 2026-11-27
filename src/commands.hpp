@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "chat.hpp"
+#include "fm.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -26,7 +27,7 @@ inline const std::vector<Command>& commandTable() {
     static const std::vector<Command> t = {
         {"/help", {"/도움"}, "전체 사용법과 중요한 기능을 짧게 알려줘.", true, ""},
         {"/cm", {}, "명령의 종류와 설명, 상태를 모두 나열해.", true, ""},
-        {"/n", {"/normal", "/노말"}, "일반 모드(평소 대화)로 돌아와. 지금은 일반 모드뿐이야.", true, ""},
+        {"/n", {"/normal", "/노말"}, "일반 모드(평소 대화)로 돌아와. 투명 모드면 원래 창으로 돌아와.", true, ""},
         {"/reset", {"/초기화"}, "최근 대화 맥락을 지워(경고 뒤 `확인` 입력이 필요해). 지금은 메모리의 맥락만 지워.", true, ""},
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "기억 저장소가 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
@@ -38,7 +39,7 @@ inline const std::vector<Command>& commandTable() {
         {"/3dm", {}, "3D 아바타 추가 기능 켜기/끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/mro", {}, "화면 모니터링 켜기.", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/mrx", {}, "화면 모니터링 끄기(기본값).", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
-        {"/fm", {}, "투명 모드.", false, "투명 창 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/fm", {}, "투명 모드 켜기/끄기(자체 앱 창에서만).", true, ""},
     };
     return t;
 }
@@ -107,6 +108,7 @@ struct CommandContext {
     std::function<std::string()> fileStamp = [] { return nowStamp(true); };
     TokenTally tokens;  // 이번 실행의 성공한 모델 응답 토큰 합계(mu 로 보호). 상태 오버레이가 읽는다
     TokenTally tokenTally() { std::lock_guard<std::mutex> lk(mu); return tokens; }
+    std::function<fm::Reply(fm::Ask)> fm;  // 투명 모드 전환(자체 앱 창). 비어 있으면 지원하지 않는 실행이다. 서버 시작 전에 한 번 넣는다
 };
 
 // ---- /debug ----
@@ -216,7 +218,15 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (n == "/cm") return sys(cmText(avatarLine()));
     if (n == "/2dOn") { ctx.avatarOn = true; return sys("2D 아바타 패널을 열었어." + (ctx.info.avatarNote.empty() ? std::string() : "\n" + ctx.info.avatarNote)); }
     if (n == "/2dOff") { ctx.avatarOn = false; return sys("2D 아바타 패널을 닫았어. /2dOn으로 다시 열 수 있어."); }
-    if (n == "/n") return sys("일반 모드야. (지금은 일반 모드뿐이라 바뀐 건 없어.)");
+    if (n == "/fm") {
+        if (!ctx.fm) return sys(fm::kUnsupported);
+        const fm::Reply r = ctx.fm(fm::Ask::Toggle);
+        return sys(r.text, fm::succeeded(r.outcome));
+    }
+    if (n == "/n") {
+        if (ctx.fm) { const fm::Reply r = ctx.fm(fm::Ask::Off); if (r.outcome != fm::Outcome::AlreadyOff) return sys(r.text, fm::succeeded(r.outcome)); }
+        return sys("일반 모드야. (이미 원래 창이라 바뀐 건 없어.)");
+    }
     if (n == "/reset") {
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = true; }
         return sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 영속 저장소가 아직 없어서 저장된 대화나 기억은 지울 것이 없고, 이 앱을 다시 실행해도 맥락은 사라져.\n"
