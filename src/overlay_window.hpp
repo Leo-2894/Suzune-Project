@@ -148,6 +148,7 @@ public:
 private:
     static constexpr UINT kToggle = WM_APP + 1, kShow = WM_APP + 2, kHide = WM_APP + 3, kQuit = WM_APP + 4, kTopmost = WM_APP + 5, kRaise = WM_APP + 6;
     static constexpr int kHotkeyId = 1;
+    static constexpr UINT_PTR kRefreshTimer = 1, kOrderTimer = 2;
     static constexpr int kStopWaitMs = 1000;  // 종료 때 PC 측정 스레드를 기다리는 상한
     struct Shared {
         Options opt;
@@ -243,6 +244,10 @@ private:
         const int w = scale(h, kWidth), height = scale(h, 8 + 20 + s.rows * kRow + 6), margin = scale(h, kMargin);
         SetWindowPos(h, s.topmost ? HWND_TOPMOST : nullptr, area.right - w - margin, area.top + margin, w, height, SWP_NOACTIVATE | (s.topmost ? 0u : static_cast<UINT>(SWP_NOZORDER)));
     }
+    // 항상 위 여부를 s.topmost 에 맞춘다. 반영되지 않으면 조용히 두지 않고 맞을 때까지 타이머로 다시 한다(창이 숨겨져 있어도).
+    static void applyOrder(HWND h, Shared& s) {
+        if (zorder::setTopmost(h, s.topmost)) KillTimer(h, kOrderTimer); else SetTimer(h, kOrderTimer, 250, nullptr);
+    }
     static void setVisible(HWND h, Shared& s, bool on) {
         { std::lock_guard<std::mutex> lk(s.m); if (on && !s.visible) s.balance.shown(nowMs()); s.visible = on; if (!on) s.pc = PcSnapshot{}; }
         s.cv.notify_all();
@@ -251,9 +256,10 @@ private:
             place(h, s);
             ShowWindow(h, SW_SHOWNOACTIVATE);
             if (!s.topmost) zorder::bringForward(h);  // /fm 중에 열어도 보이게
-            SetTimer(h, 1, 250, nullptr);  // 행이 늘면 이 주기 안에 창 높이를 맞춘다
+            else if (!zorder::isTopmost(h)) applyOrder(h, s);  // 열 때도 어긋나 있으면 맞춘다
+            SetTimer(h, kRefreshTimer, 250, nullptr);  // 행이 늘면 이 주기 안에 창 높이를 맞춘다
             InvalidateRect(h, nullptr, FALSE);
-        } else { KillTimer(h, 1); ShowWindow(h, SW_HIDE); }
+        } else { KillTimer(h, kRefreshTimer); ShowWindow(h, SW_HIDE); }
     }
     static void paint(HWND h, Shared& s, HDC target) {
         RECT box{}; GetClientRect(h, &box);
@@ -293,10 +299,14 @@ private:
                 case WM_HOTKEY: case kToggle: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = !s->visible; s->wanted = on; } setVisible(h, *s, on); return 0; }
                 case kShow: setVisible(h, *s, true); return 0;
                 case kHide: setVisible(h, *s, false); return 0;
-                case kTopmost: s->topmost = w != 0; zorder::setTopmost(h, s->topmost); return 0;
+                case kTopmost: s->topmost = w != 0; applyOrder(h, *s); return 0;
                 case kRaise: if (!s->topmost && IsWindowVisible(h)) zorder::bringForward(h); return 0;
                 case kQuit: setVisible(h, *s, false); PostQuitMessage(0); return 0;
-                case WM_TIMER: if (static_cast<int>(rowsNow(*s).size()) != s->rows) place(h, *s); InvalidateRect(h, nullptr, FALSE); return 0;
+                case WM_TIMER:
+                    if (w == kOrderTimer) { applyOrder(h, *s); return 0; }
+                    if (static_cast<int>(rowsNow(*s).size()) != s->rows) place(h, *s);
+                    if (s->topmost && !zorder::isTopmost(h)) applyOrder(h, *s);
+                    InvalidateRect(h, nullptr, FALSE); return 0;
                 case WM_PAINT: { PAINTSTRUCT ps{}; HDC dc = BeginPaint(h, &ps); paint(h, *s, dc); EndPaint(h, &ps); return 0; }
                 case WM_ERASEBKGND: return 1;
                 case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: { bool on; { std::lock_guard<std::mutex> lk(s->m); on = s->visible; } if (on) { place(h, *s); InvalidateRect(h, nullptr, FALSE); } return 0; }

@@ -66,6 +66,11 @@ add_executable(zorder_tests tests/zorder_tests.cpp)
 target_link_libraries(zorder_tests PRIVATE user32 gdi32)
 add_test(NAME zorder_tests COMMAND zorder_tests)
 set_tests_properties(zorder_tests PROPERTIES TIMEOUT 60)
+# /fm 과 실제 오버레이: 끄면 오버레이의 항상 위가 매번 돌아오는지(실제 창. 검사 동안 시험 창이 잠깐씩 보인다).
+add_executable(fm_overlay_tests tests/fm_overlay_tests.cpp)
+target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs)
+add_test(NAME fm_overlay_tests COMMAND fm_overlay_tests)
+set_tests_properties(fm_overlay_tests PROPERTIES TIMEOUT 300)
 # 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
 add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
 target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)

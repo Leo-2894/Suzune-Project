@@ -10,12 +10,17 @@ constexpr int kAttempts = 5;
 // 창을 항상 위로 두거나(true) 해제한다. 포커스는 옮기지 않는다.
 // 창 스레드와 오버레이 스레드가 동시에 창 순서를 바꾸면 SetWindowPos 가 성공을 돌려주고도 반영되지 않는 일이 있어(실측: 아바타에 항상 위가 남음),
 // 반영된 것을 확인할 때까지 다시 한다. 잠금으로 줄 세우지 않는 이유: 창 순서를 바꾸는 호출이 다른 스레드를 기다리면 서로 막힐 수 있다.
-inline void setTopmost(HWND h, bool on) {
+// 겹친 뒤에는 속성은 꺼졌는데 Windows 가 이미 항상 위로 여겨 지정(HWND_TOPMOST)을 몇 번 해도 반영되지 않는 상태가 남을 수 있다(PR #49 R3-1).
+// 그래서 지정을 다시 할 때는 해제를 한 번 거친다. 끝내 반영되지 않으면 false.
+inline bool isTopmost(HWND h) { return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; }
+inline bool setTopmost(HWND h, bool on) {
+    constexpr UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     for (int attempt = 0; attempt < kAttempts && IsWindow(h); ++attempt) {
-        if (attempt) Sleep(1);
-        SetWindowPos(h, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        if (((GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) == on) return;
+        if (attempt) { Sleep(1); if (on) SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, flags); }
+        SetWindowPos(h, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+        if (isTopmost(h) == on) return true;
     }
+    return false;
 }
 
 // 항상 위로 두지 않고 보통 창들의 맨 앞에 놓는다.
