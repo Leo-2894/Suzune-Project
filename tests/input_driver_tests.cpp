@@ -14,6 +14,7 @@ struct Fake {
     unsigned long long clock = 1000000, last = 1000000 - kIdleMs;
     unsigned long foreground = 10, under = 10;
     int hangul = 0, failAt = -1;
+    bool foreign = false;  // 도구의 표시가 없는 입력이 들어왔다
     std::vector<Event> sent;
     std::function<void(Fake&)> onSend, onSleep, onMode;
     Os os() {
@@ -21,6 +22,7 @@ struct Fake {
         o.now = [this] { return clock; };
         o.lastInput = [this] { return last; };
         o.foregroundPid = [this] { return foreground; };
+        o.foreignInput = [this] { return foreign; };
         o.pidAt = [this](int, int) { return under; };
         o.hangulMode = [this] { const int m = hangul; if (onMode) onMode(*this); return m; };
         o.sleep = [this](unsigned ms) { clock += ms; if (onSleep) onSleep(*this); };
@@ -54,7 +56,7 @@ int main() {
     { Fake f; f.last = f.clock - kIdleMs + 1; const Report r = run(f, {"hotkey", "Ctrl+Alt+K"}); CHECK(r.result == Result::NotIdle && f.sent.empty()); }
     { Fake f; const Report r = run(f, {"hotkey", "Ctrl+Alt+K"}); CHECK(r.result == Result::Done && f.sent.size() == 6 && f.held() == 0);
       CHECK(f.sent[0].vk == 0x11 && f.sent[2].vk == 'K' && f.sent[2].kind == Event::KeyDown && f.sent[5].vk == 0x11 && f.sent[5].kind == Event::KeyUp); }
-    // 우리가 보낸 입력은 사용자 입력으로 보지 않는다(여러 단계)
+    // 우리가 보낸 입력은 마지막 입력 시각을 바꿔도 사용자 입력으로 보지 않는다(여러 단계)
     { Fake f; CHECK(run(f, {"key", "Enter", "wait", "400", "click", "5", "5", "drag", "1", "1", "40", "40", "text", "ab"}).result == Result::Done && f.held() == 0); }
     // ---- 매 입력 직전 전경 확인 ----
     { Fake f; f.foreground = 99; CHECK(run(f, {"key", "A"}).result == Result::NotForeground && f.sent.empty()); }
@@ -65,11 +67,11 @@ int main() {
     { Fake f; f.under = 99; CHECK(run(f, {"click", "5", "5"}).result == Result::NotForeground && f.held() == 0);
       for (const Event& e : f.sent) CHECK(e.kind == Event::MouseMove); }
     // ---- 사용자 입력 감지: 즉시 중단하고 누른 것을 뗀다 ----
-    { Fake f; int moves = 0; f.onSleep = [&](Fake& x) { if (!x.sent.empty() && x.sent.back().kind == Event::MouseMove && ++moves == 8) x.last = x.clock + 7; };
+    { Fake f; int moves = 0; f.onSleep = [&](Fake& x) { if (!x.sent.empty() && x.sent.back().kind == Event::MouseMove && ++moves == 8) x.foreign = true; };
       const Report r = run(f, {"drag", "0", "0", "200", "0", "key", "A"});
       CHECK(r.result == Result::UserInput && f.held() == 0 && f.sent.back().kind == Event::ButtonUp);
       for (const Event& e : f.sent) CHECK(!(e.kind == Event::KeyDown && e.vk == 'A')); }
-    { Fake f; f.onSleep = [](Fake& x) { if (x.clock > 1000000 + 300) x.last = x.clock; };  // 기다리는 동안
+    { Fake f; f.onSleep = [](Fake& x) { if (x.clock > 1000000 + 300) x.foreign = true; };  // 기다리는 동안
       const Report r = run(f, {"wait", "5000", "key", "A"}); CHECK(r.result == Result::UserInput && f.sent.empty() && f.clock < 1000000 + 700); }
     { Fake f; f.onSleep = [](Fake& x) { if (x.clock > 1000000 + 300) x.foreground = 99; };  // 기다리는 동안 전경이 바뀌어도 다음 입력을 보내지 않는다
       CHECK(run(f, {"wait", "500", "key", "A"}).result == Result::NotForeground && f.sent.empty()); }
@@ -85,7 +87,10 @@ int main() {
     // 시프트가 필요한 글자(쌍자음)
     { Fake f; f.hangul = 1; CHECK(run(f, {"hangul", "Rk"}).result == Result::Done && f.sent.size() == 6 && f.sent[0].vk == 0x10 && f.sent[1].vk == 'R' && f.held() == 0); }
     // 기다림과 입력 사이에 들어온 사용자 입력도 다음 입력 직전에 본다
-    { Fake f; f.hangul = 1; f.onMode = [](Fake& x) { x.last = x.clock + 3; }; CHECK(run(f, {"hangul", "gk"}).result == Result::UserInput && f.sent.empty()); }
+    { Fake f; f.hangul = 1; f.onMode = [](Fake& x) { x.foreign = true; }; CHECK(run(f, {"hangul", "gk"}).result == Result::UserInput && f.sent.empty()); }
+    // 도구의 입력과 거의 동시에 들어온 다른 입력도 놓치지 않는다(실제 시험에서 놓친 경우)
+    for (int at = 1; at <= 22; ++at) { Fake f; f.onSend = [at](Fake& x) { if (static_cast<int>(x.sent.size()) == at) x.foreign = true; };
+      const Report r = run(f, {"drag", "0", "0", "200", "0", "key", "A"}); CHECK(r.result == Result::UserInput && static_cast<int>(r.sent) == at && f.held() == 0); }
     // ---- 단계 해석 ----
     { std::vector<Step> s; std::string why;
       for (const std::vector<std::string>& bad : std::vector<std::vector<std::string>>{{}, {"nope"}, {"key"}, {"key", "Foo"}, {"click", "1"}, {"click", "a", "2"}, {"drag", "1", "2", "3"}, {"wait", "-1"}, {"wait", "600001"}, {"hangul", "1"}, {"text", ""}, {"hotkey", "Ctrl+"}}) { s.clear(); why.clear(); CHECK(!parseSteps(bad, s, why) && !why.empty()); }

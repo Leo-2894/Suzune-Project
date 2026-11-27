@@ -1,7 +1,7 @@
 #pragma once
 // 시험 앱에 실제 키보드·마우스 입력을 보내는 도구(Issue #50 범위 8)의 안전 조건과 단계. Win32 를 쓰지 않아 가짜 OS 로 검사한다.
 // 조건: 사용자 입력이 5분 이상 없을 때만 시작, 매 입력 직전에 전경 창(단추를 누를 때는 그 자리의 창도)이 시험 프로세스인지 확인,
-// 우리가 보낸 것이 아닌 입력이 생기면 즉시 중단, 중단할 때 누른 키·단추를 모두 뗀다. 사용자 입력의 내용은 읽지 않는다(마지막 입력 시각만 본다).
+// 우리가 보낸 것이 아닌 입력이 생기면 즉시 중단, 중단할 때 누른 키·단추를 모두 뗀다. 사용자 입력의 내용은 읽지 않는다(시작 전에는 마지막 입력 시각, 시험 중에는 도구 표시의 유무만 본다).
 #include <cstdlib>
 #include <functional>
 #include <set>
@@ -12,7 +12,6 @@ namespace inputdriver {
 
 constexpr unsigned long long kIdleMs = 5 * 60 * 1000;
 constexpr unsigned kVkShift = 0x10, kVkHangul = 0x15;
-constexpr unsigned kSettleMs = 60;  // 우리 입력이 마지막 입력 시각에 반영되기를 기다리는 상한
 constexpr unsigned kPaceMs = 25;    // 입력 사이 간격
 constexpr unsigned kPollMs = 50;    // 기다리는 동안 확인 간격
 
@@ -24,7 +23,8 @@ struct Event {
 
 struct Os {
     std::function<unsigned long long()> now;              // 밀리초
-    std::function<unsigned long long()> lastInput;        // 마지막 입력 시각(now 와 같은 시계). 내용은 읽지 않는다
+    std::function<unsigned long long()> lastInput;        // 마지막 입력 시각(now 와 같은 시계). 시작 조건에만 쓴다
+    std::function<bool()> foreignInput;                   // 시작한 뒤 도구의 표시가 없는 입력이 들어온 적이 있는가
     std::function<unsigned long()> foregroundPid;
     std::function<unsigned long(int, int)> pidAt;         // 그 점을 누르면 받는 창의 프로세스
     std::function<int()> hangulMode;                      // 전경 창의 한/영: 1 한글, 0 영문, -1 알 수 없음
@@ -111,8 +111,7 @@ public:
     }
     Report run(const std::vector<Step>& steps) {
         Report r;
-        expected_ = os_.lastInput();
-        if (os_.now() - expected_ < kIdleMs) { r.result = Result::NotIdle; return r; }
+        if (os_.now() - os_.lastInput() < kIdleMs) { r.result = Result::NotIdle; return r; }
         for (; r.step < steps.size() && r.result == Result::Done; ++r.step) r.result = one(steps[r.step], r);
         if (r.result != Result::Done) --r.step;
         releaseAll();
@@ -121,7 +120,7 @@ public:
 
 private:
     Result check() {
-        if (os_.lastInput() != expected_) return Result::UserInput;
+        if (os_.foreignInput()) return Result::UserInput;
         if (!pids_.count(os_.foregroundPid())) return Result::NotForeground;
         return Result::Done;
     }
@@ -129,19 +128,15 @@ private:
         Result c = check();
         if (c != Result::Done) return c;
         if (e.kind == Event::ButtonDown && !pids_.count(os_.pidAt(e.x, e.y))) return Result::NotForeground;
-        const unsigned long long before = os_.lastInput();
         if (!os_.send(e)) return Result::SendFailed;
         ++r.sent;
         if (e.kind == Event::KeyDown || e.kind == Event::ButtonDown) held_.push_back(e);
         if (e.kind == Event::KeyUp || e.kind == Event::ButtonUp)
             for (size_t i = held_.size(); i-- > 0;) if ((held_[i].kind == Event::KeyDown) == (e.kind == Event::KeyUp) && held_[i].vk == e.vk) { held_.erase(held_.begin() + i); break; }
-        // 우리 입력이 마지막 입력 시각에 반영되면 그 값을 기준으로 삼는다.
-        for (unsigned waited = 0; os_.lastInput() == before && waited < kSettleMs; waited += 5) os_.sleep(5);
-        expected_ = os_.lastInput();
         return pause(kPaceMs);
     }
     Result pause(unsigned ms) {  // 기다리는 동안에도 사용자 입력을 본다(전경은 다음 입력 직전에 본다)
-        for (unsigned left = ms; left;) { const unsigned slice = left < kPollMs ? left : kPollMs; os_.sleep(slice); left -= slice; if (os_.lastInput() != expected_) return Result::UserInput; }
+        for (unsigned left = ms; left;) { const unsigned slice = left < kPollMs ? left : kPollMs; os_.sleep(slice); left -= slice; if (os_.foreignInput()) return Result::UserInput; }
         return Result::Done;
     }
     Result tap(const std::vector<unsigned>& keys, Report& r) {
@@ -184,7 +179,6 @@ private:
     }
     Os os_; std::set<unsigned long> pids_;
     std::vector<Event> held_;
-    unsigned long long expected_ = 0;
 };
 
 }  // namespace inputdriver

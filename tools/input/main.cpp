@@ -4,8 +4,11 @@
 //   suzune_input poke --pid <시험 창 프로세스> --after <ms>   "사용자 입력"을 흉내 내 중단 조건을 확인한다
 #include <windows.h>
 #include <imm.h>
+#include <atomic>
 #include <cstdio>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
 #include "driver.hpp"
 
@@ -56,6 +59,31 @@ int hangulMode() {
     return (mode & IME_CMODE_NATIVE) ? 1 : 0;
 }
 
+// 시험하는 동안 이 도구의 표시(kMark)가 없는 키보드·마우스 입력이 있었는지만 본다.
+// 저수준 훅이 받는 항목에서 표시(dwExtraInfo) 말고는 읽지 않는다: 어떤 키였는지, 어디였는지는 보지도 남기지도 않는다. 시험이 끝나면 해제한다.
+std::atomic<bool> foreign{false};
+LRESULT CALLBACK onKey(int code, WPARAM w, LPARAM l) { if (code == HC_ACTION && reinterpret_cast<const KBDLLHOOKSTRUCT*>(l)->dwExtraInfo != kMark) foreign = true; return CallNextHookEx(nullptr, code, w, l); }
+LRESULT CALLBACK onMouse(int code, WPARAM w, LPARAM l) { if (code == HC_ACTION && reinterpret_cast<const MSLLHOOKSTRUCT*>(l)->dwExtraInfo != kMark) foreign = true; return CallNextHookEx(nullptr, code, w, l); }
+class Watch {
+public:
+    bool start() {  // 훅은 메시지를 받는 전용 스레드에 건다
+        std::promise<bool> ready; auto ok = ready.get_future();
+        thread_ = std::thread([this, &ready] {
+            MSG msg; PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+            id_ = GetCurrentThreadId();
+            const HHOOK key = SetWindowsHookExW(WH_KEYBOARD_LL, onKey, GetModuleHandleW(nullptr), 0), mouse = SetWindowsHookExW(WH_MOUSE_LL, onMouse, GetModuleHandleW(nullptr), 0);
+            ready.set_value(key && mouse);
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {}
+            if (key) UnhookWindowsHookEx(key);
+            if (mouse) UnhookWindowsHookEx(mouse);
+        });
+        return ok.get();
+    }
+    ~Watch() { if (thread_.joinable()) { PostThreadMessageW(id_, WM_QUIT, 0, 0); thread_.join(); } }
+private:
+    std::thread thread_; DWORD id_ = 0;
+};
+
 inputdriver::Driver* active = nullptr;
 BOOL WINAPI onConsoleEnd(DWORD) { if (active) active->releaseAll(); return FALSE; }  // Ctrl+C·콘솔 닫기에도 누른 것을 남기지 않는다
 
@@ -70,7 +98,10 @@ int runCommand(const std::vector<std::string>& args) {
     if (pids.empty() || !inputdriver::parseSteps(words, steps, why)) { std::fprintf(stderr, "사용: run --pid <n> [--wait-idle <초>] <동작...>. %s\n", why.c_str()); return 1; }
     // 시작 조건이 될 때까지 기다리기만 한다(아무것도 보내지 않는다).
     for (const ULONGLONG end = GetTickCount64() + 1000ULL * waitIdle; GetTickCount64() - lastInput() < inputdriver::kIdleMs && GetTickCount64() < end;) Sleep(1000);
+    Watch watch;
+    if (!watch.start()) { std::printf("{\"result\":\"unsupported\",\"step\":0,\"sent\":0,\"imeChanged\":false,\"stuck\":0}\n"); return static_cast<int>(inputdriver::Result::Unsupported); }
     inputdriver::Os os;
+    os.foreignInput = [] { return foreign.load(); };
     os.now = [] { return static_cast<unsigned long long>(GetTickCount64()); };
     os.lastInput = lastInput;
     os.foregroundPid = [] { return pidOf(GetForegroundWindow()); };
