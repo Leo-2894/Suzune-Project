@@ -8,8 +8,8 @@ const fs = require('fs');
 const path = require('path');
 
 const ROLES = ['A', 'B'];
-// 명령의 시작이나 이어 쓰는 기호 뒤의 gh. 따옴표 안의 문구("gh pr comment" 검색·출력)는 세지 않는다.
-const POST = /(?:^|[\n;&|(])\s*gh(?:\.exe)?\s+pr\s+(?:comment|create)\b/;
+// 명령의 시작이나 이어 쓰는 기호 뒤의 gh. 도움말(--help, -h)은 게시가 아니다. executed() 를 거친 글에만 쓴다.
+const POST = /(?:^|[\n;&|(`{}])\s*gh(?:\.exe)?\s+pr\s+(?:comment|create)\b(?![^\n;&|)]*\s(?:--help|-h)(?![\w-]))/;
 const SEND = /^(?:SendMessage|(?:mcp__\w+__)?send_message)$/;
 
 const REASON = [
@@ -31,6 +31,95 @@ function marker(start) {
     }
     if (path.dirname(dir) === dir) return '';
   }
+}
+
+// 셸 명령에서 실행되는 부분만 남긴다: 따옴표 본문, heredoc·here-string, 주석은 뺀다(그 안의 문구는 게시가 아니다).
+// 큰따옴표 안의 $( ) (bash 는 역따옴표도) 는 실행되므로 남긴다. powershell 이면 이스케이프가 역따옴표이고 here-string 이 @' '@ 꼴이다.
+function executed(command, powershell) {
+  const escape = powershell ? '`' : '\\';
+  let i = 0;
+  const heredocs = [];
+  const skipPast = (mark, from) => {
+    const at = command.indexOf(mark, from);
+    return at < 0 ? command.length : at + mark.length;
+  };
+  // closer 가 있으면 그 문자(괄호 깊이 0)까지, 없으면 끝까지 읽는다
+  function code(closer) {
+    let out = '';
+    let depth = 0;
+    while (i < command.length) {
+      const c = command[i];
+      const next = command[i + 1];
+      if (closer && c === closer && depth === 0) {
+        i++;
+        return out;
+      }
+      if (c === escape) {
+        out += ' ';
+        i += 2;
+      } else if (powershell && c === '@' && (next === "'" || next === '"') && /^\r?\n/.test(command.slice(i + 2, i + 4))) {
+        if (next === "'") i = skipPast("\n'@", i + 2);
+        else {
+          i += 2;
+          out += quoted('\n"@');
+        }
+        out += '_';
+      } else if (c === "'") {
+        i = skipPast("'", i + 1);
+        out += '_';
+      } else if (c === '"') {
+        i++;
+        out += `${quoted('"')}_`;
+      } else if (powershell && c === '<' && next === '#') {
+        i = skipPast('#>', i + 2);
+      } else if (c === '#' && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) {
+        while (i < command.length && command[i] !== '\n') i++;
+      } else if (!powershell && c === '<' && next === '<' && command[i + 2] !== '<' && command[i - 1] !== '<') {
+        const m = /^<<(-?)[ \t]*(\\?)(["']?)([A-Za-z_][^\s"';&|<>()]*)\3/.exec(command.slice(i)); // 숫자 시프트($((1<<2)))는 heredoc 이 아니다
+        if (m) heredocs.push({ tab: m[1] === '-', word: m[4] });
+        out += ' ';
+        i += m ? m[0].length : 2;
+      } else if (c === '\n' && heredocs.length) {
+        out += '\n';
+        i++;
+        while (heredocs.length && i < command.length) {
+          const end = command.indexOf('\n', i);
+          const line = command.slice(i, end < 0 ? command.length : end).replace(/\r$/, '');
+          i = end < 0 ? command.length : end + 1;
+          if ((heredocs[0].tab ? line.replace(/^\t+/, '') : line) === heredocs[0].word) heredocs.shift();
+        }
+      } else if (!powershell && c === '`' && closer !== '`') {
+        i++;
+        out += `(${code('`')})`;
+      } else {
+        if (c === '(') depth++;
+        else if (c === ')') depth--;
+        out += c;
+        i++;
+      }
+    }
+    return out;
+  }
+  // 큰따옴표 본문: 글은 버리고 그 안에서 실행되는 부분만 돌려준다
+  function quoted(end) {
+    let out = '';
+    while (i < command.length) {
+      if (command.startsWith(end, i)) {
+        i += end.length;
+        break;
+      }
+      if (command[i] === escape) i += 2;
+      else if (command[i] === '$' && command[i + 1] === '(') {
+        i += 2;
+        out += `(${code(')')})`;
+      } else if (!powershell && command[i] === '`') {
+        i++;
+        out += `(${code('`')})`;
+      } else i++;
+    }
+    return out;
+  }
+  return code('');
 }
 
 const readEntries = (file) =>
@@ -80,7 +169,7 @@ function unsent(entries) {
     for (const b of blocks(e)) {
       if (b.type === 'tool_use' && !calls.has(b.id)) { // 같은 호출이 기록에 두 번 남기도 한다(실측)
         const command = b.input && typeof b.input.command === 'string' ? b.input.command : '';
-        if ((b.name === 'Bash' || b.name === 'PowerShell') && POST.test(command)) calls.set(b.id, { kind: 'post', at: order++ });
+        if ((b.name === 'Bash' || b.name === 'PowerShell') && POST.test(executed(command, b.name === 'PowerShell'))) calls.set(b.id, { kind: 'post', at: order++ });
         else if (SEND.test(b.name || '')) calls.set(b.id, { kind: 'send', at: order++ });
       } else if (b.type === 'tool_result') {
         const call = calls.get(b.tool_use_id);

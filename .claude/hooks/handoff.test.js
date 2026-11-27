@@ -66,6 +66,26 @@ ok(!stop([prompt(), [call('Bash', { command: 'gh pr comment 1 -b x' })]]), '결�
 for (const command of ['grep -n "gh pr comment" docs', 'echo "gh pr create"', 'gh pr view 49 --json comments', 'gh pr list', 'gh issue comment 1 -b x', 'git log --grep="gh pr comment"'])
   ok(!stop([prompt(), post(command, 'text')]), `게시가 아니다: ${command}`);
 ok(!stop([prompt(), done('Read', { file_path: 'gh pr comment' })]), '다른 도구');
+// 따옴표·heredoc·here-string·주석 안의 문구는 앞에 |, ;, (, &, 줄바꿈이 있어도 게시가 아니다(PR #51 R1-1)
+const notPost = [
+  'grep -nE "merge|gh pr comment" docs', "grep -nE 'merge|gh pr create' docs", 'echo "끝나면; gh pr comment 1 -b x"', 'git commit -m "규칙 (gh pr comment) 정리"', 'printf "a & gh pr create"',
+  "cat > a.py <<'EOF'\n# (gh pr comment·create)\ngh pr comment 1\nEOF\necho done", 'cat <<EOF > note.md\n마지막에 올린다:\ngh pr create --title t\nEOF', "cat <<-'END'\n\tgh pr comment 2\n\tEND",
+  'node -e "run(\'x\'); gh pr comment"', "echo 'a' # ; gh pr comment 1", '# gh pr create 는 나중에\nls', 'gh pr comment --help', 'gh pr create -h', 'echo "\\"; gh pr comment 1; \\""', 'echo "$HOME; gh pr comment 1"',
+];
+for (const command of notPost) ok(!stop([prompt(), post(command, 'text')]), `게시가 아니다: ${command}`);
+for (const command of ["$body = @'\ngh pr comment 1\n'@\n$body", '$m = @"\n설명 | gh pr create\n"@', 'Write-Output \'a; gh pr comment 1\'', 'Write-Output "x`"; gh pr comment 1"', '<# gh pr comment 1\ngh pr create #>\nGet-Date'])
+  ok(!stop([prompt(), post(command, 'text', undefined, 'PowerShell')]), `게시가 아니다(PowerShell): ${command}`);
+// 실제 게시는 계속 잡는다
+const isPost = [
+  'URL=$(gh pr comment 1 -b x)', 'URL="$(gh pr create --title t --body b)"', 'echo "결과: $(gh pr comment 1 -F f)"', 'cd x && gh pr comment 1 -b x', 'git push; gh pr create -t t', 'git push\ngh pr comment 1 -b x',
+  'gh pr comment 1 -b "a; b (c)"', "cat > f <<'EOF'\n본문 'x'\nEOF\ngh pr comment 1 -F f", 'x=$(echo "(") ; gh pr comment 1', "echo 'a' && gh pr comment 1 -b x # 끝", 'X=`gh pr comment 1 -b x`', '(cd y; gh pr comment 1 -b x)', 'gh pr comment 1 -b x | tail -1',
+  'echo $((1<<2))\ngh pr comment 1 -b x', 'n=${#x}; gh pr comment 1 -b x', 'cat <<<"gh" ; gh pr comment 1 -b x', "cat <<\\EOF > f\ngh\nEOF\ngh pr create -t t", 'gh pr comment 1 -b x\ngh pr comment --help', 'echo \\"; gh pr comment 1 -b x',
+];
+ok(!stop([prompt(), post('echo done\\; gh pr comment 1', 'text')]), '게시가 아니다: 이스케이프한 ;');
+for (const command of isPost) ok(blocked(stop([prompt(), post(command)])), `게시다: ${command}`);
+for (const command of ['& gh.exe pr comment 1 -b x', "$m = @'\n본문 \" '\n'@\ngh pr create -b $m", 'git push; if ($?) { gh pr comment 1 -b x }', '$u = "$(gh pr create -t t)"'])
+  ok(blocked(stop([prompt(), post(command, undefined, undefined, 'PowerShell')])), `게시다(PowerShell): ${command}`);
+ok(blocked(stop([prompt(), post(), done('Bash', { command: 'ls' }), done('Read', { file_path: 'x' }), done('mcp__x__other', {}), text()])), '게시 뒤 다른 도구만 부르면 차단');
 
 // ---- LP-02 ----
 const unsent = () => [prompt(), post()];
