@@ -71,6 +71,11 @@ add_executable(fm_overlay_tests tests/fm_overlay_tests.cpp)
 target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs)
 add_test(NAME fm_overlay_tests COMMAND fm_overlay_tests)
 set_tests_properties(fm_overlay_tests PROPERTIES TIMEOUT 300)
+# 시험 앱에 실제 입력을 보내는 시험 도구(제품이 아니다)와 그 안전 조건 검사. 검사는 가짜 OS 만 쓰고 실제 입력을 보내지 않는다.
+add_executable(suzune_input tools/input/main.cpp)
+target_link_libraries(suzune_input PRIVATE user32 imm32)
+add_executable(input_driver_tests tests/input_driver_tests.cpp)
+add_test(NAME input_driver_tests COMMAND input_driver_tests)
 # 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
 add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
 target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)
