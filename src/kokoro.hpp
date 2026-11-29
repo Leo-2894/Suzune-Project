@@ -100,11 +100,12 @@ public:
         if (!installed()) return "런타임 없음. 환경 변수 SUZUNE_KOKORO_RUNTIME 또는 저장소의 runtime\\kokoro 폴더를 확인해.";
         return {};
     }
-    void retry() override { disabled_ = false; failures_ = 0; }  // 잠그지 않는다: 진행 중인 합성을 /dubOn 이 기다리지 않게
-    // 첫 합성 전에 작업자를 켠다. 실패는 보관했다가 첫 합성이 자기 시작 실패처럼 알린다(표시와 끄는 규칙이 같고, 멈춘 시작을 두 번 기다리지 않는다).
+    void retry() override { disabled_ = false; failures_ = 0; retried_ = true; }  // 잠그지 않는다: 진행 중인 합성을 /dubOn 이 기다리지 않게
+    // 첫 합성 전에 작업자를 켠다. 실패는 보관했다가 첫 합성이 자기 시작 실패처럼 알린다(표시와 끄는 규칙이 같고, 멈춘 시작을 두 번 기다리지 않는다). 그 사이 /dubOn 이 오면 버리고 새로 켠다.
     void warm() override {
         std::lock_guard<std::mutex> lk(m_);
         if (closing_ || running() || !unavailable().empty()) return;
+        retried_ = false;
         try { start(); }
         catch (const Failure& f) { kill(); warmFailure_ = f; }
         catch (const std::exception&) { kill(); }  // 뒤 스레드에서 새면 앱이 끝난다. 첫 합성이 다시 시작한다
@@ -124,7 +125,7 @@ public:
         try {
             if (!running()) {
                 starting = true;
-                if (warmFailure_.why) { const Failure f = warmFailure_; warmFailure_ = {}; throw f; }  // 미리 켜다 난 실패
+                if (warmFailure_.why) { const Failure f = warmFailure_; warmFailure_ = {}; if (!retried_) throw f; }  // 미리 켜다 난 실패
                 start(); starting = false;
             }
             const std::string line = "{\"id\":" + std::to_string(id) + ",\"text\":\"" + jsonEscape(japanese) + "\",\"out\":\"" + jsonEscape(out.u8string()) + "\"}\n";
@@ -247,7 +248,7 @@ private:
     unsigned nextId_ = 0;
     std::atomic<int> failures_{0};
     std::atomic<unsigned> starts_{0};
-    std::atomic<bool> disabled_{false}, closing_{false};
+    std::atomic<bool> disabled_{false}, closing_{false}, retried_{false};
 };
 
 }  // namespace kokoro

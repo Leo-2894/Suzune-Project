@@ -368,6 +368,14 @@ int main(int argc, char** argv) {
             const auto r = k->synthesize(kJa, never); CHECK(r.err == E::Failed && has(r.detail, "준비되지") && k->starts() == 1);
             CHECK(k->synthesize(kJa, never).err == E::Failed && k->starts() == 2);
         }
+        {   // 미리 켜기 실패 뒤의 /dubOn(retry): 지난 실패를 알리지 않고 작업자를 새로 켠다
+            auto k = make("hang-start", 600); k->warm(); k->retry();
+            CHECK(k->synthesize(kJa, never).err == E::Timeout && k->starts() == 2);
+        }
+        {   // 미리 켜는 중에 온 /dubOn 도 같다
+            auto k = make("hang-start", 600); std::thread t([&] { k->warm(); }); Sleep(200); k->retry();
+            CHECK(k->synthesize(kJa, never).err == E::Timeout && k->starts() == 2); t.join();
+        }
         {   // 종료는 시작이 끝나기를 기다리지 않는다
             auto k = make("hang-start", 20000); std::thread t([&] { k->warm(); }); Sleep(300);
             const ULONGLONG t0 = GetTickCount64(); k->shutdown(); t.join(); CHECK(GetTickCount64() - t0 < 5000 && !fs::exists(root / L"out" / std::to_wstring(GetCurrentProcessId())));
