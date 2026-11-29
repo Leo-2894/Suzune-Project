@@ -31,7 +31,7 @@
 $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\build\suzune.exe
 ```
 
-작업자(`kokoro\kokoro_worker.py`, `voice.json`)는 빌드가 실행 파일 옆에 복사한다. 말 속도는 `voice.json`의 `speed`(1.0, Issue #58에서 0.85에서 바꿈)다. 버전 목록은 `tools/kokoro/requirements.lock`, 라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 새 PC 용 설치 절차는 아직 없다.
+작업자(`kokoro\kokoro_worker.py`, `voice.json`)는 빌드가 실행 파일 옆에 복사한다. 말 속도는 `voice.json`의 `speed`(1.1, Issue #58에서 0.85에서 바꿈)다. 버전 목록은 `tools/kokoro/requirements.lock`, 라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 새 PC 용 설치 절차는 아직 없다.
 
 ## 화면에 보이는 상태
 
