@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 마더 세션의 컨텍스트 관리 훅. 실제 점유율이 기준(50%) 이상이면 턴 경계에서 작업 기록 갱신과
 // 압축·초기화 요청을 지시하고, 압축·초기화 뒤에는 역할과 작업 기록을 다시 넣어 준다.
+// A·B 세션은 턴이 끝날 때 점유율만 기준 폴더의 session-state/context-<A|B>.json 에 남긴다(Issue #52). 지시도 차단도 하지 않는다.
 // C, 서브에이전트, 역할이 없는 세션에는 아무 동작도 하지 않는다.
 // 이 훅은 /compact나 /clear를 실행하지 못한다. 실행 수단과 한계는 docs/operations/harness.md에 있다.
 // 사용: node context.js <prompt|stop|precompact|sessionstart>  (훅 입력 JSON은 stdin)
@@ -8,7 +9,12 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { sessionRole } = require('./handoff.js');
 
+const WORKERS = ['A', 'B'];
+const UNMEASURED = '측정 불가';
+// A·B 기록을 지우는 세션 시작. 데스크톱 앱은 /clear 뒤의 새 세션을 startup 으로 알린다(관찰, PR #53 R1-1). 마더의 복원은 compact·clear 만이다.
+const RESET_SOURCES = ['startup', 'compact', 'clear'];
 const THRESHOLD = 50;
 const REARM_GROWTH = 10; // 같은 구간에서 다시 알리려면 이만큼 더 늘어야 한다
 const WINDOW_1M = /claude-(sonnet-5|opus-5|opus-4-[78]|haiku-5-5|fable)/;
@@ -96,6 +102,15 @@ function roleOf(input, p, state) {
   return marker(p) || MAIN_AGENT_ROLE[input.agent_type] || (state && state.role) || '';
 }
 
+// A·B 점유율 기록. 마더가 읽는 곳(기준 폴더의 session-state)에 역할마다 최신 값 하나를 덮어쓴다. 대화 내용은 담지 않는다.
+function recordWorker({ role, dir }, pct) {
+  const common = git(dir, 'rev-parse', '--git-common-dir'); // worktree 에서는 기준 폴더의 .git 이다
+  if (!common) return;
+  const file = path.join(path.dirname(path.resolve(dir, common)), '.claude', 'session-state', `context-${role}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ role, pct, at: new Date().toISOString() }));
+}
+
 // 마더의 복구 기록은 작업 기록(ledger.md) 하나다. 따로 복구 파일을 두지 않는다.
 const recordPath = (p) => path.join(p.dir, 'ledger.md');
 const snapshotPath = (p) => path.join(p.dir, `M-${p.key}.snapshot.json`);
@@ -150,6 +165,19 @@ function handle(event, input) {
   }
 
   if (isSub(input.agent_type)) return null;
+  if (!input.agent_type && !input.agent_id) {
+    // 시작 폴더의 표식이 A·B 면 지금 폴더가 어디든 기록만 한다
+    const worker = sessionRole(input.transcript_path, p.cwd);
+    if (WORKERS.includes(worker.role)) {
+      if (event === 'stop') {
+        const m = measure(input.transcript_path);
+        recordWorker(worker, m ? m.pct : UNMEASURED);
+      } else if (event === 'sessionstart' && RESET_SOURCES.includes(input.source)) {
+        recordWorker(worker, UNMEASURED); // 새 세션·압축·초기화 전의 값은 현재 값이 아니다
+      }
+      return null;
+    }
+  }
   const role = roleOf(input, p, state);
   if (role !== 'M') return null; // 마더만 대상이다. C와 미등록 세션에는 적용하지 않는다
 

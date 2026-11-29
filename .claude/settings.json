@@ -29,7 +29,7 @@
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/context.js", "precompact"], "timeout": 10 }] }
     ],
     "SessionStart": [
-      { "matcher": "compact|clear", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/context.js", "sessionstart"], "timeout": 10 }] }
+      { "matcher": "startup|compact|clear", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/context.js", "sessionstart"], "timeout": 10 }] }
     ],
     "PreToolUse": [
       {

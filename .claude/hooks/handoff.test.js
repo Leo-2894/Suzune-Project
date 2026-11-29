@@ -87,6 +87,31 @@ for (const command of ['& gh.exe pr comment 1 -b x', "$m = @'\n본문 \" '\n'@\n
   ok(blocked(stop([prompt(), post(command, undefined, undefined, 'PowerShell')])), `게시다(PowerShell): ${command}`);
 ok(blocked(stop([prompt(), post(), done('Bash', { command: 'ls' }), done('Read', { file_path: 'x' }), done('mcp__x__other', {}), text()])), '게시 뒤 다른 도구만 부르면 차단');
 
+// ---- PR #51 O-12: 드문 형태의 게시도 놓치지 않는다 ----
+for (const command of [
+  'gh pr comment 1 -b "$(du -h dist | tail -1)"', 'gh pr comment 1 -b "$(grep -h TODO f)"', 'gh pr create -t t -b $(grep -h TODO f)', 'gh pr comment 1 -b "`grep -h TODO f`"',
+  'x=$((n << shift))\ngh pr comment 1 -b x', 'echo "$((n << shift))"\ngh pr comment 1 -b x', '(( n = n << shift ))\ngh pr comment 1 -b x',
+  'x=$(cat <<EOF\nbody\nEOF)\ngh pr comment 1 -b "$x"', 'x="$(cat <<-EOF\n\tbody\n\tEOF)"; gh pr comment 1 -b "$x"',
+  "echo $'a\\'b'; gh pr comment 1 -b x", "bash <<'EOF'\ngh pr comment 1 -b x\nEOF", 'cd y && sh -s <<EOF\necho a\ngh pr create -t t\nEOF', '/bin/bash <<EOF\ngh pr comment 1\nEOF',
+  "echo it's\ngh pr comment 1 -b x", // 해석이 닫히지 않으면 원문으로 본다
+]) ok(blocked(stop([prompt(), post(command)])), `게시다(O-12): ${command}`);
+for (const command of [
+  "& {# don't\ngh pr comment 1 -b x\n}", '$a = “it\'s”; gh pr comment 1 -b x', 'Write-Output ‘a’’b’; gh pr create -t t', "$m = @' \ndon't\n'@\ngh pr create -b $m", '$m = @"\t\n"\n"@\ngh pr comment 1 -b $m',
+]) ok(blocked(stop([prompt(), post(command, undefined, undefined, 'PowerShell')])), `게시다(O-12, PowerShell): ${command}`);
+// 고친 해석에서도 본문의 문구는 게시가 아니다
+for (const command of ["cat <<'EOF'\nbash <<X\ngh pr comment 1\nEOF", 'x=$(cat <<EOF\ngh pr comment 1\nEOF)\necho "$x"', "echo $'; gh pr comment 1'", "bash <<'EOF'\necho 'gh pr comment 1'\nEOF",
+  'x=$((n << shift)); echo "; gh pr comment 1"', "echo $'a\\'b' \"; gh pr comment 1\"", 'cat > run.sh <<EOF\ngh pr comment 1\nEOF', 'cat docs/sh <<EOF\ngh pr comment 1\nEOF'])
+  ok(!stop([prompt(), post(command, 'text')]), `게시가 아니다: ${command}`);
+for (const command of ['Write-Output “a; gh pr comment 1”', "& {# don't\n}\nWrite-Output '; gh pr comment 1'", "$m = @' \nit's; gh pr comment 1\n'@"])
+  ok(!stop([prompt(), post(command, 'text', undefined, 'PowerShell')]), `게시가 아니다(O-12, PowerShell): ${command}`);
+
+// ---- PR #51 O-14: 해석의 가지마다 게시를 놓치거나 거짓으로 막으면 드러난다 ----
+ok(blocked(stop([prompt(), post("# 메모\ngh pr comment 1 -b x")])) && blocked(stop([prompt(), post('# 메모\ngh pr comment 1 -b x', undefined, undefined, 'PowerShell')])), '주석 다음 줄의 게시');
+ok(blocked(stop([prompt(), post('echo "결과: `gh pr comment 1 -b x`"')])), '큰따옴표 안의 역따옴표');
+ok(blocked(stop([prompt(), post('cat <<-EOF\n\tbody\n\tEOF\ngh pr comment 1 -b x')])), '탭 heredoc 뒤의 게시');
+ok(!stop([prompt(), post('cat <<-EOF\n\tgh pr comment 1\n\tEOF\necho done', 'text')]), '탭 heredoc 끝을 찾으면 본문은 게시가 아니다');
+ok(blocked(stop([prompt(), post('x="$( (cd y && echo z); gh pr comment 1 -b x )"')])), '치환 안의 괄호 깊이');
+
 // ---- LP-02 ----
 const unsent = () => [prompt(), post()];
 ok(!stop(unsent(), { stop_hook_active: true }), 'stop_hook_active');
@@ -112,6 +137,10 @@ ok(blocked(stop([plain, post()])) && !stop([plain, post(), plain, text()]), 'tur
 ok(blocked(handle({ transcript_path: write([prompt({ cwd: dirs.B }), post()]), cwd: outside })), '평가용 폴더로 옮겨도 B');
 ok(!handle({ transcript_path: write([prompt({ cwd: dirs.M }), post()]), cwd: outside }), '처음 폴더가 M');
 ok(!handle({ transcript_path: write([prompt({ cwd: outside }), post()]), cwd: outside }), '표식이 어디에도 없다');
+// PR #51 O-1: 지금 폴더가 다른 역할의 폴더여도 시작 폴더의 역할로 판단한다
+const from = (start, now) => handle({ transcript_path: write([{ type: 'queue-operation' }, prompt({ cwd: dirs[start] }), post()]), cwd: dirs[now] });
+for (const role of ['A', 'B']) for (const now of ['M', 'C', 'none']) ok(blocked(from(role, now)), `시작 ${role}, 지금 ${now}`);
+for (const start of ['M', 'C', 'none']) for (const now of ['A', 'B']) ok(!from(start, now), `시작 ${start}, 지금 ${now}`);
 
 // ---- 명령으로 실행: 오류가 세션을 가두지 않는다 ----
 const cli = (stdin) => execFileSync(process.execPath, [path.join(__dirname, 'handoff.js')], { input: stdin, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dirs.A } });
