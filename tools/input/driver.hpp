@@ -1,11 +1,14 @@
 #pragma once
-// 시험 앱에 실제 키보드·마우스 입력을 보내는 도구(Issue #50 범위 8)의 안전 조건과 단계. Win32 를 쓰지 않아 가짜 OS 로 검사한다.
+// 시험 앱에 실제 키보드·마우스 입력을 보내는 도구(Issue #50 범위 8, #52 범위 3)의 안전 조건과 단계. Win32 를 쓰지 않아 가짜 OS 로 검사한다.
 // 조건: 사용자 입력이 5분 이상 없을 때만 시작, 매 입력 직전에 전경 창(단추를 누를 때는 그 자리의 창도)이 시험 프로세스인지 확인,
-// 우리가 보낸 것이 아닌 입력이 생기면 즉시 중단, 중단할 때 누른 키·단추를 모두 뗀다. 사용자 입력의 내용은 읽지 않는다(시작 전에는 마지막 입력 시각, 시험 중에는 도구 표시의 유무만 본다).
+// 우리가 보낸 것이 아닌 입력이 생기거나 감시를 믿을 수 없으면 즉시 중단, 화면 밖 좌표는 거절, 중단할 때 누른 키·단추를 모두 떼고 남으면 알린다.
+// 사용자 입력의 내용은 읽지 않는다(마지막 입력 시각과 도구 표시의 유무만 본다).
 #include <cstdlib>
 #include <functional>
+#include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace inputdriver {
@@ -14,6 +17,8 @@ constexpr unsigned long long kIdleMs = 5 * 60 * 1000;
 constexpr unsigned kVkShift = 0x10, kVkHangul = 0x15;
 constexpr unsigned kPaceMs = 25;    // 입력 사이 간격
 constexpr unsigned kPollMs = 50;    // 기다리는 동안 확인 간격
+constexpr unsigned kSettleMs = 50;  // 뗀 뒤 눌림 상태를 읽기까지
+constexpr int kCatchUps = 4;        // 감시가 마지막 입력을 따라오기를 kPollMs 씩 기다리는 횟수
 
 struct Event {
     enum Kind { KeyDown, KeyUp, Char, MouseMove, ButtonDown, ButtonUp } kind;
@@ -23,14 +28,23 @@ struct Event {
 
 struct Os {
     std::function<unsigned long long()> now;              // 밀리초
-    std::function<unsigned long long()> lastInput;        // 마지막 입력 시각(now 와 같은 시계). 시작 조건에만 쓴다
+    std::function<bool(unsigned long long&)> lastInput;   // 마지막 입력 시각(now 와 같은 시계). 읽지 못하면 false
+    std::function<unsigned long long()> lastSeen;         // 감시가 마지막으로 입력을 본 시각(감시를 건 시각부터)
     std::function<bool()> foreignInput;                   // 시작한 뒤 도구의 표시가 없는 입력이 들어온 적이 있는가
     std::function<unsigned long()> foregroundPid;
     std::function<unsigned long(int, int)> pidAt;         // 그 점을 누르면 받는 창의 프로세스
+    std::function<bool(int, int)> onScreen;               // 그 점이 어느 모니터 안인가
+    std::function<bool(const Event&)> down;               // 그 키(KeyDown)·왼쪽 단추(ButtonDown)가 지금 눌려 있는가
     std::function<int()> hangulMode;                      // 전경 창의 한/영: 1 한글, 0 영문, -1 알 수 없음
     std::function<void(unsigned)> sleep;
     std::function<bool(const Event&)> send;
 };
+
+// OS 의 32비트 입력 시각을 64비트 시계로 옮긴다. 시계보다 앞선 값은 방금으로 본다.
+inline unsigned long long tickTime(unsigned long long now, unsigned tick) {
+    const unsigned ago = static_cast<unsigned>(now) - tick;
+    return ago > 0x80000000u ? now : now - ago;
+}
 
 struct Step {
     enum Kind { Keys, Click, Drag, Text, Hangul, Wait } kind;
@@ -40,15 +54,19 @@ struct Step {
     unsigned ms = 0;
 };
 
-enum class Result { Done = 0, Usage = 1, NotIdle = 2, NotForeground = 3, UserInput = 4, SendFailed = 5, Unsupported = 6 };
+enum class Result { Done = 0, Usage = 1, NotIdle = 2, NotForeground = 3, UserInput = 4, SendFailed = 5, Unsupported = 6, OffScreen = 7, WatchLost = 8, Stuck = 9 };
 inline const char* name(Result r) {
     switch (r) {
         case Result::Done: return "done"; case Result::Usage: return "usage"; case Result::NotIdle: return "not-idle"; case Result::NotForeground: return "not-foreground";
         case Result::UserInput: return "user-input"; case Result::SendFailed: return "send-failed"; case Result::Unsupported: return "unsupported";
+        case Result::OffScreen: return "off-screen"; case Result::WatchLost: return "watch-lost"; case Result::Stuck: return "stuck";
     }
     return "?";
 }
-struct Report { Result result = Result::Done; size_t step = 0, sent = 0; bool imeChanged = false; };  // step: 중단한 단계(0부터)
+struct Report {
+    Result result = Result::Done; size_t step = 0, sent = 0; bool imeChanged = false;  // step: 중단한 단계(0부터)
+    unsigned stuck = 0; Result cause = Result::Done;  // stuck: 떼지 못했거나 눌린 채인 키·단추 수. 있으면 result 는 Stuck, 중단 이유는 cause
+};
 
 // ---- 단계 해석 ----
 inline bool parseKey(const std::string& text, unsigned& vk) {
@@ -105,38 +123,83 @@ inline bool parseSteps(const std::vector<std::string>& w, std::vector<Step>& out
 class Driver {
 public:
     Driver(Os os, std::set<unsigned long> pids) : os_(std::move(os)), pids_(std::move(pids)) {}
-    // 중단이든 정상 종료든 돌아올 때는 누른 키·단추가 없다. 여러 번 불러도 된다(콘솔 닫기 처리에서도 부른다).
-    void releaseAll() {
-        while (!held_.empty()) { Event up = held_.back(); held_.pop_back(); up.kind = up.kind == Event::KeyDown ? Event::KeyUp : Event::ButtonUp; os_.send(up); }
-    }
+    // 콘솔 종료 처리(다른 스레드)에서 부른다: 누른 것을 떼고, 이 뒤로는 아무것도 보내지 않는다.
+    void stop() { std::lock_guard<std::mutex> hold(lock_); stopped_ = true; release(); }
+    // 중단이든 정상 종료든 돌아올 때는 누른 키·단추를 뗀 뒤다. 떼지 못한 것은 stuck 으로 알린다.
     Report run(const std::vector<Step>& steps) {
         Report r;
-        if (os_.now() - os_.lastInput() < kIdleMs) { r.result = Result::NotIdle; return r; }
+        for (; r.step < steps.size(); ++r.step) {  // 화면 밖 좌표가 하나라도 있으면 아무것도 보내지 않는다
+            const Step& s = steps[r.step];
+            if (((s.kind == Step::Click || s.kind == Step::Drag) && !os_.onScreen(s.x, s.y)) || (s.kind == Step::Drag && !os_.onScreen(s.x2, s.y2))) { r.result = Result::OffScreen; return r; }
+        }
+        r.step = 0;
+        unsigned long long last = 0;
+        if (!os_.lastInput(last)) { r.result = Result::Unsupported; return r; }
+        const unsigned long long now = os_.now();  // 마지막 입력 시각을 먼저 읽는다(순서가 바뀌면 방금 입력이 시계보다 뒤가 된다)
+        if (now < last || now - last < kIdleMs) { r.result = Result::NotIdle; return r; }
         for (; r.step < steps.size() && r.result == Result::Done; ++r.step) r.result = one(steps[r.step], r);
         if (r.result != Result::Done) --r.step;
-        releaseAll();
+        { std::lock_guard<std::mutex> hold(lock_); release(); }
+        if (!pressed_.empty()) {
+            os_.sleep(kSettleMs);
+            std::lock_guard<std::mutex> hold(lock_);
+            for (const Key& k : pressed_) if (failed_.count(k) || os_.down(Event{k.first, k.second})) ++r.stuck;
+        }
+        if (r.stuck) { r.cause = r.result; r.result = Result::Stuck; }
         return r;
     }
 
 private:
+    using Key = std::pair<Event::Kind, unsigned>;  // 누른 것: KeyDown + 가상 키, ButtonDown + 0
+    // lock_ 을 쥐고 부른다
+    void release() {
+        while (!held_.empty()) {
+            Event up = held_.back(); held_.pop_back(); const Key k{up.kind, up.vk};
+            up.kind = up.kind == Event::KeyDown ? Event::KeyUp : Event::ButtonUp;
+            if (!os_.send(up)) failed_.insert(k);
+        }
+    }
+    // 감시가 살아 있는가: OS 가 아는 마지막 입력을 감시도 봤어야 한다. 늦게 따라오는 것은 잠깐 기다린다.
+    bool watched() {
+        for (int tries = 0;; ++tries) {
+            unsigned long long last = 0;
+            if (!os_.lastInput(last)) return false;
+            if (last <= os_.lastSeen()) return true;
+            if (tries == kCatchUps) return false;
+            os_.sleep(kPollMs);
+        }
+    }
+    // 감시를 먼저 본다: 따라온 감시가 알리는 다른 입력까지 반영된 뒤에 묻는다
+    Result listen() {
+        if (!watched()) return os_.foreignInput() ? Result::UserInput : Result::WatchLost;
+        return os_.foreignInput() ? Result::UserInput : Result::Done;
+    }
     Result check() {
-        if (os_.foreignInput()) return Result::UserInput;
-        if (!pids_.count(os_.foregroundPid())) return Result::NotForeground;
-        return Result::Done;
+        const Result heard = listen();
+        if (heard != Result::Done) return heard;
+        return pids_.count(os_.foregroundPid()) ? Result::Done : Result::NotForeground;
     }
     Result put(const Event& e, Report& r) {
-        Result c = check();
-        if (c != Result::Done) return c;
-        if (e.kind == Event::ButtonDown && !pids_.count(os_.pidAt(e.x, e.y))) return Result::NotForeground;
-        if (!os_.send(e)) return Result::SendFailed;
-        ++r.sent;
-        if (e.kind == Event::KeyDown || e.kind == Event::ButtonDown) held_.push_back(e);
-        if (e.kind == Event::KeyUp || e.kind == Event::ButtonUp)
-            for (size_t i = held_.size(); i-- > 0;) if ((held_[i].kind == Event::KeyDown) == (e.kind == Event::KeyUp) && held_[i].vk == e.vk) { held_.erase(held_.begin() + i); break; }
+        {
+            std::lock_guard<std::mutex> hold(lock_);
+            if (stopped_) return Result::UserInput;
+            const Result c = check();
+            if (c != Result::Done) return c;
+            if ((e.kind == Event::MouseMove || e.kind == Event::ButtonDown) && !os_.onScreen(e.x, e.y)) return Result::OffScreen;
+            if (e.kind == Event::ButtonDown && !pids_.count(os_.pidAt(e.x, e.y))) return Result::NotForeground;
+            if (!os_.send(e)) return Result::SendFailed;
+            ++r.sent;
+            if (e.kind == Event::KeyDown || e.kind == Event::ButtonDown) { held_.push_back(e); pressed_.insert({e.kind, e.vk}); }
+            if (e.kind == Event::KeyUp || e.kind == Event::ButtonUp)
+                for (size_t i = held_.size(); i-- > 0;) if ((held_[i].kind == Event::KeyDown) == (e.kind == Event::KeyUp) && held_[i].vk == e.vk) { held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i)); break; }
+        }
         return pause(kPaceMs);
     }
-    Result pause(unsigned ms) {  // 기다리는 동안에도 사용자 입력을 본다(전경은 다음 입력 직전에 본다)
-        for (unsigned left = ms; left;) { const unsigned slice = left < kPollMs ? left : kPollMs; os_.sleep(slice); left -= slice; if (os_.foreignInput()) return Result::UserInput; }
+    Result pause(unsigned ms) {  // 기다리는 동안에도 사용자 입력과 감시를 본다(전경은 다음 입력 직전에 본다)
+        for (unsigned left = ms; left;) {
+            const unsigned slice = left < kPollMs ? left : kPollMs; os_.sleep(slice); left -= slice;
+            const Result heard = listen(); if (heard != Result::Done) return heard;
+        }
         return Result::Done;
     }
     Result tap(const std::vector<unsigned>& keys, Report& r) {
@@ -178,7 +241,10 @@ private:
         return x;
     }
     Os os_; std::set<unsigned long> pids_;
+    std::mutex lock_;          // stop() 과 보내기가 겹치지 않게: 보냄·눌린 목록·stopped_
+    bool stopped_ = false;
     std::vector<Event> held_;
+    std::set<Key> pressed_, failed_;
 };
 
 }  // namespace inputdriver
