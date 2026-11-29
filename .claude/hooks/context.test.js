@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
 const { handle, measure } = require('./context.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-test-'));
@@ -101,6 +102,81 @@ start('c2', 'C');
 handle('prompt', { session_id: 'c2', cwd: tmp, prompt: '마더의 시작 프롬프트는 "너는 이 프로젝트의 세션 M(마더)다."로 시작한다.' });
 assert.strictEqual(role('c2'), 'C');
 assert.strictEqual(stop('c2', transcript('c2', 800000)), null);
+
+// ---- A·B 점유율 기록(Issue #52 CTX-01): 기준 폴더의 session-state 에 역할, 점유율, 측정 시각만 남기고 막지 않는다 ----
+const base = path.join(tmp, 'base');
+const git = (...args) => execFileSync('git', ['-C', base, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' });
+fs.mkdirSync(base);
+git('init', '-q');
+git('commit', '-q', '--allow-empty', '-m', 'init');
+const folders = { M: base };
+for (const role of ['A', 'B', 'C', 'none']) {
+  folders[role] = path.join(tmp, `wt-${role}`);
+  git('worktree', 'add', '-q', '--detach', folders[role]);
+}
+for (const role of ['M', 'A', 'B', 'C']) {
+  fs.mkdirSync(path.join(folders[role], '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(folders[role], '.claude', 'session-role'), `${role}\n`);
+}
+const records = path.join(base, '.claude', 'session-state');
+const recordFile = (role) => path.join(records, `context-${role}.json`);
+const recorded = (role) => (fs.existsSync(recordFile(role)) ? JSON.parse(fs.readFileSync(recordFile(role), 'utf8')) : null);
+const forget = () => fs.rmSync(records, { recursive: true, force: true });
+// 시작 폴더(start)가 기록 첫머리에 남은 세션 기록
+const session = (start, tokens, model, extra) => {
+  const file = transcript(`w${start}${tokens}`, tokens, model, extra);
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'queue-operation' })}\n${JSON.stringify({ type: 'attachment', cwd: folders[start] })}\n${fs.readFileSync(file, 'utf8')}`);
+  return file;
+};
+const worker = (event, start, now, extra = {}) => handle(event, { session_id: `w-${start}`, cwd: folders[now], transcript_path: session(start, 421000), ...extra });
+
+for (const role of ['A', 'B']) {
+  assert.strictEqual(worker('stop', role, role), null);
+  const r = recorded(role);
+  assert.deepStrictEqual(Object.keys(r), ['role', 'pct', 'at']);
+  assert.deepStrictEqual([r.role, r.pct], [role, 42.1]);
+  assert.ok(Math.abs(Date.now() - Date.parse(r.at)) < 60000);
+  // 기준을 넘어도, 훅이 이어 붙인 턴이어도 막지 않고 마지막 값을 남긴다
+  assert.strictEqual(worker('stop', role, role, { transcript_path: session(role, 880000), stop_hook_active: true }), null);
+  assert.strictEqual(recorded(role).pct, 88);
+  // 측정 실패: 모르는 모델, 압축 직후 응답 전, 없는 기록
+  for (const bad of [session(role, 500000, 'my-gateway-model'), session(role, 700000, undefined, [JSON.stringify({ type: 'system', subtype: 'compact_boundary' })]), path.join(tmp, 'missing.jsonl'), undefined]) {
+    worker('stop', role, role);
+    assert.strictEqual(worker('stop', role, role, { transcript_path: bad }), null);
+    assert.strictEqual(recorded(role).pct, '측정 불가', String(bad));
+  }
+  // 압축·초기화 직후에는 이전 값을 남기지 않는다. 그 밖의 시작과 압축 직전은 기록을 건드리지 않는다
+  for (const source of ['compact', 'clear']) {
+    worker('stop', role, role);
+    assert.strictEqual(worker('sessionstart', role, role, { source }), null);
+    assert.strictEqual(recorded(role).pct, '측정 불가', source);
+  }
+  worker('stop', role, role);
+  worker('sessionstart', role, role, { source: 'resume' });
+  assert.strictEqual(worker('precompact', role, role, { trigger: 'auto' }), null);
+  assert.strictEqual(recorded(role).pct, 42.1);
+  // 지금 폴더가 다른 역할의 폴더여도 시작 폴더의 역할로 기록하고, 마더 동작(차단·복구 문구)을 하지 않는다
+  for (const now of ['M', 'C', 'none']) {
+    forget();
+    assert.strictEqual(worker('stop', role, now, { transcript_path: session(role, 880000) }), null, now);
+    assert.strictEqual(recorded(role).pct, 88, now);
+    assert.strictEqual(worker('sessionstart', role, now, { source: 'clear' }), null, now);
+  }
+}
+// M·C·표식 없음과 하위 에이전트는 이 경로로 기록하지 않는다
+forget();
+for (const start of ['M', 'C', 'none']) for (const now of ['A', 'B']) { worker('stop', start, now); worker('sessionstart', start, now, { source: 'clear' }); }
+for (const extra of [{ agent_type: 'general-purpose' }, { agent_id: 'x', agent_type: 'Explore' }, { agent_id: 'x' }, { agent_type: 'planner' }, { agent_type: 'mother' }, { agent_type: 'a-worker' }]) worker('stop', 'A', 'A', extra);
+assert.deepStrictEqual(['A', 'B', 'M', 'C'].map(recorded), [null, null, null, null]);
+// 마더 시작 폴더의 마더 동작은 그대로다
+assert.strictEqual(worker('stop', 'M', 'M', { transcript_path: session('M', 880000) }).decision, 'block');
+assert.deepStrictEqual(['A', 'B'].map(recorded), [null, null]);
+// 쓸 수 없어도 세션을 막지 않는다(명령으로 실행: 종료 0, 출력 없음)
+forget();
+fs.mkdirSync(path.dirname(records), { recursive: true });
+fs.writeFileSync(records, 'not a folder');
+const cli = spawnSync(process.execPath, [path.join(__dirname, 'context.js'), 'stop'], { input: JSON.stringify({ cwd: folders.A, transcript_path: session('A', 880000) }), encoding: 'utf8' });
+assert.deepStrictEqual([cli.status, cli.stdout], [0, '']);
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('context.test.js: 통과');
