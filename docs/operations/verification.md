@@ -13,6 +13,7 @@
 | Ollama 공급자 자동 검사 | `build.cmd`의 `chat_tests`(가짜 HTTP 계층, 실제 호출 없음) | `src/chat.hpp` 공급자를 바꾼 PR |
 | 상태 오버레이 자동 검사 | `build.cmd`의 `overlay_tests`(잔액 해석·조회 주기·측정 시각·오래됨 표시·토큰 합계·행 구성·단축키, 가짜 HTTP·가짜 시계), `overlay_window_tests`(돌아오지 않는 측정에서 종료 시간 상한. 검사 동안 오버레이 창이 잠깐 보인다)와 `transport_tests`(잔액 GET·`Retry-After`·리디렉션 금지, 로컬 서버) | `src/overlay_*.hpp`, `src/winhttp.hpp`를 바꾼 PR. 사용자 확인 절차는 [상태 오버레이](status-overlay.md#사용자-확인-절차-ovl-010203080911) |
 | 투명 모드 자동 검사 | `build.cmd`의 `fm_tests`(전환·복귀·실패·겹친 요청, 대화·토큰 연속, 배치, 아바타 자리, 명령, 단축키 해석. 창을 만들지 않는다), `fm_window_tests`(창을 옮기는 중의 전환 요청, 창 순서, 켜진 동안만의 단축키 등록, 아바타 끌기), `zorder_tests`(두 스레드의 동시 창 올리기), `fm_overlay_tests`(끈 뒤 오버레이의 항상 위 복원 600회, 약 1분 30초)와 `overlay_window_tests`의 `/fm` 창 순서(창 검사 동안 시험 창이 잠깐 보인다) | `src/fm*.hpp`, `src/zorder.hpp`, `src/shell.hpp`를 바꾼 PR. 창 동작과 사용자 확인 절차는 [투명 모드](fm-mode.md#검증) |
+| 일본어 더빙 자동 검사 | `build.cmd`의 `dub_tests`(문장 나누기, 번역 요청 구성·1회·토큰 합계, 취소·늦은 결과, 실패 구분, 명령, 가짜 작업자 프로세스의 시간 초과·연속 실패·환경·파일 정리·종료. 실제 호출·실제 런타임 없음). 실제 런타임 확인은 [일본어 더빙](dubbing.md#검증) | `src/dub.hpp`, `src/kokoro.hpp`, `tools/kokoro/`를 바꾼 PR |
 | 입력 도구 안전 조건 | `build.cmd`의 `input_driver_tests`(가짜 OS, 실제 입력 없음). 실제 입력 확인 방법은 [입력 도구](input-tool.md) | `tools/input/`을 바꾼 PR |
 | 전달 누락 확인 훅 | `node .claude/hooks/handoff.test.js` | `.claude/hooks/`를 바꾼 PR |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |

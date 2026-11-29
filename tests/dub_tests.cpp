@@ -1,0 +1,269 @@
+// 일본어 더빙(Issue #56) 검사. 가짜 HTTP 계층, 가짜 합성기, 가짜 작업자(--fake-worker 로 띄운 이 실행 파일)만 쓴다. 실제 호출·실제 런타임 없음.
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <thread>
+#include "../src/commands.hpp"
+#include "../src/kokoro.hpp"
+
+namespace fs = std::filesystem;
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+static bool has(const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; }
+static size_t count(const std::string& s, const std::string& sub) { size_t n = 0, p = 0; while ((p = s.find(sub, p)) != std::string::npos) { ++n; p += sub.size(); } return n; }
+
+// ---- 가짜 작업자: 모드에 따라 준비 줄과 응답을 흉내 낸다. 음성 파일 내용에는 환경에 키가 있는지를 적는다 ----
+static int fakeWorker(const std::string& mode) {
+    if (mode == "hang-start") { Sleep(30000); return 0; }
+    if (mode == "not-ready") { std::printf("{\"ready\": false, \"error\": \"x\"}\n"); return 2; }
+    std::printf("{\"ready\": true}\n"); std::fflush(stdout);
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const std::string id = kokoro::topValue(line, "id");
+        std::string out;  // "out" 은 JSON 이스케이프된 경로라 \\ 를 되돌린다
+        const std::string raw = line.substr(line.find("\"out\":\"") + 7);
+        for (size_t i = 0; i < raw.size() && raw[i] != '"'; ++i) { if (raw[i] == '\\') ++i; out += raw[i]; }
+        if (mode == "exit") return 1;
+        if (mode == "hang") { Sleep(30000); return 0; }
+        if (mode == "slow") Sleep(500);
+        if (mode == "refuse") { std::printf("{\"id\": %s, \"ok\": false, \"error\": \"no phonemes\"}\n", id.c_str()); std::fflush(stdout); continue; }
+        const bool key = GetEnvironmentVariableA("OLLAMA_API_KEY", nullptr, 0) != 0;
+        const bool other = GetEnvironmentVariableA("SUZUNE_TEST_SECRET", nullptr, 0) != 0;
+        if (mode != "no-file") std::ofstream(fs::u8path(out), std::ios::binary) << "RIFF key=" << (key ? "yes" : "no") << " other=" << (other ? "yes" : "no");
+        std::printf("{\"path\": \"ok\\\\\", \"ms\": 1, \"id\": %s, \"ok\": true}\n", id.c_str()); std::fflush(stdout);
+    }
+    return 0;
+}
+
+// 가짜 합성기: 호출을 기록하고, during 이 있으면 합성하는 동안에 실행한다(늦은 결과 흉내).
+struct FakeSynth : Synth {
+    std::string why; SynthResult next{SynthResult::Err::None, "WAV", ""}; std::vector<std::string> texts; std::function<void()> during; int retries = 0;
+    std::string unavailable() override { return why; }
+    SynthResult synthesize(const std::string& t, const std::function<bool()>&) override { texts.push_back(t); if (during) during(); return next; }
+    void retry() override { ++retries; why.clear(); }
+};
+
+struct FakeHttp : HttpTransport {
+    std::vector<HttpResponse> queue; std::vector<std::string> bodies; std::function<void()> during;
+    HttpResponse post(const std::string&, const std::string& b) override {
+        bodies.push_back(b); if (during) during();
+        if (queue.empty()) return {};
+        HttpResponse r = queue.front(); queue.erase(queue.begin()); return r;
+    }
+};
+static HttpResponse said(const std::string& content, const std::string& extra = "") {
+    HttpResponse r; r.status = 200; r.body = "{\"message\":{\"content\":\"" + jsonEscape(content) + "\"}" + extra + "}"; return r;
+}
+static HttpResponse status(int code) { HttpResponse r; r.status = code; return r; }
+
+static const std::string kJa = "これは最初の文です。これは二番目の文です。";
+
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) { const std::string a = argv[i]; if (a.rfind("--fake-worker=", 0) == 0) return fakeWorker(a.substr(14)); }
+
+    // 문장 나누기
+    {
+        using dubtext::sentences;
+        CHECK(sentences(kJa).size() == 2 && sentences(kJa)[0] == "これは最初の文です。");
+        CHECK(sentences("").empty() && sentences(" \n ").empty());
+        CHECK(sentences("はい。そうね、分かったわ。").size() == 1);                       // 짧은 조각은 다음에 붙는다
+        CHECK(sentences("これは一行目の文だよ\r\nこれは二行目の文だよ").size() == 2);        // 줄바꿈에서도 자르고 줄바꿈은 넘기지 않는다
+        CHECK(!has(sentences("これは一行目の文だよ\r\nこれは二行目の文だよ")[0], "\n"));
+        std::string longText; for (int i = 0; i < 500; ++i) longText += "あ";
+        const auto parts = sentences(longText); std::string joined; for (const auto& p : parts) { CHECK(dubtext::chars(p) <= dubtext::kMaxPartChars); joined += p; }
+        CHECK(parts.size() == 5 && joined == longText);                                    // 긴 문장도 잃는 글자 없이 상한 아래로
+        std::string spaced; for (int i = 0; i < 200; ++i) spaced += "a    ";
+        for (const auto& p : sentences(spaced)) CHECK(dubtext::chars(p) <= dubtext::kMaxPartChars);  // 공백이 많아도 작업자 상한 아래
+        std::string many; for (int i = 0; i < 20; ++i) many += "これは長い返事の一文です。";
+        CHECK(sentences(many).size() == 20);                                               // 조각 수 상한 없음(뒤가 잘리지 않는다)
+        std::string comma; for (int i = 0; i < 100; ++i) comma += "あ"; comma += "、"; for (int i = 0; i < 100; ++i) comma += "い"; comma += "。";
+        CHECK(sentences(comma).size() == 2 && has(sentences(comma)[0], "、"));
+        CHECK(dubtext::hasHangul("これは한글") && dubtext::hasHangul("ㅋㅋ") && !dubtext::hasHangul(kJa + "ABC 123 漢字 …"));
+    }
+
+    // 인격 파일의 dub 구역(선택). 대화 시스템 메시지에는 들어가지 않는다.
+    const std::string base = "== name ==\nN\n== identity ==\nID\n== voice ==\nV\n== conduct ==\nC\n";
+    {
+        CHECK(parsePersona(base).ok() && parsePersona(base).dub.empty());
+        const auto st = parsePersona(base + "== dub ==\nDUB-STYLE\n");
+        CHECK(st.ok() && st.dub == "DUB-STYLE" && !has(st.system, "DUB-STYLE"));
+        CHECK(parsePersona(base + "== dub ==\na\n== dub ==\nb\n").err == PersonaState::Err::Format);
+        const auto shipped = loadPersona(PERSONAS_DIR, "suzune");
+        CHECK(shipped.ok() && !shipped.dub.empty() && !has(shipped.system, shipped.dub));
+    }
+
+    // DUB-01: 번역 요청은 같은 모델 한 번, 말투는 인격 파일에서, 맥락에 없고 토큰 합계에는 들어간다
+    {
+        FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); }, parsePersona(base + "== dub ==\nDUB-STYLE\n"));
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        f.queue = {said("한국어 답", ",\"prompt_eval_count\":10,\"eval_count\":2"), said(kJa, ",\"prompt_eval_count\":100,\"eval_count\":20")};
+        const auto r = handleInput(p, c, "Q1");
+        CHECK(r.ok && r.text == "한국어 답" && r.dub != 0 && r.dubNote.empty() && r.dubStop);
+        CHECK(f.bodies.size() == 1);  // 한국어 답을 돌려줄 때까지 번역·합성을 하지 않는다
+        CHECK(synth->texts.empty());
+        const auto t = dubTranslate(p, c, r.dub);
+        CHECK(t.ok && t.parts == 2 && f.bodies.size() == 2);
+        const std::string& b = f.bodies.back();
+        CHECK(has(b, "\"model\":\"gpt-oss:120b\"") && has(b, "DUB-STYLE") && has(b, "Japanese") && has(b, "{\"role\":\"user\",\"content\":\"한국어 답\"}"));
+        CHECK(count(b, "\"role\"") == 2 && !has(b, "Q1") && !has(b, "\"ID"));  // 대화 맥락·인격 본문 없이 번역 지시와 답만
+        CHECK(c.tokens.in == 110 && c.tokens.out == 22 && c.turns.size() == 1);
+        CHECK(dubTranslate(p, c, r.dub).cancelled && f.bodies.size() == 2);   // 답변당 한 번
+        const auto a0 = c.dub.audio(r.dub, 0), a1 = c.dub.audio(r.dub, 1);
+        CHECK(a0.ok && a0.wav == "WAV" && a1.ok && synth->texts.size() == 2 && synth->texts[0] == "これは最初の文です。");
+        CHECK(c.dub.audio(r.dub, 0).cancelled && c.dub.audio(r.dub, 2).cancelled && synth->texts.size() == 2);
+        // 다음 대화 요청에는 번역 호출의 흔적이 없다
+        f.queue = {said("두 번째")}; handleInput(p, c, "Q2");
+        CHECK(!has(f.bodies.back(), "これは") && !has(f.bodies.back(), "DUB-STYLE") && !has(f.bodies.back(), "Japanese"));
+        // dub 구역이 없는 인격도 기본 번역 지시로 동작한다
+        FakeHttp g; OllamaProvider q(g, [] { return std::string("sk-test"); }, parsePersona(base));
+        g.queue = {said(kJa)}; CHECK(q.translate("안녕").ok && has(g.bodies.back(), jsonEscape(kTranslateInstruction)));
+    }
+
+    // DUB-02: 새 입력, 중단, /reset, /dubOff 는 이전 더빙을 버린다. 늦은 결과는 나가지 않는다.
+    {
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth; MockProvider p(false);
+        for (const char* cancelBy : {"새 말", "//새 말", "/reset", "/초기화", "/dubOff"}) {
+            c.dub.on = true;
+            const auto r = handleInput(p, c, "Q"); CHECK(r.dub != 0 && dubTranslate(p, c, r.dub).ok);
+            const auto next = handleInput(p, c, cancelBy); CHECK(next.dubStop);
+            CHECK(c.dub.audio(r.dub, 0).cancelled);
+            c.resetPending = false;
+        }
+        c.dub.on = true;
+        // 다른 명령은 재생을 끊지 않는다
+        auto r = handleInput(p, c, "Q"); CHECK(dubTranslate(p, c, r.dub).ok);
+        for (const char* keep : {"/help", "/cm", "/n", "/2dOff", "/fm"}) CHECK(!handleInput(p, c, keep).dubStop);
+        CHECK(c.dub.audio(r.dub, 0).ok);
+        // 중단 단추(cancel)
+        r = handleInput(p, c, "Q"); c.dub.cancel(); CHECK(dubTranslate(p, c, r.dub).cancelled);
+        // 합성 중에 취소되면 결과를 버린다
+        r = handleInput(p, c, "Q"); CHECK(dubTranslate(p, c, r.dub).ok);
+        synth->during = [&] { c.dub.cancel(); };
+        auto late = c.dub.audio(r.dub, 0); CHECK(!late.ok && late.cancelled && late.wav.empty()); synth->during = nullptr;
+        // 번역 중에 취소되면 결과를 버린다(사용량은 센다)
+        FakeHttp f; OllamaProvider q(f, [] { return std::string("sk-test"); });
+        f.queue = {said("답")}; r = handleInput(q, c, "Q");
+        const int before = c.tokens.responses;
+        f.queue = {said(kJa)}; f.during = [&] { c.dub.cancel(); };
+        const auto t = dubTranslate(q, c, r.dub); CHECK(!t.ok && t.cancelled && c.tokens.responses == before + 1);
+        CHECK(c.dub.audio(r.dub, 0).cancelled);
+        // 답을 기다리는 사이에 취소된 입력은 예약하지 않는다
+        f.during = [&] { c.dub.cancel(); }; f.queue = {said("답")};
+        CHECK(handleInput(q, c, "Q").dub == 0);
+    }
+
+    // DUB-03: 번역 실패·합성 실패·런타임 없음·시간 초과를 구분한다. 한국어 답은 그대로이고, 꺼짐·런타임 없음에서는 번역 호출이 0회다
+    {
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); });
+        auto fail = [&](HttpResponse tr, const char* want) {
+            f.bodies.clear(); f.queue = {said("답"), tr};
+            const auto r = handleInput(p, c, "Q"); CHECK(r.ok && r.text == "답");
+            const auto t = dubTranslate(p, c, r.dub);
+            CHECK(!t.ok && !t.cancelled && has(t.error, "번역 실패") && has(t.error, want) && f.bodies.size() == 2);  // 자동 재시도 없음
+        };
+        fail(status(429), "한도 초과"); fail(status(402), "잔액 부족"); fail(status(500), "서버 오류");
+        { HttpResponse to; to.err = HttpResponse::Err::Timeout; fail(to, "시간 초과"); }
+        fail(said(""), "비어"); fail(said("  \n "), "비어"); fail(said("これは 한글 です。"), "한글"); fail(said("途中", ",\"done_reason\":\"length\""), "잘렸어");
+        CHECK(synth->texts.empty());
+        for (auto kind : {std::make_pair(SynthResult::Err::Failed, "합성 실패"), std::make_pair(SynthResult::Err::Timeout, "합성 시간 초과"), std::make_pair(SynthResult::Err::Missing, "음성 없음")}) {
+            f.queue = {said("답"), said(kJa)}; const auto r = handleInput(p, c, "Q"); CHECK(dubTranslate(p, c, r.dub).ok);
+            synth->next = {kind.first, "", "이유"}; const auto a = c.dub.audio(r.dub, 0);
+            CHECK(!a.ok && !a.cancelled && a.error == std::string(kind.second) + ": 이유");
+        }
+        // 대화 실패에는 더빙이 없다
+        f.queue = {status(500)}; { const auto r = handleInput(p, c, "Q"); CHECK(!r.ok && r.dub == 0 && r.dubNote.empty()); }
+        // 런타임 없음: 이유를 알리고 번역하지 않는다
+        synth->why = "런타임 없음."; f.bodies.clear(); f.queue = {said("답")};
+        { const auto r = handleInput(p, c, "Q"); CHECK(r.ok && r.dub == 0 && r.dubNote == "음성 없음: 런타임 없음." && f.bodies.size() == 1); }
+        // 답을 받은 뒤에 합성기가 꺼져도 번역하지 않는다
+        synth->why.clear(); f.bodies.clear(); f.queue = {said("답")};
+        { const auto r = handleInput(p, c, "Q"); synth->why = "꺼짐"; const auto t = dubTranslate(p, c, r.dub); CHECK(!t.ok && has(t.error, "음성 없음") && f.bodies.size() == 1); }
+        synth->why.clear();
+        // 합성기가 없는 실행
+        { CommandContext n; MockProvider m(false); const auto r = handleInput(m, n, "Q"); CHECK(r.ok && r.dub == 0 && r.dubNote.empty()); }
+    }
+
+    // DUB-04: /dubOn·/dubOff. 모델을 부르지 않고, 목록에 있고, 시스템 안내는 더빙하지 않는다
+    {
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); });
+        CHECK(c.dub.on);  // 기본 켜짐
+        CHECK(has(handleInput(p, c, "/cm").text, "/dubOn") && has(handleInput(p, c, "/cm").text, "/dubOff") && has(handleInput(p, c, "/cm").text, "일본어 더빙: 켜짐"));
+        const auto off = handleInput(p, c, "/DUBOFF"); CHECK(off.ok && off.system && off.dub == 0 && !c.dub.on && has(handleInput(p, c, "/help").text, "일본어 더빙: 꺼짐"));
+        f.queue = {said("답")};
+        const auto r = handleInput(p, c, "Q"); CHECK(r.ok && r.dub == 0 && r.dubNote.empty() && f.bodies.size() == 1);  // 꺼짐: 번역 호출 0회
+        CHECK(dubTranslate(p, c, 1).cancelled && f.bodies.size() == 1);
+        synth->why = "연속 실패"; const auto on = handleInput(p, c, "/dubOn"); CHECK(on.ok && on.system && c.dub.on && synth->retries == 1);
+        for (const char* in : {"/help", "/cm", "/xxx", "/test", "/reset", "확인", "/debug-no"}) { const auto s = handleInput(p, c, in); CHECK(s.system && s.dub == 0 && s.dubNote.empty()); }
+        CHECK(f.bodies.size() == 1 && synth->texts.empty());
+    }
+
+    // DUB-05: 작업자 프로세스(가짜). 파일은 읽는 즉시 지우고, 환경에 키가 없고, 실패는 구분되며, 앱과 함께 끝난다.
+    {
+        _putenv_s("OLLAMA_API_KEY", "sk-env-fake"); _putenv_s("SUZUNE_TEST_SECRET", "x");
+        wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const fs::path root = fs::temp_directory_path() / L"suzune_dub_테스트"; std::error_code ec; fs::remove_all(root, ec);
+        auto make = [&](const std::string& mode, DWORD startMs = 5000, DWORD synthMs = 3000) {
+            kokoro::Kokoro::Config cfg; cfg.runtime = root / L"runtime"; cfg.outBase = root / L"out";
+            cfg.command = L"\"" + std::wstring(self) + L"\" --fake-worker=" + std::wstring(mode.begin(), mode.end());
+            cfg.startupMs = startMs; cfg.synthMs = synthMs;
+            return std::make_unique<kokoro::Kokoro>(cfg);
+        };
+        const fs::path mine = root / L"out" / std::to_wstring(GetCurrentProcessId());
+        auto filesLeft = [&] { size_t n = 0; for (const auto& e : fs::directory_iterator(mine, ec)) if (e.path().filename() != L"lock") ++n; return n; };
+        const auto never = [] { return false; };
+        using E = SynthResult::Err;
+        {
+            auto k = make("ok");
+            const auto a = k->synthesize(kJa, never), b = k->synthesize(kJa, never);
+            CHECK(a.err == E::None && a.wav == "RIFF key=no other=no" && b.err == E::None && k->starts() == 1 && filesLeft() == 0);
+            CHECK(k->synthesize(kJa, [] { return true; }).err == E::Cancelled);
+            k->shutdown(); CHECK(!fs::exists(mine) && k->synthesize(kJa, never).err == E::Cancelled && k->starts() == 1);
+        }
+        {   // 문장 하나를 못 읽은 것은 작업자를 살려 둔다
+            auto k = make("refuse");
+            for (int i = 0; i < 4; ++i) CHECK(k->synthesize(kJa, never).err == E::Failed);
+            CHECK(k->starts() == 1 && k->unavailable().empty());
+        }
+        {   // 시간 초과는 구분되고, 연속 3회면 끈다. /dubOn(retry) 으로 다시 켠다
+            auto k = make("hang", 5000, 300);
+            for (int i = 0; i < 3; ++i) { CHECK(k->unavailable().empty()); CHECK(k->synthesize(kJa, never).err == E::Timeout); }
+            CHECK(has(k->unavailable(), "연속") && k->synthesize(kJa, never).err == E::Missing && k->starts() == 3 && filesLeft() == 0);
+            k->retry(); CHECK(k->unavailable().empty());
+        }
+        {   // 시작이 멈추면 한 번에 끈다
+            auto k = make("hang-start", 300);
+            CHECK(k->synthesize(kJa, never).err == E::Timeout && has(k->unavailable(), "연속") && k->starts() == 1);
+        }
+        for (const char* mode : {"exit", "not-ready", "no-file"}) { auto k = make(mode); const auto r = k->synthesize(kJa, never); CHECK(r.err == E::Failed && r.wav.empty() && !r.detail.empty()); }
+        {   // 종료는 합성이 끝나기를 기다리지 않는다
+            auto k = make("hang", 5000, 20000);
+            SynthResult r; std::thread t([&] { r = k->synthesize(kJa, never); });
+            Sleep(500); const ULONGLONG start = GetTickCount64(); k->shutdown(); t.join();
+            CHECK(GetTickCount64() - start < 5000 && r.err == E::Cancelled && !fs::exists(mine));
+        }
+        {   // 런타임이 없으면 작업자를 띄우지 않는다
+            kokoro::Kokoro::Config cfg; cfg.runtime = root / L"none"; cfg.worker = root / L"none.py"; cfg.outBase = root / L"out";
+            kokoro::Kokoro k(cfg);
+            CHECK(has(k.unavailable(), "런타임 없음") && k.synthesize(kJa, never).err == E::Missing && k.starts() == 0);
+        }
+        {   // 시작할 때 앞선 실행이 남긴 폴더는 지우고, 실행 중인 다른 앱의 폴더는 둔다
+            const fs::path stale = root / L"out" / L"1", live = root / L"out" / L"2";
+            fs::create_directories(stale); fs::create_directories(live);
+            std::ofstream(stale / L"lock") << ""; std::ofstream(stale / L"dub-1.wav") << "old"; std::ofstream(live / L"dub-1.wav") << "busy";
+            HANDLE held = CreateFileW((live / L"lock").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+            { kokoro::OutDir d(root / L"out"); CHECK(!fs::exists(stale) && fs::exists(live / L"dub-1.wav") && fs::exists(d.path())); }
+            CloseHandle(held);
+        }
+        CHECK(kokoro::topValue(R"({"path":"a\"ok","x":{"ok":false},"ok": true,"id": 7})", "ok") == "true");
+        CHECK(kokoro::topValue(R"({"id": 7})", "id") == "7" && kokoro::topValue("garbage", "id").empty());
+        fs::remove_all(root, ec);
+        _putenv_s("OLLAMA_API_KEY", ""); _putenv_s("SUZUNE_TEST_SECRET", "");
+    }
+
+    std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
+    return failures ? 1 : 0;
+}

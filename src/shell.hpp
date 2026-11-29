@@ -7,6 +7,7 @@
 #include <string>
 #pragma warning(push, 0)  // 외부 SDK 헤더의 경고는 이 프로젝트의 /W4 /WX 대상이 아니다
 #include "WebView2.h"
+#include "WebView2EnvironmentOptions.h"
 #pragma warning(pop)
 #include "shellopts.hpp"
 #include "fm_window.hpp"
@@ -114,7 +115,10 @@ inline bool run(const Options& opt, std::string& reason) {
 
     const std::string url = "http://127.0.0.1:" + std::to_string(opt.port) + "/";
     State* sp = &st;
-    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, udf.empty() ? nullptr : udf.c_str(), nullptr,
+    // 더빙 음성은 답을 보낸 몇 초 뒤에 재생을 시작하므로 자동 재생 제한을 끈다(이 창은 앱 화면만 연다).
+    auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    if (options) options->put_AdditionalBrowserArguments(L"--autoplay-policy=no-user-gesture-required");
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, udf.empty() ? nullptr : udf.c_str(), options.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([sp, url](HRESULT hr1, ICoreWebView2Environment* env) -> HRESULT {
             if (FAILED(hr1) || !env) { fail(sp, "WebView2 환경을 만들지 못했어"); return S_OK; }
             return env->CreateCoreWebView2Controller(sp->hwnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
