@@ -145,12 +145,17 @@ for (const role of ['A', 'B']) {
     assert.strictEqual(worker('stop', role, role, { transcript_path: bad }), null);
     assert.strictEqual(recorded(role).pct, '측정 불가', String(bad));
   }
-  // 압축·초기화 직후에는 이전 값을 남기지 않는다. 그 밖의 시작과 압축 직전은 기록을 건드리지 않는다
-  for (const source of ['compact', 'clear']) {
+  // 새 세션 시작(이 앱은 /clear 뒤를 startup 으로 알린다, PR #53 R1-1)·압축·초기화 직후에는 이전 값을 남기지 않는다.
+  // 이어서 열기와 압축 직전은 기록을 건드리지 않는다
+  for (const source of ['startup', 'compact', 'clear']) {
     worker('stop', role, role);
     assert.strictEqual(worker('sessionstart', role, role, { source }), null);
     assert.strictEqual(recorded(role).pct, '측정 불가', source);
   }
+  // 새 세션은 대화 기록 파일이 아직 없을 수 있다
+  worker('stop', role, role);
+  assert.strictEqual(worker('sessionstart', role, role, { source: 'startup', transcript_path: path.join(tmp, 'not-yet.jsonl') }), null);
+  assert.strictEqual(recorded(role).pct, '측정 불가');
   worker('stop', role, role);
   worker('sessionstart', role, role, { source: 'resume' });
   assert.strictEqual(worker('precompact', role, role, { trigger: 'auto' }), null);
@@ -165,7 +170,14 @@ for (const role of ['A', 'B']) {
 }
 // M·C·표식 없음과 하위 에이전트는 이 경로로 기록하지 않는다
 forget();
-for (const start of ['M', 'C', 'none']) for (const now of ['A', 'B']) { worker('stop', start, now); worker('sessionstart', start, now, { source: 'clear' }); }
+for (const start of ['M', 'C', 'none']) for (const now of ['A', 'B']) { worker('stop', start, now); for (const source of ['startup', 'clear']) worker('sessionstart', start, now, { source }); }
+// M·C·표식 없음의 새 세션 시작에는 아무 일도 하지 않는다(문구도 상태 파일도 없다)
+for (const start of ['M', 'C', 'none']) assert.strictEqual(worker('sessionstart', start, start, { session_id: `fresh-${start}`, source: 'startup' }), null, start);
+assert.deepStrictEqual(['M', 'C', 'none'].map((s) => fs.existsSync(path.join(stateDir, `fresh-${s}.json`))), [false, false, false]);
+// 훅 등록: 세션 시작 훅은 startup·compact·clear 에 불리고 resume 에는 불리지 않는다
+const [registered] = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'settings.json'), 'utf8')).hooks.SessionStart;
+assert.deepStrictEqual(registered.matcher.split('|').sort(), ['clear', 'compact', 'startup']);
+assert.match(registered.hooks[0].args.join(' '), /context\.js sessionstart$/);
 for (const extra of [{ agent_type: 'general-purpose' }, { agent_id: 'x', agent_type: 'Explore' }, { agent_id: 'x' }, { agent_type: 'planner' }, { agent_type: 'mother' }, { agent_type: 'a-worker' }]) worker('stop', 'A', 'A', extra);
 assert.deepStrictEqual(['A', 'B', 'M', 'C'].map(recorded), [null, null, null, null]);
 // 마더 시작 폴더의 마더 동작은 그대로다

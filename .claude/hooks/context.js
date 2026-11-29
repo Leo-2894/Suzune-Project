@@ -13,6 +13,8 @@ const { sessionRole } = require('./handoff.js');
 
 const WORKERS = ['A', 'B'];
 const UNMEASURED = '측정 불가';
+// A·B 기록을 지우는 세션 시작. 데스크톱 앱은 /clear 뒤의 새 세션을 startup 으로 알린다(관찰, PR #53 R1-1). 마더의 복원은 compact·clear 만이다.
+const RESET_SOURCES = ['startup', 'compact', 'clear'];
 const THRESHOLD = 50;
 const REARM_GROWTH = 10; // 같은 구간에서 다시 알리려면 이만큼 더 늘어야 한다
 const WINDOW_1M = /claude-(sonnet-5|opus-5|opus-4-[78]|haiku-5-5|fable)/;
@@ -170,8 +172,8 @@ function handle(event, input) {
       if (event === 'stop') {
         const m = measure(input.transcript_path);
         recordWorker(worker, m ? m.pct : UNMEASURED);
-      } else if (event === 'sessionstart' && (input.source === 'compact' || input.source === 'clear')) {
-        recordWorker(worker, UNMEASURED); // 압축·초기화 전의 값은 현재 값이 아니다
+      } else if (event === 'sessionstart' && RESET_SOURCES.includes(input.source)) {
+        recordWorker(worker, UNMEASURED); // 새 세션·압축·초기화 전의 값은 현재 값이 아니다
       }
       return null;
     }

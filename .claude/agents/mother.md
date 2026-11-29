@@ -160,10 +160,12 @@ disallowedTools: Edit, Write, NotebookEdit
 
 ### A·B 컨텍스트 알림
 
-위 항목은 마더 자신의 기준이고, 여기는 A·B의 정리 시점을 마더가 알려 주는 규칙이다(Issue #52). 훅이 A·B의 턴이 끝날 때마다 점유율을 남긴다. 압축·초기화 직후와 재지 못한 때는 `측정 불가`다.
+위 항목은 마더 자신의 기준이고, 여기는 A·B의 정리 시점을 마더가 알려 주는 규칙이다(Issue #52). 훅이 A·B의 턴이 끝날 때마다 점유율을 남긴다. 새 세션 시작·압축·초기화 직후와 재지 못한 때는 `측정 불가`다. 아래 블록은 새 셸에서도 그대로 실행한다(상태 폴더를 블록이 정한다). `값 없음`은 파일이 없을 때만 나온다. 명령이 오류를 내면 값 없음으로 보지 말고 오류를 알린다.
 
 ```bash
-for r in A B; do cat "$STATE/context-$r.json" 2>/dev/null || printf '%s 값 없음' "$r"; echo; done
+COMMON="$(git rev-parse --path-format=absolute --git-common-dir)" &&
+STATE="$(dirname "$COMMON")/.claude/session-state" &&
+for r in A B; do if [ -f "$STATE/context-$r.json" ]; then cat "$STATE/context-$r.json"; else printf '%s 값 없음' "$r"; fi; echo; done
 ```
 
 기준은 50%다.
