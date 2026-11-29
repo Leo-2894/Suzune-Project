@@ -18,6 +18,10 @@
 
 런타임(Evergreen WebView2 Runtime)은 SDK와 별개로 사용자 PC에 설치되어 있어야 하며 이 앱이 설치하거나 내려받지 않는다.
 
+## 아바타 감정 기호와 회색 지문
+
+`web/app.js`의 기호 그리기(`cueSpot`, `drawBubble`, `drawVoiceBars`, `drawCheekLines`, `drawVein`, `drawExclaim`, `drawDrop`, `drawWorry`, `drawSparkle`, `drawGloom`)와 머리 위치 기본값은 이전 구현(CPP_A `web/avatar2d.js`, 머리 값)에서, 인격 파일 `== narration ==`의 지문 쓰임새는 CPP_A `behavior.hpp`의 장면 지시에서 가져와 고쳤다(Issue #58). 그림 파일은 가져오지 않았다.
+
 ## 일본어 더빙 합성(로컬 Kokoro)
 
 저장소에 있는 것은 작업자 스크립트(`tools/kokoro/kokoro_worker.py`), 목소리 설정(`voice.json`), 버전 고정 목록(`requirements.lock`)이며 모두 이전 구현(CPP_A, persona-horikita-04)에서 가져왔다. 합성 로직 중 `src/kokoro.hpp`(작업자 실행·시간 제한·연속 실패 시 끄기)와 `src/dub.hpp`의 문장 나누기도 CPP_A `kokoro.hpp`를 고친 것이다. 모델·파이썬 환경은 저장소에 올리지 않고, 앱은 내려받거나 설치하지 않는다. 이 PC에 이미 설치된 런타임을 읽기만 한다([일본어 더빙](docs/operations/dubbing.md)).

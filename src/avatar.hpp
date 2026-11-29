@@ -3,6 +3,7 @@
 // 서버는 시작할 때 한 번 읽고, 요청에서는 파일 이름이나 경로를 받지 않는다.
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -12,10 +13,14 @@
 constexpr size_t kMaxAvatarBytes = 8u * 1024 * 1024;  // 파일 크기 상한 8MB
 constexpr uint32_t kMaxAvatarDim = 4096;              // 가로·세로 상한(px)
 
+// 머리 자리(그림 크기에 대한 비율): 감정 기호의 기준. 중심 x·y, 반지름 rx·ry, 뺨 높이 cheek(ry 의 배수). 기본값은 이전 구현(CPP_A portrait.json)에서 잰 값이다.
+struct HeadBox { double x = .458, y = .084, rx = .172, ry = .087, cheek = .54; };
+
 struct AvatarInfo {
     enum class State { Ok, NoAlpha, None, BadName, BadFormat, TooLarge, DimTooLarge } state = State::None;
     std::string name, label, credit, relPath;  // relPath: 화면에 보일 상대 경로(avatars/<이름>/portrait.png)
     double bottom = 0;                         // portrait.json framing.bottom (하단 여백 비율 0~0.5)
+    HeadBox head;                              // portrait.json head (선택)
     std::string png;                           // 읽은 파일 내용(Ok, NoAlpha 일 때만)
     bool servable() const { return state == State::Ok || state == State::NoAlpha; }
 };
@@ -96,6 +101,29 @@ inline double jsonNumberField(const std::string& j, const std::string& key) {
     try { double v = std::stod(j.substr(p + 1, 16)); if (!std::isfinite(v)) return 0; return v < 0 ? 0 : v > 0.5 ? 0.5 : v; } catch (...) { return 0; }  // nan·inf 는 0(JSON 이 깨지지 않게)
 }
 
+// portrait.json 의 선택 항목 head. 없거나 숫자가 아니거나 범위를 벗어난 값은 그 항목만 기본값이다.
+inline HeadBox parseHead(const std::string& j) {
+    HeadBox h;
+    for (size_t p = j.find("\"head\""); p != std::string::npos; p = j.find("\"head\"", p + 1)) {
+        const size_t open = j.find_first_not_of(" \t\r\n", p + 6);
+        if (open == std::string::npos || j[open] != ':') continue;  // 값이 "head" 인 문자열은 건너뛴다
+        const size_t brace = j.find_first_not_of(" \t\r\n", open + 1);
+        if (brace == std::string::npos || j[brace] != '{') return h;
+        const size_t close = j.find('}', brace);
+        if (close == std::string::npos) return h;
+        const std::string o = j.substr(brace, close - brace + 1);
+        auto read = [&o](const std::string& key, double& v, double lo, double hi) {
+            size_t k = o.find("\"" + key + "\""); if (k == std::string::npos) return;
+            k = o.find_first_not_of(" \t\r\n", k + key.size() + 2); if (k == std::string::npos || o[k] != ':') return;
+            const char* s = o.c_str() + k + 1; char* end = nullptr; const double n = std::strtod(s, &end);
+            if (end != s && std::isfinite(n) && n >= lo && n <= hi) v = n;
+        };
+        read("x", h.x, 0, 1); read("y", h.y, 0, 1); read("rx", h.rx, 0.01, 0.5); read("ry", h.ry, 0.01, 0.5); read("cheek", h.cheek, -1, 1);
+        return h;
+    }
+    return h;
+}
+
 // dirs 를 차례로 찾아 <dir>/<name>/portrait.png 가 있는 첫 폴더를 쓴다. 파일이 없으면 State::None.
 inline AvatarInfo loadAvatar(const std::vector<std::string>& dirs, const std::string& name) {
     namespace fs = std::filesystem;
@@ -115,7 +143,7 @@ inline AvatarInfo loadAvatar(const std::vector<std::string>& dirs, const std::st
         std::ifstream jf(fs::path(dirText) / name / "portrait.json", std::ios::binary);  // 선택 파일
         if (jf) {
             std::string j((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
-            if (j.size() <= 4096) { a.label = jsonStringField(j, "label"); a.credit = jsonStringField(j, "credit"); a.bottom = jsonNumberField(j, "bottom");
+            if (j.size() <= 4096) { a.label = jsonStringField(j, "label"); a.credit = jsonStringField(j, "credit"); a.bottom = jsonNumberField(j, "bottom"); a.head = parseHead(j);
             if (!validUtf8(a.label)) a.label.clear();    // UTF-8 이 아닌 글자가 섞이면 상태 응답(JSON)이 깨지므로 버린다
             if (!validUtf8(a.credit)) a.credit.clear(); }
         }

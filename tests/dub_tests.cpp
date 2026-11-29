@@ -17,6 +17,7 @@ static size_t count(const std::string& s, const std::string& sub) { size_t n = 0
 // ---- 가짜 작업자: 모드에 따라 준비 줄과 응답을 흉내 낸다. 음성 파일 내용에는 환경에 키가 있는지를 적는다 ----
 static int fakeWorker(const std::string& mode) {
     if (mode == "hang-start") { Sleep(30000); return 0; }
+    if (mode == "slow-start") Sleep(500);
     if (mode == "not-ready") { std::printf("{\"ready\": false, \"error\": \"x\"}\n"); return 2; }
     std::printf("{\"ready\": true}\n"); std::fflush(stdout);
     std::string line;
@@ -39,10 +40,11 @@ static int fakeWorker(const std::string& mode) {
 
 // 가짜 합성기: 호출을 기록하고, during 이 있으면 합성하는 동안에 실행한다(늦은 결과 흉내).
 struct FakeSynth : Synth {
-    std::string why; SynthResult next{SynthResult::Err::None, "WAV", ""}; std::vector<std::string> texts; std::function<void()> during; int retries = 0;
+    std::string why; SynthResult next{SynthResult::Err::None, "WAV", ""}; std::vector<std::string> texts; std::function<void()> during; int retries = 0, warms = 0;
     std::string unavailable() override { return why; }
     SynthResult synthesize(const std::string& t, const std::function<bool()>&) override { texts.push_back(t); if (during) during(); return next; }
     void retry() override { ++retries; why.clear(); }
+    void warm() override { ++warms; }
 };
 
 struct FakeHttp : HttpTransport {
@@ -262,6 +264,116 @@ int main(int argc, char** argv) {
         CHECK(kokoro::topValue(R"({"id": 7})", "id") == "7" && kokoro::topValue("garbage", "id").empty());
         fs::remove_all(root, ec);
         _putenv_s("OLLAMA_API_KEY", ""); _putenv_s("SUZUNE_TEST_SECRET", "");
+    }
+
+    // CHR-01~03 (Issue #58): 지문은 대화와 같은 호출에서 받아 나눈다. 맥락·/debug 는 원문, 번역·음성은 대사만.
+    {
+        const std::string withScene = base + "== narration ==\nSCENE-STYLE\n";
+        const auto st = parsePersona(withScene);
+        CHECK(st.ok() && st.narration == "SCENE-STYLE" && !has(st.system, "SCENE-STYLE"));
+        CHECK(parsePersona(base + "== narration ==\na\n== narration ==\nb\n").err == PersonaState::Err::Format);
+        const auto shipped = loadPersona(PERSONAS_DIR, "suzune");
+        CHECK(shipped.ok() && !shipped.narration.empty() && !has(shipped.system, shipped.narration));
+
+        FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); }, st);
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        const std::string raw = "[scene:shy] 시선이 옆으로 비켜 간다.\n\n뜬금없네.";
+        f.queue = {said(raw), said(kJa), said("다음")};
+        const auto r = handleInput(p, c, "Q1");
+        CHECK(r.ok && r.text == "뜬금없네." && r.scene == "시선이 옆으로 비켜 간다." && r.emotion == "shy" && f.bodies.size() == 1);  // 호출 수는 늘지 않는다
+        CHECK(has(f.bodies[0], "SCENE-STYLE") && has(f.bodies[0], "[scene:") && count(f.bodies[0], "\"role\":\"system\"") == 1);
+        CHECK(c.turns.back().text == raw);  // /debug 는 모델 원문
+        CHECK(dubTranslate(p, c, r.dub).ok && has(f.bodies[1], "{\"role\":\"user\",\"content\":\"뜬금없네.\"}") && !has(f.bodies[1], "비켜") && !has(f.bodies[1], "scene"));
+        handleInput(p, c, "Q2"); CHECK(has(f.bodies[2], jsonEscape(raw)));  // 맥락도 원문
+
+        // 지문 구역이 없는 인격: 요청이 전과 같고 응답을 나누지 않는다
+        FakeHttp g; OllamaProvider q(g, [] { return std::string("sk-test"); }, parsePersona(base));
+        g.queue = {said(raw)}; CommandContext n; const auto plain = handleInput(q, n, "Q");
+        CHECK(plain.text == raw && plain.scene.empty() && plain.emotion.empty());
+        CHECK(g.bodies[0] == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":"ID\u000a\u000aV\u000a\u000aC"},{"role":"user","content":"Q"}]})");
+
+        auto split = [](const std::string& t) { ChatResult x{true, t}; splitScene(x); return x; };
+        // CHR-02: 형식이 틀리거나 지문만 있거나 모르는 감정이면 원문 그대로가 대사다
+        for (const char* bad : {"[scene:shy] 지문만 있어.", "[scene:shy] 지문만 있어.\n  \n", "[scene:angry] 모르는 감정.\n대사", "[scene:Shy] 대문자.\n대사",
+                                "[scene:shy]\n지문이 비었어", "[scene:shy 닫지 않음\n대사", "[scene:shy\n] 줄이 갈림\n대사", "대사 먼저\n[scene:shy] 뒤의 지문", "[지문:shy] 다른 표시\n대사", "", "[scene:"}) {
+            const auto x = split(bad); CHECK(x.text == bad && x.scene.empty() && x.emotion.empty());
+        }
+        std::string longScene = "[scene:shy] "; for (int i = 0; i < 161; ++i) longScene += "가"; longScene += "\n대사";
+        CHECK(split(longScene).text == longScene);  // 한 줄에 답을 다 쓴 경우 회색으로 삼키지 않는다
+        for (const char* name : {"shy", "annoyed", "surprised", "concerned", "pleased", "tired"}) CHECK(split(std::string("[scene:") + name + "] 지문.\n대사").emotion == name);
+        const auto none = split("\r\n [scene:none] 등을 편다.\r\n\r\n    들여쓴 코드\n둘째 줄");
+        CHECK(none.scene == "등을 편다." && none.emotion.empty() && none.text == "    들여쓴 코드\n둘째 줄");  // 대사의 들여쓰기는 둔다
+        const auto html = split("[scene:pleased] <img src=x onerror=1>\n대사");
+        CHECK(html.scene == "<img src=x onerror=1>");  // 글자 그대로 넘기고 화면은 textContent 로만 넣는다
+
+        // 모의 응답으로 감정 6종을 시험할 수 있다
+        MockProvider mock(false);
+        const std::pair<const char*, const char*> cues[] = {{"부끄러움", "shy"}, {"언짢음", "annoyed"}, {"놀람", "surprised"}, {"걱정", "concerned"}, {"누그러짐", "pleased"}, {"지침", "tired"}};
+        for (const auto& cue : cues) { CommandContext m; const auto x = handleInput(mock, m, std::string(cue.first) + " 시험"); CHECK(x.ok && x.emotion == cue.second && !x.scene.empty() && !has(x.text, "[scene")); }
+        { CommandContext m; const auto x = handleInput(mock, m, "지문 시험"); CHECK(x.emotion.empty() && !x.scene.empty()); }
+        { CommandContext m; const auto x = handleInput(mock, m, "안녕"); CHECK(x.scene.empty() && x.emotion.empty()); }
+    }
+
+    // LAT-01, LAT-03 (Issue #58): 번역에만 think low. /debug 에는 번역·첫 조각 합성 시간이 숫자로만 남는다.
+    {
+        FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); }, parsePersona(base));
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        const fs::path dir = fs::temp_directory_path() / "suzune_dub_debug"; std::error_code ec; fs::remove_all(dir, ec); c.info.debugDir = dir.string();
+        auto debug = [&] { const auto d = handleInput(p, c, "/debug"); std::ifstream in(fs::u8path(d.text.substr(d.text.find('\n') + 1)), std::ios::binary); return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); };
+        f.queue = {said("답1"), said(kJa)}; f.during = [] { Sleep(30); };
+        const auto r = handleInput(p, c, "Q1");
+        CHECK(has(debug(), "- 번역 시간(ms): 없음") && has(debug(), "- 첫 조각 합성 시간(ms): 없음"));
+        CHECK(dubTranslate(p, c, r.dub).ok);
+        CHECK(f.bodies.size() == 2 && !has(f.bodies[0], "\"think\"") && count(f.bodies[1], "\"think\":\"low\"") == 1);
+        synth->during = [] { Sleep(30); };
+        CHECK(dubAudio(c, r.dub, 1).ok && has(debug(), "- 첫 조각 합성 시간(ms): 없음"));  // 첫 조각만 잰다
+        CHECK(dubAudio(c, r.dub, 0).ok);
+        CHECK(c.turns[0].translateMs >= 15 && c.turns[0].synthMs >= 15);
+        const std::string body = debug();
+        CHECK(has(body, "- 번역 시간(ms): " + std::to_string(c.turns[0].translateMs) + "\n") && has(body, "- 첫 조각 합성 시간(ms): " + std::to_string(c.turns[0].synthMs) + "\n"));
+        CHECK(!has(body, "これは"));  // 일본어 문장은 남지 않는다
+        // 번역 실패도 시간은 남고, 호출하지 않은 취소에는 없다. 답마다 자기 턴에 적힌다
+        f.during = nullptr; f.queue = {said("답2"), status(500)}; const auto r2 = handleInput(p, c, "Q2"); CHECK(!dubTranslate(p, c, r2.dub).ok && c.turns[1].translateMs >= 0 && f.bodies.size() == 4);  // 재시도 없음
+        f.queue = {said("답3")}; const auto r3 = handleInput(p, c, "Q3"); c.dub.cancel(); CHECK(dubTranslate(p, c, r3.dub).cancelled && c.turns[2].translateMs == -1 && c.turns[0].synthMs >= 15);
+        fs::remove_all(dir, ec);
+    }
+
+    // LAT-02 (Issue #58): 작업자를 미리 켠다. 꺼짐·런타임 없음에서는 켜지 않고, 시작 실패는 첫 합성의 실패로 전과 같이 보인다.
+    {
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        c.dub.on = false; c.dub.warm(); synth->why = "런타임 없음."; c.dub.on = true; c.dub.warm(); CHECK(synth->warms == 0);
+        synth->why.clear(); c.dub.warm(); CHECK(synth->warms == 1 && synth->texts.empty());
+        { CommandContext n; n.dub.warm(); }  // 합성기가 없는 실행
+
+        wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const fs::path root = fs::temp_directory_path() / L"suzune_warm_test"; std::error_code ec; fs::remove_all(root, ec);
+        auto make = [&](const std::string& mode, DWORD startMs = 5000) {
+            kokoro::Kokoro::Config cfg; cfg.runtime = root / L"runtime"; cfg.outBase = root / L"out";
+            cfg.command = L"\"" + std::wstring(self) + L"\" --fake-worker=" + std::wstring(mode.begin(), mode.end()); cfg.startupMs = startMs;
+            return std::make_unique<kokoro::Kokoro>(cfg);
+        };
+        const auto never = [] { return false; };
+        using E = SynthResult::Err;
+        { auto k = make("ok"); k->warm(); k->warm(); CHECK(k->starts() == 1); CHECK(k->synthesize(kJa, never).err == E::None && k->starts() == 1); k->shutdown(); CHECK(!fs::exists(root / L"out" / std::to_wstring(GetCurrentProcessId()))); k->warm(); CHECK(k->starts() == 1); }
+        {   // 미리 켜는 중에 온 첫 합성은 같은 작업자를 쓴다
+            auto k = make("slow-start"); std::thread t([&] { k->warm(); }); Sleep(100); CHECK(k->unavailable().empty() && k->synthesize(kJa, never).err == E::None); t.join(); CHECK(k->starts() == 1);
+        }
+        {   // 시작이 멈춤: 첫 합성이 시간 초과를 알리고 끈다. 다시 20초를 기다리지 않는다
+            auto k = make("hang-start", 600); k->warm(); CHECK(k->unavailable().empty());
+            const ULONGLONG t0 = GetTickCount64(); const auto r = k->synthesize(kJa, never);
+            CHECK(r.err == E::Timeout && !r.detail.empty() && GetTickCount64() - t0 < 400 && has(k->unavailable(), "연속") && k->starts() == 1);
+        }
+        {   // 시작 실패: 첫 합성이 같은 문구를 보이고, 그다음 합성은 다시 시작한다
+            auto k = make("not-ready"); k->warm();
+            const auto r = k->synthesize(kJa, never); CHECK(r.err == E::Failed && has(r.detail, "준비되지") && k->starts() == 1);
+            CHECK(k->synthesize(kJa, never).err == E::Failed && k->starts() == 2);
+        }
+        {   // 종료는 시작이 끝나기를 기다리지 않는다
+            auto k = make("hang-start", 20000); std::thread t([&] { k->warm(); }); Sleep(300);
+            const ULONGLONG t0 = GetTickCount64(); k->shutdown(); t.join(); CHECK(GetTickCount64() - t0 < 5000 && !fs::exists(root / L"out" / std::to_wstring(GetCurrentProcessId())));
+        }
+        { kokoro::Kokoro::Config cfg; cfg.runtime = root / L"none"; cfg.worker = root / L"none.py"; cfg.outBase = root / L"out"; kokoro::Kokoro k(cfg); k.warm(); CHECK(k.starts() == 0); }
+        fs::remove_all(root, ec);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

@@ -23,7 +23,9 @@ inline std::string statusJson(const std::string& mode, const PersonaState& perso
     s += std::string(",\"avatarOn\":") + (avatarOn ? "true" : "false");
     s += std::string(",\"avatar\":{\"state\":\"") + avatarStateKey(avatar.state) + "\",\"servable\":" + (avatar.servable() ? "true" : "false") +
          ",\"path\":\"" + jsonEscape(avatar.relPath) + "\",\"message\":\"" + jsonEscape(avatarMessage(avatar)) + "\",\"label\":\"" + jsonEscape(avatar.label) +
-         "\",\"credit\":\"" + jsonEscape(avatar.credit) + "\",\"bottom\":" + std::to_string(avatar.bottom) + "}";
+         "\",\"credit\":\"" + jsonEscape(avatar.credit) + "\",\"head\":{\"x\":" + std::to_string(avatar.head.x) + ",\"y\":" + std::to_string(avatar.head.y) +
+         ",\"rx\":" + std::to_string(avatar.head.rx) + ",\"ry\":" + std::to_string(avatar.head.ry) + ",\"cheek\":" + std::to_string(avatar.head.cheek) +
+         "},\"bottom\":" + std::to_string(avatar.bottom) + "}";
     s += ",\"overlayNote\":\"" + jsonEscape(overlayNote) + "\"";
     s += ",\"commands\":" + commandsJson() + "}";
     return s;

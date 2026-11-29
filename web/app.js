@@ -22,7 +22,7 @@
     send.disabled = busy || n === 0 || n > maxBytes;
   }
 
-  function add(cls, who, text) {
+  function add(cls, who, text, scene) {
     const follow = atBottom() || cls === "user";
     const d = document.createElement("div"); d.className = "entry " + cls;
     if (cls.includes("failed")) d.setAttribute("role", "alert");
@@ -31,7 +31,9 @@
     const t = document.createElement("time"); t.textContent = hhmm();
     head.append(w, t);
     const p = document.createElement("p"); p.className = "speech"; p.textContent = text;
-    d.append(head, p); log.appendChild(d);
+    d.appendChild(head);
+    if (scene) { const s = document.createElement("p"); s.className = "scene"; s.textContent = scene; d.appendChild(s); }  // 모델 글은 글자로만 넣는다
+    d.appendChild(p); log.appendChild(d);
     markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
@@ -43,6 +45,7 @@
   function showDub(text, active) {
     dubBar.hidden = !text; dubText.textContent = text; dubStopButton.hidden = !active;
     dubBar.classList.toggle("failed", !!text && !active);
+    if (!active) setSpeaking(false);  // 끝, 중단, 실패
   }
   function stopDub() {
     dubRun++;
@@ -78,7 +81,7 @@
       if (run !== dubRun) return;
       if (!part.ok) return fail(part);
       next = i + 1 < t.parts ? dubAudio(id, i + 1).catch(() => lost) : null;  // 재생하는 동안 다음 조각을 만든다
-      showDub("일본어 음성 재생 중", true);
+      showDub("일본어 음성 재생 중", true); setSpeaking(true);
       try { await playBlob(part.blob); } catch (_) { if (run === dubRun) showDub("음성 실패: 이 창에서 재생하지 못했어.", false); return; }
       if (run !== dubRun) return;
     }
@@ -134,17 +137,17 @@
     return r.json();
   }
 
-  // ---- 아바타 패널(정지 그림). 움직임·표정은 없다 ----
+  // ---- 아바타 패널(정지 그림). 그림은 움직이지 않는다 ----
   const panel = $("avatar-panel"), avImg = $("avatar-img"), avEmpty = $("avatar-empty"), avNote = $("avatar-note");
   let avUrl = null, avLoaded = false;
   let avPath = "";
   // 파일 검사를 통과해도 압축 데이터가 깨졌으면 브라우저가 그리지 못한다. 그때도 이유와 경로를 보인다.
   avImg.addEventListener("error", () => { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 그리지 못했어(파일이 깨졌을 수 있어): " + avPath; avNote.hidden = true; });
-  function setPanel(on) { panel.hidden = !on; $("avatar-open").setAttribute("aria-pressed", on ? "true" : "false"); }
+  function setPanel(on) { panel.hidden = !on; $("avatar-open").setAttribute("aria-pressed", on ? "true" : "false"); drawFx(); }
   async function loadAvatar(a) {
     if (avLoaded) return;
     avLoaded = true;
-    avPath = a.path || "";
+    avPath = a.path || ""; headBox = a.head || null;
     if (!a.servable) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = a.message || "그림이 없어."; avNote.hidden = true; return; }
     try {
       const r = await fetch("/avatar/portrait", { method: "POST", headers: { "Authorization": "Bearer " + token } });  // 고정 경로 하나. 파일 이름을 보내지 않는다
@@ -154,9 +157,115 @@
       avImg.src = avUrl; avImg.hidden = false; avEmpty.hidden = true;
       avImg.style.paddingBottom = Math.round((a.bottom || 0) * 100) + "%";  // portrait.json framing.bottom: 하단 여백 비율
       avImg.alt = (a.label ? a.label + " · " : "") + "스즈네 아바타 (정지 그림)";
+      drawFx();
       avNote.hidden = !(a.message || a.credit); avNote.textContent = [a.message, a.credit ? "그림: " + a.credit : ""].filter(Boolean).join(" · ");
     } catch (_) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 불러오지 못했어."; avNote.hidden = true; }
   }
+  // ---- 아바타 위의 감정·상태 기호(Issue #58) ----
+  // 그림 위의 투명한 캔버스에 기호만 그린다. 그림은 바꾸지도 움직이지도 않는다.
+  // 출처: CPP_A web/avatar2d.js 의 cueSpot, drawDrop, drawBubble, drawVoiceBars, drawCheekLines, drawVein, drawExclaim, drawWorry, drawSparkle, drawGloom.
+  const fx = $("avatar-fx");
+  const EMOTIONS = { shy: drawCheekLines, annoyed: drawVein, surprised: drawExclaim, concerned: drawWorry, pleased: drawSparkle, tired: drawGloom };
+  const EMOTION_MS = 6000;  // 다음 입력이 없으면 이만큼 뒤에 사라진다
+  let headBox = null, emotion = "", emotionTimer = 0, thinking = false, speaking = false;
+  function setEmotion(name) {
+    clearTimeout(emotionTimer);
+    emotion = Object.prototype.hasOwnProperty.call(EMOTIONS, name) ? name : "";
+    if (emotion) emotionTimer = setTimeout(() => { emotion = ""; drawFx(); }, EMOTION_MS);
+    drawFx();
+  }
+  function setThinking(on) { thinking = on; drawFx(); }
+  function setSpeaking(on) { speaking = on; drawFx(); }
+  function drawFx() {
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    fx.width = Math.max(1, Math.round(fx.clientWidth * ratio)); fx.height = Math.max(1, Math.round(fx.clientHeight * ratio));  // 크기를 넣으면 지워진다
+    const shown = !!headBox && !avImg.hidden && avImg.naturalWidth > 0 && fx.clientWidth > 0;  // 패널이 닫혔거나 그림이 없으면 그리지 않는다
+    const cues = shown ? [emotion, thinking ? "thinking" : "", speaking ? "speaking" : ""].filter(Boolean) : [];
+    fx.dataset.cues = cues.join(" ");  // 지금 그린 기호(검사용)
+    if (!cues.length) return;
+    // 그림이 실제로 그려지는 자리: 비율 유지, 아래 가운데 정렬, 아래 여백은 padding
+    const pad = parseFloat(getComputedStyle(avImg).paddingBottom) || 0, w = avImg.clientWidth, h = avImg.clientHeight - pad;
+    const scale = Math.min(w / avImg.naturalWidth, h / avImg.naturalHeight) * ratio, bw = avImg.naturalWidth * scale, bh = avImg.naturalHeight * scale;
+    const x = (w * ratio - bw) / 2, y = h * ratio - bh, g = fx.getContext("2d");
+    const f = { cx: x + bw * headBox.x, cy: y + bh * headBox.y, rx: bw * headBox.rx, ry: bh * headBox.ry, cheek: headBox.cheek, pad: 6 * ratio, width: fx.width };
+    if (emotion) EMOTIONS[emotion](g, f);
+    if (thinking) drawBubble(g, f);
+    if (speaking) drawVoiceBars(g, f, emotion === "surprised" ? -1 : 1);  // 느낌표와 겹치지 않게
+  }
+  // 기호는 얼굴 위나 입 옆에 두지 않는다. 머리 위 빈자리를 쓰고, 없으면 눈높이의 머리 옆으로 민다.
+  function cueSpot(f, side, size) {
+    const room = Math.max(4, size);
+    let x = f.cx + side * f.rx * 1.3, y = f.cy - f.ry * 1.35;
+    if (y - room < f.pad) { y = f.cy - f.ry * 0.15; x = f.cx + side * f.rx * 1.55; }
+    return { x: Math.min(Math.max(x, room + 2), f.width - room - 2), y: Math.max(y, room + f.pad) };
+  }
+  function drawBubble(g, f) {  // 생각 중
+    const w = f.rx * 1.5, h = f.ry * 0.8, y = Math.max(f.cy - f.ry * 1.3, f.pad);
+    let x = f.cx - f.rx * 1.2 - w;
+    if (x < 4) x = f.cx + f.rx * 1.2;
+    g.save();
+    g.beginPath(); g.roundRect(x, y, w, h, h * 0.45);
+    g.fillStyle = "rgba(18,24,26,.88)"; g.fill();
+    g.lineWidth = Math.max(1.5, f.rx * 0.035); g.strokeStyle = "rgba(127,212,160,.9)"; g.stroke();
+    g.fillStyle = "rgba(214,225,219,.95)";
+    for (let i = 0; i < 3; ++i) { g.beginPath(); g.arc(x + w * (0.3 + 0.2 * i), y + h / 2, Math.max(2, h * 0.09), 0, Math.PI * 2); g.fill(); }
+    g.restore();
+  }
+  function drawVoiceBars(g, f, side) {  // 말하는 중
+    const unit = Math.max(3, f.rx * 0.09), spot = cueSpot(f, side, unit * 3);
+    g.save(); g.fillStyle = "rgba(127,212,160,.9)";
+    [0.55, 1, 0.7].forEach((k, i) => { const h = unit * 3.2 * k; g.fillRect(spot.x + i * unit * 1.6, spot.y - h / 2, unit, h); });
+    g.restore();
+  }
+  function drawCheekLines(g, f) {  // 부끄러움: 두 뺨의 빗금
+    const y = f.cy + f.ry * f.cheek, length = f.rx * 0.16, gap = f.rx * 0.075;
+    g.save(); g.strokeStyle = "rgba(232,92,112,.85)"; g.lineWidth = Math.max(1.2, f.rx * 0.028); g.lineCap = "round";
+    for (const side of [-1, 1]) for (let i = -1; i <= 1; ++i) {
+      const x = f.cx + side * f.rx * 0.36 + i * gap;
+      g.beginPath(); g.moveTo(x - length * 0.35, y + length * 0.35); g.lineTo(x + length * 0.35, y - length * 0.35); g.stroke();
+    }
+    g.restore();
+  }
+  function drawVein(g, f) {  // 언짢음: 네 갈래 핏대
+    const s = Math.max(5, f.rx * 0.17), x = f.cx - f.rx * 0.78, y = Math.max(f.cy - f.ry * 0.95, s * 1.05 + f.pad);
+    g.save(); g.strokeStyle = "rgba(224,70,80,.95)"; g.lineWidth = Math.max(1.6, s * 0.26); g.lineCap = "round";
+    for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      g.beginPath(); g.moveTo(x + dx * s * 0.25, y + dy * s * 1.05); g.quadraticCurveTo(x + dx * s * 0.25, y + dy * s * 0.25, x + dx * s * 1.05, y + dy * s * 0.25); g.stroke();
+    }
+    g.restore();
+  }
+  function drawExclaim(g, f) {  // 놀람: 느낌표
+    const h = f.ry * 0.55, w = Math.max(3, f.rx * 0.07), spot = cueSpot(f, 1, h * 0.6), x = spot.x, y = spot.y - h * 0.5;
+    g.save(); g.fillStyle = "rgba(235,240,244,.95)"; g.strokeStyle = "rgba(40,50,55,.65)"; g.lineWidth = Math.max(1, w * 0.2);
+    g.beginPath(); g.moveTo(x - w, y); g.lineTo(x + w, y); g.lineTo(x + w * 0.45, y + h * 0.72); g.lineTo(x - w * 0.45, y + h * 0.72); g.closePath(); g.fill(); g.stroke();
+    g.beginPath(); g.arc(x, y + h * 0.92, w * 0.72, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.restore();
+  }
+  function drawDrop(g, x, y, size) {
+    g.save(); g.beginPath(); g.moveTo(x, y - size * 1.4);
+    g.bezierCurveTo(x + size, y - size * 0.2, x + size * 0.9, y + size, x, y + size);
+    g.bezierCurveTo(x - size * 0.9, y + size, x - size, y - size * 0.2, x, y - size * 1.4);
+    g.fillStyle = "rgba(160,214,255,.92)"; g.fill();
+    g.lineWidth = Math.max(1, size * 0.18); g.strokeStyle = "rgba(60,110,150,.85)"; g.stroke();
+    g.beginPath(); g.arc(x - size * 0.3, y + size * 0.1, size * 0.22, 0, Math.PI * 2); g.fillStyle = "rgba(255,255,255,.85)"; g.fill();
+    g.restore();
+  }
+  function drawWorry(g, f) { drawDrop(g, f.cx - f.rx * 1.08, f.cy - f.ry * 0.45, Math.max(4, f.rx * 0.13)); }  // 걱정: 식은땀
+  function drawSparkle(g, f) {  // 누그러짐: 반짝임
+    const r = Math.max(5, f.rx * 0.2), x = f.cx - f.rx * 1.15, y = Math.max(f.cy - f.ry * 0.35, r + f.pad);
+    g.save(); g.fillStyle = "rgba(255,240,190,.95)"; g.beginPath();
+    for (let i = 0; i < 8; ++i) { const a = i / 8 * Math.PI * 2 - Math.PI / 2, k = i % 2 === 0 ? r : r * 0.28; g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * k, y + Math.sin(a) * k); }
+    g.closePath(); g.fill(); g.restore();
+  }
+  function drawGloom(g, f) {  // 지침: 이마의 그늘선
+    const top = f.cy - f.ry * 0.72, length = f.ry * 0.42;
+    g.save(); g.strokeStyle = "rgba(70,90,140,.7)"; g.lineWidth = Math.max(1.4, f.rx * 0.03); g.lineCap = "round";
+    for (let i = -2; i <= 2; ++i) { const x = f.cx + i * f.rx * 0.13; g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + length * (i % 2 === 0 ? 1 : 0.75)); g.stroke(); }
+    g.restore();
+  }
+  avImg.addEventListener("load", drawFx);
+  new ResizeObserver(drawFx).observe(fx);  // 창 크기, 패널 열고 닫기
+
   async function togglePanel(on) {
     try { const s = await post("/api/avatar", on ? "on" : "off"); if (s.ok) setPanel(s.avatarOn); } catch (_) {}
   }
@@ -202,17 +311,19 @@
     if (busy || !text.trim() || bytes(text) > maxBytes) return;
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     showError(""); add("user", "YOU", text); setBusy(true);
-    if (!text.startsWith("/") || text.startsWith("//")) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
+    const talk = !text.startsWith("/") || text.startsWith("//");  // 모델에게 가는 말
+    if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
+    setEmotion(""); setThinking(talk);
     try {
       const j = await post("/api/chat", text);
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
-      else if (j.ok) add("assistant", name, j.reply);
+      else if (j.ok) { add("assistant", name, j.reply, j.scene); setEmotion(j.emotion || ""); }
       else add("result failed", "실패", j.error || "알 수 없는 오류");
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
-    setBusy(false); input.focus();
+    setThinking(false); setBusy(false); input.focus();
   }
 
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
