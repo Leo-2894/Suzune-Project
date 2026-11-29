@@ -36,6 +36,56 @@
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
 
+  // ---- 일본어 더빙 ----
+  // 답을 보인 뒤에 번역(/api/dub)과 조각별 음성(/api/dub/audio)을 요청해 차례로 튼다. dubRun 이 바뀌면 늦게 온 결과를 버린다.
+  const dubBar = $("dub"), dubText = $("dub-text"), dubStopButton = $("dub-stop");
+  let dubRun = 0, dubStopPlaying = null;
+  function showDub(text, active) {
+    dubBar.hidden = !text; dubText.textContent = text; dubStopButton.hidden = !active;
+    dubBar.classList.toggle("failed", !!text && !active);
+  }
+  function stopDub() {
+    dubRun++;
+    if (dubStopPlaying) dubStopPlaying();
+    showDub("", false);
+  }
+  async function dubAudio(id, part) {
+    const r = await fetch("/api/dub/audio", { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body: id + " " + part });
+    if ((r.headers.get("content-type") || "").startsWith("audio/")) return { ok: true, blob: await r.blob() };
+    return r.json();
+  }
+  function playBlob(blob) {  // 끝나거나 중단되면 resolve, 재생할 수 없으면 reject
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob), audio = new Audio(url);
+      let live = true;  // 끝난 재생의 늦은 알림은 다음 재생을 건드리지 않는다
+      const done = (failed) => { if (!live) return; live = false; dubStopPlaying = null; audio.pause(); URL.revokeObjectURL(url); if (failed) reject(new Error("play")); else resolve(); };
+      dubStopPlaying = () => done(false);
+      audio.addEventListener("ended", () => done(false));
+      audio.addEventListener("error", () => done(true));
+      audio.play().catch(() => done(true));
+    });
+  }
+  async function playDub(id) {
+    const run = ++dubRun, lost = { ok: false, error: "음성 실패: 서버에 연결하지 못했어." };
+    const fail = (r) => showDub(r.cancelled ? "" : r.error || "음성 실패", false);
+    showDub("일본어 음성 준비 중…", true);
+    const t = await post("/api/dub", String(id)).catch(() => lost);
+    if (run !== dubRun) return;
+    if (!t.ok) return fail(t);
+    let next = dubAudio(id, 0).catch(() => lost);
+    for (let i = 0; i < t.parts; i++) {
+      const part = await next;
+      if (run !== dubRun) return;
+      if (!part.ok) return fail(part);
+      next = i + 1 < t.parts ? dubAudio(id, i + 1).catch(() => lost) : null;  // 재생하는 동안 다음 조각을 만든다
+      showDub("일본어 음성 재생 중", true);
+      try { await playBlob(part.blob); } catch (_) { if (run === dubRun) showDub("음성 실패: 이 창에서 재생하지 못했어.", false); return; }
+      if (run !== dubRun) return;
+    }
+    showDub("", false);
+  }
+  dubStopButton.addEventListener("click", () => { stopDub(); post("/api/dub/stop", "").catch(() => {}); });
+
   // ---- /fm 투명 모드 ----
   // 켜고 끄는 것은 앱 창이 정한다. 화면은 알림을 받아 모양만 바꾼다. 대화 기록은 그대로라 돌아오면 모두 보인다.
   function markLastPair() {  // 투명 모드에서 보일 마지막 대화 한 쌍: 마지막 내 말부터 끝까지
@@ -152,12 +202,15 @@
     if (busy || !text.trim() || bytes(text) > maxBytes) return;
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     showError(""); add("user", "YOU", text); setBusy(true);
+    if (!text.startsWith("/") || text.startsWith("//")) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
     try {
       const j = await post("/api/chat", text);
+      if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
       else if (j.ok) add("assistant", name, j.reply);
       else add("result failed", "실패", j.error || "알 수 없는 오류");
+      if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
     setBusy(false); input.focus();
   }

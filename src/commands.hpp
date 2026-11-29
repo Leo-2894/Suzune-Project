@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "chat.hpp"
+#include "dub.hpp"
 #include "fm.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
@@ -40,6 +41,8 @@ inline const std::vector<Command>& commandTable() {
         {"/mro", {}, "화면 모니터링 켜기.", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/mrx", {}, "화면 모니터링 끄기(기본값).", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/fm", {}, "투명 모드 켜기/끄기(자체 앱 창에서만).", true, ""},
+        {"/dubOn", {}, "일본어 더빙을 켜(기본값). 답변마다 번역 호출이 한 번 더 생겨.", true, ""},
+        {"/dubOff", {}, "일본어 더빙을 끄고 번역 호출도 하지 않아.", true, ""},
     };
     return t;
 }
@@ -108,6 +111,7 @@ struct CommandContext {
     std::function<std::string()> fileStamp = [] { return nowStamp(true); };
     TokenTally tokens;  // 이번 실행의 성공한 모델 응답 토큰 합계(mu 로 보호). 상태 오버레이가 읽는다
     TokenTally tokenTally() { std::lock_guard<std::mutex> lk(mu); return tokens; }
+    Dub dub;  // 일본어 더빙. 합성기(dub.synth)는 서버 시작 전에 한 번 넣는다
     std::function<fm::Reply(fm::Ask)> fm;  // 투명 모드 전환(자체 앱 창). 비어 있으면 지원하지 않는 실행이다. 서버 시작 전에 한 번 넣는다
 };
 
@@ -175,6 +179,12 @@ inline DebugSave saveDebugFile(const std::string& dirText, const std::string& st
 
 // ---- 입력 처리 ----
 inline ChatResult sys(const std::string& text, bool ok = true) { ChatResult r{ok, text}; r.system = true; return r; }
+inline ChatResult stopped(ChatResult r) { r.dubStop = true; return r; }  // 화면도 이전 음성을 멈춘다
+
+// 더빙 번역(답변당 모델 호출 한 번). 맥락과 /debug 대화 기록에는 넣지 않고 토큰 합계에는 넣는다.
+inline DubParts dubTranslate(ChatProvider& provider, CommandContext& ctx, unsigned id) {
+    return ctx.dub.translate(id, provider, [&ctx](const ResponseMeta& m) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(m); });
+}
 
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
@@ -182,6 +192,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     const bool escaped = input.compare(0, 2, "//") == 0;
     const bool isCmd = input[0] == '/' && !escaped;
     if (!isCmd) {
+        const unsigned ticket = ctx.dub.cancel();  // 새 입력은 이전 음성을 취소한다
         {
             std::lock_guard<std::mutex> lk(ctx.mu);
             if (ctx.resetPending) {
@@ -189,9 +200,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 if (input == "확인") {
                     ctx.resets.push_back(ctx.now());
                     provider.clearContext();
-                    return sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장된 대화나 기억은 원래 없어. /debug 기록에는 남아 있어.)");
+                    return stopped(sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장된 대화나 기억은 원래 없어. /debug 기록에는 남아 있어.)"));
                 }
-                return sys("초기화를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.");
+                return stopped(sys("초기화를 취소했어. 방금 입력은 보내지 않았으니 다시 보내."));
             }
         }
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
@@ -205,7 +216,8 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
             else ctx.tokens.add(r.meta);
         }
-        return r;
+        if (r.ok && !r.system) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 시스템 안내·실패 문구는 번역하지 않는다
+        return stopped(r);
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화를 취소한다
     std::string token = input.substr(0, input.find_first_of(" \t\r\n"));
@@ -214,8 +226,17 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (!c->ready) return sys(std::string("아직 지원하지 않아: ") + c->name + "\n" + c->notReady);
     const std::string n = c->name;
     auto avatarLine = [&] { return std::string("2D 아바타: ") + (ctx.avatarOn ? "켜짐" : "꺼짐") + (ctx.info.avatarNote.empty() ? "" : " (" + ctx.info.avatarNote + ")"); };
-    if (n == "/help") return sys(helpText(avatarLine()));
-    if (n == "/cm") return sys(cmText(avatarLine()));
+    auto dubWhy = [&] { return ctx.dub.synth ? ctx.dub.synth->unavailable() : std::string("이 실행에는 음성 합성기가 없어."); };
+    auto dubLine = [&] { const std::string why = ctx.dub.on ? dubWhy() : std::string(); return std::string("일본어 더빙: ") + (ctx.dub.on ? "켜짐" : "꺼짐") + (why.empty() ? "" : " (" + why + ")"); };
+    if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine()));
+    if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine()));
+    if (n == "/dubOn") {
+        ctx.dub.on = true;
+        if (ctx.dub.synth) ctx.dub.synth->retry();
+        const std::string why = dubWhy();
+        return sys("일본어 더빙을 켰어. 다음 답변부터 읽어." + (why.empty() ? std::string() : "\n지금은 음성을 낼 수 없어: " + why));
+    }
+    if (n == "/dubOff") { ctx.dub.on = false; ctx.dub.cancel(); return stopped(sys("일본어 더빙을 껐어. 번역 호출도 하지 않아. /dubOn으로 다시 켤 수 있어.")); }
     if (n == "/2dOn") { ctx.avatarOn = true; return sys("2D 아바타 패널을 열었어." + (ctx.info.avatarNote.empty() ? std::string() : "\n" + ctx.info.avatarNote)); }
     if (n == "/2dOff") { ctx.avatarOn = false; return sys("2D 아바타 패널을 닫았어. /2dOn으로 다시 열 수 있어."); }
     if (n == "/fm") {
@@ -229,8 +250,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     }
     if (n == "/reset") {
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = true; }
-        return sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 영속 저장소가 아직 없어서 저장된 대화나 기억은 지울 것이 없고, 이 앱을 다시 실행해도 맥락은 사라져.\n"
-                   "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야.");
+        ctx.dub.cancel();
+        return stopped(sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 영속 저장소가 아직 없어서 저장된 대화나 기억은 지울 것이 없고, 이 앱을 다시 실행해도 맥락은 사라져.\n"
+                   "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야."));
     }
     if (n == "/debug") {
         DebugSave d = saveDebugFile(ctx.info.debugDir, ctx.fileStamp(), debugMarkdown(ctx));

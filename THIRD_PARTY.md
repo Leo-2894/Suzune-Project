@@ -17,3 +17,29 @@
 해시는 NuGet이 공개한 패키지 SHA-512와도 대조했다. 버전을 올릴 때는 새 버전의 입수 경로·SHA-256·라이선스를 이 표와 `CMakeLists.txt`에 함께 고친다. 자세한 설명은 [WebView2 셸](docs/operations/webview2-shell.md)에 있다.
 
 런타임(Evergreen WebView2 Runtime)은 SDK와 별개로 사용자 PC에 설치되어 있어야 하며 이 앱이 설치하거나 내려받지 않는다.
+
+## 일본어 더빙 합성(로컬 Kokoro)
+
+저장소에 있는 것은 작업자 스크립트(`tools/kokoro/kokoro_worker.py`), 목소리 설정(`voice.json`), 버전 고정 목록(`requirements.lock`)이며 모두 이전 구현(CPP_A, persona-horikita-04)에서 가져왔다. 합성 로직 중 `src/kokoro.hpp`(작업자 실행·시간 제한·연속 실패 시 끄기)와 `src/dub.hpp`의 문장 나누기도 CPP_A `kokoro.hpp`를 고친 것이다. 모델·파이썬 환경은 저장소에 올리지 않고, 앱은 내려받거나 설치하지 않는다. 이 PC에 이미 설치된 런타임을 읽기만 한다([일본어 더빙](docs/operations/dubbing.md)).
+
+작업자의 입력 형식(토큰 앞뒤 0, 토큰 길이로 고르는 음색 벡터, float 속도)은 [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)(MIT)를 참고했다. GPL 부품을 불러오는 `kokoro-onnx` 패키지, `phonemizer`, espeak-ng 는 설치하지 않는다.
+
+| 구성 요소 | 출처 | 라이선스 | 확인 |
+|---|---|---|---|
+| `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin` | kokoro-onnx 릴리스 `model-files-v1.0` (원 모델 Kokoro-82M, hexgrad) | Apache-2.0 | 작업자가 시작할 때 SHA-256 대조 |
+| `config.json`(음소 어휘) | https://huggingface.co/hexgrad/Kokoro-82M | Apache-2.0 | 작업자가 시작할 때 SHA-256 대조 |
+| onnxruntime 1.31.1 | PyPI | MIT | 버전 고정 |
+| misaki 0.9.4 | PyPI | Apache-2.0 | 버전 고정 |
+| pyopenjtalk-plus 0.4.1.post10 | PyPI | MIT(포함된 Open JTalk·사전은 BSD 계열) | 버전 고정 |
+| sudachipy 0.7.0, sudachidict-core 20261015 | PyPI | Apache-2.0 | 버전 고정 |
+| fugashi 1.5.2 | PyPI | MIT AND BSD-3-Clause | 버전 고정 |
+| unidic-lite 1.0.8, jaconv 0.5.0, addict 2.4.0, annotated-types 0.8.0, pydantic 2.14.1, pydantic-core 2.50.1, typing-inspection 0.4.4 | PyPI | MIT | 버전 고정 |
+| mojimoji 0.0.13, flatbuffers 25.12.19 | PyPI | Apache-2.0 | 버전 고정 |
+| numpy 2.5.4 | PyPI | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | 버전 고정 |
+| protobuf 7.36.2 | PyPI | BSD-3-Clause | 버전 고정 |
+| packaging 26.3 | PyPI | Apache-2.0 OR BSD-2-Clause | 버전 고정 |
+| regex 2026.9.29 | PyPI | Apache-2.0 AND CNRI-Python | 버전 고정 |
+| typing-extensions 4.16.0 | PyPI | PSF-2.0 | 버전 고정 |
+| setuptools, wheel, Cython (설치 때의 빌드 도구) | PyPI | MIT, MIT, Apache-2.0 | `requirements.lock`에만 있다 |
+
+라이선스 열은 설치된 패키지의 메타데이터(`*.dist-info/METADATA`, 2026-11-29 확인)와 CPP_A의 출처 기록을 옮긴 것이다. 패키지 안에 함께 담긴 하위 구성요소·사전의 라이선스 전수 확인은 하지 않았다. 목소리는 Kokoro 의 공개 일본어 음색 벡터를 섞은 것이며 특정 작품·성우의 공식 목소리가 아니고 성우 녹음을 수집·학습·복제하지 않았다. 배포 전에 고지 원문 동봉과 권리를 검토한다.

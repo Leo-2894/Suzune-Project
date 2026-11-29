@@ -44,9 +44,15 @@ target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 add_custom_command(TARGET suzune POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:suzune>/web
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/personas $<TARGET_FILE_DIR:suzune>/personas)
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/personas $<TARGET_FILE_DIR:suzune>/personas
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/tools/kokoro $<TARGET_FILE_DIR:suzune>/kokoro)
 
 enable_testing()
+# 일본어 더빙: 번역 호출·취소·실패 구분과 작업자 프로세스. 가짜 HTTP 계층과 가짜 작업자(이 검사 실행 파일 자신)만 쓴다. 실제 호출·실제 런타임 없음.
+add_executable(dub_tests tests/dub_tests.cpp)
+target_compile_definitions(dub_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas")
+add_test(NAME dub_tests COMMAND dub_tests)
+set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)

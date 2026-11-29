@@ -22,6 +22,7 @@
 #include "shellopts.hpp"
 #include "guard.hpp"
 #include "overlay_window.hpp"
+#include "kokoro.hpp"
 
 namespace {
 
@@ -74,7 +75,7 @@ void respond(SOCKET s, int code, const char* type, const std::string& body) {
     const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
     std::string all = "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type +
         "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
         "Connection: close\r\n\r\n" + body;
     for (size_t sent = 0; sent < all.size();) {
         int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return;
@@ -99,6 +100,14 @@ std::string exeDir() {
 struct Asset { const char* path; const char* file; const char* type; };
 const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app.css", "app.css", "text/css; charset=utf-8"},
                          {"/app.js", "app.js", "text/javascript; charset=utf-8"}};
+
+// "<번호>" 또는 "<번호> <조각>" 만 받는다(숫자 9자리 이하).
+bool dubNumbers(const std::string& body, unsigned& id, unsigned* part) {
+    std::istringstream in(body); std::string a, b, rest; in >> a >> b >> rest;
+    auto num = [](const std::string& v, unsigned& out) { if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != std::string::npos) return false; out = static_cast<unsigned>(std::stoul(v)); return true; };
+    if (!rest.empty() || !num(a, id)) return false;
+    return part ? num(b, *part) : b.empty();
+}
 
 void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::function<std::string()>& status, const AvatarInfo& avatar, CommandContext& cmd) {
     DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
@@ -126,8 +135,25 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
                 auto res = handleInput(provider, cmd, r.body);  // "/" 명령은 모델을 부르지 않는다
-                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
-                                             : "{\"ok\":false,\"error\":\"" + jsonEscape(res.text) + "\"}");
+                std::string dub = res.dubStop ? "\"dubStop\":true," : "";  // 더빙 번역·합성은 화면이 답을 보인 뒤 따로 요청한다
+                if (res.dub) dub += "\"dub\":" + std::to_string(res.dub) + ",";
+                if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
+                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                                             : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
+            }
+        } else if (r.method == "POST" && (r.path == "/api/dub" || r.path == "/api/dub/audio" || r.path == "/api/dub/stop")) {
+            unsigned id = 0, part = 0;
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (r.path == "/api/dub/stop") { cmd.dub.cancel(); respond(s, 200, json, R"({"ok":true})"); }
+            else if (!dubNumbers(r.body, id, r.path == "/api/dub/audio" ? &part : nullptr)) respond(s, 400, json, R"({"ok":false,"error":"더빙 번호가 올바르지 않아."})");
+            else if (r.path == "/api/dub") {
+                const DubParts p = dubTranslate(provider, cmd, id);
+                respond(s, 200, json, p.ok ? "{\"ok\":true,\"parts\":" + std::to_string(p.parts) + "}"
+                    : std::string("{\"ok\":false,") + (p.cancelled ? "\"cancelled\":true," : "") + "\"error\":\"" + jsonEscape(p.error) + "\"}");
+            } else {
+                const DubAudio a = cmd.dub.audio(id, part);
+                if (a.ok) respond(s, 200, "audio/wav", a.wav);
+                else respond(s, 200, json, std::string("{\"ok\":false,") + (a.cancelled ? "\"cancelled\":true," : "") + "\"error\":\"" + jsonEscape(a.error) + "\"}");
             }
         } else respond(s, 404, json, R"({"ok":false,"error":"없는 경로야."})");
     }
@@ -247,6 +273,17 @@ static int run(int argc, char** argv) {
     cmd->info.buildSha = SUZUNE_BUILD_SHA;
 #endif
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
+    // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 첫 더빙 때 시작한다.
+    kokoro::Kokoro::Config voice;
+    voice.runtime = kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME");
+    if (voice.runtime.empty()) voice.runtime = std::filesystem::path(exeDir()).parent_path() / "runtime" / "kokoro";
+    std::error_code tempError, pathError;
+    voice.runtime = std::filesystem::absolute(voice.runtime, pathError);
+    voice.worker = std::filesystem::path(exeDir()) / "kokoro" / "kokoro_worker.py";
+    voice.outBase = std::filesystem::temp_directory_path(tempError) / "Suzune-dub";  // 음성 파일은 합성 직후 지우고, 폴더는 끝낼 때와 다음 시작 때 지운다
+    std::shared_ptr<kokoro::Kokoro> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다
+    if (!tempError) speech = std::make_shared<kokoro::Kokoro>(voice);
+    cmd->dub.synth = speech;
     // 아바타 그림: 기본 폴더는 실행 파일 폴더의 상위(저장소 루트) 아래 avatars, 없으면 %APPDATA%\\Suzune\\avatars. 시작할 때 한 번 읽는다.
     std::vector<std::string> avatarDirs;
     if (!avatarDir.empty()) avatarDirs.push_back(avatarDir);
@@ -302,7 +339,7 @@ static int run(int argc, char** argv) {
         shellOptions.fm.raiseOverlay = [&statusOverlay] { statusOverlay.raise(); };
         shellOptions.fm.avatarOn = [cmd] { return cmd->avatarOn.load(); };
         shellOptions.fm.avatarPng = std::shared_ptr<const std::string>(avatar, &avatar->png);
-        if (shell::run(shellOptions, why)) { const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
+        if (shell::run(shellOptions, why)) { if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
         std::fprintf(stderr, "자체 창을 열지 못했어(%s). Edge/Chrome 앱 창으로 대신 열어.\n", why.c_str());
     }
     // 브라우저 대체 또는 창 없음: 콘솔을 닫으면 끝나는 기존 방식. 콘솔이 없으면 만든다(보이지 않는 프로세스가 남지 않게).
