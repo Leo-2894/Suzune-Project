@@ -8,6 +8,7 @@ title: ""
 
 - 제품 요구 ID:
 - 기준 브랜치 및 대상 브랜치: `develop` → `develop`
+- 검토 강도: 가벼움(기본) / 정밀([기준](../../docs/operations/verification.md#검토-강도와-지적-issue-54))
 - 통합 대상 및 작업 간 의존관계(있는 경우): 선행 PR이 있으면 선행 PR, 머지 상태, 기준 SHA를 적는다([규칙](../../docs/operations/verification.md#작업-루프-검증-규칙) 1)
 
 ## 기대 동작

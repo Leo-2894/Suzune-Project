@@ -11,6 +11,7 @@ const ROLES = ['A', 'B'];
 // 명령의 시작이나 이어 쓰는 기호 뒤의 gh. 도움말(--help, -h)은 게시가 아니다(치환 안의 -h 는 그 gh 의 것이 아니다). posted() 만 쓴다.
 const POST = /(?:^|[\n;&|(`{}])\s*gh(?:\.exe)?\s+pr\s+(?:comment|create)\b(?![^\n;&|()]*\s(?:--help|-h)(?![\w-]))/;
 const SEND = /^(?:SendMessage|(?:mcp__\w+__)?send_message)$/;
+const NOTICE = '[컨텍스트 알림]'; // 이 말머리의 전송은 컨텍스트 알림이지 결과 전달이 아니다(Issue #54)
 
 const REASON = [
   '[전달 누락 확인] 이번 턴에 PR 결과를 게시했지만(gh pr comment·create) 그 뒤에 마더에게 보낸 메시지가 없다.',
@@ -235,7 +236,7 @@ function unsent(entries) {
       if (b.type === 'tool_use' && !calls.has(b.id)) { // 같은 호출이 기록에 두 번 남기도 한다(실측)
         const command = b.input && typeof b.input.command === 'string' ? b.input.command : '';
         if ((b.name === 'Bash' || b.name === 'PowerShell') && posted(command, b.name === 'PowerShell')) calls.set(b.id, { kind: 'post', at: order++ });
-        else if (SEND.test(b.name || '')) calls.set(b.id, { kind: 'send', at: order++ });
+        else if (SEND.test(b.name || '') && !String((b.input && b.input.message) || '').trimStart().startsWith(NOTICE)) calls.set(b.id, { kind: 'send', at: order++ });
       } else if (b.type === 'tool_result') {
         const call = calls.get(b.tool_use_id);
         if (!call || b.is_error) continue;
@@ -270,4 +271,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { handle, sessionRole };
+module.exports = { handle, sessionRole, NOTICE };

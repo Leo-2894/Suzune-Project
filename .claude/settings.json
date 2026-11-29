@@ -1,5 +1,6 @@
 {
   "autoMemoryEnabled": false,
+  "autoCompactWindow": 400000,
   "enabledPlugins": {
     "pr-review-toolkit@claude-plugins-official": true,
     "clangd-lsp@claude-plugins-official": true
@@ -20,6 +21,9 @@
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/context.js", "prompt"], "timeout": 10 }] },
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.js", "prompt"], "timeout": 10 }] }
+    ],
+    "PostToolBatch": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/context.js", "batch"], "timeout": 10 }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/context.js", "stop"], "timeout": 10 }] },

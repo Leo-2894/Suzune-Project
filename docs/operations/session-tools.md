@@ -4,10 +4,12 @@
 
 | 세션 | 종류 | 작업 폴더 | 모델·effort | 새 컨텍스트 |
 |---|---|---|---|---|
-| C 기획 | 상시 앱 세션 | 자기 worktree (표식 `C`) | Sonnet 5.5 · medium | 주제마다 (사용자가 `/clear`) |
-| 마더 | 상시 앱 세션 | 기준 폴더 `SUZUNE_P` (표식 `M`) | 세션을 만들 때 고른 값 | 작업 사이 (훅이 알리면 사용자가 `/clear`) |
-| A 개발 | 상시 앱 세션 | 자기 worktree (표식 `A`, 작업 브랜치로 전환해 작업) | Sonnet 5.5 · medium | 작업 사이 (인수 뒤 사용자가 `/clear`) |
-| B 평가 | 상시 앱 세션 | 자기 worktree (표식 `B`, 평가는 SHA 고정) | Opus 5.5 · high | PR 사이 (인수 뒤 사용자가 `/clear`) |
+| C 기획 | 상시 앱 세션 | 자기 worktree (표식 `C`) | Sonnet 5.5 · medium | 25만 토큰 알림 뒤 |
+| 마더 | 상시 앱 세션 | 기준 폴더 `SUZUNE_P` (표식 `M`) | 세션을 만들 때 고른 값 | 25만 토큰 알림 뒤 |
+| A 개발 | 상시 앱 세션 | 자기 worktree (표식 `A`, 작업 브랜치로 전환해 작업) | Sonnet 5.5 · medium | 25만 토큰 알림 뒤 |
+| B 평가 | 상시 앱 세션 | 자기 worktree (표식 `B`, 평가는 SHA 고정) | Opus 5.5 · high | 25만 토큰 알림 뒤 |
+
+`/clear`와 `/compact`는 사용자가 입력한다. 언제 무엇을 입력할지는 [컨텍스트 기준](harness.md#컨텍스트-기준)을 따른다.
 
 - 사이드바에 두는 세션은 마더, A, B, C 넷이다. 작업마다 세션을 새로 만들지 않고 같은 식별자로 이어서 쓴다. 세션 식별자는 마더의 작업 기록 맨 위에 적는다.
 - 기준 폴더 `SUZUNE_P`는 `develop`에 두고 아무도 그 안에서 편집하지 않는다. 설정과 훅이 여기서 읽히기 때문이다. 마더가 여기서 돌고, 머지 뒤에 `git pull --ff-only`로 맞춘다.
@@ -66,7 +68,7 @@ Claude Code 2.1.302와 데스크톱 앱에서 확인한 내용이다(2026-11-14,
 
 A·B·C의 프롬프트가 `origin/develop`을 기준으로 삼는 이유는 두 가지다. 앱은 worktree를 `.claude/worktrees/<이름>`에 저장소 기본 브랜치 `main` 기준으로 만들기 때문이고(2026-11-13 확인), 승인된 규칙을 기준으로 삼기 위해서다. 세션 시작 때 자동 로드된 `CLAUDE.md`는 최신이 아닐 수 있으므로 프롬프트가 다시 읽게 한다. 마더는 기준 폴더에서 돌므로 브랜치를 바꾸지 않고 `develop`을 `pull --ff-only`로만 맞춘다.
 
-시작 프롬프트의 "세션 M(마더)다" 같은 문구는 그대로 둔다. 컨텍스트 훅이 이 문구와 역할 표식으로 마더를 안다. 마더를 `/clear`하거나 `/compact`한 뒤에는 훅이 작업 기록을 다시 넣어 주고, 마더는 '시작과 재시작'부터 한다. A·B·C는 `/clear` 뒤에 같은 시작 프롬프트를 다시 넣는다.
+시작 프롬프트의 "세션 M(마더)다" 같은 문구는 그대로 둔다. 컨텍스트 훅의 마더 복원은 이 문구나 역할 표식으로 마더를 안다(25만 알림은 역할 표식만 본다). 마더를 `/clear`하거나 `/compact`한 뒤에는 훅이 작업 기록을 다시 넣어 주고, 마더는 '시작과 재시작'부터 한다. A·B·C는 `/clear` 뒤에 같은 시작 프롬프트를 다시 넣는다.
 
 C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다시 읽지 않는다. 새 세션, `/clear` 뒤 또는 사용자가 운영 규칙 갱신을 직접 지시했을 때 시작 절차대로 읽는다.
 
@@ -87,7 +89,7 @@ C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다
 | Ponytail | 자동 주입, `ponytail:ponytail-review` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) 5.3.2 / `09c434ab73ca` | 사용자 | 모든 세션과 서브에이전트에 자동(세션 시작·서브에이전트 시작·프롬프트 제출 훅). 리뷰 스킬은 A 개발 세션의 제출 전 자체 점검(선택) |
 | `tdd` | `mattpocock-skills:tdd` | [mattpocock/skills](https://github.com/mattpocock/skills), 공식 마켓플레이스 1.3.1 / `49dd158d1076` | 사용자 | A 개발 세션. 새 사용자 동작을 추가하거나 재현된 버그를 수정할 때, 현재 테스트 환경에서 실패 사례를 만들 수 있으면 호출한다. 원인 불명 단계에서는 진단부터 하고, 원인이 좁혀지면 회귀 테스트를 추가한다 |
 | `diagnosing-bugs` | `mattpocock-skills:diagnosing-bugs` | 같음 | 사용자 | A 개발 세션. 실패 원인이 불명확하거나 실행 시점·환경에 따라 결과가 달라지면, 추측으로 수정하기 전에 호출한다. 수정 전 증상을 재현하고 조건을 하나씩 바꾼다 |
-| `code-review` | `mattpocock-skills:code-review` | 같음 | 사용자 | B 평가 세션, 조건부. 여러 모듈에 걸친 큰 PR의 명세·코딩 기준 검토. 기본 평가에서는 뺀다. 서브에이전트 2개를 쓴다(2단계 중첩) |
+| `code-review` | `mattpocock-skills:code-review` | 같음 | 사용자 | B 평가 세션, 조건부. `정밀` 검토에서 여러 모듈에 걸친 큰 PR의 명세·코딩 기준 검토. 서브에이전트 2개를 쓴다(2단계 중첩) |
 | `grilling` | `mattpocock-skills:grilling` | 같음 | 사용자 | C. 선택에 따라 범위·완료 기준·사용자 확인 방법이 달라지고 코드·공식 문서로 정할 수 없을 때. 승인된 명세를 전달하는 단계는 바로 진행 |
 | `clangd-lsp` | LSP 도구(플러그인 `clangd-lsp@claude-plugins-official`) | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/clangd-lsp) 1.0.0. 서버는 이 PC의 clangd 23.1.0(PATH) | 프로젝트 (`.claude/settings.json` `enabledPlugins`, Issue #42) | A 개발 세션. C++ 선언·타입·콜백을 고쳐 여러 파일의 호출처에 영향이 있을 때 편집 전에 정의·참조 조회. [연결 절차](#clangd-lsp-compile_commandsjson-연결) |
 | `change-impact` | 스킬 `change-impact` | [affaan-m/ECC](https://github.com/affaan-m/ECC) 커밋 `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`(2026-11-20, 그 파일을 마지막으로 바꾼 커밋 `4f08958da422d8b7b1a65789c700f2916b2c2828`)의 `skills/change-impact/SKILL.md` 한 파일, sha256 `b8d8a11417af8b84e93983a8eb682e3b9a16d04f926778eb635c96e90019bf18`, MIT(Copyright (c) 2026 Affaan Mustafa). 아래 [출처 기록](#change-impact-출처-기록) | 프로젝트 `.claude/skills/change-impact/SKILL.md` | A·C, 조건부. 선행 PR 상태가 범위를 바꾸거나 공개 인터페이스·공유 데이터 형식·여러 모듈 호출 관계가 바뀔 때 최초 분석을 맡은 세션이 한 번. C는 Issue, A는 PR에 기록 |
@@ -96,7 +98,7 @@ C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다
 | `silent-failure-hunter` | 에이전트 `pr-review-toolkit:silent-failure-hunter` | 같음 | 프로젝트 | B 평가 세션. 타임아웃·폴백·예외·실패 상태 전달 변경이 있는 PR의 첫 해당 라운드 |
 | `security-review` | 내장 스킬 `security-review` | Claude Code 2.1.302 | 내장 | B 평가 세션. 권한·신뢰 경계, PC 제어, 외부 입력, 키·인증 정보 취급이 바뀔 때 |
 
-마더는 위 도구를 직접 쓰지 않고 배정 때 [마더 역할 파일](../../.claude/agents/mother.md)의 "도구와 확인 질문" 한 줄로 이번 작업의 도구 한 건과 확인 질문을 A·B에 넘긴다. B의 선택 순서와 겹침 규칙은 [b-evaluator.md](../../.claude/agents/b-evaluator.md) 6항이다. 기준 문서(결정 기록): 세션별 스킬·플러그인 운영 기준 v1.0(2026-11-23, 기획 폴더 `SZN_P`).
+마더는 위 도구를 직접 쓰지 않고 배정 때 [마더 역할 파일](../../.claude/agents/mother.md)의 "도구와 확인 질문" 한 줄로 이번 작업의 도구 한 건과 확인 질문을 A·B에 넘긴다. B의 선택 순서와 겹침 규칙은 [b-evaluator.md](../../.claude/agents/b-evaluator.md) 6항이다. B의 리뷰 스킬·리뷰 에이전트는 [`정밀` 검토](verification.md#검토-강도와-지적-issue-54)에서만 쓴다. 기준 문서(결정 기록): 세션별 스킬·플러그인 운영 기준 v1.0(2026-11-23, 기획 폴더 `SZN_P`).
 
 ### 호출 기록 형식
 
