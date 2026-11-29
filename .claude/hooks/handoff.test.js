@@ -112,6 +112,17 @@ ok(blocked(stop([prompt(), post('cat <<-EOF\n\tbody\n\tEOF\ngh pr comment 1 -b x
 ok(!stop([prompt(), post('cat <<-EOF\n\tgh pr comment 1\n\tEOF\necho done', 'text')]), '탭 heredoc 끝을 찾으면 본문은 게시가 아니다');
 ok(blocked(stop([prompt(), post('x="$( (cd y && echo z); gh pr comment 1 -b x )"')])), '치환 안의 괄호 깊이');
 
+// ---- Issue #54 CTX-01: 컨텍스트 알림 전송은 결과 전달이 아니다 ----
+const noticeSend = (message, tool = 'SendMessage') => done(tool, { to: 'local_x', message }, '{"success":true}');
+for (const message of ['[컨텍스트 알림] A 262134 토큰, 2026-11-29T05:12:00.000Z', '\n [컨텍스트 알림] B 362134 토큰']) {
+  ok(blocked(stop([prompt(), post(), noticeSend(message), text()])), `알림만 보냈다: ${message}`);
+  ok(blocked(stop([prompt(), post(), noticeSend(message, 'mcp__ccd_session_mgmt__send_message')])), `알림만 보냈다(send_message): ${message}`);
+  ok(!stop([prompt(), post(), noticeSend(message), send(), text()]), '알림 뒤에 결과도 보냈다');
+  ok(!stop([prompt(), post(), send(), noticeSend(message)]), '결과 뒤에 알림');
+  ok(!stop([prompt(), noticeSend(message), text()]), '게시 없이 알림만 보낸 턴은 막지 않는다');
+}
+ok(!stop([prompt(), post(), noticeSend('[개발 완료] Issue #54. 참고: [컨텍스트 알림]은 따로 보냈다')]), '말머리가 아니면 결과 전송이다');
+
 // ---- LP-02 ----
 const unsent = () => [prompt(), post()];
 ok(!stop(unsent(), { stop_hook_active: true }), 'stop_hook_active');
