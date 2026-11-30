@@ -33,7 +33,7 @@ inline const std::vector<Command>& commandTable() {
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "기억 저장소가 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/search", {"/검색"}, "웹검색에 특화된 모드.", false, "웹 검색 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
-        {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림만 보여.", true, ""},
+        {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
         {"/3dOn", {}, "3D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/3dOff", {}, "3D 아바타 끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
@@ -90,7 +90,7 @@ inline std::string nowStamp(bool forFile = false) {
 // 원인을 좁히는 데는 최근 대화로 충분하다. 버린 턴 수는 파일에 "앞선 k턴 생략"으로 남긴다.
 constexpr size_t kMaxDebugTurns = 100;
 
-struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; };
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; };  // 시간은 이 답의 더빙(ms, 숫자만)
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
@@ -148,7 +148,8 @@ inline std::string debugMarkdown(CommandContext& ctx) {
         s += "- eval_count: " + num(t.meta.evalCount) + "\n- prompt_eval_count: " + num(t.meta.promptEvalCount) + "\n";
         s += std::string("- content 길이(바이트): ") + (t.ok ? std::to_string(t.meta.contentLen) : std::string("없음")) + "\n";
         s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n";
-        s += "- 입력 검사 감지: " + (t.meta.guard.empty() ? std::string("없음") : t.meta.guard) + "\n\n";  // 패턴 이름뿐이다(입력 원문 아님)
+        s += "- 입력 검사 감지: " + (t.meta.guard.empty() ? std::string("없음") : t.meta.guard) + "\n";  // 패턴 이름뿐이다(입력 원문 아님)
+        s += "- 번역 시간(ms): " + num(t.translateMs) + "\n- 첫 조각 합성 시간(ms): " + num(t.synthMs) + "\n\n";
     }
     return s;
 }
@@ -181,9 +182,24 @@ inline DebugSave saveDebugFile(const std::string& dirText, const std::string& st
 inline ChatResult sys(const std::string& text, bool ok = true) { ChatResult r{ok, text}; r.system = true; return r; }
 inline ChatResult stopped(ChatResult r) { r.dubStop = true; return r; }  // 화면도 이전 음성을 멈춘다
 
-// 더빙 번역(답변당 모델 호출 한 번). 맥락과 /debug 대화 기록에는 넣지 않고 토큰 합계에는 넣는다.
+// 그 답의 턴에 더빙 시간을 적는다(기록에서 밀려났으면 버린다).
+inline void noteDubTime(CommandContext& ctx, unsigned id, long long Turn::*field, long long ms) {
+    if (ms < 0) return;
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    for (auto it = ctx.turns.rbegin(); it != ctx.turns.rend(); ++it) if (it->dub == id) { (*it).*field = ms; return; }
+}
+
+// 더빙 번역(답변당 모델 호출 한 번). 번역문은 맥락과 /debug 대화 기록에 넣지 않고, 토큰 합계와 걸린 시간만 남긴다.
 inline DubParts dubTranslate(ChatProvider& provider, CommandContext& ctx, unsigned id) {
-    return ctx.dub.translate(id, provider, [&ctx](const ResponseMeta& m) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(m); });
+    const DubParts p = ctx.dub.translate(id, provider, [&ctx](const ResponseMeta& m) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(m); });
+    noteDubTime(ctx, id, &Turn::translateMs, p.ms);
+    return p;
+}
+
+inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
+    DubAudio a = ctx.dub.audio(id, index);
+    if (index == 0) noteDubTime(ctx, id, &Turn::synthMs, a.ms);
+    return a;
 }
 
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
@@ -210,13 +226,16 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (!r.system) {
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
+            Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
+            if (r.ok && r.scened) splitScene(r);
+            if (r.ok) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
+            turn.dub = r.dub;
             std::lock_guard<std::mutex> lk(ctx.mu);
-            ctx.turns.push_back({sent, r.ok, r.text, r.meta, r.meta.time});
+            ctx.turns.push_back(std::move(turn));
             if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
             if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
             else ctx.tokens.add(r.meta);
         }
-        if (r.ok && !r.system) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 시스템 안내·실패 문구는 번역하지 않는다
         return stopped(r);
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화를 취소한다

@@ -1,6 +1,6 @@
 #pragma once
 // 인격 파일(personas/<이름>.txt) 읽기. 형식은 CPP_A 인격 파일과 같다: '== 구역이름 ==' 한 줄이 구역의 시작, UTF-8.
-// 읽는 구역은 name, identity, voice, conduct 와 선택 구역 examples(대화 예시), dub(일본어 더빙 말투)뿐이다. 그 밖의 구역은 무시한다. 인격 글은 코드에 두지 않는다.
+// 읽는 구역은 name, identity, voice, conduct 와 선택 구역 examples(대화 예시), dub(일본어 더빙 말투), narration(회색 지문)뿐이다. 그 밖의 구역은 무시한다. 인격 글은 코드에 두지 않는다.
 #include <algorithm>
 #include <fstream>
 #include <string>
@@ -14,6 +14,7 @@ struct PersonaState {
     std::string system;    // 시스템 메시지(identity, voice, conduct 를 차례로 합치고, examples 가 있으면 "대화 예시"로 덧붙인 것). 비어 있으면 시스템 메시지를 보내지 않는다.
     std::string examples;  // examples 구역 원문(없으면 빈 문자열)
     std::string dub;       // dub 구역 원문: 번역 호출의 말투 지시(없으면 빈 문자열, 시스템 메시지에는 넣지 않는다)
+    std::string narration;  // narration 구역 원문: 회색 지문의 쓰임새. 있으면 대화 요청에 지문 형식 지시와 함께 붙는다(없으면 지문이 꺼진다)
     bool ok() const { return err == Err::None; }
 };
 
@@ -66,9 +67,9 @@ inline PersonaState parsePersona(std::string text) {
     if (text.size() > kMaxPersonaFileBytes) { st.err = PersonaState::Err::Format; return st; }
     if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);  // UTF-8 BOM
     if (!validUtf8(text)) { st.err = PersonaState::Err::Format; return st; }  // CP949 등 다른 인코딩을 모델에 보내지 않는다
-    std::string sec[6], cur; bool have[6] = {};
-    static const char* names[6] = {"name", "identity", "voice", "conduct", "examples", "dub"};
-    int idx = -2;  // -2: 첫 구역 전, -1: 허용하지 않는 구역, 0..3: 필수 구역, 4·5: 선택 구역 examples, dub
+    std::string sec[7], cur; bool have[7] = {};
+    static const char* names[7] = {"name", "identity", "voice", "conduct", "examples", "dub", "narration"};
+    int idx = -2;  // -2: 첫 구역 전, -1: 허용하지 않는 구역, 0..3: 필수 구역, 4..6: 선택 구역 examples, dub, narration
     size_t pos = 0; bool any = false;
     auto flush = [&] { if (idx >= 0) sec[idx] += cur; cur.clear(); };
     while (pos <= text.size()) {
@@ -83,7 +84,7 @@ inline PersonaState parsePersona(std::string text) {
         }
         if (header) {
             flush(); any = true; idx = -1;
-            for (int k = 0; k < 6; ++k) if (nm == names[k]) {
+            for (int k = 0; k < 7; ++k) if (nm == names[k]) {
                 if (have[k]) { st.err = PersonaState::Err::Format; return st; }  // 같은 구역이 둘
                 have[k] = true; idx = k;
             }
@@ -100,6 +101,7 @@ inline PersonaState parsePersona(std::string text) {
     for (int k = 0; k < 4; ++k) { sec[k] = trimBlankLines(sec[k]); if (!have[k] || sec[k].empty()) { st.err = PersonaState::Err::Missing; return st; } }
     st.name = sec[0];
     st.dub = trimBlankLines(sec[5]);
+    st.narration = trimBlankLines(sec[6]);
     st.system = sec[1] + "\n\n" + sec[2] + "\n\n" + sec[3];
     st.examples = trimBlankLines(sec[4]);  // 선택 구역: 없거나 비어 있으면 기존과 같다
     if (!st.examples.empty()) {

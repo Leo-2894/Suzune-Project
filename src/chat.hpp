@@ -33,7 +33,37 @@ struct TokenTally {
 
 // ok=false 이면 text 는 사용자에게 보일 실패 사유. system=true 이면 앱이 직접 만든 "시스템 안내"(모델 응답이 아님).
 // dub* 는 명령 처리 계층이 채운다: dub 는 이 답변의 더빙 번호(0 이면 더빙 없음), dubNote 는 더빙을 못 하는 이유, dubStop 은 이전 음성을 취소했다는 표시.
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; };
+// scened 는 이 답에 지문 형식을 요청했다는 표시(공급자가 채운다). 명령 처리 계층이 text 를 scene(회색 지문), emotion, 대사(text)로 나눈다.
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; };
+
+// ---- 회색 지문(Issue #58) ----
+// 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
+constexpr const char* kSceneInstruction =
+    "[지문 형식] 장면 지문이 필요할 때만, 답의 맨 첫 줄에 `[scene:감정] 지문` 한 줄을 쓰고 다음 줄부터 대사를 쓴다. "
+    "감정은 shy(부끄러움), annoyed(언짢음), surprised(놀람), concerned(걱정), pleased(누그러짐), tired(지침), none(없음) 중 영어 이름 하나다. "
+    "지문 줄은 답당 최대 한 줄이고 대사 없이 지문만 보내지 않는다. 지문이 필요 없으면 지문 줄 없이 대사만 쓴다. "
+    "사용자가 답의 형식(줄 수, 단어, 문장 수, 코드, 표 등)을 지정했으면 지문 줄을 붙이지 않는다.";
+constexpr size_t kMaxSceneChars = 160;  // 이보다 긴 첫 줄은 지문이 아니라 답일 수 있어 나누지 않는다
+
+// 첫 글 줄이 "[scene:감정] 지문"이고 뒤에 대사가 남을 때만 나눈다. 아니면 아무것도 바꾸지 않아 원문이 그대로 대사다.
+inline void splitScene(ChatResult& r) {
+    const std::string& t = r.text;
+    const size_t start = t.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos || t.compare(start, 7, "[scene:") != 0) return;
+    const size_t close = t.find(']', start + 7), end = t.find('\n', start);
+    if (close == std::string::npos || end == std::string::npos || close > end) return;
+    const std::string emotion = t.substr(start + 7, close - start - 7);
+    bool known = false;
+    for (const char* e : {"shy", "annoyed", "surprised", "concerned", "pleased", "tired", "none"}) known = known || emotion == e;
+    const size_t a = t.find_first_not_of(" \t\r", close + 1), b = t.find_last_not_of(" \t\r\n", end);
+    if (!known || a >= end || b < a) return;
+    const std::string scene = t.substr(a, b - a + 1);
+    size_t chars = 0; for (unsigned char c : scene) if ((c & 0xC0) != 0x80) ++chars;
+    const size_t first = t.find_first_not_of(" \t\r\n", end);  // 대사의 첫 글자
+    if (chars > kMaxSceneChars || first == std::string::npos) return;
+    r.scene = scene; r.emotion = emotion == "none" ? std::string() : emotion;
+    r.text = t.substr(t.rfind('\n', first) + 1);  // 빈 줄만 버리고 대사의 들여쓰기는 둔다
+}
 
 struct ChatProvider {
     virtual ~ChatProvider() = default;
@@ -46,9 +76,14 @@ struct ChatProvider {
 // 모의 공급자. fail=true 이면 항상 실패한다(--mock-fail).
 struct MockProvider : ChatProvider {
     explicit MockProvider(bool fail) : fail_(fail) {}
+    // 입력에 감정 이름이 있으면 그 감정의 지문을, "지문"만 있으면 감정 없는 지문을 붙인다(모델을 부르지 않고 지문·기호를 시험한다).
     ChatResult reply(const std::string& input) override {
         if (fail_) return {false, "모의 실패: 응답을 만들지 못했어."};
-        return {true, "(모의 응답) \"" + input + "\"을 받았어."};
+        static const char* const cues[][2] = {{"부끄러움", "shy"}, {"언짢음", "annoyed"}, {"놀람", "surprised"}, {"걱정", "concerned"}, {"누그러짐", "pleased"}, {"지침", "tired"}, {"지문", "none"}};
+        std::string scene;
+        for (const auto& c : cues)
+            if (input.find(c[0]) != std::string::npos) { scene = std::string("[scene:") + c[1] + "] (모의 지문) " + c[0] + " 장면이야.\n"; break; }
+        ChatResult r{true, scene + "(모의 응답) \"" + input + "\"을 받았어."}; r.scened = true; return r;
     }
     // 모의 번역: 입력과 무관한 고정 일본어. 재생 중 중단을 확인할 수 있게 몇 문장이다.
     ChatResult translate(const std::string&) override {
@@ -309,15 +344,16 @@ struct OllamaProvider : ChatProvider {
     ChatResult translate(const std::string& korean) override {
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         const std::string system = kTranslateInstruction + (persona_.dub.empty() ? std::string() : "\n\n" + persona_.dub);
-        return call("{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}");
+        // 첫 소리를 앞당기려고 번역에만 추론 강도를 낮춘다(Issue #58). 대화 요청에는 넣지 않는다.
+        return call("{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}", "\"think\":\"low\",");
     }
 private:
     // 모델 호출 한 번(채팅·번역 공통). messages 는 배열의 내용이다. 성공이면 content 원문(비어 있을 수 있다)과 메타를 돌려준다.
-    ChatResult call(const std::string& messages) {
+    ChatResult call(const std::string& messages, const char* options = "") {
         std::string key = keyFn_();
         if (key.empty()) return {false, "키 없음: 환경 변수 OLLAMA_API_KEY 또는 %APPDATA%\\Suzune\\key.env 파일에 키를 넣어."};
         if (!validApiKey(key)) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
-        std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false,\"messages\":[" + messages + "]}";
+        std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false," + options + "\"messages\":[" + messages + "]}";
         HttpResponse r = http_.post("Bearer " + key, body);  // 재시도하지 않는다. 대체 모델도 없다.
         using E = HttpResponse::Err;
         if (r.err == E::Timeout) return {false, "시간 초과: 응답이 너무 늦어."};
@@ -334,7 +370,9 @@ private:
     ChatResult send(const std::string& input, bool strip) {
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
-        if (!persona_.system.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(persona_.system) + "\"},";
+        const bool scened = !persona_.narration.empty();
+        const std::string system = !scened ? persona_.system : persona_.system + "\n\n" + kSceneInstruction + "\n" + persona_.narration;
+        if (!system.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},";
         {
             std::lock_guard<std::mutex> lk(mu_);
             size_t bytes = input.size(), first = 0;
@@ -362,6 +400,7 @@ private:
             history_.emplace_back("user", input); history_.emplace_back("assistant", text);
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
+        res.scened = scened;
         return res;
     }
     HttpTransport& http_;

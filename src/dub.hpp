@@ -2,6 +2,7 @@
 // 일본어 더빙의 순수 로직: 답변 번호와 취소, 번역 한 번, 번역 검사, 문장 나누기. 합성기는 주입한다(제품은 kokoro.hpp, 검사는 가짜).
 // 한국어 답변과 일본어 문장은 메모리에만 두고, 합성을 요청했거나 취소되면 바로 버린다.
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,7 @@ struct Synth {
     // stale 이 true 를 돌려주면 이미 취소된 요청이라 합성하지 않는다.
     virtual SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) = 0;
     virtual void retry() {}  // 연속 실패로 껐던 것을 다시 켠다(/dubOn)
+    virtual void warm() {}   // 첫 합성 전에 미리 준비한다(오래 걸릴 수 있어 뒤에서 부른다)
 };
 
 namespace dubtext {
@@ -89,8 +91,11 @@ inline std::vector<std::string> sentences(const std::string& text) {
 
 }  // namespace dubtext
 
-struct DubParts { bool ok = false, cancelled = false; size_t parts = 0; std::string error; };
-struct DubAudio { bool ok = false, cancelled = false; std::string wav, error; };
+// ms 는 번역 호출·조각 합성에 걸린 시간(/debug 용). 하지 않았으면 -1
+struct DubParts { bool ok = false, cancelled = false; size_t parts = 0; std::string error; long long ms = -1; };
+struct DubAudio { bool ok = false, cancelled = false; std::string wav, error; long long ms = -1; };
+
+inline long long msSince(std::chrono::steady_clock::time_point start) { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count(); }
 
 // 답변 하나의 더빙 상태. 새 입력·중단·/reset·/dubOff 는 cancel() 로 번호를 올려 이전 요청과 늦은 결과를 버린다.
 // 연결마다 스레드라 잠금을 쓰고, 번역·합성을 하는 동안에는 잠그지 않는다.
@@ -98,6 +103,8 @@ class Dub {
 public:
     std::atomic<bool> on{true};     // /dubOn·/dubOff (기본 켜짐)
     std::shared_ptr<Synth> synth;   // 비어 있으면 더빙이 없는 실행. 서버 시작 전에 한 번 넣는다
+
+    void warm() { if (on && synth && synth->unavailable().empty()) synth->warm(); }  // 꺼짐·런타임 없음에서는 켜지 않는다
 
     unsigned cancel() { std::lock_guard<std::mutex> lk(m_); korean_.clear(); parts_.clear(); return ++current_; }
 
@@ -120,7 +127,9 @@ public:
         const std::string why = synth->unavailable();
         if (!why.empty()) { out.error = "음성 없음: " + why; return out; }
         ChatResult r{false, "처리 중 오류가 났어."};
+        const auto start = std::chrono::steady_clock::now();
         try { r = provider.translate(korean); } catch (const std::exception&) {}
+        out.ms = msSince(start);
         if (r.ok && count) count(r.meta);
         std::lock_guard<std::mutex> lk(m_);
         if (id != current_) { out.cancelled = true; return out; }
@@ -140,8 +149,10 @@ public:
         if (text.empty() || !on || !synth) { out.cancelled = true; return out; }
         auto stale = [this, id] { std::lock_guard<std::mutex> lk(m_); return id != current_; };
         SynthResult s;
+        const auto start = std::chrono::steady_clock::now();
         try { s = synth->synthesize(text, stale); } catch (const std::exception&) { s.err = SynthResult::Err::Failed; }
         using E = SynthResult::Err;
+        if (s.err != E::Cancelled) out.ms = msSince(start);  // 작업자를 기다린 시간도 들어간다
         if (s.err == E::Cancelled || stale()) { out.cancelled = true; return out; }  // 늦은 결과는 내보내지 않는다
         if (s.err == E::None) { out.ok = true; out.wav = std::move(s.wav); return out; }
         out.error = s.err == E::Missing ? "음성 없음: " : s.err == E::Timeout ? "합성 시간 초과: " : "합성 실패: ";

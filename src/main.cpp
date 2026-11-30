@@ -138,6 +138,8 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 std::string dub = res.dubStop ? "\"dubStop\":true," : "";  // 더빙 번역·합성은 화면이 답을 보인 뒤 따로 요청한다
                 if (res.dub) dub += "\"dub\":" + std::to_string(res.dub) + ",";
                 if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
+                if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
+                if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
             }
@@ -151,7 +153,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 respond(s, 200, json, p.ok ? "{\"ok\":true,\"parts\":" + std::to_string(p.parts) + "}"
                     : std::string("{\"ok\":false,") + (p.cancelled ? "\"cancelled\":true," : "") + "\"error\":\"" + jsonEscape(p.error) + "\"}");
             } else {
-                const DubAudio a = cmd.dub.audio(id, part);
+                const DubAudio a = dubAudio(cmd, id, part);
                 if (a.ok) respond(s, 200, "audio/wav", a.wav);
                 else respond(s, 200, json, std::string("{\"ok\":false,") + (a.cancelled ? "\"cancelled\":true," : "") + "\"error\":\"" + jsonEscape(a.error) + "\"}");
             }
@@ -273,7 +275,7 @@ static int run(int argc, char** argv) {
     cmd->info.buildSha = SUZUNE_BUILD_SHA;
 #endif
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
-    // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 첫 더빙 때 시작한다.
+    // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     voice.runtime = kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME");
     if (voice.runtime.empty()) voice.runtime = std::filesystem::path(exeDir()).parent_path() / "runtime" / "kokoro";
@@ -326,6 +328,7 @@ static int run(int argc, char** argv) {
     const ShellMode shellMode = chooseShell(open, forceNoRuntime, runtimeFound);
     if (shellMode == ShellMode::Window) cmd->fm = [fmLink](fm::Ask ask) { return fmwin::request(*fmLink, ask); };  // 서버 스레드를 띄우기 전에 넣는다
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다
+    std::thread([cmd] { cmd->dub.warm(); }).detach();  // 음성 작업자를 미리 켠다. 화면과 첫 입력을 막지 않는다
     if (shellMode == ShellMode::Window) {
         std::printf("스즈네 (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;

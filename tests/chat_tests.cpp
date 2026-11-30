@@ -424,6 +424,17 @@ int main() {
             const std::string sj = statusJson("mock", pp, av, true);
             CHECK(av.state == S::Ok && av.bottom == 0 && has(sj, "\"bottom\":0.000000}") && !has(sj, "nan") && !has(sj, "NaN") && !has(sj, "inf"));
         }
+        // CHR-04 (Issue #58): portrait.json 의 선택 항목 head(감정 기호의 기준 자리). 없거나 잘못된 값은 이전 구현의 값
+        { auto def = [](const HeadBox& h) { return h.x == .458 && h.y == .084 && h.rx == .172 && h.ry == .087 && h.cheek == .54; };
+          CHECK(def(loadAvatar({root.string()}, "ok").head) && def(loadAvatar({root.string()}, "meta").head));
+          put(root, "head", "portrait.png", png(8, 8, 6)); put(root, "head", "portrait.json", R"({"label":"head","head": { "x": 0.5, "y":0.2, "rx":0.1, "ry" : 0.15, "cheek": 0.4 },"framing":{"bottom":0.1}})");
+          auto av = loadAvatar({root.string()}, "head"); CHECK(av.head.x == .5 && av.head.y == .2 && av.head.rx == .1 && av.head.ry == .15 && av.head.cheek == .4 && av.bottom == .1);
+          PersonaState pp; CHECK(has(statusJson("mock", pp, av, true), "\"head\":{\"x\":0.500000,\"y\":0.200000,\"rx\":0.100000,\"ry\":0.150000,\"cheek\":0.400000}"));
+          for (const char* wrong : {R"({"head":null,"x":0.9})", R"({"head":{}, "x":0.9})", R"({"head":{"x":"0.9","y":nan,"rx":0,"ry":9,"cheek":inf}})", R"({"head":{"x":-1,"y":2,"rx":-0.1,"ry":1e999,"cheek":5}})", R"({"head":{"x":0.9)", R"({"head":[0.9]})"}) {
+              put(root, "headbad", "portrait.png", png(8, 8, 6)); put(root, "headbad", "portrait.json", wrong); CHECK(def(loadAvatar({root.string()}, "headbad").head));
+          }
+          put(root, "headpart", "portrait.png", png(8, 8, 6)); put(root, "headpart", "portrait.json", R"({"head":{"y":0.3,"rx":7}})");
+          const HeadBox part = loadAvatar({root.string()}, "headpart").head; CHECK(part.y == .3 && part.x == .458 && part.rx == .172); }
         // 상태 응답: 그림 상태, 패널 상태, 안내가 실제 값
         { PersonaState pp; pp.name = "P"; auto avOk = loadAvatar({root.string()}, "ok"); auto none = loadAvatar({root.string()}, "nobody");
           auto sOk = statusJson("mock", pp, avOk, true), sNone = statusJson("mock", pp, none, false);
