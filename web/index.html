@@ -20,9 +20,9 @@
       <div><span id="connection-dot" class="dot"></span><span id="connection">연결 중</span><span class="divider">/</span><span id="model">-</span></div>
       <span class="mode-badges"><button id="avatar-open" type="button" class="mode-badge avatar-toggle" aria-pressed="true" title="아바타 패널 열기·닫기 (/2dOn, /2dOff)">AVATAR</button><span id="badge-mode" class="mode-badge" hidden></span></span>
     </section>
-    <div class="identity"><div><span class="eyebrow">PERSONAL AGENT / 01</span><h1><span id="persona-name">스즈네</span><span class="cursor" aria-hidden="true">_</span></h1></div><span id="private-label" class="private-label">OLLAMA CLOUD<br>UNSAVED SESSION</span></div>
+    <div class="identity"><div><span class="eyebrow">PERSONAL AGENT / 01</span><h1><span id="persona-name">스즈네</span><span class="cursor" aria-hidden="true">_</span></h1></div><span id="private-label" class="private-label">OLLAMA CLOUD<br>ENCRYPTED MEMORY</span></div>
     <section id="messages" class="messages" role="log" aria-label="대화 기록" aria-live="polite" aria-relevant="additions text" tabindex="0">
-      <div class="welcome"><span class="welcome-path">C:\SUZUNE&gt; session.start</span><p>대화는 편하게.<br>물어볼 건 분명하게.</p><small id="welcome-note">대화는 Ollama Cloud로 전송되며 이 앱은 대화를 저장하지 않습니다.</small></div>
+      <div class="welcome"><span class="welcome-path">C:\SUZUNE&gt; session.start</span><p>대화는 편하게.<br>물어볼 건 분명하게.</p><small id="welcome-note">대화는 Ollama Cloud로 전송됩니다. 대화 전체는 저장하지 않고, 중요한 기억 항목만 이 PC에 암호화해 저장합니다.</small></div>
     </section>
     <button id="scroll-bottom" class="scroll-bottom" type="button" hidden>새 메시지 ↓</button>
     <div id="working" class="working" role="status" hidden><span class="blink-block">▍</span><span id="working-text">스즈네의 답을 정리하고 있어요</span><span class="working-dots">···</span></div>
@@ -32,7 +32,7 @@
       <nav id="quick-commands" class="quick-commands" aria-label="빠른 명령"></nav>
       <form id="chat-form" autocomplete="off"><label class="input-prefix" for="message-input">YOU&gt;</label><textarea id="message-input" rows="2" placeholder="스즈네에게 말 걸기…" aria-label="메시지 입력" spellcheck="false"></textarea><button id="mic-button" type="button" class="soon" disabled aria-disabled="true" aria-label="말로 명령하기 (준비 중)" title="말로 명령하기 · 준비 중">MIC</button><button id="send-button" type="submit" aria-label="메시지 보내기" title="Enter로 보내기">↵</button></form>
       <div class="composer-meta"><span>Enter 전송 · Shift+Enter 줄바꿈</span><span id="byte-count">0 / 4,000</span></div>
-      <div class="footnote"><span class="mini-lock" aria-hidden="true">◇</span><span id="footnote-text">대화는 Ollama Cloud로 전송 · 앱은 대화를 저장하지 않음</span></div>
+      <div class="footnote"><span class="mini-lock" aria-hidden="true">◇</span><span id="footnote-text">Ollama Cloud로 전송 · 기억 항목만 이 PC에 저장</span></div>
     </footer>
   </main>
     <section id="avatar-panel" class="avatar-panel" aria-label="아바타 패널">

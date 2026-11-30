@@ -140,6 +140,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
                 if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
+                if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
             }
@@ -203,7 +204,7 @@ static int run(int argc, char** argv) {
     bool wantConsole = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
-    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, memoryDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -211,6 +212,9 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--debug-dir=", 0) == 0) {
             debugDir = a.substr(12);
             if (debugDir.empty()) { std::fprintf(stderr, "올바른 debug 폴더를 지정해.\n"); return 2; }
+        } else if (a.rfind("--memory-dir=", 0) == 0) {
+            memoryDir = a.substr(13);
+            if (memoryDir.empty()) { std::fprintf(stderr, "올바른 기억 폴더를 지정해.\n"); return 2; }
         } else if (a.rfind("--avatar=", 0) == 0) {
             avatarArg = a.substr(9);
             if (!validPersonaName(avatarArg)) { std::fprintf(stderr, "올바른 아바타 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
@@ -257,8 +261,9 @@ static int run(int argc, char** argv) {
         std::string appdata = envValue("APPDATA");
         return loadApiKey(envValue("OLLAMA_API_KEY"), appdata.empty() ? std::string() : appdata + "\\Suzune\\key.env");
     };
+    std::shared_ptr<OllamaProvider> cloud;
     if (mock) provider = std::make_shared<MockProvider>(fail);
-    else provider = std::make_shared<OllamaProvider>(http, apiKey, persona);
+    else provider = cloud = std::make_shared<OllamaProvider>(http, apiKey, persona);
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
@@ -275,6 +280,14 @@ static int run(int argc, char** argv) {
     cmd->info.buildSha = SUZUNE_BUILD_SHA;
 #endif
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
+    // 기억 파일: --memory-dir 가 있으면 그 폴더, 없으면 %APPDATA%\\Suzune. 모의 모드는 폴더를 지정하지 않으면 파일을 읽거나 쓰지 않는다.
+    if (!memoryDir.empty()) cmd->memory.useFile(std::filesystem::path(memoryDir) / "memory.dat");
+    else if (!mock) {
+        const std::wstring appdata = kokoro::envWide(L"APPDATA");
+        if (appdata.empty()) cmd->memory.disable();
+        else cmd->memory.useFile(std::filesystem::path(appdata) / L"Suzune" / L"memory.dat");
+    }
+    if (cloud) cloud->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     voice.runtime = kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME");
@@ -309,7 +322,7 @@ static int run(int argc, char** argv) {
     const auto fmLink = std::make_shared<fmwin::Link>();  // /fm: 서버 스레드와 앱 창을 잇는다
     const std::function<std::string()> status = [modeName, persona, avatar, cmd, overlayNote, fmLink] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
         const std::string fmNote = fmwin::note(*fmLink);
-        return statusJson(modeName, persona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote);
+        return statusJson(modeName, persona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state);
     };
     const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
     const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b";

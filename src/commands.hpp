@@ -9,8 +9,10 @@
 #include <filesystem>
 #include <atomic>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
+#include "memory.hpp"  // windows.h 를 NOMINMAX 로 먼저 넣는다
 #include "chat.hpp"
 #include "dub.hpp"
 #include "fm.hpp"
@@ -29,9 +31,10 @@ inline const std::vector<Command>& commandTable() {
         {"/help", {"/도움"}, "전체 사용법과 중요한 기능을 짧게 알려줘.", true, ""},
         {"/cm", {}, "명령의 종류와 설명, 상태를 모두 나열해.", true, ""},
         {"/n", {"/normal", "/노말"}, "일반 모드(평소 대화)로 돌아와. 투명 모드면 원래 창으로 돌아와.", true, ""},
-        {"/reset", {"/초기화"}, "최근 대화 맥락을 지워(경고 뒤 `확인` 입력이 필요해). 지금은 메모리의 맥락만 지워.", true, ""},
+        {"/reset", {"/초기화"}, "최근 대화 맥락을 지워(경고 뒤 `확인` 입력이 필요해). 저장한 기억은 지우지 않아.", true, ""},
+        {"/mem", {"/기억"}, "저장한 기억을 보여 줘. `/mem del 번호`는 하나, `/mem clear`는 모두 지워(경고 뒤 `확인`).", true, ""},
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
-        {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "기억 저장소가 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
         {"/search", {"/검색"}, "웹검색에 특화된 모드.", false, "웹 검색 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -106,6 +109,8 @@ struct CommandContext {
     std::string lastError;               // "시각: 메시지"
     std::vector<std::string> resets;     // 맥락 초기화 시각
     bool resetPending = false;
+    bool memClearPending = false;        // /mem clear 의 확인 대기. 초기화 대기와 같이 다음 입력에서 끝난다
+    MemoryStore memory;                  // 중요한 대화 기억. 파일 위치는 서버 시작 전에 정한다(기본은 메모리에만)
     std::atomic<bool> avatarOn{true};   // 2D 아바타 패널이 열려 있는가(기본 On). 패널 버튼과 /2dOn·/2dOff 가 같은 값을 쓴다
     std::function<std::string()> now = [] { return nowStamp(); };
     std::function<std::string()> fileStamp = [] { return nowStamp(true); };
@@ -114,6 +119,35 @@ struct CommandContext {
     Dub dub;  // 일본어 더빙. 합성기(dub.synth)는 서버 시작 전에 한 번 넣는다
     std::function<fm::Reply(fm::Ask)> fm;  // 투명 모드 전환(자체 앱 창). 비어 있으면 지원하지 않는 실행이다. 서버 시작 전에 한 번 넣는다
 };
+
+// ---- 기억 표시 ----
+inline const char* memoryFileState(MemoryStore::State s) {
+    switch (s) {
+        case MemoryStore::State::NoFile: return "아직 없음";
+        case MemoryStore::State::File: return "정상";
+        case MemoryStore::State::Broken: return "읽지 못함";
+        case MemoryStore::State::Unavailable: return "저장 위치 모름";
+        default: return "메모리에만";
+    }
+}
+
+// /help·/cm 에 붙는 한 줄. 이 실행의 실제 저장 방식을 말한다.
+inline std::string memoryNotice(MemoryStore::State s) {
+    const std::string head = "기억: 대화 전체는 저장하지 않아. ";
+    if (s == MemoryStore::State::Volatile) return head + "이 실행에서는 기억 항목을 메모리에만 둬서 끄면 사라져.";
+    if (s == MemoryStore::State::Unavailable) return head + "저장 위치를 알 수 없어서 이 실행에서는 기억을 쓰지 않아.";
+    return head + "중요한 기억 항목만 이 PC에 암호화해 저장하고 대화 호출에 함께 보내. `/mem`으로 보고 지워." +
+           (s == MemoryStore::State::Broken ? " 지금은 기억 파일을 읽지 못해(`/mem` 확인)." : "");
+}
+
+inline std::string memoryList(const MemoryStore::View& v) {
+    std::string s = "기억 " + std::to_string(v.items.size()) + "/" + std::to_string(kMaxMemories) + " · 파일: " + memoryFileState(v.state);
+    if (v.state == MemoryStore::State::Broken) return s + "\n기억 파일을 읽지 못해서 덮어쓰지 않고 기억 없이 대화해. `/mem clear` 뒤 `확인`으로만 그 파일을 지울 수 있어.";
+    if (v.state == MemoryStore::State::Unavailable) return s + "\n저장 위치를 알 수 없어(APPDATA 를 확인해).";
+    for (const auto& m : v.items) s += "\n" + std::to_string(m.id) + "번 · " + m.date + " · " + (m.ordered ? "지시" : "자동") + " · " + m.text;
+    if (v.items.empty()) s += "\n저장한 기억이 없어.";
+    return s + "\n`/mem del 번호`로 하나, `/mem clear`로 모두 지워.";
+}
 
 // ---- /debug ----
 inline bool sensitiveArg(const std::string& a) {
@@ -127,6 +161,7 @@ inline std::string quoteLines(const std::string& s) {  // 대화 원문을 인�
 }
 
 inline std::string debugMarkdown(CommandContext& ctx) {
+    const MemoryStore::View memory = ctx.memory.view();  // 개수와 파일 상태만 적는다. 기억 목록은 적지 않는다
     std::lock_guard<std::mutex> lk(ctx.mu);
     auto num = [](long long v) { return v < 0 ? std::string("없음") : std::to_string(v); };
     std::string s = "# Suzune debug\n\n";
@@ -136,6 +171,7 @@ inline std::string debugMarkdown(CommandContext& ctx) {
     for (const auto& a : ctx.info.args) s += " " + (sensitiveArg(a) ? std::string("(제외)") : a);
     s += "\n- 맥락 초기화: " + std::to_string(ctx.resets.size()) + "회";
     for (const auto& r : ctx.resets) s += " (" + r + ")";
+    s += "\n- 기억: " + std::to_string(memory.items.size()) + "개 (파일: " + memoryFileState(memory.state) + ")";
     s += "\n- 최근 오류: " + (ctx.lastError.empty() ? std::string("없음") : ctx.lastError) + "\n\n";
     s += "## 대화 (" + std::to_string(ctx.turns.size()) + "턴" + (ctx.droppedTurns ? ", 앞선 " + std::to_string(ctx.droppedTurns) + "턴 생략" : std::string()) + ")\n\n";
     if (ctx.droppedTurns) s += "> 기록 상한(최근 " + std::to_string(kMaxDebugTurns) + "턴)을 넘어 앞선 " + std::to_string(ctx.droppedTurns) + "턴은 생략했어. 번호는 전체 대화 기준이야.\n\n";
@@ -216,14 +252,18 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 if (input == "확인") {
                     ctx.resets.push_back(ctx.now());
                     provider.clearContext();
-                    return stopped(sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장된 대화나 기억은 원래 없어. /debug 기록에는 남아 있어.)"));
+                    return stopped(sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장한 기억은 그대로야. /mem으로 보고 지워. /debug 기록에는 남아 있어.)"));
                 }
                 return stopped(sys("초기화를 취소했어. 방금 입력은 보내지 않았으니 다시 보내."));
             }
         }
+        bool clearMemory = false;
+        { std::lock_guard<std::mutex> lk(ctx.mu); std::swap(clearMemory, ctx.memClearPending); }
+        if (clearMemory) return stopped(sys(input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
         if (!r.system) {
+            r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
@@ -238,7 +278,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         }
         return stopped(r);
     }
-    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화를 취소한다
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = ctx.memClearPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화·기억 삭제를 취소한다
     std::string token = input.substr(0, input.find_first_of(" \t\r\n"));
     const Command* c = findCommand(token);
     if (!c) return sys("알 수 없는 명령: " + token.substr(0, 40) + ". /cm으로 목록을 확인해.", true);
@@ -247,8 +287,21 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     auto avatarLine = [&] { return std::string("2D 아바타: ") + (ctx.avatarOn ? "켜짐" : "꺼짐") + (ctx.info.avatarNote.empty() ? "" : " (" + ctx.info.avatarNote + ")"); };
     auto dubWhy = [&] { return ctx.dub.synth ? ctx.dub.synth->unavailable() : std::string("이 실행에는 음성 합성기가 없어."); };
     auto dubLine = [&] { const std::string why = ctx.dub.on ? dubWhy() : std::string(); return std::string("일본어 더빙: ") + (ctx.dub.on ? "켜짐" : "꺼짐") + (why.empty() ? "" : " (" + why + ")"); };
-    if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine()));
-    if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine()));
+    if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine() + "\n- " + memoryNotice(ctx.memory.view().state)));
+    if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine() + "\n" + memoryNotice(ctx.memory.view().state)));
+    if (n == "/mem") {
+        std::istringstream in(input); std::string name, action, number, extra; in >> name >> action >> number >> extra;
+        action = asciiLower(action);
+        if (action.empty()) return sys(memoryList(ctx.memory.view()));
+        if (action == "del" && !number.empty() && number.size() <= 15 && number.find_first_not_of("0123456789") == std::string::npos && extra.empty())
+            return sys(ctx.memory.remove(std::stoll(number)));
+        if (action == "clear" && number.empty()) {
+            { std::lock_guard<std::mutex> lk(ctx.mu); ctx.memClearPending = true; }
+            ctx.dub.cancel();
+            return stopped(sys("⚠ 저장한 기억을 모두 지워. 지시 기억도 포함이고 백업이 없어서 되돌릴 수 없어.\n정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야."));
+        }
+        return sys("사용법: `/mem` 목록, `/mem del 번호` 하나 삭제, `/mem clear` 전체 삭제.");
+    }
     if (n == "/dubOn") {
         ctx.dub.on = true;
         if (ctx.dub.synth) ctx.dub.synth->retry();
@@ -270,7 +323,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (n == "/reset") {
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = true; }
         ctx.dub.cancel();
-        return stopped(sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 영속 저장소가 아직 없어서 저장된 대화나 기억은 지울 것이 없고, 이 앱을 다시 실행해도 맥락은 사라져.\n"
+        return stopped(sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 대화 원문은 저장하지 않아서 앱을 다시 실행해도 맥락은 사라져. 저장한 기억은 지우지 않아(`/mem clear`로 지워).\n"
                    "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야."));
     }
     if (n == "/debug") {
