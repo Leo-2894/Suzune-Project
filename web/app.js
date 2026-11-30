@@ -227,7 +227,7 @@
     g.restore();
   }
   function drawVein(g, f) {  // 언짢음: 네 갈래 핏대
-    const s = Math.max(5, f.rx * 0.17) * BIG, x = inside(f, f.cx - f.rx * 0.78, s * 1.05), y = Math.max(f.cy - f.ry * 0.95, s * 1.05 + f.pad);
+    const s = Math.max(5, f.rx * 0.17) * BIG, x = inside(f, f.cx - f.rx * 0.6 - s * 1.05, s * 1.05), y = Math.max(f.cy - f.ry * 0.95, s * 1.05 + f.pad);
     g.save(); g.strokeStyle = "rgba(224,70,80,.95)"; g.lineWidth = Math.max(1.6 * BIG, s * 0.26); g.lineCap = "round";
     for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       g.beginPath(); g.moveTo(x + dx * s * 0.25, y + dy * s * 1.05); g.quadraticCurveTo(x + dx * s * 0.25, y + dy * s * 0.25, x + dx * s * 1.05, y + dy * s * 0.25); g.stroke();
