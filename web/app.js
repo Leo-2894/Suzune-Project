@@ -166,12 +166,10 @@
   // 출처: CPP_A web/avatar2d.js 의 cueSpot, drawDrop, drawBubble, drawVoiceBars, drawCheekLines, drawVein, drawExclaim, drawWorry, drawSparkle, drawGloom.
   const fx = $("avatar-fx");
   const EMOTIONS = { shy: drawCheekLines, annoyed: drawVein, surprised: drawExclaim, concerned: drawWorry, pleased: drawSparkle, tired: drawGloom };
-  const EMOTION_MS = 6000;  // 다음 입력이 없으면 이만큼 뒤에 사라진다
-  let headBox = null, emotion = "", emotionTimer = 0, thinking = false, speaking = false;
-  function setEmotion(name) {
-    clearTimeout(emotionTimer);
+  const BIG = 1.5;  // 감정 기호 6종의 크기 배율(Issue #60). 생각 중·말하는 중 기호에는 곱하지 않는다
+  let headBox = null, emotion = "", thinking = false, speaking = false;
+  function setEmotion(name) {  // 감정 기호는 다음 입력까지 남는다
     emotion = Object.prototype.hasOwnProperty.call(EMOTIONS, name) ? name : "";
-    if (emotion) emotionTimer = setTimeout(() => { emotion = ""; drawFx(); }, EMOTION_MS);
     drawFx();
   }
   function setThinking(on) { thinking = on; drawFx(); }
@@ -180,7 +178,8 @@
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     fx.width = Math.max(1, Math.round(fx.clientWidth * ratio)); fx.height = Math.max(1, Math.round(fx.clientHeight * ratio));  // 크기를 넣으면 지워진다
     const shown = !!headBox && !avImg.hidden && avImg.naturalWidth > 0 && fx.clientWidth > 0;  // 패널이 닫혔거나 그림이 없으면 그리지 않는다
-    const cues = shown ? [emotion, thinking ? "thinking" : "", speaking ? "speaking" : ""].filter(Boolean) : [];
+    const bubble = thinking && !emotion;  // 커진 감정 기호와 말풍선은 한 화면에 그리지 않는다
+    const cues = shown ? [emotion, bubble ? "thinking" : "", speaking ? "speaking" : ""].filter(Boolean) : [];
     fx.dataset.cues = cues.join(" ");  // 지금 그린 기호(검사용)
     if (!cues.length) return;
     // 그림이 실제로 그려지는 자리: 비율 유지, 아래 가운데 정렬, 아래 여백은 padding
@@ -189,10 +188,11 @@
     const x = (w * ratio - bw) / 2, y = h * ratio - bh, g = fx.getContext("2d");
     const f = { cx: x + bw * headBox.x, cy: y + bh * headBox.y, rx: bw * headBox.rx, ry: bh * headBox.ry, cheek: headBox.cheek, pad: 6 * ratio, width: fx.width };
     if (emotion) EMOTIONS[emotion](g, f);
-    if (thinking) drawBubble(g, f);
+    if (bubble) drawBubble(g, f);
     if (speaking) drawVoiceBars(g, f, emotion === "surprised" ? -1 : 1);  // 느낌표와 겹치지 않게
   }
   // 기호는 얼굴 위나 입 옆에 두지 않는다. 머리 위 빈자리를 쓰고, 없으면 눈높이의 머리 옆으로 민다.
+  const inside = (f, x, half) => Math.min(Math.max(x, half + f.pad), f.width - half - f.pad);  // 가로로 패널 안에 둔다
   function cueSpot(f, side, size) {
     const room = Math.max(4, size);
     let x = f.cx + side * f.rx * 1.3, y = f.cy - f.ry * 1.35;
@@ -218,25 +218,25 @@
     g.restore();
   }
   function drawCheekLines(g, f) {  // 부끄러움: 두 뺨의 빗금
-    const y = f.cy + f.ry * f.cheek, length = f.rx * 0.16, gap = f.rx * 0.075;
-    g.save(); g.strokeStyle = "rgba(232,92,112,.85)"; g.lineWidth = Math.max(1.2, f.rx * 0.028); g.lineCap = "round";
+    const y = f.cy + f.ry * f.cheek, length = f.rx * 0.16 * BIG, gap = f.rx * 0.075 * BIG;
+    g.save(); g.strokeStyle = "rgba(232,92,112,.85)"; g.lineWidth = Math.max(1.2, f.rx * 0.028) * BIG; g.lineCap = "round";
     for (const side of [-1, 1]) for (let i = -1; i <= 1; ++i) {
-      const x = f.cx + side * f.rx * 0.36 + i * gap;
+      const x = inside(f, f.cx + side * f.rx * 0.43, gap + length) + i * gap;  // 커진 만큼 바깥으로: 입 쪽 끝은 전과 같다
       g.beginPath(); g.moveTo(x - length * 0.35, y + length * 0.35); g.lineTo(x + length * 0.35, y - length * 0.35); g.stroke();
     }
     g.restore();
   }
   function drawVein(g, f) {  // 언짢음: 네 갈래 핏대
-    const s = Math.max(5, f.rx * 0.17), x = f.cx - f.rx * 0.78, y = Math.max(f.cy - f.ry * 0.95, s * 1.05 + f.pad);
-    g.save(); g.strokeStyle = "rgba(224,70,80,.95)"; g.lineWidth = Math.max(1.6, s * 0.26); g.lineCap = "round";
+    const s = Math.max(5, f.rx * 0.17) * BIG, x = inside(f, f.cx - f.rx * 0.6 - s * 1.05, s * 1.05), y = Math.max(f.cy - f.ry * 0.95, s * 1.05 + f.pad);
+    g.save(); g.strokeStyle = "rgba(224,70,80,.95)"; g.lineWidth = Math.max(1.6 * BIG, s * 0.26); g.lineCap = "round";
     for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       g.beginPath(); g.moveTo(x + dx * s * 0.25, y + dy * s * 1.05); g.quadraticCurveTo(x + dx * s * 0.25, y + dy * s * 0.25, x + dx * s * 1.05, y + dy * s * 0.25); g.stroke();
     }
     g.restore();
   }
   function drawExclaim(g, f) {  // 놀람: 느낌표
-    const h = f.ry * 0.55, w = Math.max(3, f.rx * 0.07), spot = cueSpot(f, 1, h * 0.6), x = spot.x, y = spot.y - h * 0.5;
-    g.save(); g.fillStyle = "rgba(235,240,244,.95)"; g.strokeStyle = "rgba(40,50,55,.65)"; g.lineWidth = Math.max(1, w * 0.2);
+    const h = f.ry * 0.55 * BIG, w = Math.max(3, f.rx * 0.07) * BIG, spot = cueSpot(f, 1, h * 0.6), x = spot.x, y = spot.y - h * 0.5;
+    g.save(); g.fillStyle = "rgba(235,240,244,.95)"; g.strokeStyle = "rgba(40,50,55,.65)"; g.lineWidth = Math.max(BIG, w * 0.2);
     g.beginPath(); g.moveTo(x - w, y); g.lineTo(x + w, y); g.lineTo(x + w * 0.45, y + h * 0.72); g.lineTo(x - w * 0.45, y + h * 0.72); g.closePath(); g.fill(); g.stroke();
     g.beginPath(); g.arc(x, y + h * 0.92, w * 0.72, 0, Math.PI * 2); g.fill(); g.stroke();
     g.restore();
@@ -246,21 +246,25 @@
     g.bezierCurveTo(x + size, y - size * 0.2, x + size * 0.9, y + size, x, y + size);
     g.bezierCurveTo(x - size * 0.9, y + size, x - size, y - size * 0.2, x, y - size * 1.4);
     g.fillStyle = "rgba(160,214,255,.92)"; g.fill();
-    g.lineWidth = Math.max(1, size * 0.18); g.strokeStyle = "rgba(60,110,150,.85)"; g.stroke();
+    g.lineWidth = Math.max(BIG, size * 0.18); g.strokeStyle = "rgba(60,110,150,.85)"; g.stroke();
     g.beginPath(); g.arc(x - size * 0.3, y + size * 0.1, size * 0.22, 0, Math.PI * 2); g.fillStyle = "rgba(255,255,255,.85)"; g.fill();
     g.restore();
   }
-  function drawWorry(g, f) { drawDrop(g, f.cx - f.rx * 1.08, f.cy - f.ry * 0.45, Math.max(4, f.rx * 0.13)); }  // 걱정: 식은땀
+  function drawWorry(g, f) {  // 걱정: 식은땀
+    const s = Math.max(4, f.rx * 0.13) * BIG;
+    drawDrop(g, inside(f, f.cx - f.rx * 1.12, s), Math.max(f.cy - f.ry * 0.45, s * 1.4 + f.pad), s);
+  }
   function drawSparkle(g, f) {  // 누그러짐: 반짝임
-    const r = Math.max(5, f.rx * 0.2), x = f.cx - f.rx * 1.15, y = Math.max(f.cy - f.ry * 0.35, r + f.pad);
+    const r = Math.max(5, f.rx * 0.2) * BIG, x = inside(f, f.cx - f.rx * 0.95 - r, r), y = Math.max(f.cy - f.ry * 0.35, r + f.pad);
     g.save(); g.fillStyle = "rgba(255,240,190,.95)"; g.beginPath();
     for (let i = 0; i < 8; ++i) { const a = i / 8 * Math.PI * 2 - Math.PI / 2, k = i % 2 === 0 ? r : r * 0.28; g[i ? "lineTo" : "moveTo"](x + Math.cos(a) * k, y + Math.sin(a) * k); }
     g.closePath(); g.fill(); g.restore();
   }
   function drawGloom(g, f) {  // 지침: 이마의 그늘선
-    const top = f.cy - f.ry * 0.72, length = f.ry * 0.42;
-    g.save(); g.strokeStyle = "rgba(70,90,140,.7)"; g.lineWidth = Math.max(1.4, f.rx * 0.03); g.lineCap = "round";
-    for (let i = -2; i <= 2; ++i) { const x = f.cx + i * f.rx * 0.13; g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + length * (i % 2 === 0 ? 1 : 0.75)); g.stroke(); }
+    const length = f.ry * 0.42 * BIG, top = Math.max(f.cy - f.ry * 0.3 - length, f.pad);  // 눈 쪽 끝은 두고 위로 늘린다
+    g.save(); g.strokeStyle = "rgba(70,90,140,.7)"; g.lineWidth = Math.max(1.4, f.rx * 0.03) * BIG; g.lineCap = "round";
+    const gap = f.rx * 0.13 * BIG, mid = inside(f, f.cx, gap * 2);
+    for (let i = -2; i <= 2; ++i) { const x = mid + i * gap; g.beginPath(); g.moveTo(x, top); g.lineTo(x, top + length * (i % 2 === 0 ? 1 : 0.75)); g.stroke(); }
     g.restore();
   }
   avImg.addEventListener("load", drawFx);
