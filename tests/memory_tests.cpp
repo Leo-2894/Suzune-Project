@@ -75,6 +75,17 @@ int main() {
     auto has = [](const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; };
     auto setDay = [](MemoryStore& m, const char* d) { const std::string day = d; m.today = [day] { return day; }; };
 
+    // MEM-01(B R1-1): "난 …"으로 자기 이야기를 알려 주며 하는 지시는 감지하고(실패한 답에서도 저장), 자기가 기억한다는 말은 감지하지 않는다.
+    for (const char* in : {"난 철수야 기억해", "나는 새우 알레르기가 있어 기억해", "난 새우 못 먹으니까 기억해", "난 매운 거 못 먹어 꼭 기억해", "저는 고양이를 키워요 기억해요", "난 내일 시험이야 꼭 기억해라", "난 내일 시험이니까 외워",
+                           "난 매운 거 못 먹어 이거 꼭 기억해", "난 키가 커 기억해", "난 새우 알레르기 있음 기억해", "나도 고양이 키워 기억해"}) {
+        if (!wantsMemory(in)) { std::printf("FAIL 감지해야 함: %s\n", in); ++failures; }
+        MemoryStore m; setDay(m, "2026-11-30");
+        CHECK(m.remember(in, false, 0, "") == std::string("기억함: ") + in && m.view().items.size() == 1 && m.view().items[0].ordered);
+    }
+    for (const char* in : {"나도 그거 기억해", "난 그때 일 아직 기억해", "난 그거 다 기억해", "난 네 생일 아직도 기억해", "저도 그때 일 기억해요", "난 그 노래 잘 기억해", "나는 기억해", "난 그 게임 기억해"}) {
+        if (wantsMemory(in)) { std::printf("FAIL 감지하면 안 됨: %s\n", in); ++failures; }
+    }
+
     // MEM-01: 요약 우선, 원문 대체, 호출 실패 때 저장, 길이 처리
     {
         MemoryStore m; setDay(m, "2026-11-30");

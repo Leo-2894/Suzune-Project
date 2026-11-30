@@ -74,6 +74,28 @@ inline bool closes(const std::string& c, size_t after) {
     return true;
 }
 
+// 맨 형태 앞에서 화자가 "내가 기억한다"고 말하는지 본다("나도 그거 기억해"). 1인칭이 있어도 바로 앞말(부사·지시어는 건너뜀)이
+// 서술어("철수야", "먹으니까")면 자기 이야기를 알려 주며 하는 지시다.
+// shortcut: 서술어는 끝 글자 목록으로만 본다. 명사로 끝나는 "난 채식주의자 기억해"는 지시로 보지 않고, "난 그 단어 기억해"는 지시로 본다.
+inline bool recalls(std::string before) {
+    if (!hasWord(before, {"나는", "난", "나도", "나두", "저는", "저도"})) return false;
+    while (!before.empty()) {
+        const size_t space = before.rfind(' ');
+        const std::string word = space == std::string::npos ? before : before.substr(space + 1);
+        if (!hasWord(word, {"꼭", "꼭꼭", "좀", "잘", "다", "전부", "모두", "아직", "아직도", "절대", "제발", "반드시", "정말", "진짜",
+                            "이거", "그거", "저거", "이것", "그것", "이걸", "그걸"})) {
+            for (const char* e : {"야", "어", "아", "여", "요", "다", "해", "워", "와", "줘", "봐", "돼", "져", "쳐", "셔", "켜", "려", "겨", "녀", "혀", "펴", "커", "써",
+                                  "니까", "거든", "는데", "은데", "인데", "던데", "한데", "이지", "거지", "있음", "없음", "다고", "라고"}) {
+                const size_t n = std::char_traits<char>::length(e);
+                if (word.size() >= n && word.compare(word.size() - n, n, e) == 0) return false;
+            }
+            return true;
+        }
+        before.resize(space == std::string::npos ? 0 : space);
+    }
+    return true;
+}
+
 inline bool clauseOrders(const Clause& cl) {
     const std::string& c = cl.text;
     for (const char* stem : {"기억해", "기억 해", "외워", "잊지"}) {
@@ -94,8 +116,8 @@ inline bool clauseOrders(const Clause& cl) {
             for (const char* e : {"줘", "줘요", "줘라", "주라", "줄래", "줄래요", "주세요", "주십시오", "둬", "둬라", "둬요", "두렴", "둘래", "두세요",
                                   "놔", "놔라", "놔요", "놓아", "놓으세요", "줄 수 있어", "줄 수 있니", "줄 수 있을까"})
                 if (startsAt(c, q, e) && closes(c, q + std::char_traits<char>::length(e))) return true;
-            // 맨 명령형("기억해", "외워"): 절의 끝에서만. 물음, 간접 의문("…는지 기억해"), 자기 이야기("나도 기억해")는 제외한다.
-            if (cl.question || hasWord(before, {"나는", "난", "나도", "나두", "저는", "저도"})) continue;
+            // 맨 명령형("기억해", "외워"): 절의 끝에서만. 물음, 간접 의문("…는지 기억해"), 자기 기억을 말하는 절("나도 그거 기억해")은 제외한다.
+            if (cl.question || recalls(before)) continue;
             if (last.size() >= 3 && (last.compare(last.size() - 3, 3, "지") == 0) && (last.find("는지") != std::string::npos || last.find("인지") != std::string::npos || last.find("던지") != std::string::npos)) continue;
             q = p + std::char_traits<char>::length(stem);
             for (const char* e : {"", "라", "요"}) if (startsAt(c, q, e) && q + std::char_traits<char>::length(e) == c.size()) return true;
