@@ -56,6 +56,10 @@ set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
+# 중요한 대화 기억: 저장 지시·거절·저장소·암호화 파일·요청 구성·/mem. 임시 폴더와 가짜 값, 가짜 HTTP 계층만 쓴다.
+add_executable(memory_tests tests/memory_tests.cpp)
+add_test(NAME memory_tests COMMAND memory_tests)
+set_tests_properties(memory_tests PROPERTIES TIMEOUT 60)
 # 상태 오버레이의 순수 로직(잔액 해석·조회 주기·토큰 합계·행 구성·단축키 해석). 가짜 HTTP·가짜 시계만 쓴다.
 add_executable(overlay_tests tests/overlay_tests.cpp)
 add_test(NAME overlay_tests COMMAND overlay_tests)

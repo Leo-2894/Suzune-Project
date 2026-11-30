@@ -294,15 +294,18 @@
       const live = s.mode === "live", badge = $("badge-mode"); badge.hidden = false;
       badge.textContent = live ? "LIVE" : s.mode === "mock-fail" ? "MOCK-FAIL" : "MOCK";
       badge.className = "mode-badge " + (live ? "live" : s.mode === "mock-fail" ? "fail" : "mock");
-      // 문구는 실제 동작을 따른다: 라이브는 클라우드로 전송, 모의는 어디로도 보내지 않는다.
-      $("welcome-note").textContent = live ? "대화는 Ollama Cloud(" + s.model + ")로 전송되며 이 앱은 대화를 저장하지 않습니다."
-                                           : "모의 모드입니다. 대화는 어디로도 전송되지 않고 저장되지 않습니다.";
-      $("private-label").replaceChildren(live ? "OLLAMA CLOUD" : "MOCK MODE", document.createElement("br"), live ? "UNSAVED SESSION" : "NO TRANSMISSION");
-      $("footnote-text").textContent = live ? "대화는 Ollama Cloud로 전송 · 앱은 대화를 저장하지 않음 · Powered by " + s.model
-                                            : "모의 모드 · 전송과 저장 없음";
+      // 문구는 실제 동작을 따른다: 라이브는 클라우드로 전송, 모의는 어디로도 보내지 않는다. 기억은 파일에 저장하는 실행만 저장한다고 쓴다.
+      const saved = s.memory === "file" || s.memory === "broken";
+      const memoryNote = saved ? "대화 전체는 저장하지 않고, 중요한 기억 항목만 이 PC에 암호화해 저장합니다" + (live ? "(대화할 때 함께 전송)" : "") + ". /mem으로 보고 지웁니다."
+                       : s.memory === "volatile" ? "대화는 저장하지 않고, 기억 항목은 메모리에만 있어 앱을 끄면 사라집니다."
+                       : "대화는 저장하지 않으며, 지금은 기억을 쓰지 않습니다.";
+      $("welcome-note").textContent = (live ? "대화는 Ollama Cloud(" + s.model + ")로 전송됩니다. " : "모의 모드입니다. 대화는 어디로도 전송되지 않습니다. ") + memoryNote;
+      $("private-label").replaceChildren(live ? "OLLAMA CLOUD" : "MOCK MODE", document.createElement("br"), saved ? "ENCRYPTED MEMORY" : "UNSAVED SESSION");
+      $("footnote-text").textContent = live ? "Ollama Cloud로 전송 · " + (saved ? "기억 항목만 이 PC에 저장" : "저장 없음") + " · Powered by " + s.model
+                                            : "모의 모드 · 전송 없음 · " + (saved ? "기억 항목만 저장" : "저장 없음");
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
       if (s.persona) setName(s.persona);  // 인격 파일의 name 이 있으면 우선한다
-      showError([s.personaError, s.overlayNote].filter(Boolean).join(" · "));
+      showError([s.personaError, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
       buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
     } catch (_) {
       $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";
@@ -325,6 +328,7 @@
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
       else if (j.ok) { add("assistant", name, j.reply, j.scene); setEmotion(j.emotion || ""); }
       else add("result failed", "실패", j.error || "알 수 없는 오류");
+      if (j.notice) add("result", "시스템 안내", j.notice);  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
     setThinking(false); setBusy(false); input.focus();

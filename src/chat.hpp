@@ -34,7 +34,8 @@ struct TokenTally {
 // ok=false 이면 text 는 사용자에게 보일 실패 사유. system=true 이면 앱이 직접 만든 "시스템 안내"(모델 응답이 아님).
 // dub* 는 명령 처리 계층이 채운다: dub 는 이 답변의 더빙 번호(0 이면 더빙 없음), dubNote 는 더빙을 못 하는 이유, dubStop 은 이전 음성을 취소했다는 표시.
 // scened 는 이 답에 지문 형식을 요청했다는 표시(공급자가 채운다). 명령 처리 계층이 text 를 scene(회색 지문), emotion, 대사(text)로 나눈다.
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; };
+// mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; };
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -65,6 +66,57 @@ inline void splitScene(ChatResult& r) {
     r.text = t.substr(t.rfind('\n', first) + 1);  // 빈 줄만 버리고 대사의 들여쓰기는 둔다
 }
 
+// ---- 기억 요약 줄(Issue #62) ----
+// 형식은 답의 끝에 한 줄 "[mem:new] 내용" 또는 "[mem:번호] 내용"이다(지시문은 memory.hpp). 형식이 틀려도 답에서는 떼어 낸다.
+// shortcut: 대괄호 등 아래에 적은 표시만 알아본다. 모델이 전혀 다른 표시를 쓰거나 요약을 여러 줄에 쓰면 그 글은 답에 남는다.
+inline void splitMemory(ChatResult& r) {
+    constexpr size_t npos = std::string::npos;
+    const std::string& t = r.text;
+    std::string kept; bool removed = false, fenced = false;
+    for (size_t pos = 0; pos < t.size();) {
+        const size_t end = t.find('\n', pos), next = end == npos ? t.size() : end + 1;
+        const std::string line = t.substr(pos, next - pos); pos = next;
+        std::string low = line; for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        const size_t first = low.find_first_not_of(" \t");
+        if (first != npos && low.compare(first, 3, "```") == 0 && low.find("[mem") == npos) { fenced = !fenced; kept += line; continue; }
+        // 형식에 맞는 표시의 위치와 번호. 맞으면 true.
+        auto parse = [&](size_t p, long long& no, size_t& body) {
+            if (low.compare(p, 5, "[mem:") != 0) return false;
+            size_t q = low.find_first_not_of(' ', p + 5); if (q == npos) return false;
+            if (low.compare(q, 4, "new]") == 0) { no = 0; body = q + 4; return true; }
+            size_t d = q; long long v = 0; while (d < low.size() && d - q < 15 && low[d] >= '0' && low[d] <= '9') v = v * 10 + (low[d++] - '0');
+            if (d == q || d >= low.size() || low[d] != ']' || v == 0) return false;
+            no = v; body = d + 1; return true;
+        };
+        size_t cut = npos; long long no = 0; size_t body = 0;
+        if (fenced) {  // 코드 안에서는 형식에 정확히 맞는 표시만 뗀다(설정 파일의 [memory] 같은 글은 답이다)
+            for (size_t p = low.find("[mem:"); p != npos && cut == npos; p = low.find("[mem:", p + 1)) if (parse(p, no, body)) cut = p;
+        } else {
+            cut = low.find("[mem:"); const size_t other = low.find("[memory:"); if (other < cut) cut = other;
+            const size_t head = low.find_first_not_of(" \t*_`>-#");  // 줄 앞의 꾸밈 뒤에서 시작하는 틀린 표시
+            if (head != npos && head < cut) {
+                auto at = [&](const char* w) { return low.compare(head, std::char_traits<char>::length(w), w) == 0; };
+                auto tag = [&](const char* w) { const size_t a = head + std::char_traits<char>::length(w); return at(w) && (a >= low.size() || low[a] < 'a' || low[a] > 'z'); };
+                if (tag("[mem") || tag("[memory") || at("[기억:") || at("[기억]") || at("mem:new") || at("(mem:") || at("【mem")) cut = head;
+            }
+            if (cut != npos && !parse(cut, no, body)) body = 0;
+        }
+        if (cut == npos) { kept += line; continue; }
+        removed = true;
+        if (body && r.mem.empty()) {
+            const size_t a = line.find_first_not_of(" \t", body), b = line.find_last_not_of(" \t\r\n*_`");
+            if (a != npos && b != npos && b >= a) { r.mem = line.substr(a, b - a + 1); r.memNo = no; }
+        }
+        std::string before = line.substr(0, cut);
+        if (before.find_first_not_of(" \t*_`>-#(") == npos) continue;  // 표시 앞에 말이 없으면 줄 전체를 버린다
+        before.resize(before.find_last_not_of(" \t*_`(") + 1);
+        kept += before; if (end != npos) kept += '\n';
+    }
+    if (!removed) return;
+    const size_t a = kept.find_first_not_of("\r\n"), b = kept.find_last_not_of(" \t\r\n");
+    r.text = a == npos || b == npos ? std::string() : kept.substr(a, b - a + 1);
+}
+
 struct ChatProvider {
     virtual ~ChatProvider() = default;
     virtual ChatResult reply(const std::string& input) = 0;
@@ -83,7 +135,17 @@ struct MockProvider : ChatProvider {
         std::string scene;
         for (const auto& c : cues)
             if (input.find(c[0]) != std::string::npos) { scene = std::string("[scene:") + c[1] + "] (모의 지문) " + c[0] + " 장면이야.\n"; break; }
-        ChatResult r{true, scene + "(모의 응답) \"" + input + "\"을 받았어."}; r.scened = true; return r;
+        // 기억 시험 경로(Issue #62): "모의기억 new|번호 내용"이면 그 요약 줄을, "모의기억깨짐"이면 틀린 형식의 줄을 붙인 뒤 실제 답과 같이 떼어 낸다.
+        std::string memo;
+        const size_t cue = input.find("모의기억 ");
+        if (cue != std::string::npos) {
+            const std::string rest = input.substr(cue + std::string("모의기억 ").size());
+            const size_t space = rest.find(' ');
+            if (space != std::string::npos) memo = "\n[mem:" + rest.substr(0, space) + "] " + rest.substr(space + 1);
+        }
+        const bool broken = input.find("모의기억깨짐") != std::string::npos;
+        const std::string echo = broken || !memo.empty() ? std::string("(모의 응답) 기억 시험을 받았어.") : "(모의 응답) \"" + input + "\"을 받았어.";
+        ChatResult r{true, scene + echo + memo + (broken ? "\n[mem] 깨진 요약" : "")}; r.scened = true; splitMemory(r); return r;
     }
     // 모의 번역: 입력과 무관한 고정 일본어. 재생 중 중단을 확인할 수 있게 몇 문장이다.
     ChatResult translate(const std::string&) override {
@@ -333,6 +395,8 @@ inline bool validApiKey(const std::string& key) {
 struct OllamaProvider : ChatProvider {
     OllamaProvider(HttpTransport& http, std::function<std::string()> keyFn, PersonaState persona = {})
         : http_(http), keyFn_(std::move(keyFn)), persona_(std::move(persona)) {}
+    // 대화 요청의 시스템 지시 끝에 붙일 기억(memory.hpp 의 MemoryStore::prompt). 비어 있으면 붙이지 않는다. 번역 요청에는 쓰지 않는다. 첫 요청 전에 한 번 넣는다.
+    std::function<std::string()> memoryPrompt;
     // 입력 검사 단계: 모델 호출 직전에 입력을 검사한다. 감지해도 거부하지 않고 입력은 그대로 보내며, 그 요청에만 보강 지시를 붙인다.
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
@@ -371,8 +435,10 @@ private:
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
         const bool scened = !persona_.narration.empty();
-        const std::string system = !scened ? persona_.system : persona_.system + "\n\n" + kSceneInstruction + "\n" + persona_.narration;
-        if (!system.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},";
+        std::string system = !scened ? persona_.system : persona_.system + "\n\n" + kSceneInstruction + "\n" + persona_.narration;
+        const std::string memory = memoryPrompt ? memoryPrompt() : std::string();
+        if (!memory.empty()) system += (system.empty() ? "" : "\n\n") + memory;
+        if (!system.empty())msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},";
         {
             std::lock_guard<std::mutex> lk(mu_);
             size_t bytes = input.size(), first = 0;
@@ -388,6 +454,7 @@ private:
         msgs += "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = call(msgs);
         if (!res.ok) return res;
+        splitMemory(res);  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
         std::string& text = res.text;
         if (text.empty()) return {false, "응답 형식 오류: 응답을 읽지 못했어."};
         if (text.size() > kMaxReplyBytes) {  // UTF-8 문자 중간에서 자르지 않는다
