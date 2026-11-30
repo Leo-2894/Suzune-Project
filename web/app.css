@@ -27,6 +27,12 @@
 /* 일본어 더빙 상태줄과 중단 단추(Issue #56). 투명 모드에서도 보인다. */
 .dub{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 20px 10px;color:#88958f;font-size:10px;line-height:1.5}.dub span{overflow-wrap:anywhere;min-width:0}.dub.failed{color:var(--danger)}.dub button{flex-shrink:0;border:1px solid #536a5d;background:transparent;color:var(--accent);border-radius:3px;padding:3px 9px;font-size:10px}
 
+/* 캐릭터 단추, 목록과 경고창(Issue #64) */
+.name-row{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0}.name-row h1{overflow-wrap:anywhere;min-width:0}.window-title,.window-title>span:last-child{min-width:0;white-space:nowrap}.window-title>span:last-child{overflow:hidden;text-overflow:ellipsis}.character-toggle{background:transparent;cursor:pointer;margin-top:5px;flex-shrink:0}
+.character-dialog{background:var(--panel);color:var(--text);border:1px solid #3c4942;border-radius:8px;padding:16px 18px;width:min(360px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;font-size:12px;line-height:1.6}.character-dialog::backdrop{background:#000a}.character-dialog h2{margin:0 0 10px;font-size:14px}.character-dialog p{margin:0 0 10px;overflow-wrap:anywhere}.character-note{color:var(--dim);white-space:pre-line}
+.character-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.character-list button{width:100%;display:flex;flex-direction:column;gap:2px;text-align:left;background:transparent;border:1px solid #30373c;border-radius:3px;padding:8px 10px;overflow-wrap:anywhere}.character-list button:not(:disabled):hover,.character-list button[aria-current]{border-color:#6e8177}.character-list small{color:var(--dim);font-size:10px}
+.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}.dialog-actions button{background:transparent;border:1px solid #536a5d;border-radius:3px;padding:5px 14px;color:var(--accent)}.dialog-actions button:focus{outline:2px solid var(--accent);outline-offset:2px}
+
 /* /fm 투명 모드(Issue #48): 같은 창이 작은 입력창이 된다. 반투명은 창(앱)이 입히고 여기서는 배치만 바꾼다. 마지막 대화 한 쌍, 대기·오류 표시, 입력칸, "원래 창" 단추만 남긴다. */
 .fm-close{display:none}
 body.fm{display:block;height:100dvh;min-height:0;padding:0;overflow:hidden;background:var(--panel);background-image:none}

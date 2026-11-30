@@ -216,7 +216,7 @@ private:
         WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = instance; wc.lpszClassName = kClass;
         RegisterClassExW(&wc);  // 이미 있으면 실패해도 된다
         HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                                 kClass, L"스즈네 상태", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, instance, s.get());
+                                 kClass, L"Suzune 상태", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, instance, s.get());
         if (!h) { ready.set_value("상태 오버레이 창을 만들지 못했어. 채팅은 그대로 동작해."); return; }
         SetLayeredWindowAttributes(h, 0, kOpacity, LWA_ALPHA);
         s->window = h;

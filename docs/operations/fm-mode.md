@@ -96,7 +96,7 @@
 
 ## 사용자 확인 절차 (FM-02·03·04·05·06·08·12·13·14)
 
-실제 호출 없이 `build\suzune.exe --mock`으로 한다. 아바타 그림은 앱을 켤 때 한 번 읽으므로 그림을 넣거나 치운 뒤에는 앱을 다시 실행한다. 아래의 "단축키"는 기본 `Ctrl+Alt+K`다. 이미 쓰인다는 안내가 화면에 보이면 `build\suzune.exe --mock --fm-hotkey=Ctrl+Shift+F8`로 다시 켜고 그 조합으로 읽는다. `Ctrl+Enter`가 이미 쓰인다는 안내가 `/fm` 답에 보이면 `--fm-focus-hotkey=Ctrl+Alt+Enter`를 더한다. 아바타는 [아바타 그림](../../avatars/README.md) 안내대로 `avatars\suzune\portrait.png`에 둔다.
+실제 호출 없이 `build\suzune.exe --mock --persona=suzune`으로 한다. 아바타 그림은 앱을 켤 때 한 번 읽으므로 그림을 넣거나 치운 뒤에는 앱을 다시 실행한다. 아래의 "단축키"는 기본 `Ctrl+Alt+K`다. 이미 쓰인다는 안내가 화면에 보이면 `build\suzune.exe --mock --fm-hotkey=Ctrl+Shift+F8`로 다시 켜고 그 조합으로 읽는다. `Ctrl+Enter`가 이미 쓰인다는 안내가 `/fm` 답에 보이면 `--fm-focus-hotkey=Ctrl+Alt+Enter`를 더한다. 아바타는 [아바타 그림](../../avatars/README.md) 안내대로 `avatars\suzune\portrait.png`에 둔다.
 
 1. **켜기(FM-02·03)**: 입력창에 `/fm` → 큰 창이 사라지고 오른쪽에 위부터 오버레이, 아바타, 작은 입력창이 겹치지 않게 뜬다. 오버레이와 입력창은 뒤가 비치고 글자가 읽힌다.
 2. **가려지기와 가져오기(FM-13·14)**: 메모장을 켜 세 창 위에 겹친다 → 세 창이 메모장 뒤로 가려지고 메모장이 정상으로 써진다. `Ctrl+Enter` → 세 창이 앞으로 오고, 클릭 없이 바로 한글로 `안녕` + Enter(조합 중 Enter 포함) → 한 번만 전송되고 답이 보인다.

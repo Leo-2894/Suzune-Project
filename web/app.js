@@ -9,7 +9,8 @@
   const log = $("messages"), input = $("message-input"), form = $("chat-form"), send = $("send-button"), count = $("byte-count"),
         toBottom = $("scroll-bottom"), working = $("working"), errorBar = $("error");
   const enc = new TextEncoder();
-  let maxBytes = 4000, name = "스즈네", busy = false;  // 서버 상태를 받기 전의 기본값. 서버 상한과 같은 값이다.
+  let maxBytes = 4000, name = "", busy = false;  // 서버 상태를 받기 전의 기본값. 서버 상한과 같은 값이다. name 은 고른 캐릭터의 이름
+  let choosing = false, restarting = false;  // 캐릭터를 아직 고르지 않음, 바꾸려고 다시 시작하는 중
 
   const bytes = (s) => enc.encode(s).length;
   const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -100,7 +101,8 @@
   const inFm = () => document.body.classList.contains("fm");
   let focusKey = "", keyError = "";  // 켜져 있는 동안의 앞으로 가져오기 단축키와 그 안내
   function setPlaceholder() {  // 단축키로 켜도 가로챈다는 점이 보이게 빈 입력칸에 적는다
-    input.placeholder = inFm() && focusKey ? focusKey + ": 앞으로 가져오기 (켜진 동안 다른 앱은 못 받아)" : name + "에게 말 걸기…";
+    input.placeholder = restarting ? "다시 시작하는 중…" : choosing ? "먼저 캐릭터를 골라 줘…"
+      : inFm() && focusKey ? focusKey + ": 앞으로 가져오기 (켜진 동안 다른 앱은 못 받아)" : (name ? name + "에게 " : "") + "말 걸기…";
   }
   function setFm(on) {
     if (!on) {
@@ -125,11 +127,14 @@
   // 답을 기다리는 중에도 돌아올 수 있게 입력 흐름(busy)을 거치지 않고 /n 명령을 보낸다. 서버의 같은 검사를 거친다.
   $("fm-close").addEventListener("click", () => post("/api/chat", "/n").catch(() => showError("서버에 연결하지 못했어. Alt+F4 로도 돌아갈 수 있어.")));
 
+  // 캐릭터를 가리키는 문구는 고른 이름을 따른다. 앱 이름은 Suzune 이다.
   function setName(n) {
-    name = n; $("persona-name").textContent = n; setPlaceholder();
-    $("working-text").textContent = n + "의 답을 정리하고 있어요";
+    name = n; $("persona-name").textContent = n || "Suzune"; $("title-name").textContent = n; $("title-separator").hidden = !n; setPlaceholder();
+    $("working-text").textContent = (n ? n + "의 " : "") + "답을 정리하고 있어요";
+    document.querySelector(".terminal-window").setAttribute("aria-label", (n || "Suzune") + " 채팅");
+    $("avatar-img").alt = (n ? n + " " : "") + "아바타 (정지 그림)";
   }
-  function setBusy(b) { busy = b; working.hidden = !b; updateCount(); }
+  function setBusy(b) { busy = b; working.hidden = !b; $("character-open").disabled = b; updateCount(); }
   function showError(msg) { errorBar.hidden = !msg; errorBar.textContent = msg || ""; }
 
   async function post(path, body) {
@@ -156,7 +161,7 @@
       avUrl = URL.createObjectURL(await r.blob());
       avImg.src = avUrl; avImg.hidden = false; avEmpty.hidden = true;
       avImg.style.paddingBottom = Math.round((a.bottom || 0) * 100) + "%";  // portrait.json framing.bottom: 하단 여백 비율
-      avImg.alt = (a.label ? a.label + " · " : "") + "스즈네 아바타 (정지 그림)";
+      avImg.alt = (a.label ? a.label + " · " : "") + (name ? name + " " : "") + "아바타 (정지 그림)";
       drawFx();
       avNote.hidden = !(a.message || a.credit); avNote.textContent = [a.message, a.credit ? "그림: " + a.credit : ""].filter(Boolean).join(" · ");
     } catch (_) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 불러오지 못했어."; avNote.hidden = true; }
@@ -274,6 +279,58 @@
     try { const s = await post("/api/avatar", on ? "on" : "off"); if (s.ok) setPanel(s.avatarOn); } catch (_) {}
   }
 
+  // ---- 캐릭터 목록과 전환(Issue #64) ----
+  // 서버에 보내는 값은 목록의 식별자뿐이다. 바꾸면 앱이 다시 시작하므로 그 전에 경고창을 띄운다(기본 선택은 취소). 글은 글자로만 넣는다.
+  const charDialog = $("character-dialog"), confirmDialog = $("character-confirm"), charOpen = $("character-open");
+  let pendingId = "";
+  function span(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+  async function openCharacters() {
+    if (busy || restarting || charDialog.open || confirmDialog.open) return;
+    let j;
+    try { j = await post("/api/characters", ""); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    if (!j.ok) return showError(j.error || "캐릭터 목록을 받지 못했어.");
+    if (busy || charDialog.open || confirmDialog.open) return;
+    const list = $("character-list"); list.replaceChildren();
+    for (const c of j.items) {
+      const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.dataset.id = c.id; b.disabled = !c.usable;
+      if (c.id === j.current) b.setAttribute("aria-current", "true");
+      const kind = (c.id === j.current ? "지금 캐릭터 · " : "") + (c.builtin ? "내장" : "추가한 폴더: " + c.id);
+      b.append(span("span", c.name), span("small", c.usable ? kind : kind + " · " + c.reason));
+      b.addEventListener("click", () => chooseCharacter(c, j.current));
+      li.appendChild(b); list.appendChild(li);
+    }
+    const notes = (choosing ? ["처음 쓸 캐릭터를 골라 줘."] : []).concat(j.notes || []);
+    $("character-note").textContent = notes.join("\n"); $("character-note").hidden = !notes.length;
+    charDialog.showModal();
+  }
+  function chooseCharacter(c, current) {
+    charDialog.close();
+    pendingId = c.id;
+    // 처음 고를 때는 지워지는 것이 없다. 지금 캐릭터는 서버가 그대로 둔다(읽지 못했던 캐릭터를 고친 경우에만 다시 시작한다).
+    if (choosing || c.id === current) return switchCharacter();
+    $("confirm-target").textContent = "바꿀 캐릭터: " + c.name;
+    confirmDialog.showModal(); $("confirm-cancel").focus();
+  }
+  async function switchCharacter() {
+    const id = pendingId; pendingId = "";
+    if (!id || busy || restarting) return;
+    showError(""); setBusy(true); working.hidden = true;
+    let j;
+    try { j = await post("/api/character", id); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    if (!j.ok || !j.restart) { setBusy(false); if (!j.ok) showError(j.error || "캐릭터를 바꾸지 못했어."); return; }
+    // 이전 캐릭터의 대화·이름·그림을 이 창에서 지운다. 자체 앱 창은 곧 닫히고, 브라우저 창은 스스로 닫아 본다.
+    restarting = true; choosing = false; stopDub(); log.replaceChildren(); toBottom.hidden = true; input.value = ""; input.disabled = true;
+    emotion = ""; setName(""); avImg.removeAttribute("src"); avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "다시 시작하는 중"; avNote.hidden = true; drawFx();
+    if (avUrl) { URL.revokeObjectURL(avUrl); avUrl = null; }
+    add("result", "시스템 안내", "캐릭터를 바꾸려고 앱을 다시 시작하는 중이야. 이 창이 남아 있으면 닫아.");
+    if (!window.chrome?.webview) window.close();
+  }
+  charOpen.addEventListener("click", openCharacters);
+  $("character-close").addEventListener("click", () => charDialog.close());
+  $("confirm-cancel").addEventListener("click", () => { pendingId = ""; confirmDialog.close(); });
+  confirmDialog.addEventListener("cancel", () => { pendingId = ""; });  // Esc 도 취소다
+  $("confirm-ok").addEventListener("click", () => { confirmDialog.close(); switchCharacter(); });
+
   // 빠른 명령 단추: 이름과 사용 가능 여부는 서버의 명령 등록표에서만 온다. 사용 가능은 입력한 것과 같이 처리하고 준비 중은 비활성이다.
   function buildQuick(cmds) {
     const nav = $("quick-commands"); nav.replaceChildren();
@@ -304,9 +361,11 @@
       $("footnote-text").textContent = live ? "Ollama Cloud로 전송 · " + (saved ? "기억 항목만 이 PC에 저장" : "저장 없음") + " · Powered by " + s.model
                                             : "모의 모드 · 전송 없음 · " + (saved ? "기억 항목만 저장" : "저장 없음");
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
-      if (s.persona) setName(s.persona);  // 인격 파일의 name 이 있으면 우선한다
-      showError([s.personaError, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
+      const who = s.character || {};
+      choosing = !!who.choose; setName(who.name || "");
+      showError([s.personaError, who.note, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
       buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
+      if (choosing) openCharacters();
     } catch (_) {
       $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";
     }
@@ -315,10 +374,11 @@
 
   async function submit(fixed) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
-    if (busy || !text.trim() || bytes(text) > maxBytes) return;
+    if (busy || restarting || !text.trim() || bytes(text) > maxBytes) return;
+    const talk = !text.startsWith("/") || text.startsWith("//");  // 모델에게 가는 말
+    if (choosing && talk) return openCharacters();  // 고르기 전에는 보내지 않는다(서버도 막는다). 입력은 남긴다
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     showError(""); add("user", "YOU", text); setBusy(true);
-    const talk = !text.startsWith("/") || text.startsWith("//");  // 모델에게 가는 말
     if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
     setEmotion(""); setThinking(talk);
     try {
@@ -326,7 +386,7 @@
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
-      else if (j.ok) { add("assistant", name, j.reply, j.scene); setEmotion(j.emotion || ""); }
+      else if (j.ok) { add("assistant", name || "응답", j.reply, j.scene); setEmotion(j.emotion || ""); }
       else add("result failed", "실패", j.error || "알 수 없는 오류");
       if (j.notice) add("result", "시스템 안내", j.notice);  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);

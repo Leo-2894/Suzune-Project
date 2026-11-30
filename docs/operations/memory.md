@@ -71,7 +71,7 @@
 
 ## 파일
 
-- 위치: `%APPDATA%\Suzune\memory.dat`. `--memory-dir=<폴더>`를 주면 `<폴더>\memory.dat`. 인격과 무관하게 같은 파일이다.
+- 위치: 기억은 [캐릭터](characters.md)별이다. 스즈네는 `%APPDATA%\Suzune\memory.dat`, 그 밖의 캐릭터는 `%APPDATA%\Suzune\characters\<식별자>\memory.dat`. `--memory-dir=<폴더>`나 `--data-dir=<폴더>`를 주면 `%APPDATA%\Suzune` 자리가 그 폴더다(`--memory-dir`가 앞선다). `/mem`은 지금 캐릭터의 기억만 보고 지운다. 추가한 캐릭터의 폴더를 지우면 그 기억도 사라진다.
 - 모의 모드(`--mock`, `--mock-fail`)는 `--memory-dir`가 없으면 파일을 읽거나 쓰지 않고 메모리에만 둔다.
 - 전체를 DPAPI(현재 Windows 계정)로 암호화한다. 같은 폴더의 `memory.dat.tmp`에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일이 남고 임시 파일은 지운다.
 - 읽을 때와 저장·삭제 직전에 파일을 다시 읽는다.

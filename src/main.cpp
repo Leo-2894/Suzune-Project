@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <filesystem>
 #include <cstdio>
@@ -23,6 +24,8 @@
 #include "guard.hpp"
 #include "overlay_window.hpp"
 #include "kokoro.hpp"
+#include "characters.hpp"
+#include "restart.hpp"
 
 namespace {
 
@@ -91,10 +94,18 @@ std::string envValue(const char* name) {  // 없거나 읽지 못하면 빈 문�
     k.resize(n); return k;
 }
 
-std::string exeDir() {
-    char p[MAX_PATH]; GetModuleFileNameA(nullptr, p, MAX_PATH);
-    std::string s = p; return s.substr(0, s.find_last_of("\\/"));
+std::filesystem::path exeFile() {  // 한글 경로에서도 그대로다
+    wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH);
+    return p;
 }
+
+// 서버가 캐릭터 목록·전환에 쓰는 것(Issue #64). 시작할 때 한 번 정한다.
+struct CharacterHost {
+    std::filesystem::path builtinDir, userDir, settings;  // userDir·settings 는 사용자 폴더를 쓰지 않는 실행이면 비어 있다
+    characters::Pick pick;
+    characters::Restart restart;
+    std::function<void()> quit;  // 응답을 보낸 뒤 이 실행을 끝낸다(새 실행이 이어받는다)
+};
 
 // 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
 struct Asset { const char* path; const char* file; const char* type; };
@@ -109,16 +120,17 @@ bool dubNumbers(const std::string& body, unsigned& id, unsigned* part) {
     return part ? num(b, *part) : b.empty();
 }
 
-void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::string& webDir, const std::function<std::string()>& status, const AvatarInfo& avatar, CommandContext& cmd) {
+void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::filesystem::path& webDir, const std::function<std::string()>& status, const AvatarInfo& avatar, CommandContext& cmd, const CharacterHost& host) {
     DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout);
     Request r;
+    bool restarting = false;
     if (readRequest(s, r)) {
         const char* json = "application/json; charset=utf-8";
         if (!originAllowed(r, authority)) respond(s, 403, json, R"({"ok":false,"error":"허용되지 않는 요청이야."})");
         else if (r.method == "GET" && std::any_of(std::begin(kAssets), std::end(kAssets), [&](const Asset& a) { return r.path == a.path; })) {
             const Asset& a = *std::find_if(std::begin(kAssets), std::end(kAssets), [&](const Asset& x) { return r.path == x.path; });
-            std::ifstream f(webDir + "\\" + a.file, std::ios::binary); std::stringstream ss; ss << f.rdbuf();
+            std::ifstream f(webDir / a.file, std::ios::binary); std::stringstream ss; ss << f.rdbuf();
             if (f) respond(s, 200, a.type, ss.str()); else respond(s, 404, json, R"({"ok":false,"error":"화면 파일이 없어."})");
         } else if (r.method == "POST" && r.path == "/api/status") {  // 상태줄용. 채팅과 같은 출처·토큰 검사를 거친다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -131,6 +143,18 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!avatar.servable()) respond(s, 404, json, R"({"ok":false,"error":"아바타 그림이 없어."})");
             else respond(s, 200, "image/png", avatar.png);
+        } else if (r.method == "POST" && (r.path == "/api/characters" || r.path == "/api/character")) {  // 목록과 전환. 화면이 보내는 값은 목록의 식별자뿐이다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else {
+                const characters::Catalog catalog = characters::scan(host.builtinDir, host.userDir);  // 요청마다 다시 읽어 새로 넣은 폴더가 보인다
+                if (r.path == "/api/characters") respond(s, 200, json, characters::listJson(catalog, host.pick));
+                else {
+                    const characters::Switch sw = characters::change(cmd, catalog, host.pick, host.settings, r.body, host.restart);
+                    restarting = sw.restart;
+                    respond(s, sw.status, json, sw.error.empty() ? std::string("{\"ok\":true,\"restart\":") + (sw.restart ? "true}" : "false}")
+                                                                : "{\"ok\":false,\"error\":\"" + jsonEscape(sw.error) + "\"}");
+                }
+            }
         } else if (r.method == "POST" && r.path == "/api/chat") {
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
@@ -161,6 +185,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
         } else respond(s, 404, json, R"({"ok":false,"error":"없는 경로야."})");
     }
     closesocket(s);
+    if (restarting) host.quit();
 }
 
 // Edge 우선, 없으면 Chrome 을 --app 창으로 연다. 토큰이 명령줄에 실리는 점은 문서에 적었다.
@@ -204,7 +229,8 @@ static int run(int argc, char** argv) {
     bool wantConsole = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
-    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName = "suzune", debugDir, memoryDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
+    unsigned long restartFrom = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -215,6 +241,13 @@ static int run(int argc, char** argv) {
         } else if (a.rfind("--memory-dir=", 0) == 0) {
             memoryDir = a.substr(13);
             if (memoryDir.empty()) { std::fprintf(stderr, "올바른 기억 폴더를 지정해.\n"); return 2; }
+        } else if (a.rfind("--data-dir=", 0) == 0) {
+            dataDir = a.substr(11);
+            if (dataDir.empty()) { std::fprintf(stderr, "올바른 데이터 폴더를 지정해.\n"); return 2; }
+        } else if (a.rfind("--restart-from=", 0) == 0) {  // 캐릭터를 바꿔 다시 시작할 때 앱이 붙인다
+            const auto n = a.substr(15);
+            if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos) { std::fprintf(stderr, "올바르지 않은 --restart-from 이야.\n"); return 2; }
+            restartFrom = std::stoul(n);
         } else if (a.rfind("--avatar=", 0) == 0) {
             avatarArg = a.substr(9);
             if (!validPersonaName(avatarArg)) { std::fprintf(stderr, "올바른 아바타 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
@@ -238,37 +271,52 @@ static int run(int argc, char** argv) {
             port = static_cast<unsigned>(std::stoul(n));
         } else { std::fprintf(stderr, "지원하지 않는 옵션: %s\n", a.c_str()); return 2; }
     }
+    if (restartFrom) relaunch::waitForPrevious(restartFrom);  // 이전 실행이 포트·단축키·음성 작업자를 놓은 뒤에 시작한다
     WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) { std::fprintf(stderr, "네트워크 초기화 실패\n"); return 1; }
     SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (l == INVALID_SOCKET) { std::fprintf(stderr, "소켓을 만들지 못했어. (오류 %d)\n", WSAGetLastError()); return 1; }
     BOOL excl = TRUE; setsockopt(l, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*>(&excl), sizeof excl);
     sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons(static_cast<u_short>(port));
-    if (bind(l, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == SOCKET_ERROR || listen(l, 8) == SOCKET_ERROR) {
+    const ULONGLONG bindDeadline = GetTickCount64() + (restartFrom ? 10000 : 0);  // 다시 시작이면 포트가 풀리기를 잠깐 기다린다
+    bool bound = false;
+    while (!(bound = bind(l, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != SOCKET_ERROR) && GetTickCount64() < bindDeadline) Sleep(200);
+    if (!bound || listen(l, 8) == SOCKET_ERROR) {
         int e = WSAGetLastError();
         if (e == WSAEADDRINUSE) std::fprintf(stderr, "포트 %u 가 사용 중이야. 다른 프로세스는 건드리지 않았어. --port=N 으로 다른 포트를 써.\n", port);
         else std::fprintf(stderr, "포트 %u 를 열지 못했어. (오류 %d) --port=N 으로 다른 포트를 써.\n", port, e);
+        if (restartFrom && open) MessageBoxW(nullptr, L"캐릭터를 바꾼 뒤 다시 시작하지 못했어(포트를 열 수 없어). 앱을 다시 실행해.", L"Suzune", MB_OK | MB_ICONWARNING);
         return 1;
     }
     WinHttpTransport http;
     std::shared_ptr<ChatProvider> provider;
-    PersonaState persona;
-    if (!mock) {  // 인격 파일은 실행 파일 옆 personas/ 에서 읽는다. 실패해도 서버는 뜨고 메시지마다 구분된 실패를 보인다.
-        persona = loadPersona(exeDir() + "\\personas", personaName);
-        if (!persona.ok()) std::fprintf(stderr, "%s\n", personaErrorText(persona.err).c_str());
-    }
+    namespace fs = std::filesystem;
+    const fs::path exe = exeFile(), exeDir = exe.parent_path();
+    // 사용자 폴더(%APPDATA%\Suzune 자리): --data-dir 가 있으면 그 폴더. 모의 모드는 지정하지 않으면 사용자 폴더를 읽거나 쓰지 않는다.
+    fs::path root;
+    if (!dataDir.empty()) root = fs::u8path(dataDir);
+    else if (!mock) { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
+    auto host = std::make_shared<CharacterHost>();
+    host->builtinDir = exeDir / L"personas";
+    if (!root.empty()) { host->userDir = root / L"characters"; host->settings = root / L"settings.txt"; }
+    // 이번 실행의 캐릭터: --persona, 없으면 저장한 선택. 둘 다 없으면 화면에서 고르기 전까지 보내지 않는다. 인격 파일은 시작할 때 한 번 읽는다.
+    host->pick = characters::pick(characters::scan(host->builtinDir, host->userDir), personaName, host->settings);
+    const characters::Pick& chosen = host->pick;
+    const PersonaState persona = characters::callPersona(chosen);
+    // 읽지 못해도 서버는 뜨고 메시지마다 구분된 실패를 보인다.
+    if (!mock && !chosen.choose && !chosen.character.usable()) std::fprintf(stderr, "%s\n", chosen.character.problem.c_str());
     // 호출마다 환경 변수, 없으면 키 파일에서 읽는다. 키는 요청 헤더 말고는 어디에도 쓰지 않는다. 채팅과 잔액 조회가 같은 함수를 쓴다.
-    const std::function<std::string()> apiKey = [] {
-        std::string appdata = envValue("APPDATA");
-        return loadApiKey(envValue("OLLAMA_API_KEY"), appdata.empty() ? std::string() : appdata + "\\Suzune\\key.env");
+    const std::function<std::string()> apiKey = [root] {
+        return loadApiKey(envValue("OLLAMA_API_KEY"), root.empty() ? fs::path() : root / L"key.env");
     };
     std::shared_ptr<OllamaProvider> cloud;
     if (mock) provider = std::make_shared<MockProvider>(fail);
     else provider = cloud = std::make_shared<OllamaProvider>(http, apiKey, persona);
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
-    const std::string authority = "127.0.0.1:" + std::to_string(port), webDir = exeDir() + "\\web";
+    const std::string authority = "127.0.0.1:" + std::to_string(port);
+    const fs::path webDir = exeDir / L"web";
     // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>\build\ 에 있으면 저장소 루트)
-    if (debugDir.empty()) debugDir = (std::filesystem::path(exeDir()).parent_path() / "debug").string();
+    if (debugDir.empty()) debugDir = (exeDir.parent_path() / L"debug").u8string();
     auto cmd = std::make_shared<CommandContext>();
     cmd->info.mode = mock ? (fail ? "mock-fail" : "mock") : "live";
     cmd->info.persona = (!mock && persona.ok()) ? persona.name : std::string();
@@ -280,34 +328,28 @@ static int run(int argc, char** argv) {
     cmd->info.buildSha = SUZUNE_BUILD_SHA;
 #endif
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
-    // 기억 파일: --memory-dir 가 있으면 그 폴더, 없으면 %APPDATA%\\Suzune. 모의 모드는 폴더를 지정하지 않으면 파일을 읽거나 쓰지 않는다.
-    if (!memoryDir.empty()) cmd->memory.useFile(std::filesystem::path(memoryDir) / "memory.dat");
-    else if (!mock) {
-        const std::wstring appdata = kokoro::envWide(L"APPDATA");
-        if (appdata.empty()) cmd->memory.disable();
-        else cmd->memory.useFile(std::filesystem::path(appdata) / L"Suzune" / L"memory.dat");
-    }
+    // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
+    characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     if (cloud) cloud->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     voice.runtime = kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME");
-    if (voice.runtime.empty()) voice.runtime = std::filesystem::path(exeDir()).parent_path() / "runtime" / "kokoro";
+    if (voice.runtime.empty()) voice.runtime = exeDir.parent_path() / L"runtime" / L"kokoro";
     std::error_code tempError, pathError;
     voice.runtime = std::filesystem::absolute(voice.runtime, pathError);
-    voice.worker = std::filesystem::path(exeDir()) / "kokoro" / "kokoro_worker.py";
+    voice.worker = exeDir / L"kokoro" / L"kokoro_worker.py";
     voice.outBase = std::filesystem::temp_directory_path(tempError) / "Suzune-dub";  // 음성 파일은 합성 직후 지우고, 폴더는 끝낼 때와 다음 시작 때 지운다
-    std::shared_ptr<kokoro::Kokoro> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다
-    if (!tempError) speech = std::make_shared<kokoro::Kokoro>(voice);
-    cmd->dub.synth = speech;
-    // 아바타 그림: 기본 폴더는 실행 파일 폴더의 상위(저장소 루트) 아래 avatars, 없으면 %APPDATA%\\Suzune\\avatars. 시작할 때 한 번 읽는다.
-    std::vector<std::string> avatarDirs;
-    if (!avatarDir.empty()) avatarDirs.push_back(avatarDir);
+    std::shared_ptr<kokoro::Kokoro> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다. 음성이 없는 캐릭터면 만들지 않는다
+    characters::attachVoice(*cmd, [&]() -> std::shared_ptr<Synth> { if (!tempError) speech = std::make_shared<kokoro::Kokoro>(voice); return speech; });
+    // 아바타 그림: 내장 캐릭터는 실행 파일 폴더의 상위(저장소 루트) 아래 avatars, 없으면 사용자 폴더의 avatars. 추가한 캐릭터는 자기 폴더. 시작할 때 한 번 읽는다.
+    std::vector<fs::path> avatarDirs;
+    if (!avatarDir.empty()) avatarDirs.push_back(fs::u8path(avatarDir));
     else {
-        avatarDirs.push_back((std::filesystem::path(exeDir()).parent_path() / "avatars").string());
-        std::string appdata = envValue("APPDATA"); if (!appdata.empty()) avatarDirs.push_back(appdata + "\\Suzune\\avatars");
+        avatarDirs.push_back(exeDir.parent_path() / L"avatars");
+        if (!root.empty()) avatarDirs.push_back(root / L"avatars");
     }
-    auto avatar = std::make_shared<AvatarInfo>(loadAvatar(avatarDirs, avatarName(avatarArg, personaName)));
-    cmd->info.avatarNote = avatarMessage(*avatar);
+    auto avatar = std::make_shared<AvatarInfo>(characters::avatarFor(chosen, avatarArg, avatarDirs, host->userDir));
+    cmd->info.avatarNote = chosen.choose ? std::string() : avatarMessage(*avatar);
     const std::string modeName = mock ? (fail ? "mock-fail" : "mock") : "live";
     // 상태 오버레이: 시작할 때는 닫혀 있고 단축키로 켠다. 모의 모드는 잔액을 조회하지 않는다. 등록 실패 안내는 콘솔과 채팅 화면에 보인다.
     overlay::Overlay::Options overlayOptions;
@@ -320,18 +362,30 @@ static int run(int argc, char** argv) {
     const std::string overlayNote = statusOverlay.start();
     if (!overlayNote.empty()) { std::fprintf(stderr, "%s\n", overlayNote.c_str()); std::fflush(stderr); }
     const auto fmLink = std::make_shared<fmwin::Link>();  // /fm: 서버 스레드와 앱 창을 잇는다
-    const std::function<std::string()> status = [modeName, persona, avatar, cmd, overlayNote, fmLink] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
+    const CharacterStatus who{chosen.choose ? std::string() : chosen.character.id, chosen.choose ? std::string() : chosen.character.name, chosen.note, chosen.choose, !cmd->blocked.empty()};
+    const PersonaState shownPersona = chosen.choose ? PersonaState() : persona;  // 고르기 전에는 인격 오류가 아니다
+    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
         const std::string fmNote = fmwin::note(*fmLink);
-        return statusJson(modeName, persona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state);
+        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who);
     };
+    // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
+    const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!quit) { std::fprintf(stderr, "종료 신호를 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
+    const auto window = std::make_shared<std::atomic<HWND>>(nullptr);
+    std::vector<std::wstring> launchArgs;
+    for (int i = 1; i < argc; ++i) launchArgs.push_back(shell::widen(argv[i]));
+    host->restart = [exe, launchArgs](const std::string& id, const std::function<bool()>& commit) {
+        return relaunch::start(exe, relaunch::args(launchArgs, shell::widen(id), GetCurrentProcessId()), commit);
+    };
+    host->quit = [quit, window] { SetEvent(quit); if (const HWND h = *window) PostMessageW(h, shell::kQuitMessage, 0, 0); };
     const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
     const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b";
     // 서버: 연결을 받아 스레드 하나씩 처리한다. 셸이 있으면 별도 스레드에서, 없으면 이 스레드에서 돈다.
-    auto serve = [l, provider, authority, token, webDir, status, avatar, cmd] {
+    auto serve = [l, provider, authority, token, webDir, status, avatar, cmd, host] {
         for (;;) {
             SOCKET c = accept(l, nullptr, nullptr);
             if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
-            try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd] { handle(c, *provider, authority, token, webDir, status, *avatar, *cmd); }).detach(); }
+            try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd, host] { handle(c, *provider, authority, token, webDir, status, *avatar, *cmd, *host); }).detach(); }
             catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
         }
     };
@@ -342,12 +396,15 @@ static int run(int argc, char** argv) {
     if (shellMode == ShellMode::Window) cmd->fm = [fmLink](fm::Ask ask) { return fmwin::request(*fmLink, ask); };  // 서버 스레드를 띄우기 전에 넣는다
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다
     std::thread([cmd] { cmd->dub.warm(); }).detach();  // 음성 작업자를 미리 켠다. 화면과 첫 입력을 막지 않는다
+    // 창을 닫았거나 다시 시작할 때: 작업자와 오버레이를 정리하고 프로세스를 끝낸다(서버 스레드는 프로세스와 함께 사라진다).
+    const auto leave = [&] { if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
-        std::printf("스즈네 (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
+        std::printf("Suzune (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;
         shell::Options shellOptions;
         shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey; shellOptions.fmFocusHotkey = fmFocusHotkey;
         shellOptions.fm.link = fmLink;
+        shellOptions.created = [window](HWND h) { *window = h; };
         shellOptions.fm.overlayShown = [&statusOverlay] { return statusOverlay.wanted(); };
         shellOptions.fm.showOverlay = [&statusOverlay](bool on) { if (on) statusOverlay.show(); else statusOverlay.hide(); };
         shellOptions.fm.overlayWindow = [&statusOverlay] { return statusOverlay.window(); };
@@ -355,17 +412,28 @@ static int run(int argc, char** argv) {
         shellOptions.fm.raiseOverlay = [&statusOverlay] { statusOverlay.raise(); };
         shellOptions.fm.avatarOn = [cmd] { return cmd->avatarOn.load(); };
         shellOptions.fm.avatarPng = std::shared_ptr<const std::string>(avatar, &avatar->png);
-        if (shell::run(shellOptions, why)) { if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); }  // 창을 닫으면 앱과 서버가 함께 끝난다(서버 스레드는 프로세스와 함께 사라진다)
+        if (shell::run(shellOptions, why)) leave();  // 창을 닫으면 앱과 서버가 함께 끝난다
+        *window = nullptr;
         std::fprintf(stderr, "자체 창을 열지 못했어(%s). Edge/Chrome 앱 창으로 대신 열어.\n", why.c_str());
     }
     // 브라우저 대체 또는 창 없음: 콘솔을 닫으면 끝나는 기존 방식. 콘솔이 없으면 만든다(보이지 않는 프로세스가 남지 않게).
     ensureConsole();
     if (shellMode != ShellMode::None && shellMode != ShellMode::Window) std::fprintf(stderr, "%s\n", noRuntimeMessage(forceNoRuntime).c_str());
-    std::printf("스즈네 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", modeText, url.c_str());
+    std::printf("Suzune 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", modeText, url.c_str());
     std::fflush(stdout);
     if (open && !openAppWindow(url)) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
-    Sleep(INFINITE);  // 콘솔을 닫으면 프로세스가 끝난다
+    WaitForSingleObject(quit, INFINITE);  // 콘솔을 닫으면 프로세스가 끝난다. 신호는 다시 시작할 때만 온다
+    leave();
     return 0;
 }
 
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) { return run(__argc, __argv); }
+// 인자는 UTF-8 로 받는다(한글 캐릭터 이름과 경로).
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    int n = 0;
+    wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!wide) return 1;
+    std::vector<std::string> utf8; for (int i = 0; i < n; ++i) utf8.push_back(shell::narrow(wide[i]));
+    LocalFree(wide);
+    std::vector<char*> argv; for (auto& a : utf8) argv.push_back(a.data());
+    return run(n, argv.data());
+}

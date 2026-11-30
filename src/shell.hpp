@@ -18,7 +18,8 @@ namespace shell {
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 
-struct Options { unsigned port = 0; std::string token; bool devtools = false; fmwin::Host fm; std::string fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey; };
+struct Options { unsigned port = 0; std::string token; bool devtools = false; fmwin::Host fm; std::string fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey; std::function<void(HWND)> created; };
+constexpr UINT kQuitMessage = WM_APP + 60;  // 다시 시작: 투명 모드여도 창을 닫아 앱을 끝낸다
 
 struct State {
     Options opt; HWND hwnd = nullptr;
@@ -79,6 +80,7 @@ inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             break;
         case fmwin::kRaiseMessage: if (st) st->fm.raiseCompanions(); return 0;
+        case kQuitMessage: DestroyWindow(h); return 0;
         case WM_DESTROY: if (st) st->fm.detach(); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
@@ -92,8 +94,9 @@ inline bool run(const Options& opt, std::string& reason) {
     WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = wndProc; wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.hbrBackground = reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)); wc.lpszClassName = L"SuzuneShell";
     if (!RegisterClassExW(&wc)) { reason = "창 클래스 등록 실패"; return false; }
-    st.hwnd = CreateWindowExW(0, wc.lpszClassName, L"스즈네" /* 스즈네 */, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, wc.hInstance, &st);
+    st.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Suzune", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, wc.hInstance, &st);
     if (!st.hwnd) { reason = "창 만들기 실패"; return false; }
+    if (opt.created) opt.created(st.hwnd);
     if (opt.fm.link) {  // /fm: 앱 창을 알리고 단축키를 등록한다. 조합을 알 수 없거나 이미 쓰이면 이유만 남긴다(/fm 명령은 동작한다).
         State* s = &st;
         st.fm.attach(st.hwnd, opt.fm, {[s] { return s->ready; }, [s] { fitBounds(s); },

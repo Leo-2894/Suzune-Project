@@ -4,7 +4,7 @@
 
 ## 넣는 법
 
-1. 폴더를 만든다: `avatars/<이름>/` (기본 이름은 `suzune`).
+1. 폴더를 만든다: `avatars/<이름>/` (이름은 [캐릭터](../docs/operations/characters.md) 식별자. 스즈네는 `suzune`). 추가한 캐릭터는 이 폴더가 아니라 자기 폴더의 `portrait.png`를 쓴다.
 2. 그림을 `avatars/<이름>/portrait.png`로 저장한다.
 3. 앱을 실행한다. 그림은 앱을 켤 때 한 번 읽는다. 그림을 바꿨으면 앱을 다시 켠다.
 
@@ -24,9 +24,10 @@
 
 ## 이름 고르기
 
-- 기본은 `--persona`로 고른 인격 이름과 같다(기본 `suzune`). `--mock`은 인격 파일을 읽지 않지만 이름은 같은 규칙으로 정해져서, 아무 인자 없이 `--mock`을 켜면 `suzune`이다.
+- 기본은 지금 [캐릭터](../docs/operations/characters.md)의 식별자다(`--persona`로 주었거나 목록에서 고른 것). 아직 고르지 않았으면 그림이 없다. 모의 모드(`--mock`)도 같다.
+- 추가한 캐릭터는 자기 폴더(`%APPDATA%\Suzune\characters\<식별자>\`)의 `portrait.png`·`portrait.json`만 쓴다. 없으면 빈 패널이고 다른 캐릭터의 그림을 대신 쓰지 않는다.
 - 인격과 따로 고르려면 `--avatar=이름`을 쓴다. 이름에는 경로 문자(`/ \ :`)와 점을 쓸 수 없다.
-- 폴더 위치: 기본은 이 저장소 루트의 `avatars/`이고, 없으면 `%APPDATA%\Suzune\avatars\`를 찾는다. `--avatar-dir=경로`로 바꿀 수 있다.
+- 폴더 위치(내장 캐릭터와 `--avatar`): 기본은 이 저장소 루트의 `avatars/`이고, 없으면 `%APPDATA%\Suzune\avatars\`(`--data-dir`가 있으면 그 폴더의 `avatars\`. 모의 모드는 `--data-dir`가 없으면 찾지 않는다)를 찾는다. `--avatar-dir=경로`로 바꿀 수 있다.
 
 ## 선택 파일 `portrait.json`
 
