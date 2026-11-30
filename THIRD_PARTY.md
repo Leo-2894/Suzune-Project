@@ -20,7 +20,7 @@
 
 ## 아바타 감정 기호와 회색 지문
 
-`web/app.js`의 기호 그리기(`cueSpot`, `drawBubble`, `drawVoiceBars`, `drawCheekLines`, `drawVein`, `drawExclaim`, `drawDrop`, `drawWorry`, `drawSparkle`, `drawGloom`)와 머리 위치 기본값은 이전 구현(CPP_A `web/avatar2d.js`, 머리 값)에서, 인격 파일 `== narration ==`의 지문 쓰임새는 CPP_A `behavior.hpp`의 장면 지시에서 가져와 고쳤다(Issue #58). 그림 파일은 가져오지 않았다.
+`web/app.js`의 기호 그리기(`cueSpot`, `drawBubble`, `drawVoiceBars`, `drawCheekLines`, `drawVein`, `drawExclaim`, `drawDrop`, `drawWorry`, `drawSparkle`, `drawGloom`)와 머리 위치 기본값은 이전 구현(CPP_A `web/avatar2d.js`, 머리 값)에서, 인격 파일 `== narration ==`의 지문 쓰임새는 CPP_A `behavior.hpp`의 장면 지시에서 가져와 고쳤다(Issue #58). `personas/suzune.txt`의 대화 태도와 대화 예시는 CPP_A 인격 파일의 `voiceDepth`·`socialExamples`를 다듬은 것이다(Issue #60). 그림 파일은 가져오지 않았다.
 
 ## 일본어 더빙 합성(로컬 Kokoro)
 
