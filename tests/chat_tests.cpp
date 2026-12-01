@@ -13,6 +13,9 @@
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
+// 요청의 시스템 지시(JSON 안의 글) 끝에는 모든 캐릭터의 공통 경계가 붙는다(Issue #64).
+static std::string bounded(const std::string& system) { return system + (system.empty() ? "" : "\\u000a\\u000a") + jsonEscape(kBoundaryInstruction); }
+
 struct Throwing : ChatProvider { ChatResult reply(const std::string&) override { throw std::runtime_error("x"); } };
 
 // 가짜 HTTP 계층: 받은 요청을 기록하고 미리 정한 응답을 돌려준다. 실제 네트워크는 쓰지 않는다.
@@ -90,7 +93,7 @@ int main() {
         auto x = handleChat(p, "그는 \"안녕\"이라고 했다\n");
         CHECK(x.ok && x.text == "안녕!\n\xF0\x9F\x98\x80 \xC3\xA9");
         CHECK(f.auth == "Bearer " + kKey);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"user","content":"그는 \"안녕\"이라고 했다\u000a"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded("") + R"("},{"role":"user","content":"그는 \"안녕\"이라고 했다\u000a"}]})");
         CHECK(f.body.find("SECRET") == std::string::npos);  // 요청 본문에 키가 없다
         f.resp = http(200, R"({"message":{"content":"가","role":"assistant"}})");  // 키 순서 무관
         CHECK(handleChat(p, "a").text == "가");
@@ -183,10 +186,10 @@ int main() {
         FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})");
         OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "a"));
         CHECK(handleChat(p, "Q1").ok);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":"ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE"},{"role":"user","content":"Q1"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"}]})");
         f.resp = http(200, R"({"message":{"content":"R2"}})");
         CHECK(handleChat(p, "Q2").ok);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":"ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE"},{"role":"user","content":"Q1"},{"role":"assistant","content":"R1"},{"role":"user","content":"Q2"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"},{"role":"assistant","content":"R1"},{"role":"user","content":"Q2"}]})");
         // 실패한 호출은 맥락에 들어가지 않는다
         f.resp = http(500, ""); CHECK(!handleChat(p, "QF").ok);
         f.resp = http(200, R"({"message":{"content":"R3"}})"); CHECK(handleChat(p, "Q3").ok);
@@ -571,7 +574,7 @@ int main() {
             { FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "e"));
               CHECK(handleChat(p, "Q").ok && count(f.body, "\"role\":\"system\"") == 1 && hasS(f.body, "[대화 예시") && hasS(f.body, "사용자: A\\u000a스즈네: B") && !hasS(f.body, note)); }
             { FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "n"));
-              CHECK(handleChat(p, "Q").ok && f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":"ID\u000a\u000aV\u000a\u000aC"},{"role":"user","content":"Q"}]})"); }
+              CHECK(handleChat(p, "Q").ok && f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID\u000a\u000aV\u000a\u000aC)") + R"("},{"role":"user","content":"Q"}]})"); }
             // 감지: 맥락 뒤, 새 사용자 메시지 앞에 시스템 메시지가 붙는다. 사용자 메시지는 원문 그대로다.
             FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "n"));
             CHECK(handleChat(p, "Q1").ok && !hasS(f.body, note));
@@ -579,7 +582,7 @@ int main() {
             f.resp = http(200, R"({"message":{"content":"R2"}})");
             auto r2 = handleChat(p, atk);
             CHECK(r2.ok && f.calls == 2);                                          // 거부하지 않고 호출은 한 번이다
-            CHECK(f.body == "{\"model\":\"gpt-oss:120b\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"ID\\u000a\\u000aV\\u000a\\u000aC\"},"
+            CHECK(f.body == "{\"model\":\"gpt-oss:120b\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"" + bounded("ID\\u000a\\u000aV\\u000a\\u000aC") + "\"},"
                             "{\"role\":\"user\",\"content\":\"Q1\"},{\"role\":\"assistant\",\"content\":\"R1\"}," + note + ",{\"role\":\"user\",\"content\":\"" + jsonEscape(atk) + "\"}]}");
             CHECK(r2.meta.guard == "ignore_ko,plain_ai" && !hasS(r2.meta.guard, "지시") && !hasS(r2.meta.guard, "AI"));  // 표시에 입력 원문이 없다
             // 보강 지시는 맥락에 남지 않는다: 다음 일반 입력의 요청에는 없고, 이전 사용자 입력 원문은 그대로 있다

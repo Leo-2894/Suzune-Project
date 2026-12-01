@@ -1,0 +1,230 @@
+#pragma once
+// 캐릭터 목록·선택·전환(Issue #64). 캐릭터 하나는 내장 인격 파일(personas/<식별자>.txt) 또는 사용자 폴더(characters/<식별자>/persona.txt)다.
+// 실행 하나는 캐릭터 하나만 쓴다. 바꾸면 앱이 다시 시작하므로 인격 글·그림·기억·대화 맥락이 섞이지 않는다. 설명: docs/operations/characters.md
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "commands.hpp"  // memory.hpp 가 windows.h 를 NOMINMAX 로 먼저 넣는다
+#include "avatar.hpp"
+#include "persona.hpp"
+
+namespace characters {
+
+namespace fs = std::filesystem;
+
+constexpr const char* kSuzune = "suzune";
+constexpr size_t kMaxNameChars = 40;       // 화면에 보이는 이름의 글자 수
+constexpr size_t kMaxSettingsBytes = 256;  // 설정 파일은 "character=<식별자>" 한 줄이다
+constexpr const char* kChooseFirst = "먼저 캐릭터를 골라 줘. 이름 옆의 '캐릭터' 단추에서 고를 수 있어.";
+constexpr const char* kNoVoice = "이 캐릭터는 음성이 없어. 일본어 더빙은 내장 스즈네만 해.";
+
+struct Character {
+    std::string id, name;  // id 는 파일·폴더 이름(UTF-8), name 은 화면에 보이는 이름
+    bool builtin = false, user = false;  // 둘 다 아니면 --persona 로 받은, 목록에 없는 이름이다
+    PersonaState persona;
+    std::string problem;  // 비어 있으면 고를 수 있다
+    bool usable() const { return problem.empty(); }
+};
+
+struct Catalog {
+    std::vector<Character> items;
+    std::vector<std::string> notes;  // 목록과 함께 보일 안내
+    const Character* find(const std::string& id) const;  // Windows 파일 이름처럼 대소문자를 구분하지 않는다
+};
+
+inline bool sameId(const std::string& a, const std::string& b) {
+    return validUtf8(a) && validUtf8(b) && CompareStringOrdinal(fs::u8path(a).c_str(), -1, fs::u8path(b).c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+inline const Character* Catalog::find(const std::string& id) const {
+    for (const auto& c : items) if (sameId(c.id, id)) return &c;
+    return nullptr;
+}
+
+inline std::string displayName(const std::string& name) {  // 첫 줄만, 글자 경계에서 자른다
+    const std::string line = name.substr(0, name.find('\n'));
+    size_t n = 0;
+    for (size_t i = 0; i < line.size(); ++i) if ((static_cast<unsigned char>(line[i]) & 0xC0) != 0x80 && n++ == kMaxNameChars) return line.substr(0, i);
+    return line;
+}
+
+inline bool utf8Name(const fs::path& p, std::string& out) {  // 짝이 맞지 않는 대리 문자가 든 이름은 버린다
+    try { out = p.u8string(); return true; } catch (const std::exception&) { return false; }
+}
+
+inline Character load(const std::string& id, const fs::path& file, bool builtin) {
+    Character c; c.id = id; c.builtin = builtin; c.user = !builtin;
+    c.persona = loadPersonaFile(file);
+    c.name = c.persona.ok() ? displayName(c.persona.name) : id;
+    if (c.persona.err == PersonaState::Err::NotFound && !builtin) c.problem = "persona.txt 파일이 없어.";
+    else if (!c.persona.ok()) c.problem = personaErrorText(c.persona.err);
+    return c;
+}
+
+// userDir 이 비어 있으면 내장 캐릭터만 읽는다.
+inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
+    Catalog out;
+    std::error_code ec;
+    for (fs::directory_iterator it(builtinDir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::string id, ext;
+        if (!utf8Name(it->path().extension(), ext) || ext != ".txt" || !utf8Name(it->path().stem(), id) || !validPersonaName(id)) continue;
+        out.items.push_back(load(id, it->path(), true));
+    }
+    std::sort(out.items.begin(), out.items.end(), [](const Character& a, const Character& b) { return (a.id == kSuzune) != (b.id == kSuzune) ? a.id == kSuzune : a.id < b.id; });
+    if (userDir.empty() || !fs::exists(userDir, ec)) return out;
+    const size_t builtins = out.items.size();
+    for (fs::directory_iterator it(userDir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entry;
+        std::string id;
+        if (!it->is_directory(entry) || !utf8Name(it->path().filename(), id)) continue;
+        const fs::path file = it->path() / L"persona.txt";
+        const Character* same = out.find(id);
+        if (same && same->builtin) {  // 내장 캐릭터의 기억이 쌓이는 폴더는 목록에 따로 올리지 않는다
+            if (fs::exists(file, entry)) out.notes.push_back("추가한 폴더 '" + id + "'은(는) 내장 캐릭터와 이름이 같아서 쓰지 않았어. 폴더 이름을 바꿔.");
+            continue;
+        }
+        if (validPersonaName(id)) out.items.push_back(load(id, file, false));
+        else { Character c; c.id = c.name = id; c.user = true; c.problem = "폴더 이름은 64바이트(한글 약 21자) 이하여야 하고 점은 쓸 수 없어."; out.items.push_back(c); }
+    }
+    if (ec) out.notes.push_back("추가한 캐릭터 폴더를 끝까지 읽지 못했어. 폴더 권한을 확인해.");
+    std::sort(out.items.begin() + static_cast<std::ptrdiff_t>(builtins), out.items.end(), [](const Character& a, const Character& b) { return a.id < b.id; });
+    return out;
+}
+
+// ---- 선택 저장 ----
+enum class Saved { None, Ok, Broken };
+
+inline Saved readSelection(const fs::path& file, std::string& id) {
+    std::error_code ec;
+    if (file.empty() || (!fs::exists(file, ec) && !ec)) return Saved::None;
+    std::ifstream f(file, std::ios::binary);
+    if (!f) return Saved::Broken;
+    std::string data(kMaxSettingsBytes + 1, '\0');
+    f.read(data.data(), static_cast<std::streamsize>(data.size()));
+    data.resize(static_cast<size_t>(f.gcount()));
+    if (data.size() > kMaxSettingsBytes || data.compare(0, 10, "character=") != 0) return Saved::Broken;
+    std::string value = data.substr(10, data.find('\n') == std::string::npos ? std::string::npos : data.find('\n') - 10);
+    if (!value.empty() && value.back() == '\r') value.pop_back();
+    if (!validUtf8(value) || !validPersonaName(value)) return Saved::Broken;
+    id = value; return Saved::Ok;
+}
+
+// 임시 파일에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일은 그대로다.
+inline bool writeSelection(const fs::path& file, const std::string& id) {
+    std::error_code ec;
+    if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
+    fs::path temp = file; temp += L".tmp";
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        f << "character=" << id << "\n";
+        f.close();
+        if (!f) { DeleteFileW(temp.c_str()); return false; }
+    }
+    if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(temp.c_str()); return false; }
+    return true;
+}
+
+// ---- 이번 실행의 캐릭터 ----
+struct Pick {
+    bool choose = false;  // 아직 고르지 않았다: 목록을 보이고 대화를 보내지 않는다
+    Character character;
+    std::string note;     // 저장한 선택을 쓰지 못한 이유
+};
+
+// requested(--persona)가 있으면 목록 없이 그것, 없으면 저장한 선택. 저장한 것을 쓸 수 없으면 다른 캐릭터로 바꾸지 않고 고르게 한다.
+inline Pick pick(const Catalog& catalog, const std::string& requested, const fs::path& settings) {
+    Pick p;
+    if (!requested.empty()) {
+        if (const Character* c = catalog.find(requested)) p.character = *c;
+        else { p.character.id = p.character.name = requested; p.character.persona.err = PersonaState::Err::NotFound; p.character.problem = personaErrorText(PersonaState::Err::NotFound); }
+        return p;
+    }
+    std::string id;
+    const Saved saved = readSelection(settings, id);
+    const Character* c = saved == Saved::Ok ? catalog.find(id) : nullptr;
+    if (c && c->usable()) { p.character = *c; return p; }
+    p.choose = true;
+    if (saved == Saved::Broken) p.note = "저장한 캐릭터 선택을 읽지 못했어. 다시 골라 줘.";
+    else if (c) p.note = "저장한 캐릭터 '" + c->name + "'을(를) 읽지 못했어: " + c->problem;
+    else if (saved == Saved::Ok) p.note = "저장한 캐릭터 '" + id + "'을(를) 찾을 수 없어. 다시 골라 줘.";
+    return p;
+}
+
+inline bool isSuzune(const Character& c) { return c.builtin && c.id == kSuzune; }
+
+// base 는 %APPDATA%\Suzune 자리다. 스즈네는 지금까지의 파일을 그대로 쓴다.
+inline fs::path memoryFile(const fs::path& base, const Character& c) {
+    return isSuzune(c) ? base / L"memory.dat" : base / L"characters" / fs::u8path(c.id) / L"memory.dat";
+}
+
+// 모델 공급자에 넣을 인격. 고르기 전에는 보낼 수 없는 상태이고, 음성이 없는 캐릭터의 dub 구역은 버린다.
+inline PersonaState callPersona(const Pick& p) {
+    PersonaState s = p.character.persona;
+    if (p.choose) s.err = PersonaState::Err::NotFound;
+    if (!isSuzune(p.character)) s.dub.clear();
+    return s;
+}
+
+// 고른 캐릭터를 이 실행에 건다(서버 시작 전): 보낼 수 없는 이유, 기억 파일, 음성. base 가 비어 있으면 저장 위치가 없는 실행이다.
+inline void apply(CommandContext& ctx, const Pick& p, const fs::path& base, bool mock) {
+    if (p.choose) ctx.blocked = kChooseFirst;
+    else if (!mock && !p.character.usable()) ctx.blocked = p.character.problem;
+    if (ctx.blocked.empty() && p.character.usable()) {
+        if (!base.empty()) ctx.memory.useFile(memoryFile(base, p.character));
+        else if (!mock) ctx.memory.disable();
+    }
+    ctx.noVoice = p.choose ? kChooseFirst : isSuzune(p.character) ? "" : kNoVoice;
+}
+
+// 음성이 있는 캐릭터에서만 합성기를 만든다(작업자도 시작하지 않는다).
+inline void attachVoice(CommandContext& ctx, const std::function<std::shared_ptr<Synth>()>& make) { if (ctx.noVoice.empty()) ctx.dub.synth = make(); }
+
+// 그림: --avatar 가 있으면 그 이름을 avatars 폴더에서, 추가한 캐릭터는 자기 폴더에서만, 그 밖에는 avatars 폴더의 같은 이름.
+inline AvatarInfo avatarFor(const Pick& p, const std::string& avatarArg, const std::vector<fs::path>& avatarDirs, const fs::path& userDir) {
+    if (p.choose) return AvatarInfo();
+    if (!avatarArg.empty()) return loadAvatar(avatarDirs, avatarArg);
+    if (p.character.user) return loadAvatar({userDir}, p.character.id, "characters");
+    return loadAvatar(avatarDirs, p.character.id);
+}
+
+// ---- 목록과 전환(화면의 요청) ----
+inline std::string listJson(const Catalog& catalog, const Pick& current) {
+    std::string s = "{\"ok\":true,\"current\":\"" + jsonEscape(current.choose ? std::string() : current.character.id) + "\",\"items\":[";
+    for (size_t i = 0; i < catalog.items.size(); ++i) {
+        const Character& c = catalog.items[i];
+        s += std::string(i ? "," : "") + "{\"id\":\"" + jsonEscape(c.id) + "\",\"name\":\"" + jsonEscape(c.name) + "\",\"builtin\":" + (c.builtin ? "true" : "false") +
+             ",\"usable\":" + (c.usable() ? "true" : "false") + ",\"reason\":\"" + jsonEscape(c.problem) + "\"}";
+    }
+    s += "],\"notes\":[";
+    for (size_t i = 0; i < catalog.notes.size(); ++i) s += std::string(i ? "," : "") + "\"" + jsonEscape(catalog.notes[i]) + "\"";
+    return s + "]}";
+}
+
+// restart(id, commit): 새 프로세스를 멈춘 채 만들고 commit 이 true 일 때만 이어 가게 한다. 이어 갔으면 true.
+using Restart = std::function<bool(const std::string& id, const std::function<bool()>& commit)>;
+struct Switch { int status = 200; bool restart = false; std::string error; };
+
+// id 는 목록의 식별자와 정확히 같아야 한다(경로를 받지 않는다). 성공하면 이 실행은 더 입력을 받지 않는다.
+inline Switch change(CommandContext& ctx, const Catalog& catalog, const Pick& current, const fs::path& settings, const std::string& id, const Restart& restart) {
+    const auto target = std::find_if(catalog.items.begin(), catalog.items.end(), [&](const Character& c) { return c.id == id; });
+    if (target == catalog.items.end()) return {400, false, "목록에 없는 캐릭터야."};
+    if (!target->usable()) return {400, false, "그 캐릭터는 고를 수 없어: " + target->problem};
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return {200, false, "이미 다시 시작하는 중이야."};
+        if (ctx.waiting) return {200, false, "답을 기다리는 동안에는 캐릭터를 바꿀 수 없어."};
+        if (!current.choose && current.character.usable() && current.character.id == id) return {};  // 지금 캐릭터
+        ctx.restarting = true;
+    }
+    bool saved = true;
+    if (restart(id, [&] { saved = settings.empty() || writeSelection(settings, id); return saved; })) return {200, true, ""};
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    ctx.restarting = false;
+    return {200, false, saved ? "앱을 다시 시작하지 못했어. 지금 캐릭터는 그대로야."
+                              : "선택을 저장하지 못해 바꾸지 않았어. 설정 폴더의 쓰기 권한과 디스크 공간을 확인해."};
+}
+
+}  // namespace characters

@@ -98,7 +98,7 @@ public:
             WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = instance; wc.lpszClassName = kAvatarClass;
             wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
             RegisterClassExW(&wc);  // 이미 있으면 실패해도 된다
-            hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kAvatarClass, L"스즈네 아바타", WS_POPUP,
+            hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kAvatarClass, L"Suzune 아바타", WS_POPUP,
                                     box.left, box.top, w, h, nullptr, nullptr, instance, nullptr);
             if (!hwnd_) return false;
             SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));

@@ -1,5 +1,5 @@
 #pragma once
-// 2D 아바타 그림(정지 PNG) 읽기와 검사. 그림은 사용자가 avatars/<이름>/portrait.png 에 직접 넣는다(저장소에는 올리지 않는다).
+// 2D 아바타 그림(정지 PNG) 읽기와 검사. 그림은 사용자가 avatars/<이름>/portrait.png(추가한 캐릭터는 그 캐릭터 폴더)에 직접 넣는다(저장소에는 올리지 않는다).
 // 서버는 시작할 때 한 번 읽고, 요청에서는 파일 이름이나 경로를 받지 않는다.
 #include <cmath>
 #include <cstdint>
@@ -18,7 +18,7 @@ struct HeadBox { double x = .458, y = .084, rx = .172, ry = .087, cheek = .54; }
 
 struct AvatarInfo {
     enum class State { Ok, NoAlpha, None, BadName, BadFormat, TooLarge, DimTooLarge } state = State::None;
-    std::string name, label, credit, relPath;  // relPath: 화면에 보일 상대 경로(avatars/<이름>/portrait.png)
+    std::string name, label, credit, relPath;  // relPath: 화면에 보일 상대 경로(avatars/<이름>/portrait.png). 캐릭터를 고르기 전이면 비어 있다
     double bottom = 0;                         // portrait.json framing.bottom (하단 여백 비율 0~0.5)
     HeadBox head;                              // portrait.json head (선택)
     std::string png;                           // 읽은 파일 내용(Ok, NoAlpha 일 때만)
@@ -43,7 +43,7 @@ inline std::string avatarMessage(const AvatarInfo& a) {
     switch (a.state) {
         case AvatarInfo::State::Ok: return {};
         case AvatarInfo::State::NoAlpha: return "배경이 있는 그림 같아(알파 채널 없음). 배경 없는 PNG를 쓰면 더 잘 어울려.";
-        case AvatarInfo::State::None: return "그림 없음: " + a.relPath + "에 배경 없는 PNG를 넣어 줘.";
+        case AvatarInfo::State::None: return a.relPath.empty() ? std::string("캐릭터를 고르면 그림이 보여.") : "그림 없음: " + a.relPath + "에 배경 없는 PNG를 넣어 줘.";
         case AvatarInfo::State::BadName: return "아바타 이름이 올바르지 않아(경로 문자·점 불가).";
         case AvatarInfo::State::BadFormat: return "그림 형식 오류: " + a.relPath + "가 올바른 PNG가 아니야.";
         case AvatarInfo::State::TooLarge: return "그림 크기 초과: 파일은 8MB 이하여야 해.";
@@ -125,13 +125,13 @@ inline HeadBox parseHead(const std::string& j) {
 }
 
 // dirs 를 차례로 찾아 <dir>/<name>/portrait.png 가 있는 첫 폴더를 쓴다. 파일이 없으면 State::None.
-inline AvatarInfo loadAvatar(const std::vector<std::string>& dirs, const std::string& name) {
+inline AvatarInfo loadAvatar(const std::vector<std::filesystem::path>& dirs, const std::string& name, const std::string& shownBase = "avatars") {
     namespace fs = std::filesystem;
-    AvatarInfo a; a.name = name; a.relPath = "avatars/" + name + "/portrait.png";
+    AvatarInfo a; a.name = name; a.relPath = shownBase + "/" + name + "/portrait.png";
     if (!validPersonaName(name)) { a.state = AvatarInfo::State::BadName; return a; }
-    for (const auto& dirText : dirs) {
-        if (dirText.empty()) continue;
-        std::error_code ec; fs::path f = fs::path(dirText) / name / "portrait.png";
+    for (const auto& dir : dirs) {
+        if (dir.empty()) continue;
+        std::error_code ec; fs::path f = dir / fs::u8path(name) / "portrait.png";
         if (!fs::is_regular_file(f, ec)) continue;
         const auto size = fs::file_size(f, ec);
         if (ec) { a.state = AvatarInfo::State::BadFormat; return a; }
@@ -140,7 +140,7 @@ inline AvatarInfo loadAvatar(const std::vector<std::string>& dirs, const std::st
         std::string d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         a.state = checkPng(d);
         if (a.servable()) a.png = std::move(d);
-        std::ifstream jf(fs::path(dirText) / name / "portrait.json", std::ios::binary);  // 선택 파일
+        std::ifstream jf(dir / fs::u8path(name) / "portrait.json", std::ios::binary);  // 선택 파일
         if (jf) {
             std::string j((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
             if (j.size() <= 4096) { a.label = jsonStringField(j, "label"); a.credit = jsonStringField(j, "credit"); a.bottom = jsonNumberField(j, "bottom"); a.head = parseHead(j);

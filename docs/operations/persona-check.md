@@ -5,10 +5,10 @@
 ## 실행
 
 ```bat
-build\suzune.exe
+build\suzune.exe --persona=suzune
 ```
 
-- 기본 인격은 `personas\suzune.txt`다. 다른 파일은 `--persona=이름`(`personas\이름.txt`)으로 고른다.
+- 기준 인격은 `personas\suzune.txt`다. `--persona`가 없으면 저장한 [캐릭터](characters.md)로 시작하고, 저장한 것이 없으면 목록이 먼저 뜬다.
 - 한 번 실행한 동안 최근 10개 메시지(사용자·응답 합계)를 이어서 보낸다. 창을 닫거나 다시 실행하면 맥락은 사라진다. 시나리오마다 앱을 다시 실행하면 이어짐이 끊기니, 이어서 보는 시나리오는 한 실행 안에서 한다.
 - 호출 한 번은 입력 한 건이다. 시나리오 1~8의 입력 합계는 25회 안팎이다.
 

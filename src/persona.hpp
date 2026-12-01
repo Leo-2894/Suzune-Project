@@ -2,6 +2,7 @@
 // 인격 파일(personas/<이름>.txt) 읽기. 형식은 CPP_A 인격 파일과 같다: '== 구역이름 ==' 한 줄이 구역의 시작, UTF-8.
 // 읽는 구역은 name, identity, voice, conduct 와 선택 구역 examples(대화 예시), dub(일본어 더빙 말투), narration(회색 지문)뿐이다. 그 밖의 구역은 무시한다. 인격 글은 코드에 두지 않는다.
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -119,13 +120,18 @@ inline bool validPersonaName(const std::string& n) {
     return true;
 }
 
-inline PersonaState loadPersona(const std::string& dir, const std::string& name) {
+inline PersonaState loadPersonaFile(const std::filesystem::path& file) {
     PersonaState st;
-    if (!validPersonaName(name)) { st.err = PersonaState::Err::Format; return st; }
-    std::ifstream f(dir + "\\" + name + ".txt", std::ios::binary);
+    std::ifstream f(file, std::ios::binary);
     if (!f) { st.err = PersonaState::Err::NotFound; return st; }
     std::string data(kMaxPersonaFileBytes + 1, '\0');
     f.read(data.data(), static_cast<std::streamsize>(data.size()));
     data.resize(static_cast<size_t>(f.gcount()));
     return parsePersona(data);
+}
+
+// name 은 UTF-8 이다(한글 이름).
+inline PersonaState loadPersona(const std::filesystem::path& dir, const std::string& name) {
+    if (!validPersonaName(name)) { PersonaState st; st.err = PersonaState::Err::Format; return st; }
+    return loadPersonaFile(dir / std::filesystem::u8path(name + ".txt"));
 }

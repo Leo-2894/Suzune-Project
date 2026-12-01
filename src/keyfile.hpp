@@ -1,6 +1,7 @@
 #pragma once
 // API 키 읽기: 환경 변수 값이 있으면 그것, 없으면 키 파일(한 줄 OLLAMA_API_KEY=값). 파일은 읽기만 한다.
 // 환경 값과 파일 경로는 호출한 쪽이 넣는다(자동 검사는 가짜 값과 임시 폴더의 가짜 파일을 쓴다).
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -14,7 +15,7 @@ inline std::string trimWs(const std::string& s) {
 }
 
 // 키가 없으면 빈 문자열(키 없음). 파일 안의 값은 어떤 경우에도 오류 문구로 내보내지 않는다.
-inline std::string loadApiKey(const std::string& envValue, const std::string& filePath) {
+inline std::string loadApiKey(const std::string& envValue, const std::filesystem::path& filePath) {
     if (!envValue.empty()) return envValue;  // 환경 변수가 우선이다. 이때 파일은 열지 않는다.
     if (filePath.empty()) return {};
     std::ifstream f(filePath, std::ios::binary);

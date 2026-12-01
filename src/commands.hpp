@@ -118,6 +118,11 @@ struct CommandContext {
     TokenTally tokenTally() { std::lock_guard<std::mutex> lk(mu); return tokens; }
     Dub dub;  // 일본어 더빙. 합성기(dub.synth)는 서버 시작 전에 한 번 넣는다
     std::function<fm::Reply(fm::Ask)> fm;  // 투명 모드 전환(자체 앱 창). 비어 있으면 지원하지 않는 실행이다. 서버 시작 전에 한 번 넣는다
+    // 캐릭터(Issue #64, characters.hpp). blocked 와 noVoice 는 서버 시작 전에 한 번 넣는다
+    std::string blocked;      // 비어 있지 않으면 대화와 /mem 을 받지 않고 이 이유를 보인다(고르기 전, 읽지 못한 캐릭터)
+    std::string noVoice;      // 비어 있지 않으면 음성이 없는 캐릭터라는 안내
+    int waiting = 0;          // 처리 중인 입력 수(mu 로 보호). 0 이 아니면 캐릭터를 바꾸지 않는다
+    bool restarting = false;  // 다시 시작하기로 했다(mu 로 보호). 더 입력을 받지 않는다
 };
 
 // ---- 기억 표시 ----
@@ -196,7 +201,7 @@ struct DebugSave { bool ok; std::string text; };  // ok 이면 text 는 저장�
 inline DebugSave saveDebugFile(const std::string& dirText, const std::string& stamp, const std::string& content) {
     namespace fs = std::filesystem;
     if (dirText.empty()) return {false, "저장 실패: 저장 폴더가 정해지지 않았어."};
-    std::error_code ec; fs::path dir(dirText);
+    std::error_code ec; const fs::path dir = fs::u8path(dirText);  // 한글 경로
     fs::create_directories(dir, ec);
     if (ec || !fs::is_directory(dir, ec)) return {false, "저장 실패(폴더): 저장 폴더를 만들지 못했어. 경로를 확인해."};
     for (int i = 1; i <= 99; ++i) {
@@ -240,10 +245,17 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
+        ++ctx.waiting;
+    }
+    struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
     const bool escaped = input.compare(0, 2, "//") == 0;
     const bool isCmd = input[0] == '/' && !escaped;
     if (!isCmd) {
+        if (!ctx.blocked.empty()) return sys(ctx.blocked, false);  // 기억에도 대화 기록에도 넣지 않는다
         const unsigned ticket = ctx.dub.cancel();  // 새 입력은 이전 음성을 취소한다
         {
             std::lock_guard<std::mutex> lk(ctx.mu);
@@ -286,10 +298,14 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     const std::string n = c->name;
     auto avatarLine = [&] { return std::string("2D 아바타: ") + (ctx.avatarOn ? "켜짐" : "꺼짐") + (ctx.info.avatarNote.empty() ? "" : " (" + ctx.info.avatarNote + ")"); };
     auto dubWhy = [&] { return ctx.dub.synth ? ctx.dub.synth->unavailable() : std::string("이 실행에는 음성 합성기가 없어."); };
-    auto dubLine = [&] { const std::string why = ctx.dub.on ? dubWhy() : std::string(); return std::string("일본어 더빙: ") + (ctx.dub.on ? "켜짐" : "꺼짐") + (why.empty() ? "" : " (" + why + ")"); };
+    auto dubLine = [&] {
+        if (!ctx.noVoice.empty()) return "일본어 더빙: " + ctx.noVoice;
+        const std::string why = ctx.dub.on ? dubWhy() : std::string(); return std::string("일본어 더빙: ") + (ctx.dub.on ? "켜짐" : "꺼짐") + (why.empty() ? "" : " (" + why + ")");
+    };
     if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine() + "\n- " + memoryNotice(ctx.memory.view().state)));
     if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine() + "\n" + memoryNotice(ctx.memory.view().state)));
     if (n == "/mem") {
+        if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
         std::istringstream in(input); std::string name, action, number, extra; in >> name >> action >> number >> extra;
         action = asciiLower(action);
         if (action.empty()) return sys(memoryList(ctx.memory.view()));
@@ -303,6 +319,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         return sys("사용법: `/mem` 목록, `/mem del 번호` 하나 삭제, `/mem clear` 전체 삭제.");
     }
     if (n == "/dubOn") {
+        if (!ctx.noVoice.empty()) return sys(ctx.noVoice);
         ctx.dub.on = true;
         if (ctx.dub.synth) ctx.dub.synth->retry();
         const std::string why = dubWhy();

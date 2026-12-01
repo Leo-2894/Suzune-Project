@@ -60,6 +60,12 @@ add_test(NAME chat_tests COMMAND chat_tests)
 add_executable(memory_tests tests/memory_tests.cpp)
 add_test(NAME memory_tests COMMAND memory_tests)
 set_tests_properties(memory_tests PROPERTIES TIMEOUT 60)
+# 캐릭터 목록·선택·전환·분리. 임시 폴더의 팩과 가짜 HTTP 계층만 쓴다(다시 시작 검사는 이 검사 실행 파일을 새 프로세스로 띄운다).
+add_executable(character_tests tests/character_tests.cpp)
+target_compile_definitions(character_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")
+target_link_libraries(character_tests PRIVATE shell32)
+add_test(NAME character_tests COMMAND character_tests)
+set_tests_properties(character_tests PROPERTIES TIMEOUT 60)
 # 상태 오버레이의 순수 로직(잔액 해석·조회 주기·토큰 합계·행 구성·단축키 해석). 가짜 HTTP·가짜 시계만 쓴다.
 add_executable(overlay_tests tests/overlay_tests.cpp)
 add_test(NAME overlay_tests COMMAND overlay_tests)
