@@ -17,6 +17,7 @@
 | 대화 기억 자동 검사 | `build.cmd`의 `memory_tests`(저장 지시·거절·요약 줄 분리·정정·중복·상한·암호화 파일·요청 본문·`/mem`, 임시 폴더와 가짜 값·가짜 HTTP 계층, 실제 호출 없음) | `src/memory.hpp`, `src/chat.hpp`의 요청 구성, `/mem`을 바꾼 PR |
 | 캐릭터 자동 검사 | `build.cmd`의 `character_tests`(목록·잘못된 팩·한글 경로·선택 저장·전환 거절·다시 시작 인자와 프로세스·캐릭터별 기억과 요청 본문·더빙 대상·공통 경계·화면 문구. 임시 폴더, 합성 자료, 가짜 HTTP 계층, 실제 호출 없음) | `src/characters.hpp`, `src/restart.hpp`, `personas/`, 캐릭터 화면을 바꾼 PR |
 | 입력 도구 안전 조건 | `build.cmd`의 `input_driver_tests`(가짜 OS, 실제 입력 없음). 실제 입력 확인 방법은 [입력 도구](input-tool.md) | `tools/input/`을 바꾼 PR |
+| ChatGPT 연결 확인 도구 시험 | `node --test tools/chatgpt-probe/probe.test.js`(`127.0.0.1` 가짜 인증·API 서버, 실제 계정·외부 접속 없음) | `tools/chatgpt-probe/`를 바꾼 PR. 실행·해제 방법은 [ChatGPT 연결 확인](chatgpt-probe.md) |
 | 전달 누락 확인 훅 | `node .claude/hooks/handoff.test.js` | `.claude/hooks/`를 바꾼 PR |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 | 제어 문자 | `git grep -nP "[\x00-\x08\x0b\x0c\x0e-\x1f]" <제출 SHA>` (0건) | 모든 PR의 제출 SHA ([규칙](#작업-루프-검증-규칙)) |
