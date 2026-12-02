@@ -117,15 +117,18 @@ function page({ scenarios, rows, meta }) {
 ${sections}\n`;
 }
 
-// 결과를 쓴다. 파일은 소유자만 읽도록 만든다.
-function writeResult(outDir, html, now) {
+// 결과 파일을 호출 전에 만들어 둔다(폴더 생성, 쓰기, 소유자만 읽기). 불가능하면 호출 0회로 멈춘다. 결과는 이 파일에만 남는다.
+function reserveResult(outDir, now) {
   try {
     fs.mkdirSync(outDir, { recursive: true });
-    const name = `compare-${now().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}.html`;
-    const file = path.join(outDir, name);
-    fs.writeFileSync(file, html, { mode: 0o600, flag: 'wx' });
+    const stamp = now().toISOString().replace(/[-:]/g, '').replace(/\.(\d+)Z$/, '$1');
+    const file = path.join(outDir, `compare-${stamp}.html`);
+    fs.writeFileSync(file, '', { mode: 0o600, flag: 'wx' });
     return file;
   } catch { throw new Stop('out_unwritable'); }
+}
+function writeResult(file, html) {
+  try { fs.writeFileSync(file, html); } catch { throw new Stop('out_unwritable'); }
 }
 
 // 첫 실패에서 그 공급자의 호출을 멈춘다(재시도 없음). 다른 공급자는 계속한다.
@@ -155,9 +158,10 @@ async function run({ endpoints = ENDPOINTS, systemPath, scenariosPath = path.joi
     } catch { throw new Stop('system_unreadable'); }
     scenarios = readScenarios(scenariosPath);
     if (!outDir || insideRepo(outDir)) throw new Stop(outDir ? 'out_inside_repo' : 'out_unwritable');
+    file = reserveResult(outDir, now);  // 호출 전에 확인: 결과를 쓸 수 없으면 비용만 쓰고 끝나는 일이 없게 한다
   } catch (e) {
     fail('준비', '준비', e);
-    return { ok: false, calls, rows, file };
+    return { ok: false, calls, outcome, failures, rows, file };
   }
 
   // ---- Ollama ----
@@ -260,7 +264,7 @@ async function run({ endpoints = ENDPOINTS, systemPath, scenariosPath = path.joi
   // ---- 결과 파일 ----
   const summary = `Ollama ${calls.ollama}회 호출(${outcome.ollama}) · ChatGPT API 요청 ${calls.chatgpt}회(응답 ${calls.chatgptResponses}회, ${outcome.chatgpt})`;
   try {
-    file = writeResult(outDir, page({ scenarios, rows, meta: { chatgptModel, summary } }), now);
+    writeResult(file, page({ scenarios, rows, meta: { chatgptModel, summary } }));
     print(`결과 파일(대화 원문 포함, 저장소에 올리지 않는다): ${file}`);
   } catch (e) { fail('결과', '결과 파일', e); }
   print(`호출 수: ${summary}`);

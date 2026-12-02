@@ -91,7 +91,7 @@ async function compare(hooks = {}, options = {}) {
   let result;
   try {
     result = await run({
-      endpoints, systemPath, scenariosPath: options.scenariosPath || SCENARIOS, outDir, stateDir, model: options.model, only: options.only,
+      endpoints, systemPath, scenariosPath: options.scenariosPath || SCENARIOS, outDir, stateDir, model: options.model, only: options.only, now: options.now,
       ollamaKey: options.ollamaKey || (() => SECRET.ollamaKey),
       print: (line) => { output += `${line}\n`; },
       openBrowser: (url) => openBrowser(url).catch((e) => { browserError = e; }),
@@ -179,11 +179,13 @@ test('준비 실패는 호출 전에 멈춘다: 시스템 글 없음·빈 글·�
   const empty = path.join(dir, 'empty.txt'); fs.writeFileSync(empty, '  \n');
   const many = path.join(dir, 'many.json'); fs.writeFileSync(many, JSON.stringify(Array.from({ length: 11 }, (_, i) => ({ id: i + 1, title: 't', input: 'x', criteria: 'c' }))));
   const bad = path.join(dir, 'bad.json'); fs.writeFileSync(bad, '[{"id":1}]');
+  const blocker = path.join(dir, '파일.txt'); fs.writeFileSync(blocker, 'x');  // 폴더 자리에 파일이 있어 결과 폴더를 만들 수 없다
   const dup = path.join(dir, 'dup.json'); fs.writeFileSync(dup, JSON.stringify([{ id: 1, title: 't', input: 'a', criteria: 'c' }, { id: 1, title: 't', input: 'b', criteria: 'c' }]));
   const cases = [
     [{ systemPath: path.join(dir, 'none.txt') }, 'system_unreadable'], [{ systemPath: empty }, 'system_unreadable'],
     [{ scenariosPath: many }, 'too_many_scenarios'], [{ scenariosPath: bad }, 'scenarios_invalid'], [{ scenariosPath: dup }, 'scenarios_invalid'],
     [{ outDir: path.join(__dirname, 'out') }, 'out_inside_repo'], [{ outDir: path.resolve(__dirname, '..', '..', 'docs', 'x') }, 'out_inside_repo'],
+    [{ outDir: path.join(blocker, '결과') }, 'out_unwritable'], [{ outDir: blocker }, 'out_unwritable'],
   ];
   for (const [options, reason] of cases) {
     const r = await compare({}, options);
@@ -308,4 +310,21 @@ test('인자와 키 읽기', () => {
   assert.strictEqual(loadOllamaKey({ APPDATA: dir }), ' ');
   fs.writeFileSync(file, 'OLLAMA_API_KEY="k1\n');
   assert.strictEqual(loadOllamaKey({ APPDATA: dir }), ' ');
+});
+
+test('결과 파일은 호출 전에 만들어 두고, 만들 수 없으면 호출 0회로 멈춘다', async () => {
+  const dir = tmp('compare 결과');
+  const outDir = path.join(dir, '결과');
+  let seenBeforeFirstCall = null;
+  const r = await compare({ ollama: () => { seenBeforeFirstCall ??= fs.readdirSync(outDir).length; return undefined; } }, { outDir, only: 'ollama' });
+  assert.strictEqual(seenBeforeFirstCall, 1, '첫 호출 때 결과 파일이 이미 있다');
+  assert.strictEqual(r.result.ok, true);
+  assert.strictEqual(fs.readdirSync(outDir).length, 1);
+  // 같은 이름(같은 시각)이 이미 있으면 덮어쓰지 않고 호출 전에 멈춘다
+  const fixed = await compare({}, { outDir: path.join(dir, '고정'), now: () => new Date('2026-12-02T05:00:00.123Z') });
+  assert.strictEqual(fixed.result.ok, true);
+  assert.ok(fixed.result.file.endsWith('compare-20261202T050000123.html'));
+  const again = await compare({}, { outDir: path.join(dir, '고정'), now: () => new Date('2026-12-02T05:00:00.123Z') });
+  assert.deepStrictEqual(again.requests, []);
+  assert.deepStrictEqual(again.result.failures.map((f) => f.reason), ['out_unwritable']);
 });
