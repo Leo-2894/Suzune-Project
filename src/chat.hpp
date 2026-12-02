@@ -397,6 +397,15 @@ inline bool validApiKey(const std::string& key) {
     return true;
 }
 
+// 대화 요청의 시스템 메시지: 인격 글, 지문 지시(지문 구역이 있을 때), 기억(있을 때), 공통 경계의 차례다.
+// 제품 호출(OllamaProvider::send)과 --dump-prompt 가 같은 함수를 쓴다. 내보내기는 memory 를 비워 부른다.
+inline std::string assembleSystem(const PersonaState& persona, const std::string& memory) {
+    std::string system = persona.narration.empty() ? persona.system : persona.system + "\n\n" + kSceneInstruction + "\n" + persona.narration;
+    if (!memory.empty()) system += (system.empty() ? "" : "\n\n") + memory;
+    system += std::string(system.empty() ? "" : "\n\n") + kBoundaryInstruction;
+    return system;
+}
+
 // 실제 공급자. keyFn 은 호출마다 API 키를 돌려준다(환경 변수 OLLAMA_API_KEY). 키는 요청 헤더 외에는 어디에도 쓰지 않는다.
 // persona 는 시작할 때 읽은 인격 상태다. 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. 대화 요청의 시스템 메시지는 인격 글, 지문 지시, 기억, 공통 경계의 차례다.
 // 맥락은 메모리에만 둔다. 성공한 주고받기(사용자 입력, 응답)만 쌓는다.
@@ -443,10 +452,7 @@ private:
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
         const bool scened = !persona_.narration.empty();
-        std::string system = !scened ? persona_.system : persona_.system + "\n\n" + kSceneInstruction + "\n" + persona_.narration;
-        const std::string memory = memoryPrompt ? memoryPrompt() : std::string();
-        if (!memory.empty()) system += (system.empty() ? "" : "\n\n") + memory;
-        system += std::string(system.empty() ? "" : "\n\n") + kBoundaryInstruction;
+        const std::string system = assembleSystem(persona_, memoryPrompt ? memoryPrompt() : std::string());
         msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},";
         {
             std::lock_guard<std::mutex> lk(mu_);

@@ -82,6 +82,7 @@
 |---|---|
 | `--data-dir=<폴더>` | `%APPDATA%\Suzune` 대신 그 폴더를 쓴다: `characters\`, `settings.txt`, `memory.dat`, `avatars\`, `key.env` |
 | `--memory-dir=<폴더>` | 기억 파일 위치만 바꾼다(`<폴더>\memory.dat`, `<폴더>\characters\<식별자>\memory.dat`) |
+| `--dump-prompt=<파일>` | `--persona=<식별자>`와 함께 쓴다. 그 캐릭터의 대화 시스템 글(인격 + 지문 지시 + 공통 경계, 기억 제외)을 파일로 쓰고 끝낸다. 창·서버·네트워크·키 없음. [인격 비교 확인](persona-compare.md) |
 | `--mock`, `--mock-fail` | `--data-dir`가 없으면 사용자 폴더를 읽거나 쓰지 않는다. 목록에는 내장 캐릭터만 보이고 선택은 저장하지 않으며 기억은 메모리에만 둔다(`--memory-dir`를 주면 그 폴더) |
 
 모의 모드에서도 `--persona`가 없으면 목록이 먼저 뜬다. 목록·전환·경고창은 그대로 동작한다. `%LOCALAPPDATA%\Suzune\WebView2`(화면 엔진의 캐시)는 이 옵션들의 대상이 아니다.

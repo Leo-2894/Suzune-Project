@@ -25,6 +25,7 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 | [대화 기억](docs/operations/memory.md) | 무엇을 기억하는지, `/mem`, 기억 파일 위치와 삭제, 한계를 확인할 때 |
 | [일본어 더빙](docs/operations/dubbing.md) | 음성 런타임 설정, `/dubOn`·`/dubOff`, 실패 문구를 확인할 때 |
 | [ChatGPT 연결 확인](docs/operations/chatgpt-probe.md) | ChatGPT 구독 사용 권한으로 응답을 받을 수 있는지 확인 도구를 실행·해제할 때 |
+| [인격 비교 확인](docs/operations/persona-compare.md) | Ollama와 ChatGPT에 같은 인격·입력을 보내 답을 비교하고 점수를 기록할 때 |
 | [공통 규칙](CLAUDE.md) | 모든 세션에 자동 로드된다 |
 | [마더](.claude/agents/mother.md) | 작업 접수, 위임, 설명, 승인 접수, 머지를 맡을 때 |
 | [A 개발 세션](.claude/agents/a-worker.md) | 구현·검증·PR 제출 |
