@@ -364,4 +364,10 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { run, ENDPOINTS, parseArgs, SENTENCE };
+// 인격 비교 도구(Issue #70)가 같은 로그인·응답 읽기 코드를 쓰도록 내보낸다. 이 파일의 동작은 바꾸지 않았다.
+const internals = {
+  Stop, safe, printable, transportStop, loadRegistration, saveRegistration, signIn, checkIdToken, readJson, httpStop, readStream,
+  openBrowser, RESOURCE, PLAN_SCOPE, REASON_TEXT, CODE_TEXT, STATUS_TEXT,
+};
+
+module.exports = { run, ENDPOINTS, parseArgs, SENTENCE, internals };

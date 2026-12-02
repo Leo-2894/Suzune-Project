@@ -610,6 +610,32 @@ int main() {
         }
     }
 
+    // CMP-01: 내보내기용 시스템 글(assembleSystem, 기억 제외)이 제품이 실제로 보내는 시스템 메시지와 같다
+    {
+        const PersonaState sz = loadPersona(PERSONAS_DIR, "suzune");  // 지문(narration)이 있는 인격
+        CHECK(sz.ok() && !sz.narration.empty());
+        const std::string dumped = assembleSystem(sz, "");  // 내보내기는 기억 없이 만든다
+        CHECK(!dumped.empty());
+        {   // 기억이 있는 요청은 같은 조립에 기억만 끼운 것이다
+            FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})");
+            OllamaProvider p(f, [] { return kKey; }, sz);
+            p.memoryPrompt = [] { return std::string("[기억] 시험용 기억 줄"); };
+            CHECK(handleChat(p, "안녕").ok);
+            CHECK(f.body.find("\"content\":\"" + jsonEscape(assembleSystem(sz, "[기억] 시험용 기억 줄")) + "\"") != std::string::npos);
+        }
+        FakeHttp g; g.resp = http(200, R"({"message":{"content":"R"}})");
+        OllamaProvider q(g, [] { return kKey; }, sz);
+        CHECK(handleChat(q, "안녕").ok);
+        CHECK(g.body.find("\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(dumped) + "\"},{\"role\":\"user\"") != std::string::npos);
+        CHECK(dumped.find(kSceneInstruction) != std::string::npos && dumped.find(kBoundaryInstruction) != std::string::npos);
+        CHECK(dumped.size() > sz.system.size() && dumped.compare(0, sz.system.size(), sz.system) == 0);
+        // 지문이 없는 인격은 지문 지시가 없다
+        PersonaState plain; plain.system = "인격 글";
+        CHECK(assembleSystem(plain, "").find(kSceneInstruction) == std::string::npos);
+        CHECK(assembleSystem(plain, "") == std::string("인격 글\n\n") + kBoundaryInstruction);
+        CHECK(assembleSystem(plain, "기억") == std::string("인격 글\n\n기억\n\n") + kBoundaryInstruction);
+    }
+
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

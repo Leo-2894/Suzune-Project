@@ -229,7 +229,7 @@ static int run(int argc, char** argv) {
     bool wantConsole = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--console") wantConsole = true;
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
-    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
+    bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -258,6 +258,10 @@ static int run(int argc, char** argv) {
             personaName = a.substr(10);
             if (!validPersonaName(personaName)) { std::fprintf(stderr, "올바른 인격 이름을 지정해(경로 문자·점 불가).\n"); return 2; }
         }
+        else if (a.rfind("--dump-prompt=", 0) == 0) {  // 네트워크·키 없이 시스템 글을 파일로 쓰고 끝낸다(Issue #70)
+            dumpPrompt = a.substr(14);
+            if (dumpPrompt.empty()) { std::fprintf(stderr, "시스템 글을 쓸 파일 경로를 지정해.\n"); return 2; }
+        }
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
@@ -270,6 +274,22 @@ static int run(int argc, char** argv) {
             if (n.empty() || n.size() > 5 || n.find_first_not_of("0123456789") != std::string::npos || std::stoul(n) < 1024 || std::stoul(n) > 65535) { std::fprintf(stderr, "올바른 포트를 지정해.\n"); return 2; }
             port = static_cast<unsigned>(std::stoul(n));
         } else { std::fprintf(stderr, "지원하지 않는 옵션: %s\n", a.c_str()); return 2; }
+    }
+    if (!dumpPrompt.empty()) {
+        if (personaName.empty()) { std::fprintf(stderr, "--dump-prompt 는 --persona=<인격 이름> 과 함께 써.\n"); return 2; }
+        namespace fs = std::filesystem;
+        fs::path root;
+        if (!dataDir.empty()) root = fs::u8path(dataDir);
+        else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
+        const fs::path builtin = exeFile().parent_path() / L"personas";
+        const auto pick = characters::pick(characters::scan(builtin, root.empty() ? fs::path() : root / L"characters"), personaName, fs::path());
+        const PersonaState persona = characters::callPersona(pick);
+        if (!persona.ok()) { std::fprintf(stderr, "%s\n", pick.character.problem.empty() ? personaErrorText(persona.err).c_str() : pick.character.problem.c_str()); return 1; }
+        const std::string text = assembleSystem(persona, "");  // 기억은 넣지 않는다
+        std::ofstream out(fs::u8path(dumpPrompt), std::ios::binary | std::ios::trunc);
+        if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())).flush()) { std::fprintf(stderr, "시스템 글을 쓰지 못했어.\n"); return 1; }
+        std::printf("시스템 글 %zu바이트를 썼어(기억 제외, 호출 없음).\n", text.size());
+        return 0;
     }
     if (restartFrom) relaunch::waitForPrevious(restartFrom);  // 이전 실행이 포트·단축키·음성 작업자를 놓은 뒤에 시작한다
     WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) { std::fprintf(stderr, "네트워크 초기화 실패\n"); return 1; }
