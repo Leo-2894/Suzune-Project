@@ -13,7 +13,7 @@ const { Stop, safe, printable, transportStop, loadRegistration, saveRegistration
 // 공식 주소. 실행 인자나 환경 변수로 바꿀 수 없다. Ollama 는 제품과 같은 주소·모델이다(src/winhttp.hpp, src/chat.hpp).
 const ENDPOINTS = Object.freeze({ ...probe.ENDPOINTS, ollama: 'https://ollama.com/api/chat' });
 const OLLAMA_MODEL = 'gpt-oss:120b';
-const LIMITS = Object.freeze({ ollama: 21, chatgpt: 23 });  // 호출 상한(한 번 실행 기준)
+const LIMITS = Object.freeze({ ollama: 12, chatgpt: 14 });  // 호출 상한(한 번 실행 기준, Issue #75)
 const REPO = path.resolve(__dirname, '..', '..');
 const MAX_SYSTEM_BYTES = 200000;
 
@@ -21,7 +21,7 @@ const REASONS = {
   ...REASON_TEXT,
   system_unreadable: '시스템 글 파일을 읽을 수 없거나 비었음(제품의 --dump-prompt 로 만든 파일을 줘)',
   scenarios_invalid: '시나리오 파일 형식이 맞지 않음',
-  too_many_scenarios: `시나리오가 호출 상한(Ollama ${LIMITS.ollama}회)보다 많음`,
+  too_many_scenarios: `측정 시나리오가 호출 상한(Ollama ${LIMITS.ollama}회)보다 많음`,
   out_inside_repo: '결과 폴더가 저장소 안임(대화 원문이 저장소에 들어가면 안 됨)',
   out_unwritable: '결과 폴더·파일을 쓸 수 없음',
   ollama_key_missing: '키 없음: 환경 변수 OLLAMA_API_KEY 또는 %APPDATA%\\Suzune\\key.env',
@@ -65,12 +65,16 @@ function readScenarios(file) {
   if (!Array.isArray(list) || !list.length) throw new Stop('scenarios_invalid');
   const ids = new Set();
   for (const s of list) {
-    const ok = s && Number.isInteger(s.id) && !ids.has(s.id) && typeof s.title === 'string' && typeof s.input === 'string' && s.input.trim() && s.input.length <= 500 && typeof s.criteria === 'string';
+    const ok = s && Number.isInteger(s.id) && !ids.has(s.id) && typeof s.title === 'string' && typeof s.input === 'string' && s.input.trim() && s.input.length <= 500 && typeof s.criteria === 'string'
+      && (s.measure === undefined || typeof s.measure === 'boolean');
     if (!ok) throw new Stop('scenarios_invalid');
     ids.add(s.id);
   }
-  if (list.length > LIMITS.ollama) throw new Stop('too_many_scenarios');
-  return list;
+  // 파일에는 지난 문항도 남기고(겹침 검사용), 실행은 "measure": true 인 것만 한다(Issue #75)
+  const measured = list.filter((s) => s.measure === true);
+  if (!measured.length) throw new Stop('scenarios_invalid');
+  if (measured.length > LIMITS.ollama) throw new Stop('too_many_scenarios');
+  return measured;
 }
 
 const insideRepo = (dir) => { const rel = path.relative(REPO, path.resolve(dir)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
