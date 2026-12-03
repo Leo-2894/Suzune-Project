@@ -13,7 +13,7 @@ const { Stop, safe, printable, transportStop, loadRegistration, saveRegistration
 // 공식 주소. 실행 인자나 환경 변수로 바꿀 수 없다. Ollama 는 제품과 같은 주소·모델이다(src/winhttp.hpp, src/chat.hpp).
 const ENDPOINTS = Object.freeze({ ...probe.ENDPOINTS, ollama: 'https://ollama.com/api/chat' });
 const OLLAMA_MODEL = 'gpt-oss:120b';
-const LIMITS = Object.freeze({ ollama: 10, chatgpt: 12 });  // 호출 상한(한 번 실행 기준)
+const LIMITS = Object.freeze({ ollama: 15, chatgpt: 17 });  // 호출 상한(한 번 실행 기준)
 const REPO = path.resolve(__dirname, '..', '..');
 const MAX_SYSTEM_BYTES = 200000;
 
