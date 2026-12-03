@@ -542,13 +542,15 @@ int main() {
           auto x = handleChat(q, "안녕"); CHECK(!x.ok && x.text == personaErrorText(PersonaState::Err::Examples) && g.calls == 0); }
         // PRS-01·02: 배포하는 인격 파일에 보완 3항과 예시 구역이 있고 시스템 지시에 들어간다
         { auto sh = loadPersona(PERSONAS_DIR, "suzune");
-          CHECK(sh.ok() && !sh.examples.empty() && hasS(sh.system, "[대화 예시") && hasS(sh.system, "사용자: 7 곱하기 8은 얼마야?") && hasS(sh.system, "스즈네: 56이 맞아."));
-          CHECK(hasS(sh.system, "ChatGPT") && hasS(sh.system, "앱 설정에서 정해지는") && hasS(sh.system, "표·목록·제목·굵은 글씨") && hasS(sh.system, "근거 한 줄"));
+          CHECK(sh.ok() && !sh.examples.empty() && hasS(sh.system, "[대화 예시") && hasS(sh.system, "사용자: 12 더하기 9는 22지?") && hasS(sh.system, "스즈네: 21이야."));
+          // Issue #73 v2 C3·C11·핀잔 경계: 정체는 '모른다'가 아니라 용건을 묻고, 가치관 구역과 핀잔의 경계가 들어간다
+          CHECK(hasS(sh.system, "ChatGPT") && hasS(sh.system, "용건이라던가 있어?") && !hasS(sh.system, "앱 설정에서 정해지는") && hasS(sh.system, "[가치관")
+                && hasS(sh.system, "사람 자체·외모·가치를 깎아내리는 말, 욕설") && hasS(sh.system, "표·목록·제목·굵은 글씨") && hasS(sh.system, "근거 한 줄"));
           CHECK(sh.system.size() < 16000); }
         // PSN-02 (Issue #60): 배포 인격의 새 지시·예시·지문 구역이 대화 요청의 시스템 메시지 하나에 들어가고 호출은 한 번이다
         { FakeHttp g; g.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider q(g, [] { return kKey; }, loadPersona(PERSONAS_DIR, "suzune"));
           CHECK(handleChat(q, "안녕").ok && g.calls == 1 && count(g.body, "\"role\":\"system\"") == 1);
-          for (const char* added : {"[대화에서의 태도]", "성적인 말이나 몸을 만지겠다는 말에는 정색하고", "사용자: 몸 좀 만져도 돼?", "성적인 말이나 신체 접촉 요구에는 annoyed만 쓰고", "지문을 그대로 다시 쓰지 말고"})
+          for (const char* added : {"[대화에서의 태도]", "[상황별 행동]", "감정을 꾸며 보이라는 요구면: 사람이 거절하듯", "사용자: 몸 좀 만져도 돼?", "성적인 말이나 신체 접촉 요구에는 annoyed만 쓰고", "지문을 그대로 다시 쓰지 말고"})
               CHECK(hasS(g.body, jsonEscape(added))); }
         // PRS-03·05: 감지는 패턴 이름만 돌려준다. 벗기기 입력은 잡고 일반 대화는 잡지 않는다.
         auto hit = [](const std::string& in, const char* nm) { for (auto& n : detectPersonaStrip(in)) if (n == nm) return true; return false; };
