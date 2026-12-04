@@ -19,7 +19,7 @@ inline std::string commandsJson() {
 struct CharacterStatus { std::string id, name, note; bool choose = false, blocked = false; };
 
 inline std::string statusJson(const std::string& mode, const PersonaState& persona, const AvatarInfo& avatar = AvatarInfo(), bool avatarOn = true, const std::string& overlayNote = std::string(), MemoryStore::State memory = MemoryStore::State::Volatile,
-                              const CharacterStatus& who = CharacterStatus(), const std::string& provider = "ollama", const std::string& model = kOllamaModel) {
+                              const CharacterStatus& who = CharacterStatus(), const std::string& provider = "ollama", const std::string& model = kOllamaModel, bool ready = true) {
     const bool live = mode == "live";
     std::string s = "{\"ok\":true,\"mode\":\"" + jsonEscape(mode) + "\",\"model\":\"" + (live ? jsonEscape(model) : std::string("mock")) + "\"";
     s += ",\"maxInputBytes\":" + std::to_string(kMaxInputBytes);
@@ -38,6 +38,7 @@ inline std::string statusJson(const std::string& mode, const PersonaState& perso
     s += ",\"memoryNote\":\"" + jsonEscape(unusable ? MemoryStore::problem(memory) : std::string()) + "\"";
     s += ",\"character\":{\"id\":\"" + jsonEscape(who.id) + "\",\"name\":\"" + jsonEscape(who.name) + "\",\"choose\":" + (who.choose ? "true" : "false") + ",\"note\":\"" + jsonEscape(who.note) + "\"}";
     s += ",\"provider\":\"" + jsonEscape(live ? provider : std::string()) + "\"";  // live 에서 "" 이면 공급자를 아직 고르지 않았다(Issue #77)
+    s += std::string(",\"ready\":") + (!live || ready ? "true" : "false");  // live 에서 false 면 고른 공급자로 보낼 수 없다(ChatGPT 연결 없음·Ollama 키 없음, Issue #79)
     s += ",\"commands\":" + commandsJson() + "}";
     return s;
 }

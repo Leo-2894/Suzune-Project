@@ -26,6 +26,7 @@
 #include "overlay_window.hpp"
 #include "kokoro.hpp"
 #include "characters.hpp"
+#include "generator.hpp"
 #include "restart.hpp"
 
 namespace {
@@ -107,6 +108,7 @@ struct CharacterHost {
     characters::Restart restart;
     std::function<void()> quit;  // 응답을 보낸 뒤 이 실행을 끝낸다(새 실행이 이어받는다)
     std::shared_ptr<connection::Connection> conn;  // 공급자 연결(Issue #77). 모의 모드는 없다
+    std::shared_ptr<generator::Generator> gen;     // 기초 인격 자동 생성(Issue #79). 모의 모드는 없다
 };
 
 // 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
@@ -145,6 +147,23 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!avatar.servable()) respond(s, 404, json, R"({"ok":false,"error":"아바타 그림이 없어."})");
             else respond(s, 200, "image/png", avatar.png);
+        } else if (r.method == "POST" && r.path == "/api/characters/generate") {  // 캐릭터 추가: 본문은 이름과 작품명 두 줄뿐이다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!host.gen) respond(s, 400, json, R"({"ok":false,"error":"모의 모드에서는 캐릭터를 만들 수 없어."})");
+            else {
+                const generator::Outcome o = host.gen->create(r.body);
+                respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + "}" : "{\"ok\":false,\"error\":\"" + jsonEscape(o.error) + "\"}");
+            }
+        } else if (r.method == "POST" && r.path == "/api/character/voice") {  // 지금 캐릭터의 더빙 켜기·끄기(다시 시작한다)
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (r.body != "on" && r.body != "off") respond(s, 400, json, R"({"ok":false,"error":"on 또는 off 만 받아."})");
+            else {
+                const characters::Switch sw = characters::setVoice(cmd, host.pick, host.userDir, r.body == "on", host.restart);
+                restarting = sw.restart;
+                respond(s, sw.status, json, sw.error.empty() ? std::string("{\"ok\":true,\"restart\":") + (sw.restart ? "true}" : "false}")
+                                                            : "{\"ok\":false,\"error\":\"" + jsonEscape(sw.error) + "\"}");
+            }
         } else if (r.method == "POST" && (r.path == "/api/characters" || r.path == "/api/character")) {  // 목록과 전환. 화면이 보내는 값은 목록의 식별자뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
@@ -365,6 +384,16 @@ static int run(int argc, char** argv) {
             gpt = std::make_shared<chatgpt::Provider>(*auth, *web, persona, [c = host->conn.get()] { return c->model(); });
             host->conn->gpt = gpt.get();
         }
+        // 캐릭터 추가(Issue #79): 웹 검색과 긴 생성이라 요청 시간 상한을 따로 둔다. 인격 없는 공급자 객체를 쓴다(기억·대화 맥락을 넣지 않는다).
+        host->gen = std::make_shared<generator::Generator>();
+        host->gen->instructions = exeDir / L"prompts" / L"persona-generator.txt";
+        host->gen->builtinDir = host->builtinDir; host->gen->userDir = host->userDir;
+        host->gen->provider = [c = host->conn.get()] { return c->provider(); };
+        if (auth) {
+            auto genWeb = std::make_shared<chatgpt::WinHttpWeb>(); genWeb->timeoutMs = generator::kTimeoutMs;
+            auto researcher = std::make_shared<chatgpt::Provider>(*auth, *genWeb, PersonaState(), [c = host->conn.get()] { return c->model(); });
+            host->gen->research = [genWeb, researcher](const std::string& instr, const std::string& text) { return researcher->research(instr, text); };
+        }
         provider = host->conn;
     }
     const std::string token = randomToken();
@@ -425,7 +454,7 @@ static int run(int argc, char** argv) {
     const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
         const std::string fmNote = fmwin::note(*fmLink);
         return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who,
-                          conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel));
+                          conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true);
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
     const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);

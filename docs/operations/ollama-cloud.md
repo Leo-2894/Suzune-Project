@@ -32,7 +32,7 @@
 - **기억:** 맥락과 별개로, 중요한 말만 기억 항목으로 저장한다. 설명은 [대화 기억](memory.md) 한 곳에 있다.
 - **상한(A가 정한 결정):** 맥락은 최근 10개 메시지(사용자·응답 합계)이고 새 입력은 따로 더해진다. 맥락과 새 입력의 바이트 합이 24000을 넘으면 오래된 쌍부터 뺀다(기존 입력 상한 4000바이트, 응답 상한 8000바이트는 그대로). 시스템 메시지는 이 합에 넣지 않고 파일 크기 상한(32KB)이 따로 막는다.
 - **인격 파일의 권한:** 인격 파일은 모델에게 보내는 글일 뿐이다. 이번 작업에는 PC 제어가 없고 허용 구역 밖은 읽지 않으므로 승인 상태나 권한을 바꿀 수 없다.
-- **출처:** `personas/suzune.txt`는 처음에 CPP_A(`C:\Users\Leo\Desktop\CPP_A`, 읽기만 함)의 `personas/suzune.txt`에서 `name`, `identity`, `voice`, `conduct`를 가져와 줄였다(Issue #26). Issue #60에서 CPP_A의 `voiceDepth`·`socialExamples`를 다듬어 `voice`·`conduct`·`examples`에 반영했다. `dub`·`narration` 구역의 출처는 [일본어 더빙](dubbing.md)과 [제3자 구성요소](../../THIRD_PARTY.md#아바타-감정-기호와-회색-지문)에 있다. 가져오지 않은 것: 도구 규칙·작업 예시·상황 줄·답 다시 쓰기·말투 고치기 구역, 로컬 모델용 보정, 도구·기억 저장·모드 명령 문구, 이전 이름 이야기. 원작 대사의 원문 인용과 개인 정보·사용자 이름은 없다. 애니메이션 캐릭터를 기준으로 한 인물 설정은 원래 글에 있던 대로 두었다.
+- **출처:** 수작업 기준본 `docs/reference/suzune-persona.txt`(Issue #79까지 `personas/suzune.txt`, 지금은 앱이 읽지 않음)는 처음에 CPP_A(`C:\Users\Leo\Desktop\CPP_A`, 읽기만 함)의 `personas/suzune.txt`에서 `name`, `identity`, `voice`, `conduct`를 가져와 줄였다(Issue #26). Issue #60에서 CPP_A의 `voiceDepth`·`socialExamples`를 다듬어 `voice`·`conduct`·`examples`에 반영했다. `dub`·`narration` 구역의 출처는 [일본어 더빙](dubbing.md)과 [제3자 구성요소](../../THIRD_PARTY.md#아바타-감정-기호와-회색-지문)에 있다. 가져오지 않은 것: 도구 규칙·작업 예시·상황 줄·답 다시 쓰기·말투 고치기 구역, 로컬 모델용 보정, 도구·기억 저장·모드 명령 문구, 이전 이름 이야기. 원작 대사의 원문 인용과 개인 정보·사용자 이름은 없다. 애니메이션 캐릭터를 기준으로 한 인물 설정은 원래 글에 있던 대로 두었다.
 - **사용자 확인:** 시나리오와 판정 양식은 [인격·맥락 확인](persona-check.md)에 있다.
 
 ### 기술 검증 (시스템 메시지·맥락)

@@ -15,9 +15,9 @@
 namespace connection {
 
 namespace fs = std::filesystem;
-constexpr const char* kRecommended = "ollama";  // 권장 기본값(공통 규칙 8): Ollama Cloud 의 GPT-OSS 120B
+constexpr const char* kRecommended = "chatgpt";  // 권장(공통 규칙 8, 2026-12-04 사용자 결정 · Issue #79): ChatGPT(사용자 구독 연결). Ollama Cloud 는 고를 수 있다
 constexpr const char* kChooseProvider = "공급자 미선택: 연결 화면(⚙)에서 Ollama Cloud 또는 ChatGPT 를 골라.";
-constexpr const char* kDisconnected = "앱에 저장한 ChatGPT 토큰과 등록 정보를 지웠어. ChatGPT 설정의 연결된 앱(Connected apps)에서 Suzune 연결도 해제해.";
+constexpr const char* kDisconnected = "연결 안 됨: 앱에 저장한 ChatGPT 토큰과 등록 정보를 지웠어. ChatGPT 설정의 연결된 앱(Connected apps)에서 Suzune 연결도 해제해. 다시 쓰려면 ChatGPT 로그인을 눌러.";
 
 // 대화·번역은 고른 공급자로만 간다. 고르지 않았으면 보내지 않는다.
 class Connection : public ChatProvider {
@@ -37,6 +37,15 @@ public:
     std::string modelLabel() const {
         std::lock_guard<std::mutex> lk(mu_);
         return provider_ == "chatgpt" ? (model_.empty() ? std::string("모델 미선택") : model_) : provider_ == "ollama" ? std::string(kOllamaModel) : std::string("공급자 미선택");
+    }
+
+    // 고른 공급자로 보낼 수 있는 상태인가(상단 상태줄·시작 때 연결 화면). ChatGPT 는 저장한 연결이 있어야, Ollama 는 키가 있어야 한다.
+    bool ready() const {
+        const std::string p = provider();
+        if (p == "ollama") { const std::string key = ollamaKey_ ? ollamaKey_() : std::string(); return validApiKey(key); }
+        if (p != "chatgpt" || !auth_ || !gpt) return false;
+        const chatgpt::Auth::State st = auth_->state();
+        return st == chatgpt::Auth::State::Connected || st == chatgpt::Auth::State::Stored;
     }
 
     ChatResult reply(const std::string& input) override {

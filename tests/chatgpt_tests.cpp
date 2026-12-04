@@ -1,6 +1,7 @@
 // ChatGPT 공급자·연결(Issue #77). 가짜 인증·API 계층(메모리)과 127.0.0.1 콜백(가짜 브라우저)만 쓴다. 실제 계정·외부 주소·토큰은 쓰지 않는다.
 #include "../src/connection.hpp"
 #include "../src/status.hpp"
+#include "../src/generator.hpp"
 #include <cstdio>
 #include <map>
 #include <thread>
@@ -342,6 +343,9 @@ int main() {
         // ---- 연결 해제: 저장 파일을 지우고, 이후 요청은 보내지 않는다 ----
         const std::string out = conn.handle("/api/connection/disconnect", "", code);
         CHECK(code == 200 && has(out, "연결된 앱") && !fs::exists(rig.file) && rig.auth->state() == chatgpt::Auth::State::None);
+        // GEN-06: 해제 뒤에는 상단 상태가 "연결 안 됨"이 되도록 ready 가 false 이고, 안내도 연결 안 됨으로 시작한다
+        CHECK(!conn.ready() && has(out, R"("state":"none")") && has(out, "연결 안 됨"));
+        CHECK(has(statusJson("live", testPersona(), AvatarInfo(), true, "", MemoryStore::State::Volatile, {}, conn.provider(), conn.modelLabel(), conn.ready()), R"("ready":false)"));
         const size_t n0 = rig.web.log.size();
         x = conn.reply("안녕"); CHECK(!x.ok && has(x.text, "연결 안 됨") && rig.web.log.size() == n0);
     }
@@ -355,7 +359,8 @@ int main() {
         int code = 0;
         CHECK(conn.provider().empty() && !conn.reply("안녕").ok && has(conn.reply("안녕").text, "공급자 미선택") && ollama.replies == 0 && web.log.empty());
         const std::string j = conn.handle("/api/connection", "", code);
-        CHECK(has(j, R"("provider":"")") && has(j, R"("recommended":"ollama")") && has(j, R"("key":"bad")") && has(j, R"("state":"none")"));
+        CHECK(has(j, R"("provider":"")") && has(j, R"("recommended":"chatgpt")") && has(j, R"("key":"bad")") && has(j, R"("state":"none")"));  // 권장은 ChatGPT(Issue #79), 고르는 것은 사용자다
+        CHECK(!conn.ready());
         conn.handle("/api/connection/provider", "other", code); CHECK(code == 400);
         conn.handle("/api/connection/provider", "ollama", code); CHECK(code == 200);
         CHECK(conn.reply("안녕").ok && ollama.replies == 1 && conn.translate("x").ok && ollama.translations == 1 && web.log.empty());
@@ -366,7 +371,7 @@ int main() {
         connection::Connection again(dir / "settings.txt", &ollama, &auth, [] { return std::string(); });
         chatgpt::Provider gpt2(auth, web, testPersona(), [&again] { return again.model(); }); again.gpt = &gpt2;
         const ChatResult r = again.reply("안녕");
-        CHECK(!r.ok && has(r.text, "연결 안 됨") && ollama.replies == 1 && web.log.empty());
+        CHECK(!r.ok && has(r.text, "연결 안 됨") && ollama.replies == 1 && web.log.empty() && !again.ready());
         // 되돌리기: provider 줄 하나로 Ollama 로 돌아간다
         characters::writeSetting(dir / "settings.txt", "provider", "ollama");
         connection::Connection back(dir / "settings.txt", &ollama, &auth, [] { return std::string(); });
@@ -375,6 +380,100 @@ int main() {
         { std::ofstream(dir / "chatgpt.dat", std::ios::binary) << "not dpapi"; }
         CHECK(auth.state() == chatgpt::Auth::State::Broken);
         Fail f; std::string tok; CHECK(!auth.accessToken(tok, f) && f.reason == "store_broken");
+    }
+
+
+    // ---- 기초 인격 자동 생성(Issue #79): 가짜 API 의 생성 응답만 쓴다. 실제 검색·호출 없음 ----
+    {
+        Rig rig("generate"); Login L; L.signer = &rsa; rig.routes(L, rsa.jwk);
+        Fail lf; CHECK(rig.auth->login(lf));
+        const fs::path users = rig.dir / L"characters";
+        CountingProvider ollama;
+        connection::Connection conn(rig.settings, &ollama, rig.auth.get(), [] { return std::string(); });
+        characters::writeSetting(rig.settings, "provider", "chatgpt"); characters::writeSetting(rig.settings, "model", "fake-model-a");
+        connection::Connection gc(rig.settings, &ollama, rig.auth.get(), [] { return std::string(); });
+        chatgpt::Provider gpt(*rig.auth, rig.web, testPersona(), [&gc] { return gc.model(); }); gc.gpt = &gpt;
+        chatgpt::Provider researcher(*rig.auth, rig.web, PersonaState(), [&gc] { return gc.model(); });
+        auto make = [&] {
+            auto x = std::make_unique<generator::Generator>();
+            x->instructions = fs::u8path(PROMPTS_DIR) / L"persona-generator.txt"; x->builtinDir = fs::u8path(PERSONAS_DIR); x->userDir = users;
+            x->provider = [&gc] { return gc.provider(); };
+            x->research = [&researcher](const std::string& i, const std::string& t) { return researcher.research(i, t); };
+            return x;
+        };
+        auto gp = make(); generator::Generator& g = *gp;
+        const std::string good = "== name ==\n하늘빛\n== identity ==\n너는 가상의 작품에 나오는 차분한 학생이야.\n== voice ==\n짧고 담백한 해요체로 말해.\n== conduct ==\n- 근거 없는 말은 하지 않는다.\n"
+                                 "== examples ==\n사용자: 안녕\n하늘빛: 안녕하세요.\n== dub ==\n一人称は「私」。丁寧語で、落ち着いた調子。\n== sources ==\nhttps://example.test/wiki/a\n- https://example.test/b\n";
+        std::string reply = good, lastBody; int calls = 0; int replyStatus = 200;
+        rig.web.routes["http://api.test/responses"] = [&](const Req& r) { ++calls; lastBody = r.body; return replyStatus == 200 ? ok(okStream(reply)) : status(replyStatus, R"({"error":{"code":"usage_limit_reached","message":"secret text"}})"); };
+        auto files = [&](const std::string& id) { std::error_code e; return fs::exists(users / fs::u8path(id) / L"persona.txt", e) || fs::exists(users / fs::u8path(id) / L"sources.txt", e) || fs::exists(users / fs::u8path(id), e); };
+
+        // GEN-03: 지시문 파일에 특정 캐릭터 내용이 없다
+        std::string instr; CHECK(generator::readInstructions(g.instructions, instr));
+        for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘"}) CHECK(!has(instr, w));
+        CHECK(has(instr, "인용") && has(instr, "미성년") && has(instr, "== sources ==") && has(instr, "== dub =="));
+
+        // GEN-01: 이름·작품명으로 만들면 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
+        generator::Outcome o = g.create("하늘빛\n가상의 작품");
+        CHECK(o.ok && o.id == "하늘빛" && o.sources == 2 && calls == 1);
+        const characters::Catalog cat = characters::scan(g.builtinDir, users);
+        const characters::Character* made = cat.find("하늘빛");
+        CHECK(made && made->user && made->usable() && made->name == "하늘빛" && has(made->persona.system, "차분한 학생") && !made->persona.dub.empty() && !made->voice);
+        std::string src; { std::ifstream f(users / L"하늘빛" / L"sources.txt", std::ios::binary); src.assign(std::istreambuf_iterator<char>(f), {}); }
+        CHECK(has(src, "https://example.test/wiki/a\n") && has(src, "https://example.test/b\n") && !has(src, "== "));
+        { std::ifstream f(users / L"하늘빛" / L"persona.txt", std::ios::binary); std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(!has(pt, "== sources ==") && !has(pt, "example.test")); }
+        // GEN-03: 요청은 웹 검색 도구, 고정 지시문, 이름·작품명 한 줄씩뿐이다(인격 글·기억·대화 없음)
+        json::Value body; CHECK(json::parse(lastBody, body));
+        CHECK(body.str("instructions") == instr && body.get("tools") && body.get("tools")->items.size() == 1 && body.get("tools")->items[0].str("type") == "web_search");
+        CHECK(body.get("input") && body.get("input")->items.size() == 1 && body.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품" && !body.get("store")->b);
+        CHECK(!has(lastBody, "인격 글") && !has(lastBody, "더빙 말투") && !has(lastBody, jsonEscape(kBoundaryInstruction)) && !has(lastBody, "developer"));
+        // 바로 그 캐릭터로 바꿀 수 있다(기존 전환 규칙)
+        { CommandContext ctx; std::vector<std::string> started;
+          const characters::Switch sw = characters::change(ctx, cat, characters::pick(cat, "garam", {}), rig.settings, "하늘빛", [&](const std::string& id, const std::function<bool()>& commit) { if (!commit()) return false; started.push_back(id); return true; });
+          CHECK(sw.restart && started.size() == 1 && started[0] == "하늘빛"); }
+        // 같은 이름(대소문자 무시)·내장 이름은 덮어쓰지 않고 호출도 하지 않는다
+        for (const char* same : {"하늘빛\n다른 작품", "garam\n작품", "GARAM\n작품"}) { o = g.create(same); CHECK(!o.ok && o.status == 409 && calls == 1); }
+        // 코드 울타리로 감싼 응답도 받는다
+        reply = "```text\n" + good + "```"; o = g.create("울타리\n가상의 작품"); CHECK(o.ok && files("울타리"));
+
+        // GEN-02: 실패하면 파일을 남기지 않고 이유가 보이며 공급자가 바뀌지 않는다. 다시 보내지 않는다
+        struct Bad { const char* name; std::string text; int status; const char* why; };
+        auto cut = [&](const std::string& from, const std::string& to) { std::string t = good; const size_t a = t.find(from), b = t.find(to); t.erase(a, b - a); return t; };
+        std::string longEx = good; longEx.replace(longEx.find("사용자: 안녕"), 0, std::string(3100, 'x') + "\n");
+        const std::vector<Bad> bads = {
+            {"한도", good, 429, "한도"},
+            {"거절", good, 403, "거절"},
+            {"출처없음", good.substr(0, good.find("== sources ==")), 200, "출처"},
+            {"주소없음", good.substr(0, good.find("https://")), 200, "출처 없음"},
+            {"이상한주소", good.substr(0, good.find("https://")) + "ftp://example.test/x\n", 200, "주소"},
+            {"더빙없음", cut("== dub ==", "== sources =="), 200, "dub"},
+            {"구역누락", cut("== identity ==", "== voice =="), 200, "구역 누락"},
+            {"예시초과", longEx, 200, "3,000자"},
+            {"인사말", "물론이죠! 아래는 인격 파일입니다.\n" + good, 200, "형식"},
+            {"빈응답", "없음", 200, "출처"},
+        };
+        for (const auto& b : bads) {
+            reply = b.text; replyStatus = b.status;
+            const int before = calls;
+            o = g.create(std::string(b.name) + "\n가상의 작품");
+            CHECK(!o.ok && has(o.error, b.why) && calls == before + 1 && !files(b.name) && gc.provider() == "chatgpt" && ollama.replies + ollama.translations == 0);
+            if (o.ok || !has(o.error, b.why)) std::printf("  gen case %s: %s\n", b.name, o.error.c_str());
+            CHECK(!has(o.error, "secret text"));  // 서버 설명 글은 보이지 않는다
+        }
+        replyStatus = 200; reply = good;
+        { const int before = calls; rig.web.routes["http://api.test/responses"] = [&](const Req&) { ++calls; return ok(sse({R"({"type":"response.failed","response":{"error":{"code":"server_error"}}})"})); };
+          o = g.create("실패이벤트\n작품"); CHECK(!o.ok && calls == before + 1 && !files("실패이벤트")); }
+        // 검색 불가 공급자(Ollama)·공급자 미선택·잘못된 입력은 호출 없이 끝난다
+        const int before = calls;
+        int code = 0; gc.handle("/api/connection/provider", "ollama", code);
+        o = g.create("올라마\n작품"); CHECK(!o.ok && has(o.error, "자동 생성 불가") && !files("올라마") && gc.provider() == "ollama");
+        { auto none = make(); none->provider = [] { return std::string(); }; o = none->create("미선택\n작품"); CHECK(!o.ok && has(o.error, "공급자 미선택")); }
+        gc.handle("/api/connection/provider", "chatgpt", code);
+        for (const char* bad : {"", "이름만", "\n작품만", "점.이름\n작품", "a/b\n작품", "..\\x\n작품", "탭\t이름\n작품"}) { o = g.create(bad); CHECK(!o.ok && o.status == 400); }
+        { auto noFile = make(); noFile->instructions = rig.dir / L"없는.txt"; o = noFile->create("지시없음\n작품"); CHECK(!o.ok && has(o.error, "지시문") && !files("지시없음")); }
+        { auto noDir = make(); noDir->userDir.clear(); o = noDir->create("폴더없음\n작품"); CHECK(!o.ok && o.status == 400); }
+        CHECK(calls == before && ollama.replies + ollama.translations == 0);
+        (void)conn;
     }
 
     // ---- 응답 흐름 읽기 ----

@@ -299,9 +299,46 @@
       b.addEventListener("click", () => chooseCharacter(c, j.current));
       li.appendChild(b); list.appendChild(li);
     }
-    const notes = (choosing ? ["처음 쓸 캐릭터를 골라 줘."] : []).concat(j.notes || []);
+    const notes = (choosing ? ["처음 쓸 캐릭터를 골라 줘. 목록에 없으면 아래 '캐릭터 추가'로 만들어."] : []).concat(j.notes || []);
     $("character-note").textContent = notes.join("\n"); $("character-note").hidden = !notes.length;
+    // 더빙은 캐릭터별 설정이다(Issue #79). 바꾸면 앱이 다시 시작한다
+    const cur = j.items.find((c) => c.id === j.current), vt = $("voice-toggle");
+    vt.hidden = !cur; voiceOn = !!(cur && cur.voice);
+    vt.textContent = voiceOn ? "이 캐릭터 더빙 끄기" : "이 캐릭터 더빙 켜기";
+    vt.title = "일본어 더빙(음성) 사용 여부. 바꾸면 앱이 다시 시작한다";
     charDialog.showModal();
+  }
+  let voiceOn = false;
+  async function setVoice() {
+    if (busy || restarting) return;
+    if (!confirm((voiceOn ? "이 캐릭터의 더빙을 끌까?" : "이 캐릭터의 더빙을 켤까?") + " 앱이 다시 시작되고 화면의 대화가 지워져.")) return;
+    charDialog.close(); showError(""); setBusy(true); working.hidden = true;
+    let j;
+    try { j = await post("/api/character/voice", voiceOn ? "off" : "on"); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    if (!j.ok || !j.restart) { setBusy(false); if (!j.ok) showError(j.error || "더빙 설정을 바꾸지 못했어."); return; }
+    beginRestart("더빙 설정을 바꾸려고 앱을 다시 시작하는 중이야. 이 창이 남아 있으면 닫아.");
+  }
+  // 캐릭터 추가(Issue #79): 서버에 보내는 값은 이름과 작품명 두 줄뿐이다. 실패하면 파일이 남지 않고 이유만 보인다
+  async function generate(e) {
+    e.preventDefault();
+    const name = $("generate-name").value.trim(), work = $("generate-work").value.trim(), note = $("generate-note");
+    if (!name || !work || busy || restarting) return;
+    if (name.includes("\n") || work.includes("\n")) return;
+    $("generate-button").disabled = true; note.hidden = false; note.textContent = "만드는 중이야. 웹 검색과 작성에 몇 분 걸릴 수 있어.";
+    let j;
+    try { j = await post("/api/characters/generate", name + "\n" + work); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    $("generate-button").disabled = false;
+    if (!j.ok) { note.textContent = j.error || "만들지 못했어."; return; }
+    note.textContent = "만들었어(출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어.";
+    $("generate-name").value = ""; $("generate-work").value = "";
+    charDialog.close(); await openCharacters(); $("generate-note").hidden = false; $("generate-note").textContent = note.textContent;
+  }
+  function beginRestart(text) {
+    restarting = true; choosing = false; stopDub(); log.replaceChildren(); toBottom.hidden = true; input.value = ""; input.disabled = true;
+    emotion = ""; setName(""); avImg.removeAttribute("src"); avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "다시 시작하는 중"; avNote.hidden = true; drawFx();
+    if (avUrl) { URL.revokeObjectURL(avUrl); avUrl = null; }
+    add("result", "시스템 안내", text);
+    if (!window.chrome?.webview) window.close();
   }
   function chooseCharacter(c, current) {
     charDialog.close();
@@ -319,11 +356,7 @@
     try { j = await post("/api/character", id); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
     if (!j.ok || !j.restart) { setBusy(false); if (!j.ok) showError(j.error || "캐릭터를 바꾸지 못했어."); return; }
     // 이전 캐릭터의 대화·이름·그림을 이 창에서 지운다. 자체 앱 창은 곧 닫히고, 브라우저 창은 스스로 닫아 본다.
-    restarting = true; choosing = false; stopDub(); log.replaceChildren(); toBottom.hidden = true; input.value = ""; input.disabled = true;
-    emotion = ""; setName(""); avImg.removeAttribute("src"); avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "다시 시작하는 중"; avNote.hidden = true; drawFx();
-    if (avUrl) { URL.revokeObjectURL(avUrl); avUrl = null; }
-    add("result", "시스템 안내", "캐릭터를 바꾸려고 앱을 다시 시작하는 중이야. 이 창이 남아 있으면 닫아.");
-    if (!window.chrome?.webview) window.close();
+    beginRestart("캐릭터를 바꾸려고 앱을 다시 시작하는 중이야. 이 창이 남아 있으면 닫아.");
   }
   // ---- 연결 화면(Issue #77): 공급자 선택, ChatGPT 로그인·해제, 모델 선택. 앱은 권장만 표시한다 ----
   const connDialog = $("connection-dialog");
@@ -379,6 +412,8 @@
   });
 
   charOpen.addEventListener("click", openCharacters);
+  $("voice-toggle").addEventListener("click", setVoice);
+  $("generate-form").addEventListener("submit", generate);
   $("character-close").addEventListener("click", () => charDialog.close());
   $("confirm-cancel").addEventListener("click", () => { pendingId = ""; confirmDialog.close(); });
   confirmDialog.addEventListener("cancel", () => { pendingId = ""; });  // Esc 도 취소다
@@ -395,13 +430,16 @@
     }
   }
 
+  let startChecked = false;  // 연결이 없을 때 연결 화면은 시작할 때 한 번 연다
   async function loadStatus() {
     try {
       const s = await post("/api/status", "");
       if (!s.ok) throw new Error("status");
-      $("connection-dot").className = "dot online"; $("connection").textContent = "연결됨";
-      $("model").textContent = s.model;
       const live = s.mode === "live", badge = $("badge-mode"); badge.hidden = false;
+      // 상단 상태는 고른 공급자로 보낼 수 있는지다(Issue #79). ChatGPT 연결을 해제했거나 Ollama 키가 없으면 "연결 안 됨"
+      const linked = !live || (s.provider && s.ready !== false);
+      $("connection-dot").className = "dot " + (linked ? "online" : "offline"); $("connection").textContent = linked ? "연결됨" : "연결 안 됨";
+      $("model").textContent = s.model;
       badge.textContent = live ? "LIVE" : s.mode === "mock-fail" ? "MOCK-FAIL" : "MOCK";
       badge.className = "mode-badge " + (live ? "live" : s.mode === "mock-fail" ? "fail" : "mock");
       // 문구는 실제 동작을 따른다: 라이브는 클라우드로 전송, 모의는 어디로도 보내지 않는다. 기억은 파일에 저장하는 실행만 저장한다고 쓴다.
@@ -410,9 +448,11 @@
                        : s.memory === "volatile" ? "대화는 저장하지 않고, 기억 항목은 메모리에만 있어 앱을 끄면 사라집니다."
                        : "대화는 저장하지 않으며, 지금은 기억을 쓰지 않습니다.";
       const via = s.provider === "chatgpt" ? "ChatGPT" : s.provider === "ollama" ? "Ollama Cloud" : "";  // 연결 화면에서 고른 공급자(Issue #77)
-      $("welcome-note").textContent = (!live ? "모의 모드입니다. 대화는 어디로도 전송되지 않습니다. " : via ? "대화는 " + via + "(" + s.model + ")로 전송됩니다. " : "공급자를 아직 고르지 않아 대화를 보내지 않습니다. ⚙에서 고르세요. ") + memoryNote;
+      const offline = s.provider === "chatgpt" ? "ChatGPT 연결이 없어 대화를 보내지 않습니다. ⚙에서 로그인하세요. " : "Ollama Cloud 키가 없어 대화를 보내지 않습니다. ⚙에서 확인하세요. ";
+      $("welcome-note").textContent = (!live ? "모의 모드입니다. 대화는 어디로도 전송되지 않습니다. " : !via ? "공급자를 아직 고르지 않아 대화를 보내지 않습니다. ⚙에서 고르세요. "
+                                       : !linked ? offline : "대화는 " + via + "(" + s.model + ")로 전송됩니다. ") + memoryNote;
       $("private-label").replaceChildren(live ? (via ? via.toUpperCase() : "NO PROVIDER") : "MOCK MODE", document.createElement("br"), saved ? "ENCRYPTED MEMORY" : "UNSAVED SESSION");
-      $("footnote-text").textContent = live ? (via ? via + "로 전송 · " : "공급자 미선택 · ") + (saved ? "기억 항목만 이 PC에 저장" : "저장 없음") + " · Powered by " + s.model
+      $("footnote-text").textContent = live ? (!via ? "공급자 미선택 · " : !linked ? via + " 연결 안 됨 · " : via + "로 전송 · ") + (saved ? "기억 항목만 이 PC에 저장" : "저장 없음") + " · Powered by " + s.model
                                             : "모의 모드 · 전송 없음 · " + (saved ? "기억 항목만 저장" : "저장 없음");
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
       const who = s.character || {};
@@ -420,7 +460,8 @@
       showError([s.personaError, who.note, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
       buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
       if (choosing) openCharacters();
-      else if (live && !s.provider) openConnection();  // 처음 실행하거나 공급자를 고르지 않았으면 연결 화면을 연다
+      else if (live && (!s.provider || (!linked && !startChecked))) openConnection();  // 공급자를 고르지 않았거나 연결이 없으면 시작할 때 연결 화면을 연다(Issue #79)
+      startChecked = true;
     } catch (_) {
       $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";
     }

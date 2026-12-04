@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Suzune — 터미널 감성의 개인 채팅 공간. 대화는 Ollama Cloud로 전송됩니다.">
+  <meta name="description" content="Suzune — 터미널 감성의 개인 채팅 공간. 대화는 연결 화면에서 고른 공급자로 전송됩니다.">
   <title>Suzune</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
@@ -44,6 +44,15 @@
     <h2 id="character-title">캐릭터</h2>
     <p id="character-note" class="character-note" hidden></p>
     <ul id="character-list" class="character-list"></ul>
+    <div class="dialog-actions"><button id="voice-toggle" type="button" hidden></button></div>
+    <form id="generate-form" class="generate-form" autocomplete="off">
+      <h3>캐릭터 추가</h3>
+      <p class="character-note">이름과 작품명으로 연결한 공급자의 웹 검색을 써서 기초 인격을 만들어. 원작 대사는 옮기지 않고 요약만 하며, 출처 목록을 함께 저장해. 요청 1회.</p>
+      <label>캐릭터 이름 <input id="generate-name" maxlength="40" required spellcheck="false"></label>
+      <label>작품명 <input id="generate-work" maxlength="80" required spellcheck="false"></label>
+      <div class="dialog-actions"><button id="generate-button" type="submit">만들기</button></div>
+      <p id="generate-note" class="character-note" role="status" hidden></p>
+    </form>
     <div class="dialog-actions"><button id="character-close" type="button">닫기</button></div>
   </dialog>
   <dialog id="character-confirm" class="character-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">

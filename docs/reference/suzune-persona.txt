@@ -1,5 +1,7 @@
 # 스즈네 — 기준 인격
 #
+# 수작업 기준본(Issue #79): 앱과 자동 생성기는 이 파일을 읽지 않는다. 내장 캐릭터 목록에서 뺐고 빌드도 복사하지 않는다. 설명: docs/operations/characters.md
+#
 # 출처: CPP_A 의 personas/suzune.txt 에서 name, identity, voice, conduct 네 구역을 가져와 이 제품에 맞게 줄였다(Issue #26).
 #   voice 의 "대화에서의 태도"와 examples 의 대화 예시는 CPP_A 의 voiceDepth·socialExamples 구역을 다듬고 새 예시를 더한 것이다(Issue #60).
 #   conduct 의 [상황별 행동]과 examples 는 비교 확인(#70·#72·#73 v1)의 사용자 메모를 상황별 행동 C1~C11 로 바꿔 다시 썼다(Issue #73 명세 v2).

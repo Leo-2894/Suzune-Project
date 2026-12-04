@@ -669,15 +669,20 @@ public:
         return ok;
     }
 
+    // 기초 인격 생성(Issue #79): 공급자 내장 웹 검색 도구를 붙인 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
+    ChatResult research(const std::string& instructions, const std::string& userText) {
+        return call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],");
+    }
+
 private:
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }
-    // 응답 요청 한 번(대화·번역 공통). input 은 input 배열의 내용이다.
-    ChatResult call(const std::string& instructions, const std::string& input) {
+    // 응답 요청 한 번(대화·번역·생성 공통). input 은 input 배열의 내용, tools 는 비었거나 "tools":[...], 이다.
+    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string()) {
         const std::string model = model_ ? model_() : std::string();
         if (model.empty()) return failed({"model_missing"});
         Fail f; std::string token;
         if (!auth_.accessToken(token, f)) return failed(f);
-        const std::string body = "{\"model\":\"" + jsonEscape(model) + "\",\"instructions\":\"" + jsonEscape(instructions) + "\",\"input\":[" + input + "],\"store\":false,\"stream\":true}";
+        const std::string body = "{\"model\":\"" + jsonEscape(model) + "\"," + tools + "\"instructions\":\"" + jsonEscape(instructions) + "\",\"input\":[" + input + "],\"store\":false,\"stream\":true}";
         const HttpResponse r = web_.send("POST", auth_.endpoints().responses, "Accept: text/event-stream\r\nContent-Type: application/json\r\nAuthorization: Bearer " + token, body);
         if (r.err != HttpResponse::Err::None) return failed(transportFail(r));
         if (r.status == 401) { auth_.invalidate(); f = httpFail("auth_expired", r); return failed(f); }  // 다음 요청에서 갱신한다. 이 요청은 다시 보내지 않는다

@@ -1,6 +1,7 @@
 #pragma once
 // 캐릭터 목록·선택·전환(Issue #64). 캐릭터 하나는 내장 인격 파일(personas/<식별자>.txt) 또는 사용자 폴더(characters/<식별자>/persona.txt)다.
 // 실행 하나는 캐릭터 하나만 쓴다. 바꾸면 앱이 다시 시작하므로 인격 글·그림·기억·대화 맥락이 섞이지 않는다. 설명: docs/operations/characters.md
+// Issue #79: 내장 스즈네가 빠졌다(수작업 기준본은 docs/reference/). 기억은 모든 캐릭터가 characters/<식별자>/memory.dat 이고, 더빙은 캐릭터별 설정(characters/<식별자>/settings.txt 의 dub=on)이다.
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -16,15 +17,15 @@ namespace characters {
 
 namespace fs = std::filesystem;
 
-constexpr const char* kSuzune = "suzune";
 constexpr size_t kMaxNameChars = 40;       // 화면에 보이는 이름의 글자 수
 constexpr size_t kMaxSettingsBytes = 1024;  // 설정 파일은 "키=값" 줄들이다(character, provider, model)
 constexpr const char* kChooseFirst = "먼저 캐릭터를 골라 줘. 이름 옆의 '캐릭터' 단추에서 고를 수 있어.";
-constexpr const char* kNoVoice = "이 캐릭터는 음성이 없어. 일본어 더빙은 내장 스즈네만 해.";
+constexpr const char* kNoVoice = "이 캐릭터는 더빙이 꺼져 있어. 캐릭터 화면에서 '더빙 켜기'를 누르면 앱이 다시 시작하며 켜져.";
 
 struct Character {
     std::string id, name;  // id 는 파일·폴더 이름(UTF-8), name 은 화면에 보이는 이름
     bool builtin = false, user = false;  // 둘 다 아니면 --persona 로 받은, 목록에 없는 이름이다
+    bool voice = false;  // 캐릭터별 더빙 설정(dub=on). 꺼져 있으면 음성 작업자를 만들지 않고 dub 구역을 보내지 않는다
     PersonaState persona;
     std::string problem;  // 비어 있으면 고를 수 있다
     bool usable() const { return problem.empty(); }
@@ -64,6 +65,10 @@ inline Character load(const std::string& id, const fs::path& file, bool builtin)
     return c;
 }
 
+inline std::string readSetting(const fs::path& file, const std::string& key);
+// 캐릭터별 설정 파일. 내장 캐릭터도 기억 폴더와 같은 자리다. userDir 이 비어 있으면 없다.
+inline fs::path characterSettings(const fs::path& userDir, const std::string& id) { return userDir.empty() ? fs::path() : userDir / fs::u8path(id) / L"settings.txt"; }
+
 // userDir 이 비어 있으면 내장 캐릭터만 읽는다.
 inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
     Catalog out;
@@ -73,8 +78,9 @@ inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
         if (!utf8Name(it->path().extension(), ext) || ext != ".txt" || !utf8Name(it->path().stem(), id) || !validPersonaName(id)) continue;
         out.items.push_back(load(id, it->path(), true));
     }
-    std::sort(out.items.begin(), out.items.end(), [](const Character& a, const Character& b) { return (a.id == kSuzune) != (b.id == kSuzune) ? a.id == kSuzune : a.id < b.id; });
+    std::sort(out.items.begin(), out.items.end(), [](const Character& a, const Character& b) { return a.id < b.id; });
     if (userDir.empty() || !fs::exists(userDir, ec)) return out;
+    for (auto& c : out.items) c.voice = readSetting(characterSettings(userDir, c.id), "dub") == "on";
     const size_t builtins = out.items.size();
     for (fs::directory_iterator it(userDir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code entry;
@@ -86,7 +92,7 @@ inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
             if (fs::exists(file, entry)) out.notes.push_back("추가한 폴더 '" + id + "'은(는) 내장 캐릭터와 이름이 같아서 쓰지 않았어. 폴더 이름을 바꿔.");
             continue;
         }
-        if (validPersonaName(id)) out.items.push_back(load(id, file, false));
+        if (validPersonaName(id)) { out.items.push_back(load(id, file, false)); out.items.back().voice = readSetting(characterSettings(userDir, id), "dub") == "on"; }
         else { Character c; c.id = c.name = id; c.user = true; c.problem = "폴더 이름은 64바이트(한글 약 21자) 이하여야 하고 점은 쓸 수 없어."; out.items.push_back(c); }
     }
     if (ec) out.notes.push_back("추가한 캐릭터 폴더를 끝까지 읽지 못했어. 폴더 권한을 확인해.");
@@ -186,18 +192,14 @@ inline Pick pick(const Catalog& catalog, const std::string& requested, const fs:
     return p;
 }
 
-inline bool isSuzune(const Character& c) { return c.builtin && c.id == kSuzune; }
-
-// base 는 %APPDATA%\Suzune 자리다. 스즈네는 지금까지의 파일을 그대로 쓴다.
-inline fs::path memoryFile(const fs::path& base, const Character& c) {
-    return isSuzune(c) ? base / L"memory.dat" : base / L"characters" / fs::u8path(c.id) / L"memory.dat";
-}
+// base 는 %APPDATA%\Suzune 자리다. 이전 내장 스즈네의 <base>\memory.dat 는 읽지도 지우지도 않는다(옮기는 방법은 docs/operations/characters.md).
+inline fs::path memoryFile(const fs::path& base, const Character& c) { return base / L"characters" / fs::u8path(c.id) / L"memory.dat"; }
 
 // 모델 공급자에 넣을 인격. 고르기 전에는 보낼 수 없는 상태이고, 음성이 없는 캐릭터의 dub 구역은 버린다.
 inline PersonaState callPersona(const Pick& p) {
     PersonaState s = p.character.persona;
     if (p.choose) s.err = PersonaState::Err::NotFound;
-    if (!isSuzune(p.character)) s.dub.clear();
+    if (!p.character.voice) s.dub.clear();
     return s;
 }
 
@@ -209,17 +211,22 @@ inline void apply(CommandContext& ctx, const Pick& p, const fs::path& base, bool
         if (!base.empty()) ctx.memory.useFile(memoryFile(base, p.character));
         else if (!mock) ctx.memory.disable();
     }
-    ctx.noVoice = p.choose ? kChooseFirst : isSuzune(p.character) ? "" : kNoVoice;
+    ctx.noVoice = p.choose ? kChooseFirst : p.character.voice ? "" : kNoVoice;
 }
 
 // 음성이 있는 캐릭터에서만 합성기를 만든다(작업자도 시작하지 않는다).
 inline void attachVoice(CommandContext& ctx, const std::function<std::shared_ptr<Synth>()>& make) { if (ctx.noVoice.empty()) ctx.dub.synth = make(); }
 
-// 그림: --avatar 가 있으면 그 이름을 avatars 폴더에서, 추가한 캐릭터는 자기 폴더에서만, 그 밖에는 avatars 폴더의 같은 이름.
+// 그림: --avatar 가 있으면 그 이름을 avatars 폴더에서. 추가한 캐릭터는 자기 폴더를 먼저 보고, 그림이 없으면 avatars 폴더의 같은 이름(Issue #79). 그 밖에는 avatars 폴더의 같은 이름.
 inline AvatarInfo avatarFor(const Pick& p, const std::string& avatarArg, const std::vector<fs::path>& avatarDirs, const fs::path& userDir) {
     if (p.choose) return AvatarInfo();
     if (!avatarArg.empty()) return loadAvatar(avatarDirs, avatarArg);
-    if (p.character.user) return loadAvatar({userDir}, p.character.id, "characters");
+    if (p.character.user) {
+        AvatarInfo own = loadAvatar({userDir}, p.character.id, "characters");
+        if (own.state != AvatarInfo::State::None) return own;
+        AvatarInfo shared = loadAvatar(avatarDirs, p.character.id);
+        return shared.state == AvatarInfo::State::None ? own : shared;  // 둘 다 없으면 자기 폴더를 안내한다
+    }
     return loadAvatar(avatarDirs, p.character.id);
 }
 
@@ -228,7 +235,7 @@ inline std::string listJson(const Catalog& catalog, const Pick& current) {
     std::string s = "{\"ok\":true,\"current\":\"" + jsonEscape(current.choose ? std::string() : current.character.id) + "\",\"items\":[";
     for (size_t i = 0; i < catalog.items.size(); ++i) {
         const Character& c = catalog.items[i];
-        s += std::string(i ? "," : "") + "{\"id\":\"" + jsonEscape(c.id) + "\",\"name\":\"" + jsonEscape(c.name) + "\",\"builtin\":" + (c.builtin ? "true" : "false") +
+        s += std::string(i ? "," : "") + "{\"id\":\"" + jsonEscape(c.id) + "\",\"name\":\"" + jsonEscape(c.name) + "\",\"builtin\":" + (c.builtin ? "true" : "false") + ",\"voice\":" + (c.voice ? "true" : "false") +
              ",\"usable\":" + (c.usable() ? "true" : "false") + ",\"reason\":\"" + jsonEscape(c.problem) + "\"}";
     }
     s += "],\"notes\":[";
@@ -239,6 +246,7 @@ inline std::string listJson(const Catalog& catalog, const Pick& current) {
 // restart(id, commit): 새 프로세스를 멈춘 채 만들고 commit 이 true 일 때만 이어 가게 한다. 이어 갔으면 true.
 using Restart = std::function<bool(const std::string& id, const std::function<bool()>& commit)>;
 struct Switch { int status = 200; bool restart = false; std::string error; };
+inline Switch restartWith(CommandContext& ctx, const std::string& id, const std::function<bool()>& save, const Restart& restart);
 
 // id 는 목록의 식별자와 정확히 같아야 한다(경로를 받지 않는다). 성공하면 이 실행은 더 입력을 받지 않는다.
 inline Switch change(CommandContext& ctx, const Catalog& catalog, const Pick& current, const fs::path& settings, const std::string& id, const Restart& restart) {
@@ -252,8 +260,28 @@ inline Switch change(CommandContext& ctx, const Catalog& catalog, const Pick& cu
         if (!current.choose && current.character.usable() && current.character.id == id) return {};  // 지금 캐릭터
         ctx.restarting = true;
     }
+    return restartWith(ctx, id, [&] { return settings.empty() || writeSelection(settings, id); }, restart);
+}
+
+// 지금 캐릭터의 더빙 설정을 바꾸고 다시 시작한다(음성 작업자는 시작할 때만 만든다). 저장은 새 실행이 이어 가기 직전에 한다.
+inline Switch setVoice(CommandContext& ctx, const Pick& current, const fs::path& userDir, bool on, const Restart& restart) {
+    if (current.choose || !current.character.usable() || (!current.character.builtin && !current.character.user)) return {400, false, "목록에서 고른 캐릭터로 실행 중일 때만 바꿀 수 있어."};
+    if (userDir.empty()) return {400, false, "설정을 저장할 폴더가 없는 실행이야."};
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return {200, false, "이미 다시 시작하는 중이야."};
+        if (ctx.waiting) return {200, false, "답을 기다리는 동안에는 바꿀 수 없어."};
+        if (current.character.voice == on) return {};
+        ctx.restarting = true;
+    }
+    const fs::path file = characterSettings(userDir, current.character.id);
+    return restartWith(ctx, current.character.id, [&] { return writeSetting(file, "dub", on ? "on" : "off"); }, restart);
+}
+
+// ctx.restarting 을 세운 뒤 부른다. save 가 성공해야 새 실행이 이어 간다.
+inline Switch restartWith(CommandContext& ctx, const std::string& id, const std::function<bool()>& save, const Restart& restart) {
     bool saved = true;
-    if (restart(id, [&] { saved = settings.empty() || writeSelection(settings, id); return saved; })) return {200, true, ""};
+    if (restart(id, [&] { saved = save(); return saved; })) return {200, true, ""};
     std::lock_guard<std::mutex> lk(ctx.mu);
     ctx.restarting = false;
     return {200, false, saved ? "앱을 다시 시작하지 못했어. 지금 캐릭터는 그대로야."

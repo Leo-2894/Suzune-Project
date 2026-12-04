@@ -1,4 +1,4 @@
-# 캐릭터 (SZ-15, Issue #64)
+# 캐릭터 (SZ-15, Issue #64·#79)
 
 캐릭터는 처음에 고르고 나중에 바꿀 수 있다. 실행 하나는 캐릭터 하나만 쓰고, 바꾸면 앱이 스스로 다시 시작한다. 그래서 인격 글, 이름, 그림, 기억, 대화 흐름, 화면의 대화가 캐릭터끼리 섞이지 않는다. 코드는 `src/characters.hpp`(목록·선택·분리)와 `src/restart.hpp`(다시 시작)다.
 
@@ -6,10 +6,26 @@
 
 | 종류 | 파일 | 식별자 |
 |---|---|---|
-| 내장 | 실행 파일 옆 `personas\<식별자>.txt`(저장소의 `personas/`). 스즈네(`suzune`)와 예시 가람(`garam`) | 파일 이름 |
-| 추가 | `%APPDATA%\Suzune\characters\<폴더 이름>\persona.txt`. 같은 폴더의 `portrait.png`·`portrait.json`은 선택 | 폴더 이름 |
+| 내장 | 실행 파일 옆 `personas\<식별자>.txt`(저장소의 `personas/`). 예시 가람(`garam`)뿐이다 | 파일 이름 |
+| 추가 | `%APPDATA%\Suzune\characters\<폴더 이름>\persona.txt`. 자동 생성(아래)이나 손으로 만든다. 같은 폴더의 `sources.txt`(자동 생성의 출처)·`settings.txt`(더빙 설정)·`portrait.png`·`portrait.json`은 선택 | 폴더 이름 |
 
-## 캐릭터 추가
+스즈네 인격은 Issue #79에서 내장 목록에서 뺐다. 손으로 다듬은 인격 글은 **수작업 기준본**으로 [`docs/reference/suzune-persona.txt`](../reference/suzune-persona.txt)에 보관한다. 앱과 자동 생성기는 이 파일을 읽지 않는다(빌드도 실행 파일 옆에 복사하지 않고, 이전 빌드가 남긴 `personas\suzune.txt` 복사본을 지운다).
+
+## 캐릭터 추가: 자동 생성 (Issue #79)
+
+캐릭터 단추 → 목록 아래 **캐릭터 추가**에 캐릭터 이름과 작품명을 넣고 **만들기**를 누른다.
+
+1. 앱이 연결 화면에서 고른 공급자의 내장 웹 검색으로 자료를 찾아 인격 파일을 쓴다. 지금은 ChatGPT만 된다. Ollama Cloud를 골랐으면 "이 공급자는 자동 생성 불가"가 보이고 공급자는 바뀌지 않는다. 요청은 API 1회(재시도 없음, 최대 3분)다.
+2. 요청에는 고정 지시문(`prompts/persona-generator.txt`, 빌드가 실행 파일 옆 `prompts\`에 복사)과 이름·작품명 두 줄만 들어간다. 기억, 대화, 다른 인격 글은 넣지 않는다. 지시문에는 특정 캐릭터 내용이 없다.
+3. 지시문의 규칙: 자료는 요약·의역만 하고 원작 대사·자막·대본·위키 문장을 옮기지 않는다. 줄거리 대신 성향·말투·판단 기준을 쓴다. 출처가 약한 내용과 원작에 없는 취향은 넣지 않는다. 미성년 설정이면 성적·호감·부끄러움을 끌어내는 문장을 쓰지 않는다. **지시문일 뿐이라 결과가 이를 지키는지는 앱이 검사하지 않는다.** 만든 파일은 사용자가 읽고 고칠 수 있다.
+4. 결과가 인격 로더 검사(32KB, UTF-8, `name`·`identity`·`voice`·`conduct`, `examples` 3,000자)를 통과하고 `dub` 구역과 `== sources ==` 구역(http/https 주소 1~30개)이 있어야 저장한다. `characters\<이름>\persona.txt`와 같은 폴더의 `sources.txt`(출처 주소 목록)가 생긴다.
+5. 실패(공급자 미선택·검색 불가 공급자·한도·거절·시간 초과·형식 불일치·출처 없음)면 파일을 남기지 않고 이유를 보인다. 다른 공급자나 모델로 바꾸지 않는다.
+6. 같은 이름(대소문자 무시)의 캐릭터나 폴더가 이미 있으면 덮어쓰지 않는다. 다시 만들려면 그 폴더를 직접 지우거나 다른 이름을 넣는다. 재생성·편집 화면은 없다.
+7. 만들면 목록에 바로 보이고, 고르면 기존 전환 규칙대로 앱이 다시 시작해 그 캐릭터로 대화한다.
+
+이름은 폴더 이름이 되므로 아래 폴더 이름 규칙을 따른다(40자 이하). 작품명은 80자 이하다. 생성된 인격 파일과 응답은 이 PC에만 있다.
+
+## 캐릭터 추가: 손으로
 
 1. 예시를 복사한다. 폴더 이름은 원하는 것으로 바꾼다(아래는 `my-character`). 저장소 루트의 PowerShell에서:
 
@@ -17,7 +33,7 @@
    New-Item -ItemType Directory -Force "$env:APPDATA\Suzune\characters\my-character"; Copy-Item build\personas\garam.txt "$env:APPDATA\Suzune\characters\my-character\persona.txt"
    ```
 
-2. 복사한 `persona.txt`를 UTF-8로 고친다. `== name ==`이 화면에 보이는 이름이다(첫 줄, 40자까지). 형식은 [인격과 맥락](ollama-cloud.md#인격과-맥락-issue-26)과 같다. `name`, `identity`, `voice`, `conduct`는 꼭 있어야 하고 `examples`와 `narration`은 선택이다. `dub` 구역은 읽어도 쓰지 않는다.
+2. 복사한 `persona.txt`를 UTF-8로 고친다. `== name ==`이 화면에 보이는 이름이다(첫 줄, 40자까지). 형식은 [인격과 맥락](ollama-cloud.md#인격과-맥락-issue-26)과 같다. `name`, `identity`, `voice`, `conduct`는 꼭 있어야 하고 `examples`, `narration`, `dub`(일본어 더빙 말투, 더빙을 켠 캐릭터만 쓴다)은 선택이다.
 3. 그림을 쓰려면 같은 폴더에 배경 없는 PNG를 `portrait.png`로 넣는다. 규칙과 `portrait.json`은 [아바타 설명](../../avatars/README.md)과 같다.
 4. 앱의 이름 옆 **캐릭터** 단추를 누른다. 목록은 열 때마다 폴더를 다시 읽는다. 이미 고른 캐릭터의 파일을 고쳤다면 앱을 다시 켜야 반영된다.
 
@@ -54,11 +70,26 @@
 
 ## 캐릭터별로 갈리는 것
 
-| 항목 | 스즈네 | 그 밖의 캐릭터(예시 포함) |
-|---|---|---|
-| 기억 파일 | `%APPDATA%\Suzune\memory.dat`(지금까지의 파일 그대로) | `%APPDATA%\Suzune\characters\<식별자>\memory.dat` |
-| 그림 | `avatars\suzune\`, 없으면 `%APPDATA%\Suzune\avatars\suzune\` | 추가한 캐릭터는 자기 폴더만. 예시는 `avatars\garam\`(같은 규칙). 그림이 없으면 빈 패널이고 다른 캐릭터의 그림을 쓰지 않는다 |
-| 일본어 더빙 | 한다 | 하지 않는다. 번역 호출과 음성 작업자 시작이 없고 `/dubOn`은 "이 캐릭터는 음성이 없어"라고 안내한다 |
+| 항목 | 모든 캐릭터 |
+|---|---|
+| 기억 파일 | `%APPDATA%\Suzune\characters\<식별자>\memory.dat` |
+| 그림 | 내장(예시)은 `avatars\<식별자>\`, 없으면 `%APPDATA%\Suzune\avatars\<식별자>\`. 추가한 캐릭터는 자기 폴더(`characters\<식별자>\portrait.png`)를 먼저 보고, 없으면 같은 이름의 `avatars\<식별자>\`를 쓴다(Issue #79). 그림이 없으면 빈 패널이고 다른 캐릭터의 그림을 쓰지 않는다 |
+| 일본어 더빙 | 캐릭터별 설정(아래). 꺼져 있으면 번역 호출과 음성 작업자 시작이 없고 `/dubOn`은 켜는 방법을 안내한다 |
+
+### 더빙 설정 (Issue #79)
+
+캐릭터 단추 → **이 캐릭터 더빙 켜기/끄기**. 확인 뒤 앱이 다시 시작하며 적용된다(음성 작업자는 시작할 때만 만든다). 설정은 `%APPDATA%\Suzune\characters\<식별자>\settings.txt`의 `dub=on` 한 줄이고 기본은 꺼짐이다. 켜진 캐릭터는 인격 파일의 `dub` 구역을 번역 말투로 쓰고, 그 실행 안에서는 지금처럼 `/dubOn`·`/dubOff`로 재생을 켜고 끈다. 동작은 [일본어 더빙](dubbing.md)과 같다.
+
+### 이전 스즈네의 기억과 설정 (Issue #79)
+
+- 이전 내장 스즈네의 기억 `%APPDATA%\Suzune\memory.dat`는 앱이 지우지도 읽지도 않는다. 자동 생성한 캐릭터는 자기 폴더의 새 기억으로 시작한다(따로 둔다).
+- 이어받으려면 앱을 끄고 아래처럼 복사한다. `<이름>`은 자동 생성한 캐릭터의 폴더 이름이다. 그 캐릭터에 기억이 이미 있으면 복사하지 않는다(덮어쓰지 않는다). 원본은 그대로 남는다. 기억은 이 PC·이 Windows 사용자에서만 열린다.
+
+  ```powershell
+  $to = "$env:APPDATA\Suzune\characters\<이름>\memory.dat"; if (Test-Path $to) { "이미 기억이 있어 복사하지 않았어" } else { Copy-Item "$env:APPDATA\Suzune\memory.dat" $to }
+  ```
+
+- `settings.txt`에 `character=suzune`이 남아 있으면 시작할 때 "저장한 캐릭터 'suzune'을(를) 찾을 수 없어"와 목록이 뜬다. 파일은 그대로이고 새로 고르면 그 줄만 바뀐다. `provider=`·`model=` 줄은 그대로다.
 
 - 기억의 형식, 암호화, 상한, `/mem`은 모든 캐릭터가 같고 지금 캐릭터에만 적용된다([대화 기억](memory.md)).
 - **캐릭터 폴더를 지우면 그 안의 기억도 사라진다.** 앱에는 캐릭터를 지우는 기능이 없다.
@@ -80,8 +111,8 @@
 
 | 옵션 | 효과 |
 |---|---|
-| `--data-dir=<폴더>` | `%APPDATA%\Suzune` 대신 그 폴더를 쓴다: `characters\`, `settings.txt`, `memory.dat`, `avatars\`, `key.env` |
-| `--memory-dir=<폴더>` | 기억 파일 위치만 바꾼다(`<폴더>\memory.dat`, `<폴더>\characters\<식별자>\memory.dat`) |
+| `--data-dir=<폴더>` | `%APPDATA%\Suzune` 대신 그 폴더를 쓴다: `characters\`, `settings.txt`, `avatars\`, `key.env`, `chatgpt.dat` |
+| `--memory-dir=<폴더>` | 기억 파일 위치만 바꾼다(`<폴더>\characters\<식별자>\memory.dat`) |
 | `--dump-prompt=<파일>` | `--persona=<식별자>`와 함께 쓴다. 그 캐릭터의 대화 시스템 글(인격 + 지문 지시 + 공통 경계, 기억 제외)을 파일로 쓰고 끝낸다. 창·서버·네트워크·키 없음. [인격 비교 확인](persona-compare.md) |
 | `--mock`, `--mock-fail` | `--data-dir`가 없으면 사용자 폴더를 읽거나 쓰지 않는다. 목록에는 내장 캐릭터만 보이고 선택은 저장하지 않으며 기억은 메모리에만 둔다(`--memory-dir`를 주면 그 폴더) |
 
@@ -93,10 +124,10 @@ build\suzune.exe --mock --data-dir=build\try-characters
 
 ## 검증
 
-자동 검사는 `character_tests`다(`build.cmd`가 실행한다). 임시 폴더의 팩, 합성 그림·기억, 가짜 HTTP 계층만 쓴다. 앱 확인 절차는 [검증 계획](verification.md#캐릭터-issue-64)에 있다.
+자동 검사는 `character_tests`(목록·전환·기억·더빙 설정·그림)와 `chatgpt_tests`(자동 생성, 가짜 API 응답)다(`build.cmd`가 실행한다). 임시 폴더의 팩, 합성 그림·기억, 가짜 HTTP 계층만 쓴다. 실제 검색·호출은 하지 않는다. 앱 확인 절차는 [검증 계획](verification.md#캐릭터-issue-64)에 있다.
 
 ## 한계
 
-- 캐릭터 가져오기·편집·삭제 화면, 저장 위치 설정, 다시 시작 없는 전환, 감정별 그림은 없다.
+- 캐릭터 편집·재생성·삭제 화면, 저장 위치 설정, 다시 시작 없는 전환, 감정별 그림은 없다. 자동 생성은 ChatGPT 공급자만 된다.
 - 설정 파일과 기억 파일에 잠금이 없다. 앱 두 개를 동시에 켜서 쓰는 경우는 고려하지 않았다.
-- 원작 대사·자막·대본은 수집하거나 인용하지 않는다.
+- 원작 대사·자막·대본은 수집하거나 인용하지 않는다. 자동 생성 결과가 이를 지키는지는 지시문에만 기대고 앱이 검사하지 않는다.

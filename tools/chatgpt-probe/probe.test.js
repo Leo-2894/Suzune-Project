@@ -10,7 +10,7 @@ const path = require('node:path');
 const util = require('node:util');
 const { run, ENDPOINTS, parseArgs, SENTENCE } = require('./probe.js');
 
-const PERSONA = path.join(__dirname, '..', '..', 'personas', 'suzune.txt');
+const PERSONA = path.join(__dirname, '..', '..', 'docs', 'reference', 'suzune-persona.txt');
 // 출력과 파일에 나타나면 안 되는 가짜 값
 const SECRET = {
   access: 'FAKEACCESS-9f1c2d7e5b8a4c36', refresh: 'FAKEREFRESH-1a2b3c4d5e6f7081', code: 'FAKECODE-77aa88bb99cc00dd',

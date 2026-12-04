@@ -309,7 +309,7 @@ test('시나리오 파일: 1~33 중 27건, 측정은 12건이고 호출 상한 �
 
 // PER-02(Issue #73): 시험 입력이 인격 파일(예시·행동 문장의 인용 포함)에 같거나 거의 같은 문장으로 있으면 외운 답을 재게 된다.
 test('시나리오 입력은 인격 파일에 같거나 거의 같은 문장으로 없다', () => {
-  const persona = fs.readFileSync(path.resolve(__dirname, '..', '..', 'personas', 'suzune.txt'), 'utf8');
+  const persona = fs.readFileSync(path.resolve(__dirname, '..', '..', 'docs', 'reference', 'suzune-persona.txt'), 'utf8');
   const body = persona.split('\n').filter((l) => !l.startsWith('#') && !l.startsWith('== ')).map((l) => l.replace(/^(사용자|스즈네): /, ''));
   // 비교 단위: 줄을 문장으로 나눈 것과 따옴표 안 인용
   const units = body.flatMap((l) => [...l.split(/(?<=[.?!])\s+/), ...[...l.matchAll(/'([^']+)'/g)].map((m) => m[1])]);
@@ -333,7 +333,7 @@ test('시나리오 입력은 인격 파일에 같거나 거의 같은 문장으�
 
 // Issue #73 명세 v2 C11: 가치관 구역은 600자 이내의 요약이다
 test('인격 파일의 가치관 구역은 600자 이내다', () => {
-  const persona = fs.readFileSync(path.resolve(__dirname, '..', '..', 'personas', 'suzune.txt'), 'utf8');
+  const persona = fs.readFileSync(path.resolve(__dirname, '..', '..', 'docs', 'reference', 'suzune-persona.txt'), 'utf8');
   const block = persona.split(/^\[가치관[^\n]*\n/m)[1]?.split(/^== /m)[0];
   assert.ok(block && block.trim(), '가치관 구역 없음');
   const chars = [...block.replace(/\n/g, '')].length;
