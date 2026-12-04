@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 #include "chat.hpp"
+#include "connection.hpp"
 #include "commands.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
@@ -105,6 +106,7 @@ struct CharacterHost {
     characters::Pick pick;
     characters::Restart restart;
     std::function<void()> quit;  // 응답을 보낸 뒤 이 실행을 끝낸다(새 실행이 이어받는다)
+    std::shared_ptr<connection::Connection> conn;  // 공급자 연결(Issue #77). 모의 모드는 없다
 };
 
 // 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
@@ -155,6 +157,10 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                                                                 : "{\"ok\":false,\"error\":\"" + jsonEscape(sw.error) + "\"}");
                 }
             }
+        } else if (r.method == "POST" && (r.path == "/api/connection" || r.path.rfind("/api/connection/", 0) == 0)) {  // 연결 화면. 화면이 보내는 값은 공급자·모델 이름뿐이다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!host.conn) respond(s, 400, json, R"({"ok":false,"error":"모의 모드에는 연결 화면이 없어."})");
+            else { int code = 200; const std::string out = host.conn->handle(r.path, r.body, code); respond(s, code == 200 ? 200 : code == 403 ? 403 : code == 404 ? 404 : 400, json, out); }
         } else if (r.method == "POST" && r.path == "/api/chat") {
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
@@ -231,6 +237,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
+    bool checkWebSearch = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -265,6 +272,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
+        else if (a == "--check-web-search") checkWebSearch = true;  // 개발용: ChatGPT 웹 검색 도구 허용 여부를 한 번 본다(Issue #77)
         else if (a == "--no-open") open = false;
         else if (a == "--console") {}  // 위에서 처리했다
         else if (a == "--devtools") devtools = true;
@@ -290,6 +298,21 @@ static int run(int argc, char** argv) {
         if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())).flush()) { std::fprintf(stderr, "시스템 글을 쓰지 못했어.\n"); return 1; }
         std::printf("시스템 글 %zu바이트를 썼어(기억 제외, 호출 없음).\n", text.size());
         return 0;
+    }
+    if (checkWebSearch) {  // 저장한 ChatGPT 연결과 모델로 API 요청 1회(갱신 토큰 교환은 인증 서버 1회 더). 답 글은 버리고 허용 여부와 코드만 적는다
+        namespace fs = std::filesystem;
+        fs::path root;
+        if (!dataDir.empty()) root = fs::u8path(dataDir);
+        else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
+        if (root.empty()) { std::fprintf(stderr, "사용자 폴더를 찾지 못했어.\n"); return 1; }
+        chatgpt::WinHttpWeb web;
+        chatgpt::Auth auth(web, root / L"chatgpt.dat");
+        const std::string model = characters::readSetting(root / L"settings.txt", "model");
+        chatgpt::Provider gpt(auth, web, PersonaState(), [model] { return chatgpt::safeCode(model) ? model : std::string(); });
+        chatgpt::Fail f;
+        if (gpt.checkWebSearch(f)) { std::printf("웹 검색 도구: 허용 (모델 %s, HTTP 200, response.completed)\n", model.c_str()); return 0; }
+        std::printf("웹 검색 도구: 거절 또는 실패 · %s\n", chatgpt::failText(f).c_str());
+        return 1;
     }
     if (restartFrom) relaunch::waitForPrevious(restartFrom);  // 이전 실행이 포트·단축키·음성 작업자를 놓은 뒤에 시작한다
     WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) { std::fprintf(stderr, "네트워크 초기화 실패\n"); return 1; }
@@ -329,8 +352,21 @@ static int run(int argc, char** argv) {
         return loadApiKey(envValue("OLLAMA_API_KEY"), root.empty() ? fs::path() : root / L"key.env");
     };
     std::shared_ptr<OllamaProvider> cloud;
+    std::shared_ptr<chatgpt::Provider> gpt;
+    auto web = std::make_shared<chatgpt::WinHttpWeb>();
+    std::shared_ptr<chatgpt::Auth> auth;
     if (mock) provider = std::make_shared<MockProvider>(fail);
-    else provider = cloud = std::make_shared<OllamaProvider>(http, apiKey, persona);
+    else {
+        cloud = std::make_shared<OllamaProvider>(http, apiKey, persona);
+        // 공급자 선택(Issue #77): 고른 공급자로만 보낸다. 사용자 폴더가 없으면 ChatGPT 연결은 쓸 수 없다(토큰을 저장할 곳이 없다).
+        if (!root.empty()) auth = std::make_shared<chatgpt::Auth>(*web, root / L"chatgpt.dat");
+        host->conn = std::make_shared<connection::Connection>(host->settings, cloud.get(), auth.get(), apiKey);
+        if (auth) {
+            gpt = std::make_shared<chatgpt::Provider>(*auth, *web, persona, [c = host->conn.get()] { return c->model(); });
+            host->conn->gpt = gpt.get();
+        }
+        provider = host->conn;
+    }
     const std::string token = randomToken();
     if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
     const std::string authority = "127.0.0.1:" + std::to_string(port);
@@ -351,6 +387,7 @@ static int run(int argc, char** argv) {
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     if (cloud) cloud->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
+    if (gpt) gpt->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     voice.runtime = kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME");
@@ -375,8 +412,9 @@ static int run(int argc, char** argv) {
     overlay::Overlay::Options overlayOptions;
     overlayOptions.hotkey = overlayHotkey; overlayOptions.mock = mock; overlayOptions.mockFail = fail;
     overlayOptions.tokens = [cmd] { return cmd->tokenTally(); };
-    if (!mock) overlayOptions.query = [apiKey] {
-        return overlay::queryBalance(apiKey, [](const std::string& auth) { WinHttpTransport t(WinHttpTransport::balanceTarget()); return t.get(auth); });
+    if (!mock) overlayOptions.query = [apiKey, conn = host->conn] {
+        if (conn && conn->provider() != "ollama") { overlay::BalanceResult r; r.err = overlay::BalanceError::NotOllama; return r; }  // ChatGPT 사용량은 표시하지 않는다
+        return overlay::queryBalance(apiKey, [](const std::string& authorization) { WinHttpTransport t(WinHttpTransport::balanceTarget()); return t.get(authorization); });
     };
     overlay::Overlay statusOverlay(std::move(overlayOptions));
     const std::string overlayNote = statusOverlay.start();
@@ -384,9 +422,10 @@ static int run(int argc, char** argv) {
     const auto fmLink = std::make_shared<fmwin::Link>();  // /fm: 서버 스레드와 앱 창을 잇는다
     const CharacterStatus who{chosen.choose ? std::string() : chosen.character.id, chosen.choose ? std::string() : chosen.character.name, chosen.note, chosen.choose, !cmd->blocked.empty()};
     const PersonaState shownPersona = chosen.choose ? PersonaState() : persona;  // 고르기 전에는 인격 오류가 아니다
-    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
+    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
         const std::string fmNote = fmwin::note(*fmLink);
-        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who);
+        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who,
+                          conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel));
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
     const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -399,7 +438,7 @@ static int run(int argc, char** argv) {
     };
     host->quit = [quit, window] { SetEvent(quit); if (const HWND h = *window) PostMessageW(h, shell::kQuitMessage, 0, 0); };
     const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
-    const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "Ollama Cloud gpt-oss:120b";
+    const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "실제 호출 · 공급자는 연결 화면에서 고른 것";
     // 서버: 연결을 받아 스레드 하나씩 처리한다. 셸이 있으면 별도 스레드에서, 없으면 이 스레드에서 돈다.
     auto serve = [l, provider, authority, token, webDir, status, avatar, cmd, host] {
         for (;;) {

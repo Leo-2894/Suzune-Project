@@ -325,6 +325,59 @@
     add("result", "시스템 안내", "캐릭터를 바꾸려고 앱을 다시 시작하는 중이야. 이 창이 남아 있으면 닫아.");
     if (!window.chrome?.webview) window.close();
   }
+  // ---- 연결 화면(Issue #77): 공급자 선택, ChatGPT 로그인·해제, 모델 선택. 앱은 권장만 표시한다 ----
+  const connDialog = $("connection-dialog");
+  let connPoll = null;
+  const providerNames = { ollama: "Ollama Cloud", chatgpt: "ChatGPT 구독" };
+  const keyText = { ok: "있음", missing: "없음(환경 변수 OLLAMA_API_KEY 또는 key.env)", bad: "형식 오류" };
+  const gptText = { none: "연결 안 됨", stored: "저장된 연결 있음(첫 요청 때 갱신)", connected: "연결됨", broken: "저장 파일을 읽지 못함(해제 뒤 다시 로그인)", login: "로그인 중(브라우저 확인)", unavailable: "이 실행에서는 쓸 수 없음" };
+  function choice(label, detail, current, onClick) {
+    const li = document.createElement("li"), b = document.createElement("button"); b.type = "button";
+    if (current) b.setAttribute("aria-current", "true");
+    b.append(span("span", label), span("small", detail)); b.addEventListener("click", onClick);
+    li.appendChild(b); return li;
+  }
+  function renderConnection(j) {
+    const note = $("connection-note");
+    if (!j.ok) { note.hidden = false; note.textContent = j.error || "연결 정보를 받지 못했어."; return; }
+    const list = $("provider-list"); list.replaceChildren();
+    for (const id of ["ollama", "chatgpt"]) {
+      const detail = id === "ollama" ? "모델 " + j.ollama.model + " · 키 " + (keyText[j.ollama.key] || j.ollama.key) : "브라우저에서 로그인 · " + (gptText[j.chatgpt.state] || j.chatgpt.state);
+      list.appendChild(choice(providerNames[id] + (id === j.recommended ? " (권장)" : ""), (id === j.provider ? "사용 중 · " : "") + detail, id === j.provider,
+                              () => connAction("/api/connection/provider", id)));
+    }
+    const g = j.chatgpt;
+    $("chatgpt-box").hidden = j.provider !== "chatgpt";
+    $("chatgpt-state").textContent = "상태: " + (gptText[g.state] || g.state) + " · 모델: " + (g.model || "미선택");
+    $("chatgpt-login").disabled = g.state === "login" || g.state === "unavailable";
+    $("chatgpt-models").disabled = g.state !== "connected" && g.state !== "stored";
+    $("chatgpt-logout").disabled = g.state === "unavailable";
+    const models = $("model-list"); models.replaceChildren();
+    for (const m of g.models) models.appendChild(choice(m, (m === g.model ? "사용 중" : "") + (m === g.recommendedModel ? (m === g.model ? " · " : "") + "권장(목록의 첫 모델)" : ""), m === g.model,
+                                                        () => connAction("/api/connection/model", m)));
+    note.textContent = j.note || ""; note.hidden = !j.note;
+    clearTimeout(connPoll);
+    if (g.state === "login" && connDialog.open) connPoll = setTimeout(() => connAction("/api/connection", ""), 1500);
+  }
+  async function connAction(path, body) {
+    let j;
+    try { j = await post(path, body); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    renderConnection(j);
+    if (j.ok && path !== "/api/connection") loadStatus();
+  }
+  async function openConnection() {
+    if (busy || restarting || connDialog.open || charDialog.open || confirmDialog.open) return;
+    await connAction("/api/connection", "");
+    if (!connDialog.open) connDialog.showModal();
+  }
+  $("settings-button").addEventListener("click", openConnection);
+  $("connection-close").addEventListener("click", () => { clearTimeout(connPoll); connDialog.close(); });
+  $("chatgpt-login").addEventListener("click", () => connAction("/api/connection/login", ""));
+  $("chatgpt-models").addEventListener("click", () => connAction("/api/connection/models", ""));
+  $("chatgpt-logout").addEventListener("click", () => {
+    if (confirm("앱에 저장한 ChatGPT 토큰과 등록 정보를 지울까? ChatGPT 설정의 연결된 앱에서도 따로 해제해야 해.")) connAction("/api/connection/disconnect", "");
+  });
+
   charOpen.addEventListener("click", openCharacters);
   $("character-close").addEventListener("click", () => charDialog.close());
   $("confirm-cancel").addEventListener("click", () => { pendingId = ""; confirmDialog.close(); });
@@ -356,9 +409,10 @@
       const memoryNote = saved ? "대화 전체는 저장하지 않고, 중요한 기억 항목만 이 PC에 암호화해 저장합니다" + (live ? "(대화할 때 함께 전송)" : "") + ". /mem으로 보고 지웁니다."
                        : s.memory === "volatile" ? "대화는 저장하지 않고, 기억 항목은 메모리에만 있어 앱을 끄면 사라집니다."
                        : "대화는 저장하지 않으며, 지금은 기억을 쓰지 않습니다.";
-      $("welcome-note").textContent = (live ? "대화는 Ollama Cloud(" + s.model + ")로 전송됩니다. " : "모의 모드입니다. 대화는 어디로도 전송되지 않습니다. ") + memoryNote;
-      $("private-label").replaceChildren(live ? "OLLAMA CLOUD" : "MOCK MODE", document.createElement("br"), saved ? "ENCRYPTED MEMORY" : "UNSAVED SESSION");
-      $("footnote-text").textContent = live ? "Ollama Cloud로 전송 · " + (saved ? "기억 항목만 이 PC에 저장" : "저장 없음") + " · Powered by " + s.model
+      const via = s.provider === "chatgpt" ? "ChatGPT" : s.provider === "ollama" ? "Ollama Cloud" : "";  // 연결 화면에서 고른 공급자(Issue #77)
+      $("welcome-note").textContent = (!live ? "모의 모드입니다. 대화는 어디로도 전송되지 않습니다. " : via ? "대화는 " + via + "(" + s.model + ")로 전송됩니다. " : "공급자를 아직 고르지 않아 대화를 보내지 않습니다. ⚙에서 고르세요. ") + memoryNote;
+      $("private-label").replaceChildren(live ? (via ? via.toUpperCase() : "NO PROVIDER") : "MOCK MODE", document.createElement("br"), saved ? "ENCRYPTED MEMORY" : "UNSAVED SESSION");
+      $("footnote-text").textContent = live ? (via ? via + "로 전송 · " : "공급자 미선택 · ") + (saved ? "기억 항목만 이 PC에 저장" : "저장 없음") + " · Powered by " + s.model
                                             : "모의 모드 · 전송 없음 · " + (saved ? "기억 항목만 저장" : "저장 없음");
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
       const who = s.character || {};
@@ -366,6 +420,7 @@
       showError([s.personaError, who.note, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
       buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
       if (choosing) openCharacters();
+      else if (live && !s.provider) openConnection();  // 처음 실행하거나 공급자를 고르지 않았으면 연결 화면을 연다
     } catch (_) {
       $("connection-dot").className = "dot offline"; $("connection").textContent = "연결 끊김";
     }

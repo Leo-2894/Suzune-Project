@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 
 constexpr const char* kSuzune = "suzune";
 constexpr size_t kMaxNameChars = 40;       // 화면에 보이는 이름의 글자 수
-constexpr size_t kMaxSettingsBytes = 256;  // 설정 파일은 "character=<식별자>" 한 줄이다
+constexpr size_t kMaxSettingsBytes = 1024;  // 설정 파일은 "키=값" 줄들이다(character, provider, model)
 constexpr const char* kChooseFirst = "먼저 캐릭터를 골라 줘. 이름 옆의 '캐릭터' 단추에서 고를 수 있어.";
 constexpr const char* kNoVoice = "이 캐릭터는 음성이 없어. 일본어 더빙은 내장 스즈네만 해.";
 
@@ -97,7 +97,9 @@ inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
 // ---- 선택 저장 ----
 enum class Saved { None, Ok, Broken };
 
-inline Saved readSelection(const fs::path& file, std::string& id) {
+// 설정 파일을 "키=값" 줄들로 읽는다(Issue #77 에서 provider·model 줄이 늘었다). 크기를 넘거나 '=' 없는 줄이 있으면 Broken.
+inline Saved readSettings(const fs::path& file, std::vector<std::pair<std::string, std::string>>& kv) {
+    kv.clear();
     std::error_code ec;
     if (file.empty() || (!fs::exists(file, ec) && !ec)) return Saved::None;
     std::ifstream f(file, std::ios::binary);
@@ -105,27 +107,58 @@ inline Saved readSelection(const fs::path& file, std::string& id) {
     std::string data(kMaxSettingsBytes + 1, '\0');
     f.read(data.data(), static_cast<std::streamsize>(data.size()));
     data.resize(static_cast<size_t>(f.gcount()));
-    if (data.size() > kMaxSettingsBytes || data.compare(0, 10, "character=") != 0) return Saved::Broken;
-    std::string value = data.substr(10, data.find('\n') == std::string::npos ? std::string::npos : data.find('\n') - 10);
-    if (!value.empty() && value.back() == '\r') value.pop_back();
-    if (!validUtf8(value) || !validPersonaName(value)) return Saved::Broken;
-    id = value; return Saved::Ok;
+    if (data.size() > kMaxSettingsBytes) return Saved::Broken;
+    for (size_t pos = 0; pos < data.size();) {
+        size_t end = data.find('\n', pos); if (end == std::string::npos) end = data.size();
+        std::string line = data.substr(pos, end - pos); pos = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || eq == 0) return Saved::Broken;
+        kv.emplace_back(line.substr(0, eq), line.substr(eq + 1));
+    }
+    return Saved::Ok;
 }
 
-// 임시 파일에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일은 그대로다.
-inline bool writeSelection(const fs::path& file, const std::string& id) {
+// 키의 값. 없거나 파일을 읽지 못하면 빈 문자열
+inline std::string readSetting(const fs::path& file, const std::string& key) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    if (readSettings(file, kv) != Saved::Ok) return {};
+    for (const auto& p : kv) if (p.first == key) return p.second;
+    return {};
+}
+
+inline Saved readSelection(const fs::path& file, std::string& id) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    const Saved s = readSettings(file, kv);
+    if (s != Saved::Ok) return s;
+    const auto it = std::find_if(kv.begin(), kv.end(), [](const auto& p) { return p.first == "character"; });
+    if (it == kv.end()) return Saved::None;
+    if (!validUtf8(it->second) || !validPersonaName(it->second)) return Saved::Broken;
+    id = it->second; return Saved::Ok;
+}
+
+// 한 키만 바꾸고 다른 줄은 둔다(읽지 못하는 파일이면 그 키 줄만 새로 쓴다). 임시 파일에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일은 그대로다.
+inline bool writeSetting(const fs::path& file, const std::string& key, const std::string& value) {
+    std::vector<std::pair<std::string, std::string>> kv;
+    readSettings(file, kv);
+    bool found = false;
+    for (auto& p : kv) if (p.first == key) { p.second = value; found = true; }
+    if (!found) kv.emplace_back(key, value);
     std::error_code ec;
     if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
     fs::path temp = file; temp += L".tmp";
     {
         std::ofstream f(temp, std::ios::binary | std::ios::trunc);
-        f << "character=" << id << "\n";
+        for (const auto& p : kv) f << p.first << "=" << p.second << "\n";
         f.close();
         if (!f) { DeleteFileW(temp.c_str()); return false; }
     }
     if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(temp.c_str()); return false; }
     return true;
 }
+
+inline bool writeSelection(const fs::path& file, const std::string& id) { return writeSetting(file, "character", id); }
 
 // ---- 이번 실행의 캐릭터 ----
 struct Pick {

@@ -12,16 +12,16 @@ inline std::string commandsJson() {
     return s + "]";
 }
 
-// mode: "live"(Ollama Cloud) | "mock" | "mock-fail". persona 는 live 에서만 의미가 있다.
+// mode: "live"(실제 호출) | "mock" | "mock-fail". persona 는 live 에서만 의미가 있다. provider·model 은 live 에서 고른 공급자("ollama"|"chatgpt"|"")와 상태줄의 모델 이름이다.
 // overlayNote: 상태 오버레이의 단축키를 등록하지 못했을 때의 안내(정상이면 빈 문자열). 화면이 오류 줄에 보인다.
 // memory: 화면의 저장 설명이 실제 동작을 따르도록 "file" | "volatile" | "broken" | "unavailable" 과, 기억을 못 쓰는 이유를 알려 준다.
 // who: 화면이 보일 캐릭터(Issue #64). choose 이면 아직 고르지 않았고, note 는 저장한 선택을 쓰지 못한 이유다. blocked 이면 기억은 "off" 다.
 struct CharacterStatus { std::string id, name, note; bool choose = false, blocked = false; };
 
 inline std::string statusJson(const std::string& mode, const PersonaState& persona, const AvatarInfo& avatar = AvatarInfo(), bool avatarOn = true, const std::string& overlayNote = std::string(), MemoryStore::State memory = MemoryStore::State::Volatile,
-                              const CharacterStatus& who = CharacterStatus()) {
+                              const CharacterStatus& who = CharacterStatus(), const std::string& provider = "ollama", const std::string& model = kOllamaModel) {
     const bool live = mode == "live";
-    std::string s = "{\"ok\":true,\"mode\":\"" + jsonEscape(mode) + "\",\"model\":\"" + (live ? kOllamaModel : "mock") + "\"";
+    std::string s = "{\"ok\":true,\"mode\":\"" + jsonEscape(mode) + "\",\"model\":\"" + (live ? jsonEscape(model) : std::string("mock")) + "\"";
     s += ",\"maxInputBytes\":" + std::to_string(kMaxInputBytes);
     s += ",\"persona\":\"" + jsonEscape(live && persona.ok() ? persona.name : std::string()) + "\"";
     s += ",\"personaError\":\"" + jsonEscape(live && !persona.ok() ? personaErrorText(persona.err) : std::string()) + "\"";
@@ -37,6 +37,7 @@ inline std::string statusJson(const std::string& mode, const PersonaState& perso
     s += std::string(",\"memory\":\"") + (who.blocked ? "off" : memory == M::Broken ? "broken" : memory == M::Unavailable ? "unavailable" : memory == M::Volatile ? "volatile" : "file") + "\"";
     s += ",\"memoryNote\":\"" + jsonEscape(unusable ? MemoryStore::problem(memory) : std::string()) + "\"";
     s += ",\"character\":{\"id\":\"" + jsonEscape(who.id) + "\",\"name\":\"" + jsonEscape(who.name) + "\",\"choose\":" + (who.choose ? "true" : "false") + ",\"note\":\"" + jsonEscape(who.note) + "\"}";
+    s += ",\"provider\":\"" + jsonEscape(live ? provider : std::string()) + "\"";  // live 에서 "" 이면 공급자를 아직 고르지 않았다(Issue #77)
     s += ",\"commands\":" + commandsJson() + "}";
     return s;
 }
