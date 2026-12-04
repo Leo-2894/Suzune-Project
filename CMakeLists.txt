@@ -101,3 +101,8 @@ set_tests_properties(overlay_window_tests PROPERTIES TIMEOUT 60)
 add_executable(transport_tests tests/transport_tests.cpp)
 target_link_libraries(transport_tests PRIVATE ws2_32 winhttp)
 add_test(NAME transport_tests COMMAND transport_tests)
+# ChatGPT 공급자·연결(Issue #77): 가짜 인증·API 계층과 127.0.0.1 콜백만 쓴다. 실제 ChatGPT·Ollama 를 부르지 않는다.
+add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
+target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas")
+add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
+set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)

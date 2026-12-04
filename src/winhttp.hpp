@@ -46,12 +46,17 @@ public:
     // 잔액 조회(상태 오버레이)의 보낼 곳: https://ollama.com/api/balance, 전체 제한 15초. 리디렉션은 아래 전송에서 따라가지 않는다.
     static Target balanceTarget() { Target t; t.path = L"/api/balance"; t.timeoutMs = 15000; return t; }
 
-    HttpResponse post(const std::string& authorization, const std::string& jsonBody) override { return exchange(L"POST", authorization, jsonBody); }
+    HttpResponse post(const std::string& authorization, const std::string& jsonBody) override { return exchange(L"POST", authHeaders(authorization, jsonBody), jsonBody); }
     // 본문 없는 GET. 같은 시간 상한·리디렉션 금지를 쓴다.
-    HttpResponse get(const std::string& authorization) { return exchange(L"GET", authorization, std::string()); }
+    HttpResponse get(const std::string& authorization) { return exchange(L"GET", authHeaders(authorization, std::string()), std::string()); }
+    // 헤더를 호출한 쪽이 정하는 요청(Issue #77, ChatGPT). headers 는 "이름: 값" 줄들(\r\n 구분, ASCII). 값은 기록·출력하지 않는다.
+    HttpResponse request(const wchar_t* method, const std::string& headers, const std::string& body) { return exchange(method, headers, body); }
 
 private:
-    HttpResponse exchange(const wchar_t* method, const std::string& authorization, const std::string& jsonBody) {
+    static std::string authHeaders(const std::string& authorization, const std::string& jsonBody) {
+        return (jsonBody.empty() ? std::string() : std::string("Content-Type: application/json\r\n")) + "Authorization: " + authorization;
+    }
+    HttpResponse exchange(const wchar_t* method, const std::string& hdr, const std::string& jsonBody) {
         using E = HttpResponse::Err;
         HttpResponse out;
         auto g = std::make_shared<Guard>();
@@ -73,8 +78,7 @@ private:
         if (!g->reg(1, WinHttpConnect(g->get(0), target.host.c_str(), target.port, 0))) return fail(GetLastError());
         if (!g->reg(2, WinHttpOpenRequest(g->get(1), method, target.path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, target.secure ? WINHTTP_FLAG_SECURE : 0))) return fail(GetLastError());
 
-        std::string hdr = (jsonBody.empty() ? std::string() : std::string("Content-Type: application/json\r\n")) + "Authorization: " + authorization;
-        std::wstring whdr(hdr.size(), L'\0');  // 헤더는 ASCII 만 온다(공급자가 키 문자를 검사한다)
+        std::wstring whdr(hdr.size(), L'\0');  // 헤더는 ASCII 만 온다(공급자가 키·토큰 문자를 검사한다)
         for (size_t i = 0; i < hdr.size(); ++i) whdr[i] = static_cast<wchar_t>(static_cast<unsigned char>(hdr[i]));
         // 본문을 SendRequest 에 함께 넘기면 그 호출 안에서 응답까지 기다리는 것이 실측되어, 헤더만 보내고 본문은 WriteData 로 따로 쓴다.
         HINTERNET req = g->get(2); if (!req) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
@@ -95,6 +99,11 @@ private:
         if (WinHttpQueryHeaders(req, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_HEADER_NAME_BY_INDEX, retry, &rsz, WINHTTP_NO_HEADER_INDEX)) {
             long v = 0; size_t n = 0; while (n < 10 && retry[n] >= L'0' && retry[n] <= L'9') v = v * 10 + (retry[n++] - L'0');
             if (n > 0 && n < 10 && retry[n] == 0) out.retryAfterSec = v;
+        }
+        if (out.status >= 300 && out.status < 400) {  // 리디렉션은 따라가지 않고 위치만 알린다(로그인 시험의 가짜 브라우저가 쓴다)
+            wchar_t loc[2048]{}; DWORD lsz = sizeof loc - sizeof(wchar_t);
+            if ((req = g->get(2)) && WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &lsz, WINHTTP_NO_HEADER_INDEX))
+                for (const wchar_t* w = loc; *w; ++w) out.location += *w < 0x80 ? static_cast<char>(*w) : '?';
         }
         for (;;) {
             if (!(req = g->get(2))) { out.err = E::Timeout; out.status = 0; out.body.clear(); return out; }  // 본문을 읽는 도중 마감: 시간 초과

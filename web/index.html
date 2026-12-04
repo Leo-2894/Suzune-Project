@@ -14,7 +14,7 @@
   <main class="terminal-window" aria-label="Suzune 채팅">
     <header class="titlebar">
       <div class="window-title"><span class="terminal-icon" aria-hidden="true">&gt;_</span><span>SUZUNE<span id="title-separator" class="title-separator" hidden> / </span><span id="title-name"></span></span></div>
-      <div class="window-actions"><button id="fm-close" type="button" class="fm-close" title="원래 창으로 돌아가기 (/fm, /n)">원래 창</button><button id="settings-button" type="button" class="soon" disabled aria-disabled="true" aria-label="설정 (준비 중)" title="설정 · 준비 중">⚙</button><button id="help-button" type="button" class="soon" disabled aria-disabled="true" aria-label="명령 도움말 (준비 중)" title="명령 도움말 · 준비 중">?</button><button id="close-button" type="button" class="soon" disabled aria-disabled="true" aria-label="세션 종료 (준비 중)" title="세션 종료 · 준비 중">×</button></div>
+      <div class="window-actions"><button id="fm-close" type="button" class="fm-close" title="원래 창으로 돌아가기 (/fm, /n)">원래 창</button><button id="settings-button" type="button" aria-haspopup="dialog" aria-label="연결 (공급자·모델)" title="연결 · 공급자와 모델 고르기">⚙</button><button id="help-button" type="button" class="soon" disabled aria-disabled="true" aria-label="명령 도움말 (준비 중)" title="명령 도움말 · 준비 중">?</button><button id="close-button" type="button" class="soon" disabled aria-disabled="true" aria-label="세션 종료 (준비 중)" title="세션 종료 · 준비 중">×</button></div>
     </header>
     <section class="session-bar" aria-label="세션 상태">
       <div><span id="connection-dot" class="dot"></span><span id="connection">연결 중</span><span class="divider">/</span><span id="model">-</span></div>
@@ -51,6 +51,18 @@
     <p id="confirm-target"></p>
     <p id="confirm-text" class="character-note">화면의 대화와 대화 흐름이 지워지고 앱이 다시 시작된다. 기억은 캐릭터별로 보관된다.</p>
     <div class="dialog-actions"><button id="confirm-cancel" type="button" autofocus>취소</button><button id="confirm-ok" type="button">바꾸기</button></div>
+  </dialog>
+  <dialog id="connection-dialog" class="character-dialog" aria-labelledby="connection-title">
+    <h2 id="connection-title">연결</h2>
+    <p class="character-note">대화를 보낼 공급자를 골라. 앱은 권장만 표시하고 대신 고르지 않아. 실패해도 다른 공급자로 바꾸지 않아.</p>
+    <ul id="provider-list" class="character-list"></ul>
+    <div id="chatgpt-box" hidden>
+      <p id="chatgpt-state" class="character-note"></p>
+      <div class="dialog-actions"><button id="chatgpt-login" type="button">ChatGPT 로그인</button><button id="chatgpt-models" type="button">모델 목록 불러오기</button><button id="chatgpt-logout" type="button">연결 해제</button></div>
+      <ul id="model-list" class="character-list"></ul>
+    </div>
+    <p id="connection-note" class="character-note" role="status" hidden></p>
+    <div class="dialog-actions"><button id="connection-close" type="button">닫기</button></div>
   </dialog>
   <aside class="desktop-caption" aria-hidden="true"><span>SUZUNE / CHAT</span><span id="clock">--:--</span></aside>
 </body>

@@ -161,10 +161,11 @@ inline bool parseBalance(const std::string& body, BalanceData& out) {
     return true;
 }
 
-enum class BalanceError { None, NoKey, BadKey, Auth, Suspended, RateLimited, Server, Network, Format };
+enum class BalanceError { None, NoKey, BadKey, Auth, Suspended, RateLimited, Server, Network, Format, NotOllama };
 
 inline std::string balanceErrorText(BalanceError e) {
     switch (e) {
+        case BalanceError::NotOllama: return "정보 없음(Ollama 를 쓰지 않음)";  // ChatGPT 사용량은 표시하지 않는다(Issue #77)
         case BalanceError::NoKey: return "키 없음";
         case BalanceError::BadKey: return "키 형식 오류";
         case BalanceError::Auth: return "인증 실패";

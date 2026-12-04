@@ -38,7 +38,7 @@
 body.fm{display:block;height:100dvh;min-height:0;padding:0;overflow:hidden;background:var(--panel);background-image:none}
 body.fm .workspace{display:block;height:100dvh;max-width:none}
 body.fm .workspace .terminal-window{width:100%!important;min-width:0;height:100dvh;aspect-ratio:auto;border-radius:0;box-shadow:none}
-body.fm :is(.session-bar,.identity,.quick-commands,.composer-meta,.footnote,.avatar-panel,.desktop-caption,.welcome,.scroll-bottom,.window-actions .soon,#mic-button,.entry:not(.fm-last)){display:none!important}
+body.fm :is(.session-bar,.identity,.quick-commands,.composer-meta,.footnote,.avatar-panel,.desktop-caption,.welcome,.scroll-bottom,.window-actions .soon,#settings-button,#mic-button,.entry:not(.fm-last)){display:none!important}
 body.fm .titlebar{height:28px;min-height:28px}
 body.fm .window-title{font-size:10px}
 body.fm .title-separator{display:inline}
