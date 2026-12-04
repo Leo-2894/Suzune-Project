@@ -410,7 +410,7 @@ int main() {
 
         // GEN-03: 지시문 파일에 특정 캐릭터 내용이 없다
         std::string instr; CHECK(generator::readInstructions(g.instructions, instr));
-        for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘"}) CHECK(!has(instr, w));
+        for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘", "AI 캐릭터"}) CHECK(!has(instr, w));
         CHECK(has(instr, "인용") && has(instr, "미성년") && has(instr, "== sources ==") && has(instr, "== dub =="));
 
         // GEN-01: 이름·작품명으로 만들면 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
@@ -426,7 +426,9 @@ int main() {
         json::Value body; CHECK(json::parse(lastBody, body));
         CHECK(body.str("instructions") == instr && body.get("tools") && body.get("tools")->items.size() == 1 && body.get("tools")->items[0].str("type") == "web_search");
         CHECK(body.get("input") && body.get("input")->items.size() == 1 && body.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품" && !body.get("store")->b);
-        CHECK(!has(lastBody, "인격 글") && !has(lastBody, "더빙 말투") && !has(lastBody, jsonEscape(kBoundaryInstruction)) && !has(lastBody, "developer"));
+        // 고정 지시문 자체는 위에서 일치를 봤으니 빼고, 나머지에 대화용 인격 지시가 섞였는지 본다
+        std::string rest = lastBody; { const std::string e = jsonEscape(instr); const size_t at = rest.find(e); CHECK(at != std::string::npos); if (at != std::string::npos) rest.erase(at, e.size()); }
+        CHECK(!has(rest, "인격 글") && !has(rest, "더빙 말투") && !has(rest, jsonEscape(kBoundaryInstruction)) && !has(rest, "developer"));
         // 바로 그 캐릭터로 바꿀 수 있다(기존 전환 규칙)
         { CommandContext ctx; std::vector<std::string> started;
           const characters::Switch sw = characters::change(ctx, cat, characters::pick(cat, "garam", {}), rig.settings, "하늘빛", [&](const std::string& id, const std::function<bool()>& commit) { if (!commit()) return false; started.push_back(id); return true; });
