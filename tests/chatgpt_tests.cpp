@@ -216,6 +216,23 @@ int main() {
         CHECK(!has(text, "secret text") && !has(text, kEmail));  // 서버 설명 글은 보이지 않는다
     }
 
+    // ---- 로그인 중 연결 해제: 콜백을 받은 뒤(ID 토큰 확인 중)에 해제해도 다시 저장하지 않고, 대기 중 해제는 해제 사유로 끝난다 ----
+    {
+        Rig rig("cancel_after_callback"); Login L; L.signer = &rsa; rig.routes(L, rsa.jwk);
+        const auto jwks = rig.web.routes["http://auth.test/jwks"];
+        rig.web.routes["http://auth.test/jwks"] = [&](const Req& r) { CHECK(rig.auth->disconnect()); return jwks(r); };
+        Fail f; CHECK(!rig.auth->login(f) && f.reason == "login_cancelled");
+        CHECK(!fs::exists(rig.file) && rig.auth->state() == chatgpt::Auth::State::None);
+        CHECK(rig.web.count("http://api.test/models") + rig.web.count("http://api.test/responses") == 0);
+    }
+    {
+        Rig rig("cancel_waiting"); Login L; L.signer = &rsa; L.browserSilent = true; rig.routes(L, rsa.jwk);
+        std::thread t([&] { Sleep(300); rig.auth->disconnect(); });
+        Fail f; CHECK(!rig.auth->login(f) && f.reason == "login_cancelled");
+        t.join();
+        CHECK(!fs::exists(rig.file) && rig.auth->state() == chatgpt::Auth::State::None);
+    }
+
     // ---- CGP-02·03: 다시 시작해도 재로그인 없이 연결되고, 고른 모델로 대화·번역이 간다. 선택은 settings.txt 에 남는다 ----
     {
         Rig rig("restart"); Login L; L.signer = &rsa; rig.routes(L, rsa.jwk);

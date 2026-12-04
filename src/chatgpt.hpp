@@ -191,6 +191,7 @@ inline std::string reasonText(const std::string& reason) {
         {"authorization_error", "로그인·허용 화면이 오류를 돌려줬어."},
         {"state_mismatch", "확인 실패(state): 이번 로그인이 보낸 요청의 응답이 아니야."},
         {"login_timeout", "시간 초과: 정해진 시간 안에 브라우저에서 응답이 없었어."},
+        {"login_cancelled", "로그인을 멈췄어: 연결 해제가 눌렸어. 저장한 것은 없어."},
         {"registration_incomplete", "등록 미완료: 발급 client ID 가 오지 않았어."},
         {"client_id_mismatch", "확인 실패: 저장한 client ID 와 다른 값이 왔어."},
         {"code_missing", "인증 코드가 오지 않았어."},
@@ -462,7 +463,8 @@ public:
         const std::string authorizeUrl = ep_.authorize + "?" + form(p);
         openBrowser("http://127.0.0.1:" + std::to_string(lb.port()) + start);
         std::string raw;
-        if (!lb.wait(start, authorizeUrl, loginTimeoutMs, raw, &cancelLogin)) { fail = {"login_timeout"}; return false; }
+        if (!lb.wait(start, authorizeUrl, loginTimeoutMs, raw, &cancelLogin)) { fail = {cancelLogin ? "login_cancelled" : "login_timeout"}; return false; }
+        if (cancelLogin) { fail = {"login_cancelled"}; return false; }
         const Query q = parseQuery(raw);
         if (q.get("state") != state) { fail = {"state_mismatch"}; return false; }
         if (const std::string* e = q.find("error")) { fail = {*e == "access_denied" ? "access_denied" : "authorization_error", safe(*e)}; return false; }
@@ -472,7 +474,7 @@ public:
         const std::string clientId = saved.client.empty() ? *issued : saved.client;
         const std::string code = q.get("code");
         if (code.empty() || code.size() > 4096) { fail = {"code_missing"}; return false; }
-        if (saved.client.empty()) { saved.client = clientId; if (!writeSaved(file_, saved)) { fail = {"store_write"}; return false; } }
+        if (saved.client.empty()) { saved.client = clientId; std::lock_guard<std::mutex> lk(mu_); if (!storeUnlessCancelled(saved, fail)) return false; }
 
         Tokens t;
         if (!exchange({{"grant_type", "authorization_code"}, {"client_id", clientId}, {"code", code}, {"code_verifier", verifier}, {"redirect_uri", redirect}, {"resource", kResource}}, true, t, fail)) return false;
@@ -483,8 +485,9 @@ public:
         const std::string problem = checkIdToken(t.id, keys ? *keys : json::Value(), ep_.issuer, clientId, nonce, now());
         if (!problem.empty()) { fail = {"id_token_invalid", problem}; return false; }
         if (!hasPlanScope(t.scope)) { fail = {"scope_missing"}; return false; }
-        if (!t.refresh.empty()) { saved.refresh = t.refresh; if (!writeSaved(file_, saved)) { fail = {"store_write"}; return false; } }
         std::lock_guard<std::mutex> lk(mu_);
+        if (t.refresh.empty() && cancelLogin) { fail = {"login_cancelled"}; return false; }
+        if (!t.refresh.empty()) { saved.refresh = t.refresh; if (!storeUnlessCancelled(saved, fail)) return false; }
         access_ = t.access; accessUntil_ = now() + (t.expiresIn > 120 ? t.expiresIn - 60 : 60);
         return true;
     }
@@ -525,6 +528,12 @@ public:
 
 private:
     struct Tokens { std::string access, id, refresh, scope; long long expiresIn = 0; };
+    // mu_ 를 잡은 채 부른다. disconnect 는 cancelLogin 을 세운 뒤 mu_ 를 잡으므로, 여기서 취소가 아니면 해제의 파일 삭제가 항상 이 쓰기 뒤에 온다.
+    bool storeUnlessCancelled(const Saved& s, Fail& fail) {
+        if (cancelLogin) { fail = {"login_cancelled"}; return false; }
+        if (!writeSaved(file_, s)) { fail = {"store_write"}; return false; }
+        return true;
+    }
     static bool hasPlanScope(const std::string& scope) {
         for (size_t pos = 0; pos <= scope.size();) {
             size_t end = scope.find(' ', pos); if (end == std::string::npos) end = scope.size();
