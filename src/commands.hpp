@@ -34,6 +34,7 @@ inline const std::vector<Command>& commandTable() {
         {"/reset", {"/초기화"}, "최근 대화 맥락을 지워(경고 뒤 `확인` 입력이 필요해). 저장한 기억은 지우지 않아.", true, ""},
         {"/mem", {"/기억"}, "저장한 기억을 보여 줘. `/mem del 번호`는 하나, `/mem clear`는 모두 지워(경고 뒤 `확인`).", true, ""},
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
+        {"/cal", {"/보정"}, "지금 캐릭터의 보정 대화 창을 열어(추가한 캐릭터만, ChatGPT 연결 필요). 한 회차 10문항, 호출 약 12회.", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
         {"/search", {"/검색"}, "웹검색에 특화된 모드.", false, "웹 검색 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
@@ -342,6 +343,12 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         ctx.dub.cancel();
         return stopped(sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 대화 원문은 저장하지 않아서 앱을 다시 실행해도 맥락은 사라져. 저장한 기억은 지우지 않아(`/mem clear`로 지워).\n"
                    "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야."));
+    }
+    if (n == "/cal") {  // 보정 대화(Issue #81)는 화면의 창에서 진행한다. 여기서는 모델을 부르지 않는다
+        if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
+        ChatResult r = sys("보정 대화 창을 열어. 추가한 캐릭터만 보정할 수 있고, 한 회차는 10문항에 호출 약 12회야.");
+        r.calibrate = true;
+        return r;
     }
     if (n == "/debug") {
         DebugSave d = saveDebugFile(ctx.info.debugDir, ctx.fileStamp(), debugMarkdown(ctx));

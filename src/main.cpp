@@ -27,6 +27,7 @@
 #include "kokoro.hpp"
 #include "characters.hpp"
 #include "generator.hpp"
+#include "calibration.hpp"
 #include "restart.hpp"
 
 namespace {
@@ -109,6 +110,7 @@ struct CharacterHost {
     std::function<void()> quit;  // 응답을 보낸 뒤 이 실행을 끝낸다(새 실행이 이어받는다)
     std::shared_ptr<connection::Connection> conn;  // 공급자 연결(Issue #77). 모의 모드는 없다
     std::shared_ptr<generator::Generator> gen;     // 기초 인격 자동 생성(Issue #79). 모의 모드는 없다
+    std::shared_ptr<calibration::Calibrator> cal;  // 보정 대화(Issue #81). 모의 모드는 없다
 };
 
 // 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
@@ -155,6 +157,10 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
                         o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + "}" : "{\"ok\":false,\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
+        } else if (r.method == "POST" && r.path.rfind("/api/calibration/", 0) == 0) {  // 보정 대화. 화면이 보내는 값은 캐릭터 식별자, 채점, "이 캐릭터라면" 한 줄뿐이다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!host.cal) respond(s, 400, json, R"({"ok":false,"error":"모의 모드에서는 보정 대화를 할 수 없어."})");
+            else { int code = 200; const std::string out = host.cal->handle(r.path, r.body, code); respond(s, code == 409 || code == 500 || code == 404 ? code : code == 200 ? 200 : 400, json, out); }
         } else if (r.method == "POST" && r.path == "/api/character/voice") {  // 지금 캐릭터의 더빙 켜기·끄기(다시 시작한다)
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (r.body != "on" && r.body != "off") respond(s, 400, json, R"({"ok":false,"error":"on 또는 off 만 받아."})");
@@ -189,7 +195,8 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
                 if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
-                if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
+                if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";
+                if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
             }
@@ -393,6 +400,21 @@ static int run(int argc, char** argv) {
             auto genWeb = std::make_shared<chatgpt::WinHttpWeb>(); genWeb->timeoutMs = generator::kTimeoutMs;
             auto researcher = std::make_shared<chatgpt::Provider>(*auth, *genWeb, PersonaState(), [c = host->conn.get()] { return c->model(); });
             host->gen->research = [genWeb, researcher](const std::string& instr, const std::string& text) { return researcher->research(instr, text); };
+        }
+        // 보정 대화(Issue #81): 상황 만들기·다시 쓰기는 생성과 같은 인격 없는 공급자 객체, 답은 문항마다 그 캐릭터의 인격만 실은 새 객체(기억·맥락 없음)로 보낸다.
+        host->cal = std::make_shared<calibration::Calibrator>();
+        host->cal->situationsPrompt = exeDir / L"prompts" / L"calibration-situations.txt";
+        host->cal->rewritePrompt = exeDir / L"prompts" / L"calibration-rewrite.txt";
+        host->cal->builtinDir = host->builtinDir; host->cal->userDir = host->userDir;
+        host->cal->provider = [c = host->conn.get()] { return c->provider(); };
+        if (auth) {
+            auto calWeb = std::make_shared<chatgpt::WinHttpWeb>(); calWeb->timeoutMs = generator::kTimeoutMs;
+            auto writer = std::make_shared<chatgpt::Provider>(*auth, *calWeb, PersonaState(), [c = host->conn.get()] { return c->model(); });
+            host->cal->complete = [calWeb, writer](const std::string& instr, const std::string& text) { return writer->complete(instr, text); };
+            host->cal->answer = [auth, web, c = host->conn.get()](const PersonaState& p, const std::string& situation) {
+                chatgpt::Provider one(*auth, *web, p, [c] { return c->model(); });
+                return one.reply(situation);
+            };
         }
         provider = host->conn;
     }
