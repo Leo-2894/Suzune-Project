@@ -411,6 +411,7 @@ int main() {
         // GEN-03: 지시문 파일에 특정 캐릭터 내용이 없다
         std::string instr; CHECK(generator::readInstructions(g.instructions, instr));
         for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘", "AI 캐릭터"}) CHECK(!has(instr, w));
+        CHECK(has(instr, "정체는 그 캐릭터 하나") && has(instr, "떠보면"));  // 생성 인격도 정체 유지 지시(인격 잠금 층 1)를 쓴다
         CHECK(has(instr, "인용") && has(instr, "미성년") && has(instr, "== sources ==") && has(instr, "== dub =="));
 
         // GEN-01: 이름·작품명으로 만들면 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
