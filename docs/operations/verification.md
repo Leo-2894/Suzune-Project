@@ -140,6 +140,7 @@ build\suzune.exe --mock --data-dir=build\try-characters --port=8790
 | 분리·기억 (PACK-04, 05) | 한 캐릭터에서 가짜 말과 `… 기억해`, 전환, `/mem`, `/mem clear`, 되돌아오기 | 이전 대화·이름·그림·기억이 보이지 않는다. 기억 파일은 모든 캐릭터가 `characters\<식별자>\memory.dat`(Issue #79). `build\try-characters\memory.dat`가 있으면 그대로 남는다. 지우기는 지금 캐릭터에만. 요청 본문은 자동 검사 |
 | 더빙 설정 (PACK-06, GEN-05) | 더빙이 꺼진 캐릭터에서 `/dubOn`, 캐릭터 단추의 **이 캐릭터 더빙 켜기** | 꺼져 있으면 켜는 방법을 안내한다. 켜기를 확인하면 앱이 다시 시작하고 `characters\<식별자>\settings.txt`에 `dub=on`. 번역 호출 0·작업자 시작 0은 자동 검사 |
 | 캐릭터 추가 (GEN-01·02, Issue #79) | 자동 검사(`chatgpt_tests`, 가짜 API 응답). 화면: 공급자를 Ollama Cloud로 두고 **만들기** | Ollama 에서는 "이 공급자는 자동 생성 불가", 파일 없음, 공급자 그대로. 실제 생성은 사용자 확인(USR-01) |
+| 기초 인격 생성 단계 (GQ-01~04·08, Issue #83) | 자동 검사: `chatgpt_tests`(가짜 API 단계별 응답, 요청 검사), `node --test tools/persona-gen-eval/eval.test.js`(평가 도구). 실제 호출 평가(GQ-05~07)는 사용자 규칙 11 예외 뒤 | 단계·호출 수가 맞고 실패하면 파일이 없다. 요청에 기준본·체크리스트가 없다. 실제 지표는 [생성 단계와 평가 도구](persona-generation.md) |
 | 보정 대화 (CAL-01~07, Issue #81) | 자동 검사(`chatgpt_tests`, 가짜 API 응답). 화면: 추가한 캐릭터에서 `/cal`, 공급자를 Ollama Cloud로 두고 **시작** | 창이 열리고 Ollama 에서는 "이 공급자는 보정 대화 불가", 호출 없음. 실제 보정은 사용자 확인(USR-01). [보정 대화](calibration.md) |
 | 연결 안 됨 (GEN-06, Issue #79) | 공급자 ChatGPT, 저장한 연결이 없는 `--data-dir`로 라이브 실행 | 상단 상태 "연결 안 됨"(점 꺼짐), 시작할 때 연결 화면이 열린다. 해제 뒤 표시는 자동 검사 |
 | 공통 경계 (PACK-07) | 자동 검사 | 반대 지시를 넣은 팩을 포함해 모든 캐릭터의 대화 요청에 경계 지시가 있다. 모델이 따르는지는 사용자 확인(USR-01) |

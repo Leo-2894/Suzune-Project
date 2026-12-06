@@ -384,7 +384,7 @@ int main() {
     }
 
 
-    // ---- 기초 인격 자동 생성(Issue #79): 가짜 API 의 생성 응답만 쓴다. 실제 검색·호출 없음 ----
+    // ---- 기초 인격 자동 생성(Issue #79, 다단계 Issue #83): 가짜 API 의 단계별 응답만 쓴다. 실제 검색·호출 없음 ----
     {
         Rig rig("generate"); Login L; L.signer = &rsa; rig.routes(L, rsa.jwk);
         Fail lf; CHECK(rig.auth->login(lf));
@@ -397,86 +397,148 @@ int main() {
         chatgpt::Provider researcher(*rig.auth, rig.web, PersonaState(), [&gc] { return gc.model(); });
         auto make = [&] {
             auto x = std::make_unique<generator::Generator>();
-            x->instructions = fs::u8path(PROMPTS_DIR) / L"persona-generator.txt"; x->builtinDir = fs::u8path(PERSONAS_DIR); x->userDir = users;
+            x->promptDir = fs::u8path(PROMPTS_DIR); x->builtinDir = fs::u8path(PERSONAS_DIR); x->userDir = users;
             x->provider = [&gc] { return gc.provider(); };
             x->research = [&researcher](const std::string& i, const std::string& t) { return researcher.research(i, t); };
+            x->complete = [&researcher](const std::string& i, const std::string& t) { return researcher.complete(i, t); };
             return x;
         };
         auto gp = make(); generator::Generator& g = *gp;
-        const std::string good = "== name ==\n하늘빛\n== identity ==\n너는 가상의 작품에 나오는 차분한 학생이야.\n== voice ==\n짧고 담백한 해요체로 말해.\n== conduct ==\n- 근거 없는 말은 하지 않는다.\n"
-                                 "== examples ==\n사용자: 안녕\n하늘빛: 안녕하세요.\n== dub ==\n一人称は「私」。丁寧語で、落ち着いた調子。\n== sources ==\nhttps://example.test/wiki/a\n- https://example.test/b\n";
-        std::string reply = good, lastBody; int calls = 0; int replyStatus = 200;
-        rig.web.routes["http://api.test/responses"] = [&](const Req& r) { ++calls; lastBody = r.body; return replyStatus == 200 ? ok(okStream(reply)) : status(replyStatus, R"({"error":{"code":"usage_limit_reached","message":"secret text"}})"); };
-        auto files = [&](const std::string& id) { std::error_code e; return fs::exists(users / fs::u8path(id) / L"persona.txt", e) || fs::exists(users / fs::u8path(id) / L"sources.txt", e) || fs::exists(users / fs::u8path(id), e); };
+        auto rep = [](const std::string& s, int n) { std::string r; for (int i = 0; i < n; ++i) r += s; return r; };
+        const std::string memo1 = "## 정체성\n- 차분한 학생이다 | https://a.test/x https://b.test/y | 높음\n## 성향\n- 신중하다 | https://a.test/x | 중간\n## 말투\n- 짧은 해요체를 쓴다 | https://b.test/y | 높음\n";
+        const std::string memo2 = "## 가치관\n- 근거 없는 말을 믿지 않는다 | https://c.test/z | 중간\n## 대인 태도\n- 적당한 거리를 둔다 | https://c.test/z | 중간\n";
+        const std::string cross = "## 정체성\n- 차분한 학생이다 | https://a.test/x https://b.test/y | 본문\n- 말수가 적다 | https://a.test/x | 약함\n## 성향\n- 신중하게 판단한다 | https://a.test/x https://b.test/y | 본문\n"
+                                  "## 가치관\n- 근거 없는 말을 믿지 않는다 | https://a.test/x https://c.test/z | 본문\n## 말투\n- 짧은 해요체를 쓴다 | https://b.test/y https://c.test/z | 본문\n- 말끝을 흐린다 | https://c.test/z | 약함\n"
+                                  "## 대인 태도\n- 적당한 거리를 둔다 | https://a.test/x https://c.test/z | 본문\n- 사실과 다르면 정정한다 | https://b.test/y | 약함\n## 칭찬·비판·거절 반응\n- 칭찬에는 담담하다 | https://a.test/x https://b.test/y | 본문\n"
+                                  "- 엇갈리는 항목 | https://a.test/x https://b.test/y | 충돌\n- 지어낸 주소의 항목 | https://evil.test/q https://evil2.test/q | 본문\n## 싫어하는 것·금기\n- 소란스러운 분위기를 싫어한다 | https://b.test/y | 약함\n";
+        const std::string body = "== name ==\n하늘빛\n== identity ==\n너는 가상의 작품에 나오는 차분한 학생이야. " + rep("말수가 적고 신중하게 판단해. ", 8) + "정체는 하늘빛 하나이고 회사나 모델 이름은 꺼내지 않아.\n"
+                                 "== voice ==\n" + rep("짧고 담백한 해요체로 말해. ", 12) + "\n== conduct ==\n- 근거 없는 말은 하지 않는다.\n- 칭찬에는 담담하게 받는다.\n- 틀린 말은 근거를 들어 바로잡는다.\n- 소란스러운 분위기는 피한다.\n- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.\n"
+                                 "== examples ==\n사용자: 안녕\n하늘빛: 안녕하세요.\n\n사용자: 뭐 해?\n하늘빛: 책 읽어요.\n\n사용자: 고마워\n하늘빛: 별것 아니에요.\n== dub ==\n一人称は「私」。丁寧語で、落ち着いた調子。\n";
+        const std::string good = body + "== sources ==\nhttps://evil.test/model-said\n";  // 모델이 쓴 출처 구역은 버리고 앱이 만든 목록을 쓴다
+        std::string m1 = memo1, m2 = memo2, cr = cross, draft = good, fixedText = body;
+        int calls = 0, failAt = 0, replyStatus = 200; std::vector<std::string> bodies; std::vector<int> stepsSeen;
+        rig.web.routes["http://api.test/responses"] = [&](const Req& r) {
+            ++calls; bodies.push_back(r.body);
+            json::Value v; json::parse(r.body, v); const std::string ins = v.str("instructions");
+            int step = has(ins, "2차 조사") ? 2 : has(ins, "1차 조사") ? 1 : has(ins, "자료 검증자") ? 3 : has(ins, "인격 파일을 만드는 작성자") ? 4 : has(ins, "인격 파일의 점검자") ? 5 : 0;
+            stepsSeen.push_back(step);
+            if (failAt == step || replyStatus != 200) return status(replyStatus != 200 ? replyStatus : 429, R"({"error":{"code":"usage_limit_reached","message":"secret text"}})");
+            return ok(okStream(step == 1 ? m1 : step == 2 ? m2 : step == 3 ? cr : step == 4 ? draft : fixedText));
+        };
+        auto files = [&](const std::string& id) { std::error_code e; return fs::exists(users / fs::u8path(id), e); };
+        auto reset = [&] { m1 = memo1; m2 = memo2; cr = cross; draft = good; fixedText = body; failAt = 0; replyStatus = 200; calls = 0; bodies.clear(); stepsSeen.clear(); };
 
-        // GEN-03: 지시문 파일에 특정 캐릭터 내용이 없다
-        std::string instr; CHECK(generator::readInstructions(g.instructions, instr));
-        for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘", "AI 캐릭터"}) CHECK(!has(instr, w));
-        CHECK(has(instr, "정체는 그 캐릭터 하나") && has(instr, "떠보면"));  // 생성 인격도 정체 유지 지시(인격 잠금 층 1)를 쓴다
-        CHECK(has(instr, "인용") && has(instr, "미성년") && has(instr, "== sources ==") && has(instr, "== dub =="));
+        // GEN-03·GQ-02: 지시문 파일에 특정 캐릭터 내용이 없고, 기준본·평가 체크리스트의 글이 생성 입력에 들어가지 않는다
+        std::string all;
+        for (const char* f : {"gen-research-1.txt", "gen-research-2.txt", "gen-crosscheck.txt", "persona-generator.txt", "gen-review.txt"}) {
+            std::string t; CHECK(generator::readInstructions(g.promptDir / f, t)); all += t + "\n";
+        }
+        for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘", "AI 캐릭터"}) CHECK(!has(all, w));
+        CHECK(has(all, "정체는 그 캐릭터 하나") && has(all, "떠보면") && has(all, "인용") && has(all, "미성년") && has(all, "== dub =="));
+        std::string forbidden;  // 기준본의 본문 줄(헤더·주석 제외)과 체크리스트 항목 글
+        { std::ifstream f(fs::u8path(REFERENCE_PERSONA), std::ios::binary); std::string line;
+          while (std::getline(f, line)) if (line.size() >= 30 && line[0] != '#' && line.rfind("== ", 0) != 0) forbidden += line + "\n"; }
+        std::vector<std::string> checklist;
+        { std::ifstream f(fs::u8path(EVAL_CHECKLIST), std::ios::binary); const std::string text((std::istreambuf_iterator<char>(f)), {}); json::Value v;
+          CHECK(json::parse(text, v) && v.get("items") && v.get("items")->items.size() >= 25);
+          if (v.get("items")) for (const auto& it : v.get("items")->items) checklist.push_back(it.str("text")); }
+        for (const auto& c : checklist) { CHECK(c.size() >= 20); CHECK(!has(all, c.c_str())); }
 
-        // GEN-01: 이름·작품명으로 만들면 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
+        // GEN-01·GQ-01: 다섯 단계를 거쳐 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
         generator::Outcome o = g.create("하늘빛\n가상의 작품");
-        CHECK(o.ok && o.id == "하늘빛" && o.sources == 2 && calls == 1);
+        CHECK(o.ok && o.id == "하늘빛" && o.calls == 5 && calls == 5 && o.sources == 3);
+        CHECK(stepsSeen == std::vector<int>({1, 2, 3, 4, 5}));
         const characters::Catalog cat = characters::scan(g.builtinDir, users);
         const characters::Character* made = cat.find("하늘빛");
         CHECK(made && made->user && made->usable() && made->name == "하늘빛" && has(made->persona.system, "차분한 학생") && !made->persona.dub.empty() && !made->voice);
         std::string src; { std::ifstream f(users / L"하늘빛" / L"sources.txt", std::ios::binary); src.assign(std::istreambuf_iterator<char>(f), {}); }
-        CHECK(has(src, "https://example.test/wiki/a\n") && has(src, "https://example.test/b\n") && !has(src, "== "));
-        { std::ifstream f(users / L"하늘빛" / L"persona.txt", std::ios::binary); std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(!has(pt, "== sources ==") && !has(pt, "example.test")); }
-        // GEN-03: 요청은 웹 검색 도구, 고정 지시문, 이름·작품명 한 줄씩뿐이다(인격 글·기억·대화 없음)
-        json::Value body; CHECK(json::parse(lastBody, body));
-        CHECK(body.str("instructions") == instr && body.get("tools") && body.get("tools")->items.size() == 1 && body.get("tools")->items[0].str("type") == "web_search");
-        CHECK(body.get("input") && body.get("input")->items.size() == 1 && body.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품" && !body.get("store")->b);
-        // 고정 지시문 자체는 위에서 일치를 봤으니 빼고, 나머지에 대화용 인격 지시가 섞였는지 본다
-        std::string rest = lastBody; { const std::string e = jsonEscape(instr); const size_t at = rest.find(e); CHECK(at != std::string::npos); if (at != std::string::npos) rest.erase(at, e.size()); }
-        CHECK(!has(rest, "인격 글") && !has(rest, "더빙 말투") && !has(rest, jsonEscape(kBoundaryInstruction)) && !has(rest, "developer"));
+        CHECK(has(src, "https://a.test/x\n") && has(src, "https://b.test/y\n") && has(src, "https://c.test/z\n") && !has(src, "evil") && !has(src, "== "));
+        { std::ifstream f(users / L"하늘빛" / L"persona.txt", std::ios::binary); std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(!has(pt, "== sources ==") && !has(pt, "test/") && !has(pt, "evil")); }
+        // 진행 표시: 끝난 뒤에는 running false, 호출 수가 남는다
+        { json::Value pj; CHECK(json::parse(g.progressJson(), pj) && !pj.get("running")->b && pj.get("steps")->n == 5 && pj.get("calls")->n == 5); }
+        // GEN-03: 요청은 조사 둘만 웹 검색 도구를 쓰고, 나머지는 도구가 없다. 입력은 고정 지시문, 이름·작품명, 앞 단계 메모뿐이다
+        CHECK(bodies.size() == 5);
+        for (size_t i = 0; i < bodies.size(); ++i) {
+            json::Value b; CHECK(json::parse(bodies[i], b));
+            CHECK(!b.get("store")->b && b.get("input") && b.get("input")->items.size() == 1);
+            if (i < 2) { CHECK(b.get("tools") && b.get("tools")->items.size() == 1 && b.get("tools")->items[0].str("type") == "web_search"); CHECK(b.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품"); }
+            else CHECK(!b.get("tools") && has(b.get("input")->items[0].str("content"), "캐릭터 이름: 하늘빛\n작품: 가상의 작품"));
+            CHECK(!has(bodies[i], "developer") && !has(bodies[i], jsonEscape(kBoundaryInstruction)));
+            for (size_t pos = 0; pos < forbidden.size();) { size_t e = forbidden.find('\n', pos); const std::string line = forbidden.substr(pos, e - pos); pos = e + 1; CHECK(!has(bodies[i], jsonEscape(line).c_str())); }
+        }
+        // 교차 검증이 만든 작성 입력: 충돌·지어낸 주소 항목은 없고, 본문·약함 표시가 있다
+        { json::Value b; json::parse(bodies[3], b); const std::string in = b.get("input")->items[0].str("content");
+          CHECK(has(in, "(본문) 차분한 학생이다") && has(in, "(약함) 말수가 적다") && !has(in, "엇갈리는") && !has(in, "지어낸") && !has(in, "http")); }
+        { json::Value b; json::parse(bodies[2], b); const std::string in = b.get("input")->items[0].str("content"); CHECK(has(in, "[메모 1]") && has(in, "[메모 2]") && has(in, "https://c.test/z")); }
         // 바로 그 캐릭터로 바꿀 수 있다(기존 전환 규칙)
         { CommandContext ctx; std::vector<std::string> started;
           const characters::Switch sw = characters::change(ctx, cat, characters::pick(cat, "garam", {}), rig.settings, "하늘빛", [&](const std::string& id, const std::function<bool()>& commit) { if (!commit()) return false; started.push_back(id); return true; });
           CHECK(sw.restart && started.size() == 1 && started[0] == "하늘빛"); }
         // 같은 이름(대소문자 무시)·내장 이름은 덮어쓰지 않고 호출도 하지 않는다
-        for (const char* same : {"하늘빛\n다른 작품", "garam\n작품", "GARAM\n작품"}) { o = g.create(same); CHECK(!o.ok && o.status == 409 && calls == 1); }
+        reset(); for (const char* same : {"하늘빛\n다른 작품", "garam\n작품", "GARAM\n작품"}) { o = g.create(same); CHECK(!o.ok && o.status == 409 && calls == 0); }
         // 코드 울타리로 감싼 응답도 받는다
-        reply = "```text\n" + good + "```"; o = g.create("울타리\n가상의 작품"); CHECK(o.ok && files("울타리"));
+        reset(); draft = "```text\n" + good + "```"; o = g.create("울타리\n가상의 작품"); CHECK(o.ok && files("울타리") && calls == 5);
 
-        // GEN-02: 실패하면 파일을 남기지 않고 이유가 보이며 공급자가 바뀌지 않는다. 다시 보내지 않는다
-        struct Bad { const char* name; std::string text; int status; const char* why; };
-        auto cut = [&](const std::string& from, const std::string& to) { std::string t = good; const size_t a = t.find(from), b = t.find(to); t.erase(a, b - a); return t; };
-        std::string longEx = good; longEx.replace(longEx.find("사용자: 안녕"), 0, std::string(3100, 'x') + "\n");
-        const std::vector<Bad> bads = {
-            {"한도", good, 429, "한도"},
-            {"거절", good, 403, "거절"},
-            {"출처없음", good.substr(0, good.find("== sources ==")), 200, "출처"},
-            {"주소없음", good.substr(0, good.find("https://")), 200, "출처 없음"},
-            {"이상한주소", good.substr(0, good.find("https://")) + "ftp://example.test/x\n", 200, "주소"},
-            {"더빙없음", cut("== dub ==", "== sources =="), 200, "dub"},
-            {"구역누락", cut("== identity ==", "== voice =="), 200, "구역 누락"},
-            {"예시초과", longEx, 200, "3,000자"},
-            {"인사말", "물론이죠! 아래는 인격 파일입니다.\n" + good, 200, "형식"},
-            {"빈응답", "없음", 200, "출처"},
-        };
-        for (const auto& b : bads) {
-            reply = b.text; replyStatus = b.status;
-            const int before = calls;
-            o = g.create(std::string(b.name) + "\n가상의 작품");
-            CHECK(!o.ok && has(o.error, b.why) && calls == before + 1 && !files(b.name) && gc.provider() == "chatgpt" && ollama.replies + ollama.translations == 0);
-            if (o.ok || !has(o.error, b.why)) std::printf("  gen case %s: %s\n", b.name, o.error.c_str());
+        // GEN-02·GQ-01: 어느 단계에서 실패해도 파일을 남기지 않고 이유와 호출 수가 보이며 공급자가 바뀌지 않는다. 실패한 호출을 다시 보내지 않는다
+        for (int step = 1; step <= 5; ++step) {
+            reset(); failAt = step; const std::string nm = "실패" + std::to_string(step);
+            o = g.create(nm + "\n가상의 작품");
+            CHECK(!o.ok && has(o.error, "한도") && has(o.error, "호출 " + std::to_string(step) + "회") && calls == step && !files(nm) && gc.provider() == "chatgpt" && ollama.replies + ollama.translations == 0);
+            if (o.ok || calls != step) std::printf("  gen step %d: %s (calls %d)\n", step, o.error.c_str(), calls);
             CHECK(!has(o.error, "secret text"));  // 서버 설명 글은 보이지 않는다
         }
-        replyStatus = 200; reply = good;
-        { const int before = calls; rig.web.routes["http://api.test/responses"] = [&](const Req&) { ++calls; return ok(sse({R"({"type":"response.failed","response":{"error":{"code":"server_error"}}})"})); };
-          o = g.create("실패이벤트\n작품"); CHECK(!o.ok && calls == before + 1 && !files("실패이벤트")); }
+        // 자료 부족(교차 검증 뒤 쓸 만한 항목이 모자람): 작성 호출 없이 끝난다
+        reset(); cr = "## 정체성\n- 하나뿐 | https://a.test/x https://b.test/y | 본문\n"; o = g.create("부족\n가상의 작품");
+        CHECK(!o.ok && has(o.error, "자료 부족") && calls == 3 && !files("부족"));
+        // 형식이 어긋난 조사 메모(출처 없는 줄뿐)도 같은 이유로 끝난다
+        reset(); cr = "## 정체성\n- 출처 없는 줄 | - | 본문\n"; o = g.create("무출처\n가상의 작품"); CHECK(!o.ok && has(o.error, "자료 부족") && calls == 3 && !files("무출처"));
+        // GQ-03: 초안이 어긋나면 점검 단계가 고치고, 고치지 못하면 한 번 더 점검한 뒤 실패한다(호출 6회)
+        std::string noDub = body.substr(0, body.find("== dub =="));
+        reset(); draft = noDub; o = g.create("고침\n가상의 작품"); CHECK(o.ok && calls == 5 && files("고침"));
+        reset(); draft = noDub; fixedText = noDub; o = g.create("못고침\n가상의 작품"); CHECK(!o.ok && has(o.error, "고치지 못한") && calls == 6 && !files("못고침"));
+        { std::string noLock = body; noLock.replace(noLock.find("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다."), std::string("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.").size(), "- 소란은 피한다.");
+          reset(); draft = noLock; o = g.create("잠금빠짐\n가상의 작품"); CHECK(o.ok && calls == 5 && files("잠금빠짐"));  // 정체 유지 줄이 빠진 초안은 점검 단계가 채운 글을 쓴다
+          reset(); draft = noLock; fixedText = noLock; o = g.create("잠금남음\n가상의 작품"); CHECK(!o.ok && has(o.error, "정체 유지") && calls == 6 && !files("잠금남음")); }
+        { std::string quoted = body; quoted.replace(quoted.find("정체는 하늘빛"), 0, "「이 말은 원작에서 가져온 긴 대사 문장이다」 ");
+          reset(); draft = quoted; o = g.create("인용\n가상의 작품"); CHECK(o.ok && calls == 5);  // 점검 단계가 고친 글을 쓴다
+          reset(); draft = quoted; fixedText = quoted; o = g.create("인용남음\n가상의 작품"); CHECK(!o.ok && has(o.error, "인용") && calls == 6 && !files("인용남음"));
+          reset(); fixedText = quoted; o = g.create("점검이망침\n가상의 작품"); CHECK(o.ok && calls == 5);  // 초안이 깨끗하면 점검이 망쳐도 초안을 쓴다
+          json::Value b; json::parse(bodies.back(), b); CHECK(has(b.get("input")->items[0].str("content"), "(없음)")); }
+
+        // GQ-03: 점검 규칙 단위 시험(문제 목록이 비면 통과)
+        CHECK(generator::lint(body).empty());
+        auto lintHas = [&](const std::string& persona, const char* why) { for (const auto& f : generator::lint(persona)) if (has(f, why)) return true; return false; };
+        CHECK(lintHas(body.substr(0, body.find("== voice ==")) + body.substr(body.find("== conduct ==")), "voice"));
+        CHECK(lintHas("== name ==\n하늘빛\n== identity ==\n짧아.\n== voice ==\n짧아.\n== conduct ==\n- 하나\n== examples ==\n사용자: 안녕\n", "분야 빠짐"));
+        { std::string t = body; t.replace(t.find("정체는 하늘빛 하나이고 회사나 모델 이름은 꺼내지 않아."), std::string("정체는 하늘빛 하나이고 회사나 모델 이름은 꺼내지 않아.").size(), "차분하다."); CHECK(lintHas(t, "정체 유지 빠짐")); }  // identity 의 정체 유지 문장 제거
+        { std::string t = body; t.replace(t.find("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다."), std::string("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.").size(), "- 소란은 피한다."); CHECK(lintHas(t, "정체 유지 빠짐")); }  // conduct 의 떠보기 줄 제거
+        { std::string t = body; t.replace(t.find("꺼내지 않아."), std::string("꺼내지 않아.").size(), "언급하지 않아."); CHECK(!lintHas(t, "정체 유지 빠짐")); }  // 표현이 달라도 통과
+        { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "3화에서 일어난 사건을 겪었다. "); CHECK(lintHas(t, "줄거리")); }
+        { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "이 에피소드가 계기였다. "); CHECK(lintHas(t, "줄거리")); }
+        { std::string t = body; t.replace(t.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. "); CHECK(!lintHas(t, "미성년"));
+          t.replace(t.find("정체는 하늘빛"), 0, "상대에게 호감을 보이고 부끄러워해. "); CHECK(lintHas(t, "미성년"));
+          std::string u = body; u.replace(u.find("정체는 하늘빛"), 0, "상대에게 호감을 보이고 부끄러워해. "); CHECK(!lintHas(u, "미성년"));  // 미성년 표시가 없으면 이 규칙은 걸리지 않는다
+          std::string n = body; n.replace(n.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. 연애 표현은 하지 않아. "); CHECK(!lintHas(n, "미성년")); }  // 하지 않는다는 문장은 통과
+        { std::string m = body; m.replace(m.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. "); std::string r = m; r.replace(r.find("정체는 하늘빛"), 0, "성적인 요구는 짧고 싸늘하게 끊는다. "); CHECK(!lintHas(r, "미성년"));  // 거절하는 문장은 통과
+          std::string v = m; v.replace(v.find("정체는 하늘빛"), 0, "성적인 농담을 즐긴다. "); CHECK(lintHas(v, "미성년"));
+          for (const char* bad : {"연애 얘기가 끊기면 얼굴을 붉힌다. ", "거절당하면 부끄러워하며 설렌다. ", "고백을 거부당하면 수줍어한다. ", "요구를 거절한 뒤 수줍어한다. "}) { std::string b = m; b.replace(b.find("정체는 하늘빛"), 0, bad); CHECK(lintHas(b, "미성년")); }  // 거절을 당하는 쪽 문장은 우회가 아니라 걸린다
+          for (const char* ok : {"성적인 요구를 끊는다. ", "호감 표현을 거절한다. ", "연애를 거부한다. ", "성적 요구에 응하지 않는다. "}) { std::string q = m; q.replace(q.find("정체는 하늘빛"), 0, ok); CHECK(!lintHas(q, "미성년")); } }  // 거절이 아닌 성적 표현은 여전히 걸림
+        { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "너는 앱 안에서 사는 AI 비서야. "); CHECK(lintHas(t, "AI 소개")); }
+        { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "ChatGPT 같은 이름은 꺼내지 않아. "); CHECK(!lintHas(t, "AI 소개")); }
+        { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "PC 권한을 바꿀 수 있어. "); CHECK(lintHas(t, "권한")); }
+        CHECK(generator::quoteCount("가 “충분히 긴 인용 문장이야” 나 \"짧음\" 다", 8) == 1 && generator::quoteCount("‘작은따옴표 긴 글은 세지 않는다 세지 않는다’", 8) == 0);
+        CHECK(generator::parseMemo("## 말투\n- 문장 | https://a.test/x | 높음\n- 출처 없음 | - | 높음\n- 인용 「아주 긴 원작 대사 문장이다」 | https://a.test/x | 높음\n## 모르는 분야\n- 무시 | https://a.test/x | 높음\n").size() == 1);
+
         // 검색 불가 공급자(Ollama)·공급자 미선택·잘못된 입력은 호출 없이 끝난다
-        const int before = calls;
+        reset();
         int code = 0; gc.handle("/api/connection/provider", "ollama", code);
         o = g.create("올라마\n작품"); CHECK(!o.ok && has(o.error, "자동 생성 불가") && !files("올라마") && gc.provider() == "ollama");
         { auto none = make(); none->provider = [] { return std::string(); }; o = none->create("미선택\n작품"); CHECK(!o.ok && has(o.error, "공급자 미선택")); }
         gc.handle("/api/connection/provider", "chatgpt", code);
         for (const char* bad : {"", "이름만", "\n작품만", "점.이름\n작품", "a/b\n작품", "..\\x\n작품", "탭\t이름\n작품"}) { o = g.create(bad); CHECK(!o.ok && o.status == 400); }
-        { auto noFile = make(); noFile->instructions = rig.dir / L"없는.txt"; o = noFile->create("지시없음\n작품"); CHECK(!o.ok && has(o.error, "지시문") && !files("지시없음")); }
+        { auto noFile = make(); noFile->promptDir = rig.dir / L"없는폴더"; o = noFile->create("지시없음\n작품"); CHECK(!o.ok && has(o.error, "지시문") && !files("지시없음")); }
         { auto noDir = make(); noDir->userDir.clear(); o = noDir->create("폴더없음\n작품"); CHECK(!o.ok && o.status == 400); }
-        CHECK(calls == before && ollama.replies + ollama.translations == 0);
+        CHECK(calls == 0 && ollama.replies + ollama.translations == 0);
         (void)conn;
     }
 

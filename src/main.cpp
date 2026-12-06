@@ -155,8 +155,12 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + "}" : "{\"ok\":false,\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + "}" : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
+        } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!host.gen) respond(s, 400, json, R"({"ok":false,"error":"모의 모드에서는 캐릭터를 만들 수 없어."})");
+            else respond(s, 200, json, host.gen->progressJson());
         } else if (r.method == "POST" && r.path.rfind("/api/calibration/", 0) == 0) {  // 보정 대화. 화면이 보내는 값은 캐릭터 식별자, 채점, "이 캐릭터라면" 한 줄뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!host.cal) respond(s, 400, json, R"({"ok":false,"error":"모의 모드에서는 보정 대화를 할 수 없어."})");
@@ -264,6 +268,7 @@ static int run(int argc, char** argv) {
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
     bool checkWebSearch = false;
+    std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
@@ -298,6 +303,12 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
+        else if (a == "--gen-eval-run" || a == "--llm-call") evalMode = a;
+        else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
+        else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
+        else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
+        else if (a.rfind("--eval-instr=", 0) == 0) evalInstr = a.substr(13);
+        else if (a.rfind("--eval-input=", 0) == 0) evalInput = a.substr(13);
         else if (a == "--check-web-search") checkWebSearch = true;  // 개발용: ChatGPT 웹 검색 도구 허용 여부를 한 번 본다(Issue #77)
         else if (a == "--no-open") open = false;
         else if (a == "--console") {}  // 위에서 처리했다
@@ -323,6 +334,37 @@ static int run(int argc, char** argv) {
         std::ofstream out(fs::u8path(dumpPrompt), std::ios::binary | std::ios::trunc);
         if (!out || !out.write(text.data(), static_cast<std::streamsize>(text.size())).flush()) { std::fprintf(stderr, "시스템 글을 쓰지 못했어.\n"); return 1; }
         std::printf("시스템 글 %zu바이트를 썼어(기억 제외, 호출 없음).\n", text.size());
+        return 0;
+    }
+    if (!evalMode.empty()) {  // 개발용(Issue #83): 앱에 저장된 ChatGPT 연결(토큰 갱신·저장은 앱 코드가 한다)로 호출을 한다. 결과 글은 --eval-out 파일에만 쓰고 콘솔에는 숫자와 이유만 낸다
+        namespace fs = std::filesystem;
+        fs::path root;
+        if (!dataDir.empty()) root = fs::u8path(dataDir);
+        else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
+        if (root.empty() || evalOut.empty()) { std::fprintf(stderr, "사용자 폴더 또는 --eval-out 이 없어.\n"); return 2; }
+        chatgpt::WinHttpWeb web; web.timeoutMs = generator::kTimeoutMs;
+        chatgpt::Auth auth(web, root / L"chatgpt.dat");
+        if (auth.state() == chatgpt::Auth::State::None || auth.state() == chatgpt::Auth::State::Broken) { std::printf("연결 없음: 앱에서 ChatGPT 로그인을 먼저 해야 해.\n호출 0회\n"); return 3; }
+        const std::string model = characters::readSetting(root / L"settings.txt", "model");
+        chatgpt::Provider gpt(auth, web, PersonaState(), [model] { return chatgpt::safeCode(model) ? model : std::string(); });
+        const fs::path out = fs::u8path(evalOut);
+        auto slurp = [](const std::string& file, std::string& text) { std::ifstream f(fs::u8path(file), std::ios::binary); text.assign(std::istreambuf_iterator<char>(f), {}); return !text.empty() && text.size() <= 200000 && validUtf8(text); };
+        auto put = [&](const std::string& text) { std::ofstream f(out, std::ios::binary | std::ios::trunc); return f && f.write(text.data(), static_cast<std::streamsize>(text.size())).flush(); };
+        if (evalMode == "--llm-call") {
+            std::string instr, input;
+            if (!slurp(evalInstr, instr) || !slurp(evalInput, input)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const ChatResult r = gpt.complete(instr, input);
+            if (!r.ok) { std::printf("실패: %s\n호출 1회\n", r.text.c_str()); return 1; }
+            if (!put(r.text)) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
+            std::printf("성공\n호출 1회\n"); return 0;
+        }
+        generator::Generator g; g.promptDir = exeFile().parent_path() / L"prompts";
+        g.research = [&](const std::string& i, const std::string& t) { return gpt.research(i, t); };
+        g.complete = [&](const std::string& i, const std::string& t) { return gpt.complete(i, t); };
+        std::string persona, why; std::vector<std::string> urls; int calls = 0;
+        if (!g.build(evalName, evalWork, persona, urls, calls, why)) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
+        if (!put(persona)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %d회\n", calls); return 1; }
+        std::printf("성공 · 인격 %zu바이트 · 출처 %zu개\n호출 %d회\n", persona.size(), urls.size(), calls);
         return 0;
     }
     if (checkWebSearch) {  // 저장한 ChatGPT 연결과 모델로 API 요청 1회(갱신 토큰 교환은 인증 서버 1회 더). 답 글은 버리고 허용 여부와 코드만 적는다
@@ -393,13 +435,14 @@ static int run(int argc, char** argv) {
         }
         // 캐릭터 추가(Issue #79): 웹 검색과 긴 생성이라 요청 시간 상한을 따로 둔다. 인격 없는 공급자 객체를 쓴다(기억·대화 맥락을 넣지 않는다).
         host->gen = std::make_shared<generator::Generator>();
-        host->gen->instructions = exeDir / L"prompts" / L"persona-generator.txt";
+        host->gen->promptDir = exeDir / L"prompts";
         host->gen->builtinDir = host->builtinDir; host->gen->userDir = host->userDir;
         host->gen->provider = [c = host->conn.get()] { return c->provider(); };
         if (auth) {
             auto genWeb = std::make_shared<chatgpt::WinHttpWeb>(); genWeb->timeoutMs = generator::kTimeoutMs;
             auto researcher = std::make_shared<chatgpt::Provider>(*auth, *genWeb, PersonaState(), [c = host->conn.get()] { return c->model(); });
             host->gen->research = [genWeb, researcher](const std::string& instr, const std::string& text) { return researcher->research(instr, text); };
+            host->gen->complete = [genWeb, researcher](const std::string& instr, const std::string& text) { return researcher->complete(instr, text); };
         }
         // 보정 대화(Issue #81): 상황 만들기·다시 쓰기는 생성과 같은 인격 없는 공급자 객체, 답은 문항마다 그 캐릭터의 인격만 실은 새 객체(기억·맥락 없음)로 보낸다.
         host->cal = std::make_shared<calibration::Calibrator>();

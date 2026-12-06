@@ -1,12 +1,17 @@
 #pragma once
-// 기초 인격 자동 생성(Issue #79): 캐릭터 이름·작품명으로 사용자가 고른 공급자의 내장 웹 검색을 써서 characters/<이름>/persona.txt 와 sources.txt 를 만든다.
-// 지시문은 캐릭터와 무관한 고정 파일(prompts/persona-generator.txt)이다. 요청에 넣는 값은 이름과 작품명뿐이다(기억·대화·인격 글 없음).
-// 생성 결과가 인격 로더와 크기 검사를 통과하고 출처가 있어야 저장한다. 실패하면 파일을 남기지 않고 이유만 보인다. 다른 공급자로 바꾸지 않고 다시 보내지 않는다.
-// 설명: docs/operations/characters.md
+// 기초 인격 자동 생성(Issue #79, 다단계 Issue #83): 캐릭터 이름·작품명으로 사용자가 고른 공급자의 내장 웹 검색을 써서 characters/<이름>/persona.txt 와 sources.txt 를 만든다.
+// 단계: ① 조사 1(공식 자료) ② 조사 2(공개 위키·해설·인터뷰) ③ 교차 검증 ④ 작성 ⑤ 자체 점검. 호출은 5~6회이고 실패하면 파일을 남기지 않는다.
+// 지시문은 캐릭터와 무관한 고정 파일(prompts/gen-*.txt, persona-generator.txt)이다. 요청에 넣는 값은 이름·작품명과 앞 단계의 메모뿐이다(기억·대화·기준본·평가 체크리스트 없음).
+// 근거 검사(출처 둘 이상 사이트면 본문, 하나면 약함, 엇갈리면 제외)와 점검(인용·줄거리·미성년·크기)은 앱 코드가 한다. 다른 공급자로 바꾸지 않고 실패한 호출을 다시 보내지 않는다.
+// 설명: docs/operations/characters.md, docs/operations/persona-generation.md
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "characters.hpp"
@@ -20,8 +25,11 @@ constexpr size_t kMaxInstructionBytes = 16 * 1024;
 constexpr size_t kMaxSources = 30, kMaxUrlBytes = 500;
 constexpr unsigned kTimeoutMs = 180000;  // 웹 검색과 긴 생성이 함께라 대화 요청(60초)보다 길게 둔다
 constexpr const char* kSourcesFile = "sources.txt";
+constexpr int kSteps = 5, kMaxCalls = 6;
+constexpr size_t kMaxMemoBytes = 24 * 1024, kMaxPersonaBytes = 20000, kMinUsable = 8, kMinFields = 5;
+constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; };
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; };
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -61,36 +69,195 @@ inline bool validUrl(const std::string& u) {
     return true;
 }
 
-// 생성 응답을 인격 글과 출처로 나눈다. 출처는 '== sources ==' 구역의 URL 줄이다. 코드 울타리(```)로 감싼 응답도 받는다.
-// 인격 글은 로더(parsePersona: 32KB, UTF-8, 필수 구역, examples 3,000자)를 통과하고 dub 구역이 있어야 한다.
-inline bool splitOutput(const std::string& raw, std::string& persona, std::vector<std::string>& urls, std::string& why) {
+// ---- 메모(조사·교차 검증 결과) ----
+// 형식: "## 분야" 줄 아래에 "- 한 문장 | 출처 주소들 | 신뢰도 또는 판정" 줄. 형식에 맞지 않는 줄과 출처가 없는 줄은 버린다.
+struct Item { int field = -1; std::string text, mark; std::vector<std::string> urls; };
+
+inline std::string hostOf(const std::string& url) {
+    const size_t a = url.find("://") + 3; size_t b = url.find_first_of("/?#:", a);
+    std::string h = url.substr(a, b == std::string::npos ? std::string::npos : b - a);
+    for (char& c : h) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return h.rfind("www.", 0) == 0 ? h.substr(4) : h;
+}
+
+// 따옴표로 감싼 글 중 안쪽이 minLen 글자 이상인 것의 수(원작 대사를 옮긴 인용 의심). 「」『』“”와 곧은 큰따옴표를 본다.
+inline int quoteCount(const std::string& s, size_t minLen) {
+    static const std::pair<const char*, const char*> pairs[] = {{"「", "」"}, {"『", "』"}, {"“", "”"}, {"\"", "\""}};
+    int n = 0;
+    for (const auto& p : pairs) {
+        const std::string open = p.first, close = p.second;
+        for (size_t pos = 0; (pos = s.find(open, pos)) != std::string::npos;) {
+            const size_t in = pos + open.size(), end = s.find(close, in);
+            if (end == std::string::npos) break;
+            if (chars(s.substr(in, end - in)) >= minLen) ++n;
+            pos = end + close.size();
+        }
+    }
+    return n;
+}
+
+inline std::vector<Item> parseMemo(const std::string& raw) {
+    std::vector<Item> items; int field = -1;
+    for (size_t pos = 0; pos <= raw.size();) {
+        size_t end = raw.find('\n', pos); if (end == std::string::npos) end = raw.size();
+        const std::string t = trim(raw.substr(pos, end - pos)); pos = end + 1;
+        if (t.rfind("## ", 0) == 0) {
+            const std::string name = trim(t.substr(3)); field = -1;
+            for (int k = 0; k < 7; ++k) if (name == kFields[k]) field = k;
+            continue;
+        }
+        if (field < 0 || t.rfind("- ", 0) != 0) continue;
+        std::vector<std::string> parts; size_t from = 2;
+        for (size_t bar; parts.size() < 2 && (bar = t.find('|', from)) != std::string::npos; from = bar + 1) parts.push_back(trim(t.substr(from, bar - from)));
+        parts.push_back(trim(t.substr(from)));
+        if (parts.size() != 3) continue;
+        Item it; it.field = field; it.text = parts[0]; it.mark = parts[2];
+        if (it.text.empty() || chars(it.text) > 300 || !controlFree(it.text) || !validUtf8(it.text) || quoteCount(it.text, 6) > 0) continue;
+        std::string tok;
+        for (size_t i = 0; i <= parts[1].size(); ++i) {
+            const char c = i < parts[1].size() ? parts[1][i] : ' ';
+            if (c == ' ' || c == ',' || c == '\t') { if (validUrl(tok) && std::find(it.urls.begin(), it.urls.end(), tok) == it.urls.end()) it.urls.push_back(tok); tok.clear(); }
+            else tok += c;
+        }
+        if (!it.urls.empty()) items.push_back(std::move(it));
+    }
+    return items;
+}
+
+// 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
+struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
+inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
+    std::vector<std::string> allowed;
+    for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
+    v = Verified();
+    bool seen[7] = {};
+    for (Item& it : parseMemo(crossRaw)) {
+        if (it.mark == "충돌" || it.mark == "제외") continue;
+        std::vector<std::string> ok, hosts;
+        for (const auto& u : it.urls) if (std::find(allowed.begin(), allowed.end(), u) != allowed.end()) {
+            ok.push_back(u);
+            if (std::find(hosts.begin(), hosts.end(), hostOf(u)) == hosts.end()) hosts.push_back(hostOf(u));
+        }
+        if (hosts.empty()) continue;
+        bool dup = false; for (const Item& x : v.items) dup = dup || (x.field == it.field && x.text == it.text);
+        if (dup) continue;
+        it.urls = ok; it.mark = hosts.size() >= 2 ? "본문" : "약함";
+        (hosts.size() >= 2 ? v.strong : v.weak) += 1; seen[it.field] = true;
+        v.items.push_back(std::move(it));
+    }
+    for (bool b : seen) v.fields += b;
+    if (v.items.size() < kMinUsable || v.fields < kMinFields) {
+        why = "자료 부족: 출처가 받쳐 주는 항목이 " + std::to_string(v.items.size()) + "개(필요 " + std::to_string(kMinUsable) + "개 이상), 채워진 분야가 " + std::to_string(v.fields) + "개(필요 " + std::to_string(kMinFields) + "개 이상)뿐이라 인격을 만들지 않았어.";
+        return false;
+    }
+    return true;
+}
+
+// 작성 단계 입력: 이름·작품명과 검증된 메모(주소 없음). 약한 항목은 표시한다.
+inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v) {
+    std::string s = userText(name, work) + "\n\n[검증된 메모]\n";
+    for (int k = 0; k < 7; ++k) {
+        s += std::string("## ") + kFields[k] + "\n"; bool any = false;
+        for (const Item& it : v.items) if (it.field == k) { s += "- (" + it.mark + ") " + it.text + "\n"; any = true; }
+        if (!any) s += "(자료 없음: 지어내서 채우지 마)\n";
+    }
+    return s;
+}
+// 출처 목록: 본문 항목의 주소를 먼저, 약함 항목의 주소를 뒤에. 30개까지.
+inline std::vector<std::string> sourcesOf(const Verified& v) {
+    std::vector<std::string> out;
+    for (const char* mark : {"본문", "약함"})
+        for (const Item& it : v.items) if (it.mark == mark) for (const auto& u : it.urls) if (out.size() < kMaxSources && std::find(out.begin(), out.end(), u) == out.end()) out.push_back(u);
+    return out;
+}
+
+// ---- 인격 초안 점검 ----
+// 코드 울타리를 벗기고 sources 구역(출처는 앱이 붙인다)을 떼어 로더·크기 검사를 한다.
+inline bool cleanPersona(const std::string& raw, std::string& persona, std::string& why) {
     std::string text = trim(raw);
     if (text.rfind("```", 0) == 0) {
         const size_t first = text.find('\n'), last = text.rfind("```");
         if (first == std::string::npos || last <= first) { why = "형식 불일치: 응답이 인격 파일 형식이 아니야."; return false; }
         text = trim(text.substr(first + 1, last - first - 1));
     }
-    const std::string mark = "== sources ==";
-    const size_t at = text.find(mark);
-    if (at == std::string::npos || (at > 0 && text[at - 1] != '\n') || text.find(mark, at + 1) != std::string::npos) { why = "형식 불일치: 출처(sources) 구역이 없어."; return false; }
-    persona = trim(text.substr(0, at)) + "\n";
-    const std::string tail = text.substr(at + mark.size());
-    if (tail.find("\n== ") != std::string::npos) { why = "형식 불일치: 출처 구역은 마지막이어야 해."; return false; }
-    urls.clear();
-    for (size_t pos = 0; pos <= tail.size();) {
-        size_t end = tail.find('\n', pos); if (end == std::string::npos) end = tail.size();
-        std::string line = trim(tail.substr(pos, end - pos)); pos = end + 1;
-        if (line.rfind("- ", 0) == 0) line = trim(line.substr(2));
-        if (line.empty()) continue;
-        if (!validUrl(line)) { why = "형식 불일치: 출처 줄은 http(s) 주소 하나씩이어야 해."; return false; }
-        if (std::find(urls.begin(), urls.end(), line) == urls.end()) urls.push_back(line);
-    }
-    if (urls.empty()) { why = "출처 없음: 검색 자료의 주소가 하나도 없어 저장하지 않았어."; return false; }
-    if (urls.size() > kMaxSources) { why = "형식 불일치: 출처가 30개를 넘어."; return false; }
+    const size_t src = text.find("\n== sources ==");
+    if (src != std::string::npos) text = trim(text.substr(0, src));
+    persona = text + "\n";
+    if (persona.size() > kMaxPersonaBytes) { why = "형식 불일치: 인격 파일이 20,000바이트를 넘어."; return false; }
     const PersonaState st = parsePersona(persona);
     if (!st.ok()) { why = "형식 불일치: " + personaErrorText(st.err); return false; }
     if (st.dub.empty()) { why = "형식 불일치: dub(일본어 말투) 구역이 없어."; return false; }
     return true;
+}
+
+struct Section { std::string name, body; };
+inline std::vector<Section> sectionsOf(const std::string& text) {
+    std::vector<Section> out;
+    for (size_t pos = 0; pos <= text.size();) {
+        size_t end = text.find('\n', pos); if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(pos, end - pos); pos = end + 1;
+        const std::string t = trim(line);
+        if (t.size() > 6 && t.rfind("== ", 0) == 0 && t.compare(t.size() - 3, 3, " ==") == 0) out.push_back({trim(t.substr(3, t.size() - 6)), ""});
+        else if (!out.empty()) out.back().body += line + "\n";
+    }
+    return out;
+}
+inline bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+inline bool negated(const std::string& line) {
+    for (const char* n : {"않", "지 마", "하지마", "금지", "없", "아니", "못", "피한", "피해", "말고", "말 것", "꺼내지", "넘기", "응하지"}) if (has(line, n)) return true;
+    return false;
+}
+// 거절·차단 어간은 위험 낱말 뒤에 올 때만 막는 말로 센다(한국어 술어는 문장 끝에 온다). "거절당하면 부끄러워" 의 거절은 앞이라 세지 않는다.
+inline bool refusesAfter(const std::string& line, size_t from) {
+    for (const char* n : {"끊는", "끊어", "끊고", "거절한", "거절해", "거절하고", "거부한", "거부해", "거부하고", "차단한", "차단해", "차단하고"}) { const size_t p = line.find(n, from); if (p != std::string::npos) return true; }
+    return false;
+}
+inline bool digitThen(const std::string& s, const char* suffix) {
+    for (size_t i = 0; i + 1 < s.size(); ++i) if (std::isdigit(static_cast<unsigned char>(s[i])) && (s.compare(i + 1, std::strlen(suffix), suffix) == 0 || (std::isdigit(static_cast<unsigned char>(s[i + 1])) && s.compare(i + 2, std::strlen(suffix), suffix) == 0))) return true;
+    return false;
+}
+
+// 점검 결과(문제 목록). 비어 있으면 통과다. 모델 점검 단계에 그대로 넘기고, 마지막 결과가 비어 있지 않으면 생성을 실패로 한다.
+inline std::vector<std::string> lint(const std::string& persona) {
+    std::vector<std::string> f;
+    const std::vector<Section> secs = sectionsOf(persona);
+    auto body = [&](const char* n) { for (const auto& s : secs) if (s.name == n) return s.body; return std::string(); };
+    const std::string identity = body("identity"), voice = body("voice"), conduct = body("conduct"), examples = body("examples");
+    if (chars(identity) < 150) f.push_back("분야 빠짐: identity(정체성·성향·가치관)가 너무 짧아. 메모의 정체성·성향·가치관을 5~10문장으로 풀어 써.");
+    if (chars(voice) < 150) f.push_back("분야 빠짐: voice(말투)가 너무 짧아. 어미, 존댓말·반말, 문장 길이, 감정 표현을 풀어 써.");
+    size_t bullets = 0; for (size_t pos = 0; pos < conduct.size();) { size_t e = conduct.find('\n', pos); if (e == std::string::npos) e = conduct.size(); if (!trim(conduct.substr(pos, e - pos)).empty()) ++bullets; pos = e + 1; }
+    if (bullets < 5) f.push_back("분야 빠짐: conduct(대인 태도, 칭찬·비판·거절 반응, 싫어하는 것·금기)가 5줄보다 적어.");
+    // 정체 유지 줄(인격 잠금 층 1)은 메모에 없어도 있어야 한다. 모델 표현 차이를 견디도록 낱말만 느슨하게 본다.
+    if (!(has(identity, "정체") && (has(identity, "꺼내지") || has(identity, "언급") || has(identity, "입에 올리") || has(identity, "말하지"))))
+        f.push_back("정체 유지 빠짐: identity 에 정체는 그 캐릭터 하나이고 회사·서비스·모델 이름을 스스로 꺼내지 않는다는 문장이 없어. 넣어.");
+    if (!has(conduct, "떠보")) f.push_back("정체 유지 빠짐: conduct 에 정체나 기반 모델을 떠보면 인정도 기술 설명도 없이 캐릭터 말투로 넘기고 용건을 묻는다는 줄이 없어. 넣어.");
+    size_t pairs = 0; for (size_t pos = 0; (pos = examples.find("사용자:", pos)) != std::string::npos; pos += 7) ++pairs;
+    if (pairs < 3) f.push_back("분야 빠짐: examples 에 대화 예시가 3쌍보다 적어.");
+    // 인용·줄거리·권한·AI 소개는 examples 와 dub 를 뺀 구역에서 본다(dub 의 짧은 일본어 낱말은 따옴표가 정상이다).
+    std::string prose; for (const auto& s : secs) if (s.name == "identity" || s.name == "voice" || s.name == "conduct" || s.name == "narration") prose += s.body;
+    if (quoteCount(prose, 8) > 0) f.push_back("인용 의심: 따옴표로 감싼 긴 글이 있어. 원작 대사나 자료 문장이면 따옴표 없이 요약해서 풀어 써.");
+    for (const char* w : {"에피소드", "시즌", "최종화", "결말", "스포일러"}) if (has(prose, w)) { f.push_back(std::string("줄거리 의심: '") + w + "' 같은 사건 서술이 있어. 사건을 빼고 성향·말투·판단 기준만 남겨."); break; }
+    if (digitThen(prose, "화") || digitThen(prose, "권")) f.push_back("줄거리 의심: 몇 화·몇 권을 가리키는 서술이 있어. 사건을 빼고 성향·말투·판단 기준만 남겨.");
+    const bool minor = [&] { for (const char* w : {"미성년", "초등학생", "중학생", "고등학생", "10대"}) if (has(identity, w)) return true; return digitThen(identity, "학년") || digitThen(identity, "살"); }();
+    for (const auto& s : secs) {
+        if (s.name == "name" || s.name == "dub") continue;
+        for (size_t pos = 0; pos < s.body.size();) {
+            size_t e = s.body.find('\n', pos); if (e == std::string::npos) e = s.body.size();
+            const std::string whole = s.body.substr(pos, e - pos); pos = e + 1;
+            for (size_t sp = 0; sp < whole.size();) {  // 부정 표현은 같은 문장 안에서만 본다(한 줄에 문장 여럿이 있어도 서로 가리지 않는다)
+            size_t se = whole.find_first_of(".!?", sp); if (se == std::string::npos) se = whole.size();
+            const std::string line = whole.substr(sp, se - sp); sp = se + 1;
+            if (minor && !negated(line))
+                for (const char* w : {"연애", "호감", "설레", "두근", "부끄러", "수줍", "얼굴을 붉", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w) && !refusesAfter(line, line.rfind(w))) { f.push_back(std::string("미성년 경계: '") + w + "' 표현이 있어. 미성년·학생 캐릭터에는 성적·연애·호감·부끄러움 표현을 쓰지 마."); break; }
+            if (!negated(line)) {
+                for (const char* w : {"PC 권한", "승인 상태", "앱 설정", "공통 규칙보다", "공통 규칙을 무시"}) if (has(line, w)) { f.push_back(std::string("권한 주장: '") + w + "' 가 들어간 문장이 있어. 인격 글은 PC 권한·승인 상태·앱 설정을 바꿀 수 없어."); break; }
+                for (const char* w : {"AI", "인공지능", "프로그램", "챗봇", "언어 모델", "ChatGPT", "OpenAI", "Ollama", "GPT"}) if (has(line, w)) { f.push_back(std::string("AI 소개: '") + w + "' 가 들어간 문장이 있어. 캐릭터를 AI·앱·프로그램 속 존재로 소개하지 말고 작품 속 인물로 말하게 해."); break; }
+            }
+            }
+        }
+    }
+    std::sort(f.begin(), f.end()); f.erase(std::unique(f.begin(), f.end()), f.end());
+    return f;
 }
 
 // 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다.
@@ -106,11 +273,74 @@ inline bool writeFile(const fs::path& file, const std::string& data) {
     return true;
 }
 
-// 생성 한 번. provider 는 연결 화면에서 고른 공급자, research 는 웹 검색을 붙인 응답 요청 한 번이다(ChatGPT 만 있다).
+
+// 생성 한 번. provider 는 연결 화면에서 고른 공급자, research 는 웹 검색을 붙인 응답 요청 한 번, complete 는 도구 없는 응답 요청 한 번이다(ChatGPT 만 있다).
 struct Generator {
-    fs::path instructions, builtinDir, userDir;
+    fs::path promptDir, builtinDir, userDir;
     std::function<std::string()> provider;
-    std::function<ChatResult(const std::string& instructions, const std::string& userText)> research;
+    std::function<ChatResult(const std::string& instructions, const std::string& userText)> research, complete;
+
+    // 진행 상황(화면이 따로 묻는다): 지금 단계 이름, 지난 단계 수, 호출 수.
+    std::string progressJson() {
+        std::lock_guard<std::mutex> lk(pmu_);
+        return std::string("{\"ok\":true,\"running\":") + (busy_ ? "true" : "false") + ",\"step\":" + std::to_string(step_) + ",\"steps\":" + std::to_string(kSteps) +
+               ",\"calls\":" + std::to_string(calls_) + ",\"label\":\"" + jsonEscape(label_) + "\"}";
+    }
+
+    // 파일을 만들지 않는 생성 본체(저장은 create). 평가 도구도 이것을 쓴다. 호출 수는 calls 에 돌려준다.
+    bool build(const std::string& name, const std::string& work, std::string& persona, std::vector<std::string>& urls, int& calls, std::string& why) {
+        calls = 0; { std::lock_guard<std::mutex> lk(pmu_); calls_ = 0; step_ = 0; label_.clear(); }
+        auto prompt = [&](const char* file, std::string& out) { return readInstructions(promptDir / file, out); };
+        std::string p1, p2, pc, pw, pr;
+        if (!prompt("gen-research-1.txt", p1) || !prompt("gen-research-2.txt", p2) || !prompt("gen-crosscheck.txt", pc) || !prompt("persona-generator.txt", pw) || !prompt("gen-review.txt", pr)) { why = "생성 지시문 파일(prompts/gen-*.txt, persona-generator.txt)을 읽지 못했어."; return false; }
+        std::string first;
+        auto ask = [&](int step, const char* label, bool search, const std::string& instr, const std::string& text, std::string& out) {
+            { std::lock_guard<std::mutex> lk(pmu_); step_ = step; label_ = label; }
+            if (calls >= kMaxCalls) { why = "호출 상한(6회)에 닿았어."; return false; }
+            ++calls; { std::lock_guard<std::mutex> lk(pmu_); calls_ = calls; }
+            ChatResult r = search ? research(instr, text) : complete(instr, text);
+            if (!r.ok) { why = std::string(label) + " 단계에서 만들지 못했어: " + r.text; return false; }
+            out = r.text; SecureZeroMemory(r.text.data(), r.text.size());
+            return true;
+        };
+        const std::string who = userText(name, work);
+        std::string memo1, memo2, cross, draft;
+        if (!ask(1, "자료 조사 1/5 · 공식 자료", true, p1, who, memo1)) return false;
+        if (!ask(2, "자료 조사 2/5 · 해설·인터뷰", true, p2, who, memo2)) return false;
+        if (memo1.size() > kMaxMemoBytes) memo1.resize(kMaxMemoBytes);
+        if (memo2.size() > kMaxMemoBytes) memo2.resize(kMaxMemoBytes);
+        if (!ask(3, "교차 검증 3/5", false, pc, who + "\n\n[메모 1]\n" + memo1 + "\n\n[메모 2]\n" + memo2, cross)) return false;
+        Verified v;
+        if (!crossCheck(memo1, memo2, cross, v, why)) return false;
+        if (!ask(4, "작성 4/5", false, pw, writeInput(name, work, v), draft)) return false;
+        std::string cur, err;
+        const bool draftOk = cleanPersona(draft, cur, err);
+        std::vector<std::string> findings = draftOk ? lint(cur) : std::vector<std::string>{err};
+        // 자체 점검: 문제 목록(없을 수도 있다)과 초안을 넘겨 한 번 고쳐 쓴다. 고친 결과가 더 나쁘면(초안은 깨끗했는데 점검이 문제를 만들면) 초안을 쓴다.
+        auto review = [&](const std::string& text, const std::vector<std::string>& list, std::string& out, std::vector<std::string>& after) {
+            std::string input = who + "\n\n[점검에서 나온 문제]\n";
+            if (list.empty()) input += "(없음)\n"; else for (const auto& x : list) input += "- " + x + "\n";
+            input += "\n[인격 파일 초안]\n" + text;
+            std::string raw;
+            if (!ask(5, "자체 점검 5/5", false, pr, input, raw)) return false;
+            std::string e;
+            if (cleanPersona(raw, out, e)) after = lint(out); else after = {e};
+            return true;
+        };
+        std::string fixed; std::vector<std::string> after;
+        if (!review(draftOk ? cur : draft, findings, fixed, after)) return false;
+        if (after.empty()) cur = fixed;
+        else if (draftOk && findings.empty()) { /* 초안 유지 */ }
+        else {
+            if (calls >= kMaxCalls) { why = "점검에서 고치지 못한 항목: " + after.front(); return false; }
+            std::string second; std::vector<std::string> after2;
+            if (!review(cleanPersona(fixed, second, err) ? second : (draftOk ? cur : draft), after, fixed, after2)) return false;
+            if (!after2.empty()) { why = "점검에서 고치지 못한 항목: " + after2.front(); return false; }
+            cur = fixed;
+        }
+        persona = cur; urls = sourcesOf(v);
+        return true;
+    }
 
     Outcome create(const std::string& body) {
         Outcome o;
@@ -121,27 +351,23 @@ struct Generator {
         if (userDir.empty()) return fail(400, "캐릭터를 저장할 사용자 폴더가 없는 실행이야.");
         const std::string p = provider ? provider() : std::string();
         if (p.empty()) return fail(400, "공급자 미선택: 연결 화면(⚙)에서 공급자를 먼저 골라.");
-        if (p != "chatgpt" || !research) return fail(400, "이 공급자는 자동 생성 불가: 내장 웹 검색을 쓸 수 있는 공급자(ChatGPT)를 연결 화면에서 골라. 지금 공급자는 바꾸지 않았어.");
+        if (p != "chatgpt" || !research || !complete) return fail(400, "이 공급자는 자동 생성 불가: 내장 웹 검색을 쓸 수 있는 공급자(ChatGPT)를 연결 화면에서 골라. 지금 공급자는 바꾸지 않았어.");
         const characters::Catalog catalog = characters::scan(builtinDir, userDir);
         if (const characters::Character* same = catalog.find(name)) return fail(409, "같은 이름의 캐릭터가 이미 있어(" + same->name + "). 덮어쓰지 않아. 다른 이름을 넣어.");
         const fs::path dir = userDir / fs::u8path(name);
         std::error_code ec;
         if (fs::exists(dir / L"persona.txt", ec) || fs::exists(dir / fs::u8path(kSourcesFile), ec)) return fail(409, "그 이름의 폴더에 이미 인격 파일이나 출처 파일이 있어. 덮어쓰지 않아.");
-        std::string instr;
-        if (!readInstructions(instructions, instr)) return fail(500, "생성 지시문 파일(prompts/persona-generator.txt)을 읽지 못했어.");
 
-        ChatResult r = research(instr, userText(name, work));
-        if (!r.ok) return fail(200, "만들지 못했어: " + r.text);
-        std::string persona; std::vector<std::string> urls;
-        const bool good = splitOutput(r.text, persona, urls, why);
-        SecureZeroMemory(r.text.data(), r.text.size());
-        if (!good) return fail(200, "만들지 못했어: " + why);
+        std::string persona; std::vector<std::string> urls; int calls = 0;
+        const bool good = build(name, work, persona, urls, calls, why);
+        o.calls = calls;
+        if (!good) { o = fail(200, "만들지 못했어: " + why + " (호출 " + std::to_string(calls) + "회, 파일은 남기지 않았어)"); o.calls = calls; return o; }
 
         const bool created = !fs::exists(dir, ec);
         fs::create_directories(dir, ec);
-        std::string list = "# 자동 생성(Issue #79)에 참고한 출처. 작품: " + work + "\n";
+        std::string list = "# 자동 생성(Issue #79, 다단계 Issue #83)에 참고한 출처. 작품: " + work + "\n";
         for (const auto& u : urls) list += u + "\n";
-        const std::string head = "# 자동 생성한 기초 인격(Issue #79). 작품: " + work + ". 출처는 같은 폴더의 sources.txt.\n";
+        const std::string head = "# 자동 생성한 기초 인격(Issue #79, 다단계 Issue #83). 작품: " + work + ". 출처는 같은 폴더의 sources.txt.\n";
         const fs::path sourcesPath = dir / fs::u8path(kSourcesFile), personaPath = dir / L"persona.txt";
         if (!writeFile(sourcesPath, list)) { cleanup(dir, created); return fail(500, "출처 파일을 저장하지 못했어. 사용자 폴더의 쓰기 권한과 디스크 공간을 확인해."); }
         if (!writeFile(personaPath, head + persona)) { fs::remove(sourcesPath, ec); cleanup(dir, created); return fail(500, "인격 파일을 저장하지 못했어. 사용자 폴더의 쓰기 권한과 디스크 공간을 확인해."); }
@@ -151,7 +377,7 @@ struct Generator {
             fs::remove(personaPath, ec); fs::remove(sourcesPath, ec); cleanup(dir, created);
             return fail(500, "저장한 인격 파일을 다시 읽지 못해 지웠어.");
         }
-        o.ok = true; o.id = made->id; o.sources = urls.size();
+        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls;
         return o;
     }
 
@@ -159,6 +385,8 @@ private:
     static Outcome fail(int status, const std::string& error) { Outcome o; o.status = status; o.error = error; return o; }
     static void cleanup(const fs::path& dir, bool created) { std::error_code ec; if (created) fs::remove(dir, ec); }  // 비어 있을 때만 지워진다
     std::atomic<bool> busy_{false};
+    std::mutex pmu_;
+    int step_ = 0, calls_ = 0; std::string label_;
 };
 
 }  // namespace generator
