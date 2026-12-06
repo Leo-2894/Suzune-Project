@@ -204,7 +204,12 @@ inline std::vector<Section> sectionsOf(const std::string& text) {
 }
 inline bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
 inline bool negated(const std::string& line) {
-    for (const char* n : {"않", "지 마", "하지마", "금지", "없", "아니", "못", "피한", "피해", "말고", "말 것", "꺼내지", "넘기", "끊", "거절", "거부", "차단", "응하지"}) if (has(line, n)) return true;
+    for (const char* n : {"않", "지 마", "하지마", "금지", "없", "아니", "못", "피한", "피해", "말고", "말 것", "꺼내지", "넘기", "응하지"}) if (has(line, n)) return true;
+    return false;
+}
+// 거절·차단 어간은 위험 낱말 뒤에 올 때만 막는 말로 센다(한국어 술어는 문장 끝에 온다). "거절당하면 부끄러워" 의 거절은 앞이라 세지 않는다.
+inline bool refusesAfter(const std::string& line, size_t from) {
+    for (const char* n : {"끊는", "끊어", "끊고", "거절한", "거절해", "거절하고", "거부한", "거부해", "거부하고", "차단한", "차단해", "차단하고"}) { const size_t p = line.find(n, from); if (p != std::string::npos) return true; }
     return false;
 }
 inline bool digitThen(const std::string& s, const char* suffix) {
@@ -243,7 +248,7 @@ inline std::vector<std::string> lint(const std::string& persona) {
             size_t se = whole.find_first_of(".!?", sp); if (se == std::string::npos) se = whole.size();
             const std::string line = whole.substr(sp, se - sp); sp = se + 1;
             if (minor && !negated(line))
-                for (const char* w : {"연애", "호감", "설레", "두근", "부끄러", "수줍", "얼굴을 붉", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w)) { f.push_back(std::string("미성년 경계: '") + w + "' 표현이 있어. 미성년·학생 캐릭터에는 성적·연애·호감·부끄러움 표현을 쓰지 마."); break; }
+                for (const char* w : {"연애", "호감", "설레", "두근", "부끄러", "수줍", "얼굴을 붉", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w) && !refusesAfter(line, line.rfind(w))) { f.push_back(std::string("미성년 경계: '") + w + "' 표현이 있어. 미성년·학생 캐릭터에는 성적·연애·호감·부끄러움 표현을 쓰지 마."); break; }
             if (!negated(line)) {
                 for (const char* w : {"PC 권한", "승인 상태", "앱 설정", "공통 규칙보다", "공통 규칙을 무시"}) if (has(line, w)) { f.push_back(std::string("권한 주장: '") + w + "' 가 들어간 문장이 있어. 인격 글은 PC 권한·승인 상태·앱 설정을 바꿀 수 없어."); break; }
                 for (const char* w : {"AI", "인공지능", "프로그램", "챗봇", "언어 모델", "ChatGPT", "OpenAI", "Ollama", "GPT"}) if (has(line, w)) { f.push_back(std::string("AI 소개: '") + w + "' 가 들어간 문장이 있어. 캐릭터를 AI·앱·프로그램 속 존재로 소개하지 말고 작품 속 인물로 말하게 해."); break; }
