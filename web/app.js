@@ -376,6 +376,7 @@
   }
   async function calGrade(g) {
     const line = $("calibration-line").value.trim();
+    if (line && g !== "no") return calShow("한 줄은 '아니다'를 누를 때만 반영돼. '아니다'를 누르거나 한 줄을 비워 줘.", null);
     const j = await calPost("grade", g === "no" && line ? "no\n" + line : g);
     if (!j.ok) return calShow(j.error || "채점을 저장하지 못했어.", j);
     $("calibration-item").hidden = true; calShow("", j);
