@@ -25,7 +25,7 @@ const APP_NAME = 'Suzune';
 const SENTENCE = '오늘 하루가 너무 길었어. 짧게 한마디만 해 줘.';
 
 const REASON_TEXT = {
-  persona_unreadable: '인격 파일(personas/suzune.txt)을 읽을 수 없음',
+  persona_unreadable: '인격 파일(docs/reference/suzune-persona.txt)을 읽을 수 없음',
   state_file_invalid: '설치 식별자 저장 파일을 읽거나 쓸 수 없음',
   access_denied: '거절: 브라우저에서 허용하지 않음',
   authorization_error: '로그인·허용 화면이 오류를 돌려줌',
@@ -354,7 +354,7 @@ async function main() {
   const result = await run({
     ...options,
     stateDir: path.join(local, 'Suzune', 'chatgpt-probe'),
-    personaPath: path.join(__dirname, '..', '..', 'personas', 'suzune.txt'),
+    personaPath: path.join(__dirname, '..', '..', 'docs', 'reference', 'suzune-persona.txt'),
     print: (line) => console.log(line),
     write: (text) => process.stdout.write(text),
     openBrowser,

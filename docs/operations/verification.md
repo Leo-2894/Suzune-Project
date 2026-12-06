@@ -18,7 +18,7 @@
 | 캐릭터 자동 검사 | `build.cmd`의 `character_tests`(목록·잘못된 팩·한글 경로·선택 저장·전환 거절·다시 시작 인자와 프로세스·캐릭터별 기억과 요청 본문·더빙 대상·공통 경계·화면 문구. 임시 폴더, 합성 자료, 가짜 HTTP 계층, 실제 호출 없음) | `src/characters.hpp`, `src/restart.hpp`, `personas/`, 캐릭터 화면을 바꾼 PR |
 | 입력 도구 안전 조건 | `build.cmd`의 `input_driver_tests`(가짜 OS, 실제 입력 없음). 실제 입력 확인 방법은 [입력 도구](input-tool.md) | `tools/input/`을 바꾼 PR |
 | ChatGPT 연결 확인 도구 시험 | `node --test tools/chatgpt-probe/probe.test.js`(`127.0.0.1` 가짜 인증·API 서버, 실제 계정·외부 접속 없음) | `tools/chatgpt-probe/`를 바꾼 PR. 실행·해제 방법은 [ChatGPT 연결 확인](chatgpt-probe.md) |
-| ChatGPT 공급자·연결 자동 검사 | `build.cmd`의 `chatgpt_tests`(가짜 인증·API 계층, `127.0.0.1` 콜백, 시험용 서명 키, 임시 폴더. 실제 계정·외부 접속 없음) | `src/chatgpt.hpp`, `src/connection.hpp`, `src/json.hpp`, 연결 화면을 바꾼 PR. 사용 방법은 [ChatGPT 공급자 연결](chatgpt-connect.md) |
+| ChatGPT 공급자·연결 자동 검사 | `build.cmd`의 `chatgpt_tests`(가짜 인증·API 계층, `127.0.0.1` 콜백, 시험용 서명 키, 임시 폴더. 실제 계정·외부 접속 없음) | `src/chatgpt.hpp`, `src/connection.hpp`, `src/json.hpp`, `src/generator.hpp`, `prompts/`, 연결 화면·캐릭터 추가 화면을 바꾼 PR. 캐릭터 자동 생성(Issue #79, 가짜 생성 응답)도 이 검사에 있다. 사용 방법은 [ChatGPT 공급자 연결](chatgpt-connect.md) |
 | 인격 비교 도구 시험 | `node --test tools/persona-compare/compare.test.js`(`127.0.0.1` 가짜 Ollama·인증·API 서버, 실제 계정·키·외부 접속 없음) | `tools/persona-compare/`를 바꾼 PR. 실행·점수 기록 방법은 [인격 비교 확인](persona-compare.md) |
 | 전달 누락 확인 훅 | `node .claude/hooks/handoff.test.js` | `.claude/hooks/`를 바꾼 PR |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
@@ -26,7 +26,7 @@
 
 ## 채팅 앱 빌드·실행·수동 검사 (SZ-01)
 
-**캐릭터 옵션(Issue #64):** 아래 절들의 시나리오에서 대화를 보내는 `--mock`·`--mock-fail`·라이브 실행에는 `--persona=suzune`을 붙인다. 붙이지 않으면 캐릭터 목록이 먼저 뜨고(라이브는 저장한 선택이 없을 때) 고르기 전에는 보내지 않는다.
+**캐릭터 옵션(Issue #64):** 아래 절들의 시나리오에서 대화를 보내는 `--mock`·`--mock-fail`·라이브 실행에는 `--persona=suzune`을 붙인다. 붙이지 않으면 캐릭터 목록이 먼저 뜨고(라이브는 저장한 선택이 없을 때) 고르기 전에는 보내지 않는다. Issue #79부터 스즈네는 내장 목록에 없어서, 모의 모드의 `--persona=suzune`은 인격 없이 이름(과 `avatars\suzune\` 그림)만 쓴다. 라이브 실행에는 자동 생성하거나 추가한 캐릭터의 식별자를 넣는다.
 
 `cmake`가 PATH에 없으므로 개발자 환경을 거친다. `build.cmd`는 아래를 한 번에 한다.
 
@@ -46,7 +46,7 @@ ctest --test-dir build --output-on-failure
 | 키 없음 (NET-02) | 환경 변수 `OLLAMA_API_KEY`가 없고 `%APPDATA%\Suzune\key.env`도 없는 상태로 `build\suzune.exe --no-open` 후 `curl`(또는 화면) | `키 없음: …` 실패, 네트워크 호출 없음 |
 | 키 파일 연결 (KEY-07) | 환경 변수 없이 `%APPDATA%\Suzune\key.env`(한 줄 `OLLAMA_API_KEY=값`)를 두고 `build\suzune.exe` | 한국어 입력에 실제 응답이 표시된다. 호출 1~2회. 키 값은 어디에도 나오지 않는다 |
 | 키 파일 없음·형식 오류 (KEY-03) | 환경 변수와 파일을 모두 없애고 실행 후 메시지 전송. 이어서 잘못된 줄을 가진 파일로 반복 | `키 없음: … key.env …` / `인증 실패: API 키 형식이 올바르지 않아.`, 네트워크 호출 없음 |
-| 인격 선택 (PER-01) | `build\suzune.exe --persona=없는이름 --no-open` 실행 후 메시지 전송(키 불필요). 기준 인격은 키가 있을 때 `build\suzune.exe --persona=suzune` | 없는 이름이면 `인격 파일 없음: …`, 호출 없음. `suzune`은 `personas\suzune.txt` 인격. `--persona=../x`는 오류로 종료(코드 2) |
+| 인격 선택 (PER-01) | `build\suzune.exe --persona=없는이름 --no-open` 실행 후 메시지 전송(키 불필요). 내장 인격은 키가 있을 때 `build\suzune.exe --persona=garam` | 없는 이름이면 `인격 파일 없음: …`, 호출 없음. `garam`은 `personas\garam.txt` 인격(Issue #79부터 `suzune`은 내장이 아니다). `--persona=../x`는 오류로 종료(코드 2) |
 | 인격·맥락 (PER-06) | [인격·맥락 확인](persona-check.md)의 시나리오 8개와 판정 양식, 사용자가 직접 판정 | 사용자 판정. 호출 합계 40회 이내, 선불 $20 상한 |
 | 화면 구성 (UI-01) | `build\suzune.exe --mock` (실제 호출 없음) | 앱 창에 타이틀바 `SUZUNE / <캐릭터 이름>`(고르기 전에는 `SUZUNE`), 상태줄(점, `연결됨`, 모델 `mock`, 배지 `MOCK`), 정체성 머리글, 대화 목록, 빠른 명령 줄(준비 중), `YOU>` 입력창, 하단 안내, 오른쪽(좁으면 위) 아바타 틀(`AVATAR / 준비 중`)이 어두운 터미널 색으로 보인다 |
 | CPP_A와 나란히 비교 (UI-09) | 이 앱: `build\suzune.exe --mock --no-open` 후 콘솔에 나온 주소를 브라우저(Edge/Chrome)에서 연다. CPP_A: 저장소 밖 읽기 전용 정적 서버로 같은 창 크기에서 연다. 예: PowerShell에서 `node <정적서버.js> C:\Users\Leo\Desktop\CPP_A\web 8812` 후 `http://127.0.0.1:8812/`(CPP_A 화면의 모델 호출은 안 되며 레이아웃 비교용이다. `Suzune.exe`를 실행해도 된다) | 같은 크기에서 레이아웃, 색, 글꼴, 요소 위치, 문구 형식이 거의 같다. 다른 곳은 PR 본문의 "CPP_A와 다른 곳" 목록에 이유가 적혀 있다 |
@@ -64,7 +64,7 @@ ctest --test-dir build --output-on-failure
 | 아바타 이름·위치 (AVT-05) | `--avatar=이름`, `--persona=이름`, `--avatar-dir=폴더`로 실행 | 기본은 지금 캐릭터의 식별자(`--persona` 또는 고른 것. 고르기 전에는 그림 없음)이고 `--avatar`가 있으면 그것이다. 폴더는 `--avatar-dir` 아니면 저장소 루트의 `avatars\`, 그 안에 없으면 사용자 폴더의 `avatars\`(모의는 `--data-dir`가 있을 때만). 추가한 캐릭터는 `--avatar`가 없으면 자기 폴더만 |
 | 패널 열기·닫기 (AVT-07) | 입력창에 `/2dOff`, `/2dOn`, `/cm`, 패널의 `×`, 상태줄의 `AVATAR` 단추, 창 너비 520px 이하 | 패널이 닫히고 열린다. 단추와 명령이 같은 상태를 쓴다(단추로 닫은 뒤 `/cm`이 `2D 아바타: 꺼짐`). 좁은 창에서는 패널이 위로 올라가도 레이아웃이 깨지지 않는다. 그림은 움직이지 않는다 |
 | 지문·감정 기호 (CHR-01, 04) | 합성 PNG를 둔 `--avatar-dir=<폴더>`와 `build\suzune.exe --mock`. `부끄러움`, `언짢음`, `놀람`, `걱정`, `누그러짐`, `지침`, `지문`, `안녕`을 차례로 보내고, `/2dOff`·`/2dOn`, 창 크기 변경, 그림 없는 폴더로 반복. 실행 중 기호는 `--devtools` 콘솔의 `document.getElementById('avatar-fx').dataset.cues`로도 확인한다 | 대사 위에 회색 지문 한 줄(`지침`까지 6종은 맞는 기호, `지문`은 글만, `안녕`은 지문 없음). 답을 기다리는 동안 말풍선, 음성 재생 중 음성 막대. 감정 기호는 6초가 지나도 남고 다음 입력(명령 포함)에서 사라지며, 패널 안에 보이고 음성 막대와 겹치지 않는다(크기는 Issue #58의 약 1.5배, Issue #60). 그림은 움직이지 않고, 패널이 닫혀도 지문은 남으며, 그림이 없어도 대화는 동작한다([아바타 설명](../../avatars/README.md#회색-지문과-감정-기호)) |
-| 기본 인격 (PSN-01, 02, Issue #60) | `personas/suzune.txt`의 `== name ==` 이후를 Issue #60 본문 "인격 문안"과 대조하고, `build.cmd`의 `chat_tests`(가짜 HTTP 계층) | 구역 글자가 문안과 같다. 인격이 읽히고(예시 3,000자·파일 32KB 이하) 새 지시·예시·지문 구역이 시스템 메시지 하나에 들어가며 호출은 한 번 |
+| 기본 인격 (PSN-01, 02, Issue #60) | 수작업 기준본 `docs/reference/suzune-persona.txt`(Issue #79에서 `personas/suzune.txt`에서 옮김)의 `== name ==` 이후를 Issue #60 본문 "인격 문안"과 대조하고, `build.cmd`의 `chat_tests`(가짜 HTTP 계층) | 구역 글자가 문안과 같다. 인격이 읽히고(예시 3,000자·파일 32KB 이하) 새 지시·예시·지문 구역이 시스템 메시지 하나에 들어가며 호출은 한 번 |
 | 대화 기억 (MEM-02, 05, 07, Issue #62) | `build\suzune.exe --mock --memory-dir=<임시 폴더>` 후 `/mem`, `이름은 철수. 기억해`, `모의기억 new 고양이를 키운다`, `걱정 모의기억 2 개를 키운다`, `모의기억깨짐`, `비밀번호는 pine42. 기억해`, `/mem`, `/mem del 1`, `/mem clear` → `확인`. 앱을 껐다 켜서 `/mem`, 이어서 `--memory-dir` 없이 실행 | 저장·고침·거절이 `시스템 안내`로 보이고 `[mem` 줄은 보이지 않는다. 다시 켜면 목록이 남고 파일에 평문이 없다. 옵션 없는 모의 실행은 파일을 만들지 않는다. 실제 모델의 선별은 사용자 확인(USR-01) |
 | 빠른 명령 단추 (AVT-10) | 화면의 빠른 명령 줄을 `/cm`과 비교하고 단추를 눌러 본다 | 단추 이름이 `/cm`의 명령과 같다(`/think`·`/3d` 없음). 사용 가능 명령 단추는 누르면 입력한 것과 같이 `시스템 안내`가 나오고, 준비 중 단추(`/test`·`/search`·`/3dOn` 등)는 비활성이며 눌러도 아무 일이 없다 |
 | 아바타 경로 보안 (AVT-04) | 토큰을 알면 `curl -X POST http://127.0.0.1:<포트>/avatar/portrait -H "Origin: http://127.0.0.1:<포트>" -H "Authorization: Bearer <토큰>"` 및 토큰 없음·다른 Origin·다른 Host·`GET`·`/avatar/../x`·`?name=..` 변형 | 정상만 `200 image/png`(`Cache-Control: no-store`), 나머지 인증 실패는 403, 경로·방식이 다르면 404. 요청에서 파일 이름을 받지 않는다 |
@@ -134,11 +134,13 @@ build\suzune.exe --mock --data-dir=build\try-characters --port=8790
 
 | 시나리오 | 조작 | 기대 결과 |
 |---|---|---|
-| 목록 (PACK-01) | 켠다. `characters\`에 `persona.txt`가 없는 폴더, 구역이 빠진 파일, `suzune` 폴더의 `persona.txt`를 더해 캐릭터 단추를 누른다 | 내장 둘과 추가한 캐릭터가 보인다. 잘못된 팩은 이유와 함께 비활성, 같은 이름은 안내만. 한글 폴더 이름이 깨지지 않는다 |
+| 목록 (PACK-01) | 켠다. `characters\`에 `persona.txt`가 없는 폴더, 구역이 빠진 파일, `suzune` 폴더의 `persona.txt`를 더해 캐릭터 단추를 누른다 | 내장(가람)과 추가한 캐릭터가 보인다(Issue #79부터 스즈네는 내장이 아니라 `suzune` 폴더는 추가한 캐릭터로 보인다). 잘못된 팩은 이유와 함께 비활성, 같은 이름은 안내만. 한글 폴더 이름이 깨지지 않는다 |
 | 처음 선택·경고 (PACK-02) | 첫 목록에서 하나를 고른다. 다시 켠다. 다른 것을 고르고 **취소**, Esc | 처음에는 목록이 먼저 뜨고 고르기 전에 보낸 말은 나가지 않는다. 처음 선택은 경고 없이 다시 시작. 다시 켜면 같은 캐릭터. 경고창의 기본 선택은 취소이고 취소하면 아무것도 바뀌지 않는다. 답을 기다리는 동안 단추는 비활성 |
 | 다시 시작 (PACK-03) | **바꾸기**를 누르고 작업 관리자(또는 `Get-CimInstance Win32_Process`)로 확인 | 이 빌드의 `suzune.exe`가 하나만 남고 옵션과 포트가 그대로다. `--persona`는 새 선택, `--avatar`는 빠진다. 목록에 없는 값·경로 문자를 `/api/character`에 보내면 400 |
-| 분리·기억 (PACK-04, 05) | 스즈네에서 가짜 말과 `… 기억해`, 전환, `/mem`, `/mem clear`, 되돌아오기 | 이전 대화·이름·그림·기억이 보이지 않는다. 기억 파일은 `build\try-characters\memory.dat`(스즈네)와 `characters\<식별자>\memory.dat`. 지우기는 지금 캐릭터에만. 요청 본문은 자동 검사 |
-| 더빙 대상 (PACK-06) | 스즈네가 아닌 캐릭터에서 `/dubOn` | "이 캐릭터는 음성이 없어". 번역 호출 0·작업자 시작 0은 자동 검사 |
+| 분리·기억 (PACK-04, 05) | 한 캐릭터에서 가짜 말과 `… 기억해`, 전환, `/mem`, `/mem clear`, 되돌아오기 | 이전 대화·이름·그림·기억이 보이지 않는다. 기억 파일은 모든 캐릭터가 `characters\<식별자>\memory.dat`(Issue #79). `build\try-characters\memory.dat`가 있으면 그대로 남는다. 지우기는 지금 캐릭터에만. 요청 본문은 자동 검사 |
+| 더빙 설정 (PACK-06, GEN-05) | 더빙이 꺼진 캐릭터에서 `/dubOn`, 캐릭터 단추의 **이 캐릭터 더빙 켜기** | 꺼져 있으면 켜는 방법을 안내한다. 켜기를 확인하면 앱이 다시 시작하고 `characters\<식별자>\settings.txt`에 `dub=on`. 번역 호출 0·작업자 시작 0은 자동 검사 |
+| 캐릭터 추가 (GEN-01·02, Issue #79) | 자동 검사(`chatgpt_tests`, 가짜 API 응답). 화면: 공급자를 Ollama Cloud로 두고 **만들기** | Ollama 에서는 "이 공급자는 자동 생성 불가", 파일 없음, 공급자 그대로. 실제 생성은 사용자 확인(USR-01) |
+| 연결 안 됨 (GEN-06, Issue #79) | 공급자 ChatGPT, 저장한 연결이 없는 `--data-dir`로 라이브 실행 | 상단 상태 "연결 안 됨"(점 꺼짐), 시작할 때 연결 화면이 열린다. 해제 뒤 표시는 자동 검사 |
 | 공통 경계 (PACK-07) | 자동 검사 | 반대 지시를 넣은 팩을 포함해 모든 캐릭터의 대화 요청에 경계 지시가 있다. 모델이 따르는지는 사용자 확인(USR-01) |
 | 이름 (PACK-08) | 제목·입력칸·그림 설명·창 제목 | 캐릭터를 가리키는 문구는 고른 이름, 창 제목은 `Suzune` |
 

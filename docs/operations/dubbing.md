@@ -4,7 +4,7 @@
 
 ## 동작
 
-더빙은 내장 스즈네만 한다([캐릭터](characters.md), Issue #64). 다른 캐릭터(예시, 추가한 캐릭터)는 번역 호출을 하지 않고 음성 작업자도 켜지 않으며, `/dubOn`은 "이 캐릭터는 음성이 없어"라고 안내한다. 추가한 캐릭터 인격 파일의 `== dub ==` 구역은 쓰지 않는다. 아래는 스즈네의 동작이다.
+더빙은 캐릭터별 설정이다([캐릭터의 더빙 설정](characters.md#더빙-설정-issue-79), Issue #79. 이전에는 내장 스즈네만 했다). 캐릭터 단추의 **이 캐릭터 더빙 켜기**로 켜면 앱이 다시 시작하며 적용되고, 설정은 `characters\<식별자>\settings.txt`의 `dub=on`이다(기본 꺼짐). 꺼진 캐릭터는 번역 호출을 하지 않고 음성 작업자도 켜지 않으며, `/dubOn`은 켜는 방법을 안내한다. 켜진 캐릭터는 인격 파일의 `== dub ==` 구역을 말투로 쓴다. 아래는 더빙을 켠 캐릭터의 동작이다.
 
 | 상황 | 동작 |
 |---|---|
@@ -33,7 +33,7 @@
 $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\build\suzune.exe
 ```
 
-저장한 캐릭터가 스즈네가 아니거나 아직 고르지 않았으면 `--persona=suzune`을 붙인다.
+더빙을 켠 캐릭터를 골라 둔다. 아직 고르지 않았으면 목록이 먼저 뜬다.
 
 작업자(`kokoro\kokoro_worker.py`, `voice.json`)는 빌드가 실행 파일 옆에 복사한다. 말 속도는 `voice.json`의 `speed`(1.1, Issue #58에서 0.85에서 바꿈)다. 버전 목록은 `tools/kokoro/requirements.lock`, 라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 새 PC 용 설치 절차는 아직 없다.
 
@@ -69,7 +69,7 @@ $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\
 
 - 자동: `build.cmd`의 `dub_tests`(가짜 HTTP 계층·가짜 작업자).
 - 시간 기록: 아래 모의 실행에서 답을 몇 개 받은 뒤 `/debug`를 입력해 저장 파일의 `(ms)` 두 줄을 본다.
-- 모의 번역 + 실제 Kokoro(실제 호출 없음): 위 PowerShell 명령에 `--mock --persona=suzune`을 붙여 켜고 메시지를 보낸다. 모의 번역은 고정된 일본어 네 문장이다. 재생 중에 `■ 중단`, 새 메시지, `/dubOff`를 해 본다.
+- 모의 번역 + 실제 Kokoro(실제 호출 없음): 시험 폴더에서 예시 캐릭터의 더빙을 켜 둔 뒤(`New-Item -ItemType Directory -Force build\try-dub\characters\garam; Set-Content build\try-dub\characters\garam\settings.txt "dub=on" -Encoding ascii`), 위 PowerShell 명령에 `--mock --data-dir=build\try-dub --persona=garam`을 붙여 켜고 메시지를 보낸다. 모의 번역은 고정된 일본어 네 문장이다. 재생 중에 `■ 중단`, 새 메시지, `/dubOff`를 해 본다.
 - 런타임 없음: `$env:SUZUNE_KOKORO_RUNTIME = "C:\없는폴더"`로 켠다.
 - 작업자 설치 확인(합성 한 번): `$env:SUZUNE_KOKORO_OUT = "$env:TEMP"` 를 정한 뒤 `& "<런타임>\venv\Scripts\python.exe" -I -B tools\kokoro\kokoro_worker.py --check` (`SUZUNE_KOKORO_RUNTIME`도 필요).
 

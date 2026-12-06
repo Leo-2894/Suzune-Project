@@ -42,19 +42,22 @@ if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
 endif()
 target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
+# 스즈네 인격은 내장 목록에서 빠졌다(Issue #79, 수작업 기준본은 docs/reference/). 이전 빌드가 남긴 복사본을 지운다.
 add_custom_command(TARGET suzune POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/web $<TARGET_FILE_DIR:suzune>/web
+  COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_FILE_DIR:suzune>/personas/suzune.txt
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/personas $<TARGET_FILE_DIR:suzune>/personas
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/prompts $<TARGET_FILE_DIR:suzune>/prompts
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/tools/kokoro $<TARGET_FILE_DIR:suzune>/kokoro)
 
 enable_testing()
 # 일본어 더빙: 번역 호출·취소·실패 구분과 작업자 프로세스. 가짜 HTTP 계층과 가짜 작업자(이 검사 실행 파일 자신)만 쓴다. 실제 호출·실제 런타임 없음.
 add_executable(dub_tests tests/dub_tests.cpp)
-target_compile_definitions(dub_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas")
+target_compile_definitions(dub_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt")
 add_test(NAME dub_tests COMMAND dub_tests)
 set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
 add_executable(chat_tests tests/chat_tests.cpp)
-target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
+target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
 # 중요한 대화 기억: 저장 지시·거절·저장소·암호화 파일·요청 구성·/mem. 임시 폴더와 가짜 값, 가짜 HTTP 계층만 쓴다.
 add_executable(memory_tests tests/memory_tests.cpp)
@@ -62,7 +65,7 @@ add_test(NAME memory_tests COMMAND memory_tests)
 set_tests_properties(memory_tests PROPERTIES TIMEOUT 60)
 # 캐릭터 목록·선택·전환·분리. 임시 폴더의 팩과 가짜 HTTP 계층만 쓴다(다시 시작 검사는 이 검사 실행 파일을 새 프로세스로 띄운다).
 add_executable(character_tests tests/character_tests.cpp)
-target_compile_definitions(character_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" WEB_DIR="${CMAKE_SOURCE_DIR}/web")
+target_compile_definitions(character_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")
 target_link_libraries(character_tests PRIVATE shell32)
 add_test(NAME character_tests COMMAND character_tests)
 set_tests_properties(character_tests PROPERTIES TIMEOUT 60)
@@ -103,6 +106,6 @@ target_link_libraries(transport_tests PRIVATE ws2_32 winhttp)
 add_test(NAME transport_tests COMMAND transport_tests)
 # ChatGPT 공급자·연결(Issue #77): 가짜 인증·API 계층과 127.0.0.1 콜백만 쓴다. 실제 ChatGPT·Ollama 를 부르지 않는다.
 add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
-target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas")
+target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" PROMPTS_DIR="${CMAKE_SOURCE_DIR}/prompts")
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)

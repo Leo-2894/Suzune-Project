@@ -36,6 +36,8 @@
    build\suzune.exe --persona=suzune "--dump-prompt=$env:LOCALAPPDATA\Suzune\persona-compare\system.txt"
    ```
 
+   Issue #79부터 스즈네는 내장 목록에 없다. `--persona=`에는 자동 생성하거나 추가한 캐릭터의 식별자(폴더 이름)를 넣는다. 수작업 기준본(`docs\reference\suzune-persona.txt`)은 앱이 읽지 않는다.
+
    "시스템 글 N바이트를 썼어"가 나오면 된다. 이 글은 제품이 대화 요청에 싣는 시스템 메시지(인격 + 지문 지시 + 공통 경계)와 같다(같은 함수로 조립한다).
 
 2. **비교 도구 실행** (Ollama 12회 → ChatGPT 로그인·허용 → 13회):

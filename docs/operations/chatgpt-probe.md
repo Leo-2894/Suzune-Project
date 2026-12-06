@@ -39,7 +39,7 @@ node tools/chatgpt-probe/probe.js --model=<모델 이름>
 | 4 | 권한 범위 | 응답의 범위에 `chatgpt.tokens.use.direct`가 없으면 멈춤 |
 | 5 | 모델 목록 | API 요청 1회 |
 | 6 | 응답 ① | API 요청 1회. 고정 시험 문장, `store:false`, streaming |
-| 7 | 응답 ② | API 요청 1회. 같은 문장에 `personas/suzune.txt` 파일 내용 전체를 `instructions`로 |
+| 7 | 응답 ② | API 요청 1회. 같은 문장에 `docs/reference/suzune-persona.txt`(수작업 기준본, Issue #79에서 `personas/suzune.txt`에서 옮김) 파일 내용 전체를 `instructions`로 |
 
 한 번 실행의 API 요청은 많아야 3회(응답 2회)다. 로그인·토큰·공개 키 요청은 세지 않는다. 재시도하지 않고 첫 실패에서 멈춘다. `response.completed`를 받아야 응답 성공이다. 도구는 실행 사이의 합계를 세지 않으므로, 다시 실행할 때는 콘솔에 나온 횟수의 합이 승인 범위를 넘지 않게 한다.
 

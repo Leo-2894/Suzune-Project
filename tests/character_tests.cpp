@@ -64,7 +64,7 @@ int wmain(int argc, wchar_t** argv) {
     {
         const ch::Catalog c = ch::scan(builtin, user);
         std::vector<std::string> ids; for (const auto& i : c.items) ids.push_back(i.id);
-        CHECK(ids.size() == 6 && ids[0] == "suzune" && ids[1] == "garam");
+        CHECK(ids.size() == 6 && ids[0] == "garam" && ids[1] == "suzune");  // 내장 캐릭터는 이름순이다(Issue #79: 스즈네를 맨 앞에 두지 않는다)
         const ch::Character* s = c.find("suzune"); CHECK(s && s->builtin && !s->user && s->usable() && s->name == "스즈네" && has(s->persona.system, "SUZ-ID"));
         const ch::Character* h = c.find(sky); CHECK(h && h->user && !h->builtin && h->usable() && h->name == "하늘이" && has(h->persona.system, "SKY-ID"));
         const ch::Character* b = c.find("깨짐"); CHECK(b && !b->usable() && has(b->problem, "형식"));
@@ -93,7 +93,7 @@ int wmain(int argc, wchar_t** argv) {
         ch::writeSelection(settings, "깨짐"); p = ch::pick(c, "", settings); CHECK(p.choose && has(p.note, "깨짐") && has(p.note, "형식"));
         write(settings, "garbage"); p = ch::pick(c, "", settings); CHECK(p.choose && has(p.note, "읽지 못"));
         ch::writeSelection(settings, sky);
-        p = ch::pick(c, "SUZUNE", settings); CHECK(!p.choose && p.character.id == "suzune" && ch::isSuzune(p.character));  // --persona 가 저장한 선택보다 앞선다
+        p = ch::pick(c, "SUZUNE", settings); CHECK(!p.choose && p.character.id == "suzune" && p.character.builtin);  // --persona 가 저장한 선택보다 앞선다
         p = ch::pick(c, "없는이름", settings); CHECK(!p.choose && p.character.id == "없는이름" && !p.character.usable() && p.character.persona.err == PersonaState::Err::NotFound);
         CHECK(ch::readSelection(settings, id) == ch::Saved::Ok && id == sky);  // --persona 는 저장한 선택을 바꾸지 않는다
     }
@@ -130,7 +130,7 @@ int wmain(int argc, wchar_t** argv) {
         CommandContext after; MockProvider mock(false); handleInput(mock, after, "안녕"); handleInput(mock, after, "/help"); CHECK(after.waiting == 0);
         // 목록 응답
         const std::string j = ch::listJson(c, now);
-        CHECK(has(j, "\"ok\":true") && has(j, "\"current\":\"suzune\"") && has(j, "{\"id\":\"하늘\",\"name\":\"하늘이\",\"builtin\":false,\"usable\":true,\"reason\":\"\"}") && has(j, "\"usable\":false") && has(j, "내장"));
+        CHECK(has(j, "\"ok\":true") && has(j, "\"current\":\"suzune\"") && has(j, "{\"id\":\"하늘\",\"name\":\"하늘이\",\"builtin\":false,\"voice\":false,\"usable\":true,\"reason\":\"\"}") && has(j, "\"usable\":false") && has(j, "내장"));
         CHECK(!has(j, "SKY-ID") && !has(j, "SUZ-ID") && !has(j, jsonEscape(root.u8string())));  // 인격 글과 경로는 나가지 않는다
         ch::Pick choosing; choosing.choose = true; CHECK(has(ch::listJson(c, choosing), "\"current\":\"\""));
     }
@@ -178,11 +178,14 @@ int wmain(int argc, wchar_t** argv) {
         const Run h = talk(sky, "SAID-SKY. 기억해");
         CHECK(fs::is_regular_file(base / L"characters" / L"하늘" / L"memory.dat") && read(base / L"memory.dat") == suzuneBytes);
         for (const auto& b : h.bodies) CHECK(has(b, "SKY-ID") && !has(b, "SUZ-ID") && !has(b, "스즈네 기억") && !has(b, "SAID-SUZUNE") && !has(b, "REPLY-suzune"));
-        const Run s2 = talk("suzune", "다시 SUZ");
-        for (const auto& b : s2.bodies) CHECK(has(b, "SUZ-ID") && has(b, "합성 스즈네 기억") && !has(b, "SKY-ID") && !has(b, "SAID-SKY") && !has(b, "REPLY-하늘"));
+        const Run s2 = talk("suzune", "다시 SUZ 기억해");
+        // GEN-04: 이전 내장 스즈네의 <위치>\memory.dat 는 어떤 캐릭터도 읽거나 바꾸지 않는다. 같은 이름이어도 기억은 characters\<식별자>\memory.dat 다
+        for (const auto& b : s1.bodies) CHECK(!has(b, "합성 스즈네 기억"));
+        for (const auto& b : s2.bodies) CHECK(has(b, "SUZ-ID") && !has(b, "합성 스즈네 기억") && !has(b, "SKY-ID") && !has(b, "SAID-SKY") && !has(b, "REPLY-하늘"));
+        CHECK(fs::is_regular_file(base / L"characters" / L"suzune" / L"memory.dat") && read(base / L"memory.dat") == suzuneBytes);
         const Run g = talk("garam", "G");
         CHECK(has(g.bodies[0], "GAR-ID") && !has(g.bodies[0], "스즈네 기억") && !has(g.bodies[0], "SAID-SKY") && has(g.bodies[0], "(저장된 기억 없음)"));
-        CHECK(ch::memoryFile(base, *c.find("garam")) == base / L"characters" / L"garam" / L"memory.dat" && ch::memoryFile(base, *c.find("suzune")) == base / L"memory.dat");
+        CHECK(ch::memoryFile(base, *c.find("garam")) == base / L"characters" / L"garam" / L"memory.dat" && ch::memoryFile(base, *c.find("suzune")) == base / L"characters" / L"suzune" / L"memory.dat");
         // /mem clear 는 지금 캐릭터만 지운다
         { CommandContext ctx; ch::apply(ctx, ch::pick(c, sky, {}), base, false); MockProvider m(false);
           CHECK(has(handleInput(m, ctx, "/mem").text, "SAID-SKY") && !has(handleInput(m, ctx, "/mem").text, "스즈네 기억"));
@@ -224,10 +227,13 @@ int wmain(int argc, wchar_t** argv) {
         { CommandContext ctx; ch::apply(ctx, ch::pick(c, "garam", {}), {}, false); CHECK(ctx.memory.view().state == MemoryStore::State::Unavailable); }
     }
 
-    // PACK-06: 음성은 내장 스즈네만. 다른 캐릭터는 작업자를 만들지도, 번역을 부르지도 않는다
+    // PACK-06·GEN-05: 더빙은 캐릭터별 설정(characters/<식별자>/settings.txt 의 dub=on)이다. 꺼진 캐릭터는 작업자를 만들지도, 번역을 부르지도 않는다
     {
+        write(user / L"하늘" / L"settings.txt", "dub=on\n");
         const ch::Catalog c = ch::scan(builtin, user);
-        for (const std::string id : {std::string("garam"), sky, std::string("없는이름"), std::string()}) {
+        CHECK(c.find(sky)->voice && !c.find("suzune")->voice && !c.find("garam")->voice && has(ch::listJson(c, ch::pick(c, sky, {})), "\"voice\":true"));
+        CHECK(!ch::scan(builtin, {}).find("garam")->voice);  // 사용자 폴더가 없으면 켤 수 없다
+        for (const std::string id : {std::string("garam"), std::string("suzune"), std::string("없는이름"), std::string()}) {
             const ch::Pick p = ch::pick(c, id, {});
             CommandContext ctx; ch::apply(ctx, p, {}, true);
             int made = 0; auto synth = std::make_shared<FakeSynth>();
@@ -239,12 +245,26 @@ int wmain(int argc, wchar_t** argv) {
             CHECK(has(handleInput(m, ctx, "/help").text, ctx.noVoice));
             if (!id.empty()) { const ChatResult r = handleInput(m, ctx, "안녕"); CHECK(r.ok && r.dub == 0 && r.dubNote.empty() && dubTranslate(m, ctx, 1).cancelled); }
         }
-        { CommandContext ctx; ch::apply(ctx, ch::pick(c, sky, {}), {}, true); CHECK(has(ctx.noVoice, "이 캐릭터는 음성이 없어")); }
-        const ch::Pick p = ch::pick(c, "suzune", {});
+        { CommandContext ctx; ch::apply(ctx, ch::pick(c, "suzune", {}), {}, true); CHECK(has(ctx.noVoice, "더빙이 꺼져")); }
+        const ch::Pick p = ch::pick(c, sky, {});
         CommandContext ctx; ch::apply(ctx, p, {}, true); int made = 0; auto synth = std::make_shared<FakeSynth>();
         ch::attachVoice(ctx, [&] { ++made; return std::shared_ptr<Synth>(synth); }); ctx.dub.warm();
-        CHECK(made == 1 && synth->warms == 1 && ctx.noVoice.empty() && ch::callPersona(p).dub == "SUZ-DUB");
+        CHECK(made == 1 && synth->warms == 1 && ctx.noVoice.empty() && ch::callPersona(p).dub == "SKY-DUB");
         MockProvider m(false); CHECK(handleInput(m, ctx, "안녕").dub != 0);
+        // 더빙 켜기·끄기: 지금 캐릭터의 설정만 바꾸고 다시 시작한다. 저장은 새 실행이 이어 가기 직전이다
+        std::vector<std::string> started; bool spawnOk = true;
+        const ch::Restart restart = [&](const std::string& id, const std::function<bool()>& commit) { if (!spawnOk || !commit()) return false; started.push_back(id); return true; };
+        const ch::Pick g = ch::pick(c, "garam", {});
+        { CommandContext x; ch::Pick none; none.choose = true; CHECK(ch::setVoice(x, none, user, true, restart).status == 400 && started.empty()); }
+        { CommandContext x; CHECK(ch::setVoice(x, g, {}, true, restart).status == 400 && started.empty()); }
+        { CommandContext x; CHECK(ch::setVoice(x, ch::pick(c, "없는이름", {}), user, true, restart).status == 400); }
+        { CommandContext x; const ch::Switch r = ch::setVoice(x, g, user, false, restart); CHECK(r.status == 200 && !r.restart && r.error.empty() && started.empty()); }  // 이미 꺼져 있다
+        { CommandContext x; x.waiting = 1; CHECK(!ch::setVoice(x, g, user, true, restart).restart && started.empty()); }
+        { CommandContext x; spawnOk = false; const ch::Switch r = ch::setVoice(x, g, user, true, restart); CHECK(!r.restart && !r.error.empty() && !x.restarting && !fs::exists(user / L"garam" / L"settings.txt")); spawnOk = true; }
+        { CommandContext x; const ch::Switch r = ch::setVoice(x, g, user, true, restart); CHECK(r.restart && started.size() == 1 && started[0] == "garam" && x.restarting); }
+        CHECK(ch::scan(builtin, user).find("garam")->voice && read(user / L"garam" / L"settings.txt") == "dub=on\n");
+        { CommandContext x; const ch::Switch r = ch::setVoice(x, ch::pick(c, sky, {}), user, false, restart); CHECK(r.restart && !ch::scan(builtin, user).find(sky)->voice); }
+        fs::remove(user / L"garam" / L"settings.txt"); write(user / L"하늘" / L"settings.txt", "dub=on\n");
     }
 
     // PACK-04·08: 그림은 그 캐릭터의 것만, 상태 응답은 고른 이름
@@ -257,7 +277,11 @@ int wmain(int argc, wchar_t** argv) {
         auto av = [&](const std::string& id, const std::string& arg = "") { return ch::avatarFor(ch::pick(c, id, {}), arg, {avatars}, user); };
         CHECK(av("suzune").png == png(11));
         CHECK(av("그림").png == png(14) && av("그림").label == "내 그림");
-        { const AvatarInfo a = av(sky); CHECK(!a.servable() && a.state == AvatarInfo::State::None && has(avatarMessage(a), "characters/하늘/portrait.png")); }  // avatars/하늘 을 쓰지 않는다
+        CHECK(av(sky).png == png(12));  // 추가한 캐릭터: 자기 폴더에 그림이 없으면 avatars 의 같은 이름(Issue #79)
+        write(user / L"하늘" / L"portrait.png", png(16)); CHECK(av(sky).png == png(16)); fs::remove(user / L"하늘" / L"portrait.png");  // 자기 폴더가 먼저다
+        { write(user / L"맨손" / L"persona.txt", pack("맨손", "BARE")); const ch::Catalog c2 = ch::scan(builtin, user);
+          const AvatarInfo a = ch::avatarFor(ch::pick(c2, "맨손", {}), "", {avatars}, user);
+          CHECK(!a.servable() && a.state == AvatarInfo::State::None && has(avatarMessage(a), "characters/맨손/portrait.png")); fs::remove_all(user / L"맨손"); }  // 둘 다 없으면 자기 폴더를 안내한다
         CHECK(!av("garam").servable());  // 스즈네 그림도, 같은 이름의 캐릭터 폴더 그림도 쓰지 않는다
         CHECK(av("suzune", "other").png == png(13) && av("그림", "other").png == png(13));  // --avatar 는 사용자가 직접 고른 것이다
         { const AvatarInfo a = av(""); CHECK(!a.servable() && !has(avatarMessage(a), "avatars/")); }
@@ -268,11 +292,12 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(has(w, "\"choose\":true,\"note\":\"이유\"") && has(w, "\"memory\":\"off\"") && has(w, "\"memoryNote\":\"\""));
     }
 
-    // PACK-08: 저장소의 내장 캐릭터(스즈네, 예시)가 읽히고 서로 다르다. 화면 파일에는 캐릭터 이름이 적혀 있지 않다
+    // PACK-08·GEN-04: 저장소의 내장 캐릭터는 예시 가람뿐이다. 스즈네 수작업 기준본은 앱이 읽지 않는 docs/reference/ 에 있다. 화면 파일에는 캐릭터 이름이 적혀 있지 않다
     {
         const ch::Catalog c = ch::scan(fs::u8path(PERSONAS_DIR), {});
-        const ch::Character* s = c.find("suzune"); const ch::Character* g = c.find("garam");
-        CHECK(c.items.size() == 2 && s && s->usable() && s->name == "스즈네" && g && g->usable() && g->name == "가람");
+        const ch::Character* g = c.find("garam");
+        CHECK(c.items.size() == 1 && !c.find("suzune") && g && g->usable() && g->name == "가람");
+        CHECK(!fs::exists(fs::u8path(PERSONAS_DIR) / L"suzune.txt") && loadPersonaFile(fs::u8path(REFERENCE_PERSONA)).ok() && loadPersonaFile(fs::u8path(REFERENCE_PERSONA)).name == "스즈네");
         if (g) {
             const std::string all = read(fs::u8path(PERSONAS_DIR) / L"garam.txt");
             for (const char* other : {"스즈네", "호리키타", "실력지상주의", "아야노코지"}) CHECK(!has(all, other));
@@ -280,6 +305,9 @@ int wmain(int argc, wchar_t** argv) {
         }
         for (const char* file : {"index.html", "app.js"}) CHECK(!has(read(fs::u8path(WEB_DIR) / file), "스즈네"));
         CHECK(has(read(fs::u8path(WEB_DIR) / "index.html"), "<title>Suzune</title>"));
+        // Issue #79: 화면은 캐릭터 추가(이름·작품명만 보냄)·더빙 설정·"연결 안 됨" 표시를 쓴다
+        { const std::string js = read(fs::u8path(WEB_DIR) / "app.js");
+          CHECK(has(js, "\"/api/characters/generate\", name + \"\\n\" + work") && has(js, "\"/api/character/voice\"") && has(js, "\"연결 안 됨\"") && has(js, "s.ready")); }
     }
 
     fs::remove_all(root, ec);

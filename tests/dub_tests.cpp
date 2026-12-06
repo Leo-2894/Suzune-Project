@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
         const auto st = parsePersona(base + "== dub ==\nDUB-STYLE\n");
         CHECK(st.ok() && st.dub == "DUB-STYLE" && !has(st.system, "DUB-STYLE"));
         CHECK(parsePersona(base + "== dub ==\na\n== dub ==\nb\n").err == PersonaState::Err::Format);
-        const auto shipped = loadPersona(PERSONAS_DIR, "suzune");
+        const auto shipped = loadPersonaFile(std::filesystem::u8path(REFERENCE_PERSONA));
         CHECK(shipped.ok() && !shipped.dub.empty() && !has(shipped.system, shipped.dub));
     }
 
@@ -272,7 +272,7 @@ int main(int argc, char** argv) {
         const auto st = parsePersona(withScene);
         CHECK(st.ok() && st.narration == "SCENE-STYLE" && !has(st.system, "SCENE-STYLE"));
         CHECK(parsePersona(base + "== narration ==\na\n== narration ==\nb\n").err == PersonaState::Err::Format);
-        const auto shipped = loadPersona(PERSONAS_DIR, "suzune");
+        const auto shipped = loadPersonaFile(std::filesystem::u8path(REFERENCE_PERSONA));
         CHECK(shipped.ok() && !shipped.narration.empty() && !has(shipped.system, shipped.narration));
 
         FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); }, st);
