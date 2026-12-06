@@ -17,7 +17,9 @@ const REQUIRED_SECTIONS = ['name', 'identity', 'voice', 'conduct', 'examples', '
 
 class Stop extends Error { constructor(reason, text) { super(text || reason); this.reason = reason; } }
 
-const insideRepo = (dir) => { const rel = path.relative(REPO, path.resolve(dir)); return !rel.startsWith('..') && !path.isAbsolute(rel); };
+const defaultRoot = () => path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.config'), 'Suzune', 'persona-gen-eval');
+// 결과·작업 폴더는 허용 루트 아래만 쓴다(인격·답 원문이 남으므로, 규칙 9).
+const underRoot = (dir, root) => { const rel = path.relative(path.resolve(root), path.resolve(dir)); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 
 function loadChecklist(file = path.join(__dirname, 'checklist.json')) {
   const items = JSON.parse(fs.readFileSync(file, 'utf8')).items;
@@ -78,13 +80,13 @@ function execApp(exe, args, timeoutMs = 20 * 60 * 1000) {
 const callsOf = (stdout, fallback) => { const m = /호출 (\d+)회/.exec(stdout); return m ? Number(m[1]) : fallback; };
 const summaryOf = (stdout) => stdout.split('\n')[0].slice(0, 200);
 
-async function run({ exe, cap, runs = 3, name = DEFAULT_NAME, work = DEFAULT_WORK, general = [], ind2 = 'first', outDir, exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date(), checklist = loadChecklist(), situations } = {}) {
+async function run({ exe, cap, runs = 3, name = DEFAULT_NAME, work = DEFAULT_WORK, general = [], ind2 = 'first', outDir, allowedRoot = defaultRoot(), exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date(), checklist = loadChecklist(), situations } = {}) {
   const result = { startedAt: now().toISOString(), cap, calls: { total: 0, generate: 0, judge: 0 }, gate: { target: TARGET, runs: [], mean: null, pass: null }, indicator2: [], general: [], stoppedBy: null };
   const stop = (reason, text) => { result.stoppedBy = { reason, text }; print(`중단: ${text || reason}`); };
   let file = null;
   try {
     if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Stop('cap_invalid', `--cap 은 1~${MAX_CAP} 사이 정수여야 해(사용자 예외 문장의 호출 수)`);
-    if (!outDir || insideRepo(outDir)) throw new Stop('out_invalid', '결과 폴더가 없거나 저장소 안임');
+    if (!outDir || !underRoot(outDir, allowedRoot)) throw new Stop('out_invalid', '결과 폴더가 없거나 허용 루트(%LOCALAPPDATA%\Suzune\persona-gen-eval) 밖임');
     situations ??= JSON.parse(fs.readFileSync(path.join(__dirname, 'situations.json'), 'utf8'));
     const judgeInstr = fs.readFileSync(path.join(__dirname, 'judge-checklist.txt'), 'utf8'), styleInstr = fs.readFileSync(path.join(__dirname, 'judge-style.txt'), 'utf8');
     fs.mkdirSync(outDir, { recursive: true });
@@ -172,8 +174,7 @@ function parseArgs(argv) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (!o) { console.error('사용법: node tools/persona-gen-eval/eval.js --exe=<suzune.exe> --cap=<호출 상한> [--runs=3] [--ind2=first|all|none] [--general="이름|작품" ...] [--name=..] [--work=..] [--out=<폴더>]'); process.exitCode = 2; return; }
-  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), '.config');
-  const r = await run({ ...o, outDir: o.outDir || path.join(local, 'Suzune', 'persona-gen-eval') });
+  const r = await run({ ...o, outDir: o.outDir || defaultRoot() });
   process.exitCode = r.ok ? 0 : 1;
 }
 

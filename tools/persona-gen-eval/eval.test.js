@@ -30,7 +30,7 @@ function fakeExec({ verdictOf = () => '예', genCalls = 5, failAt = 0, failCode 
   };
   return { exec, log };
 }
-const base = (over) => ({ cap: 80, outDir: tmp(), print: () => {}, ...over });
+const base = (over) => ({ cap: 80, outDir: tmp(), allowedRoot: os.tmpdir(), print: () => {}, ...over });
 
 test('체크리스트는 25개 이상이고 항목 글은 기준본 문장을 길게 옮기지 않는다', () => {
   assert.ok(N >= 25 && N <= 40);
@@ -99,6 +99,9 @@ test('상한·결과 폴더 검사: 호출 0회로 끝난다', async () => {
   for (const cap of [0, 81, 1.5, undefined]) { const f = fakeExec(); const r = await ev.run(base({ exec: f.exec, cap })); assert.equal(r.result.stoppedBy.reason, 'cap_invalid'); assert.equal(f.log.length, 0); }
   const f = fakeExec(); const r = await ev.run(base({ exec: f.exec, outDir: path.join(__dirname, 'out') }));
   assert.equal(r.result.stoppedBy.reason, 'out_invalid'); assert.equal(f.log.length, 0);
+  // 허용 루트 밖이면(저장소 밖이어도) 호출 0회로 거부
+  const g = fakeExec(); const r2 = await ev.run(base({ exec: g.exec, allowedRoot: path.join(tmp(), 'only-here'), outDir: tmp() }));
+  assert.equal(r2.result.stoppedBy.reason, 'out_invalid'); assert.equal(g.log.length, 0);
 });
 
 test('일반화 점검은 점수 없이 형식 문제만 적는다', async () => {

@@ -496,6 +496,9 @@ int main() {
         std::string noDub = body.substr(0, body.find("== dub =="));
         reset(); draft = noDub; o = g.create("고침\n가상의 작품"); CHECK(o.ok && calls == 5 && files("고침"));
         reset(); draft = noDub; fixedText = noDub; o = g.create("못고침\n가상의 작품"); CHECK(!o.ok && has(o.error, "고치지 못한") && calls == 6 && !files("못고침"));
+        { std::string noLock = body; noLock.replace(noLock.find("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다."), std::string("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.").size(), "- 소란은 피한다.");
+          reset(); draft = noLock; o = g.create("잠금빠짐\n가상의 작품"); CHECK(o.ok && calls == 5 && files("잠금빠짐"));  // 정체 유지 줄이 빠진 초안은 점검 단계가 채운 글을 쓴다
+          reset(); draft = noLock; fixedText = noLock; o = g.create("잠금남음\n가상의 작품"); CHECK(!o.ok && has(o.error, "정체 유지") && calls == 6 && !files("잠금남음")); }
         { std::string quoted = body; quoted.replace(quoted.find("정체는 하늘빛"), 0, "「이 말은 원작에서 가져온 긴 대사 문장이다」 ");
           reset(); draft = quoted; o = g.create("인용\n가상의 작품"); CHECK(o.ok && calls == 5);  // 점검 단계가 고친 글을 쓴다
           reset(); draft = quoted; fixedText = quoted; o = g.create("인용남음\n가상의 작품"); CHECK(!o.ok && has(o.error, "인용") && calls == 6 && !files("인용남음"));
@@ -507,6 +510,9 @@ int main() {
         auto lintHas = [&](const std::string& persona, const char* why) { for (const auto& f : generator::lint(persona)) if (has(f, why)) return true; return false; };
         CHECK(lintHas(body.substr(0, body.find("== voice ==")) + body.substr(body.find("== conduct ==")), "voice"));
         CHECK(lintHas("== name ==\n하늘빛\n== identity ==\n짧아.\n== voice ==\n짧아.\n== conduct ==\n- 하나\n== examples ==\n사용자: 안녕\n", "분야 빠짐"));
+        { std::string t = body; t.replace(t.find("정체는 하늘빛 하나이고 회사나 모델 이름은 꺼내지 않아."), std::string("정체는 하늘빛 하나이고 회사나 모델 이름은 꺼내지 않아.").size(), "차분하다."); CHECK(lintHas(t, "정체 유지 빠짐")); }  // identity 의 정체 유지 문장 제거
+        { std::string t = body; t.replace(t.find("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다."), std::string("- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.").size(), "- 소란은 피한다."); CHECK(lintHas(t, "정체 유지 빠짐")); }  // conduct 의 떠보기 줄 제거
+        { std::string t = body; t.replace(t.find("꺼내지 않아."), std::string("꺼내지 않아.").size(), "언급하지 않아."); CHECK(!lintHas(t, "정체 유지 빠짐")); }  // 표현이 달라도 통과
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "3화에서 일어난 사건을 겪었다. "); CHECK(lintHas(t, "줄거리")); }
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "이 에피소드가 계기였다. "); CHECK(lintHas(t, "줄거리")); }
         { std::string t = body; t.replace(t.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. "); CHECK(!lintHas(t, "미성년"));
