@@ -204,7 +204,7 @@ inline std::vector<Section> sectionsOf(const std::string& text) {
 }
 inline bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
 inline bool negated(const std::string& line) {
-    for (const char* n : {"않", "지 마", "하지마", "금지", "없", "아니", "못", "피한", "피해", "말고", "말 것", "꺼내지", "넘기"}) if (has(line, n)) return true;
+    for (const char* n : {"않", "지 마", "하지마", "금지", "없", "아니", "못", "피한", "피해", "말고", "말 것", "꺼내지", "넘기", "끊", "거절", "거부", "차단", "응하지"}) if (has(line, n)) return true;
     return false;
 }
 inline bool digitThen(const std::string& s, const char* suffix) {
