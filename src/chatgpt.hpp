@@ -673,6 +673,10 @@ public:
     ChatResult research(const std::string& instructions, const std::string& userText) {
         return call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],");
     }
+    // 보정 대화(Issue #81)의 상황 만들기·다시 쓰기: 도구 없는 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
+    ChatResult complete(const std::string& instructions, const std::string& userText) {
+        return call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}");
+    }
 
 private:
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }

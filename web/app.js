@@ -329,10 +329,78 @@
     try { j = await post("/api/characters/generate", name + "\n" + work); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
     $("generate-button").disabled = false;
     if (!j.ok) { note.textContent = j.error || "만들지 못했어."; return; }
-    note.textContent = "만들었어(출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어.";
+    note.textContent = "만들었어(출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
     $("generate-name").value = ""; $("generate-work").value = "";
     charDialog.close(); await openCharacters(); $("generate-note").hidden = false; $("generate-note").textContent = note.textContent;
+    const cb = $("calibrate-new"); cb.dataset.id = j.id; cb.hidden = false;  // 생성 직후 보정 대화 단추(Issue #81)
   }
+
+  // ---- 보정 대화(Issue #81): 서버에 보내는 값은 캐릭터 식별자, 채점(same|unsure|no), '이 캐릭터라면' 한 줄뿐이다. 글은 글자로만 넣는다 ----
+  const calDialog = $("calibration-dialog");
+  let calId = "", calActive = false, calBusy = false;
+  function calShow(note, j) {
+    $("calibration-note").hidden = !note; $("calibration-note").textContent = note || "";
+    if (j && Number.isInteger(j.calls)) $("calibration-progress").textContent = (j.index ? "문항 " + j.index + "/" + j.total + " · " : j.graded ? "채점 " + j.graded + "/" + (j.total || 10) + " · " : "") + "이번 회차 호출 " + j.calls + "회";
+    $("calibration-finish").hidden = !calActive;
+  }
+  async function calPost(path, body) {
+    calBusy = true; calDialog.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    let j;
+    try { j = await post("/api/calibration/" + path, body); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    calBusy = false; calDialog.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+    return j;
+  }
+  function openCalibration(id) {
+    if (!id) return showError("보정할 캐릭터가 없어. 먼저 캐릭터를 골라.");
+    if (charDialog.open) charDialog.close();
+    if (calDialog.open) return;
+    if (!calActive) calId = id;
+    $("calibration-item").hidden = true; $("calibration-retry").hidden = true; $("calibration-progress").textContent = "";
+    calShow(calActive ? "" : "'시작'을 누르면 상황 10개를 만들어(호출 1회).", null);
+    $("calibration-retry").hidden = calActive; $("calibration-retry").textContent = calActive ? "다시 받기" : "시작";
+    calDialog.showModal();
+    if (calActive) calNext();
+  }
+  async function calStart() {
+    calShow("상황을 만드는 중이야.", null);
+    const j = await calPost("start", calId);
+    if (!j.ok) { calShow(j.error || "시작하지 못했어.", j); return; }
+    calActive = true; calShow("", j); calNext();
+  }
+  async function calNext() {
+    $("calibration-retry").hidden = true; calShow("답을 받는 중이야.", null);
+    const j = await calPost("next", "");
+    if (!j.ok) { calShow(j.error || "답을 받지 못했어.", j); $("calibration-retry").textContent = "다시 받기"; $("calibration-retry").hidden = !calActive; return; }
+    $("calibration-field").textContent = j.field; $("calibration-situation").textContent = j.situation; $("calibration-answer").textContent = j.answer;
+    $("calibration-line").value = ""; $("calibration-item").hidden = false; calShow("", j);
+  }
+  async function calGrade(g) {
+    const line = $("calibration-line").value.trim();
+    if (line && g !== "no") return calShow("한 줄은 '아니다'를 누를 때만 반영돼. '아니다'를 누르거나 한 줄을 비워 줘.", null);
+    const j = await calPost("grade", g === "no" && line ? "no\n" + line : g);
+    if (!j.ok) return calShow(j.error || "채점을 저장하지 못했어.", j);
+    $("calibration-item").hidden = true; calShow("", j);
+    if (j.done) calFinish(); else calNext();
+  }
+  async function calFinish() {
+    if (!calActive) return;
+    $("calibration-item").hidden = true; calShow("반영하는 중이야.", null);
+    const j = await calPost("finish", "");
+    if (!j.ok) return calShow(j.error || "끝내지 못했어.", j);
+    calActive = false; calShow(j.note, j); $("calibration-retry").textContent = "새 회차 시작"; $("calibration-retry").hidden = false;
+  }
+  async function calUndo() {
+    if (!confirm("이 캐릭터의 인격 파일을 보정 전 직전 버전으로 되돌릴까?")) return;
+    const j = await calPost("undo", calId);
+    calShow(j.ok ? j.note : j.error || "되돌리지 못했어.", null);
+  }
+  $("calibrate-new").addEventListener("click", (e) => openCalibration(e.currentTarget.dataset.id));
+  $("calibration-retry").addEventListener("click", () => { if (!calBusy) (calActive ? calNext() : calStart()); });
+  $("calibration-finish").addEventListener("click", () => { if (!calBusy) calFinish(); });
+  $("calibration-undo").addEventListener("click", () => { if (!calBusy) calUndo(); });
+  $("calibration-close").addEventListener("click", () => { if (!calBusy) calDialog.close(); });  // 닫아도 회차는 서버에 남는다. 다시 열면 이어 하고 '멈추고 반영'으로 끝낸다
+  calDialog.addEventListener("cancel", (e) => { if (calBusy) e.preventDefault(); });
+  calDialog.querySelectorAll("[data-grade]").forEach((b) => b.addEventListener("click", () => { if (!calBusy) calGrade(b.dataset.grade); }));
   function beginRestart(text) {
     restarting = true; choosing = false; stopDub(); log.replaceChildren(); toBottom.hidden = true; input.value = ""; input.disabled = true;
     emotion = ""; setName(""); avImg.removeAttribute("src"); avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "다시 시작하는 중"; avNote.hidden = true; drawFx();
@@ -430,6 +498,7 @@
     }
   }
 
+  let currentId = "";  // 지금 캐릭터의 식별자. /cal 이 보정 대화 창을 열 때 쓴다
   let startChecked = false;  // 연결이 없을 때 연결 화면은 시작할 때 한 번 연다
   async function loadStatus() {
     try {
@@ -456,7 +525,7 @@
                                             : "모의 모드 · 전송 없음 · " + (saved ? "기억 항목만 저장" : "저장 없음");
       if (Number.isInteger(s.maxInputBytes) && s.maxInputBytes > 0) maxBytes = s.maxInputBytes;
       const who = s.character || {};
-      choosing = !!who.choose; setName(who.name || "");
+      choosing = !!who.choose; setName(who.name || ""); currentId = who.id || "";
       showError([s.personaError, who.note, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
       buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
       if (choosing) openCharacters();
@@ -484,7 +553,8 @@
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
       else if (j.ok) { add("assistant", name || "응답", j.reply, j.scene); setEmotion(j.emotion || ""); }
       else add("result failed", "실패", j.error || "알 수 없는 오류");
-      if (j.notice) add("result", "시스템 안내", j.notice);  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
+      if (j.notice) add("result", "시스템 안내", j.notice);
+      if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
     setThinking(false); setBusy(false); input.focus();

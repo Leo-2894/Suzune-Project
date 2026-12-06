@@ -21,6 +21,7 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 
 | 문서 | 읽을 때 |
 |---|---|
+| [보정 대화](docs/operations/calibration.md) | 추가한 캐릭터의 답을 채점해 인격 파일을 다시 쓸 때, 백업·되돌리기, 회차당 호출 수를 확인할 때 |
 | [캐릭터](docs/operations/characters.md) | 캐릭터를 추가(자동 생성·손으로)하거나 바꿀 때, 더빙 설정, 캐릭터별 기억 위치, 스즈네 수작업 기준본 위치, 공통 경계를 확인할 때 |
 | [대화 기억](docs/operations/memory.md) | 무엇을 기억하는지, `/mem`, 기억 파일 위치와 삭제, 한계를 확인할 때 |
 | [일본어 더빙](docs/operations/dubbing.md) | 음성 런타임 설정, `/dubOn`·`/dubOff`, 실패 문구를 확인할 때 |
