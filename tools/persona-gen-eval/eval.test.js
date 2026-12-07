@@ -188,3 +188,80 @@ test('판정자 근거가 인격·답 원문과 12글자 이상 겹치면 결과
   const j = ev.parseJudge(JSON.stringify({ items }), N, false, [persona]);
   assert.equal(j.reasons.get(1), '(원문과 겹쳐 지움)');
 });
+
+// ---- Issue #87: 보정 효과 측정(모의 사용자) ----
+// 가짜 앱: 생성은 PERSONA, --cal-eval-run 은 결과 JSON, --llm-call 은 판정 JSON(보정 전 일반 AI 같음 4개 중 4 → 보정 후 1)을 돌려준다.
+function fakeCal({ reask = 4, fixed = 3, failCal = false, genericBefore = 6, genericAfter = 1, afterRate = '예', beforeRate = '예' } = {}) {
+  const log = [], inputs = [];
+  const exec = async (args) => {
+    log.push(args);
+    const get = (k) => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+    if (args[0] === '--gen-eval-run') { fs.writeFileSync(get('eval-out'), PERSONA); return { code: 0, stdout: '성공\n호출 5회\n' }; }
+    if (args[0] === '--cal-eval-run') {
+      if (failCal) return { code: 1, stdout: '실패: 모의 사용자 호출 실패\n호출 9회\n' };
+      const ok = ['grade.instr.txt', 'reask.instr.txt', 'checklist.txt', 'situations.txt'].every((f) => fs.existsSync(path.join(path.dirname(get('eval-persona')), f)));
+      assert.ok(ok);
+      assert.equal(fs.readFileSync(get('eval-situations'), 'utf8').split('\n').length, 14);  // 기존 10 + 감사·칭찬 4
+      assert.ok(Number(get('eval-budget')) <= ev.CAL_MAX_CALLS);
+      fs.writeFileSync(get('eval-out'), JSON.stringify({ name: '시험이', round: { asked: 10, same: 5, unsure: 1, no: reask, withLine: 2, withNote: 1, changed: true, reask, fixed, still: reask - fixed, grades: 'ssnnuss', reasked: 'ooos', appCalls: 12, mockCalls: 14 }, preAnswers: 'BEFORE', postAnswers: 'AFTER', personaAfter: PERSONA.replace('시험이', '시험이') + 'AFTER_MARK' }));
+      return { code: 0, stdout: '성공\n호출 29회\n' };
+    }
+    const instr = fs.readFileSync(get('eval-instr'), 'utf8'), input = fs.readFileSync(get('eval-input'), 'utf8');
+    inputs.push({ instr, input });
+    const after = input.includes('AFTER');
+    let out;
+    if (instr.includes('인격 파일의 평가자')) out = judgeJson(() => (after ? afterRate : beforeRate));
+    else out = JSON.stringify({ items: checklist.map((c) => ({ id: c.id, verdict: '예', reason: '근거' })), generic: Array.from({ length: 14 }, (_, i) => ({ n: i + 1, generic: i < (after ? genericAfter : genericBefore) ? true : false, reason: '근거' })) });
+    fs.writeFileSync(get('eval-out'), out);
+    return { code: 0, stdout: '성공\n호출 1회\n' };
+  };
+  return { exec, log, inputs };
+}
+
+test('보정 측정: 지표 1·2·3·4 를 보정 전후로 계산하고 CB-06 기준과 비교한다', async () => {
+  const f = fakeCal();
+  const r = await ev.calibrate({ ...base({ cap: 120 }), runs: 3, exec: f.exec });
+  assert.equal(r.ok, true);
+  const s = r.result.summary;
+  assert.equal(s.runs, 3); assert.equal(s.reaskTotal, 12); assert.equal(s.fixedTotal, 9);
+  assert.equal(s.ind3Pooled, 0.75);
+  // 일반 AI 같음 6개가 앞쪽 상황(1~6)에 있으면 지표 2 는 6, 지표 4 는 0. 보정 후는 1개(상황 1)
+  assert.equal(s.ind2Before, 6); assert.equal(s.ind4Before, 0); assert.equal(s.ind2After, 1); assert.equal(s.ind4After, 0);
+  assert.deepEqual(s.cb06, { ind3: true, ind4: true, ind1: true, pass: true });
+  // 호출 수: 3×(생성 5 + 보정 29 + 판정 4) = 114
+  assert.equal(r.result.calls.total, 114); assert.equal(r.result.calls.generate, 15); assert.equal(r.result.calls.calibrate, 87); assert.equal(r.result.calls.judge, 12);
+  assert.equal(r.result.runs[0].round.reask, 4);
+});
+
+test('보정 측정: 지표 4 는 뒤 4개 상황, 미달이면 CB-06 미달', async () => {
+  const f = fakeCal({ reask: 4, fixed: 1 });
+  const r = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, exec: f.exec });
+  assert.equal(r.result.summary.ind3Pooled, 0.25); assert.equal(r.result.summary.cb06.ind3, false); assert.equal(r.result.summary.cb06.pass, false);
+  const g = fakeCal({ genericBefore: 14, genericAfter: 14 });
+  const r2 = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, exec: g.exec });
+  assert.equal(r2.result.summary.ind4After, 4); assert.equal(r2.result.summary.ind2After, 10); assert.equal(r2.result.summary.cb06.ind4, false);
+});
+
+test('보정 측정: 입력 분리와 상한 — 체크리스트는 모의 사용자 파일에만, 상한 전에 멈춘다, 첫 실패에서 멈춘다', async () => {
+  const f = fakeCal();
+  const r = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, exec: f.exec });
+  // 생성 호출 인자에 체크리스트·기준본 파일이 없다. 인격 판정 요청에도 체크리스트 항목은 평가 항목 목록으로만 들어간다
+  assert.ok(f.log.filter((a) => a[0] === '--gen-eval-run').every((a) => a.every((x) => !/checklist|reference/.test(x))));
+  assert.ok(r.ok);
+  const small = await ev.calibrate({ ...base({ cap: 34 }), runs: 1, exec: fakeCal().exec });  // 생성 5 + 보정 최소 30 > 34
+  assert.equal(small.result.stoppedBy.reason, 'cap_reached'); assert.equal(small.result.calls.calibrate, 0);
+  const bad = fakeCal({ failCal: true });
+  const failed = await ev.calibrate({ ...base({ cap: 120 }), runs: 3, exec: bad.exec });
+  assert.equal(failed.result.stoppedBy.reason, 'call_failed'); assert.equal(failed.result.calls.calibrate, 9); assert.equal(bad.log.filter((a) => a[0] === '--cal-eval-run').length, 1);
+  await assert.rejects(async () => { const x = await ev.calibrate({ ...base({ cap: 121 }), exec: f.exec }); if (x.result.stoppedBy) throw new Error(x.result.stoppedBy.reason); }, /cap_invalid/);
+});
+
+test('보정 측정: 결과 파일에 인격·답 원문이 없고 보정 결과 형식이 틀리면 오류', async () => {
+  const f = fakeCal();
+  const r = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, exec: f.exec });
+  const text = fs.readFileSync(r.file, 'utf8');
+  for (const w of ['BEFORE', 'AFTER', 'AFTER_MARK', '비밀원문표지']) assert.ok(!text.includes(w), w);
+  assert.throws(() => ev.parseCalResult('{}'), { reason: 'cal_invalid' });
+  assert.throws(() => ev.parseCalResult('not json'), { reason: 'cal_invalid' });
+  assert.throws(() => ev.parseCalResult(JSON.stringify({ round: { asked: 10, same: 1, unsure: 0, no: 1, reask: 1, fixed: 2, still: 0 }, preAnswers: '', postAnswers: '', personaAfter: '' })), { reason: 'cal_invalid' });
+});

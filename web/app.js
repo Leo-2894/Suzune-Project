@@ -139,7 +139,20 @@
 
   async function post(path, body) {
     const r = await fetch(path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body });
-    return r.json();
+    const j = await r.json();
+    if (/^\/api\/(chat$|calibration\/|characters\/generate$)/.test(path)) refreshRequests();  // ChatGPT 요청 누적 수(Issue #87): 호출을 일으킬 수 있는 요청 뒤에 상태에서 다시 읽는다
+    return j;
+  }
+  async function refreshRequests() {
+    try {
+      const r = await fetch("/api/status", { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body: "" });
+      showRequests((await r.json()).requests);
+    } catch (_) { /* 표시만 못 갱신한다 */ }
+  }
+  function showRequests(n) {
+    const has = Number.isInteger(n);
+    $("requests").hidden = $("requests-divider").hidden = !has;
+    if (has) $("requests").textContent = "요청 " + n + "회";
   }
 
   // ---- 아바타 패널(정지 그림). 그림은 움직이지 않는다 ----
@@ -342,11 +355,16 @@
 
   // ---- 보정 대화(Issue #81): 서버에 보내는 값은 캐릭터 식별자, 채점(same|unsure|no), '이 캐릭터라면' 한 줄뿐이다. 글은 글자로만 넣는다 ----
   const calDialog = $("calibration-dialog");
-  let calId = "", calActive = false, calBusy = false;
+  let calId = "", calActive = false, calBusy = false, calReasking = false;  // calReasking: 인격을 다시 쓴 뒤 "아니다"였던 상황을 새 인격으로 다시 묻는 단계(Issue #87)
+  const calGradeBox = calDialog.querySelector("[data-grade]").parentElement, calLineLabel = $("calibration-line").parentElement;
+  function calMode() {  // 채점 단계와 다시 묻기 단계는 보이는 단추가 다르다
+    calGradeBox.hidden = calLineLabel.hidden = calReasking; $("calibration-reask-actions").hidden = !calReasking;
+    $("calibration-reask-stop").hidden = !(calActive && calReasking); $("calibration-finish").hidden = !(calActive && !calReasking);
+  }
   function calShow(note, j) {
     $("calibration-note").hidden = !note; $("calibration-note").textContent = note || "";
     if (j && Number.isInteger(j.calls)) $("calibration-progress").textContent = (j.index ? "문항 " + j.index + "/" + j.total + " · " : j.graded ? "채점 " + j.graded + "/" + (j.total || 10) + " · " : "") + "이번 회차 호출 " + j.calls + "회";
-    $("calibration-finish").hidden = !calActive;
+    calMode();
   }
   async function calPost(path, body) {
     calBusy = true; calDialog.querySelectorAll("button").forEach((b) => { b.disabled = true; });
@@ -364,13 +382,14 @@
     calShow(calActive ? "" : "'시작'을 누르면 상황 10개를 만들어(호출 1회).", null);
     $("calibration-retry").hidden = calActive; $("calibration-retry").textContent = calActive ? "다시 받기" : "시작";
     calDialog.showModal();
-    if (calActive) calNext();
+    if (calActive) { if (calReasking) calReask(); else calNext(); }
   }
   async function calStart() {
     calShow("상황을 만드는 중이야.", null);
     const j = await calPost("start", calId);
     if (!j.ok) { calShow(j.error || "시작하지 못했어.", j); return; }
-    calActive = true; calShow("", j); calNext();
+    calActive = true; calReasking = !!j.reasking; calShow("", j);
+    if (calReasking) calReask(); else calNext();
   }
   async function calNext() {
     $("calibration-retry").hidden = true; calShow("답을 받는 중이야.", null);
@@ -381,8 +400,8 @@
   }
   async function calGrade(g) {
     const line = $("calibration-line").value.trim();
-    if (line && g !== "no") return calShow("한 줄은 '아니다'를 누를 때만 반영돼. '아니다'를 누르거나 한 줄을 비워 줘.", null);
-    const j = await calPost("grade", g === "no" && line ? "no\n" + line : g);
+    if (line && g === "same") return calShow("한 줄은 '아니다'(이 캐릭터라면)나 '애매'(무엇이 애매한가)를 누를 때만 반영돼. 그 둘 중 하나를 누르거나 한 줄을 비워 줘.", null);
+    const j = await calPost("grade", (g === "no" || g === "unsure") && line ? g + "\n" + line : g);
     if (!j.ok) return calShow(j.error || "채점을 저장하지 못했어.", j);
     $("calibration-item").hidden = true; calShow("", j);
     if (j.done) calFinish(); else calNext();
@@ -392,15 +411,34 @@
     $("calibration-item").hidden = true; calShow("반영하는 중이야.", null);
     const j = await calPost("finish", "");
     if (!j.ok) return calShow(j.error || "끝내지 못했어.", j);
+    if (j.reask > 0) { calReasking = true; calShow(j.note, j); return calReask(); }  // 인격을 새로 썼고 '아니다'가 있었다
     calActive = false; calShow(j.note, j); $("calibration-retry").textContent = "새 회차 시작"; $("calibration-retry").hidden = false;
   }
+  async function calReask() {
+    $("calibration-retry").hidden = true; calShow("새 인격으로 다시 답하는 중이야.", null);
+    const j = await calPost("reask", "");
+    if (!j.ok) { calShow(j.error || "답을 받지 못했어.", j); $("calibration-retry").textContent = "다시 받기"; $("calibration-retry").hidden = false; return; }
+    $("calibration-field").textContent = "다시 묻기 " + j.index + "/" + j.total + " · " + j.field; $("calibration-situation").textContent = j.situation; $("calibration-answer").textContent = j.answer;
+    $("calibration-item").hidden = false; calShow("새 답이 이 캐릭터답게 됐어? 된다·아직을 골라.", j);
+  }
+  async function calRegrade(v) {
+    const j = await calPost("regrade", v);
+    if (!j.ok) return calShow(j.error || "판정을 저장하지 못했어.", j);
+    $("calibration-item").hidden = true;
+    if (j.done) return calReaskEnd(j);
+    calReask();
+  }
+  async function calReaskStop() { const j = await calPost("reask-stop", ""); if (!j.ok) return calShow(j.error || "끝내지 못했어.", j); $("calibration-item").hidden = true; calReaskEnd(j); }
+  function calReaskEnd(j) { calActive = false; calReasking = false; calShow(j.note, j); $("calibration-retry").textContent = "새 회차 시작"; $("calibration-retry").hidden = false; }
   async function calUndo() {
     if (!confirm("이 캐릭터의 인격 파일을 보정 전 직전 버전으로 되돌릴까?")) return;
     const j = await calPost("undo", calId);
     calShow(j.ok ? j.note : j.error || "되돌리지 못했어.", null);
   }
   $("calibrate-new").addEventListener("click", (e) => openCalibration(e.currentTarget.dataset.id));
-  $("calibration-retry").addEventListener("click", () => { if (!calBusy) (calActive ? calNext() : calStart()); });
+  $("calibration-retry").addEventListener("click", () => { if (!calBusy) (calActive ? (calReasking ? calReask() : calNext()) : calStart()); });
+  $("calibration-reask-stop").addEventListener("click", () => { if (!calBusy) calReaskStop(); });
+  calDialog.querySelectorAll("[data-reask]").forEach((b) => b.addEventListener("click", () => { if (!calBusy) calRegrade(b.dataset.reask); }));
   $("calibration-finish").addEventListener("click", () => { if (!calBusy) calFinish(); });
   $("calibration-undo").addEventListener("click", () => { if (!calBusy) calUndo(); });
   $("calibration-close").addEventListener("click", () => { if (!calBusy) calDialog.close(); });  // 닫아도 회차는 서버에 남는다. 다시 열면 이어 하고 '멈추고 반영'으로 끝낸다
@@ -513,7 +551,7 @@
       // 상단 상태는 고른 공급자로 보낼 수 있는지다(Issue #79). ChatGPT 연결을 해제했거나 Ollama 키가 없으면 "연결 안 됨"
       const linked = !live || (s.provider && s.ready !== false);
       $("connection-dot").className = "dot " + (linked ? "online" : "offline"); $("connection").textContent = linked ? "연결됨" : "연결 안 됨";
-      $("model").textContent = s.model;
+      $("model").textContent = s.model; showRequests(s.requests);
       badge.textContent = live ? "LIVE" : s.mode === "mock-fail" ? "MOCK-FAIL" : "MOCK";
       badge.className = "mode-badge " + (live ? "live" : s.mode === "mock-fail" ? "fail" : "mock");
       // 문구는 실제 동작을 따른다: 라이브는 클라우드로 전송, 모의는 어디로도 보내지 않는다. 기억은 파일에 저장하는 실행만 저장한다고 쓴다.

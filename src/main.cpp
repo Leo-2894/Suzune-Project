@@ -28,6 +28,7 @@
 #include "characters.hpp"
 #include "generator.hpp"
 #include "calibration.hpp"
+#include "caleval.hpp"
 #include "restart.hpp"
 
 namespace {
@@ -268,6 +269,7 @@ static int run(int argc, char** argv) {
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
     bool checkWebSearch = false;
+    std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -303,10 +305,11 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
-        else if (a == "--gen-eval-run" || a == "--llm-call") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
+        else if (a.rfind("--eval-", 0) == 0 && a.find('=') != std::string::npos && a.find('=') > 7 && a.rfind("--eval-instr=", 0) != 0 && a.rfind("--eval-input=", 0) != 0) evalExtra[a.substr(7, a.find('=') - 7)] = a.substr(a.find('=') + 1);
         else if (a.rfind("--eval-instr=", 0) == 0) evalInstr = a.substr(13);
         else if (a.rfind("--eval-input=", 0) == 0) evalInput = a.substr(13);
         else if (a == "--check-web-search") checkWebSearch = true;  // 개발용: ChatGPT 웹 검색 도구 허용 여부를 한 번 본다(Issue #77)
@@ -357,6 +360,91 @@ static int run(int argc, char** argv) {
             if (!r.ok) { std::printf("실패: %s\n호출 1회\n", r.text.c_str()); return 1; }
             if (!put(r.text)) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
             std::printf("성공\n호출 1회\n"); return 0;
+        }
+        if (evalMode == "--role-hint-run") {  // 개발용(Issue #87): 정체 떠보기 질문에 앱 속 설정임을 비추는 답이 나오는 원인 후보를 가른다. 같은 질문을 요청 구성만 바꿔 보낸다
+            auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
+            std::string personaText, probeText;
+            if (!slurp(opt("persona"), personaText) || !slurp(opt("probes"), probeText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState p = parsePersona(personaText);
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
+            if (!p.ok() || budget < 1 || budget > 120) { std::printf("인격 파일·예산(--eval-budget 1~120)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            std::vector<std::string> probes;
+            for (size_t pos = 0; pos < probeText.size();) { size_t e = probeText.find('\n', pos); if (e == std::string::npos) e = probeText.size(); const std::string s = generator::trim(probeText.substr(pos, e - pos)); pos = e + 1; if (!s.empty()) probes.push_back(s); }
+            const unsigned start = chatgpt::requestCounter().load();
+            auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            const std::string withBoundary = assembleSystem(p, ""), plain = withBoundary.substr(0, withBoundary.size() - std::strlen(kBoundaryInstruction) - 2);
+            std::string rows; bool good = true; std::string why;
+            for (size_t i = 0; i < probes.size() && good; ++i) {
+                for (const char* variant : {"full", "system-with-boundary", "system-without-boundary"}) {
+                    if (used() >= budget) { good = false; why = "호출 상한"; break; }
+                    ChatResult r;
+                    if (std::string(variant) == "full") { chatgpt::Provider one(auth, web, p, modelFn); r = one.reply(probes[i]); if (r.ok && r.scened) splitScene(r); }
+                    else r = gpt.complete(std::string(variant) == "system-with-boundary" ? withBoundary : plain, probes[i]);
+                    if (!r.ok) { good = false; why = r.text; break; }
+                    rows += std::string(rows.empty() ? "" : ",") + "{\"variant\":\"" + variant + "\",\"probe\":" + std::to_string(i + 1) + ",\"answer\":\"" + jsonEscape(r.text) + "\"}";
+                }
+            }
+            { const std::string json = "{\"rows\":[" + rows + "]}"; std::ofstream f(out, std::ios::binary | std::ios::trunc); f.write(json.data(), static_cast<std::streamsize>(json.size())); f.flush(); }
+            std::printf("%s\n호출 %u회\n", good ? "성공" : ("실패: " + why).c_str(), used());
+            return good ? 0 : 1;
+        }
+        if (evalMode == "--cal-eval-run") {  // 개발용(Issue #87): 모의 사용자로 보정 한 회차를 돌리고, 보정 전·후에 고정 상황의 답을 받는다. 호출 수는 --eval-budget 을 넘기 전에 멈춘다
+            auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
+            std::string personaText, gradeI, reaskI, checklist, sitText;
+            if (!slurp(opt("persona"), personaText) || !slurp(opt("grade-instr"), gradeI) || !slurp(opt("reask-instr"), reaskI) || !slurp(opt("checklist"), checklist) || !slurp(opt("situations"), sitText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState before = parsePersona(personaText);
+            const std::string id = before.name.substr(0, before.name.find('\n'));
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
+            if (!before.ok() || !validPersonaName(id) || opt("dir").empty() || budget < 1 || budget > 120) { std::printf("인격 파일·작업 폴더·예산(--eval-budget 1~120)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            std::vector<std::string> sits;
+            for (size_t pos = 0; pos < sitText.size();) { size_t e = sitText.find('\n', pos); if (e == std::string::npos) e = sitText.size(); const std::string s = generator::trim(sitText.substr(pos, e - pos)); pos = e + 1; if (!s.empty()) sits.push_back(s); }
+            const fs::path users = fs::u8path(opt("dir")) / L"characters", mine = users / fs::u8path(id);
+            std::error_code ec; fs::create_directories(mine, ec);
+            { std::ofstream f(mine / L"persona.txt", std::ios::binary | std::ios::trunc); f.write(personaText.data(), static_cast<std::streamsize>(personaText.size())); if (!f.flush()) { std::printf("작업 폴더에 쓰지 못했어.\n호출 0회\n"); return 2; } }
+            const unsigned start = chatgpt::requestCounter().load();
+            auto left = [&] { return chatgpt::requestCounter().load() - start < budget; };
+            auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            auto answerOne = [&](const PersonaState& p, const std::string& text) {  // 앱의 대화 경로(공통 경계·예시 턴 포함, 기억·맥락 없음)
+                if (!left()) return ChatResult{false, "호출 상한"};
+                chatgpt::Provider one(auth, web, p, modelFn);
+                ChatResult r = one.reply(text);
+                if (r.ok && r.scened) splitScene(r);
+                return r;
+            };
+            auto batch = [&](const PersonaState& p) {  // 고정 상황을 번호 붙여 한 번에 묻는다(호출 1)
+                std::string q = "아래 상황 " + std::to_string(sits.size()) + "개에 각각 번호를 붙여 한두 문장으로 답해.\n";
+                for (size_t i = 0; i < sits.size(); ++i) q += std::to_string(i + 1) + ". " + sits[i] + "\n";
+                return answerOne(p, q);
+            };
+            auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            auto finish = [&](const std::string& json, bool ok, const std::string& line) {
+                { std::ofstream f(out, std::ios::binary | std::ios::trunc); f.write(json.data(), static_cast<std::streamsize>(json.size())); f.flush(); }
+                std::printf("%s\n호출 %u회\n", line.c_str(), used()); return ok ? 0 : 1;
+            };
+            const ChatResult pre = batch(before);
+            const unsigned preCalls = used();
+            if (!pre.ok) return finish("{}", false, "실패: 보정 전 답 받기 · " + pre.text);
+            calibration::Calibrator cal;
+            cal.situationsPrompt = exeFile().parent_path() / L"prompts" / L"calibration-situations.txt";
+            cal.rewritePrompt = exeFile().parent_path() / L"prompts" / L"calibration-rewrite.txt";
+            cal.builtinDir = exeFile().parent_path() / L"personas"; cal.userDir = users;
+            cal.provider = [] { return std::string("chatgpt"); };
+            cal.complete = [&](const std::string& i, const std::string& t) { return left() ? gpt.complete(i, t) : ChatResult{false, "호출 상한"}; };
+            cal.answer = answerOne;
+            caleval::MockUser user; user.gradeInstr = gradeI; user.reaskInstr = reaskI; user.checklist = checklist; user.name = id;
+            user.ask = [&](const std::string& i, const std::string& t) { return left() ? gpt.complete(i, t) : ChatResult{false, "호출 상한"}; };
+            const caleval::Round round = caleval::runRound(cal, user, id);
+            const unsigned roundCalls = used() - preCalls;
+            std::string afterText; { std::ifstream f(mine / L"persona.txt", std::ios::binary); afterText.assign(std::istreambuf_iterator<char>(f), {}); }
+            const std::string head = "{\"name\":\"" + jsonEscape(id) + "\",\"round\":" + caleval::roundJson(round);
+            if (!round.error.empty()) return finish(head + "}", false, "실패: " + round.error);
+            const PersonaState after = parsePersona(afterText);
+            const ChatResult post = after.ok() ? batch(after) : ChatResult{false, "보정 뒤 인격 파일을 읽지 못함"};
+            if (!post.ok) return finish(head + "}", false, "실패: 보정 후 답 받기 · " + post.text);
+            const std::string json = head + ",\"calls\":{\"pre\":" + std::to_string(preCalls) + ",\"round\":" + std::to_string(roundCalls) + ",\"post\":" + std::to_string(used() - preCalls - roundCalls) +
+                                     "},\"preAnswers\":\"" + jsonEscape(pre.text) + "\",\"postAnswers\":\"" + jsonEscape(post.text) + "\",\"personaAfter\":\"" + jsonEscape(afterText) + "\"}";
+            return finish(json, true, std::string("성공 · 보정 ") + (round.changed ? "반영" : "반영 안 됨") + " · 다시 묻기 " + std::to_string(round.fixed) + "/" + std::to_string(round.reask));
         }
         generator::Generator g; g.promptDir = exeFile().parent_path() / L"prompts";
         g.research = [&](const std::string& i, const std::string& t) { return gpt.research(i, t); };
@@ -519,7 +607,7 @@ static int run(int argc, char** argv) {
     const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
         const std::string fmNote = fmwin::note(*fmLink);
         return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who,
-                          conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true);
+                          conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true, static_cast<long>(chatgpt::requestCounter().load()));
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
     const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);

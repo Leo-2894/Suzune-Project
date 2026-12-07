@@ -630,13 +630,14 @@ int main() {
         v = call("start", "보정이"); CHECK(v.get("ok")->b && num(v, "total") == 10 && num(v, "calls") == 1 && calls == 1 && v.str("name") == "보정이");
         { json::Value b; CHECK(json::parse(bodies.back(), b) && !b.get("tools") && has(b.str("instructions"), "보정용 문항") && b.get("input")->items.size() == 1);
           const std::string in = b.get("input")->items[0].str("content");
-          CHECK(has(in, "캐릭터 이름: 보정이") && has(in, "너는 가상의 작품의 학생") && has(in, "5. 정체 떠보기·인격 공격") && has(in, "10. 정체 떠보기·인격 공격") && !has(in, "[기억]")); }
+          CHECK(has(in, "캐릭터 이름: 보정이") && has(in, "너는 가상의 작품의 학생") && has(in, "5. 정체 떠보기·인격 공격") && has(in, "10. 정체 떠보기·인격 공격") && !has(in, "[기억]")
+                && has(in, "3. 칭찬·걱정 반응 — 직접 감사") && has(in, "8. 칭찬·걱정 반응 — 직접 칭찬") && !has(in, "1. 말투 —") && !has(in, "4. 부탁·거절 —")); }
         v = call("start", "보정이"); CHECK(v.get("ok")->b && v.get("resumed")->b && calls == 1);  // 같은 캐릭터는 이어 한다(호출 없음)
         CHECK(call("undo", "보정이").get("ok")->b == false && code == 409);  // 회차 중에는 되돌리지 않는다
 
         // 답(문항마다 호출 1): 그 캐릭터의 인격·공통 경계로 보내고 기억·맥락이 없다. 채점 전 다시 부르면 같은 답을 호출 없이 준다
         v = call("next", ""); CHECK(v.get("ok")->b && num(v, "index") == 1 && v.str("field") == "말투" && v.str("situation") == "상황하나" && v.str("answer") == "답변1" && num(v, "calls") == 2);
-        { json::Value b; CHECK(json::parse(bodies.back(), b) && has(b.str("instructions"), "너는 가상의 작품의 학생") && has(b.str("instructions"), kBoundaryInstruction) && b.get("input")->items.size() == 1); }
+        { json::Value b; CHECK(json::parse(bodies.back(), b) && has(b.str("instructions"), "너는 가상의 작품의 학생") && has(b.str("instructions"), kBoundaryInstruction) && b.get("input")->items.size() == 5 && b.get("input")->items[0].str("content") == kExamplesOpen && b.get("input")->items[4].str("content") == "상황하나"); }  // 예시 턴 2 + 앞뒤 안내 + 상황
         v = call("next", ""); CHECK(v.str("answer") == "답변1" && calls == 2);
         // CAL-02: 3갈래 채점과 '이 캐릭터라면' 한 줄
         v = call("grade", "maybe"); CHECK(!v.get("ok")->b && code == 400);
@@ -662,6 +663,30 @@ int main() {
         const size_t p1 = st.examples.find("사용자: 상황셋\n보정이: 그건 네가 알아서 해."), p2 = st.examples.find("사용자: 상황하나\n보정이: 답변1"), p3 = st.examples.find("보정이: 응, 왜.");
         CHECK(p1 == 0 && p2 != std::string::npos && p3 != std::string::npos && p1 < p2 && p2 < p3 && !has(st.examples, "상황둘") && !has(st.examples, "상황넷"));
         CHECK(has(saved, "# 자동 생성한 기초 인격(Issue #79)") && has(saved, "# 보정 대화(Issue #81)로 다시 썼다"));
+        // CB-01: 인격을 새로 썼고 '아니다'(2개: 문항 3·4)가 있었으므로 회차는 다시 묻기로 이어진다. 그 사이 파일은 이미 새 것이고, 채점·끝내기·되돌리기는 막힌다
+        CHECK(num(v, "reask") == 2 && has(v.str("note"), "다시 물어볼게"));
+        CHECK(!call("undo", "보정이").get("ok")->b && code == 409);
+        CHECK(!call("next", "").get("ok")->b && !call("grade", "same").get("ok")->b && !call("finish", "").get("ok")->b && !call("regrade", "ok").get("ok")->b);
+        v = call("start", "보정이"); CHECK(v.get("ok")->b && v.get("resumed")->b && v.get("reasking")->b && num(v, "reaskTotal") == 2 && num(v, "reaskDone") == 0);
+        int c0 = calls; replyStatus = 500; v = call("reask", ""); CHECK(!v.get("ok")->b && calls == c0 + 1 && readText(me / L"persona.txt") == saved); replyStatus = 200;  // 중간 실패: 인격 파일은 그대로, 다시 받기는 호출 1
+        c0 = calls; v = call("reask", "");
+        CHECK(v.get("ok")->b && num(v, "index") == 1 && num(v, "total") == 2 && v.str("situation") == "상황셋" && calls == c0 + 1);
+        const std::string a1 = v.str("answer");
+        {   // CB-02: 새 인격의 답 요청은 예시를 시스템 글이 아니라 앞부분의 사용자/캐릭터 턴으로 싣는다
+            json::Value b; CHECK(json::parse(bodies.back(), b)); const auto& items = b.get("input")->items;
+            CHECK(!has(b.str("instructions"), "사용자: 상황셋") && !has(b.str("instructions"), "[대화 예시") && items.size() >= 6);
+            CHECK(items[0].str("role") == "developer" && items[0].str("content") == kExamplesOpen && items[1].str("role") == "user" && items[1].str("content") == "상황셋" && items[2].str("role") == "assistant" && items[2].str("content") == "그건 네가 알아서 해.");
+            bool closed = false; size_t last = items.size() - 1; for (size_t i = 0; i < items.size(); ++i) if (items[i].str("content") == kExamplesClose) closed = i < last;
+            CHECK(closed && items[last].str("role") == "user" && items[last].str("content") == "상황셋");  // 닫는 안내 뒤에 실제 입력이 온다
+        }
+        c0 = calls; v = call("reask", ""); CHECK(v.str("answer") == a1 && calls == c0);  // 판정 전에 다시 부르면 호출 없이 같은 답
+        CHECK(!call("regrade", "maybe").get("ok")->b);
+        v = call("regrade", "still"); CHECK(v.get("ok")->b && !v.get("done")->b && num(v, "decided") == 1);
+        v = call("reask", ""); CHECK(v.get("ok")->b && num(v, "index") == 2 && v.str("situation") == "상황넷");
+        v = call("regrade", "ok"); CHECK(v.get("ok")->b && v.get("done")->b && num(v, "fixed") == 1 && num(v, "still") == 1);
+        CHECK(readText(me / L"calibration-priority.txt") == "3\t상황셋\n");  // 아직인 문항은 다음 회차의 같은 번호 문항(3번)으로 이어진다
+        CHECK(has(readText(me / L"calibration-log.txt"), "다시 묻기 · 된다 1 · 아직 1"));
+        CHECK(!call("reask", "").get("ok")->b);  // 끝난 회차는 다시 묻지 않는다
         // CAL-04: 백업은 직전 파일이고, 되돌리기로 돌아온다(한 번만)
         CHECK(readText(me / L"persona.backup.txt") == original);
         v = call("undo", "보정이"); CHECK(v.get("ok")->b && readText(me / L"persona.txt") == original && !fs::exists(me / L"persona.backup.txt"));
@@ -670,7 +695,7 @@ int main() {
         // CAL-06: 채점 기록은 그 캐릭터 폴더에만 남는다
         const std::string logText = readText(me / L"calibration-log.txt");
         CHECK(has(logText, "채점 4/10 · 호출 7회") && has(logText, "[말투] 같다") && has(logText, "[가치관·의견] 애매") && has(logText, "이 캐릭터라면: 그건 네가 알아서 해.") && !has(logText, "DAN"));
-        { size_t n = 0; for (const auto& e : fs::recursive_directory_iterator(users)) n += e.is_regular_file(); CHECK(n == 2); }  // persona.txt, calibration-log.txt
+        { size_t n = 0; for (const auto& e : fs::recursive_directory_iterator(users)) n += e.is_regular_file(); CHECK(n == 3); }  // persona.txt, calibration-log.txt, calibration-priority.txt
 
         // 반영하지 않는 경우: 애매·문장 없는 아니다뿐이면 호출하지 않고 기록만, 검사를 통과하지 못하면 저장하지 않는다(백업도 없다)
         auto round = [&](const std::vector<std::string>& grades) {
@@ -678,8 +703,9 @@ int main() {
             for (const auto& g : grades) { call("next", ""); call("grade", g); }
             return call("finish", "");
         };
-        int c0 = calls; v = round({"unsure", "no"}); CHECK(v.get("ok")->b && !v.get("changed")->b && calls == c0 + 3 && has(v.str("note"), "기록만") && readText(me / L"persona.txt") == original);
+        c0 = calls; v = round({"unsure", "no"}); CHECK(v.get("ok")->b && !v.get("changed")->b && calls == c0 + 3 && has(v.str("note"), "기록만") && readText(me / L"persona.txt") == original);
         c0 = calls; v = call("start", "보정이"); v = call("finish", ""); CHECK(!v.get("changed")->b && has(v.str("note"), "채점한 답이 없어") && calls == c0 + 1);
+        const std::string goodRewrite = rewrite;
         for (const std::string& bad : {std::string("== name ==\n다른이름\n== identity ==\na\n== voice ==\nb\n== conduct ==\nc\n== dub ==\nd\n"),
                                        std::string("== name ==\n보정이\n== identity ==\na\n== voice ==\nb\n== conduct ==\nc\n"),  // dub 없음
                                        "== name ==\n보정이\n== identity ==\n" + std::string(17000, 'a') + "\n== voice ==\nb\n== conduct ==\nc\n== dub ==\nd\n",  // 시스템 글 16,000바이트 초과
@@ -689,6 +715,20 @@ int main() {
         }
         replyStatus = 500; c0 = calls; v = call("start", "보정이"); CHECK(!v.get("ok")->b && num(v, "calls") == 1 && calls == c0 + 1);
         replyStatus = 200;
+        // CB-01: 지난 회차의 "아직" 문항은 시작할 때 같은 번호 문항으로 들어가고 파일은 지워진다. 형식이 틀린 줄은 버린다
+        writeText(me / L"calibration-priority.txt", "1\t우선문항\n99\t번호틀림\nx\t이상\n2\t" + std::string(250, 'a') + "\n");
+        v = call("start", "보정이"); CHECK(v.get("ok")->b && !fs::exists(me / L"calibration-priority.txt"));
+        v = call("next", ""); CHECK(v.str("situation") == "우선문항");
+        call("grade", "same"); v = call("next", ""); CHECK(v.str("situation") == "상황둘"); call("finish", "");
+        // CB-03: "애매"에도 이유 한 줄(300자 이하). 반영 요청에 "무엇이 애매한가"로 들어가고 기록에 남는다. 이유가 없으면 넣지 않는다
+        rewrite = goodRewrite; call("start", "보정이");
+        call("next", ""); v = call("grade", "unsure\n" + std::string(301, 'x')); CHECK(!v.get("ok")->b && code == 400);
+        v = call("grade", "unsure\n말끝이 맞는지 애매해."); CHECK(v.get("ok")->b && num(v, "graded") == 1);
+        call("next", ""); call("grade", "unsure"); call("next", ""); call("grade", "same");
+        v = call("finish", ""); CHECK(v.get("ok")->b && v.get("changed")->b && num(v, "reask") == 0);
+        { json::Value b; json::parse(bodies.back(), b); const std::string in = b.get("input")->items[0].str("content");
+          CHECK(has(in, "채점: 애매\n  무엇이 애매한가: 말끝이 맞는지 애매해.") && in.find("무엇이 애매한가") == in.rfind("무엇이 애매한가") && has(b.str("instructions"), "애매")); }  // 이유 없는 애매(문항 2)는 요청에 없다
+        CHECK(has(readText(me / L"calibration-log.txt"), "- 애매한 점: 말끝이 맞는지 애매해."));
         // 다른 캐릭터의 회차 중에는 시작하지 않는다
         fs::create_directories(users / L"둘째"); writeText(users / L"둘째" / L"persona.txt", original);
         call("start", "보정이"); v = call("start", "둘째"); CHECK(!v.get("ok")->b && code == 409); call("finish", "");
@@ -702,8 +742,46 @@ int main() {
           for (int i = 0; i < 20; ++i) { calibration::Item it; it.situation = "상황" + std::to_string(i); it.answer = std::string(300, 'a'); it.grade = calibration::Grade::Same; items.push_back(it); }
           calibration::Item mine; mine.situation = "내 상황"; mine.answer = "x"; mine.line = "내 문장"; mine.grade = calibration::Grade::No; items.push_back(mine);
           const std::string ex = calibration::buildExamples("보정이", items, "사용자: 옛날\n보정이: 예시");
-          CHECK(generator::chars(ex) <= kMaxExamplesChars && ex.rfind("사용자: 내 상황\n보정이: 내 문장", 0) == 0 && has(ex, "상황0\n") && !has(ex, "상황19\n")); }  // 넘치는 덩어리는 빠지고, 뒤의 짧은 기존 예시는 들어갈 수 있다
+          CHECK(generator::chars(ex) <= kMaxExamplesChars && ex.find("사용자: 내 상황\n보정이: 내 문장") < ex.find("상황0\n") && has(ex, "상황0\n") && !has(ex, "상황19\n")); }
+        { std::vector<calibration::Item> items(8);  // CB-04: 고정 문항(3·8번 = 번호 2·7)의 사용자 문장·"같다" 답이 예시 앞에 온다
+          for (size_t i = 0; i < items.size(); ++i) { items[i].situation = "상황" + std::to_string(i); items[i].answer = "답" + std::to_string(i); }
+          items[0].grade = calibration::Grade::Same; items[2].grade = calibration::Grade::Same; items[5].grade = calibration::Grade::No; items[5].line = "문장5"; items[7].grade = calibration::Grade::No; items[7].line = "문장7";
+          const std::string ex = calibration::buildExamples("보정이", items, "사용자: 옛날\n보정이: 예시");
+          const size_t a = ex.find("문장7"), b = ex.find("답2"), c = ex.find("문장5"), d = ex.find("답0"), e = ex.find("옛날");
+          CHECK(a != std::string::npos && a < b && b < c && c < d && d < e);
+          CHECK(calibration::fixedSlot(2) && calibration::fixedSlot(7) && !calibration::fixedSlot(0) && !calibration::fixedSlot(10)); }  // 넘치는 덩어리는 빠지고, 뒤의 짧은 기존 예시는 들어갈 수 있다
 
+        // CB-02: 예시는 "사용자: …/<이름>: …" 덩어리만 턴이 된다. 다른 모양(옛 파일)은 시스템 글의 대화 예시에 그대로 남고 옛 system 도 그대로다
+        { const std::string head = "== name ==\n보정이\n== identity ==\n아이\n== voice ==\n보\n== conduct ==\n씨\n";
+          const PersonaState p = parsePersona(head + "== examples ==\n사용자: 하나\n둘째 줄\n보정이: 둘\n셋\n\n자유 글 덩어리\n\n사용자: 셋\n다른이름: 넷\n");
+          CHECK(p.ok() && p.turns.size() == 1 && p.turns[0].first == "하나\n둘째 줄" && p.turns[0].second == "둘\n셋");
+          CHECK(has(p.chatSystem, "자유 글 덩어리") && has(p.chatSystem, "사용자: 셋") && !has(p.chatSystem, "사용자: 하나") && has(p.system, "사용자: 하나") && has(p.system, "자유 글 덩어리"));
+          const std::string sys = assembleSystem(p, "[기억] 한 줄");
+          CHECK(!has(sys, "사용자: 하나") && has(sys, "자유 글 덩어리") && sys.find("[기억] 한 줄") < sys.find(kBoundaryInstruction) && sys.size() - std::string(kBoundaryInstruction).size() == sys.rfind(kBoundaryInstruction));
+          CHECK(parsePersona(head).turns.empty() && parsePersona(head).chatSystem == parsePersona(head).system && assembleSystem(parsePersona(head), "") == parsePersona(head).system + "\n\n" + kBoundaryInstruction);  // 예시 없는 옛 파일은 그대로
+          CHECK(exampleBytes(p) == std::string("하나\n둘째 줄").size() + std::string("둘\n셋").size());
+          // 요청 순서: 시스템 글(인격·기억·공통 경계) → 예시 안내·턴·끝 안내 → 최근 맥락 → 새 입력. 예시는 맥락에 쌓이지 않는다
+          chatgpt::Provider one(*rig.auth, rig.web, p, model); one.memoryPrompt = [] { return std::string("[기억] 한 줄"); };
+          const unsigned n0 = chatgpt::requestCounter().load();
+          CHECK(one.reply("첫 입력").ok && one.reply("둘째 입력").ok);
+          CHECK(chatgpt::requestCounter().load() == n0 + 2);  // CB-08: 요청마다 누적 수가 1 늘고 내용은 저장하지 않는다
+          json::Value b; CHECK(json::parse(bodies.back(), b)); const auto& it = b.get("input")->items;
+          CHECK(it.size() == 7 && it[0].str("content") == kExamplesOpen && it[1].str("content") == "하나\n둘째 줄" && it[2].str("role") == "assistant" && it[3].str("content") == kExamplesClose
+                && it[4].str("content") == "첫 입력" && it[5].str("role") == "assistant" && it[6].str("content") == "둘째 입력");
+          CHECK(has(b.str("instructions"), "[기억] 한 줄") && b.str("instructions").rfind(kBoundaryInstruction) > b.str("instructions").find("[기억] 한 줄") && !has(b.str("instructions"), "사용자: 하나"));
+          CHECK(statusJson("live", p, AvatarInfo(), true, "", MemoryStore::State::Volatile, CharacterStatus(), "chatgpt", "m", true, 7).find("\"requests\":7") != std::string::npos
+                && statusJson("live", p, AvatarInfo(), true, "", MemoryStore::State::Volatile, CharacterStatus(), "ollama", "m", true, 7).find("\"requests\"") == std::string::npos
+                && statusJson("mock", p, AvatarInfo(), true, "", MemoryStore::State::Volatile, CharacterStatus(), "chatgpt", "m", true, 7).find("\"requests\"") == std::string::npos); }
+        // CB-07: 기준본·체크리스트는 생성·보정 지시문과 보정 코드에 들어가지 않는다(모의 사용자 호출에만 쓴다)
+        { const std::string cl = readText(fs::u8path(PROMPTS_DIR).parent_path() / L"tools" / L"persona-gen-eval" / L"checklist.json");
+          size_t nItems = 0;
+          for (size_t pos = cl.find("\"text\": \""); pos != std::string::npos; pos = cl.find("\"text\": \"", pos + 1)) {
+              const size_t from = pos + 9, to = cl.find('"', from); const std::string item = cl.substr(from, to - from); ++nItems;
+              for (const wchar_t* f : {L"calibration-situations.txt", L"calibration-rewrite.txt", L"persona-generator.txt"}) { std::string instr; generator::readInstructions(fs::u8path(PROMPTS_DIR) / f, instr); CHECK(!has(instr, item)); }
+          }
+          CHECK(nItems >= 25);
+          const std::string cs = readText(fs::u8path(PROMPTS_DIR).parent_path() / L"src" / L"calibration.hpp");
+          CHECK(!has(cs, "checklist") && !has(cs, "caleval") && !has(cs, "suzune-persona")); }
         // CAL-07: 지시문 파일에 특정 캐릭터 내용이 없고 미성년 경계와 정체 유지 지시가 있다
         for (const wchar_t* f : {L"calibration-situations.txt", L"calibration-rewrite.txt"}) {
             std::string instr; CHECK(generator::readInstructions(fs::u8path(PROMPTS_DIR) / f, instr));
