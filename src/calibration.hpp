@@ -98,11 +98,21 @@ inline bool sectionSafe(const std::string& s) {  // 예시 글이 구역 머리 
 
 // 대화 예시: 고정 문항(3·8: 직접 감사·칭찬)의 ① "아니다"+사용자 문장 ② "같다" 답을 맨 앞에, 그다음 나머지 문항의 ① ② 순서로, 기존 예시(빈 줄로 나뉜 덩어리)가 맨 뒤다. 3,000자 안에 들어가는 것만 넣는다.
 // items 는 문항 순서(번호 0부터)로 채점한 앞부분이다.
+// 예시 한 덩어리는 빈 줄에서 갈리므로(읽을 때 "\n\n"로 나눈다) 답·문장의 빈 줄은 줄바꿈 하나로 접는다.
+inline std::string foldBlankLines(const std::string& s) {
+    std::string out;
+    for (size_t pos = 0; pos <= s.size();) {
+        size_t end = s.find('\n', pos); if (end == std::string::npos) end = s.size();
+        const std::string ln = generator::trim(s.substr(pos, end - pos)); pos = end + 1;
+        if (!ln.empty()) out += (out.empty() ? "" : "\n") + ln;
+    }
+    return out;
+}
 inline std::string buildExamples(const std::string& name, const std::vector<Item>& items, const std::string& oldExamples) {
     std::vector<std::string> blocks;
     for (int pass = 0; pass < 2; ++pass) {  // 0: 고정 문항, 1: 나머지
-        for (size_t i = 0; i < items.size(); ++i) if ((pass == 0) == fixedSlot(i) && items[i].grade == Grade::No && !items[i].line.empty()) blocks.push_back("사용자: " + items[i].situation + "\n" + name + ": " + items[i].line);
-        for (size_t i = 0; i < items.size(); ++i) if ((pass == 0) == fixedSlot(i) && items[i].grade == Grade::Same) blocks.push_back("사용자: " + items[i].situation + "\n" + name + ": " + generator::trim(items[i].answer));
+        for (size_t i = 0; i < items.size(); ++i) if ((pass == 0) == fixedSlot(i) && items[i].grade == Grade::No && !items[i].line.empty()) blocks.push_back("사용자: " + items[i].situation + "\n" + name + ": " + foldBlankLines(items[i].line));
+        for (size_t i = 0; i < items.size(); ++i) if ((pass == 0) == fixedSlot(i) && items[i].grade == Grade::Same) blocks.push_back("사용자: " + items[i].situation + "\n" + name + ": " + foldBlankLines(items[i].answer));
     }
     for (size_t pos = 0; pos < oldExamples.size();) {
         size_t end = oldExamples.find("\n\n", pos); if (end == std::string::npos) end = oldExamples.size();
@@ -435,7 +445,7 @@ private:
         const characters::Catalog catalog = characters::scan(builtinDir, userDir);
         const characters::Character* c = id.empty() ? nullptr : catalog.find(id);
         if (!c || !c->user) return fail(code, 400, c ? "보정 대화는 추가한 캐릭터만 할 수 있어(내장 캐릭터는 고치지 않아)." : "그 캐릭터가 목록에 없어.");
-        if (s_.active && characters::sameId(s_.id, c->id)) return fail(code, 409, "보정 대화 중에는 되돌릴 수 없어. 먼저 '멈추고 반영'을 눌러.", s_.calls);
+        if (s_.active && characters::sameId(s_.id, c->id)) return fail(code, 409, s_.reasking ? "다시 묻는 중에는 되돌릴 수 없어. 먼저 '다시 묻기 그만'을 눌러." : "보정 대화 중에는 되돌릴 수 없어. 먼저 '멈추고 반영'을 눌러.", s_.calls);
         const fs::path dir = userDir / fs::u8path(c->id), backup = dir / fs::u8path(kBackupFile);
         std::string data;
         std::error_code ec;

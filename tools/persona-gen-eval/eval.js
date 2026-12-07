@@ -185,6 +185,7 @@ async function run({ exe, cap, runs = 3, name = DEFAULT_NAME, work = DEFAULT_WOR
 // ---- Issue #87: 보정 효과 측정(모의 사용자). 생성 → 앱의 --cal-eval-run(보정 전 답, 모의 사용자 한 회차, 다시 묻기, 보정 후 답) → 판정 4번 ----
 const CAL_MIN_CALLS = 30;  // 이보다 적게 남으면 시작하지 않는다(다시 묻기가 없는 가장 짧은 회차: 보정 전 답 1 + 상황 1 + 답 10 + 모의 채점 10 + 다시 쓰기 1 + 보정 후 답 1 = 24, 여유 포함)
 const CAL_MAX_CALLS = 44;  // --cal-eval-run 한 번의 최대 호출: 보정 전 답 1 + 상황 1 + 답 10 + 모의 채점 10 + 다시 쓰기 1 + 다시 묻기 답·판정 각 10 + 보정 후 답 1
+const JUDGE_CALLS = 4;  // 한 회차 뒤 판정: 보정 전·후 각 2회
 const IND3_TARGET = 0.5, IND4_TARGET = 2, IND1_DROP = 0.03;
 const countGeneric = (generic, from, to) => { let n = 0; for (let i = from; i <= to; i += 1) if (generic.get(i)?.generic) n += 1; return n; };
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -247,10 +248,10 @@ async function calibrate({ exe, cap, runs = 3, name = DEFAULT_NAME, work = DEFAU
       await call(['--gen-eval-run', `--eval-name=${name}`, `--eval-work=${work}`, `--eval-out=${pf}`], GEN_MAX_CALLS, 'generate');
       const persona = fs.readFileSync(pf, 'utf8');
       const out = path.join(work_, `run${k}.cal.json`);
-      const budget = Math.min(CAL_MAX_CALLS, cap - result.calls.total);  // 앱이 이 수에서 스스로 멈춘다(상한을 넘기 전에 중단). 한 회차가 끝까지 가려면 약 29회 이상이 남아야 한다
-      reserve(CAL_MIN_CALLS);
+      reserve(CAL_MIN_CALLS + JUDGE_CALLS);  // 보정 최소 + 뒤따르는 판정 4회가 남아 있어야 시작한다
+      const budget = Math.min(CAL_MAX_CALLS, cap - result.calls.total - JUDGE_CALLS);  // 앱이 이 수에서 스스로 멈춘다. 판정 4회는 남겨 둔다(표본을 버리지 않으려고)
       await call(['--cal-eval-run', `--eval-persona=${pf}`, `--eval-dir=${path.join(work_, `run${k}-dir`)}`, `--eval-grade-instr=${path.join(work_, 'grade.instr.txt')}`, `--eval-reask-instr=${path.join(work_, 'reask.instr.txt')}`,
-        `--eval-checklist=${path.join(work_, 'checklist.txt')}`, `--eval-situations=${path.join(work_, 'situations.txt')}`, `--eval-budget=${budget}`, `--eval-out=${out}`], 0, 'calibrate');
+        `--eval-checklist=${path.join(work_, 'checklist.txt')}`, `--eval-situations=${path.join(work_, 'situations.txt')}`, `--eval-budget=${budget}`, `--eval-out=${out}`], budget, 'calibrate');  // 호출 수 줄이 없으면(시간 초과 등) 앱에 준 budget 만큼 센 것으로 본다
       const cal = parseCalResult(fs.readFileSync(out, 'utf8'));
       const before = await measure(persona, cal.preAnswers, `run${k}-pre`);
       const after = await measure(cal.personaAfter, cal.postAnswers, `run${k}-post`);

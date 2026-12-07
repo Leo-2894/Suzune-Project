@@ -253,6 +253,15 @@ test('보정 측정: 입력 분리와 상한 — 체크리스트는 모의 사�
   const bad = fakeCal({ failCal: true });
   const failed = await ev.calibrate({ ...base({ cap: 120 }), runs: 3, exec: bad.exec });
   assert.equal(failed.result.stoppedBy.reason, 'call_failed'); assert.equal(failed.result.calls.calibrate, 9); assert.equal(bad.log.filter((a) => a[0] === '--cal-eval-run').length, 1);
+  // R1-1: 호출 수 줄이 없이 실패하면 앱에 준 budget(남은 수 - 판정 4, 최대 44)만큼 센다
+  const mute = fakeCal({ failCal: true }); const inner = mute.exec;
+  const silent = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, exec: async (args) => { const r = await inner(args); return args[0] === '--cal-eval-run' ? { code: 1, stdout: '' } : r; } });
+  assert.equal(silent.result.stoppedBy.reason, 'call_failed'); assert.equal(silent.result.calls.calibrate, 44); assert.equal(silent.result.calls.total, 49);
+  const tight = fakeCal({ failCal: true }); const inner2 = tight.exec;
+  const t2 = await ev.calibrate({ ...base({ cap: 50 }), runs: 1, exec: async (args) => { const r = await inner2(args); return args[0] === '--cal-eval-run' ? { code: 1, stdout: '' } : r; } });
+  assert.equal(t2.result.calls.calibrate, 41); assert.equal(t2.result.calls.total, 46);  // 50 - 생성 5 - 판정 4 = 41
+  const edge = await ev.calibrate({ ...base({ cap: 38 }), runs: 1, exec: fakeCal().exec });  // 생성 5 + (보정 최소 30 + 판정 4) = 39 > 38
+  assert.equal(edge.result.stoppedBy.reason, 'cap_reached'); assert.equal(edge.result.calls.calibrate, 0);
   await assert.rejects(async () => { const x = await ev.calibrate({ ...base({ cap: 121 }), exec: f.exec }); if (x.result.stoppedBy) throw new Error(x.result.stoppedBy.reason); }, /cap_invalid/);
 });
 

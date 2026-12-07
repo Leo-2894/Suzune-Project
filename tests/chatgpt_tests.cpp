@@ -751,6 +751,22 @@ int main() {
           CHECK(a != std::string::npos && a < b && b < c && c < d && d < e);
           CHECK(calibration::fixedSlot(2) && calibration::fixedSlot(7) && !calibration::fixedSlot(0) && !calibration::fixedSlot(10)); }  // 넘치는 덩어리는 빠지고, 뒤의 짧은 기존 예시는 들어갈 수 있다
 
+        { // R1-2: 시스템 글이 16,000바이트에 거의 닿는 인격은 예시 턴이 더해져 넘으면 저장하지 않는다
+          auto body = [](size_t n) { return "== name ==\n보정이\n== identity ==\n" + std::string(n, 'a') + "\n== voice ==\n짧은 반말.\n== conduct ==\n- 근거 없는 말은 안 한다.\n== dub ==\n一人称は「私」。\n"; };
+          std::vector<calibration::Item> none, one(1); one[0].situation = "상황"; one[0].answer = std::string(300, 'b'); one[0].grade = calibration::Grade::Same;
+          size_t n = 14000; std::string cout_, cwhy;
+          while (calibration::compose(original, body(n + 100), none, cout_, cwhy)) n += 100;  // 예시 없이 통과하는 가장 큰 크기(100바이트 안쪽)
+          CHECK(calibration::compose(original, body(n), none, cout_, cwhy));
+          CHECK(!calibration::compose(original, body(n), one, cout_, cwhy) && has(cwhy, "16,000바이트"));  // 예시 턴의 바이트가 더해져 넘는다
+          CHECK(calibration::compose(original, body(1000), one, cout_, cwhy) && has(cout_, "== examples =="));
+        }
+        { // R1-3(비필수): 두 문단 답은 빈 줄이 접혀 한 덩어리로 남고 턴의 캐릭터 글이 잘리지 않는다
+          std::vector<calibration::Item> items(1); items[0].situation = "상황"; items[0].answer = "첫째 문단\n\n둘째 문단"; items[0].grade = calibration::Grade::Same;
+          const std::string ex = calibration::buildExamples("보정이", items, "");
+          CHECK(ex == "사용자: 상황\n보정이: 첫째 문단\n둘째 문단");
+          const PersonaState q = parsePersona("== name ==\n보정이\n== identity ==\n아\n== voice ==\n보\n== conduct ==\n씨\n== examples ==\n" + ex + "\n");
+          CHECK(q.ok() && q.turns.size() == 1 && q.turns[0].second == "첫째 문단\n둘째 문단" && !has(q.chatSystem, "둘째 문단"));
+        }
         // CB-02: 예시는 "사용자: …/<이름>: …" 덩어리만 턴이 된다. 다른 모양(옛 파일)은 시스템 글의 대화 예시에 그대로 남고 옛 system 도 그대로다
         { const std::string head = "== name ==\n보정이\n== identity ==\n아이\n== voice ==\n보\n== conduct ==\n씨\n";
           const PersonaState p = parsePersona(head + "== examples ==\n사용자: 하나\n둘째 줄\n보정이: 둘\n셋\n\n자유 글 덩어리\n\n사용자: 셋\n다른이름: 넷\n");
@@ -765,6 +781,20 @@ int main() {
           const unsigned n0 = chatgpt::requestCounter().load();
           CHECK(one.reply("첫 입력").ok && one.reply("둘째 입력").ok);
           CHECK(chatgpt::requestCounter().load() == n0 + 2);  // CB-08: 요청마다 누적 수가 1 늘고 내용은 저장하지 않는다
+          { // CB-08(R1-2): 전송이 실패하거나 HTTP 오류·401이 와도 보낸 요청이면 센다. 응답·조사·번역·보정 요청이 각각 1씩 늘린다
+            const auto savedRoute = rig.web.routes["http://api.test/responses"];
+            const std::vector<std::function<HttpResponse(const Req&)>> fails = {
+                [](const Req&) { HttpResponse x; x.err = HttpResponse::Err::Timeout; return x; }, [](const Req&) { return status(500); }, [](const Req&) { return status(401); }};
+            for (const auto& f : fails) {
+                rig.web.routes["http://api.test/responses"] = f;
+                unsigned c = chatgpt::requestCounter().load();
+                CHECK(!one.reply("실패").ok && chatgpt::requestCounter().load() == c + 1);
+                c = chatgpt::requestCounter().load(); CHECK(!one.complete("지시", "입력").ok && chatgpt::requestCounter().load() == c + 1);
+                c = chatgpt::requestCounter().load(); CHECK(!one.research("지시", "입력").ok && chatgpt::requestCounter().load() == c + 1);
+                c = chatgpt::requestCounter().load(); CHECK(!one.translate("안녕").ok && chatgpt::requestCounter().load() == c + 1);
+            }
+            rig.web.routes["http://api.test/responses"] = savedRoute;
+          }
           json::Value b; CHECK(json::parse(bodies.back(), b)); const auto& it = b.get("input")->items;
           CHECK(it.size() == 7 && it[0].str("content") == kExamplesOpen && it[1].str("content") == "하나\n둘째 줄" && it[2].str("role") == "assistant" && it[3].str("content") == kExamplesClose
                 && it[4].str("content") == "첫 입력" && it[5].str("role") == "assistant" && it[6].str("content") == "둘째 입력");
