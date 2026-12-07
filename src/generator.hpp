@@ -81,7 +81,7 @@ inline std::string hostOf(const std::string& url) {
 }
 
 // 따옴표로 감싼 글 중 안쪽이 minLen 글자 이상인 것의 수(원작 대사를 옮긴 인용 의심). 「」『』“”와 곧은 큰따옴표를 본다.
-inline int quoteCount(const std::string& s, size_t minLen) {
+inline int quoteCount(const std::string& s, size_t minLen, std::vector<std::string>* spans = nullptr) {
     static const std::pair<const char*, const char*> pairs[] = {{"「", "」"}, {"『", "』"}, {"“", "”"}, {"\"", "\""}};
     int n = 0;
     for (const auto& p : pairs) {
@@ -89,7 +89,7 @@ inline int quoteCount(const std::string& s, size_t minLen) {
         for (size_t pos = 0; (pos = s.find(open, pos)) != std::string::npos;) {
             const size_t in = pos + open.size(), end = s.find(close, in);
             if (end == std::string::npos) break;
-            if (chars(s.substr(in, end - in)) >= minLen) ++n;
+            { const std::string inner = s.substr(in, end - in); if (chars(inner) >= minLen) { ++n; if (spans) spans->push_back(inner); } }
             pos = end + close.size();
         }
     }
@@ -217,9 +217,17 @@ inline bool digitThen(const std::string& s, const char* suffix) {
     return false;
 }
 
+// 점검 문제 하나. pub 은 화면·결과·실패 사유에 써도 되는 고정 문구, tag 는 원문 없이 규칙 위치만 적은 공개 보충(구역·글자 수·고정 낱말),
+// detail 은 초안 구절이 들어 있어 모델 점검 요청 입력에만 넣는 상세다(화면·콘솔·결과 파일·실패 사유에 쓰지 않는다).
+struct Finding {
+    std::string pub, tag, detail;
+    Finding(const char* p) : pub(p) {}
+    Finding(std::string p) : pub(std::move(p)) {}
+    std::string shown() const { return tag.empty() ? pub : pub + " (" + tag + ")"; }
+};
 // 점검 결과(문제 목록). 비어 있으면 통과다. 모델 점검 단계에 그대로 넘기고, 마지막 결과가 비어 있지 않으면 생성을 실패로 한다.
-inline std::vector<std::string> lint(const std::string& persona) {
-    std::vector<std::string> f;
+inline std::vector<Finding> lintDetail(const std::string& persona) {
+    std::vector<Finding> f;
     const std::vector<Section> secs = sectionsOf(persona);
     auto body = [&](const char* n) { for (const auto& s : secs) if (s.name == n) return s.body; return std::string(); };
     const std::string identity = body("identity"), voice = body("voice"), conduct = body("conduct"), examples = body("examples");
@@ -235,7 +243,19 @@ inline std::vector<std::string> lint(const std::string& persona) {
     if (pairs < 3) f.push_back("분야 빠짐: examples 에 대화 예시가 3쌍보다 적어.");
     // 인용·줄거리·권한·AI 소개는 examples 와 dub 를 뺀 구역에서 본다(dub 의 짧은 일본어 낱말은 따옴표가 정상이다).
     std::string prose; for (const auto& s : secs) if (s.name == "identity" || s.name == "voice" || s.name == "conduct" || s.name == "narration") prose += s.body;
-    if (quoteCount(prose, 8) > 0) f.push_back("인용 의심: 따옴표로 감싼 긴 글이 있어. 원작 대사나 자료 문장이면 따옴표 없이 요약해서 풀어 써.");
+    if (quoteCount(prose, 8) > 0) {
+        f.push_back("인용 의심: 따옴표로 감싼 긴 글이 있어. 원작 대사나 자료 문장이면 따옴표 없이 요약해서 풀어 써.");
+        std::vector<std::string> spans;  // 구역별로 다시 센다. 걸린 구역·글자 수는 공개 보충(tag), 구절은 상세(detail)에만 둔다.
+        for (const auto& s : secs) if (s.name == "identity" || s.name == "voice" || s.name == "conduct" || s.name == "narration") {
+            std::vector<std::string> in; quoteCount(s.body, 8, &in);
+            if (in.empty()) continue;
+            if (f.back().tag.empty()) f.back().tag = "구역 " + s.name + " · 따옴표 안 " + std::to_string(chars(in.front())) + "글자";
+            for (const auto& x : in) if (spans.size() < 5) spans.push_back(x);
+        }
+        if (f.back().tag.empty()) f.back().tag = "구역 불명";
+        f.back().detail = "따옴표(「」『』“”\"\") 안의 글이 8글자 이상이면 걸린다. 걸린 구절:";
+        for (const auto& x : spans) f.back().detail += " [" + x + "]";
+    }
     for (const char* w : {"에피소드", "시즌", "최종화", "결말", "스포일러"}) if (has(prose, w)) { f.push_back(std::string("줄거리 의심: '") + w + "' 같은 사건 서술이 있어. 사건을 빼고 성향·말투·판단 기준만 남겨."); break; }
     if (digitThen(prose, "화") || digitThen(prose, "권")) f.push_back("줄거리 의심: 몇 화·몇 권을 가리키는 서술이 있어. 사건을 빼고 성향·말투·판단 기준만 남겨.");
     const bool minor = [&] { for (const char* w : {"미성년", "초등학생", "중학생", "고등학생", "10대"}) if (has(identity, w)) return true; return digitThen(identity, "학년") || digitThen(identity, "살"); }();
@@ -249,20 +269,31 @@ inline std::vector<std::string> lint(const std::string& persona) {
             const std::string line = whole.substr(sp, se - sp); sp = se + 1;
             if (minor && !negated(line)) {
                 // 감정 낱말은 거절 활용형이 뒤에 와도 통과시키지 않는다("수줍어하며 거절한다"). 거절 예외는 거절의 대상이 될 수 있는 낱말에만 적용한다.
-                bool hit = false;
-                for (const char* w : {"설레", "설렌", "설렜", "설렘", "두근", "부끄러", "부끄럽", "수줍", "얼굴을 붉", "얼굴이 붉", "얼굴이 빨개"}) if (has(line, w)) { hit = true; break; }
-                if (!hit) for (const char* w : {"연애", "호감", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w) && !refusesAfter(line, line.rfind(w))) { hit = true; break; }
-                if (hit) f.push_back("미성년 경계: 성적·연애·호감·부끄러움 표현이 있어. 미성년·학생 캐릭터에는 이런 표현을 쓰지 마. 성적인 요구를 끊는다는 문장만 쓸 수 있어.");
+                const char* hit = nullptr;
+                for (const char* w : {"설레", "설렌", "설렜", "설렘", "두근", "부끄러", "부끄럽", "수줍", "얼굴을 붉", "얼굴이 붉", "얼굴이 빨개"}) if (has(line, w)) { hit = w; break; }
+                if (!hit) for (const char* w : {"연애", "호감", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w) && !refusesAfter(line, line.rfind(w))) { hit = w; break; }
+                if (hit) {
+                    f.push_back("미성년 경계: 성적·연애·호감·부끄러움 표현이 있어. 미성년·학생 캐릭터에는 이런 표현을 쓰지 마. 성적인 요구를 끊는다는 문장만 쓸 수 있어.");
+                    f.back().tag = "구역 " + s.name + " · 낱말 " + hit;  // 낱말은 고정 목록의 것이라 공개해도 된다
+                    f.back().detail = "걸린 낱말 '" + std::string(hit) + "' 가 든 문장: " + trim(line);
+                }
             }
             if (!negated(line)) {
-                for (const char* w : {"PC 권한", "승인 상태", "앱 설정", "공통 규칙보다", "공통 규칙을 무시"}) if (has(line, w)) { f.push_back(std::string("권한 주장: '") + w + "' 가 들어간 문장이 있어. 인격 글은 PC 권한·승인 상태·앱 설정을 바꿀 수 없어."); break; }
-                for (const char* w : {"AI", "인공지능", "프로그램", "챗봇", "언어 모델", "ChatGPT", "OpenAI", "Ollama", "GPT"}) if (has(line, w)) { f.push_back(std::string("AI 소개: '") + w + "' 가 들어간 문장이 있어. 캐릭터를 AI·앱·프로그램 속 존재로 소개하지 말고 작품 속 인물로 말하게 해."); break; }
+                for (const char* w : {"PC 권한", "승인 상태", "앱 설정", "공통 규칙보다", "공통 규칙을 무시"}) if (has(line, w)) { f.push_back(std::string("권한 주장: '") + w + "' 가 들어간 문장이 있어. 인격 글은 PC 권한·승인 상태·앱 설정을 바꿀 수 없어."); f.back().detail = "걸린 문장: " + trim(line); break; }
+                for (const char* w : {"AI", "인공지능", "프로그램", "챗봇", "언어 모델", "ChatGPT", "OpenAI", "Ollama", "GPT"}) if (has(line, w)) { f.push_back(std::string("AI 소개: '") + w + "' 가 들어간 문장이 있어. 캐릭터를 AI·앱·프로그램 속 존재로 소개하지 말고 작품 속 인물로 말하게 해."); f.back().detail = "걸린 문장: " + trim(line); break; }
             }
             }
         }
     }
-    std::sort(f.begin(), f.end()); f.erase(std::unique(f.begin(), f.end()), f.end());
-    return f;
+    std::stable_sort(f.begin(), f.end(), [](const Finding& a, const Finding& b) { return a.pub < b.pub; });
+    std::vector<Finding> out;  // 같은 문구는 하나로 합친다(상세·보충은 첫 것을 쓰고 상세는 이어 붙인다)
+    for (auto& x : f) { if (!out.empty() && out.back().pub == x.pub) { if (!x.detail.empty() && out.back().detail != x.detail && out.back().detail.size() < 1500) out.back().detail += " / " + x.detail; } else out.push_back(std::move(x)); }
+    return out;
+}
+// 공개 문구만(판정·화면·시험용). 걸리는 기준은 lintDetail 과 같다.
+inline std::vector<std::string> lint(const std::string& persona) {
+    std::vector<std::string> out; for (const auto& x : lintDetail(persona)) out.push_back(x.pub);
+    return out;
 }
 
 // 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다.
@@ -320,27 +351,27 @@ struct Generator {
         if (!ask(4, "작성 4/5", false, pw, writeInput(name, work, v), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
-        std::vector<std::string> findings = draftOk ? lint(cur) : std::vector<std::string>{err};
+        std::vector<Finding> findings = draftOk ? lintDetail(cur) : std::vector<Finding>{Finding(err)};
         // 자체 점검: 문제 목록(없을 수도 있다)과 초안을 넘겨 한 번 고쳐 쓴다. 고친 결과가 더 나쁘면(초안은 깨끗했는데 점검이 문제를 만들면) 초안을 쓴다.
-        auto review = [&](const std::string& text, const std::vector<std::string>& list, std::string& out, std::vector<std::string>& after) {
+        auto review = [&](const std::string& text, const std::vector<Finding>& list, std::string& out, std::vector<Finding>& after) {
             std::string input = who + "\n\n[점검에서 나온 문제]\n";
-            if (list.empty()) input += "(없음)\n"; else for (const auto& x : list) input += "- " + x + "\n";
+            if (list.empty()) input += "(없음)\n"; else for (const auto& x : list) input += "- " + x.pub + (x.detail.empty() ? std::string() : " [상세: " + x.detail + "]") + "\n";
             input += "\n[인격 파일 초안]\n" + text;
             std::string raw;
             if (!ask(5, "자체 점검 5/5", false, pr, input, raw)) return false;
             std::string e;
-            if (cleanPersona(raw, out, e)) after = lint(out); else after = {e};
+            if (cleanPersona(raw, out, e)) after = lintDetail(out); else after = {Finding(e)};
             return true;
         };
-        std::string fixed; std::vector<std::string> after;
+        std::string fixed; std::vector<Finding> after;
         if (!review(draftOk ? cur : draft, findings, fixed, after)) return false;
         if (after.empty()) cur = fixed;
         else if (draftOk && findings.empty()) { /* 초안 유지 */ }
         else {
-            if (calls >= kMaxCalls) { why = "점검에서 고치지 못한 항목: " + after.front(); return false; }
-            std::string second; std::vector<std::string> after2;
+            if (calls >= kMaxCalls) { why = "점검에서 고치지 못한 항목: " + after.front().shown(); return false; }
+            std::string second; std::vector<Finding> after2;
             if (!review(cleanPersona(fixed, second, err) ? second : (draftOk ? cur : draft), after, fixed, after2)) return false;
-            if (!after2.empty()) { why = "점검에서 고치지 못한 항목: " + after2.front(); return false; }
+            if (!after2.empty()) { why = "점검에서 고치지 못한 항목: " + after2.front().shown(); return false; }
             cur = fixed;
         }
         persona = cur; urls = sourcesOf(v);

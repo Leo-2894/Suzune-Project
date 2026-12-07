@@ -504,6 +504,17 @@ int main() {
           reset(); draft = quoted; fixedText = quoted; o = g.create("인용남음\n가상의 작품"); CHECK(!o.ok && has(o.error, "인용") && calls == 6 && !files("인용남음"));
           reset(); fixedText = quoted; o = g.create("점검이망침\n가상의 작품"); CHECK(o.ok && calls == 5);  // 초안이 깨끗하면 점검이 망쳐도 초안을 쓴다
           json::Value b; json::parse(bodies.back(), b); CHECK(has(b.get("input")->items[0].str("content"), "(없음)")); }
+        // 점검 안내 보강(#85 R3): 걸린 구절·기준은 점검 요청 입력에만 가고 실패 사유에는 구역·글자 수만 남는다
+        { const std::string leak = "이 말은 원작에서 가져온 긴 대사 문장이다"; std::string quoted = body; quoted.replace(quoted.find("정체는 하늘빛"), 0, "「" + leak + "」 ");
+          reset(); draft = quoted; fixedText = quoted; o = g.create("인용상세\n가상의 작품"); CHECK(!o.ok && calls == 6 && bodies.size() == 6);
+          for (size_t i : {size_t(4), size_t(5)}) { json::Value b; json::parse(bodies[i], b); const std::string in = b.get("input")->items[0].str("content"); CHECK(has(in, ("걸린 구절: [" + leak + "]").c_str()) && has(in, "8글자")); }  // 첫·둘째 점검 모두
+          for (size_t i = 0; i < 4; ++i) CHECK(!has(bodies[i], leak.c_str()));
+          CHECK(!has(o.error, leak.c_str()) && has(o.error, "구역 identity") && has(o.error, "따옴표 안 ")); }
+        { std::string m = body; m.replace(m.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. "); m.replace(m.find("정체는 하늘빛"), 0, "상대에게 호감을 보이고 부끄러워해. ");
+          bool seen = false; for (const auto& x : generator::lintDetail(m)) if (has(x.pub, "미성년")) seen = has(x.detail, "걸린 낱말 '부끄러'") && has(x.detail, "상대에게 호감을 보이고 부끄러워해") && has(x.tag, "낱말 부끄러") && !has(x.tag, "상대에게") && !has(x.pub, "상대에게");
+          CHECK(seen);
+          std::string q = body; q.replace(q.find("정체는 하늘빛"), 0, "「이 말은 원작에서 가져온 긴 대사 문장이다」 ");
+          for (const std::string& s : {body, m, q}) { std::vector<std::string> pubs; for (const auto& x : generator::lintDetail(s)) pubs.push_back(x.pub); CHECK(pubs == generator::lint(s)); } }  // 판정은 공개 점검과 같다
 
         // GQ-03: 점검 규칙 단위 시험(문제 목록이 비면 통과)
         CHECK(generator::lint(body).empty());
