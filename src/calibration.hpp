@@ -19,6 +19,8 @@ constexpr const char* kFields[5] = {"말투", "가치관·의견", "칭찬·걱�
 constexpr int kPlan[kQuestions] = {0, 1, 2, 3, 4, 0, 1, 2, 3, 4};  // 분야는 앱이 정한다. 정체 떠보기·인격 공격(4)이 회차마다 2문항
 constexpr size_t kMaxSituationChars = 200, kMaxLineChars = 300;
 constexpr size_t kMaxSystemBytes = 16000;  // 다시 쓴 인격의 시스템 글(인격·예시·공통 경계) 상한
+constexpr const char* kSizeGuide = " 인격 파일(persona.txt)과 되돌리기용 백업(persona.backup.txt)은 그대로야. 다음 방법: ① 캐릭터 폴더의 persona.txt 를 직접 열어 겹치는 규칙을 줄이거나 ② 다음 회차에서 같다 답과 문장을 적은 아니다를 적게 반영해 대화 예시를 줄여 봐.";
+constexpr size_t kSizeMargin = 400;  // 줄여 쓰기 목표(본문 합계)에 두는 여유 바이트(Issue #89). 모델이 바이트를 정확히 세지 못한다
 constexpr const char* kBackupFile = "persona.backup.txt";
 constexpr const char* kLogFile = "calibration-log.txt";
 constexpr const char* kPriorityFile = "calibration-priority.txt";  // "아직"으로 남은 문항: 줄마다 "번호<TAB>상황". 다음 회차가 시작하면 읽고 지운다
@@ -62,8 +64,17 @@ inline std::string situationText(const std::string& name, const std::string& per
     return s + "\n[인격 글]\n" + personaFile;
 }
 
+// identity·voice·conduct·narration 본문의 바이트 합(시스템 글에 들어가는 글). 구역 머리 줄과 dub 는 세지 않는다.
+inline size_t bodySum(const std::string& text) {
+    size_t n = 0;
+    for (const auto& s : generator::sectionsOf(text)) if (s.name == "identity" || s.name == "voice" || s.name == "conduct" || s.name == "narration") n += generator::trim(s.body).size();
+    return n;
+}
+// 대화 요청 하나에 실리는 시스템 글(인격·지문·공통 경계)과 예시 턴의 바이트 합. 기억·보강 지시는 세지 않는다(compose 의 상한 검사와 같다).
+inline size_t systemBytes(const PersonaState& p) { return assembleSystem(p, "").size() + exampleBytes(p); }
+
 // 다시 쓰기 요청의 사용자 글. "애매"는 이유 한 줄이 있을 때만 "무엇이 애매한가"로 넣는다.
-inline std::string rewriteText(const std::string& personaFile, const std::vector<Item>& items) {
+inline std::string rewriteText(const std::string& personaFile, const std::vector<Item>& items, size_t bodyLimit = 0) {
     std::string s = "[지금 인격 파일]\n" + personaFile + "\n\n[채점 결과]\n";
     for (const auto& it : items) {
         if (it.grade != Grade::Same && it.grade != Grade::No && !(it.grade == Grade::Unsure && !it.note.empty())) continue;
@@ -71,7 +82,12 @@ inline std::string rewriteText(const std::string& personaFile, const std::vector
         if (it.grade == Grade::No && !it.line.empty()) s += "  사용자가 적은 이 캐릭터다운 답: " + it.line + "\n";
         if (it.grade == Grade::Unsure) s += "  무엇이 애매한가: " + it.note + "\n";
     }
+    if (bodyLimit) s += "\n[크기 안내]\nidentity·voice·conduct(·narration) 본문 합계를 " + std::to_string(bodyLimit) + "바이트 이하로 쓴다. 지금 파일의 합계는 " + std::to_string(bodySum(personaFile)) + "바이트다.\n";
     return s;
+}
+// 줄여 쓰기 요청의 사용자 글: 상한을 넘은 글과 목표 크기.
+inline std::string shrinkText(const std::string& body, size_t bodyLimit) {
+    return "[지금 인격 파일]\n" + body + "\n\n[크기]\nidentity·voice·conduct(·narration) 본문 합계가 지금 " + std::to_string(bodySum(body)) + "바이트다. " + std::to_string(bodyLimit) + "바이트 이하로 줄여 쓴다.\n";
 }
 
 // 구역 하나(머리 줄부터 다음 구역 전까지)를 뺀다.
@@ -140,8 +156,24 @@ inline std::string headerLines(const std::string& file) {  // 첫 구역 전의 
     return out;
 }
 
+// 다시 쓴 본문(identity·voice·conduct·narration 합계)에 줄 바이트 수: 시스템 글 16,000바이트에서 공통 경계·지문 지시·예시 턴을 뺀 나머지에서 여유를 둔다. 읽지 못하면 0(안내하지 않는다).
+inline size_t bodyBudget(const std::string& oldFile, const std::vector<Item>& items) {
+    const PersonaState before = parsePersona(oldFile);
+    if (!before.ok()) return 0;
+    const std::string name = before.name.substr(0, before.name.find('\n')), ex = buildExamples(name, items, before.examples);
+    const bool narr = !before.narration.empty();
+    std::string stub = "== name ==\n" + before.name + "\n== identity ==\nx\n== voice ==\nx\n== conduct ==\nx\n";
+    if (narr) stub += "== narration ==\nx\n";
+    if (!ex.empty()) stub += "== examples ==\n" + ex + "\n";
+    const PersonaState s = parsePersona(stub);
+    const size_t fixed = s.ok() ? systemBytes(s) : kMaxSystemBytes;  // 본문 칸을 한 글자씩 둔 시스템 글
+    const size_t free_ = kMaxSystemBytes + (narr ? 4 : 3) - kSizeMargin;  // 한 글자씩(구역마다 1바이트)은 다시 돌려받는다
+    return fixed < free_ ? free_ - fixed : 0;
+}
+
 // 모델이 다시 쓴 글로 새 인격 파일을 만든다. 검사를 통과하지 못하면 false 와 이유.
-inline bool compose(const std::string& oldFile, const std::string& rewritten, const std::vector<Item>& items, std::string& out, std::string& why) {
+inline bool compose(const std::string& oldFile, const std::string& rewritten, const std::vector<Item>& items, std::string& out, std::string& why, size_t* over = nullptr) {
+    if (over) *over = 0;
     const PersonaState before = parsePersona(oldFile);
     if (!before.ok()) { why = "지금 인격 파일을 읽지 못해: " + personaErrorText(before.err); return false; }
     std::string body = unfence(rewritten);
@@ -155,7 +187,10 @@ inline bool compose(const std::string& oldFile, const std::string& rewritten, co
     if (!after.ok()) { why = "형식 불일치: " + personaErrorText(after.err); return false; }
     if (after.name != before.name) { why = "형식 불일치: 이름(name 구역)이 바뀌었어."; return false; }
     if (!before.dub.empty() && after.dub.empty()) { why = "형식 불일치: dub(일본어 말투) 구역이 없어졌어."; return false; }
-    if (assembleSystem(after, "").size() + exampleBytes(after) > kMaxSystemBytes) { why = "시스템 글이 16,000바이트를 넘어."; return false; }  // 예시 턴도 같은 요청에 실리므로 합쳐서 본다
+    if (systemBytes(after) > kMaxSystemBytes) {  // 예시 턴도 같은 요청에 실리므로 합쳐서 본다
+        if (over) *over = systemBytes(after) - kMaxSystemBytes;
+        why = "시스템 글이 16,000바이트를 " + std::to_string(systemBytes(after) - kMaxSystemBytes) + "바이트 넘어."; return false;
+    }
     return true;
 }
 
@@ -184,7 +219,7 @@ inline bool replaceWithBackup(const fs::path& dir, const std::string& data) {
 }
 
 struct Calibrator {
-    fs::path situationsPrompt, rewritePrompt, builtinDir, userDir;
+    fs::path situationsPrompt, rewritePrompt, shrinkPrompt, builtinDir, userDir;
     std::function<std::string()> provider;                                                          // 연결 화면에서 고른 공급자
     std::function<ChatResult(const std::string& instructions, const std::string& userText)> complete;  // 인격 없는 요청 한 번(상황 만들기·다시 쓰기)
     std::function<ChatResult(const PersonaState& persona, const std::string& situation)> answer;      // 그 캐릭터의 지금 인격으로 답 한 번(기억·맥락 없음)
@@ -315,7 +350,8 @@ private:
         if (s_.reasking) return fail(code, 400, "지금은 다시 묻기 단계야. 새 답에 된다·아직을 고르거나 '다시 묻기 그만'을 눌러.", s_.calls);
         Session s = std::move(s_); s_ = Session();
         std::vector<Item> graded(s.items.begin(), s.items.begin() + static_cast<std::ptrdiff_t>(s.graded));
-        bool changed = false;
+        bool changed = false, shrunk = false;
+        size_t fileBytes = 0, sysBytes = 0;
         std::string note, written;
         const bool useful = std::any_of(graded.begin(), graded.end(), [](const Item& i) { return i.grade == Grade::Same || (i.grade == Grade::No && !i.line.empty()) || (i.grade == Grade::Unsure && !i.note.empty()); });
         if (graded.empty()) note = "채점한 답이 없어 인격 파일은 그대로야.";
@@ -326,11 +362,35 @@ private:
             else if (!readFile(s.dir / L"persona.txt", file, kMaxPersonaFileBytes)) note = "인격 파일을 읽지 못해 바꾸지 않았어.";
             else {
                 ++s.calls;
-                ChatResult r = complete(instr, rewriteText(withoutSection(file, "examples"), graded));  // 호출 1
+                const size_t limit = bodyBudget(file, graded);
+                const ChatResult r = complete(instr, rewriteText(withoutSection(file, "examples"), graded, limit));  // 호출 1
+                size_t over = 0;
+                bool good = false;
                 if (!r.ok) note = "다시 쓰지 못했어: " + r.text;
-                else if (!compose(file, r.text, graded, out, why)) note = "검사를 통과하지 못해 저장하지 않았어: " + why;
-                else if (!replaceWithBackup(s.dir, out)) note = "인격 파일을 저장하지 못했어. 폴더의 쓰기 권한과 디스크 공간을 확인해.";
-                else { changed = true; written = out; note = "인격 파일을 다시 썼어. 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼."; }
+                else {
+                    good = compose(file, r.text, graded, out, why, &over);
+                    if (!good && over > 0) {  // 시스템 글 상한 초과: 줄여 쓰기를 한 번만 더 요청한다(호출 1)
+                        std::string shrinkInstr;
+                        if (!generator::readInstructions(shrinkPrompt, shrinkInstr)) note = "줄여 쓰기 지시문 파일(prompts/calibration-shrink.txt)을 읽지 못해 저장하지 않았어." + std::string(kSizeGuide);
+                        else {
+                            ++s.calls; shrunk = true;
+                            const std::string cand = withoutSection(withoutSection(unfence(r.text), "examples"), "sources");
+                            const ChatResult r2 = complete(shrinkInstr, shrinkText(cand, limit));
+                            if (!r2.ok) note = "줄여 쓰지 못했어: " + r2.text + kSizeGuide;
+                            else {
+                                over = 0; good = compose(file, r2.text, graded, out, why, &over);
+                                if (!good) note = (over > 0 ? "줄여 쓴 뒤에도 시스템 글이 상한(16,000바이트)을 " + std::to_string(over) + "바이트 넘어 저장하지 않았어." + std::string(kSizeGuide) : "줄여 쓴 글이 검사를 통과하지 못해 저장하지 않았어: " + why);
+                            }
+                        }
+                    } else if (!good) note = "검사를 통과하지 못해 저장하지 않았어: " + why;
+                }
+                if (good) {
+                    if (!replaceWithBackup(s.dir, out)) note = "인격 파일을 저장하지 못했어. 폴더의 쓰기 권한과 디스크 공간을 확인해.";
+                    else {
+                        changed = true; written = out; fileBytes = out.size(); sysBytes = systemBytes(parsePersona(out));
+                        note = std::string("인격 파일을 다시 썼어") + (shrunk ? "(크기가 넘어 줄여 쓰기를 한 번 더 했어)" : "") + ". 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼.";
+                    }
+                }
             }
         }
         if (!graded.empty() && !appendLog(s, graded, note)) note += " (채점 기록 파일을 저장하지 못했어.)";
@@ -343,7 +403,8 @@ private:
         const unsigned total = s.calls;
         if (!again.empty()) s_ = std::move(s);
         code = 200;
-        return std::string("{\"ok\":true,\"changed\":") + (changed ? "true" : "false") + ",\"graded\":" + std::to_string(graded.size()) + ",\"reask\":" + std::to_string(again.size()) + ",\"note\":\"" + jsonEscape(note) + "\"" + calls(total) + "}";
+        return std::string("{\"ok\":true,\"changed\":") + (changed ? "true" : "false") + ",\"graded\":" + std::to_string(graded.size()) + ",\"reask\":" + std::to_string(again.size()) + ",\"fileBytes\":" + std::to_string(fileBytes) + ",\"systemBytes\":" + std::to_string(sysBytes) + ",\"limit\":" + std::to_string(kMaxSystemBytes) +
+               ",\"shrunk\":" + (shrunk ? "true" : "false") + ",\"note\":\"" + jsonEscape(note) + "\"" + calls(total) + "}";
     }
 
     // 다음 다시 묻기 상황의 새 답을 받는다(호출 1). 이미 받은 답이 판정 전이면 다시 부르지 않고 그 답을 준다.
