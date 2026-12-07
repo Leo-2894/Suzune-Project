@@ -9,7 +9,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const MAX_CAP = 80;           // 어떤 --cap 도 이 값을 넘지 못한다(사용자 규칙 11 예외의 상한과 같다)
+const MAX_CAP = 120;          // 어떤 --cap 도 이 값을 넘지 못한다(Issue #85 사용자 규칙 11 예외의 상한과 같다)
 const GEN_MAX_CALLS = 6;      // 생성 한 번의 최대 호출 수(앱 kMaxCalls 와 같다)
 const TARGET = 0.6;           // 지표 1 목표(스즈네 생성 평균)
 const DEFAULT_NAME = '호리키타 스즈네', DEFAULT_WORK = '어서 오세요 실력지상주의 교실에';

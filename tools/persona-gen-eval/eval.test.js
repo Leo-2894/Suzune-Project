@@ -101,12 +101,18 @@ test('연결이 없으면(종료 코드 3) 사용자에게 로그인을 요청�
 });
 
 test('상한·결과 폴더 검사: 호출 0회로 끝난다', async () => {
-  for (const cap of [0, 81, 1.5, undefined]) { const f = fakeExec(); const r = await ev.run(base({ exec: f.exec, cap })); assert.equal(r.result.stoppedBy.reason, 'cap_invalid'); assert.equal(f.log.length, 0); }
+  for (const cap of [0, 121, 1.5, undefined]) { const f = fakeExec(); const r = await ev.run(base({ exec: f.exec, cap })); assert.equal(r.result.stoppedBy.reason, 'cap_invalid'); assert.equal(f.log.length, 0); }
   const f = fakeExec(); const r = await ev.run(base({ exec: f.exec, outDir: path.join(__dirname, 'out') }));
   assert.equal(r.result.stoppedBy.reason, 'out_invalid'); assert.equal(f.log.length, 0);
   // 허용 루트 밖이면(저장소 밖이어도) 호출 0회로 거부
   const g = fakeExec(); const r2 = await ev.run(base({ exec: g.exec, allowedRoot: path.join(tmp(), 'only-here'), outDir: tmp() }));
   assert.equal(r2.result.stoppedBy.reason, 'out_invalid'); assert.equal(g.log.length, 0);
+});
+
+test('--cap 상한은 120(Issue #85 예외)이고 81~120도 받는다', async () => {
+  assert.equal(ev.MAX_CAP, 120);
+  for (const cap of [81, 120]) { const f = fakeExec(); const r = await ev.run(base({ exec: f.exec, cap, runs: 1, ind2: 'none' })); assert.ok(r.ok); }
+  assert.equal(ev.parseArgs(['--exe=a', '--cap=120']).cap, 120);
 });
 
 test('일반화 점검은 점수 없이 형식 문제만 적는다', async () => {
