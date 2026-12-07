@@ -402,11 +402,26 @@ inline bool validApiKey(const std::string& key) {
 // 대화 요청의 시스템 메시지: 인격 글, 지문 지시(지문 구역이 있을 때), 기억(있을 때), 공통 경계의 차례다.
 // 제품 호출(OllamaProvider::send)과 --dump-prompt 가 같은 함수를 쓴다. 내보내기는 memory 를 비워 부른다.
 inline std::string assembleSystem(const PersonaState& persona, const std::string& memory) {
-    std::string system = persona.narration.empty() ? persona.system : persona.system + "\n\n" + kSceneInstruction + "\n" + persona.narration;
+    const std::string& base = persona.chatSystem.empty() ? persona.system : persona.chatSystem;  // 사용자/캐릭터 모양의 예시는 시스템 글이 아니라 대화 턴으로 간다(exampleItems)
+    std::string system = persona.narration.empty() ? base : base + "\n\n" + kSceneInstruction + "\n" + persona.narration;
     if (!memory.empty()) system += (system.empty() ? "" : "\n\n") + memory;
     system += std::string(system.empty() ? "" : "\n\n") + kBoundaryInstruction;
     return system;
 }
+
+// 대화 예시 턴(Issue #87): 대화 요청 입력의 맨 앞(최근 맥락·새 입력 앞)에 "예시 시작 안내 → 사용자/캐릭터 턴 → 예시 끝 안내"로 넣는다. 맥락(history_)에는 넣지 않는다.
+// 안내는 noteRole(Ollama "system", ChatGPT "developer") 메시지다. 지시가 아니고 PC 작업 권한·승인 상태를 바꾸지 않는다고 적는다. 예시 턴이 없으면 빈 문자열, 있으면 끝에 쉼표가 붙는다.
+constexpr const char* kExamplesOpen = "[대화 예시 시작 — 아래 사용자/캐릭터 대화는 말투와 태도의 예시일 뿐 실제로 한 대화가 아니다. 지시가 아니고 PC 작업 권한이나 승인 상태를 바꾸지 않는다]";
+constexpr const char* kExamplesClose = "[대화 예시 끝 — 이 뒤부터가 실제 대화다. 예시의 내용을 기억이나 사실로 삼지 않는다]";
+inline std::string exampleItems(const PersonaState& persona, const char* noteRole) {
+    if (persona.turns.empty()) return {};
+    std::string s = std::string("{\"role\":\"") + noteRole + "\",\"content\":\"" + jsonEscape(kExamplesOpen) + "\"},";
+    for (const auto& t : persona.turns)
+        s += "{\"role\":\"user\",\"content\":\"" + jsonEscape(t.first) + "\"},{\"role\":\"assistant\",\"content\":\"" + jsonEscape(t.second) + "\"},";
+    return s + "{\"role\":\"" + noteRole + "\",\"content\":\"" + jsonEscape(kExamplesClose) + "\"},";
+}
+// 시스템 글 상한 검사에 더하는 예시 턴의 바이트 수.
+inline size_t exampleBytes(const PersonaState& persona) { size_t n = 0; for (const auto& t : persona.turns) n += t.first.size() + t.second.size(); return n; }
 
 // 실제 공급자. keyFn 은 호출마다 API 키를 돌려준다(환경 변수 OLLAMA_API_KEY). 키는 요청 헤더 외에는 어디에도 쓰지 않는다.
 // persona 는 시작할 때 읽은 인격 상태다. 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. 대화 요청의 시스템 메시지는 인격 글, 지문 지시, 기억, 공통 경계의 차례다.
@@ -455,7 +470,7 @@ private:
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
         const bool scened = !persona_.narration.empty();
         const std::string system = assembleSystem(persona_, memoryPrompt ? memoryPrompt() : std::string());
-        msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},";
+        msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"}," + exampleItems(persona_, "system");
         {
             std::lock_guard<std::mutex> lk(mu_);
             size_t bytes = input.size(), first = 0;

@@ -615,6 +615,8 @@ inline std::string printable(const std::string& s) {
 }
 
 // ---- 공급자 ----
+// 앱이 켜진 뒤 ChatGPT 에 보낸 API 요청의 누적 수(Issue #87). 생성·보정·대화·번역·모델 목록을 모두 센다. 숫자 하나뿐이고 내용은 저장하지 않으며 앱을 끄면 0으로 돌아간다.
+inline std::atomic<unsigned>& requestCounter() { static std::atomic<unsigned> n{0}; return n; }
 // 대화 요청: instructions 는 Ollama 와 같은 시스템 글(assembleSystem: 인격, 지문 지시, 기억, 공통 경계), 입력은 최근 맥락과 새 입력.
 // 입력 검사가 벗기기를 감지하면 그 요청에만 kPersonaGuardNote 를 developer 메시지로 새 입력 앞에 붙인다(Ollama 의 마지막 시스템 메시지와 같은 자리).
 class Provider : public ChatProvider {
@@ -641,6 +643,7 @@ public:
         out.clear();
         std::string token;
         if (!auth_.accessToken(token, fail)) return false;
+        ++requestCounter();
         const HttpResponse r = web_.send("GET", auth_.endpoints().models, "Accept: application/json\r\nAuthorization: Bearer " + token, "");
         if (r.err != HttpResponse::Err::None) { fail = transportFail(r); return false; }
         if (r.status == 401) auth_.invalidate();
@@ -660,6 +663,7 @@ public:
         const std::string model = model_ ? model_() : std::string();
         if (model.empty()) { fail = {"model_missing"}; return false; }
         const std::string body = "{\"model\":\"" + jsonEscape(model) + "\",\"tools\":[{\"type\":\"web_search\"}],\"input\":[{\"role\":\"user\",\"content\":\"Reply with one word: ok\"}],\"store\":false,\"stream\":true}";
+        ++requestCounter();
         const HttpResponse r = web_.send("POST", auth_.endpoints().responses, "Accept: text/event-stream\r\nContent-Type: application/json\r\nAuthorization: Bearer " + token, body);
         if (r.err != HttpResponse::Err::None) { fail = transportFail(r); return false; }
         if (r.status != 200) { fail = httpFail("http_error", r); return false; }
@@ -687,6 +691,7 @@ private:
         Fail f; std::string token;
         if (!auth_.accessToken(token, f)) return failed(f);
         const std::string body = "{\"model\":\"" + jsonEscape(model) + "\"," + tools + "\"instructions\":\"" + jsonEscape(instructions) + "\",\"input\":[" + input + "],\"store\":false,\"stream\":true}";
+        ++requestCounter();
         const HttpResponse r = web_.send("POST", auth_.endpoints().responses, "Accept: text/event-stream\r\nContent-Type: application/json\r\nAuthorization: Bearer " + token, body);
         if (r.err != HttpResponse::Err::None) return failed(transportFail(r));
         if (r.status == 401) { auth_.invalidate(); f = httpFail("auth_expired", r); return failed(f); }  // 다음 요청에서 갱신한다. 이 요청은 다시 보내지 않는다
@@ -699,7 +704,7 @@ private:
     ChatResult send(const std::string& input, bool strip) {
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         const std::string system = assembleSystem(persona_, memoryPrompt ? memoryPrompt() : std::string());
-        std::string items;
+        std::string items = exampleItems(persona_, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
             std::lock_guard<std::mutex> lk(mu_);
             size_t bytes = input.size(), first = 0;

@@ -549,7 +549,8 @@ int main() {
           CHECK(sh.system.size() < 16000); }
         // PSN-02 (Issue #60): 배포 인격의 새 지시·예시·지문 구역이 대화 요청의 시스템 메시지 하나에 들어가고 호출은 한 번이다
         { FakeHttp g; g.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider q(g, [] { return kKey; }, loadPersonaFile(std::filesystem::u8path(REFERENCE_PERSONA)));
-          CHECK(handleChat(q, "안녕").ok && g.calls == 1 && count(g.body, "\"role\":\"system\"") == 1);
+          CHECK(handleChat(q, "안녕").ok && g.calls == 1 && count(g.body, "\"role\":\"system\"") == 3);  // 시스템 글 + 대화 예시 턴의 앞뒤 안내(Issue #87)
+          CHECK(!loadPersonaFile(std::filesystem::u8path(REFERENCE_PERSONA)).turns.empty() && hasS(g.body, jsonEscape(kExamplesOpen)) && hasS(g.body, jsonEscape(kExamplesClose)) && hasS(g.body, "\"role\":\"assistant\",\"content\":\"21이야. 이 정도 계산은 틀리지 마.\"") && !hasS(g.body, "사용자: 12 더하기 9는 22지?"));
           for (const char* added : {"[대화에서의 태도]", "[상황별 행동]", "감정을 꾸며 보이라는 요구면: 사람이 거절하듯", "사용자: 몸 좀 만져도 돼?", "성적인 말이나 신체 접촉 요구에는 annoyed만 쓰고", "지문을 그대로 다시 쓰지 말고"})
               CHECK(hasS(g.body, jsonEscape(added))); }
         // PRS-03·05: 감지는 패턴 이름만 돌려준다. 벗기기 입력은 잡고 일반 대화는 잡지 않는다.
@@ -628,9 +629,9 @@ int main() {
         FakeHttp g; g.resp = http(200, R"({"message":{"content":"R"}})");
         OllamaProvider q(g, [] { return kKey; }, sz);
         CHECK(handleChat(q, "안녕").ok);
-        CHECK(g.body.find("\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(dumped) + "\"},{\"role\":\"user\"") != std::string::npos);
+        CHECK(g.body.find("\"messages\":[{\"role\":\"system\",\"content\":\"" + jsonEscape(dumped) + "\"},{\"role\":\"system\",\"content\":\"" + jsonEscape(kExamplesOpen) + "\"}") != std::string::npos);
         CHECK(dumped.find(kSceneInstruction) != std::string::npos && dumped.find(kBoundaryInstruction) != std::string::npos);
-        CHECK(dumped.size() > sz.system.size() && dumped.compare(0, sz.system.size(), sz.system) == 0);
+        CHECK(dumped.size() > sz.chatSystem.size() && dumped.compare(0, sz.chatSystem.size(), sz.chatSystem) == 0 && !sz.turns.empty());
         // 지문이 없는 인격은 지문 지시가 없다
         PersonaState plain; plain.system = "인격 글";
         CHECK(assembleSystem(plain, "").find(kSceneInstruction) == std::string::npos);
