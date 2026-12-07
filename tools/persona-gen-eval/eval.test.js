@@ -12,7 +12,7 @@ const PERSONA = '== name ==\n시험이\n== identity ==\n비밀원문표지 ' + '
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gen-eval-'));
 const judgeJson = (verdictOf, generic = false) => JSON.stringify({
   items: checklist.map((c) => ({ id: c.id, verdict: verdictOf(c.id), reason: '근거' })),
-  ...(generic ? { generic: Array.from({ length: 10 }, (_, i) => ({ n: i + 1, generic: i < 3, reason: '근거' })) } : {}),
+  ...(generic ? { generic: Array.from({ length: 10 }, (_, i) => ({ n: i + 1, generic: i < 3, ...(i < 3 ? { cause: ['voice', 'conduct', 'voice'][i] } : {}), reason: '근거' })) } : {}),
 });
 
 // 앱 실행 파일 대신 쓰는 가짜: 인자만 보고 응답한다. log 에 호출 인자를 남긴다.
@@ -119,4 +119,29 @@ test('인자 해석: 실행 파일과 상한이 있어야 하고 --general 은 �
   assert.equal(ev.parseArgs(['--exe=a.exe', '--cap=10', '--bad']), null);
   const o = ev.parseArgs(['--exe=a.exe', '--cap=40', '--runs=2', '--ind2=all', '--general=가|나', '--general=다|라']);
   assert.deepEqual([o.cap, o.runs, o.ind2, o.general.length], [40, 2, 'all', 2]);
+});
+
+test('지표 2 는 일반 AI 같은 답마다 원인 칸을 세고 칸 값이 틀리면 기타로 센다', async () => {
+  const lines = [];
+  const f = fakeExec();
+  const r = await ev.run(base({ exec: f.exec, ind2: 'all', print: (l) => lines.push(l) }));
+  assert.equal(r.result.indicator2.length, 3);
+  assert.deepEqual(r.result.indicator2[0].causes, { identity: 0, voice: 2, conduct: 1, dub: 0, 기타: 0 });
+  assert.deepEqual(r.result.indicator2Summary.causes, { identity: 0, voice: 6, conduct: 3, dub: 0, 기타: 0 });
+  assert.equal(r.result.indicator2Summary.meanGeneric, 3);
+  assert.ok(lines.some((l) => l.includes('원인 칸 voice 2, conduct 1')) && lines.some((l) => l.startsWith('지표 2 평균')));
+  assert.equal(r.result.calls.total, 3 * (5 + 1 + 2));
+  assert.ok(!JSON.stringify(r.result).includes('비밀원문표지') && lines.every((l) => !l.includes('비밀원문표지')));  // 원인 칸 진단에도 인격 원문이 나오지 않는다
+  const bad = ev.parseJudge(JSON.stringify({ items: JSON.parse(judgeJson(() => '예')).items, generic: Array.from({ length: 10 }, (_, i) => ({ n: i + 1, generic: i < 2, ...(i === 0 ? { cause: '엉뚱' } : {}), reason: '근거' })) }), N, true);
+  assert.equal(bad.generic.get(1).cause, '기타'); assert.equal(bad.generic.get(1).causeValid, false);
+  assert.equal(bad.generic.get(2).cause, '기타'); assert.equal(bad.generic.get(3).cause, null);  // false 답에는 칸이 없다
+});
+
+test('판정자 근거가 인격·답 원문과 12글자 이상 겹치면 결과에서 지운다', () => {
+  const persona = '캐릭터는 아주 특별한 비밀 문장을 가지고 있다.';
+  assert.equal(ev.safeReason('이 캐릭터는 아주 특별한 비밀 문장을 쓴다', [persona]), '(원문과 겹쳐 지움)');
+  assert.equal(ev.safeReason('말투 칸이 비어 있음', [persona]), '말투 칸이 비어 있음');
+  const items = JSON.parse(judgeJson(() => '예')).items.map((x) => ({ ...x, reason: '아주 특별한 비밀 문장을 가지고' }));
+  const j = ev.parseJudge(JSON.stringify({ items }), N, false, [persona]);
+  assert.equal(j.reasons.get(1), '(원문과 겹쳐 지움)');
 });

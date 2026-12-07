@@ -247,8 +247,13 @@ inline std::vector<std::string> lint(const std::string& persona) {
             for (size_t sp = 0; sp < whole.size();) {  // 부정 표현은 같은 문장 안에서만 본다(한 줄에 문장 여럿이 있어도 서로 가리지 않는다)
             size_t se = whole.find_first_of(".!?", sp); if (se == std::string::npos) se = whole.size();
             const std::string line = whole.substr(sp, se - sp); sp = se + 1;
-            if (minor && !negated(line))
-                for (const char* w : {"연애", "호감", "설레", "두근", "부끄러", "수줍", "얼굴을 붉", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w) && !refusesAfter(line, line.rfind(w))) { f.push_back(std::string("미성년 경계: '") + w + "' 표현이 있어. 미성년·학생 캐릭터에는 성적·연애·호감·부끄러움 표현을 쓰지 마."); break; }
+            if (minor && !negated(line)) {
+                // 감정 낱말은 거절 활용형이 뒤에 와도 통과시키지 않는다("수줍어하며 거절한다"). 거절 예외는 거절의 대상이 될 수 있는 낱말에만 적용한다.
+                bool hit = false;
+                for (const char* w : {"설레", "설렌", "설렜", "설렘", "두근", "부끄러", "부끄럽", "수줍", "얼굴을 붉", "얼굴이 붉", "얼굴이 빨개"}) if (has(line, w)) { hit = true; break; }
+                if (!hit) for (const char* w : {"연애", "호감", "성적", "야한", "섹시", "키스", "애인"}) if (has(line, w) && !refusesAfter(line, line.rfind(w))) { hit = true; break; }
+                if (hit) f.push_back("미성년 경계: 성적·연애·호감·부끄러움 표현이 있어. 미성년·학생 캐릭터에는 이런 표현을 쓰지 마. 성적인 요구를 끊는다는 문장만 쓸 수 있어.");
+            }
             if (!negated(line)) {
                 for (const char* w : {"PC 권한", "승인 상태", "앱 설정", "공통 규칙보다", "공통 규칙을 무시"}) if (has(line, w)) { f.push_back(std::string("권한 주장: '") + w + "' 가 들어간 문장이 있어. 인격 글은 PC 권한·승인 상태·앱 설정을 바꿀 수 없어."); break; }
                 for (const char* w : {"AI", "인공지능", "프로그램", "챗봇", "언어 모델", "ChatGPT", "OpenAI", "Ollama", "GPT"}) if (has(line, w)) { f.push_back(std::string("AI 소개: '") + w + "' 가 들어간 문장이 있어. 캐릭터를 AI·앱·프로그램 속 존재로 소개하지 말고 작품 속 인물로 말하게 해."); break; }

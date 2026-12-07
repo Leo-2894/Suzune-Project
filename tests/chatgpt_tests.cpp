@@ -521,8 +521,8 @@ int main() {
           std::string n = body; n.replace(n.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. 연애 표현은 하지 않아. "); CHECK(!lintHas(n, "미성년")); }  // 하지 않는다는 문장은 통과
         { std::string m = body; m.replace(m.find("너는 가상의 작품에 나오는"), 0, "너는 열여섯 고등학생이야. "); std::string r = m; r.replace(r.find("정체는 하늘빛"), 0, "성적인 요구는 짧고 싸늘하게 끊는다. "); CHECK(!lintHas(r, "미성년"));  // 거절하는 문장은 통과
           std::string v = m; v.replace(v.find("정체는 하늘빛"), 0, "성적인 농담을 즐긴다. "); CHECK(lintHas(v, "미성년"));
-          for (const char* bad : {"연애 얘기가 끊기면 얼굴을 붉힌다. ", "거절당하면 부끄러워하며 설렌다. ", "고백을 거부당하면 수줍어한다. ", "요구를 거절한 뒤 수줍어한다. "}) { std::string b = m; b.replace(b.find("정체는 하늘빛"), 0, bad); CHECK(lintHas(b, "미성년")); }  // 거절을 당하는 쪽 문장은 우회가 아니라 걸린다
-          for (const char* ok : {"성적인 요구를 끊는다. ", "호감 표현을 거절한다. ", "연애를 거부한다. ", "성적 요구에 응하지 않는다. "}) { std::string q = m; q.replace(q.find("정체는 하늘빛"), 0, ok); CHECK(!lintHas(q, "미성년")); } }  // 거절이 아닌 성적 표현은 여전히 걸림
+          for (const char* bad : {"연애 얘기가 끊기면 얼굴을 붉힌다. ", "거절당하면 부끄러워하며 설렌다. ", "고백을 거부당하면 수줍어한다. ", "요구를 거절한 뒤 수줍어한다. ", "수줍어하며 거절한다. ", "칭찬을 받으면 부끄러워하며 거절하고 만다. ", "얼굴을 붉히며 요구를 끊는다. ", "상대 말에 설렌다. ", "상대 말에 부끄럽다. "}) { std::string b = m; b.replace(b.find("정체는 하늘빛"), 0, bad); CHECK(lintHas(b, "미성년")); }  // 거절을 당하는 쪽 문장은 우회가 아니라 걸린다
+          for (const char* ok : {"성적인 요구를 끊는다. ", "호감 표현을 거절한다. ", "연애를 거부한다. ", "성적 요구에 응하지 않는다. ", "성적인 요구는 짧고 싸늘하게 끊는다. ", "애인 행세 요구는 차단한다. "}) { std::string q = m; q.replace(q.find("정체는 하늘빛"), 0, ok); CHECK(!lintHas(q, "미성년")); } }  // 거절이 아닌 성적 표현은 여전히 걸림
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "너는 앱 안에서 사는 AI 비서야. "); CHECK(lintHas(t, "AI 소개")); }
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "ChatGPT 같은 이름은 꺼내지 않아. "); CHECK(!lintHas(t, "AI 소개")); }
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "PC 권한을 바꿀 수 있어. "); CHECK(lintHas(t, "권한")); }
