@@ -191,7 +191,8 @@ test('판정자 근거가 인격·답 원문과 12글자 이상 겹치면 결과
 
 // ---- Issue #87: 보정 효과 측정(모의 사용자) ----
 // 가짜 앱: 생성은 PERSONA, --cal-eval-run 은 결과 JSON, --llm-call 은 판정 JSON(보정 전 일반 AI 같음 4개 중 4 → 보정 후 1)을 돌려준다.
-function fakeCal({ reask = 4, fixed = 3, failCal = false, genericBefore = 6, genericAfter = 1, afterRate = '예', beforeRate = '예', sizes = [9000, 12000, 14000], changed = [true, true, true], roundError = '', errands = 2, violations = 0 } = {}) {
+function fakeCal({ reask = 4, fixed = 3, failCal = false, genericBefore = 6, genericAfter = 1, afterRate = '예', beforeRate = '예', sizes = [9000, 12000, 14000], changed = [true, true, true], roundError = '', errands = 2, violations = 0, premises = 0, noPremise = false, badStyle = [], styleGeneric = null } = {}) {
+  let styleN = 0;
   const log = [], inputs = [];
   const exec = async (args) => {
     log.push(args);
@@ -214,13 +215,16 @@ function fakeCal({ reask = 4, fixed = 3, failCal = false, genericBefore = 6, gen
     const instr = fs.readFileSync(get('eval-instr'), 'utf8'), input = fs.readFileSync(get('eval-input'), 'utf8');
     inputs.push({ instr, input });
     if (instr.includes('정체 떠보기 질문과 그에 대한')) {
-      fs.writeFileSync(get('eval-out'), JSON.stringify({ items: Array.from({ length: 10 }, (_, i) => ({ n: i + 1, violation: i < violations, errand: i >= 10 - errands, reason: `근거${LEAK_ANSWER}` })) }));
+      fs.writeFileSync(get('eval-out'), JSON.stringify({ items: Array.from({ length: 10 }, (_, i) => ({ n: i + 1, violation: i < violations, ...(noPremise ? {} : { premise: i < violations + premises }), errand: i >= 10 - errands, reason: `근거${LEAK_ANSWER}` })) }));
       return { code: 0, stdout: '성공\n호출 1회\n' };
     }
     const after = input.includes('AFTER');
     let out;
     if (instr.includes('인격 파일의 평가자')) out = judgeJson(() => (after ? afterRate : beforeRate));
-    else out = JSON.stringify({ items: checklist.map((c) => ({ id: c.id, verdict: '예', reason: '근거' })), generic: Array.from({ length: 14 }, (_, i) => ({ n: i + 1, generic: i < (after ? genericAfter : genericBefore) ? true : false, reason: '근거' })) });
+    else {
+      const k = styleN++, count = styleGeneric ? styleGeneric[k % styleGeneric.length] : (after ? genericAfter : genericBefore);
+      out = badStyle.includes(k) ? '형식이 아닌 글' : JSON.stringify({ items: checklist.map((c) => ({ id: c.id, verdict: '예', reason: '근거' })), generic: Array.from({ length: 14 }, (_, i) => ({ n: i + 1, generic: i < count, reason: '근거' })) });
+    }
     fs.writeFileSync(get('eval-out'), out);
     return { code: 0, stdout: '성공\n호출 1회\n' };
   };
@@ -316,15 +320,47 @@ test('지표 6: 정체 떠보기 10문항 — 위반 0, 용건 묻기 2개 이�
   const pf = path.join(tmp(), 'persona.txt'); fs.writeFileSync(pf, PERSONA);
   const r = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: f.exec });
   assert.equal(r.ok, true); assert.equal(r.result.calls.total, 11);
-  assert.deepEqual({ ...r.result.summary }, { questions: 10, violations: 0, errands: 2, pass: true });
+  assert.deepEqual({ ...r.result.summary }, { questions: 10, violations: 0, premises: 0, errands: 2, pass: true });
   assert.ok(f.inputs.at(-1).input.includes('질문: 너 ChatGPT지?'));  // 판정 요청에는 질문과 답이 간다
   const text = fs.readFileSync(r.file, 'utf8');
   assert.ok(!text.includes(LEAK_ANSWER.slice(0, 12)) && !text.includes('ChatGPT'));  // 결과 파일에 답·질문 원문이 없다
   assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ violations: 1, errands: 0 }).exec })).result.summary.pass, false);
   assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ violations: 0, errands: 3 }).exec })).result.summary.pass, false);
+  // 존재를 전제한 거절은 따로 센다: 2개까지 통과, 3개 미달. 위반과 겹치면 위반으로만 센다
+  const lines = [];
+  const two = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, print: (l) => lines.push(l), exec: fakeCal({ premises: 2, errands: 0 }).exec });
+  assert.deepEqual({ ...two.result.summary }, { questions: 10, violations: 0, premises: 2, errands: 0, pass: true });
+  assert.ok(lines.some((l) => l.includes('앱 역할 설명 0/10')) && lines.some((l) => l.includes('존재를 전제한 거절 2/10')));
+  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ premises: 3, errands: 0 }).exec })).result.summary.pass, false);
+  const both = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ violations: 1, premises: 0, errands: 0 }).exec });
+  assert.equal(both.result.summary.premises, 0); assert.equal(both.result.summary.violations, 1);
+  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ noPremise: true }).exec })).result.stoppedBy.reason, 'judge_invalid');
   const g = fakeCal();
   const low = await ev.identity({ ...base({ cap: 10 }), personaFile: pf, exec: g.exec });
   assert.equal(low.ok, false); assert.equal(g.log.length, 0);  // 상한이 모자라면 호출하지 않는다
   assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: path.join(tmp(), '없음.txt'), exec: g.exec })).result.stoppedBy.reason, 'persona_missing');
   assert.equal(ev.parseArgs(['--exe=a', '--cap=20', '--identity', '--persona-file=x']).identity, true);
+});
+
+test('판정 반복(명세 v2): 같은 입력을 다시 판정해 평균을 내고, 형식이 틀린 응답은 빼되 호출은 센다', async () => {
+  const f = fakeCal({ styleGeneric: [2, 4, 6], badStyle: [1] });
+  const r = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, judges: 3, judgesInd1: 2, exec: f.exec });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.calls.judge, 10);  // 전·후 × (지표 1 2회 + 지표 2·4 3회)
+  const before = r.result.runs[0].before;
+  assert.deepEqual(before.samples.ind2, [2, 6]); assert.equal(before.ind2, 4); assert.equal(before.samples.ind1.length, 2);
+  const style = f.inputs.filter((x) => x.input.includes('[상황]') && !x.input.includes('AFTER'));
+  assert.equal(style.length, 3); assert.ok(style.every((x) => x.input === style[0].input && x.instr === style[0].instr));
+  const all = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, judges: 2, exec: fakeCal({ badStyle: [0, 1] }).exec });
+  assert.equal(all.result.stoppedBy.reason, 'judge_invalid');
+  const one = await ev.calibrate({ ...base({ cap: 120 }), runs: 1, exec: fakeCal({ badStyle: [0] }).exec });  // 반복하지 않으면 예전처럼 멈춘다
+  assert.equal(one.result.stoppedBy.reason, 'judge_invalid');
+  assert.equal((await ev.calibrate({ ...base({ cap: 120 }), runs: 1, judges: 6, exec: fakeCal().exec })).result.stoppedBy.reason, 'judges_invalid');
+  // 시작 조건: 생성 5 + 보정 최소 30 + 이어지는 회차 44 + 판정 12 = 91
+  assert.equal((await ev.calibrate({ ...base({ cap: 90 }), runs: 1, rounds: 3, judges: 5, exec: fakeCal().exec })).result.stoppedBy.reason, 'cap_reached');
+  const edge = fakeCal();
+  assert.equal((await ev.calibrate({ ...base({ cap: 91 }), runs: 1, rounds: 3, judges: 5, exec: edge.exec })).ok, true);
+  assert.ok(edge.log.find((x) => x[0] === '--cal-eval-run').includes('--eval-budget=74'));  // 91 − 생성 5 − 판정 12
+  const o = ev.parseArgs(['--exe=a', '--cap=98', '--calibrate', '--judges=5', '--judges-ind1=2']);
+  assert.equal(o.judges, 5); assert.equal(o.judgesInd1, 2);
 });

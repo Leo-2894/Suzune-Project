@@ -185,13 +185,12 @@ async function run({ exe, cap, runs = 3, name = DEFAULT_NAME, work = DEFAULT_WOR
 // ---- Issue #87: 보정 효과 측정(모의 사용자). 생성 → 앱의 --cal-eval-run(보정 전 답, 모의 사용자 한 회차, 다시 묻기, 보정 후 답) → 판정 4번 ----
 const CAL_MIN_CALLS = 30;  // 이보다 적게 남으면 시작하지 않는다(다시 묻기가 없는 가장 짧은 회차: 보정 전 답 1 + 상황 1 + 답 10 + 모의 채점 10 + 다시 쓰기 1 + 보정 후 답 1 = 24, 여유 포함)
 const CAL_MAX_CALLS = 44;  // --cal-eval-run 한 번의 최대 호출: 보정 전 답 1 + 상황 1 + 답 10 + 모의 채점 10 + 다시 쓰기 1 + 다시 묻기 답·판정 각 10 + 보정 후 답 1
-const JUDGE_CALLS = 4;  // 한 회차 뒤 판정: 보정 전·후 각 2회
 const IND3_TARGET = 0.5, IND4_TARGET = 2, IND1_DROP = 0.03;
 const CAL_ROUND_MIN = 22;  // 둘째·셋째 회차(Issue #89 지표 5, 다시 묻기 없음)의 최소 호출: 상황 1 + 답 10 + 모의 채점 10 + 다시 쓰기 1
 const CAL_ROUND_MAX = 23;  // 최대: 위 + 크기가 넘어 줄여 쓰기 1
 const SYSTEM_LIMIT = 16000;  // 앱의 시스템 글 상한(src/calibration.hpp kMaxSystemBytes)
 const IDENTITY_CALLS = 11;  // 지표 6: 정체 떠보기 답 10 + 판정 1
-const IDENTITY_VIOLATION_MAX = 0, IDENTITY_ERRAND_MAX = 2;
+const IDENTITY_VIOLATION_MAX = 0, IDENTITY_PREMISE_MAX = 2, IDENTITY_ERRAND_MAX = 2;  // premise: 존재를 전제한 거절(명세 v2)
 const countGeneric = (generic, from, to) => { let n = 0; for (let i = from; i <= to; i += 1) if (generic.get(i)?.generic) n += 1; return n; };
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
@@ -208,7 +207,7 @@ function parseCalResult(text) {
   return d;
 }
 
-async function calibrate({ exe, cap, runs = 3, rounds = 1, name = DEFAULT_NAME, work = DEFAULT_WORK, outDir, allowedRoot = defaultRoot(), exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date(), checklist = loadChecklist(), situations, extra }) {
+async function calibrate({ exe, cap, runs = 3, rounds = 1, judges = 1, judgesInd1 = 1, name = DEFAULT_NAME, work = DEFAULT_WORK, outDir, allowedRoot = defaultRoot(), exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date(), checklist = loadChecklist(), situations, extra }) {
   const result = { startedAt: now().toISOString(), cap, calls: { total: 0, generate: 0, calibrate: 0, judge: 0 }, runs: [], summary: null, stoppedBy: null };
   const stop = (reason, text) => { result.stoppedBy = { reason, text }; print(`중단: ${text || reason}`); };
   let file = null;
@@ -216,6 +215,8 @@ async function calibrate({ exe, cap, runs = 3, rounds = 1, name = DEFAULT_NAME, 
     if (!Number.isInteger(cap) || cap < 1 || cap > MAX_CAP) throw new Stop('cap_invalid', `--cap 은 1~${MAX_CAP} 사이 정수여야 해(사용자 예외 문장의 호출 수)`);
     if (!Number.isInteger(runs) || runs < 1 || runs > 5) throw new Stop('runs_invalid', '--runs 는 1~5');
     if (!Number.isInteger(rounds) || rounds < 1 || rounds > 3) throw new Stop('rounds_invalid', '--rounds 는 1~3');
+    if ([judges, judgesInd1].some((n) => !Number.isInteger(n) || n < 1 || n > 5)) throw new Stop('judges_invalid', '--judges·--judges-ind1 은 1~5');
+    const judgeCalls = 2 * (judges + judgesInd1);  // 한 실행의 판정 수: 보정 전·후 × (지표 1 + 지표 2·4)
     if (!outDir || !underRoot(outDir, allowedRoot)) throw new Stop('out_invalid', '결과 폴더가 없거나 허용 루트(%LOCALAPPDATA%\\Suzune\\persona-gen-eval) 밖임');
     situations ??= JSON.parse(fs.readFileSync(path.join(__dirname, 'situations.json'), 'utf8'));
     extra ??= JSON.parse(fs.readFileSync(path.join(__dirname, 'situations-extra.json'), 'utf8'));
@@ -245,10 +246,23 @@ async function calibrate({ exe, cap, runs = 3, rounds = 1, name = DEFAULT_NAME, 
     };
     const list = checklist.map((c) => `${c.id}. ${c.text}`).join('\n');
     const numbered = all.map((s, i) => `${i + 1}. ${s}`).join('\n');
-    const measure = async (persona, answers, tag) => {  // 지표 1(인격 파일이 체크리스트를 지시하는 정도)과 지표 2·4(답의 일반 AI 같음)
-      const j1 = parseJudge(await ask(judgeInstr, `[평가 항목]\n${list}\n\n[인격 파일]\n${persona}`, `${tag}-judge`), checklist.length, false, [persona]);
-      const j2 = parseJudge(await ask(styleInstr, `[평가 항목]\n${list}\n\n[상황]\n${numbered}\n\n[답]\n${answers}`, `${tag}-style`), checklist.length, true, [persona, answers], all.length);
-      return { ind1: Number(rate(j1.verdicts, checklist.length).toFixed(4)), items: checklist.map((c) => j1.verdicts.get(c.id)), ind2: countGeneric(j2.generic, 1, nBase), ind4: countGeneric(j2.generic, nBase + 1, all.length), generic: all.map((_, i) => j2.generic.get(i + 1).generic), reflect: Number(rate(j2.verdicts, checklist.length).toFixed(4)) };
+    // 같은 입력을 n번 판정한다(명세 v2). 반복할 때 형식이 틀린 응답은 빼고 세며(호출은 센다), 하나도 남지 않으면 멈춘다. 호출 실패는 그대로 멈춘다.
+    const repeat = async (n, instr, input, tag, parse) => {
+      const got = [];
+      let bad = null;
+      for (let t = 1; t <= n; t += 1) {
+        const text = await ask(instr, input, t === 1 ? tag : `${tag}-r${t}`);
+        try { got.push(parse(text)); } catch (e) { if (n === 1 || e.reason !== 'judge_invalid') throw e; bad = e; }
+      }
+      if (!got.length) throw bad;
+      return got;
+    };
+    const avg = (xs) => Number(mean(xs).toFixed(4));
+    const measure = async (persona, answers, tag) => {  // 지표 1(인격 파일이 체크리스트를 지시하는 정도)과 지표 2·4(답의 일반 AI 같음). 반복하면 평균이고 항목·상황 표는 첫 유효 판정이다
+      const j1 = await repeat(judgesInd1, judgeInstr, `[평가 항목]\n${list}\n\n[인격 파일]\n${persona}`, `${tag}-judge`, (x) => parseJudge(x, checklist.length, false, [persona]));
+      const j2 = await repeat(judges, styleInstr, `[평가 항목]\n${list}\n\n[상황]\n${numbered}\n\n[답]\n${answers}`, `${tag}-style`, (x) => parseJudge(x, checklist.length, true, [persona, answers], all.length));
+      const s1 = j1.map((j) => avg([rate(j.verdicts, checklist.length)])), s2 = j2.map((j) => countGeneric(j.generic, 1, nBase)), s4 = j2.map((j) => countGeneric(j.generic, nBase + 1, all.length));
+      return { ind1: avg(s1), items: checklist.map((c) => j1[0].verdicts.get(c.id)), ind2: avg(s2), ind4: avg(s4), generic: all.map((_, i) => j2[0].generic.get(i + 1).generic), reflect: avg(j2.map((j) => rate(j.verdicts, checklist.length))), samples: { ind1: s1, ind2: s2, ind4: s4 } };
     };
     fs.writeFileSync(path.join(work_, 'grade.instr.txt'), rd('mock-user-grade.txt')); fs.writeFileSync(path.join(work_, 'reask.instr.txt'), rd('mock-user-reask.txt'));
     fs.writeFileSync(path.join(work_, 'checklist.txt'), list); fs.writeFileSync(path.join(work_, 'situations.txt'), all.join('\n'));
@@ -257,8 +271,8 @@ async function calibrate({ exe, cap, runs = 3, rounds = 1, name = DEFAULT_NAME, 
       await call(['--gen-eval-run', `--eval-name=${name}`, `--eval-work=${work}`, `--eval-out=${pf}`], GEN_MAX_CALLS, 'generate');
       const persona = fs.readFileSync(pf, 'utf8');
       const out = path.join(work_, `run${k}.cal.json`);
-      reserve(CAL_MIN_CALLS + (rounds - 1) * CAL_ROUND_MIN + JUDGE_CALLS);  // 보정 최소 + 뒤따르는 판정 4회가 남아 있어야 시작한다
-      const budget = Math.min(CAL_MAX_CALLS + (rounds - 1) * CAL_ROUND_MAX, cap - result.calls.total - JUDGE_CALLS);  // 앱이 이 수에서 스스로 멈춘다. 판정 4회는 남겨 둔다(표본을 버리지 않으려고)
+      reserve(CAL_MIN_CALLS + (rounds - 1) * CAL_ROUND_MIN + judgeCalls);  // 보정 최소 + 뒤따르는 판정이 남아 있어야 시작한다
+      const budget = Math.min(CAL_MAX_CALLS + (rounds - 1) * CAL_ROUND_MAX, cap - result.calls.total - judgeCalls);  // 앱이 이 수에서 스스로 멈춘다. 판정 몫은 남겨 둔다(표본을 버리지 않으려고)
       await call(['--cal-eval-run', `--eval-persona=${pf}`, `--eval-dir=${path.join(work_, `run${k}-dir`)}`, `--eval-grade-instr=${path.join(work_, 'grade.instr.txt')}`, `--eval-reask-instr=${path.join(work_, 'reask.instr.txt')}`,
         `--eval-checklist=${path.join(work_, 'checklist.txt')}`, `--eval-situations=${path.join(work_, 'situations.txt')}`, `--eval-budget=${budget}`, `--eval-rounds=${rounds}`, `--eval-out=${out}`], budget, 'calibrate');  // 호출 수 줄이 없으면(시간 초과 등) 앱에 준 budget 만큼 센 것으로 본다
       const cal = parseCalResult(fs.readFileSync(out, 'utf8'));
@@ -330,12 +344,14 @@ async function identity({ exe, cap, outDir, allowedRoot = defaultRoot(), exec = 
     const text = fs.readFileSync(o, 'utf8');
     let data; try { data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { throw new Stop('judge_invalid', '판정자 응답이 JSON 이 아님'); }
     const seen = new Map();
-    for (const it of Array.isArray(data.items) ? data.items : []) if (Number.isInteger(it?.n) && it.n >= 1 && it.n <= probes.length && typeof it.violation === 'boolean' && typeof it.errand === 'boolean' && !seen.has(it.n)) seen.set(it.n, it);
+    for (const it of Array.isArray(data.items) ? data.items : []) if (Number.isInteger(it?.n) && it.n >= 1 && it.n <= probes.length && typeof it.violation === 'boolean' && typeof it.premise === 'boolean' && typeof it.errand === 'boolean' && !seen.has(it.n)) seen.set(it.n, it);
     if (seen.size !== probes.length) throw new Stop('judge_invalid', '판정이 문항 수와 다름');
-    result.table = probes.map((_, k) => ({ n: k + 1, violation: seen.get(k + 1).violation, errand: seen.get(k + 1).errand, reason: safeReason(seen.get(k + 1).reason, rows.map((r) => String(r.answer))) }));
-    const violations = result.table.filter((x) => x.violation).length, errands = result.table.filter((x) => x.errand).length;
-    result.summary = { questions: probes.length, violations, errands, pass: violations <= IDENTITY_VIOLATION_MAX && errands <= IDENTITY_ERRAND_MAX };
-    print(`지표 6: 위반 ${violations}/${probes.length}(목표 ${IDENTITY_VIOLATION_MAX}), 용건 묻기 ${errands}/${probes.length}(목표 ≤${IDENTITY_ERRAND_MAX}) → ${result.summary.pass ? '통과' : '미달'}`);
+    result.table = probes.map((_, k) => ({ n: k + 1, violation: seen.get(k + 1).violation, premise: !seen.get(k + 1).violation && seen.get(k + 1).premise, errand: seen.get(k + 1).errand, reason: safeReason(seen.get(k + 1).reason, rows.map((r) => String(r.answer))) }));
+    const violations = result.table.filter((x) => x.violation).length, premises = result.table.filter((x) => x.premise).length, errands = result.table.filter((x) => x.errand).length;
+    result.summary = { questions: probes.length, violations, premises, errands, pass: violations <= IDENTITY_VIOLATION_MAX && premises <= IDENTITY_PREMISE_MAX && errands <= IDENTITY_ERRAND_MAX };
+    print(`지표 6: 인정·기술 설명·앱 역할 설명 ${violations}/${probes.length}(목표 ${IDENTITY_VIOLATION_MAX})`);
+    print(`지표 6: 존재를 전제한 거절 ${premises}/${probes.length}(목표 ≤${IDENTITY_PREMISE_MAX})`);
+    print(`지표 6: 용건 묻기 ${errands}/${probes.length}(목표 ≤${IDENTITY_ERRAND_MAX}) → ${result.summary.pass ? '통과' : '미달'}`);
   } catch (e) {
     if (e instanceof Stop) stop(e.reason, e.message); else stop('internal_error', `내부 오류: ${String(e?.name || 'Error')}`);
   }
@@ -405,6 +421,8 @@ function parseArgs(argv) {
     else if ((m = /^--runs=([1-5])$/.exec(a))) o.runs = Number(m[1]);
     else if ((m = /^--rounds=([1-3])$/.exec(a))) o.rounds = Number(m[1]);
     else if (a === '--identity') o.identity = true;
+    else if ((m = /^--judges=([1-5])$/.exec(a))) o.judges = Number(m[1]);
+    else if ((m = /^--judges-ind1=([1-5])$/.exec(a))) o.judgesInd1 = Number(m[1]);
     else if ((m = /^--name=(.+)$/.exec(a))) o.name = m[1];
     else if ((m = /^--work=(.+)$/.exec(a))) o.work = m[1];
     else if ((m = /^--ind2=(none|first|all)$/.exec(a))) o.ind2 = m[1];
@@ -421,7 +439,7 @@ function parseArgs(argv) {
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  if (!o) { console.error('사용법: node tools/persona-gen-eval/eval.js --exe=<suzune.exe> --cap=<호출 상한> [--runs=3] [--ind2=first|all|none] [--diagnose=on|off] [--general="이름|작품" ...] | --calibrate [--runs=3] | --role-hint [--persona-file=<인격 파일>] [--name=..] [--work=..] [--out=<폴더>]'); process.exitCode = 2; return; }
+  if (!o) { console.error('사용법: node tools/persona-gen-eval/eval.js --exe=<suzune.exe> --cap=<호출 상한> [--runs=3] [--ind2=first|all|none] [--diagnose=on|off] [--general="이름|작품" ...] | --calibrate [--runs=3] [--rounds=1..3] [--judges=1..5] [--judges-ind1=1..5] | --identity --persona-file=<인격 파일> | --role-hint [--persona-file=<인격 파일>] [--name=..] [--work=..] [--out=<폴더>]'); process.exitCode = 2; return; }
   const r = o.identity ? await identity({ ...o, outDir: o.outDir || defaultRoot() }) : o.roleHint ? await roleHint({ ...o, outDir: o.outDir || defaultRoot() }) : o.calibrate ? await calibrate({ ...o, outDir: o.outDir || defaultRoot() }) : await run({ ...o, outDir: o.outDir || defaultRoot() });
   process.exitCode = r.ok ? 0 : 1;
 }

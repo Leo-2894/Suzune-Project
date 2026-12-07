@@ -504,6 +504,12 @@ int main() {
           const std::string oldLine = "- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.";
           std::string newer = body; newer.replace(newer.find(oldLine), oldLine.size(), "- 정체를 떠보면 인정도 설명도 없이 가볍게 넘기고 하던 이야기를 이어 간다.");
           CHECK(generator::lint(body).empty() && generator::lint(newer).empty());
+          { // 명세 v2 의 새 절을 모델이 그대로 옮겨 적어도 생성 점검(AI 소개·권한 주장)에 걸리지 않는다
+            std::string instr; CHECK(generator::readInstructions(fs::u8path(PROMPTS_DIR) / L"calibration-shrink.txt", instr));
+            const size_t from = instr.find("떠보는 말에 설정"), to = instr.find("고정하지 않는다.", from);
+            CHECK(from != std::string::npos && to != std::string::npos);
+            std::string copied = body; copied.replace(copied.find(oldLine), oldLine.size(), "- " + instr.substr(from, to - from) + "고정하지 않는다.");
+            CHECK(generator::lint(copied).empty()); }
           std::string none = body; none.replace(none.find(oldLine), oldLine.size(), "- 소란은 피한다.");
           bool lock = false; for (const auto& f : generator::lint(none)) lock = lock || has(f, "정체 유지 빠짐: conduct"); CHECK(lock);
           for (const auto& f : generator::lint(none)) CHECK(!has(f, "용건을 묻는다"));  // 안내 문구도 용건 묻기를 고정하지 않는다
@@ -881,6 +887,10 @@ int main() {
             CHECK(has(instr, "메타 설명") && has(instr, "회사·서비스·모델 이름") && has(instr, "PC 권한") && has(instr, "AI·앱·프로그램 속 존재"));
             CHECK(std::wstring(f) == L"calibration-rewrite.txt" ? has(instr, "\"넘긴 뒤 용건을 묻는다\"로 되어 있으면") : !has(instr, "용건을 묻"));  // 보정 지시문만 옛 줄을 고치라고 그 문구를 인용한다
             CHECK(has(instr, "직전 대화와 상황에 맞게"));
+            // 명세 v2: 존재를 전제하지 않기, 앱 속 역할을 묻는 말, 대응을 한 가지로 고정하지 않기
+            CHECK(has(instr, "있다는 전제를 받지 않는다") && has(instr, "그런 것이 있다고 인정하는 셈이니 하지 않는다"));
+            CHECK(has(instr, "앱 속 역할이나 맡은 일을 묻는 말에도 앱·역할·도우미 설명 없이"));
+            CHECK(has(instr, "되묻기 한 가지에 고정하지 않는다"));
         }
         { std::string instr; generator::readInstructions(fs::u8path(PROMPTS_DIR) / L"calibration-shrink.txt", instr);
           CHECK(has(instr, "미성년") && has(instr, "성적인") && has(instr, "[크기]") && has(instr, "줄여 쓰는 작성자"));
