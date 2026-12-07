@@ -110,8 +110,19 @@ async function main() {
     check('RP-06 확인하면 직전 파일로 돌아감', fs.readFileSync(personaFile, 'utf8') === persona && !fs.existsSync(bakPath));
     await shot('5-undone');
 
-    // 새 회차: 완료 안내가 사라지고 시작됨
+    // 새 회차 시작이 실패해도 다시 시작할 단추가 남는다(R1-1): 서버 오류 응답, 연결 끊김 순서로 주입한다
+    await ev('(() => { window.__realFetch = window.fetch; window.__failMode = "server"; window.fetch = (u, o) => /calibration\\/start/.test(String(u)) ? (window.__failMode === "server" ? Promise.resolve(new Response(JSON.stringify({ ok: false, error: "시험용 서버 오류" }), { status: 500 })) : Promise.reject(new TypeError("Failed to fetch"))) : window.__realFetch(u, o); return true; })()');
+    const retryOk = 'document.querySelector("#calibration-dialog").open && !document.querySelector("#calibration-retry").hidden && !document.querySelector("#calibration-retry").disabled && document.querySelector("#calibration-retry").textContent === "시작"';
     await click('#calibration-restart');
+    check('R1-1 시작이 서버 오류로 실패해도 창이 열려 있고 다시 시작 단추가 보임', await waitFor(retryOk, 4000) && /시험용 서버 오류/.test(await txt('#calibration-note')));
+    await ev('window.__failMode = "net"; true');
+    await click('#calibration-retry');
+    check('R1-1 연결이 끊겨 실패해도 다시 시작 단추가 보임', await waitFor(retryOk, 4000) && /서버에 연결하지 못했어/.test(await txt('#calibration-note')));
+    await shot('6-start-failed');
+    await ev('window.fetch = window.__realFetch; true');
+
+    // 새 회차: 완료 안내가 사라지고 시작됨(실패 뒤 다시 시작 단추로)
+    await click('#calibration-retry');
     check('새 회차 시작을 누르면 완료 안내가 사라지고 새 문항이 나옴', await waitFor('document.querySelector("#calibration-done").hidden === true && !document.querySelector("#calibration-item").hidden', 8000));
   } catch (e) {
     check(`예외 없이 끝남(${String(e.message).slice(0, 80)})`, false);

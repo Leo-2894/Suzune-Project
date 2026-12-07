@@ -404,7 +404,7 @@
     calEnded = false; calDone.hidden = true; calRestart.hidden = true; calDoneBase = "";
     calShow("상황을 만드는 중이야.", null);
     const j = await calPost("start", calId);
-    if (!j.ok) { calShow(j.error || "시작하지 못했어.", j); return; }
+    if (!j.ok) { calShow(j.error || "시작하지 못했어.", j); $("calibration-retry").textContent = "시작"; $("calibration-retry").hidden = false; return; }  // 실패해도 다시 시작할 단추를 남긴다(서버 오류·연결 끊김 모두 j.ok=false)
     calActive = true; calReasking = !!j.reasking; calShow("", j);
     if (calReasking) calReask(); else calNext();
   }
