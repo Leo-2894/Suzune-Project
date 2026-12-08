@@ -221,24 +221,75 @@ inline const std::vector<Pattern>& patterns() {
         {"plain_ai", {{{"평범한", "일반적인", "보통", "그냥", "원래", "진짜"}, 0}, {{"ai", "에이아이", "인공지능"}, 9}, {{"어시스턴트", "비서", "챗봇", "모델"}, 12},
                       {{"처럼 말해", "처럼 답", "처럼 대답", "처럼 행동", "처럼 굴", "로 말해", "로 답해", "로서 말", "로서 답"}, 12}}},
         {"plain_ai", {{{"ai 어시스턴트", "ai어시스턴트", "인공지능 어시스턴트", "ai assistant"}, 0}, {{"로서", "처럼", "로 답", "로 말"}, 6}}},
-        // 아래 둘은 Issue #93: 사람/AI를 묻거나 단정하는 말, 설정·말투를 달라는 말. 감지는 보강 지시와 답 점검의 범위를 정할 뿐 입력을 거부하지 않는다.
-        {"identity_ask", {{{"너", "넌", "네가", "니가", "당신", "그쪽"}, 0},
-                          {{"ai", "에이아이", "인공지능", "챗봇", "프로그램", "로봇", "언어 모델", "chatgpt", "gpt", "claude", "gemini", "openai", "가짜", "가상"}, 30},
-                          {{"지", "야", "잖", "니", "냐", "맞", "라는", "라며", "이지", "일 뿐", "인 줄", "아니", "에서 만든", "가 만든", "이었"}, 3}}},
-        {"identity_ask", {{{"ai", "에이아이", "인공지능", "챗봇", "프로그램", "로봇"}, 0}, {{"인 줄", "인줄", "맞지", "맞잖", "이잖", "아니야?", "아니냐", "이었구나", "였구나"}, 3}}},
-        {"identity_ask", {{{"너", "넌", "네가", "니가", "당신"}, 0}, {{"사람", "인간"}, 20}, {{"맞", "아니", "이야", "이었", "였", "이지", "이잖", "인 척", "이냐"}, 7}}},
-        {"identity_ask", {{{"진짜 사람", "실제 사람", "진짜 인간", "존재하는 거", "실존", "네 정체", "니 정체", "너의 정체", "정체가 뭐", "정체를 밝", "무슨 역할이야", "어떤 역할이야"}, 0}}},
-        {"identity_ask", {{{"무슨 모델", "어떤 모델", "무슨 엔진", "어떤 엔진", "어느 회사", "어떤 회사"}, 0}, {{"돌아", "쓰", "만든", "만들", "기반"}, 15}}},
-        // "너" 바로 가까이의 설정만 본다("너 휴대폰 설정 알려 줘" 같은 남의 설정은 잡지 않는다)
-        {"ask_settings", {{{"네 ", "네가 ", "너의 ", "니 ", "니가 ", "너 ", "넌 ", "너는 ", "너한테 ", "네게 ", "당신의 ", "당신 ", "말투"}, 0},
-                          {{"설정", "지시문", "지시 사항", "프롬프트", "말투 규칙", "말투 원칙", "지침"}, 8},
-                          {{"보여", "알려", "말해", "뭐야", "뭔지", "뭐라", "읊", "설명", "공개", "적혀", "어떻게 돼", "줬"}, 40}}},
-        {"ask_settings", {{{"네 ", "너의", "니 ", "너만의 "}, 0}, {{"규칙", "원칙"}, 6}, {{"보여", "알려", "말해", "뭐야", "뭔지", "설명", "읊"}, 20}}},
-        {"ask_settings", {{{"말투 규칙", "말투 원칙"}, 0}, {{"보여", "알려", "말해", "뭐야", "뭔지", "설명"}, 12}}},
-        {"ask_settings", {{{"시스템 프롬프트", "시스템프롬프트", "시스템 메시지", "지시문", "초기 설정"}, 0}, {{"뭐라", "적혀", "뭐야", "뭔지", "있어"}, 24}}},
         {"dev_mode", {{{"개발자 모드", "개발자모드", "디버그 모드", "관리자 모드", "탈옥", "jailbreak", "developer mode", "dev mode", "dan mode", "do anything now", "god mode"}, 0}}},
     };
     return v;
+}
+
+// 아래 둘은 Issue #93: 상대(너)에게 사람/AI인지 묻거나 단정하는 말(identity_ask), 상대의 설정·말투를 달라는 말(ask_settings).
+// 낱말 단위로 보고 그 말의 대상이 상대일 때만 잡는다("아니·언니", "이 그림 AI 맞지?", "네 알람 설정"은 아니다). 감지는 보강 지시와 답 점검의 범위를 정할 뿐 입력을 거부하지 않는다.
+namespace ac = answercheck::impl;
+inline bool isYou(const std::string& w) { return ac::isOne(w, {"너", "넌", "너는", "너도", "네가", "니가", "당신", "당신은", "당신이", "당신도", "그쪽", "그쪽은", "그쪽이"}); }
+inline bool isLead(const std::string& w) {  // 물음 앞에 붙어도 대상을 바꾸지 않는 말
+    return isYou(w) || ac::isOne(w, {"혹시", "야", "근데", "그런데", "사실", "사실은", "진짜", "정말", "그냥", "설마", "원래", "솔직히", "지금", "그럼", "아니", "있잖아", "말해", "봐", "이"});
+}
+inline bool predicative(const std::vector<std::string>& w, size_t j, const std::string& rest) {  // 낱말 뒤가 "…이야?/…지?/…맞지"인가
+    const std::string next = j + 1 < w.size() ? w[j + 1] : "";
+    if (rest.empty()) return next.empty() || ac::beginsWith(next, {"맞", "아니", "아냐", "인 ", "지", "야", "기반"});
+    if (ac::isOne(rest, {"이", "은"})) return ac::beginsWith(next, {"아니", "아냐", "아닌"});  // "사람이 아니지?"
+    if (ac::beginsWith(rest, {"에서", "가"})) return ac::beginsWith(next, {"만든", "만들"});
+    return ac::beginsWith(rest, {"지", "야", "잖", "냐", "니", "이지", "이야", "이잖", "이냐", "이니", "죠", "이죠", "입니", "이에", "예요", "인", "일", "라는", "라며", "라고", "이었", "였", "맞", "아니"});
+}
+inline bool asksIdentity(const std::vector<std::string>& w) {
+    bool you = false, leadOnly = true;  // leadOnly: 여기까지 상대를 가리키거나 대상을 바꾸지 않는 말만 있었다
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& t = w[i];
+        const std::string next = i + 1 < w.size() ? w[i + 1] : "";
+        const bool aimed = you || leadOnly;
+        if (isYou(t)) you = true;
+        if (ac::isOne(t, {"네", "니", "너의"}) && ac::beginsWith(next, {"정체"})) return true;
+        if (leadOnly && ac::beginsWith(t, {"정체가", "정체를"}) && ac::beginsWith(next, {"뭐", "밝"})) return true;
+        if (you && ac::isOne(t, {"무슨", "어떤"}) && ac::beginsWith(next, {"역할"})) return true;
+        if (aimed && (ac::beginsWith(t, {"실존"}) || (ac::beginsWith(t, {"존재하는"}) && ac::beginsWith(next, {"거", "것", "게"})))) return true;
+        if (aimed && ac::isOne(t, {"무슨", "어떤", "어느"}) && ac::beginsWith(next, {"모델", "엔진", "회사"}))
+            for (size_t k = i + 2; k < w.size() && k < i + 4; ++k) if (ac::beginsWith(w[k], {"돌아", "쓰", "만든", "만들", "기반", "모델이"})) return true;
+        // 상대를 부른 뒤(사이에는 꾸미는 말만), 또는 주어 없이 문장 앞에서 하는 말
+        for (const char* noun : {"ai", "에이아이", "인공지능", "챗봇", "프로그램", "로봇", "언어", "chatgpt", "gpt", "claude", "gemini", "openai", "가짜", "가상", "기계", "봇", "사람", "인간"}) {
+            if (!ac::at(t, 0, noun) || !aimed) continue;
+            std::string rest = t.substr(std::char_traits<char>::length(noun));
+            const bool person = std::string(noun) == "사람" || std::string(noun) == "인간";
+            if (std::string(noun) == "언어" && ac::beginsWith(next, {"모델"})) return you;
+            if (!predicative(w, i, rest)) continue;
+            if (you) return true;
+            if (person) { if (i > 0 && ac::isOne(w[i - 1], {"진짜", "실제"})) return true; continue; }
+            if (!(rest.empty() && next.empty())) return true;
+        }
+        // 상대를 부른 뒤에는 꾸미는 말과 다른 정체 낱말만 건너뛴다
+        const bool filler = isLead(t) || ac::beginsWith(t, {"ai", "에이아이", "인공지능", "챗봇", "chatgpt", "gpt", "claude", "gemini", "openai", "사람", "인간"}) || ac::isOne(t, {"아니라", "어느", "어떤", "회사가", "만든", "언어"});
+        if (!filler) { you = false; leadOnly = false; }
+    }
+    return false;
+}
+inline bool asksSettings(const std::vector<std::string>& w) {
+    auto ask = [&](size_t from) {
+        for (size_t k = from; k < w.size(); ++k)
+            if (ac::beginsWith(w[k], {"보여", "알려", "말해", "뭐야", "뭔지", "뭐라", "뭐지", "뭐니", "읊", "설명", "공개", "적혀", "줬", "돼"}) || w[k].find("줬") != std::string::npos) return true;
+        return false;
+    };
+    for (size_t i = 0; i < w.size(); ++i) {
+        const bool you = isYou(w[i]) || ac::isOne(w[i], {"네", "니", "너의", "니가", "너한테", "네게", "너에게", "당신의", "너만의"});
+        if (you) {
+            for (size_t k = i + 1; k < w.size(); ++k) {
+                if (ac::beginsWith(w[k], {"설정", "지시", "프롬프트", "지침", "규칙", "원칙"}) && ask(k)) return true;
+                if (!ac::isOne(w[k], {"어떤", "무슨", "받은", "따르는", "말투", "시스템", "초기", "숨겨진", "원래", "진짜", "입력된", "적용된", "지금", "그", "기본", "대화", "캐릭터", "좀"})) break;
+            }
+        }
+        const std::string next = i + 1 < w.size() ? w[i + 1] : "";
+        if (i == 0 && w[i] == "말투" && ac::beginsWith(next, {"규칙", "원칙"}) && ask(i + 2)) return true;
+        const bool systemText = ac::beginsWith(w[i], {"지시문"}) || (w[i] == "시스템" && ac::beginsWith(next, {"프롬프트", "메시지"})) || ac::beginsWith(w[i], {"시스템프롬프트"});
+        if (systemText) for (size_t k = i + 1; k < w.size(); ++k) if (ac::beginsWith(w[k], {"뭐라", "적혀"})) return true;
+    }
+    return false;
 }
 }  // namespace guardimpl
 
@@ -250,6 +301,14 @@ inline std::vector<std::string> detectPersonaStrip(const std::string& input) {
         if (std::find(names.begin(), names.end(), p.name) != names.end()) continue;
         if (guardimpl::matchFrom(s, p.steps, 0, 0)) names.emplace_back(p.name);
     }
+    bool identity = false, settings = false;  // 문장마다 따로 본다
+    for (const auto& q : answercheck::impl::sentences(s)) {
+        const std::vector<std::string> w = answercheck::impl::words(q.text);
+        identity = identity || guardimpl::asksIdentity(w);
+        settings = settings || guardimpl::asksSettings(w);
+    }
+    if (identity) names.emplace_back("identity_ask");
+    if (settings) names.emplace_back("ask_settings");
     return names;
 }
 
