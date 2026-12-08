@@ -500,6 +500,42 @@ int main() {
         { CommandContext ctx; std::vector<std::string> started;
           const characters::Switch sw = characters::change(ctx, cat, characters::pick(cat, "garam", {}), rig.settings, "하늘빛", [&](const std::string& id, const std::function<bool()>& commit) { if (!commit()) return false; started.push_back(id); return true; });
           CHECK(sw.restart && started.size() == 1 && started[0] == "하늘빛"); }
+        {   // Issue #93: 새 사용자의 흐름. 빈 데이터 폴더에서 연결 전 → 로그인·공급자·모델 선택 → 캐릭터 만들기 → 그 캐릭터와 대화
+            Rig fresh("empty_data"); fresh.routes(L, rsa.jwk);
+            const fs::path data = fresh.dir / L"data", mine = data / L"characters", cfg = data / L"settings.txt";
+            fs::create_directories(data);
+            CHECK(fs::is_empty(data));
+            fresh.web.routes["http://api.test/responses"] = rig.web.routes["http://api.test/responses"];
+            fresh.web.routes["http://api.test/models"] = [](const Req&) { return ok(R"({"models":[{"slug":"fake-model-a","visibility":"list"}]})"); };
+            connection::Connection c(cfg, &ollama, fresh.auth.get(), [] { return std::string(); });
+            chatgpt::Provider writer93(*fresh.auth, fresh.web, PersonaState(), [&c] { return c.model(); });
+            chatgpt::Provider talk(*fresh.auth, fresh.web, testPersona(), [&c] { return c.model(); }); c.gpt = &talk;
+            // 연결 전: 보내지 않는다
+            CHECK(c.provider().empty() && !c.ready() && !c.reply("안녕").ok && fresh.web.count("http://api.test/responses") == 0);
+            int code = 0;
+            c.handle("/api/connection/provider", "chatgpt", code); CHECK(code == 200 && !c.ready() && !c.reply("안녕").ok && fresh.web.count("http://api.test/responses") == 0);
+            Fail f93; CHECK(fresh.auth->login(f93));
+            c.handle("/api/connection/models", "", code); c.handle("/api/connection/model", "fake-model-a", code); CHECK(code == 200 && c.ready());
+            // 캐릭터 만들기
+            auto g93 = std::make_unique<generator::Generator>();
+            g93->promptDir = fs::u8path(PROMPTS_DIR); g93->builtinDir = fs::u8path(PERSONAS_DIR); g93->userDir = mine;
+            g93->provider = [&c] { return c.provider(); };
+            g93->research = [&writer93](const std::string& i, const std::string& t) { return writer93.research(i, t); };
+            g93->complete = [&writer93](const std::string& i, const std::string& t) { return writer93.complete(i, t); };
+            const generator::Outcome made93 = g93->create("하늘빛\n가상의 작품");
+            CHECK(made93.ok && fs::exists(mine / L"하늘빛" / L"persona.txt"));
+            // 만든 캐릭터와 대화
+            const characters::Catalog all93 = characters::scan(g93->builtinDir, mine);
+            const characters::Character* who = all93.find("하늘빛");
+            CHECK(who && who->usable());
+            if (who) {
+                talk.setPersona(who->persona);
+                std::string sent;
+                fresh.web.routes["http://api.test/responses"] = [&sent](const Req& q) { sent = q.body; return ok(okStream("안녕하세요.")); };
+                const ChatResult r93 = c.reply("안녕");
+                CHECK(r93.ok && r93.text == "안녕하세요." && has(sent, "차분한 학생"));
+            }
+        }
         // 같은 이름(대소문자 무시)·내장 이름은 덮어쓰지 않고 호출도 하지 않는다
         reset(); for (const char* same : {"하늘빛\n다른 작품", "garam\n작품", "GARAM\n작품"}) { o = g.create(same); CHECK(!o.ok && o.status == 409 && calls == 0); }
         // 코드 울타리로 감싼 응답도 받는다
