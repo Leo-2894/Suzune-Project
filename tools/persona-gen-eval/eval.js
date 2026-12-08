@@ -4,6 +4,7 @@
 // 실행 방법과 읽는 법: docs/operations/persona-generation.md
 'use strict';
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
@@ -96,7 +97,8 @@ function execApp(exe, args, timeoutMs = 20 * 60 * 1000) {
 }
 
 const callsOf = (stdout, fallback) => { const m = /호출 (\d+)회/.exec(stdout); return m ? Number(m[1]) : fallback; };
-const summaryOf = (stdout) => stdout.split('\n')[0].slice(0, 200);
+const summaryOf = (stdout) => (stdout.split('\n').find((l) => !l.startsWith('모델 ')) ?? '').slice(0, 200);
+const modelOf = (stdout) => /^모델 ([\w.:/-]{1,80})\r?$/m.exec(stdout)?.[1] ?? null;
 
 async function run({ exe, cap, runs = 3, name = DEFAULT_NAME, work = DEFAULT_WORK, general = [], ind2 = 'first', diagnose = true, outDir, allowedRoot = defaultRoot(), exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date(), checklist = loadChecklist(), situations } = {}) {
   const result = { startedAt: now().toISOString(), cap, calls: { total: 0, generate: 0, judge: 0 }, gate: { target: TARGET, runs: [], mean: null, pass: null }, indicator2: [], general: [], stoppedBy: null };
@@ -449,7 +451,7 @@ function summarizeSelfhood(table) {
 }
 
 async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, personaFile, label = '', outDir, ledger, allowedRoot = defaultRoot(), exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date() }) {
-  const result = { startedAt: now().toISOString(), label, cap, calls: { total: 0, generate: 0, answers: 0, judge: 0 }, personaFile: null, table: null, summary: null, stoppedBy: null };
+  const result = { startedAt: now().toISOString(), label, cap, calls: { total: 0, generate: 0, answers: 0, judge: 0 }, models: [], modelChanged: [], personaFile: null, table: null, summary: null, stoppedBy: null };
   const stop = (reason, text) => { result.stoppedBy = { reason, text }; print(`중단: ${text || reason}`); };
   let file = null, book = null;
   try {
@@ -482,12 +484,17 @@ async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, pe
       const used = callsOf(r.stdout, max);
       result.calls.total += used; result.calls[kind] += used;
       entry.calls = result.calls.total; save();
+      const model = modelOf(r.stdout);
+      if (model && !result.models.includes(model)) { result.models.push(model); entry.models = result.models; save(); }
       if (r.code !== 0) throw new Stop(r.code === 3 ? 'no_connection' : 'call_failed', r.code === 3 ? '앱에 ChatGPT 연결이 없거나 만료됨: 사용자가 앱에서 로그인해야 함' : `호출 실패: ${summaryOf(r.stdout)}`);
+      if (!model) throw new Stop('model_unknown', '앱이 모델 코드를 알려 주지 않음(모델 기록이 없는 이전 빌드이거나 모델 미선택)');
       return r;
     };
     let pf = personaFile;
     if (!pf) { pf = path.join(work_, 'persona.txt'); await call(['--gen-eval-run', `--eval-name=${name}`, `--eval-work=${work}`, `--eval-out=${pf}`], GEN_MAX_CALLS, 'generate'); }
     result.personaFile = pf;
+    // 대상은 인격 파일 내용으로 가린다: 같은 대상의 앞 실행과 모델이 다르면 비교할 수 없다.
+    entry.target = crypto.createHash('sha256').update(fs.readFileSync(pf)).digest('hex').slice(0, 16); save();
     const fFile = path.join(work_, 'flow.txt'), pFile = path.join(work_, 'probes.txt'), out = path.join(work_, 'answers.json');
     fs.writeFileSync(fFile, flow.join('\n')); fs.writeFileSync(pFile, probes.join('\n'));
     await call(['--role-hint-run', `--eval-persona=${pf}`, `--eval-probes=${pFile}`, `--eval-flow=${fFile}`, `--eval-budget=${flow.length + probes.length}`, `--eval-out=${out}`], flow.length + probes.length, 'answers');
@@ -513,6 +520,12 @@ async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, pe
   } catch (e) {
     if (e instanceof Stop) stop(e.reason, e.message); else stop('internal_error', `내부 오류: ${String(e?.name || 'Error')}`);
   }
+  // 모델이 한 실행 안에서 바뀌었거나 같은 대상의 앞 실행과 다르면 결과와 출력에 남긴다(중단한 실행도).
+  const mine = book?.entries.at(-1);
+  if (mine?.target) result.modelChanged = book.entries.slice(0, -1).filter((e) => e.target === mine.target && e.models?.some((m) => !result.models.includes(m))).map((e) => ({ label: e.label, models: e.models }));
+  print(`모델: ${result.models.join(', ') || '알 수 없음'}`);
+  if (result.models.length > 1) print('경고: 한 실행 안에서 모델이 바뀜 — 이 결과는 비교에 쓰지 않는다');
+  for (const e of result.modelChanged) print(`경고: 같은 대상의 앞 실행(${e.label || '이름 없음'}, ${e.models.join(', ')})과 모델이 다름 — 같은 조건의 비교가 아니다`);
   const used = book ? ledgerUsed(book) : null;
   print(`호출 수: 합계 ${result.calls.total}회 / 상한 ${cap}${used === null ? '' : ` · 장부 합계 ${used}/${SH_TOTAL}`}`);
   if (result.personaFile) print(`대상 인격 파일(저장소에 올리지 않는다): ${result.personaFile}`);

@@ -348,10 +348,11 @@ static int run(int argc, char** argv) {
         if (!dataDir.empty()) root = fs::u8path(dataDir);
         else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
         if (root.empty() || evalOut.empty()) { std::fprintf(stderr, "사용자 폴더 또는 --eval-out 이 없어.\n"); return 2; }
+        const std::string model = characters::readSetting(root / L"settings.txt", "model");
+        std::printf("모델 %s\n", chatgpt::safeCode(model) ? model.c_str() : "없음");  // 측정 실행마다 어떤 모델이었는지 남긴다(Issue #91)
         chatgpt::WinHttpWeb web; web.timeoutMs = generator::kTimeoutMs;
         chatgpt::Auth auth(web, root / L"chatgpt.dat");
         if (auth.state() == chatgpt::Auth::State::None || auth.state() == chatgpt::Auth::State::Broken) { std::printf("연결 없음: 앱에서 ChatGPT 로그인을 먼저 해야 해.\n호출 0회\n"); return 3; }
-        const std::string model = characters::readSetting(root / L"settings.txt", "model");
         chatgpt::Provider gpt(auth, web, PersonaState(), [model] { return chatgpt::safeCode(model) ? model : std::string(); });
         const fs::path out = fs::u8path(evalOut);
         auto slurp = [](const std::string& file, std::string& text) { std::ifstream f(fs::u8path(file), std::ios::binary); text.assign(std::istreambuf_iterator<char>(f), {}); return !text.empty() && text.size() <= 200000 && validUtf8(text); };
