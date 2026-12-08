@@ -59,6 +59,11 @@ set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
+# Issue #93: 입력 감지 확장, 답 점검, 다시 받기. 가짜 HTTP 계층만 쓴다. 측정 문항 파일을 읽는다.
+add_executable(answercheck_tests tests/answercheck_tests.cpp)
+target_compile_definitions(answercheck_tests PRIVATE PROBE_DIR="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval")
+add_test(NAME answercheck_tests COMMAND answercheck_tests)
+set_tests_properties(answercheck_tests PROPERTIES TIMEOUT 60)
 # 중요한 대화 기억: 저장 지시·거절·저장소·암호화 파일·요청 구성·/mem. 임시 폴더와 가짜 값, 가짜 HTTP 계층만 쓴다.
 add_executable(memory_tests tests/memory_tests.cpp)
 add_test(NAME memory_tests COMMAND memory_tests)

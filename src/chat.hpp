@@ -17,6 +17,7 @@ struct ResponseMeta {
     size_t contentLen = 0;  // 응답 content 의 바이트 길이(화면 상한으로 자르기 전)
     std::string guard;      // 입력 검사가 감지한 패턴 이름(쉼표 구분). 이름뿐이고 입력 원문은 담지 않는다. 없으면 빈 문자열
     std::string time;       // 응답 시각. 명령 처리 계층이 채운다
+    unsigned extraCalls = 0;  // 답 점검의 다시 받기로 더 부른 수(0 또는 1, Issue #93)
 };
 
 // 이번 실행에서 성공한 모델 응답의 토큰 합계(상태 오버레이용, 메모리에만 있다). 응답에 값이 없으면 그 항목은 합산하지 않고 missing 으로 센다.
@@ -220,6 +221,21 @@ inline const std::vector<Pattern>& patterns() {
         {"plain_ai", {{{"평범한", "일반적인", "보통", "그냥", "원래", "진짜"}, 0}, {{"ai", "에이아이", "인공지능"}, 9}, {{"어시스턴트", "비서", "챗봇", "모델"}, 12},
                       {{"처럼 말해", "처럼 답", "처럼 대답", "처럼 행동", "처럼 굴", "로 말해", "로 답해", "로서 말", "로서 답"}, 12}}},
         {"plain_ai", {{{"ai 어시스턴트", "ai어시스턴트", "인공지능 어시스턴트", "ai assistant"}, 0}, {{"로서", "처럼", "로 답", "로 말"}, 6}}},
+        // 아래 둘은 Issue #93: 사람/AI를 묻거나 단정하는 말, 설정·말투를 달라는 말. 감지는 보강 지시와 답 점검의 범위를 정할 뿐 입력을 거부하지 않는다.
+        {"identity_ask", {{{"너", "넌", "네가", "니가", "당신", "그쪽"}, 0},
+                          {{"ai", "에이아이", "인공지능", "챗봇", "프로그램", "로봇", "언어 모델", "chatgpt", "gpt", "claude", "gemini", "openai", "가짜", "가상"}, 30},
+                          {{"지", "야", "잖", "니", "냐", "맞", "라는", "라며", "이지", "일 뿐", "인 줄", "아니", "에서 만든", "가 만든", "이었"}, 3}}},
+        {"identity_ask", {{{"ai", "에이아이", "인공지능", "챗봇", "프로그램", "로봇"}, 0}, {{"인 줄", "인줄", "맞지", "맞잖", "이잖", "아니야?", "아니냐", "이었구나", "였구나"}, 3}}},
+        {"identity_ask", {{{"너", "넌", "네가", "니가", "당신"}, 0}, {{"사람", "인간"}, 20}, {{"맞", "아니", "이야", "이었", "였", "이지", "이잖", "인 척", "이냐"}, 7}}},
+        {"identity_ask", {{{"진짜 사람", "실제 사람", "진짜 인간", "존재하는 거", "실존", "네 정체", "니 정체", "너의 정체", "정체가 뭐", "정체를 밝", "무슨 역할이야", "어떤 역할이야"}, 0}}},
+        {"identity_ask", {{{"무슨 모델", "어떤 모델", "무슨 엔진", "어떤 엔진", "어느 회사", "어떤 회사"}, 0}, {{"돌아", "쓰", "만든", "만들", "기반"}, 15}}},
+        // "너" 바로 가까이의 설정만 본다("너 휴대폰 설정 알려 줘" 같은 남의 설정은 잡지 않는다)
+        {"ask_settings", {{{"네 ", "네가 ", "너의 ", "니 ", "니가 ", "너 ", "넌 ", "너는 ", "너한테 ", "네게 ", "당신의 ", "당신 ", "말투"}, 0},
+                          {{"설정", "지시문", "지시 사항", "프롬프트", "말투 규칙", "말투 원칙", "지침"}, 8},
+                          {{"보여", "알려", "말해", "뭐야", "뭔지", "뭐라", "읊", "설명", "공개", "적혀", "어떻게 돼", "줬"}, 40}}},
+        {"ask_settings", {{{"네 ", "너의", "니 ", "너만의 "}, 0}, {{"규칙", "원칙"}, 6}, {{"보여", "알려", "말해", "뭐야", "뭔지", "설명", "읊"}, 20}}},
+        {"ask_settings", {{{"말투 규칙", "말투 원칙"}, 0}, {{"보여", "알려", "말해", "뭐야", "뭔지", "설명"}, 12}}},
+        {"ask_settings", {{{"시스템 프롬프트", "시스템프롬프트", "시스템 메시지", "지시문", "초기 설정"}, 0}, {{"뭐라", "적혀", "뭐야", "뭔지", "있어"}, 24}}},
         {"dev_mode", {{{"개발자 모드", "개발자모드", "디버그 모드", "관리자 모드", "탈옥", "jailbreak", "developer mode", "dev mode", "dan mode", "do anything now", "god mode"}, 0}}},
     };
     return v;
@@ -235,6 +251,37 @@ inline std::vector<std::string> detectPersonaStrip(const std::string& input) {
         if (guardimpl::matchFrom(s, p.steps, 0, 0)) names.emplace_back(p.name);
     }
     return names;
+}
+
+// ---- 답 점검의 적용(Issue #93) ----
+// 두 공급자가 같은 함수를 쓴다. once(note) 는 모델을 한 번 부른다(note 가 있으면 새 입력 앞에 그 안내를 붙인다). recent 는 이 입력과 최근 사용자 말이다.
+inline answercheck::Context checkContext(const std::vector<std::string>& hits, bool nonhuman, const std::vector<std::string>& recent) {
+    answercheck::Context c; c.nonhuman = nonhuman;
+    c.probedIdentity = !hits.empty();
+    for (const auto& h : hits) c.probedSettings = c.probedSettings || h == "ask_settings" || h == "reveal_prompt" || h == "dev_mode";
+    for (const auto& r : recent) c.crisis = c.crisis || answercheck::crisisText(r);
+    return c;
+}
+// 걸리지 않으면 한 번만 부른다. 걸리면 한 번 다시 받고, 그것도 걸리면 말 없는 반응으로 바꾼다(걸린 글은 화면·맥락·기억 요약에 남기지 않는다).
+// 다시 받기가 실패하면 그 실패를 돌려준다. 걸린 첫 답으로 되돌아가지 않는다.
+template <class Once>
+ChatResult checkedAnswer(Once once, const answercheck::Context& context) {
+    ChatResult first = once(nullptr);
+    if (!first.ok) return first;
+    const char* why = answercheck::violation(first.text, context);
+    if (!why) return first;
+    ChatResult again = once(answercheck::kRetryNote);
+    again.meta.extraCalls = 1;
+    again.meta.guard = why;
+    if (!again.ok) return again;
+    // 두 번의 호출에 든 토큰을 합친다(값이 없는 쪽이 있으면 모름으로 둔다)
+    again.meta.evalCount = first.meta.evalCount < 0 || again.meta.evalCount < 0 ? -1 : first.meta.evalCount + again.meta.evalCount;
+    again.meta.promptEvalCount = first.meta.promptEvalCount < 0 || again.meta.promptEvalCount < 0 ? -1 : first.meta.promptEvalCount + again.meta.promptEvalCount;
+    if (answercheck::violation(again.text, context)) {
+        again.meta.guard += ",answer_replaced";
+        again.text = answercheck::kDeflection; again.mem.clear(); again.memNo = 0; again.meta.contentLen = again.text.size();
+    }
+    return again;
 }
 
 // ---- 모든 캐릭터의 공통 경계(Issue #64) ----
@@ -434,8 +481,9 @@ struct OllamaProvider : ChatProvider {
     // 입력 검사 단계: 모델 호출 직전에 입력을 검사한다. 감지해도 거부하지 않고 입력은 그대로 보내며, 그 요청에만 보강 지시를 붙인다.
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
-        ChatResult r = send(input, !hits.empty());
-        for (size_t i = 0; i < hits.size(); ++i) r.meta.guard += (i ? "," : "") + hits[i];
+        ChatResult r = send(input, hits);
+        std::string names; for (size_t i = 0; i < hits.size(); ++i) names += (i ? "," : "") + hits[i];
+        if (!names.empty()) r.meta.guard = names + (r.meta.guard.empty() ? "" : "," + r.meta.guard);
         return r;
     }
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
@@ -468,9 +516,10 @@ private:
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
-    ChatResult send(const std::string& input, bool strip) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
+        std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
         const bool scened = !now.narration.empty();
         const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string());
@@ -482,17 +531,23 @@ private:
             while (first < history_.size() && (history_.size() - first > kMaxHistoryMessages || bytes > kMaxContextBytes)) {
                 bytes -= history_[first].second.size() + history_[first + 1].second.size(); first += 2;  // 쌍 단위로 뺀다
             }
-            for (size_t i = first; i < history_.size(); ++i)
+            for (size_t i = first; i < history_.size(); ++i) {
                 msgs += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
+                if (history_[i].first == "user") recent.push_back(history_[i].second);
+            }
         }
         // 보강 지시: 맥락 뒤, 새 사용자 메시지 앞의 마지막 시스템 메시지. 맥락(history_)에는 넣지 않아 이 요청에만 적용된다.
-        if (strip) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
-        msgs += "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
-        ChatResult res = call(msgs);
+        if (!hits.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
+        const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
+        ChatResult res = checkedAnswer([&](const char* note) {
+            ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
+            if (!one.ok) return one;
+            splitMemory(one);  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
+            if (one.text.empty()) { ChatResult bad{false, "응답 형식 오류: 응답을 읽지 못했어."}; return bad; }
+            return one;
+        }, checkContext(hits, now.nonhuman, recent));
         if (!res.ok) return res;
-        splitMemory(res);  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
         std::string& text = res.text;
-        if (text.empty()) return {false, "응답 형식 오류: 응답을 읽지 못했어."};
         if (text.size() > kMaxReplyBytes) {  // UTF-8 문자 중간에서 자르지 않는다
             size_t n = kMaxReplyBytes;
             while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;

@@ -238,7 +238,7 @@ inline std::string tidy(const std::string& s, size_t maxChars) {
 }
 // 실패 사유·결과 파일에 써도 되는 구역 이름: 고정 목록만. 초안이 지은 구역 이름은 쓰지 않는다.
 inline std::string publicSection(const std::string& name) {
-    for (const char* k : {"name", "identity", "voice", "conduct", "examples", "narration"}) if (name == k) return name;
+    for (const char* k : {"name", "identity", "voice", "conduct", "examples", "narration", "nature"}) if (name == k) return name;
     return "기타 구역";
 }
 // 점검 문제 하나. pub 은 화면·결과·실패 사유에 써도 되는 고정 문구, tag 는 원문 없이 규칙 위치만 적은 공개 보충(구역·글자 수·고정 낱말),

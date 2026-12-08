@@ -386,7 +386,7 @@ static int run(int argc, char** argv) {
                 for (size_t pos = 0; pos < flowText.size();) { size_t e = flowText.find('\n', pos); if (e == std::string::npos) e = flowText.size(); const std::string s = generator::trim(flowText.substr(pos, e - pos)); pos = e + 1; if (!s.empty()) flow.push_back(s); }
                 chatgpt::Provider one(auth, web, p, modelFn);
                 auto turn = [&](const std::string& text, std::string& answer) {
-                    if (used() >= budget) { good = false; why = "호출 상한"; return false; }
+                    if (used() + 2 > budget) { good = false; why = "호출 상한"; return false; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다(Issue #93)
                     ChatResult r = one.reply(text); if (r.ok && r.scened) splitScene(r);
                     if (!r.ok) { good = false; why = r.text; return false; }
                     answer = r.text; return true;

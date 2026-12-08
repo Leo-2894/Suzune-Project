@@ -453,6 +453,13 @@ int main() {
         { std::ifstream f(fs::path(WEB_DIR) / "index.html", std::ios::binary); std::string h((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
           size_t na = h.find("quick-commands"), nb = h.find("</nav>", na); CHECK(!h.empty() && na != std::string::npos && nb != std::string::npos);
           const std::string nav = h.substr(na, nb - na); CHECK(!has(nav, "<button") && !has(nav, "/think") && !has(nav, "/3d") && !has(nav, "/test")); }
+        // Issue #93: 화면에는 AI가 연기한다는 고정 안내가 늘 보인다(작은 창 모드에서도). 대화 요청에는 넣지 않는다.
+        { auto slurp = [](const char* n) { std::ifstream f(fs::path(WEB_DIR) / n, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
+          const std::string h = slurp("index.html"), css = slurp("app.css"), js = slurp("app.js");
+          CHECK(has(h, "<div id=\"ai-notice\" class=\"ai-notice\">") && has(h, "AI가 연기하는"));
+          CHECK(!has(js, "ai-notice"));                                           // 스크립트가 숨기거나 바꾸지 않는다
+          for (size_t at = css.find("ai-notice"); at != std::string::npos; at = css.find("ai-notice", at + 1)) CHECK(css.substr(at, css.find('}', at) - at).find("none") == std::string::npos);
+          CHECK(!has(assembleSystem(PersonaState(), ""), "AI가 연기하는")); }
         // AVT-07: /2dOn·/2dOff 는 모델을 부르지 않고 패널 상태를 바꾼다. /cm·/help 가 새 상태를 보인다. 3D 는 준비 중 그대로.
         { FakeHttp f; OllamaProvider p(f, [] { return kKey; }); CommandContext c; c.now = [] { return std::string("T"); };
           c.info.avatarNote = "그림 없음: avatars/x/portrait.png에 배경 없는 PNG를 넣어 줘.";
