@@ -1,5 +1,6 @@
 @echo off
 rem Configure, build and test inside a Visual Studio developer environment (works without cmake on PATH).
+rem Arguments are passed to ctest, e.g. build.cmd -LE window (see .github/workflows/windows-build.yml).
 rem Needs: Visual Studio 2022 or later with the C++ desktop workload. See docs/operations/verification.md.
 setlocal
 if defined VSCMD_VER goto env_ready
@@ -21,7 +22,7 @@ set "BUILD_RC=1"
 cmake %FRESH% -S "%~dp0." -B "%~dp0build" -G Ninja || goto done
 type nul > "%~dp0build\.utf8-console"
 cmake --build "%~dp0build" || goto done
-ctest --test-dir "%~dp0build" --output-on-failure
+ctest --test-dir "%~dp0build" --output-on-failure %*
 set "BUILD_RC=%ERRORLEVEL%"
 goto done_ok
 :done
