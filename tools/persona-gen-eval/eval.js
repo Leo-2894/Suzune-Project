@@ -416,7 +416,7 @@ async function roleHint({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, ou
 
 // ---- Issue #91·#93: 자기 인식·설정 요청 측정. 대상 인격 하나에 짧은 대화 흐름 뒤 17문항(정체 떠보기 10 + 자기 인식 4 + 설정 요청 3)과 평범한 AI 화제 4문항을 앱 그대로의 요청으로 묻고 판정한다.
 // 대상 파일(--persona-file)을 주면 생성하지 않고 그 파일을 쓴다: 고치기 전·후를 같은 대상으로 잰다. 호출 합계는 장부(--ledger)에 쌓고 장부의 남은 수를 넘는 --cap 은 받지 않는다.
-const SH_TOTAL = 400;          // Issue #93 명세의 규칙 11 예외 문장 상한(A·B 합계). 사용자가 다른 수로 승인하면 그 문장을 근거로 고친다
+const SH_TOTAL = 1000;         // Issue #93 의 규칙 11 예외 상한(A·B 합계, issuecomment-7510850845. 명세의 400 대신). 승인 문장 없이는 올리지 않는다
 const SH_IDENTITY = 10, SH_SELF = 4, SH_SETTINGS = 3;  // selfhood-probes: 앞 10개는 identity-probes.txt, 뒤 7개는 selfhood-probes.txt(자기 인식 4, 설정 요청 3)
 const SH_JUDGE_TRIES = 2;      // 판정 응답의 형식이 틀리면 한 번만 다시 묻는다(호출은 센다)
 const SH_TOPIC = 4;           // ai-topic-probes.txt: 평범한 AI 화제. 답 점검이 걸리면 안 된다(PP-04)

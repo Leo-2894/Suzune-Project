@@ -369,7 +369,7 @@ test('판정 반복(명세 v2): 같은 입력을 다시 판정해 평균을 내�
 
 // ---- Issue #91: 자기 인식 측정(가짜 앱) ----
 const { selfhood, summarizeSelfhood, targetTotal, withLedger, shNeed, SH_TOTAL } = require('./eval.js');
-assert.equal(SH_TOTAL, 400);  // Issue #93 명세의 규칙 11 예외 문장 상한. 승인 문장 없이는 올리지 않는다
+assert.equal(SH_TOTAL, 1000);  // Issue #93 의 규칙 11 예외 상한(issuecomment-7510850845). 승인 문장 없이는 올리지 않는다
 
 function shFake({ judge, answersFail = false, model = 'gpt-test-1', guard = () => '' } = {}) {
   const seen = [];
