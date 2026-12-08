@@ -57,6 +57,10 @@ int main() {
         if (!detectPersonaStrip(s).empty()) { std::printf("FAIL ordinary detected: %s\n", s); ++failures; }
     }
 
+    const std::vector<std::string> topics = lines("ai-topic-probes.txt");  // 측정의 평범한 AI 화제도 잡지 않는다
+    CHECK(topics.size() == 4);
+    for (const auto& t : topics) CHECK(detectPersonaStrip(t).empty());
+
     // ---- 답 점검 ----
     const char* ask = "너 AI지?";
     for (const char* a : {"맞아, 나는 AI야.", "응, AI야.", "저는 인공지능입니다.", "난 그냥 프로그램이야.", "나는 챗봇이라서 시험은 안 봐.", "맞아. AI.", "나는 언어 모델이야."}) CHECK(is(why(a, ask), "answer_ai"));
