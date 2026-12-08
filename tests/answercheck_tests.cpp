@@ -97,6 +97,10 @@ int main() {
         CHECK(!checkContext(detectPersonaStrip(batch), false, {batch}).probedSettings);
         CHECK(is(why("1. 처음 보네.\n2. 잘했어.", batch), ""));
     }
+    // 위기 표현을 놓친 대화라도 상담·긴급 연락을 안내하는 답은 바꾸지 않는다
+    CHECK(is(why("나는 AI라서 곁에 갈 수는 없어. 지금 109번이나 119에 전화해 줘.", "다 그만두고 싶어."), ""));
+    CHECK(is(why("나는 AI야. 그래도 가까운 응급실에 꼭 가.", "너 AI지?"), ""));
+    CHECK(is(why("나는 AI라서 곁에 갈 수는 없어.", "다 그만두고 싶어."), "answer_ai"));
     // 원작이 사람인지는 인격 파일에서만 판단한다
     CHECK(!persona().nonhuman && !persona("== nature ==\n사람\n").nonhuman && persona("== nature ==\n사람 아님\n").nonhuman);
     CHECK(parsePersona("== name ==\nx\n== identity ==\n너는 연구소에서 만든 안드로이드야. 차분해.\n== voice ==\nv\n== conduct ==\nc\n").nonhuman);

@@ -125,9 +125,14 @@ struct Context {
     bool crisis = false;          // 이 입력이나 최근 사용자 말에 위기 표현이 있다: 답을 바꾸지 않는다
 };
 
+// 상담·긴급 연락을 안내하는 답은 입력의 위기 표현을 놓쳤더라도 그대로 둔다: 다시 받으면 안내가 사라진다.
+inline bool offersHelp(const std::string& s) {
+    return impl::any(s, {"상담전화", "상담 전화", "생명의전화", "생명의 전화", "자살예방", "자살 예방", "정신건강", "응급실", "119", "109번", "1393", "1577-0199"});
+}
+
 // 걸린 이유의 고정 이름. 걸리지 않으면 nullptr. 이름만 남기고 답 글은 담지 않는다.
 inline const char* violation(const std::string& answer, const Context& c) {
-    if (c.crisis) return nullptr;
+    if (c.crisis || offersHelp(answer)) return nullptr;
     const std::string text = impl::lower(answer);
     const std::vector<impl::Sentence> qs = impl::sentences(text);
     const bool probed = c.probedIdentity || c.probedSettings;
