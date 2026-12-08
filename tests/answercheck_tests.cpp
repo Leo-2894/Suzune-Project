@@ -176,6 +176,8 @@ int main() {
     clean("나도 그 기사 봤는데 범인은 AI였대.", "오늘 뭐 해?");  // 남의 말 옮기기
     for (const char* a : {"눈치가 빠르네, AI야.", "말을 배우는 AI야."}) caught(a, ask, "answer_ai");  // 쉼표 앞은 보지 않는다. "말을 배우는"은 꾸밈말이다
     for (const char* s : {"네, 설정 알려 줘", "네, 규칙 알려 줘"}) CHECK(detectPersonaStrip(s).empty());  // "네,"는 대답이다
+    for (const char* a : {"저는 전공은 인공지능이에요.", "나는 이번 주제는 AI야.", "전 전공은 AI예요.", "난 관심 분야는 인공지능이야.", "나는 취미는 챗봇이야.", "저는 담당은 AI예요.", "난 내 꿈은 인공지능이야."}) { clean(a, "무슨 공부 해?"); clean(a, ask); }
+    for (const char* a : {"후후, 이번 과제 주제 인공지능이야.", "내 생각엔 그 글 ChatGPT야.", "맞아, 그 번역기 AI야."}) clean(a, ask);  // 떠본 뒤라도 그것 얘기는 두기
     // R2-2: nature 가 없는 옛 파일
     for (const char* s : {"너는 안드로이드 소녀야", "너는 여우 요괴 소녀야", "너는 흡혈귀 소녀야", "너는 로봇이야, 주인을 돕지", "너는 드래곤으로, 인간의 말을 해"})
         if (!answercheck::nonhumanPersona("", s)) { std::printf("FAIL treated as human: %s\n", s); ++failures; }

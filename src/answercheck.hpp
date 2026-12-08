@@ -99,6 +99,8 @@ inline bool otherSubject(const std::vector<std::string>& w, size_t from) {
         if (t == "전" && beforeTime(next, 0)) return true;
         if (isSelf(t) || beginsWith(next, {"아니", "아닌", "없", "있", "만든", "만들", "개발"})) continue;  // "사람이 아니라", "감정이 없는", "…가 만든"
         if ((endsWith(t, "이") || endsWith(t, "가")) && !isOne(t, {"네가", "같이", "많이", "굳이", "깊이", "말이", "아이", "이", "그게"})) return true;
+        for (const char* n : {"전공", "주제", "관심사", "관심", "분야", "취미", "꿈", "목표", "직업", "과목", "과제", "숙제", "담당", "이름", "별명", "최애", "동생", "친구"})  // "저는 전공은 …"
+            if (t == std::string(n) + "은" || t == std::string(n) + "는") return true;
         if (!topic && (endsWith(t, "은") || endsWith(t, "는"))) {
             bool modifier = isOne(t, {"지금은", "원래는", "사실은", "실은", "아직은", "결국은", "본질은", "사람은", "인간은", "작은", "좋은", "같은", "존재는"});
             if (i > from) for (const char* e : {"을", "를"}) modifier = modifier || endsWith(w[i - 1], e);  // "말을 배우는"의 "는"은 꾸미는 말이다
@@ -186,6 +188,7 @@ inline bool admitsMachine(const Sentence& q, bool probed, bool nonhuman) {
             if (hedged(clause) || beginsWith(ending, {"였대", "이었대"})) continue;
             const Lead lead = leadOf(s, p);
             if (lead.other()) continue;  // 주어가 다른 말
+            if (!lead.self) { bool pointed = false; for (const auto& t : lead.w) pointed = pointed || isOne(t, {"그", "저", "이번"}); if (pointed) continue; }  // 주어 없이 "그 번역기 AI야"는 그것 얘기다
             if (!lead.w.empty() && isOne(lead.w.back(), {"무슨", "너", "너야말로", "네가"})) continue;  // 되받아치거나 상대를 두고 하는 말
             // 비유의 "기계"는 자신과 꾸밈말만 있을 때다. "프로그램"은 방송·행사 얘기면 두고, 자신을 주제로 열지 않았으면 역시 꾸밈말만 있을 때다
             if (std::string(w) == "기계" && !onlySelfBefore(fromSelf(lead))) continue;
