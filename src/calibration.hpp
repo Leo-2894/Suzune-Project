@@ -178,11 +178,13 @@ inline bool compose(const std::string& oldFile, const std::string& rewritten, co
     if (!before.ok()) { why = "지금 인격 파일을 읽지 못해: " + personaErrorText(before.err); return false; }
     std::string body = unfence(rewritten);
     if (body.empty()) { why = "형식 불일치: 다시 쓴 글이 비어 있어."; return false; }
-    body = withoutSection(withoutSection(body, "examples"), "sources");
+    body = withoutSection(withoutSection(withoutSection(body, "examples"), "sources"), "nature");
     const std::string name = before.name.substr(0, before.name.find('\n'));
     const std::string examples = buildExamples(name, items, before.examples);
     out = headerLines(oldFile) + "# 보정 대화(Issue #81)로 다시 썼다. 직전 버전은 같은 폴더의 persona.backup.txt.\n" + generator::trim(body) + "\n";
     if (!examples.empty()) out += "\n== examples ==\n" + examples + "\n";
+    for (const auto& s : generator::sectionsOf(oldFile))  // 원작이 사람인지의 표시는 모델이 다시 쓰지 않고 지금 파일의 것을 그대로 둔다(Issue #93)
+        if (s.name == "nature" && !generator::trim(s.body).empty()) out += "\n== nature ==\n" + generator::trim(s.body) + "\n";
     const PersonaState after = parsePersona(out);
     if (!after.ok()) { why = "형식 불일치: " + personaErrorText(after.err); return false; }
     if (after.name != before.name) { why = "형식 불일치: 이름(name 구역)이 바뀌었어."; return false; }
@@ -314,6 +316,7 @@ private:
         if (it.answer.empty()) {
             ++s_.calls;
             ChatResult r = answer(s_.persona, it.situation);
+            s_.calls += r.meta.extraCalls;  // 답 점검의 다시 받기(Issue #93)
             if (r.ok && r.scened) splitScene(r);  // 지문은 빼고 대사만 채점한다
             if (!r.ok) return fail(code, 200, "답을 받지 못했어: " + r.text + " '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
             if (generator::trim(r.text).empty()) return fail(code, 200, "빈 답이 왔어. '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
@@ -420,6 +423,7 @@ private:
         if (s_.fresh[k].empty()) {
             ++s_.calls;
             ChatResult r = answer(s_.persona, it.situation);
+            s_.calls += r.meta.extraCalls;  // 답 점검의 다시 받기(Issue #93)
             if (r.ok && r.scened) splitScene(r);
             if (!r.ok) return fail(code, 200, "답을 받지 못했어: " + r.text + " '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
             if (generator::trim(r.text).empty()) return fail(code, 200, "빈 답이 왔어. '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);

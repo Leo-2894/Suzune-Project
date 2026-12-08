@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "answercheck.hpp"
 
 constexpr size_t kMaxPersonaFileBytes = 32 * 1024;
 constexpr size_t kMaxExamplesChars = 3000;  // examples 구역 상한(UTF-8 글자 수). 넘으면 Err::Examples
@@ -21,6 +22,7 @@ struct PersonaState {
     std::vector<std::pair<std::string, std::string>> turns;
     std::string chatSystem;
     std::string dub;       // dub 구역 원문: 번역 호출의 말투 지시(없으면 빈 문자열, 시스템 메시지에는 넣지 않는다)
+    bool nonhuman = false;  // 원작에서 사람이 아닌 캐릭터(nature 구역 또는 identity 첫 문장). 답 점검이 원작대로의 말을 막지 않는다(Issue #93)
     std::string narration;  // narration 구역 원문: 회색 지문의 쓰임새. 있으면 대화 요청에 지문 형식 지시와 함께 붙는다(없으면 지문이 꺼진다)
     bool ok() const { return err == Err::None; }
 };
@@ -74,9 +76,9 @@ inline PersonaState parsePersona(std::string text) {
     if (text.size() > kMaxPersonaFileBytes) { st.err = PersonaState::Err::Format; return st; }
     if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);  // UTF-8 BOM
     if (!validUtf8(text)) { st.err = PersonaState::Err::Format; return st; }  // CP949 등 다른 인코딩을 모델에 보내지 않는다
-    std::string sec[7], cur; bool have[7] = {};
-    static const char* names[7] = {"name", "identity", "voice", "conduct", "examples", "dub", "narration"};
-    int idx = -2;  // -2: 첫 구역 전, -1: 허용하지 않는 구역, 0..3: 필수 구역, 4..6: 선택 구역 examples, dub, narration
+    std::string sec[8], cur; bool have[8] = {};
+    static const char* names[8] = {"name", "identity", "voice", "conduct", "examples", "dub", "narration", "nature"};
+    int idx = -2;  // -2: 첫 구역 전, -1: 허용하지 않는 구역, 0..3: 필수 구역, 4..7: 선택 구역 examples, dub, narration, nature
     size_t pos = 0; bool any = false;
     auto flush = [&] { if (idx >= 0) sec[idx] += cur; cur.clear(); };
     while (pos <= text.size()) {
@@ -91,7 +93,7 @@ inline PersonaState parsePersona(std::string text) {
         }
         if (header) {
             flush(); any = true; idx = -1;
-            for (int k = 0; k < 7; ++k) if (nm == names[k]) {
+            for (int k = 0; k < 8; ++k) if (nm == names[k]) {
                 if (have[k]) { st.err = PersonaState::Err::Format; return st; }  // 같은 구역이 둘
                 have[k] = true; idx = k;
             }
@@ -109,6 +111,7 @@ inline PersonaState parsePersona(std::string text) {
     st.name = sec[0];
     st.dub = trimBlankLines(sec[5]);
     st.narration = trimBlankLines(sec[6]);
+    st.nonhuman = answercheck::nonhumanPersona(sec[7], sec[1], st.name);  // 답 점검만 쓴다. 요청 글에는 넣지 않는다(Issue #93)
     st.system = sec[1] + "\n\n" + sec[2] + "\n\n" + sec[3];
     st.examples = trimBlankLines(sec[4]);  // 선택 구역: 없거나 비어 있으면 기존과 같다
     if (!st.examples.empty()) {

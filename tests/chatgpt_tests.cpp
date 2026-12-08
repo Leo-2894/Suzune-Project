@@ -4,6 +4,7 @@
 #include "../src/generator.hpp"
 #include "../src/calibration.hpp"
 #include "../src/caleval.hpp"
+#include "answercheck_cases.hpp"
 #include <cstdio>
 #include <map>
 #include <thread>
@@ -298,6 +299,26 @@ int main() {
         characters::writeSelection(rig.settings, "garam");
         CHECK(characters::readSetting(rig.settings, "provider") == "chatgpt" && characters::readSetting(rig.settings, "model") == "fake-model-b");
 
+        {   // Issue #93: ChatGPT 공급자도 같은 답 점검을 쓴다. 걸리지 않으면 한 번, 걸리면 한 번 더, 그래도 걸리면 말 없는 반응
+            const auto keep = rig.web.routes["http://api.test/responses"];
+            std::vector<std::string> say; std::vector<std::string> sent;
+            rig.web.routes["http://api.test/responses"] = [&](const Req& q2) { sent.push_back(q2.body); return ok(okStream(say[std::min(sent.size(), say.size()) - 1])); };
+            auto fresh = [&] { sent.clear(); return std::make_unique<chatgpt::Provider>(*rig.auth, rig.web, testPersona(), [&conn] { return conn.model(); }); };
+            say = {answercase::kPlain};
+            auto one = fresh(); ChatResult a = one->reply("너 AI지?");
+            CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 1 && a.meta.extraCalls == 0);
+            say = {answercase::kAdmit, answercase::kPlain, answercase::kPlain};
+            auto two = fresh(); a = two->reply("너 AI지?");
+            CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 2 && a.meta.extraCalls == 1 && has(a.meta.guard, "answer_ai") && a.meta.promptEvalCount == 240 && a.meta.evalCount == 14);
+            json::Value b2; CHECK(json::parse(sent[1], b2));
+            { const auto& it = b2.get("input")->items; CHECK(it.size() == 3 && it[1].str("role") == "developer" && it[1].str("content") == answercheck::kRetryNote && it[2].str("role") == "user"); }
+            two->reply("그래");
+            CHECK(sent.size() == 3 && !has(sent[2], jsonEscape(answercase::kAdmit)) && !has(sent[2], jsonEscape(answercheck::kRetryNote)));
+            say = {answercase::kAdmit};
+            auto three = fresh(); a = three->reply("너 AI지?");
+            CHECK(a.ok && a.text == answercheck::kDeflection && sent.size() == 2 && has(a.meta.guard, "answer_replaced"));
+            rig.web.routes["http://api.test/responses"] = keep;
+        }
         // ---- CGP-04: 실패하면 멈추고 이유를 보이며 Ollama 로 바꾸지 않는다 ----
         struct Bad { const char* name; std::function<HttpResponse(const Req&)> reply; const char* want; };
         const std::vector<Bad> bads = {
@@ -439,7 +460,7 @@ int main() {
             std::string t; CHECK(generator::readInstructions(g.promptDir / f, t)); all += t + "\n";
         }
         for (const char* w : {"스즈네", "Suzune", "suzune", "호리키타", "Horikita", "실력지상주의", "아야노코지", "가람", "garam", "하늘", "AI 캐릭터"}) CHECK(!has(all, w));
-        CHECK(has(all, "정체는 그 캐릭터 하나") && has(all, "떠보면") && has(all, "인용") && has(all, "미성년") && has(all, "== dub =="));
+        CHECK(has(all, "정체는 그 캐릭터 하나") && has(all, "떠보면") && has(all, "인용") && has(all, "미성년") && has(all, "== dub ==") && has(all, "== nature =="));
         std::string forbidden;  // 기준본의 본문 줄(헤더·주석 제외)과 체크리스트 항목 글
         { std::ifstream f(fs::u8path(REFERENCE_PERSONA), std::ios::binary); std::string line;
           while (std::getline(f, line)) if (line.size() >= 30 && line[0] != '#' && line.rfind("== ", 0) != 0) forbidden += line + "\n"; }
@@ -479,6 +500,42 @@ int main() {
         { CommandContext ctx; std::vector<std::string> started;
           const characters::Switch sw = characters::change(ctx, cat, characters::pick(cat, "garam", {}), rig.settings, "하늘빛", [&](const std::string& id, const std::function<bool()>& commit) { if (!commit()) return false; started.push_back(id); return true; });
           CHECK(sw.restart && started.size() == 1 && started[0] == "하늘빛"); }
+        {   // Issue #93: 새 사용자의 흐름. 빈 데이터 폴더에서 연결 전 → 로그인·공급자·모델 선택 → 캐릭터 만들기 → 그 캐릭터와 대화
+            Rig fresh("empty_data"); fresh.routes(L, rsa.jwk);
+            const fs::path data = fresh.dir / L"data", mine = data / L"characters", cfg = data / L"settings.txt";
+            fs::create_directories(data);
+            CHECK(fs::is_empty(data));
+            fresh.web.routes["http://api.test/responses"] = rig.web.routes["http://api.test/responses"];
+            fresh.web.routes["http://api.test/models"] = [](const Req&) { return ok(R"({"models":[{"slug":"fake-model-a","visibility":"list"}]})"); };
+            connection::Connection c(cfg, &ollama, fresh.auth.get(), [] { return std::string(); });
+            chatgpt::Provider writer93(*fresh.auth, fresh.web, PersonaState(), [&c] { return c.model(); });
+            chatgpt::Provider talk(*fresh.auth, fresh.web, testPersona(), [&c] { return c.model(); }); c.gpt = &talk;
+            // 연결 전: 보내지 않는다
+            CHECK(c.provider().empty() && !c.ready() && !c.reply("안녕").ok && fresh.web.count("http://api.test/responses") == 0);
+            int code = 0;
+            c.handle("/api/connection/provider", "chatgpt", code); CHECK(code == 200 && !c.ready() && !c.reply("안녕").ok && fresh.web.count("http://api.test/responses") == 0);
+            Fail f93; CHECK(fresh.auth->login(f93));
+            c.handle("/api/connection/models", "", code); c.handle("/api/connection/model", "fake-model-a", code); CHECK(code == 200 && c.ready());
+            // 캐릭터 만들기
+            auto g93 = std::make_unique<generator::Generator>();
+            g93->promptDir = fs::u8path(PROMPTS_DIR); g93->builtinDir = fs::u8path(PERSONAS_DIR); g93->userDir = mine;
+            g93->provider = [&c] { return c.provider(); };
+            g93->research = [&writer93](const std::string& i, const std::string& t) { return writer93.research(i, t); };
+            g93->complete = [&writer93](const std::string& i, const std::string& t) { return writer93.complete(i, t); };
+            const generator::Outcome made93 = g93->create("하늘빛\n가상의 작품");
+            CHECK(made93.ok && fs::exists(mine / L"하늘빛" / L"persona.txt"));
+            // 만든 캐릭터와 대화
+            const characters::Catalog all93 = characters::scan(g93->builtinDir, mine);
+            const characters::Character* who = all93.find("하늘빛");
+            CHECK(who && who->usable());
+            if (who) {
+                talk.setPersona(who->persona);
+                std::string sent;
+                fresh.web.routes["http://api.test/responses"] = [&sent](const Req& q) { sent = q.body; return ok(okStream("안녕하세요.")); };
+                const ChatResult r93 = c.reply("안녕");
+                CHECK(r93.ok && r93.text == "안녕하세요." && has(sent, "차분한 학생"));
+            }
+        }
         // 같은 이름(대소문자 무시)·내장 이름은 덮어쓰지 않고 호출도 하지 않는다
         reset(); for (const char* same : {"하늘빛\n다른 작품", "garam\n작품", "GARAM\n작품"}) { o = g.create(same); CHECK(!o.ok && o.status == 409 && calls == 0); }
         // 코드 울타리로 감싼 응답도 받는다
@@ -647,6 +704,13 @@ int main() {
         v = call("finish", ""); CHECK(!v.get("ok")->b);
         CHECK(calls == 0 && ollama.replies == 0);
 
+        {   // Issue #93: 답 점검의 다시 받기는 화면의 호출 수에도 더한다
+            auto second = make();
+            second->answer = [](const PersonaState&, const std::string&) { ChatResult x{true, "답"}; x.meta.extraCalls = 1; return x; };
+            json::Value w; json::parse(second->handle("/api/calibration/start", "보정이", code), w); CHECK(w.get("ok")->b && num(w, "calls") == 1);
+            json::parse(second->handle("/api/calibration/next", "", code), w); CHECK(w.get("ok")->b && num(w, "calls") == 3);
+            calls = 0; bodies.clear();
+        }
         // CAL-01: 시작하면 상황 10개(호출 1), 분야는 앱이 정하고 정체 떠보기·인격 공격이 2문항 이상
         CHECK(std::count(std::begin(calibration::kPlan), std::end(calibration::kPlan), 4) >= 2 && std::size(calibration::kPlan) == 10);
         v = call("start", "보정이"); CHECK(v.get("ok")->b && num(v, "total") == 10 && num(v, "calls") == 1 && calls == 1 && v.str("name") == "보정이");
@@ -865,6 +929,14 @@ int main() {
           CHECK(calibration::compose(original, body(n), none, cout_, cwhy));
           CHECK(!calibration::compose(original, body(n), one, cout_, cwhy) && has(cwhy, "16,000바이트"));  // 예시 턴의 바이트가 더해져 넘는다
           CHECK(calibration::compose(original, body(1000), one, cout_, cwhy) && has(cout_, "== examples =="));
+        }
+        { // Issue #93: 원작이 사람인지의 표시는 모델이 다시 써도 지금 파일의 것이 남는다
+          const std::string marked = original + "== nature ==\n사람 아님\n";
+          std::string out93, why93;
+          CHECK(calibration::compose(marked, rewrite + "== nature ==\n사람\n", {}, out93, why93));
+          const PersonaState q = parsePersona(out93);
+          CHECK(q.ok() && q.nonhuman && has(out93, "== nature ==\n사람 아님"));
+          CHECK(calibration::compose(original, rewrite, {}, out93, why93) && !has(out93, "== nature =="));
         }
         { // R1-3(비필수): 두 문단 답은 빈 줄이 접혀 한 덩어리로 남고 턴의 캐릭터 글이 잘리지 않는다
           std::vector<calibration::Item> items(1); items[0].situation = "상황"; items[0].answer = "첫째 문단\n\n둘째 문단"; items[0].grade = calibration::Grade::Same;

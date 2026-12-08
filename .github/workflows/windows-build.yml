@@ -1,0 +1,38 @@
+# 새로 받은 환경에서 빌드·ctest (Issue #93 PP-08). 비공개 저장소라 실행 시간이 무료 분량에서 빠지므로(Windows 는 2배) 조건을 좁게 둔다.
+# 실호출·키·계정 정보를 쓰지 않는다. 시험은 가짜 서버만 쓴다.
+name: windows-build
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'web/**'
+      - 'personas/**'
+      - 'prompts/**'
+      - 'tools/**'
+      - 'docs/reference/**'
+      - 'CMakeLists.txt'
+      - 'build.cmd'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-test:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 빌드와 창 없는 시험
+        shell: cmd
+        run: .\build.cmd -LE window
+      - name: 실제 창을 만드는 시험 (window)
+        if: success() || failure()
+        shell: cmd
+        run: ctest --test-dir build -L window --output-on-failure

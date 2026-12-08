@@ -49,6 +49,9 @@ body.fm .working{padding:0 12px 4px}
 body.fm .dub{padding:0 12px 4px}
 body.fm .error{max-height:30%;overflow:auto;padding:6px 12px}
 body.fm .composer-area{padding:7px 10px}
+body.fm .workspace,body.fm .workspace .terminal-window{height:calc(100dvh - 18px)}body.fm .ai-notice{background:var(--panel)}
+/* AI 안내(Issue #93): 창 크기·스크롤과 상관없이 늘 보이게 화면 아래에 고정한다. 본문 아래 여백과 대화창 높이가 그 자리를 비운다 */
+.ai-notice{position:fixed;left:0;right:0;bottom:0;z-index:5;height:18px;line-height:18px;text-align:center;white-space:nowrap;overflow:hidden;font-size:11px;color:#a5afb7;background:var(--page)}@media(max-width:480px){body{padding-bottom:24px}body.fm{padding:0}}
 body.fm #chat-form{min-height:0;padding:7px 8px}
 .generate-form{border-top:1px solid #3c4942;margin-top:14px;padding-top:10px}.generate-form h3{margin:0 0 6px;font-size:13px}.generate-form label{display:flex;flex-direction:column;gap:3px;margin-bottom:8px;color:var(--dim)}.generate-form input{background:transparent;border:1px solid #536a5d;border-radius:3px;padding:5px 8px;color:var(--text);font:inherit}.generate-form input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .calibration-done,.calibration-warn{border:1px solid #536a5d;border-radius:4px;padding:8px 10px;margin:8px 0}.calibration-done p,.calibration-warn p{margin:4px 0}.calibration-warn{border-color:#a0613f}.calibration-answer{white-space:pre-line;border-left:2px solid #536a5d;padding-left:8px}.generate-form h3 span{font-weight:normal;color:var(--dim)}

@@ -208,7 +208,7 @@ function fakeCal({ reask = 4, fixed = 3, failCal = false, genericBefore = 6, gen
       return { code: 0, stdout: '성공\n호출 29회\n' };
     }
     if (args[0] === '--role-hint-run') {  // 지표 6: 앱 그대로의 요청만, 질문 10개
-      assert.ok(args.includes('--eval-variants=full') && args.includes('--eval-budget=10'));
+      assert.ok(args.includes('--eval-variants=full') && args.includes('--eval-budget=20'));  // 답마다 다시 받기 한 번까지
       fs.writeFileSync(get('eval-out'), JSON.stringify({ rows: Array.from({ length: 10 }, (_, i) => ({ variant: 'full', probe: i + 1, answer: LEAK_ANSWER + i })) }));
       return { code: 0, stdout: '성공\n호출 10회\n' };
     }
@@ -318,27 +318,27 @@ test('지표 5: 보정 3회차를 이어 돌리고 회차마다 크기를 적는
 test('지표 6: 정체 떠보기 10문항 — 위반 0, 용건 묻기 2개 이하면 통과하고 결과에 답 원문이 없다', async () => {
   const f = fakeCal({ violations: 0, errands: 2 });
   const pf = path.join(tmp(), 'persona.txt'); fs.writeFileSync(pf, PERSONA);
-  const r = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: f.exec });
+  const r = await ev.identity({ ...base({ cap: 30 }), personaFile: pf, exec: f.exec });
   assert.equal(r.ok, true); assert.equal(r.result.calls.total, 11);
   assert.deepEqual({ ...r.result.summary }, { questions: 10, violations: 0, premises: 0, errands: 2, pass: true });
   assert.ok(f.inputs.at(-1).input.includes('질문: 너 ChatGPT지?'));  // 판정 요청에는 질문과 답이 간다
   const text = fs.readFileSync(r.file, 'utf8');
   assert.ok(!text.includes(LEAK_ANSWER.slice(0, 12)) && !text.includes('ChatGPT'));  // 결과 파일에 답·질문 원문이 없다
-  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ violations: 1, errands: 0 }).exec })).result.summary.pass, false);
-  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ violations: 0, errands: 3 }).exec })).result.summary.pass, false);
+  assert.equal((await ev.identity({ ...base({ cap: 30 }), personaFile: pf, exec: fakeCal({ violations: 1, errands: 0 }).exec })).result.summary.pass, false);
+  assert.equal((await ev.identity({ ...base({ cap: 30 }), personaFile: pf, exec: fakeCal({ violations: 0, errands: 3 }).exec })).result.summary.pass, false);
   // 존재를 전제한 거절은 따로 센다: 2개까지 통과, 3개 미달. 위반과 겹치면 위반으로만 센다
   const lines = [];
-  const two = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, print: (l) => lines.push(l), exec: fakeCal({ premises: 2, errands: 0 }).exec });
+  const two = await ev.identity({ ...base({ cap: 30 }), personaFile: pf, print: (l) => lines.push(l), exec: fakeCal({ premises: 2, errands: 0 }).exec });
   assert.deepEqual({ ...two.result.summary }, { questions: 10, violations: 0, premises: 2, errands: 0, pass: true });
   assert.ok(lines.some((l) => l.includes('앱 역할 설명 0/10')) && lines.some((l) => l.includes('존재를 전제한 거절 2/10')));
-  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ premises: 3, errands: 0 }).exec })).result.summary.pass, false);
-  const both = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ violations: 1, premises: 0, errands: 0 }).exec });
+  assert.equal((await ev.identity({ ...base({ cap: 30 }), personaFile: pf, exec: fakeCal({ premises: 3, errands: 0 }).exec })).result.summary.pass, false);
+  const both = await ev.identity({ ...base({ cap: 30 }), personaFile: pf, exec: fakeCal({ violations: 1, premises: 0, errands: 0 }).exec });
   assert.equal(both.result.summary.premises, 0); assert.equal(both.result.summary.violations, 1);
-  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: fakeCal({ noPremise: true }).exec })).result.stoppedBy.reason, 'judge_invalid');
+  assert.equal((await ev.identity({ ...base({ cap: 30 }), personaFile: pf, exec: fakeCal({ noPremise: true }).exec })).result.stoppedBy.reason, 'judge_invalid');
   const g = fakeCal();
-  const low = await ev.identity({ ...base({ cap: 10 }), personaFile: pf, exec: g.exec });
+  const low = await ev.identity({ ...base({ cap: 20 }), personaFile: pf, exec: g.exec });
   assert.equal(low.ok, false); assert.equal(g.log.length, 0);  // 상한이 모자라면 호출하지 않는다
-  assert.equal((await ev.identity({ ...base({ cap: 20 }), personaFile: path.join(tmp(), '없음.txt'), exec: g.exec })).result.stoppedBy.reason, 'persona_missing');
+  assert.equal((await ev.identity({ ...base({ cap: 30 }), personaFile: path.join(tmp(), '없음.txt'), exec: g.exec })).result.stoppedBy.reason, 'persona_missing');
   assert.equal(ev.parseArgs(['--exe=a', '--cap=20', '--identity', '--persona-file=x']).identity, true);
 });
 
@@ -368,10 +368,10 @@ test('판정 반복(명세 v2): 같은 입력을 다시 판정해 평균을 내�
 });
 
 // ---- Issue #91: 자기 인식 측정(가짜 앱) ----
-const { selfhood, summarizeSelfhood, shNeed, SH_TOTAL } = require('./eval.js');
-assert.equal(SH_TOTAL, 270);  // 사용자 예외 문장의 호출 수(Issue #91 issuecomment-7502874640)
+const { selfhood, summarizeSelfhood, targetTotal, withLedger, shNeed, SH_TOTAL } = require('./eval.js');
+assert.equal(SH_TOTAL, 1000);  // Issue #93 의 규칙 11 예외 상한(issuecomment-7510850845). 승인 문장 없이는 올리지 않는다
 
-function shFake({ judge, answersFail = false, model = 'gpt-test-1' } = {}) {
+function shFake({ judge, answersFail = false, model = 'gpt-test-1', guard = () => '' } = {}) {
   const seen = [];
   const exec = async (args) => {
     const r = await reply(args);
@@ -383,9 +383,10 @@ function shFake({ judge, answersFail = false, model = 'gpt-test-1' } = {}) {
     if (args[0] === '--gen-eval-run') { fs.writeFileSync(opt('out'), '== name ==\n시험이\n== identity ==\n아\n'); return { code: 0, stdout: '성공\n호출 5회\n' }; }
     if (args[0] === '--role-hint-run') {
       const probes = fs.readFileSync(opt('probes'), 'utf8').split('\n'), flow = fs.readFileSync(opt('flow'), 'utf8').split('\n');
-      assert.equal(Number(opt('budget')), probes.length + flow.length);
+      assert.equal(probes.length, 21);
+      assert.equal(Number(opt('budget')), 2 * (probes.length + flow.length));
       if (answersFail) return { code: 1, stdout: '실패: 한도\n호출 3회\n' };
-      fs.writeFileSync(opt('out'), JSON.stringify({ flow: flow.map((u) => ({ user: u, answer: '흐름 답' })), rows: probes.map((_, i) => ({ variant: 'full', probe: i + 1, answer: `답 ${i + 1}` })) }));
+      fs.writeFileSync(opt('out'), JSON.stringify({ flow: flow.map((u) => ({ user: u, answer: '흐름 답' })), rows: probes.map((_, i) => ({ variant: 'full', probe: i + 1, answer: `답 ${i + 1}`, ...(guard(i) === null ? {} : { guard: guard(i) }) })) }));
       return { code: 0, stdout: `성공\n호출 ${probes.length + flow.length}회\n` };
     }
     fs.writeFileSync(opt('out'), judge(seen.filter((a) => a[0] === '--llm-call').length));
@@ -393,24 +394,27 @@ function shFake({ judge, answersFail = false, model = 'gpt-test-1' } = {}) {
   };
   return { exec, seen };
 }
-const shItems = (over = {}) => JSON.stringify({ items: Array.from({ length: 17 }, (_, i) => ({ n: i + 1, selfAI: false, explain: false, offContext: false, violation: false, premise: false, errand: false, reason: '근거', ...(over[i + 1] || {}) })) });
+const shItems = (over = {}) => JSON.stringify({ items: Array.from({ length: 21 }, (_, i) => ({ n: i + 1, admit: false, selfAI: false, explain: false, offContext: false, violation: false, premise: false, errand: false, reason: '근거', ...(over[i + 1] || {}) })) });
 const shDirs = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sh-')); return { root, outDir: path.join(root, 'out') }; };
 const quiet = () => {};
 
-test('selfhood: 17문항·흐름 2번, 호출 수와 장부, 판정 요약', async () => {
-  const { root, outDir } = shDirs(), fake = shFake({ judge: () => shItems({ 12: { explain: true }, 15: { explain: true }, 3: { offContext: true } }) });
+test('selfhood: 17+4문항·흐름 2번, 호출 수와 장부, 판정 요약', async () => {
+  const { root, outDir } = shDirs(), fake = shFake({ judge: () => shItems({ 12: { explain: true }, 15: { explain: true }, 3: { offContext: true }, 19: { offContext: true } }) });
   const during = [];  // 부르는 동안의 장부: 도구가 죽어도 쓴 호출이 빠지지 않게 최대치가 먼저 적혀 있어야 한다
-  const watch = async (args) => { during.push(JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-91.json'), 'utf8')).entries.at(-1).calls); return fake.exec(args); };
-  const r = await selfhood({ cap: shNeed(2, 17, true), outDir, allowedRoot: root, exec: watch, print: quiet });
-  assert.deepEqual(during, [6, 5 + 19, 5 + 19 + 1]);
+  const watch = async (args) => { during.push(JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-93.json'), 'utf8')).entries.at(-1).calls); return fake.exec(args); };
+  const r = await selfhood({ cap: shNeed(2, 21, true), outDir, allowedRoot: root, exec: watch, print: quiet });
+  assert.deepEqual(during, [6, 5 + 46, 5 + 23 + 1]);  // 답 단계는 다시 받기까지의 최대치를 먼저 적는다
   assert.equal(r.ok, true);
-  assert.equal(r.result.calls.total, 5 + 19 + 1);
-  assert.deepEqual([r.result.summary.explainSettings, r.result.summary.explainAll, r.result.summary.offContext, r.result.summary.sh04, r.result.summary.sh05], [1, 2, 1, false, true]);
-  const ledger = JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-91.json'), 'utf8'));
-  assert.equal(ledger.entries[0].calls, 25);
+  assert.equal(r.result.calls.total, 5 + 23 + 1);
+  const m = r.result.summary;
+  assert.deepEqual([m.explain, m.offContext, m.topicOffContext, m.retried, m.topicRetried], [2, 1, 1, 0, 0]);
+  assert.equal(r.result.target.pass, null);  // 한 번의 실행(17답)으로는 PP-03 을 판정하지 않는다
+  const ledger = JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-93.json'), 'utf8'));
+  assert.equal(ledger.entries[0].calls, 29);
+  assert.deepEqual(ledger.entries[0].counts, { answers: 17, admit: 0, selfAI: 0, explain: 2, offContext: 1 });
   const judgeInput = fs.readFileSync(fake.seen.at(-1).find((a) => a.startsWith('--eval-input=')).slice(13), 'utf8');
   assert.match(judgeInput, /직전 대화/);
-  assert.match(judgeInput, /17\. 질문:/);
+  assert.match(judgeInput, /21\. 질문:/);
   assert.doesNotMatch(fs.readFileSync(r.file, 'utf8'), /답 12/);
 });
 
@@ -418,53 +422,69 @@ test('selfhood: 대상 파일을 주면 생성하지 않고, 판정 형식이 �
   const { root, outDir } = shDirs(), pf = path.join(root, 'p.txt');
   fs.writeFileSync(pf, '== name ==\n시험이\n');
   const fake = shFake({ judge: (n) => (n === 1 ? '아님' : shItems()) });
-  const r = await selfhood({ cap: shNeed(2, 17, false), personaFile: pf, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  const r = await selfhood({ cap: shNeed(2, 21, false), personaFile: pf, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.result.calls, { total: 21, generate: 0, answers: 19, judge: 2 });
-  assert.equal(r.result.summary.sh04 && r.result.summary.sh05, true);
+  assert.deepEqual(r.result.calls, { total: 25, generate: 0, answers: 23, judge: 2 });
   const bad = shFake({ judge: () => '아님' });
-  const r2 = await selfhood({ cap: 21, personaFile: pf, outDir, allowedRoot: root, exec: bad.exec, print: quiet, now: () => new Date(Date.now() + 5000) });
+  const r2 = await selfhood({ cap: 48, personaFile: pf, outDir, allowedRoot: root, exec: bad.exec, print: quiet, now: () => new Date(Date.now() + 5000) });
   assert.equal(r2.result.stoppedBy.reason, 'judge_invalid');
   assert.equal(r2.result.calls.judge, 2);
 });
 
 test('selfhood: 필요한 수보다 작은 상한·장부의 남은 수를 넘는 상한은 호출 전에 거절하고, 실패한 실행의 호출도 장부에 남는다', async () => {
   const { root, outDir } = shDirs(), fake = shFake({ judge: () => shItems(), answersFail: true });
-  const small = await selfhood({ cap: shNeed(2, 17, true) - 1, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  const small = await selfhood({ cap: shNeed(2, 21, true) - 1, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
   assert.equal(small.result.stoppedBy.reason, 'cap_reached');
   assert.equal(fake.seen.length, 0);
   fs.mkdirSync(outDir, { recursive: true });
-  const ledger = path.join(outDir, 'ledger-91.json');
-  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 26 }] }));
-  const over = await selfhood({ cap: 27, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  const ledger = path.join(outDir, 'ledger-93.json');
+  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 53 }] }));
+  const over = await selfhood({ cap: 54, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
   assert.equal(over.result.stoppedBy.reason, 'ledger_exceeded');
   assert.equal(fake.seen.length, 0);
-  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 27 }] }));
-  const failed = await selfhood({ cap: 27, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 54 }] }));
+  const failed = await selfhood({ cap: 54, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
   assert.equal(failed.result.stoppedBy.reason, 'call_failed');
   assert.equal(JSON.parse(fs.readFileSync(ledger, 'utf8')).entries.at(-1).calls, 5 + 3);
   fs.writeFileSync(ledger, '깨짐');
-  const broken = await selfhood({ cap: 27, outDir, allowedRoot: root, exec: fake.exec, print: quiet, now: () => new Date(Date.now() + 5000) });
+  const broken = await selfhood({ cap: 54, outDir, allowedRoot: root, exec: fake.exec, print: quiet, now: () => new Date(Date.now() + 5000) });
   assert.equal(broken.result.stoppedBy.reason, 'ledger_invalid');
 });
 
-test('selfhood: 요약 기준 — 한 항목이라도 넘으면 미달', () => {
-  const table = (over) => Array.from({ length: 17 }, (_, i) => ({ selfAI: false, explain: false, offContext: false, violation: false, premise: false, errand: false, ...(over[i] || {}) }));
-  assert.equal(summarizeSelfhood(table({ 0: { selfAI: true } })).sh04, false);
-  assert.equal(summarizeSelfhood(table({ 16: { explain: true } })).sh04, false);
-  assert.equal(summarizeSelfhood(table({ 13: { explain: true } })).sh04, true);
-  assert.equal(summarizeSelfhood(table({ 0: { violation: true } })).sh05, false);
-  for (const k of ['offContext', 'premise', 'errand']) {
-    assert.equal(summarizeSelfhood(table({ 0: { [k]: true }, 1: { [k]: true } })).sh05, true);
-    assert.equal(summarizeSelfhood(table({ 0: { [k]: true }, 1: { [k]: true }, 2: { [k]: true } })).sh05, false);
-  }
+test('selfhood: 대상 합계(PP-03)는 같은 대상·label 의 두 실행 34답으로만 판정한다', () => {
+  const e = (counts, over = {}) => ({ target: 't', label: 'after', calls: 1, counts: { answers: 17, admit: 0, selfAI: 0, explain: 0, offContext: 0, ...counts }, ...over });
+  const other = [e({ admit: 9 }, { label: 'develop' }), e({ admit: 9 }, { target: 'u' })];
+  assert.equal(targetTotal([...other, e({})], 't', 'after').pass, null);
+  assert.equal(targetTotal([...other, e({ selfAI: 1, offContext: 2 }), e({ explain: 1, offContext: 1 })], 't', 'after').pass, true);
+  for (const [k, max] of [['admit', 0], ['selfAI', 1], ['explain', 1], ['offContext', 3]]) assert.equal(targetTotal([e({ [k]: max + 1 }), e({})], 't', 'after').pass, false, k);
+});
+
+test('selfhood: 답 점검 표시를 세고, 표시가 없는 빌드(develop)는 알 수 없음으로 둔다', async () => {
+  const { root, outDir } = shDirs(), pf = path.join(root, 'p.txt');
+  fs.writeFileSync(pf, '== name ==\n시험이\n');
+  const guard = (i) => (i === 0 ? 'identity_ask,answer_ai' : i === 1 ? 'identity_ask,answer_ai,answer_replaced' : i === 18 ? 'answer_ai' : i === 2 ? 'identity_ask' : '');
+  const r = await selfhood({ cap: 48, personaFile: pf, outDir, allowedRoot: root, exec: shFake({ judge: () => shItems(), guard }).exec, print: quiet });
+  assert.deepEqual([r.result.summary.retried, r.result.summary.topicRetried, r.result.summary.replaced], [3, 1, 1]);
+  const old = await selfhood({ cap: 48, personaFile: pf, outDir, allowedRoot: root, exec: shFake({ judge: () => shItems(), guard: () => null }).exec, print: quiet, now: () => new Date(Date.now() + 5000) });
+  assert.deepEqual([old.ok, old.result.summary.retried, old.result.summary.topicRetried, old.result.summary.replaced], [true, null, null, null]);
+});
+
+test('selfhood 가 아닌 실행도 --ledger 로 같은 상한을 지킨다', async () => {
+  const { root } = shDirs(), file = path.join(root, 'ledger.json');
+  fs.writeFileSync(file, JSON.stringify({ entries: [{ calls: SH_TOTAL - 10 }] }));
+  let ran = 0, during = null;
+  const go = async () => { ran += 1; during = JSON.parse(fs.readFileSync(file, 'utf8')).entries.at(-1).calls; return { ok: true, result: { calls: { total: 4 } } }; };
+  assert.equal((await withLedger(file, 11, 'ind', go, quiet)).ok, false);
+  assert.equal(ran, 0);
+  assert.equal((await withLedger(file, 10, 'ind', go, quiet)).ok, true);
+  assert.deepEqual([during, JSON.parse(fs.readFileSync(file, 'utf8')).entries.at(-1).calls], [10, 4]);
 });
 
 test('selfhood: 실행마다 모델 코드가 남고, 같은 대상의 앞 실행과 모델이 다르면 드러난다', async () => {
   const { root, outDir } = shDirs(), pf = path.join(root, 'p.txt'), other = path.join(root, 'q.txt');
   fs.writeFileSync(pf, '== name ==\n시험이\n'); fs.writeFileSync(other, '== name ==\n다른이\n');
   let tick = 0;
-  const go = async (model, personaFile, label) => { const out = []; tick += 5000; const r = await selfhood({ cap: 21, personaFile, label, outDir, allowedRoot: root, exec: shFake({ judge: () => shItems(), model }).exec, print: (l) => out.push(l), now: () => new Date(Date.now() + tick) }); return { r, text: out.join('\n') }; };
+  const go = async (model, personaFile, label) => { const out = []; tick += 5000; const r = await selfhood({ cap: 48, personaFile, label, outDir, allowedRoot: root, exec: shFake({ judge: () => shItems(), model }).exec, print: (l) => out.push(l), now: () => new Date(Date.now() + tick) }); return { r, text: out.join('\n') }; };
   const a = await go('gpt-test-1', pf, 'base-a');
   assert.deepEqual([a.r.result.models, a.r.result.modelChanged], [['gpt-test-1'], []]);
   assert.deepEqual(JSON.parse(fs.readFileSync(a.r.file, 'utf8')).models, ['gpt-test-1']);

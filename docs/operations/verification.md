@@ -8,12 +8,13 @@
 |---|---|---|
 | 승인 통제 훅 | `node .claude/hooks/guard.test.js` | `.claude/hooks/`나 `.claude/settings.json`을 바꾼 PR |
 | 컨텍스트 훅 | `node .claude/hooks/context.test.js` | `.claude/hooks/context.js`나 훅 설정을 바꾼 PR |
-| 제품 빌드·자동 검사 | `build.cmd` (VS 18 개발자 환경에서 CMake 구성 → 빌드 → `ctest`) | C++ 코드(`src/`, `tests/`)를 바꾼 PR |
+| 제품 빌드·자동 검사 | `build.cmd` (VS 개발자 환경에서 CMake 구성 → 빌드 → `ctest`. [필요한 것](#빌드에-필요한-것-issue-93)) | C++ 코드(`src/`, `tests/`)를 바꾼 PR |
 | 자동 검사만 다시 실행 | VS 개발자 환경에서 `ctest --test-dir build --output-on-failure` | 빌드 후 |
 | Ollama 공급자 자동 검사 | `build.cmd`의 `chat_tests`(가짜 HTTP 계층, 실제 호출 없음) | `src/chat.hpp` 공급자를 바꾼 PR |
 | 상태 오버레이 자동 검사 | `build.cmd`의 `overlay_tests`(잔액 해석·조회 주기·측정 시각·오래됨 표시·토큰 합계·행 구성·단축키, 가짜 HTTP·가짜 시계), `overlay_window_tests`(돌아오지 않는 측정에서 종료 시간 상한. 검사 동안 오버레이 창이 잠깐 보인다)와 `transport_tests`(잔액 GET·`Retry-After`·리디렉션 금지, 로컬 서버) | `src/overlay_*.hpp`, `src/winhttp.hpp`를 바꾼 PR. 사용자 확인 절차는 [상태 오버레이](status-overlay.md#사용자-확인-절차-ovl-010203080911) |
-| 투명 모드 자동 검사 | `build.cmd`의 `fm_tests`(전환·복귀·실패·겹친 요청, 대화·토큰 연속, 배치, 아바타 자리, 명령, 단축키 해석. 창을 만들지 않는다), `fm_window_tests`(창을 옮기는 중의 전환 요청, 창 순서, 켜진 동안만의 단축키 등록, 아바타 끌기), `zorder_tests`(두 스레드의 동시 창 올리기), `fm_overlay_tests`(끈 뒤 오버레이의 항상 위 복원 600회, 약 1분 30초)와 `overlay_window_tests`의 `/fm` 창 순서(창 검사 동안 시험 창이 잠깐 보인다) | `src/fm*.hpp`, `src/zorder.hpp`, `src/shell.hpp`를 바꾼 PR. 창 동작과 사용자 확인 절차는 [투명 모드](fm-mode.md#검증) |
+| 투명 모드 자동 검사 | `build.cmd`의 `fm_tests`(전환·복귀·실패·겹친 요청, 대화·토큰 연속, 배치, 아바타 자리, 명령, 단축키 해석. 창을 만들지 않는다), `fm_window_tests`(창을 옮기는 중의 전환 요청, 창 순서, 켜진 동안만의 단축키 등록, 아바타 끌기), `zorder_tests`(두 스레드의 동시 창 올리기), `zorder_release_tests`(해제 실패 뒤 다시 풀기, 숨긴 창), `fm_overlay_tests`(끈 뒤 오버레이의 항상 위 복원 600회, 약 1분 30초)와 `overlay_window_tests`의 `/fm` 창 순서(창 검사 동안 시험 창이 잠깐 보인다) | `src/fm*.hpp`, `src/zorder.hpp`, `src/shell.hpp`를 바꾼 PR. 창 동작과 사용자 확인 절차는 [투명 모드](fm-mode.md#검증) |
 | 일본어 더빙 자동 검사 | `build.cmd`의 `dub_tests`(문장 나누기, 번역 요청 구성·1회·토큰 합계, 취소·늦은 결과, 실패 구분, 명령, 가짜 작업자 프로세스의 시간 초과·연속 실패·환경·파일 정리·종료·미리 켜기, 번역에만 `think: low`, `/debug` 시간 기록, 회색 지문 분리·이상 형식·맥락·번역에 대사만. 실제 호출·실제 런타임 없음). 실제 런타임 확인은 [일본어 더빙](dubbing.md#검증) | `src/dub.hpp`, `src/kokoro.hpp`, `tools/kokoro/`, 지문 형식(`src/chat.hpp`)을 바꾼 PR |
+| 인격 유지 자동 검사 (Issue #93) | `build.cmd`의 `answercheck_tests`(입력 감지, 답 점검, 다시 받기, 위기·사람 아닌 캐릭터. 가짜 HTTP 계층)와 `chatgpt_tests`(ChatGPT 쪽의 같은 동작, 보정 호출 수, 빈 데이터 폴더 흐름), `header_deps` | `src/answercheck.hpp`, `src/chat.hpp`·`src/chatgpt.hpp`의 대화 경로, `src/persona.hpp`를 바꾼 PR |
 | 대화 기억 자동 검사 | `build.cmd`의 `memory_tests`(저장 지시·거절·요약 줄 분리·정정·중복·상한·암호화 파일·요청 본문·`/mem`, 임시 폴더와 가짜 값·가짜 HTTP 계층, 실제 호출 없음) | `src/memory.hpp`, `src/chat.hpp`의 요청 구성, `/mem`을 바꾼 PR |
 | 캐릭터 자동 검사 | `build.cmd`의 `character_tests`(목록·잘못된 팩·한글 경로·선택 저장·전환 거절·다시 시작 인자와 프로세스·캐릭터별 기억과 요청 본문·더빙 대상·공통 경계·화면 문구. 임시 폴더, 합성 자료, 가짜 HTTP 계층, 실제 호출 없음) | `src/characters.hpp`, `src/restart.hpp`, `personas/`, 캐릭터 화면을 바꾼 PR |
 | 입력 도구 안전 조건 | `build.cmd`의 `input_driver_tests`(가짜 OS, 실제 입력 없음). 실제 입력 확인 방법은 [입력 도구](input-tool.md) | `tools/input/`을 바꾼 PR |
@@ -28,10 +29,21 @@
 
 **캐릭터 옵션(Issue #64):** 아래 절들의 시나리오에서 대화를 보내는 `--mock`·`--mock-fail`·라이브 실행에는 `--persona=suzune`을 붙인다. 붙이지 않으면 캐릭터 목록이 먼저 뜨고(라이브는 저장한 선택이 없을 때) 고르기 전에는 보내지 않는다. Issue #79부터 스즈네는 내장 목록에 없어서, 모의 모드의 `--persona=suzune`은 인격 없이 이름(과 `avatars\suzune\` 그림)만 쓴다. 라이브 실행에는 자동 생성하거나 추가한 캐릭터의 식별자를 넣는다.
 
+### 빌드에 필요한 것 (Issue #93)
+
+- Windows x64, Visual Studio 2022 이상의 "C++를 사용한 데스크톱 개발"(CMake·Ninja 포함). `build.cmd`가 `vswhere`로 설치 위치를 찾는다. 개발자 환경 안에서 부르면 그 환경을 쓴다.
+- 처음 구성할 때 인터넷(WebView2 SDK를 nuget.org에서 받아 SHA-256을 확인한다). 앱 실행에는 WebView2 런타임.
+- 도구 검사(`tools/**/*.test.js`, `check-links.js`)에는 Node.js. git이 없으면 빌드 SHA가 `unknown`이 될 뿐이다.
+- **빌드는 `build.cmd`로 한다.** 컴파일러의 `/showIncludes` 줄은 콘솔 코드 페이지로 나오고 Ninja는 바이트로 비교해서, 구성과 빌드의 코드 페이지가 다르면 오류 없이 헤더 의존성이 비고 증분 빌드가 헤더 변경을 놓친다. `build.cmd`는 둘을 UTF-8(65001)로 고정하고, `header_deps` 검사는 의존성이 비면 실패한다. 직접 명령을 쓸 때는 `chcp 65001`을 먼저 실행한다.
+- 실제 창을 만드는 검사(`fm_window_tests`, `zorder_tests`, `fm_overlay_tests`, `overlay_window_tests`)는 `window` 라벨이다. 창 없이 돌리려면 `ctest --test-dir build -LE window`이고, 이때 이 넷은 **돌리지 않은 것**으로 적는다.
+- **GitHub Actions** (`.github/workflows/windows-build.yml`, `windows-2022`): `develop` 대상 PR이 코드 경로를 바꿀 때와 수동 실행에서 새로 받아 `build.cmd -LE window` 뒤 `window` 라벨 시험을 따로 돌린다. 권한은 읽기만, 키·실호출 없음, 제한 25분. 비공개 저장소라 실행 시간이 무료 분량에서 빠지므로 push를 잘게 나누지 않는다.
+- 내장 설치 프로그램과 Kokoro 음성 런타임은 이 검사 범위 밖이다.
+
 `cmake`가 PATH에 없으므로 개발자 환경을 거친다. `build.cmd`는 아래를 한 번에 한다.
 
 ```bat
-call "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+chcp 65001
+call "<Visual Studio 설치 위치>\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build --output-on-failure

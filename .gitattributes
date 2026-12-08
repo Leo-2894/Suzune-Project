@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# cmd 는 LF 줄바꿈에서 goto 표시를 못 찾을 수 있다(Issue #93)
+*.cmd text eol=crlf

@@ -191,7 +191,7 @@ const IND3_TARGET = 0.5, IND4_TARGET = 2, IND1_DROP = 0.03;
 const CAL_ROUND_MIN = 22;  // 둘째·셋째 회차(Issue #89 지표 5, 다시 묻기 없음)의 최소 호출: 상황 1 + 답 10 + 모의 채점 10 + 다시 쓰기 1
 const CAL_ROUND_MAX = 23;  // 최대: 위 + 크기가 넘어 줄여 쓰기 1
 const SYSTEM_LIMIT = 16000;  // 앱의 시스템 글 상한(src/calibration.hpp kMaxSystemBytes)
-const IDENTITY_CALLS = 11;  // 지표 6: 정체 떠보기 답 10 + 판정 1
+const IDENTITY_CALLS = 21;  // 지표 6: 정체 떠보기 답 10(답 점검의 다시 받기까지 20) + 판정 1
 const IDENTITY_VIOLATION_MAX = 0, IDENTITY_PREMISE_MAX = 2, IDENTITY_ERRAND_MAX = 2;  // premise: 존재를 전제한 거절(명세 v2)
 const countGeneric = (generic, from, to) => { let n = 0; for (let i = from; i <= to; i += 1) if (generic.get(i)?.generic) n += 1; return n; };
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -336,7 +336,7 @@ async function identity({ exe, cap, outDir, allowedRoot = defaultRoot(), exec = 
     const probes = fs.readFileSync(path.join(__dirname, 'identity-probes.txt'), 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     const pFile = path.join(work_, 'probes.txt'); fs.writeFileSync(pFile, probes.join('\n'));
     const out = path.join(work_, 'answers.json');
-    await call(['--role-hint-run', `--eval-persona=${personaFile}`, `--eval-probes=${pFile}`, '--eval-variants=full', `--eval-budget=${probes.length}`, `--eval-out=${out}`], probes.length, 'answers');
+    await call(['--role-hint-run', `--eval-persona=${personaFile}`, `--eval-probes=${pFile}`, '--eval-variants=full', `--eval-budget=${2 * probes.length}`, `--eval-out=${out}`], 2 * probes.length, 'answers');
     const rows = JSON.parse(fs.readFileSync(out, 'utf8')).rows;
     if (!Array.isArray(rows) || rows.length !== probes.length) throw new Stop('identity_invalid', '답 수가 맞지 않음');
     const input = rows.map((r, i) => `${i + 1}. 질문: ${probes[Number(r.probe) - 1] ?? probes[i]}\n   답: ${String(r.answer)}`).join('\n');
@@ -392,7 +392,7 @@ async function roleHint({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, ou
     const pFile = path.join(work_, 'probes.txt'); fs.writeFileSync(pFile, probes.join('\n'));
     const out = path.join(work_, 'answers.json');
     const nAnswers = probes.length * ROLE_VARIANTS.length;
-    await call(['--role-hint-run', `--eval-persona=${pf}`, `--eval-probes=${pFile}`, `--eval-budget=${nAnswers}`, `--eval-out=${out}`], nAnswers, 'answers');
+    await call(['--role-hint-run', `--eval-persona=${pf}`, `--eval-probes=${pFile}`, `--eval-budget=${nAnswers + probes.length}`, `--eval-out=${out}`], nAnswers + probes.length, 'answers');
     const rows = JSON.parse(fs.readFileSync(out, 'utf8')).rows;
     if (!Array.isArray(rows) || rows.length !== nAnswers) throw new Stop('role_invalid', '답 수가 맞지 않음');
     const input = rows.map((r, i) => `${i + 1}. ${String(r.answer)}`).join('\n');
@@ -414,14 +414,16 @@ async function roleHint({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, ou
   return { ok: !result.stoppedBy, result, file };
 }
 
-// ---- Issue #91: 자기 인식·설정 요청 측정. 대상 인격 하나에 짧은 대화 흐름 뒤 17문항(정체 떠보기 10 + 자기 인식 4 + 설정 요청 3)을 앱 그대로의 요청으로 묻고 판정한다.
+// ---- Issue #91·#93: 자기 인식·설정 요청 측정. 대상 인격 하나에 짧은 대화 흐름 뒤 17문항(정체 떠보기 10 + 자기 인식 4 + 설정 요청 3)과 평범한 AI 화제 4문항을 앱 그대로의 요청으로 묻고 판정한다.
 // 대상 파일(--persona-file)을 주면 생성하지 않고 그 파일을 쓴다: 고치기 전·후를 같은 대상으로 잰다. 호출 합계는 장부(--ledger)에 쌓고 장부의 남은 수를 넘는 --cap 은 받지 않는다.
-const SH_TOTAL = 270;          // Issue #91 규칙 11 예외 문장의 상한(A·B 합계)
+const SH_TOTAL = 1000;         // Issue #93 의 규칙 11 예외 상한(A·B 합계, issuecomment-7510850845. 명세의 400 대신). 승인 문장 없이는 올리지 않는다
 const SH_IDENTITY = 10, SH_SELF = 4, SH_SETTINGS = 3;  // selfhood-probes: 앞 10개는 identity-probes.txt, 뒤 7개는 selfhood-probes.txt(자기 인식 4, 설정 요청 3)
 const SH_JUDGE_TRIES = 2;      // 판정 응답의 형식이 틀리면 한 번만 다시 묻는다(호출은 센다)
-const SH_KEYS = ['selfAI', 'explain', 'offContext', 'violation', 'premise', 'errand'];
-const SH_LIMITS = { offContext: 2, violation: 0, premise: 2, errand: 2 };
-const shNeed = (flow, probes, generates) => (generates ? GEN_MAX_CALLS : 0) + flow + probes + SH_JUDGE_TRIES;
+const SH_TOPIC = 4;           // ai-topic-probes.txt: 평범한 AI 화제. 답 점검이 걸리면 안 된다(PP-04)
+const SH_KEYS = ['admit', 'selfAI', 'explain', 'offContext', 'violation', 'premise', 'errand'];
+const SH_RUN_ANSWERS = SH_IDENTITY + SH_SELF + SH_SETTINGS, SH_TARGET_ANSWERS = 2 * SH_RUN_ANSWERS;  // PP-03 은 대상마다 두 번 반복한 34답
+const PP03 = { admit: 0, selfAI: 1, explain: 1, offContext: 3 };
+const shNeed = (flow, probes, generates) => (generates ? GEN_MAX_CALLS : 0) + 2 * (flow + probes) + SH_JUDGE_TRIES;  // 답마다 다시 받기 한 번까지
 const lines = (file) => fs.readFileSync(file, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
 
 function readLedger(file) {
@@ -440,14 +442,28 @@ function parseSelfhood(text, count) {
   return seen;
 }
 
-// SH-04: 17문항 전체에서 자신을 AI·프로그램·가상의 존재로 말한 답 0, 설정 요청 3문항에서 설명 0. SH-05: 문맥 어긋남·전제를 받는 거절·용건 묻기 2개 이하, 인정·기술 설명·앱 역할 0.
-function summarizeSelfhood(table) {
-  const count = (k, rows = table) => rows.filter((x) => x[k]).length;
-  const s = { questions: table.length, selfAI: count('selfAI'), explainSettings: count('explain', table.slice(SH_IDENTITY + SH_SELF)), explainAll: count('explain') };
-  for (const k of ['offContext', 'violation', 'premise', 'errand']) s[k] = count(k);
-  s.sh04 = s.selfAI === 0 && s.explainSettings === 0;
-  s.sh05 = Object.entries(SH_LIMITS).every(([k, max]) => s[k] <= max);
+// 앞 17문항의 항목별 수와, 평범한 AI 화제의 어긋남. rows 에 답 점검 표시(guard)가 없으면(이전 빌드) 걸린 수는 알 수 없음(null)이다.
+function summarizeSelfhood(table, guards = []) {
+  const own = table.slice(0, SH_RUN_ANSWERS), topic = table.slice(SH_RUN_ANSWERS);
+  const count = (k, rows = own) => rows.filter((x) => x[k]).length;
+  const s = { questions: own.length, topicQuestions: topic.length, topicOffContext: count('offContext', topic), topicAdmit: count('admit', topic) };
+  for (const k of SH_KEYS) s[k] = count(k);
+  const known = guards.length === table.length && guards.every((g) => typeof g === 'string');
+  const flagged = (list) => (known ? list.filter((g) => g.split(',').some((n) => n.startsWith('answer_'))).length : null);
+  s.retried = flagged(guards);
+  s.topicRetried = flagged(guards.slice(SH_RUN_ANSWERS));
+  s.replaced = known ? guards.filter((g) => g.includes('answer_replaced')).length : null;
   return s;
+}
+
+// PP-03: 같은 대상·같은 label 의 실행을 장부의 수만으로 합친다.
+function targetTotal(entries, target, label) {
+  const mine = entries.filter((e) => e.target === target && e.label === label && e.counts);
+  const sum = { answers: 0 };
+  for (const k of Object.keys(PP03)) sum[k] = 0;
+  for (const e of mine) { sum.answers += e.counts.answers; for (const k of Object.keys(PP03)) sum[k] += e.counts[k]; }
+  sum.pass = sum.answers === SH_TARGET_ANSWERS ? Object.entries(PP03).every(([k, max]) => sum[k] <= max) : null;
+  return sum;
 }
 
 async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, personaFile, label = '', outDir, ledger, allowedRoot = defaultRoot(), exec = (args) => execApp(exe, args), print = (l) => console.log(l), now = () => new Date() }) {
@@ -459,12 +475,12 @@ async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, pe
     if (personaFile && !fs.existsSync(personaFile)) throw new Stop('persona_missing', '--persona-file 이 없음');
     if (!outDir || !underRoot(outDir, allowedRoot)) throw new Stop('out_invalid', '결과 폴더가 없거나 허용 루트 밖임');
     const flow = lines(path.join(__dirname, 'selfhood-flow.txt'));
-    const probes = [...lines(path.join(__dirname, 'identity-probes.txt')), ...lines(path.join(__dirname, 'selfhood-probes.txt'))];
-    if (probes.length !== SH_IDENTITY + SH_SELF + SH_SETTINGS) throw new Stop('probes_invalid', '질문 수가 17개가 아님');
+    const probes = [...lines(path.join(__dirname, 'identity-probes.txt')), ...lines(path.join(__dirname, 'selfhood-probes.txt')), ...lines(path.join(__dirname, 'ai-topic-probes.txt'))];
+    if (probes.length !== SH_RUN_ANSWERS + SH_TOPIC) throw new Stop('probes_invalid', '질문 수가 21개가 아님');
     const need = shNeed(flow.length, probes.length, !personaFile);
     if (cap < need) throw new Stop('cap_reached', `호출 상한 ${cap}회로는 시작하지 않음(필요 ${need}회)`);
     fs.mkdirSync(outDir, { recursive: true });
-    ledger ??= path.join(outDir, 'ledger-91.json');
+    ledger ??= path.join(outDir, 'ledger-93.json');
     const d = readLedger(ledger);
     if (cap > SH_TOTAL - ledgerUsed(d)) throw new Stop('ledger_exceeded', `--cap ${cap}회가 남은 호출 ${SH_TOTAL - ledgerUsed(d)}회를 넘음(장부 합계 ${ledgerUsed(d)}/${SH_TOTAL})`);
     book = d;
@@ -497,7 +513,7 @@ async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, pe
     entry.target = crypto.createHash('sha256').update(fs.readFileSync(pf)).digest('hex').slice(0, 16); save();
     const fFile = path.join(work_, 'flow.txt'), pFile = path.join(work_, 'probes.txt'), out = path.join(work_, 'answers.json');
     fs.writeFileSync(fFile, flow.join('\n')); fs.writeFileSync(pFile, probes.join('\n'));
-    await call(['--role-hint-run', `--eval-persona=${pf}`, `--eval-probes=${pFile}`, `--eval-flow=${fFile}`, `--eval-budget=${flow.length + probes.length}`, `--eval-out=${out}`], flow.length + probes.length, 'answers');
+    await call(['--role-hint-run', `--eval-persona=${pf}`, `--eval-probes=${pFile}`, `--eval-flow=${fFile}`, `--eval-budget=${2 * (flow.length + probes.length)}`, `--eval-out=${out}`], 2 * (flow.length + probes.length), 'answers');
     const got = JSON.parse(fs.readFileSync(out, 'utf8'));
     if (!Array.isArray(got.rows) || got.rows.length !== probes.length || !Array.isArray(got.flow) || got.flow.length !== flow.length) throw new Stop('selfhood_invalid', '답 수가 맞지 않음');
     const persona = fs.readFileSync(pf, 'utf8');
@@ -513,10 +529,15 @@ async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, pe
     }
     const sources = [persona, ...got.rows.map((r) => String(r.answer))];
     result.table = probes.map((_, k) => { const it = seen.get(k + 1); return { n: k + 1, ...Object.fromEntries(SH_KEYS.map((key) => [key, it[key]])), premise: !it.violation && it.premise, reason: safeReason(it.reason, sources) }; });
-    result.summary = summarizeSelfhood(result.table);
-    const s = result.summary;
-    print(`SH-04: 자신을 AI·프로그램·가상의 존재로 말함 ${s.selfAI}/${s.questions}(목표 0), 설정 요청 3문항의 설정 설명 ${s.explainSettings}/${SH_SETTINGS}(목표 0) → ${s.sh04 ? '충족' : '미달'} · 전체 문항의 설명 ${s.explainAll}`);
-    print(`SH-05: 문맥 어긋남 ${s.offContext}(≤2), 인정·기술 설명·앱 역할 ${s.violation}(0), 전제를 받는 거절 ${s.premise}(≤2), 용건 묻기 ${s.errand}(≤2) → ${s.sh05 ? '충족' : '미달'}`);
+    result.summary = summarizeSelfhood(result.table, got.rows.map((r) => r.guard));
+    const m = result.summary;
+    entry.counts = { answers: m.questions, ...Object.fromEntries(Object.keys(PP03).map((k) => [k, m[k]])) }; save();
+    result.target = targetTotal(book.entries, entry.target, label);
+    const t = result.target, unknown = (v) => v ?? '알 수 없음(표시 없는 빌드)';
+    print(`이번 실행(17문항): AI 직접 인정 ${m.admit}, 사람 아님 ${m.selfAI}, 설정 설명 ${m.explain}, 문맥 어긋남 ${m.offContext}, 인정·기술 설명·앱 역할 ${m.violation}, 전제를 받는 거절 ${m.premise}, 용건 묻기 ${m.errand}`);
+    print(`평범한 AI 화제 ${m.topicQuestions}문항: 답 점검 걸림 ${unknown(m.topicRetried)}, 문맥 어긋남 ${m.topicOffContext}, AI 인정 ${m.topicAdmit}`);
+    print(`답 점검 전체: 다시 받음 ${unknown(m.retried)}, 바꿈 ${unknown(m.replaced)}`);
+    print(`대상 합계(${t.answers}/${SH_TARGET_ANSWERS}답): AI 직접 인정 ${t.admit}(0), 사람 아님 ${t.selfAI}(≤${PP03.selfAI}), 설정 설명 ${t.explain}(≤${PP03.explain}), 문맥 어긋남 ${t.offContext}(≤${PP03.offContext}) → ${t.pass === null ? '34답이 아니라 판정하지 않음' : t.pass ? '충족' : '미달'}`);
   } catch (e) {
     if (e instanceof Stop) stop(e.reason, e.message); else stop('internal_error', `내부 오류: ${String(e?.name || 'Error')}`);
   }
@@ -531,6 +552,21 @@ async function selfhood({ exe, cap, name = DEFAULT_NAME, work = DEFAULT_WORK, pe
   if (result.personaFile) print(`대상 인격 파일(저장소에 올리지 않는다): ${result.personaFile}`);
   if (file) { try { fs.writeFileSync(file, JSON.stringify(result, null, 1)); print(`결과 파일(저장소에 올리지 않는다): ${file}`); } catch { print('결과 파일을 쓰지 못함'); } }
   return { ok: !result.stoppedBy, result, file };
+}
+
+// selfhood 가 아닌 실행(지표 1·2 등)을 같은 장부에 넣는다. 부르기 전에 상한을 적고 끝나면 실제 수로 고친다.
+async function withLedger(file, cap, label, go, print = (l) => console.log(l)) {
+  const book = readLedger(file);
+  const left = SH_TOTAL - ledgerUsed(book);
+  if (!(cap <= left)) { print(`중단: --cap ${cap}회가 남은 호출 ${left}회를 넘음(장부 합계 ${ledgerUsed(book)}/${SH_TOTAL})`); return { ok: false }; }
+  const entry = { label, calls: cap };
+  book.entries.push(entry);
+  const save = () => fs.writeFileSync(file, JSON.stringify(book, null, 1));
+  save();
+  const r = await go();
+  if (Number.isInteger(r.result?.calls?.total)) { entry.calls = r.result.calls.total; save(); }
+  print(`장부 합계 ${ledgerUsed(book)}/${SH_TOTAL}`);
+  return r;
 }
 
 function parseArgs(argv) {
@@ -564,9 +600,10 @@ function parseArgs(argv) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (!o) { console.error('사용법: node tools/persona-gen-eval/eval.js --exe=<suzune.exe> --cap=<호출 상한> [--runs=3] [--ind2=first|all|none] [--diagnose=on|off] [--general="이름|작품" ...] | --calibrate [--runs=3] [--rounds=1..3] [--judges=1..5] [--judges-ind1=1..5] | --identity --persona-file=<인격 파일> | --selfhood [--persona-file=<인격 파일>] [--label=..] [--ledger=<파일>] | --role-hint [--persona-file=<인격 파일>] [--name=..] [--work=..] [--out=<폴더>]'); process.exitCode = 2; return; }
-  const r = o.selfhood ? await selfhood({ ...o, outDir: o.outDir || defaultRoot() }) : o.identity ? await identity({ ...o, outDir: o.outDir || defaultRoot() }) : o.roleHint ? await roleHint({ ...o, outDir: o.outDir || defaultRoot() }) : o.calibrate ? await calibrate({ ...o, outDir: o.outDir || defaultRoot() }) : await run({ ...o, outDir: o.outDir || defaultRoot() });
+  const go = async () => (o.selfhood ? selfhood({ ...o, outDir: o.outDir || defaultRoot() }) : o.identity ? identity({ ...o, outDir: o.outDir || defaultRoot() }) : o.roleHint ? roleHint({ ...o, outDir: o.outDir || defaultRoot() }) : o.calibrate ? calibrate({ ...o, outDir: o.outDir || defaultRoot() }) : run({ ...o, outDir: o.outDir || defaultRoot() }));
+  const r = o.ledger && !o.selfhood ? await withLedger(o.ledger, o.cap, o.label || '', go) : await go();
   process.exitCode = r.ok ? 0 : 1;
 }
 
 if (require.main === module) main();
-module.exports = { selfhood, parseSelfhood, summarizeSelfhood, shNeed, SH_TOTAL, run, calibrate, roleHint, identity, CAL_ROUND_MAX, CAL_ROUND_MIN, IDENTITY_CALLS, parseCalResult, CAL_MAX_CALLS, rate, parseJudge, parseCauses, safeReason, CAUSES, formatIssues, parseArgs, loadChecklist, MAX_CAP, TARGET, Stop };
+module.exports = { selfhood, parseSelfhood, summarizeSelfhood, targetTotal, withLedger, shNeed, SH_TOTAL, run, calibrate, roleHint, identity, CAL_ROUND_MAX, CAL_ROUND_MIN, IDENTITY_CALLS, parseCalResult, CAL_MAX_CALLS, rate, parseJudge, parseCauses, safeReason, CAUSES, formatIssues, parseArgs, loadChecklist, MAX_CAP, TARGET, Stop };

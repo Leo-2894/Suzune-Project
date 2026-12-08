@@ -627,8 +627,9 @@ public:
 
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
-        ChatResult r = send(input, !hits.empty());
-        for (size_t i = 0; i < hits.size(); ++i) r.meta.guard += (i ? "," : "") + hits[i];
+        ChatResult r = send(input, hits);
+        std::string names; for (size_t i = 0; i < hits.size(); ++i) names += (i ? "," : "") + hits[i];
+        if (!names.empty()) r.meta.guard = names + (r.meta.guard.empty() ? "" : "," + r.meta.guard);
         return r;
     }
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
@@ -707,10 +708,11 @@ private:
         text = printable(text); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
-    ChatResult send(const std::string& input, bool strip) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string());
+        std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
         std::string items = exampleItems(now, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -719,16 +721,23 @@ private:
             while (first < history_.size() && (history_.size() - first > kMaxHistoryMessages || bytes > kMaxContextBytes)) {
                 bytes -= history_[first].second.size() + history_[first + 1].second.size(); first += 2;
             }
-            for (size_t i = first; i < history_.size(); ++i)
+            for (size_t i = first; i < history_.size(); ++i) {
                 items += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
+                if (history_[i].first == "user") recent.push_back(history_[i].second);
+            }
         }
-        if (strip) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
-        items += "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
-        ChatResult res = call(system, items);
+        const answercheck::Context context = checkContext(hits, now.nonhuman, recent);
+        if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
+        const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
+        ChatResult res = checkedAnswer([&](const char* note) {
+            ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
+            if (!one.ok) return one;
+            splitMemory(one);
+            if (one.text.empty()) return failed({"response_empty"});
+            return one;
+        }, context);
         if (!res.ok) return res;
-        splitMemory(res);
         std::string& text = res.text;
-        if (text.empty()) return failed({"response_empty"});
         if (text.size() > kMaxReplyBytes) {
             size_t n = kMaxReplyBytes;
             while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;

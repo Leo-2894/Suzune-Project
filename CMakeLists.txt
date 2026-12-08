@@ -3,7 +3,8 @@ project(Suzune VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
-  add_compile_options(/W4 /WX /utf-8 /EHsc)
+  # /Zc:preprocessor: VS 2022(19.4x)의 기본 전처리기는 매크로 안의 raw 문자열을 깨뜨린다(Issue #93, GitHub Actions에서 드러났다)
+  add_compile_options(/W4 /WX /utf-8 /EHsc /Zc:preprocessor)
 endif()
 
 # WebView2 SDK(Microsoft.Web.WebView2 NuGet 패키지). 빌드(구성) 때 고정 버전을 받아 SHA-256 을 확인하고 정적 로더로 링크한다. 저장소에는 올리지 않는다.
@@ -59,6 +60,11 @@ set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
+# Issue #93: 입력 감지 확장, 답 점검, 다시 받기. 가짜 HTTP 계층만 쓴다. 측정 문항 파일을 읽는다.
+add_executable(answercheck_tests tests/answercheck_tests.cpp)
+target_compile_definitions(answercheck_tests PRIVATE PROBE_DIR="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval")
+add_test(NAME answercheck_tests COMMAND answercheck_tests)
+set_tests_properties(answercheck_tests PROPERTIES TIMEOUT 60)
 # 중요한 대화 기억: 저장 지시·거절·저장소·암호화 파일·요청 구성·/mem. 임시 폴더와 가짜 값, 가짜 HTTP 계층만 쓴다.
 add_executable(memory_tests tests/memory_tests.cpp)
 add_test(NAME memory_tests COMMAND memory_tests)
@@ -85,6 +91,11 @@ add_executable(zorder_tests tests/zorder_tests.cpp)
 target_link_libraries(zorder_tests PRIVATE user32 gdi32)
 add_test(NAME zorder_tests COMMAND zorder_tests)
 set_tests_properties(zorder_tests PROPERTIES TIMEOUT 60)
+# 항상 위 해제가 끝내 안 될 때 나중에 다시 푸는지(Issue #93). 숨긴 창만 써서 화면에 보이지 않는다.
+add_executable(zorder_release_tests tests/zorder_release_tests.cpp)
+target_link_libraries(zorder_release_tests PRIVATE user32 gdi32)
+add_test(NAME zorder_release_tests COMMAND zorder_release_tests)
+set_tests_properties(zorder_release_tests PROPERTIES TIMEOUT 60)
 # /fm 과 실제 오버레이: 끄면 오버레이의 항상 위가 매번 돌아오는지(실제 창. 검사 동안 시험 창이 잠깐씩 보인다).
 add_executable(fm_overlay_tests tests/fm_overlay_tests.cpp)
 target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs)
@@ -109,7 +120,13 @@ add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
 target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" PROMPTS_DIR="${CMAKE_SOURCE_DIR}/prompts" EVAL_CHECKLIST="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval/checklist.json")
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
+# 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
+set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests chat_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
+foreach(test dub_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
+# 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+  add_test(NAME header_deps COMMAND ${CMAKE_COMMAND} -DNINJA=${CMAKE_MAKE_PROGRAM} -DBUILD_DIR=${CMAKE_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/tests/header_deps.cmake)
+endif()

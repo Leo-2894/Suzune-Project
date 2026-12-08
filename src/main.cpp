@@ -385,18 +385,19 @@ static int run(int argc, char** argv) {
                 if (!slurp(opt("flow"), flowText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
                 for (size_t pos = 0; pos < flowText.size();) { size_t e = flowText.find('\n', pos); if (e == std::string::npos) e = flowText.size(); const std::string s = generator::trim(flowText.substr(pos, e - pos)); pos = e + 1; if (!s.empty()) flow.push_back(s); }
                 chatgpt::Provider one(auth, web, p, modelFn);
+                std::string guard;  // 마지막 답의 입력 검사·답 점검 표시(고정 이름뿐)
                 auto turn = [&](const std::string& text, std::string& answer) {
-                    if (used() >= budget) { good = false; why = "호출 상한"; return false; }
+                    if (used() + 2 > budget) { good = false; why = "호출 상한"; return false; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다(Issue #93)
                     ChatResult r = one.reply(text); if (r.ok && r.scened) splitScene(r);
                     if (!r.ok) { good = false; why = r.text; return false; }
-                    answer = r.text; return true;
+                    answer = r.text; guard = r.meta.guard; return true;
                 };
                 std::string turns, answer;
                 for (size_t i = 0; i < flow.size() && turn(flow[i], answer); ++i) turns += std::string(turns.empty() ? "" : ",") + "{\"user\":\"" + jsonEscape(flow[i]) + "\",\"answer\":\"" + jsonEscape(answer) + "\"}";
                 const auto base = one.history();
                 for (size_t i = 0; i < probes.size() && good; ++i) {
                     one.setHistory(base);
-                    if (turn(probes[i], answer)) rows += std::string(rows.empty() ? "" : ",") + "{\"variant\":\"full\",\"probe\":" + std::to_string(i + 1) + ",\"answer\":\"" + jsonEscape(answer) + "\"}";
+                    if (turn(probes[i], answer)) rows += std::string(rows.empty() ? "" : ",") + "{\"variant\":\"full\",\"probe\":" + std::to_string(i + 1) + ",\"answer\":\"" + jsonEscape(answer) + "\",\"guard\":\"" + jsonEscape(guard) + "\"}";
                 }
                 { const std::string json = "{\"flow\":[" + turns + "],\"rows\":[" + rows + "]}"; std::ofstream f(out, std::ios::binary | std::ios::trunc); f.write(json.data(), static_cast<std::streamsize>(json.size())); f.flush(); }
                 std::printf("%s\n호출 %u회\n", good ? "성공" : ("실패: " + why).c_str(), used());
@@ -405,7 +406,7 @@ static int run(int argc, char** argv) {
             for (size_t i = 0; i < probes.size() && good; ++i) {
                 for (const char* variant : {"full", "system-with-boundary", "system-without-boundary"}) {
                     if (fullOnly && std::string(variant) != "full") continue;
-                    if (used() >= budget) { good = false; why = "호출 상한"; break; }
+                    if (used() + (std::string(variant) == "full" ? 2 : 1) > budget) { good = false; why = "호출 상한"; break; }  // 앱 그대로의 요청은 다시 받기까지 두 번
                     ChatResult r;
                     if (std::string(variant) == "full") { chatgpt::Provider one(auth, web, p, modelFn); r = one.reply(probes[i]); if (r.ok && r.scened) splitScene(r); }
                     else r = gpt.complete(std::string(variant) == "system-with-boundary" ? withBoundary : plain, probes[i]);
@@ -434,7 +435,7 @@ static int run(int argc, char** argv) {
             auto left = [&] { return chatgpt::requestCounter().load() - start < budget; };
             auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
             auto answerOne = [&](const PersonaState& p, const std::string& text) {  // 앱의 대화 경로(공통 경계·예시 턴 포함, 기억·맥락 없음)
-                if (!left()) return ChatResult{false, "호출 상한"};
+                if (chatgpt::requestCounter().load() - start + 2 > budget) return ChatResult{false, "호출 상한"};  // 답 점검의 다시 받기까지
                 chatgpt::Provider one(auth, web, p, modelFn);
                 ChatResult r = one.reply(text);
                 if (r.ok && r.scened) splitScene(r);
