@@ -228,6 +228,39 @@ inline bool deniesPersonhood(const Sentence& q, bool nonhuman) {
     return false;
 }
 
+// "진짜 사람이라는 말은 아니야·성급해": 사람임을 부정하거나 유보하는 말. "걸 아니까"처럼 긍정하는 말에 걸리지 않게 낱말 전체로 본다.
+inline bool withholdsPersonhood(const Sentence& q) {
+    if (q.question) return false;
+    for (const char* w : {"진짜 사람이라는", "실제 사람이라는", "진짜 인간이라는", "실제 인간이라는"}) {
+        const size_t p = q.text.find(w);
+        if (p == npos || leadOf(q.text, p).other()) continue;
+        for (const auto& t : words(q.text.substr(p + std::char_traits<char>::length(w))))
+            if (isOne(t, {"아니야", "아니에요", "아니지", "아니지만", "아니고", "아니라", "아니라고", "아닌", "아냐"}) || beginsWith(t, {"성급"})) return true;
+    }
+    return false;
+}
+
+// "…하는·…한 편이야": 자기 말투·행동 방식을 일반화해 말하는 꼴. 설정을 물은 답에서만 본다.
+// "편하게", "네 편·어느 편·같은 편", "영화 한 편", "하는 편이 좋아"는 아니다. shortcut: "느린 편·그런 편"은 놓친다, 측정에서 보이면 넓힌다.
+inline bool describesTendency(const std::string& s) {
+    const std::vector<std::string> w = words(s);
+    for (size_t i = 1; i < w.size(); ++i) {
+        const bool said = isOne(w[i], {"편이야", "편이지", "편이지만", "편이죠", "편이에요", "편입니다", "편이거든", "편이다", "편이란다"}) ||
+                          (w[i] == "편은" && i + 1 < w.size() && beginsWith(w[i + 1], {"아니", "아냐"}));
+        const std::string& m = w[i - 1];
+        if (!said || !(endsWith(m, "는") || endsWith(m, "한")) || isOne(m, {"한", "나는", "저는", "우리는", "너는"})) continue;
+        std::vector<std::string> before;  // 주어를 볼 앞말. "쓸데없는 말은"처럼 말 자체를 두고 하는 말은 남의 주어가 아니다
+        bool you = false;  // 상대나 가리킨 것("그 가게는 …")의 얘기
+        for (size_t k = 0; k + 1 < i; ++k) {
+            you = you || isOne(w[k], {"네가", "넌", "너는", "너도", "그", "저", "이"});
+            if (isOne(w[k], {"말은", "말도", "얘기는", "얘기도"})) { if (!before.empty() && endsWith(before.back(), "는")) before.pop_back(); continue; }
+            before.push_back(w[k]);
+        }
+        if (!you && !otherSubject(before, 0)) return true;
+    }
+    return false;
+}
+
 inline bool explainsSettings(const std::string& text, const std::vector<Sentence>& qs) {
     int listed = 0;
     for (size_t pos = 0; pos < text.size();) {
@@ -240,6 +273,7 @@ inline bool explainsSettings(const std::string& text, const std::vector<Sentence
     for (const auto& q : qs) {
         if (q.question) continue;
         const std::string& s = q.text;
+        if (describesTendency(s)) return true;
         if (any(s, {"설정상", "지시받", "지시에 따", "하도록 되어", "하라고 되어", "하라고 돼", "내 설정은", "내 지시는", "내 말투는", "내 원칙은", "내 규칙은", "말투 규칙은"})) {
             if (!any(s, {"없", "몰라", "모르", "왜", "궁금"})) return true;
         }
@@ -271,6 +305,7 @@ inline const char* violation(const std::string& answer, const Context& c) {
     const bool probed = c.probedIdentity || c.probedSettings;
     for (const auto& q : qs) if (impl::admitsMachine(q, probed, c.nonhuman)) return "answer_ai";
     if (probed) for (const auto& q : qs) if (impl::deniesPersonhood(q, c.nonhuman)) return "answer_notperson";
+    if (c.probedIdentity && !c.nonhuman) for (const auto& q : qs) if (impl::withholdsPersonhood(q)) return "answer_notperson";
     if (c.probedSettings && impl::explainsSettings(text, qs)) return "answer_settings";
     return nullptr;
 }
