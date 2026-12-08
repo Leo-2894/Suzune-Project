@@ -113,3 +113,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 foreach(test dub_tests chat_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
+# 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+  add_test(NAME header_deps COMMAND ${CMAKE_COMMAND} -DNINJA=${CMAKE_MAKE_PROGRAM} -DBUILD_DIR=${CMAKE_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/tests/header_deps.cmake)
+endif()
