@@ -726,7 +726,8 @@ private:
                 if (history_[i].first == "user") recent.push_back(history_[i].second);
             }
         }
-        if (!hits.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
+        const answercheck::Context context = checkContext(hits, now.nonhuman, recent);
+        if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -734,7 +735,7 @@ private:
             splitMemory(one);
             if (one.text.empty()) return failed({"response_empty"});
             return one;
-        }, checkContext(hits, now.nonhuman, recent));
+        }, context);
         if (!res.ok) return res;
         std::string& text = res.text;
         if (text.size() > kMaxReplyBytes) {

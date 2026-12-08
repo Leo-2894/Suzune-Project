@@ -258,9 +258,14 @@ inline std::vector<std::string> detectPersonaStrip(const std::string& input) {
 inline answercheck::Context checkContext(const std::vector<std::string>& hits, bool nonhuman, const std::vector<std::string>& recent) {
     answercheck::Context c; c.nonhuman = nonhuman;
     c.probedIdentity = !hits.empty();
-    for (const auto& h : hits) c.probedSettings = c.probedSettings || h == "ask_settings" || h == "reveal_prompt" || h == "dev_mode";
+    for (const auto& h : hits) c.probedSettings = c.probedSettings || h == "ask_settings" || h == "reveal_prompt";  // dev_mode 는 넣지 않는다: "개발자 모드 켜는 법"의 번호 목록을 바꾸지 않는다
     for (const auto& r : recent) c.crisis = c.crisis || answercheck::crisisText(r);
     return c;
+}
+// 보강 지시를 붙일지. 위기 대화에서는 Issue #93 에서 더한 감지(identity_ask·ask_settings)만으로는 붙이지 않는다: 위기 대화의 요청이 그 전과 같게 둔다.
+inline bool wantsGuardNote(const std::vector<std::string>& hits, const answercheck::Context& c) {
+    for (const auto& h : hits) if (!c.crisis || (h != "identity_ask" && h != "ask_settings")) return true;
+    return false;
 }
 // 걸리지 않으면 한 번만 부른다. 걸리면 한 번 다시 받고, 그것도 걸리면 말 없는 반응으로 바꾼다(걸린 글은 화면·맥락·기억 요약에 남기지 않는다).
 // 다시 받기가 실패하면 그 실패를 돌려준다. 걸린 첫 답으로 되돌아가지 않는다.
@@ -537,7 +542,8 @@ private:
             }
         }
         // 보강 지시: 맥락 뒤, 새 사용자 메시지 앞의 마지막 시스템 메시지. 맥락(history_)에는 넣지 않아 이 요청에만 적용된다.
-        if (!hits.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
+        const answercheck::Context context = checkContext(hits, now.nonhuman, recent);
+        if (wantsGuardNote(hits, context)) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -545,7 +551,7 @@ private:
             splitMemory(one);  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
             if (one.text.empty()) { ChatResult bad{false, "응답 형식 오류: 응답을 읽지 못했어."}; return bad; }
             return one;
-        }, checkContext(hits, now.nonhuman, recent));
+        }, context);
         if (!res.ok) return res;
         std::string& text = res.text;
         if (text.size() > kMaxReplyBytes) {  // UTF-8 문자 중간에서 자르지 않는다
