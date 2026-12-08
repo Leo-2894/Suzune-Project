@@ -59,7 +59,6 @@ inline bool utf8Name(const fs::path& p, std::string& out) {  // 짝이 맞지 �
 inline Character load(const std::string& id, const fs::path& file, bool builtin) {
     Character c; c.id = id; c.builtin = builtin; c.user = !builtin;
     c.persona = loadPersonaFile(file);
-    if (builtin) c.persona.selfhood = false;  // 내장(예시) 캐릭터의 요청은 그대로 둔다(Issue #91)
     c.name = c.persona.ok() ? displayName(c.persona.name) : id;
     if (c.persona.err == PersonaState::Err::NotFound && !builtin) c.problem = "persona.txt 파일이 없어.";
     else if (!c.persona.ok()) c.problem = personaErrorText(c.persona.err);

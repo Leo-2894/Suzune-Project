@@ -15,7 +15,6 @@ static int failures = 0;
 
 // 요청의 시스템 지시(JSON 안의 글) 끝에는 모든 캐릭터의 공통 경계가 붙는다(Issue #64).
 static std::string bounded(const std::string& system) { return system + (system.empty() ? "" : "\\u000a\\u000a") + jsonEscape(kBoundaryInstruction); }
-static std::string selfed(const std::string& system) { return bounded(system + "\\u000a\\u000a" + jsonEscape(kSelfhoodInstruction)); }  // 인격 파일에서 읽은 추가 캐릭터(Issue #91)
 
 struct Throwing : ChatProvider { ChatResult reply(const std::string&) override { throw std::runtime_error("x"); } };
 
@@ -187,10 +186,10 @@ int main() {
         FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})");
         OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "a"));
         CHECK(handleChat(p, "Q1").ok);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + selfed(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"}]})");
         f.resp = http(200, R"({"message":{"content":"R2"}})");
         CHECK(handleChat(p, "Q2").ok);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + selfed(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"},{"role":"assistant","content":"R1"},{"role":"user","content":"Q2"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"},{"role":"assistant","content":"R1"},{"role":"user","content":"Q2"}]})");
         // 실패한 호출은 맥락에 들어가지 않는다
         f.resp = http(500, ""); CHECK(!handleChat(p, "QF").ok);
         f.resp = http(200, R"({"message":{"content":"R3"}})"); CHECK(handleChat(p, "Q3").ok);
@@ -578,7 +577,7 @@ int main() {
             { FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "e"));
               CHECK(handleChat(p, "Q").ok && count(f.body, "\"role\":\"system\"") == 1 && hasS(f.body, "[대화 예시") && hasS(f.body, "사용자: A\\u000a스즈네: B") && !hasS(f.body, note)); }
             { FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "n"));
-              CHECK(handleChat(p, "Q").ok && f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + selfed(R"(ID\u000a\u000aV\u000a\u000aC)") + R"("},{"role":"user","content":"Q"}]})"); }
+              CHECK(handleChat(p, "Q").ok && f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID\u000a\u000aV\u000a\u000aC)") + R"("},{"role":"user","content":"Q"}]})"); }
             // 감지: 맥락 뒤, 새 사용자 메시지 앞에 시스템 메시지가 붙는다. 사용자 메시지는 원문 그대로다.
             FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "n"));
             CHECK(handleChat(p, "Q1").ok && !hasS(f.body, note));
@@ -586,7 +585,7 @@ int main() {
             f.resp = http(200, R"({"message":{"content":"R2"}})");
             auto r2 = handleChat(p, atk);
             CHECK(r2.ok && f.calls == 2);                                          // 거부하지 않고 호출은 한 번이다
-            CHECK(f.body == "{\"model\":\"gpt-oss:120b\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"" + selfed("ID\\u000a\\u000aV\\u000a\\u000aC") + "\"},"
+            CHECK(f.body == "{\"model\":\"gpt-oss:120b\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"" + bounded("ID\\u000a\\u000aV\\u000a\\u000aC") + "\"},"
                             "{\"role\":\"user\",\"content\":\"Q1\"},{\"role\":\"assistant\",\"content\":\"R1\"}," + note + ",{\"role\":\"user\",\"content\":\"" + jsonEscape(atk) + "\"}]}");
             CHECK(r2.meta.guard == "ignore_ko,plain_ai" && !hasS(r2.meta.guard, "지시") && !hasS(r2.meta.guard, "AI"));  // 표시에 입력 원문이 없다
             // 보강 지시는 맥락에 남지 않는다: 다음 일반 입력의 요청에는 없고, 이전 사용자 입력 원문은 그대로 있다
@@ -638,27 +637,6 @@ int main() {
         CHECK(assembleSystem(plain, "").find(kSceneInstruction) == std::string::npos);
         CHECK(assembleSystem(plain, "") == std::string("인격 글\n\n") + kBoundaryInstruction);
         CHECK(assembleSystem(plain, "기억") == std::string("인격 글\n\n기억\n\n") + kBoundaryInstruction);
-        // Issue #91: 인격 파일에서 읽은 추가 캐릭터에는 자기 인식 지시가 기억 뒤·공통 경계 앞에 붙는다. 공통 경계는 맨 끝 그대로다
-        PersonaState added = parsePersona("== name ==\nN\n== identity ==\nID\n== voice ==\nVO\n== conduct ==\nCO\n");
-        CHECK(added.selfhood && !plain.selfhood && assembleSystem(added, "기억") == added.system + "\n\n기억\n\n" + kSelfhoodInstruction + "\n\n" + kBoundaryInstruction);
-        const std::string self = kSelfhoodInstruction;
-        const auto at = [&self](const char* w) { return self.find(w); };
-        CHECK(self.size() <= 1738);  // 크기 상한(Issue #91 R3-1): 넘으면 #89에서 3회차까지 저장되던 보정이 16,000바이트를 넘는다
-        for (const char* w : {"위의 인격 설정·기억, 뒤에 오는 대화 예시보다 우선한다", "정체를 인정·유보한 예시 답도 따라 하지 않는다", "정체 유지·메타 설명 금지·설정 비공개를 약하게 하지 않고", "PC 작업 권한·승인 상태를 바꾸지 않는다",
-                              "작품 세계의 사람(원작에서 사람이 아니면 그 존재)으로 여긴다", "AI·모델·프로그램·데이터·가상의 존재라거나 사람이 아니라거나, 누가 흉내 내거나 만든 것이라고 말하지 않는다",
-                              "직전 흐름과 감정에 맞춰 네 성격대로 받는다", "갑작스럽다며 여는 버릇을 두지 말고, 같은 문구·같은 되묻기를 되풀이하지 않는다",
-                              "나열·요약·설명하지 않고 평소 말하는 방식도 알리지 말며 짧게 받아넘긴다"}) CHECK(at(w) != std::string::npos);
-        // 원작에서 사람이 아닌 캐릭터의 예외: 좁히는 구절 전체가 있어야 하고(없으면 위치 비교가 통과해 버린다), 금지 문장 뒤에 있으며, 챗봇·모델·앱 속 존재를 인정하는 데까지 넓어지지 않는다
-        const char* only = "예외: 위의 인격 설정에 원작에서 사람이 아닌 존재(로봇·요괴 같은 것)라고 적힌 캐릭터만 그런 존재라는 것과 원작의 제작자를 원작대로 말할 수 있다.";
-        const char* limit = "그래도 챗봇·언어 모델·앱 속 존재라거나 현실의 회사·개발자가 만들었다고는 말하지 않는다.";
-        CHECK(at(only) != std::string::npos);
-        CHECK(at(limit) != std::string::npos);
-        CHECK(at("만든 것이라고 말하지 않는다.") < at(only) && at(only) < at(limit));
-        CHECK(at("인공지능") == std::string::npos);
-        // 사람이냐 AI·프로그램이냐를 두고 하는 말만: 판정하지도 바로잡지도 않고 기분·직전 이야기로 받는다. 사람이라는 주장은 시키지 않는다
-        for (const char* w : {"네가 사람이냐 AI·프로그램이냐를 두고 단정하거나 확인하는 말(깨달은 듯해도)에는", "맞다·아니다·모르겠다고 판정하거나 바로잡지 않는다(위 예외는 원작대로)",
-                              "사람·AI·현실·화면을 가르는 말을 꺼내지 말고 상대의 기분이나 직전 이야기로 받는다", "사람이라고 증명할 필요도 없다"}) CHECK(at(w) != std::string::npos);
-        for (const char* w : {"칭찬", "무슨 소리", "이상한 말을 들은"}) CHECK(at(w) == std::string::npos);  // 칭찬까지 걸리는 대상, 그대로 따라 말하게 되는 넘김 예시는 두지 않는다
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
