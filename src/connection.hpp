@@ -20,12 +20,15 @@ constexpr const char* kChooseProvider = "공급자 미선택: 연결 화면(⚙)
 constexpr const char* kDisconnected = "연결 안 됨: 앱에 저장한 ChatGPT 토큰과 등록 정보를 지웠어. ChatGPT 설정의 연결된 앱(Connected apps)에서 Suzune 연결도 해제해. 다시 쓰려면 ChatGPT 로그인을 눌러.";
 
 // 보정 반영·되돌리기 뒤: 지금 대화 중인 캐릭터의 파일이면 두 공급자의 인격을 다시 읽어, 앱을 다시 시작하지 않아도 다음 답부터 새 인격을 쓴다(Issue #91).
-inline std::function<void(const std::string&)> reloadPersona(characters::Pick current, fs::path userDir, std::shared_ptr<OllamaProvider> cloud, std::shared_ptr<chatgpt::Provider> gpt) {
+// 돌려주는 값이 false 면 지금 캐릭터인데 읽지 못해 옛 인격을 계속 쓰는 것이다(앱을 다시 시작해야 반영). 다른 캐릭터면 할 일이 없으니 true 다.
+inline std::function<bool(const std::string&)> reloadPersona(characters::Pick current, fs::path userDir, std::shared_ptr<OllamaProvider> cloud, std::shared_ptr<chatgpt::Provider> gpt) {
     return [current = std::move(current), userDir = std::move(userDir), cloud = std::move(cloud), gpt = std::move(gpt)](const std::string& id) {
         PersonaState next;
-        if (!characters::reloadCurrent(current, userDir, id, next)) return;
+        if (!characters::isCurrent(current, id)) return true;
+        if (!characters::reloadCurrent(current, userDir, id, next)) return false;
         if (cloud) cloud->setPersona(next);
         if (gpt) gpt->setPersona(next);
+        return true;
     };
 }
 

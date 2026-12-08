@@ -171,6 +171,18 @@ async function main() {
     await reopenPoints('3회차 뒤');
     await shot('7-third-round-reopened');
 
+    // 서버가 다시 읽기에 실패했다고 하면(restart) 완료 칸은 반영됐다고 하지 않고 다시 시작을 말한다(Issue #91). 응답 값만 바꿔 넣는다.
+    await ev('(() => { window.__realFetch = window.fetch; window.fetch = async (u, o) => { const r = await window.__realFetch(u, o); if (!/calibration\\/finish/.test(String(u))) return r; const j = await r.json(); j.restart = true; return new Response(JSON.stringify(j), { status: r.status }); }; return true; })()');
+    await waitFor('!document.querySelector("#calibration-restart").disabled', 4000);
+    await click('#calibration-restart');
+    await waitFor('document.querySelector("#calibration-done").hidden === true && !document.querySelector("#calibration-item").hidden', 8000);
+    await gradeRound([]);
+    await waitFor('!document.querySelector("#calibration-done").hidden && !document.querySelector("#calibration-restart").hidden', 15000);  // 숨은 칸의 앞 제목을 읽지 않는다
+    const stale = await txt('#calibration-done-text');
+    check('다시 읽기 실패(restart)면 완료 칸이 다시 시작을 말하고 다음 답부터라고 하지 않음', /앱을 다시 시작해야 반영돼/.test(stale) && !/다음 답부터/.test(stale));
+    await shot('8-restart-needed');
+    await ev('window.fetch = window.__realFetch; true');
+
     // 다른 캐릭터로 열면 앞 완료 칸이 남지 않는다(캐릭터 추가 직후의 '보정 대화 시작' 경로)
     await click('#calibration-close');
     await ev('(() => { const b = document.querySelector("#calibrate-new"); b.dataset.id = "다른이"; b.click(); return true; })()');

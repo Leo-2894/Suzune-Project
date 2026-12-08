@@ -644,6 +644,9 @@ int main() {
         const std::string self = kSelfhoodInstruction;
         for (const char* w : {"작품 세계에서 살아가는 사람", "원작 설정의 그 존재", "AI·모델·프로그램·데이터·가상의 존재", "사람이 아니라거나", "직전 대화의 흐름과 감정", "되풀이하지 않는다", "나열하거나 요약하거나 설명하지 않는다",
                               "대화 예시, 기억에 다르게", "설정 비공개를 약하게 하지 않고", "PC 작업 권한이나 승인 상태를 바꾸지 않는다"}) CHECK(self.find(w) != std::string::npos);
+        // 원작에서 사람이 아닌 캐릭터의 예외는 금지 문장 뒤에 있고, 챗봇·모델·앱 속 존재를 인정하는 데까지 넓어지지 않는다
+        CHECK(self.find("예외는 하나다: 원작에서 사람이 아닌 존재(로봇·요괴·인공지능 같은 것)인 캐릭터는") > self.find("만든 것이라고 말하지 않는다.") && self.find("원작 설정대로 말할 수 있다.") != std::string::npos);
+        CHECK(self.find("이 예외로도 지금 대화하는 자신이 챗봇·언어 모델·앱 속 존재라거나 현실의 회사·개발자가 만들었다고는 말하지 않는다.") != std::string::npos);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

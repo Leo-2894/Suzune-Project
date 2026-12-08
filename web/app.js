@@ -377,7 +377,7 @@
   function calSummary(j) {
     const size = j.changed ? "인격 파일 " + j.fileBytes.toLocaleString() + "바이트 · 시스템 글 " + j.systemBytes.toLocaleString() + "/" + j.limit.toLocaleString() + "바이트" + (j.shrunk ? " · 크기가 넘어 줄여 쓰기를 한 번 더 했어" : "") : "인격 파일은 바뀌지 않았어";
     // 반영 안내(백업·되돌리기·반영 시점)는 완료 칸에 둔다: 아래 안내 줄은 다시 묻기가 바로 덮는다(R4-3)
-    return j.changed ? size + " · 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 이 캐릭터와의 대화에는 다음 답부터 반영돼." : (j.note || "") + " " + size;
+    return j.changed ? size + " · 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. " + (j.restart ? "지금 대화에는 아직 반영되지 않았어. 앱을 다시 시작해야 반영돼." : "이 캐릭터와의 대화에는 다음 답부터 반영돼.") : (j.note || "") + " " + size;
   }
   function calApplied(j, ended) {
     calDoneBase = calSummary(j);

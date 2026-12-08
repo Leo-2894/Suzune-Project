@@ -204,9 +204,12 @@ inline PersonaState callPersona(const Pick& p) {
     return s;
 }
 
+// 이 id 의 파일이 지금 대화 중인 추가 캐릭터의 것인가.
+inline bool isCurrent(const Pick& current, const std::string& id) { return !current.choose && current.character.user && sameId(current.character.id, id); }
+
 // 실행 중에 지금 캐릭터의 인격 파일이 바뀌었을 때(보정 반영·되돌리기, Issue #91) 다시 읽는다. 지금 캐릭터가 아니거나 읽지 못하면 false 이고 쓰던 인격을 그대로 둔다.
 inline bool reloadCurrent(const Pick& current, const fs::path& userDir, const std::string& id, PersonaState& out) {
-    if (current.choose || !current.character.user || userDir.empty() || !sameId(current.character.id, id)) return false;
+    if (!isCurrent(current, id) || userDir.empty()) return false;
     Pick p = current;
     p.character = load(current.character.id, userDir / fs::u8path(current.character.id) / L"persona.txt", false);
     p.character.voice = current.character.voice;
