@@ -91,6 +91,11 @@ add_executable(zorder_tests tests/zorder_tests.cpp)
 target_link_libraries(zorder_tests PRIVATE user32 gdi32)
 add_test(NAME zorder_tests COMMAND zorder_tests)
 set_tests_properties(zorder_tests PROPERTIES TIMEOUT 60)
+# 항상 위 해제가 끝내 안 될 때 나중에 다시 푸는지(Issue #93). 숨긴 창만 써서 화면에 보이지 않는다.
+add_executable(zorder_release_tests tests/zorder_release_tests.cpp)
+target_link_libraries(zorder_release_tests PRIVATE user32 gdi32)
+add_test(NAME zorder_release_tests COMMAND zorder_release_tests)
+set_tests_properties(zorder_release_tests PROPERTIES TIMEOUT 60)
 # /fm 과 실제 오버레이: 끄면 오버레이의 항상 위가 매번 돌아오는지(실제 창. 검사 동안 시험 창이 잠깐씩 보인다).
 add_executable(fm_overlay_tests tests/fm_overlay_tests.cpp)
 target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs)
@@ -118,7 +123,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
+foreach(test dub_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
