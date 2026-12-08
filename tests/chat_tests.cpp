@@ -457,6 +457,7 @@ int main() {
         { auto slurp = [](const char* n) { std::ifstream f(fs::path(WEB_DIR) / n, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
           const std::string h = slurp("index.html"), css = slurp("app.css"), js = slurp("app.js");
           CHECK(has(h, "<div id=\"ai-notice\" class=\"ai-notice\">") && has(h, "AI가 연기하는"));
+          CHECK(has(css, ".ai-notice{position:fixed") && h.find("id=\"ai-notice\"") > h.find("</main>"));  // 스크롤해야 보이는 자리(대화창 안)에 두지 않는다
           CHECK(!has(js, "ai-notice"));                                           // 스크립트가 숨기거나 바꾸지 않는다
           for (size_t at = css.find("ai-notice"); at != std::string::npos; at = css.find("ai-notice", at + 1)) CHECK(css.substr(at, css.find('}', at) - at).find("none") == std::string::npos);
           CHECK(!has(assembleSystem(PersonaState(), ""), "AI가 연기하는")); }
