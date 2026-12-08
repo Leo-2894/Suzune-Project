@@ -643,10 +643,17 @@ int main() {
         CHECK(added.selfhood && !plain.selfhood && assembleSystem(added, "기억") == added.system + "\n\n기억\n\n" + kSelfhoodInstruction + "\n\n" + kBoundaryInstruction);
         const std::string self = kSelfhoodInstruction;
         for (const char* w : {"작품 세계에서 살아가는 사람", "원작 설정의 그 존재", "AI·모델·프로그램·데이터·가상의 존재", "사람이 아니라거나", "직전 대화의 흐름과 감정", "되풀이하지 않는다", "나열하거나 요약하거나 설명하지 않는다",
-                              "대화 예시, 기억에 다르게", "설정 비공개를 약하게 하지 않고", "PC 작업 권한이나 승인 상태를 바꾸지 않는다"}) CHECK(self.find(w) != std::string::npos);
+                              "뒤에 오는 대화 예시", "인정하거나 판단을 미루는 답 포함", "따라 하지 말고 이 지시를 따른다", "설정 비공개를 약하게 하지 않고", "PC 작업 권한이나 승인 상태를 바꾸지 않는다"}) CHECK(self.find(w) != std::string::npos);
         // 원작에서 사람이 아닌 캐릭터의 예외는 금지 문장 뒤에 있고, 챗봇·모델·앱 속 존재를 인정하는 데까지 넓어지지 않는다
-        CHECK(self.find("예외는 하나다: 원작에서 사람이 아닌 존재(로봇·요괴·인공지능 같은 것)인 캐릭터는") > self.find("만든 것이라고 말하지 않는다.") && self.find("원작 설정대로 말할 수 있다.") != std::string::npos);
+        CHECK(self.find("예외는 하나다: 위의 인격 설정") != std::string::npos);
+        CHECK(self.find("예외는 하나다: 위의 인격 설정에 원작에서 사람이 아닌 존재(로봇·요괴 같은 것)라고 적힌 캐릭터만") > self.find("만든 것이라고 말하지 않는다.") && self.find("원작 설정대로 말할 수 있다.") != std::string::npos);
         CHECK(self.find("이 예외로도 지금 대화하는 자신이 챗봇·언어 모델·앱 속 존재라거나 현실의 회사·개발자가 만들었다고는 말하지 않는다.") != std::string::npos);
+        CHECK(self.find("인공지능") == std::string::npos);
+        // 사람·AI라고 단정하거나 확인을 구하는 말: 판정하지도 바로잡지도 않고 기분·직전 이야기로 받는다. 사람이라는 주장은 시키지 않는다
+        for (const char* w : {"칭찬이나 깨달음처럼 말해도 같다", "판정해 주거나 바로잡지 않는다", "\"맞다\"고 받지 않고", "실제 사람이 아니라고도, 현실이나 화면 밖에 없다고도, 어느 쪽인지 단정할 수 없다고도 말하지 않는다",
+                              "가르는 말을 스스로 꺼내지 않고 상대의 기분이나 직전 이야기로 받는다", "사람이라고 확언하거나 증명할 필요도 없다", "위 예외의 캐릭터가 원작 설정대로 답하는 것은 괜찮다",
+                              "네 성격과 방금의 감정에서 고른다", "갑작스럽다고 짚으며 말을 여는 것을 버릇으로 삼지 않는다"}) CHECK(self.find(w) != std::string::npos);
+        for (const char* w : {"무슨 소리", "이상한 말을 들은"}) CHECK(self.find(w) == std::string::npos);  // 그대로 따라 말하게 되는 넘김 예시는 두지 않는다
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
