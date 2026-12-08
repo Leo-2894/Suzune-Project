@@ -31,7 +31,8 @@ inline void CALLBACK releaseLater(HWND h, UINT, UINT_PTR id, DWORD) {
 }
 inline bool setTopmost(HWND h, bool on) {
     if (on) RemovePropW(h, kReleasePending);
-    for (int attempt = 0; attempt < (on ? kAttempts : kReleaseAttempts) && IsWindow(h); ++attempt) {
+    const int attempts = on ? kAttempts : GetPropW(h, kReleasePending) ? 1 : kReleaseAttempts;  // 이미 남은 창의 재시도는 한 번만(창 스레드를 오래 잡지 않게)
+    for (int attempt = 0; attempt < attempts && IsWindow(h); ++attempt) {
         if (attempt) { Sleep(1); if (on) SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, flags); }
         SetWindowPos(h, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, flags);
         if (isTopmost(h) == on) { if (!on) RemovePropW(h, kReleasePending); return true; }

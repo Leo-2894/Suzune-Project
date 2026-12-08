@@ -34,6 +34,7 @@ int main() {
     const double ms = since(start);
     std::printf("해제가 끝내 안 될 때: 시도 %d번, %.0f ms\n", refused, ms);
     CHECK(refused == 20 && zorder::isTopmost(h) && ms < 2000);
+    refused = 0; CHECK(!zorder::setTopmost(h, false)); CHECK(refused == 1);  // 이미 남은 창의 재시도는 한 번만(오버레이 타이머가 창 스레드를 오래 잡지 않게)
     pump(600); CHECK(zorder::isTopmost(h));          // 거부하는 동안에는 남는다
     refuse = false; pump(800); CHECK(!zorder::isTopmost(h));
 
