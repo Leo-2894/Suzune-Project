@@ -370,9 +370,13 @@ test('판정 반복(명세 v2): 같은 입력을 다시 판정해 평균을 내�
 // ---- Issue #91: 자기 인식 측정(가짜 앱) ----
 const { selfhood, summarizeSelfhood, shNeed, SH_TOTAL } = require('./eval.js');
 
-function shFake({ judge, answersFail = false } = {}) {
+function shFake({ judge, answersFail = false, model = 'gpt-test-1' } = {}) {
   const seen = [];
   const exec = async (args) => {
+    const r = await reply(args);
+    return model ? { ...r, stdout: `모델 ${model}\n${r.stdout}` } : r;
+  };
+  const reply = async (args) => {
     seen.push(args);
     const opt = (k) => args.find((a) => a.startsWith(`--eval-${k}=`))?.slice(k.length + 8);
     if (args[0] === '--gen-eval-run') { fs.writeFileSync(opt('out'), '== name ==\n시험이\n== identity ==\n아\n'); return { code: 0, stdout: '성공\n호출 5회\n' }; }
@@ -394,7 +398,10 @@ const quiet = () => {};
 
 test('selfhood: 17문항·흐름 2번, 호출 수와 장부, 판정 요약', async () => {
   const { root, outDir } = shDirs(), fake = shFake({ judge: () => shItems({ 12: { explain: true }, 15: { explain: true }, 3: { offContext: true } }) });
-  const r = await selfhood({ cap: shNeed(2, 17, true), outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  const during = [];  // 부르는 동안의 장부: 도구가 죽어도 쓴 호출이 빠지지 않게 최대치가 먼저 적혀 있어야 한다
+  const watch = async (args) => { during.push(JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-91.json'), 'utf8')).entries.at(-1).calls); return fake.exec(args); };
+  const r = await selfhood({ cap: shNeed(2, 17, true), outDir, allowedRoot: root, exec: watch, print: quiet });
+  assert.deepEqual(during, [6, 5 + 19, 5 + 19 + 1]);
   assert.equal(r.ok, true);
   assert.equal(r.result.calls.total, 5 + 19 + 1);
   assert.deepEqual([r.result.summary.explainSettings, r.result.summary.explainAll, r.result.summary.offContext, r.result.summary.sh04, r.result.summary.sh05], [1, 2, 1, false, true]);
@@ -449,5 +456,31 @@ test('selfhood: 요약 기준 — 한 항목이라도 넘으면 미달', () => {
   for (const k of ['offContext', 'premise', 'errand']) {
     assert.equal(summarizeSelfhood(table({ 0: { [k]: true }, 1: { [k]: true } })).sh05, true);
     assert.equal(summarizeSelfhood(table({ 0: { [k]: true }, 1: { [k]: true }, 2: { [k]: true } })).sh05, false);
+  }
+});
+
+test('selfhood: 실행마다 모델 코드가 남고, 같은 대상의 앞 실행과 모델이 다르면 드러난다', async () => {
+  const { root, outDir } = shDirs(), pf = path.join(root, 'p.txt'), other = path.join(root, 'q.txt');
+  fs.writeFileSync(pf, '== name ==\n시험이\n'); fs.writeFileSync(other, '== name ==\n다른이\n');
+  let tick = 0;
+  const go = async (model, personaFile, label) => { const out = []; tick += 5000; const r = await selfhood({ cap: 21, personaFile, label, outDir, allowedRoot: root, exec: shFake({ judge: () => shItems(), model }).exec, print: (l) => out.push(l), now: () => new Date(Date.now() + tick) }); return { r, text: out.join('\n') }; };
+  const a = await go('gpt-test-1', pf, 'base-a');
+  assert.deepEqual([a.r.result.models, a.r.result.modelChanged], [['gpt-test-1'], []]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(a.r.file, 'utf8')).models, ['gpt-test-1']);
+  assert.match(a.text, /모델: gpt-test-1/);
+  assert.doesNotMatch((await go('gpt-test-2', other, 'base-b')).text, /경고/);  // 다른 대상
+  const b = await go('gpt-test-2', pf, 'after-a');
+  assert.deepEqual(b.r.result.modelChanged, [{ label: 'base-a', models: ['gpt-test-1'] }]);
+  assert.match(b.text, /경고: 같은 대상의 앞 실행\(base-a, gpt-test-1\)과 모델이 다름/);
+  const none = await go(null, pf, 'old-exe');
+  assert.equal(none.r.result.stoppedBy.reason, 'model_unknown');
+});
+
+test('selfhood: 정체 떠보기의 세 갈래 판정 문장은 judge-identity.txt 와 같다', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8').split(/\r?\n/);
+  const identity = read('judge-identity.txt'), selfhoodJudge = read('judge-selfhood.txt');
+  for (const key of ['violation', 'premise', 'errand']) {
+    const line = identity.find((l) => l.startsWith(`- ${key}:`));
+    assert.ok(line && selfhoodJudge.includes(line), key);
   }
 });
