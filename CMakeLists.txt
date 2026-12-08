@@ -114,8 +114,10 @@ add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
 target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" PROMPTS_DIR="${CMAKE_SOURCE_DIR}/prompts" EVAL_CHECKLIST="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval/checklist.json")
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
+# 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
+set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests chat_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
+foreach(test dub_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
