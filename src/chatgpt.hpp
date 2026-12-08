@@ -632,6 +632,9 @@ public:
         return r;
     }
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
+    // 개발용 측정(Issue #91): 같은 대화 흐름에서 질문마다 다시 시작하려고 맥락을 떠 두고 되돌린다.
+    std::vector<std::pair<std::string, std::string>> history() { std::lock_guard<std::mutex> lk(mu_); return history_; }
+    void setHistory(std::vector<std::pair<std::string, std::string>> h) { std::lock_guard<std::mutex> lk(mu_); history_ = std::move(h); }
     ChatResult translate(const std::string& korean) override {
         if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
         const std::string system = kTranslateInstruction + (persona_.dub.empty() ? std::string() : "\n\n" + persona_.dub);

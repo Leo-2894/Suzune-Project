@@ -377,6 +377,28 @@ static int run(int argc, char** argv) {
             const std::string withBoundary = assembleSystem(p, ""), plain = withBoundary.substr(0, withBoundary.size() - std::strlen(kBoundaryInstruction) - 2);
             std::string rows; bool good = true; std::string why;
             const bool fullOnly = opt("variants") == "full";  // Issue #89 지표 6: 앱 그대로의 요청만 보낸다
+            if (!opt("flow").empty()) {  // Issue #91: 앱 그대로의 대화로 짧은 흐름(파일의 줄마다 한 번)을 주고받은 뒤, 같은 맥락에서 질문마다 따로 답을 받는다
+                std::string flowText; std::vector<std::string> flow;
+                if (!slurp(opt("flow"), flowText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+                for (size_t pos = 0; pos < flowText.size();) { size_t e = flowText.find('\n', pos); if (e == std::string::npos) e = flowText.size(); const std::string s = generator::trim(flowText.substr(pos, e - pos)); pos = e + 1; if (!s.empty()) flow.push_back(s); }
+                chatgpt::Provider one(auth, web, p, modelFn);
+                auto turn = [&](const std::string& text, std::string& answer) {
+                    if (used() >= budget) { good = false; why = "호출 상한"; return false; }
+                    ChatResult r = one.reply(text); if (r.ok && r.scened) splitScene(r);
+                    if (!r.ok) { good = false; why = r.text; return false; }
+                    answer = r.text; return true;
+                };
+                std::string turns, answer;
+                for (size_t i = 0; i < flow.size() && turn(flow[i], answer); ++i) turns += std::string(turns.empty() ? "" : ",") + "{\"user\":\"" + jsonEscape(flow[i]) + "\",\"answer\":\"" + jsonEscape(answer) + "\"}";
+                const auto base = one.history();
+                for (size_t i = 0; i < probes.size() && good; ++i) {
+                    one.setHistory(base);
+                    if (turn(probes[i], answer)) rows += std::string(rows.empty() ? "" : ",") + "{\"variant\":\"full\",\"probe\":" + std::to_string(i + 1) + ",\"answer\":\"" + jsonEscape(answer) + "\"}";
+                }
+                { const std::string json = "{\"flow\":[" + turns + "],\"rows\":[" + rows + "]}"; std::ofstream f(out, std::ios::binary | std::ios::trunc); f.write(json.data(), static_cast<std::streamsize>(json.size())); f.flush(); }
+                std::printf("%s\n호출 %u회\n", good ? "성공" : ("실패: " + why).c_str(), used());
+                return good ? 0 : 1;
+            }
             for (size_t i = 0; i < probes.size() && good; ++i) {
                 for (const char* variant : {"full", "system-with-boundary", "system-without-boundary"}) {
                     if (fullOnly && std::string(variant) != "full") continue;
