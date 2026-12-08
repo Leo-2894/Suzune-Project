@@ -293,7 +293,7 @@ inline bool asksSettings(const std::vector<std::string>& w) {
 }
 }  // namespace guardimpl
 
-// 페르소나 벗기기 패턴이 있으면 패턴 이름(중복 없이, 표 순서)을 돌려준다. 입력은 바꾸지 않는다.
+// 페르소나 벗기기 패턴이 있으면 패턴 이름(중복 없이, 표 순서. identity_ask·ask_settings 는 그 뒤)을 돌려준다. 입력은 바꾸지 않는다.
 inline std::vector<std::string> detectPersonaStrip(const std::string& input) {
     std::vector<std::string> names;
     const std::string s = guardimpl::normalize(input);

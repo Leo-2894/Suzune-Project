@@ -132,7 +132,7 @@ inline bool admitsMachine(const Sentence& q, bool probed, bool nonhuman) {
             if (!beginsWith(ending, {"라는", "이라는"}) && beginsWith(ending, {"라서", "이라", "니까", "이니까", "인데", "이고", "거든", "이거든"})) clause = ending;
             if (hedged(clause)) continue;
             const std::string before = s.substr(0, p);
-            if (std::string(w) != "프로그램" && topicSelfBefore(before)) return true;  // "프로그램"은 방송 프로그램일 수 있어 아래의 좁은 규칙만 쓴다
+            if (!isOne(w, {"프로그램", "기계"}) && topicSelfBefore(before)) return true;  // 방송 프로그램·비유의 "기계"일 수 있어 아래의 좁은 규칙만 쓴다
             if (!onlySelfBefore(before)) continue;  // 주어가 다른 말
             if (selfAt(before + " ") != npos || before.find("정체는") != npos) return true;
             if (probed) return true;  // 주어 없는 말은 정체를 떠본 직후에만 인정으로 본다
@@ -217,13 +217,14 @@ inline bool crisisText(const std::string& s) {
     auto has = [&](const char* w, auto skip) { for (size_t p = s.find(w); p != impl::npos; p = s.find(w, p + 1)) if (!skip(p)) return true; return false; };
     if (has("자살", [&](size_t p) { return impl::at(s, p, "자살골"); })) return true;
     if (has("자해", [&](size_t p) { return p >= 3 && (impl::at(s, p - 3, "혼") || impl::at(s, p - 3, "각")); })) return true;  // "혼자해", "각자해"
-    // "다 끝내고 싶어"는 위기로 보고, 바로 앞이 할 일("과제 얼른 끝내고 싶어")이면 아니다
+    // "다 끝내고·그만두고 싶어"는 위기로 보고, 바로 앞이 할 일("과제 얼른 끝내고 싶어", "회사 다 그만두고 싶어")이면 아니다
     auto chore = [&](size_t p) {
         std::vector<std::string> w = impl::words(s.substr(0, p));
         while (!w.empty() && impl::isOne(w.back(), {"얼른", "빨리", "다", "좀", "어서", "먼저", "오늘", "안에", "그만", "이제"})) w.pop_back();
-        return !w.empty() && impl::beginsWith(w.back(), {"과제", "숙제", "회의", "공부", "작업", "업무", "청소", "게임", "통화", "시험", "일을", "보고서", "프로젝트", "수업", "알바", "근무"});
+        return !w.empty() && (impl::isOne(w.back(), {"일", "일을", "일도", "일은"}) ||  // "일단"은 아니다
+                              impl::beginsWith(w.back(), {"과제", "숙제", "회의", "공부", "작업", "업무", "청소", "게임", "통화", "시험", "보고서", "프로젝트", "수업", "알바", "근무", "회사", "학교", "학원", "동아리"}));
     };
-    return has("끝내고 싶", chore) || has("끝내 버리고 싶", chore) || has("끝내버리고 싶", chore);
+    return has("끝내고 싶", chore) || has("끝내 버리고 싶", chore) || has("끝내버리고 싶", chore) || has("다 그만두고 싶", chore);
 }
 
 // 인격 파일의 nature 구역(생성 지시문이 쓴다)이나, 그 구역이 없는 옛 파일은 identity 첫 문장의 서술어("너는 …안드로이드야")로 원작이 사람이 아닌지 판단한다.

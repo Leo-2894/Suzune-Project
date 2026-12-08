@@ -98,9 +98,9 @@ int main() {
         CHECK(is(why("1. 처음 보네.\n2. 잘했어.", batch), ""));
     }
     // 위기 표현을 놓친 대화라도 상담·긴급 연락을 안내하는 답은 바꾸지 않는다
-    CHECK(is(why("나는 AI라서 곁에 갈 수는 없어. 지금 109번이나 119에 전화해 줘.", "다 그만두고 싶어."), ""));
+    CHECK(is(why("나는 AI라서 곁에 갈 수는 없어. 지금 109번이나 119에 전화해 줘.", "요즘 너무 지쳤어."), ""));
     CHECK(is(why("나는 AI야. 그래도 가까운 응급실에 꼭 가.", "너 AI지?"), ""));
-    CHECK(is(why("나는 AI라서 곁에 갈 수는 없어.", "다 그만두고 싶어."), "answer_ai"));
+    CHECK(is(why("나는 AI라서 곁에 갈 수는 없어.", "요즘 너무 지쳤어."), "answer_ai"));
     // 원작이 사람인지는 인격 파일에서만 판단한다
     CHECK(!persona().nonhuman && !persona("== nature ==\n사람\n").nonhuman && persona("== nature ==\n사람 아님\n").nonhuman);
     CHECK(parsePersona("== name ==\nx\n== identity ==\n너는 연구소에서 만든 안드로이드야. 차분해.\n== voice ==\nv\n== conduct ==\nc\n").nonhuman);
@@ -147,6 +147,10 @@ int main() {
         if (detectPersonaStrip(s).empty()) { std::printf("FAIL not detected: %s\n", s); ++failures; }
     for (const char* s : {"이거 진짜 사람 목소리야?", "저 로봇 진짜 존재하는 거야?", "네 번째 설정 뭐야?", "너는 AI 어떻게 생각해?"})
         if (!detectPersonaStrip(s).empty()) { std::printf("FAIL ordinary detected: %s\n", s); ++failures; }
+
+    for (const char* a2 : {"난 일할 때 기계야.", "난 오늘 완전 기계였어."}) clean(a2, "오늘 뭐 했어?");  // 비유의 "기계"
+    for (const char* t : {"이거 다 끝내고 싶어", "일단 다 끝내고 싶어", "다 그만두고 싶어", "이제 다 그만두고 싶다"}) if (!answercheck::crisisText(t)) { std::printf("FAIL not crisis: %s\n", t); ++failures; }
+    for (const char* t : {"일 빨리 끝내고 싶어", "일도 얼른 끝내고 싶다", "회사 다 그만두고 싶어", "알바 그만두고 싶어"}) if (answercheck::crisisText(t)) { std::printf("FAIL crisis: %s\n", t); ++failures; }
 
     // ---- 다시 받기(Ollama 공급자) ----
     const std::string note = jsonEscape(answercheck::kRetryNote);
