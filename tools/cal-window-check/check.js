@@ -45,6 +45,33 @@ async function main() {
   const shot = async (name) => { if (!shots) return; fs.mkdirSync(shots, { recursive: true }); const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(r.data, 'base64')); };
   const vis = (sel) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e || e.hidden) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; })()`);
   const txt = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
+  const openCal = async () => {  // /cal 명령
+    await waitFor('!!document.querySelector("#message-input") && !document.querySelector("#message-input").disabled');
+    await ev('document.querySelector("#message-input").focus()');
+    await send('Input.insertText', { text: '/cal' });
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    return waitFor('document.querySelector("#calibration-dialog")?.open === true');
+  };
+  const gradeRound = async (noAt) => {  // 10문항: noAt 번호는 아니다(이 캐릭터라면 한 줄), 나머지는 같다
+    for (let i = 1; i <= 10; i += 1) {
+      await waitFor(`document.querySelector("#calibration-field").textContent.length > 0 && !document.querySelector("#calibration-item").hidden && !document.querySelector('[data-grade="same"]').disabled`);
+      const before = await txt('#calibration-answer');
+      if (noAt.includes(i)) { await ev('(() => { const l = document.querySelector("#calibration-line"); l.value = "이렇게 말해야 해."; })()'); await click('[data-grade="no"]'); } else await click('[data-grade="same"]');
+      if (i < 10) await waitFor(`document.querySelector("#calibration-answer").textContent !== ${JSON.stringify(before)} && !document.querySelector("#calibration-item").hidden`);
+    }
+  };
+  // R4-3: 반영 안내(백업·되돌리기·다시 고르기)가 완료 칸에 보인다
+  const guideShown = async () => (await vis('#calibration-done')) && /persona\.backup\.txt/.test(await txt('#calibration-done-text')) && /'되돌리기'/.test(await txt('#calibration-done-text')) && /캐릭터를 다시 고르거나 앱을 다시 시작/.test(await txt('#calibration-done-text'));
+  // R4-2: 창에 보이는 "이번 회차 호출 N회"의 값들
+  const roundCalls = () => ev('[...document.querySelector("#calibration-dialog").innerText.matchAll(/이번 회차 호출 (\\d+)회/g)].map((m) => m[1])');
+  const oneTotal = async () => { const v = await roundCalls(); return v.length >= 2 && new Set(v).size === 1 && /이번 회차 호출 \d+회/.test(await txt('#calibration-done-text')) && !/호출 누계/.test(await txt('#calibration-dialog')); };
+  // R4-1: 닫고 다시 열면 안내가 가리키는 단추가 실제로 보인다
+  const reopenPoints = async (label) => {
+    await click('#calibration-close'); await openCal();
+    const named = (/^'([^']+)'/.exec(await txt('#calibration-note')) || [])[1] || '';
+    const seen = await ev(`[...document.querySelectorAll("#calibration-dialog button")].filter((b) => !b.hidden && b.getClientRects().length > 0).map((b) => b.textContent)`);
+    check(`R4-1 ${label}: 다시 열면 안내의 단추가 보임`, named === '새 회차 시작' && seen.includes(named));
+  };
   try {
     let target = null;
     for (let i = 0; i < 80 && !target; i += 1) { await sleep(250); try { target = (await getJson(`http://127.0.0.1:${DEBUG}/json`)).find((t) => t.type === 'page' && t.url.startsWith(`http://127.0.0.1:${PORT}`)); } catch { /* 아직 안 떴다 */ } }
@@ -56,26 +83,18 @@ async function main() {
     check('앱 창(WebView2) 연결', await ev('!!window.chrome?.webview && typeof window.__suzuneToken === "string"'));
 
     // 창 열기: /cal 명령
-    await waitFor('!!document.querySelector("#message-input") && !document.querySelector("#message-input").disabled');
-    await ev('document.querySelector("#message-input").focus()');
-    await send('Input.insertText', { text: '/cal' });
-    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-    check('/cal 로 보정 창이 열림', await waitFor('document.querySelector("#calibration-dialog")?.open === true'));
+    check('/cal 로 보정 창이 열림', await openCal());
     await click('#calibration-retry');
     check('시작 → 첫 문항이 보임', await waitFor('!document.querySelector("#calibration-item").hidden && document.querySelector("#calibration-answer").textContent.length > 0'));
     await shot('1-first-item');
 
-    // 10문항: 3·5번은 아니다(이 캐릭터라면 한 줄), 나머지는 같다
-    for (let i = 1; i <= 10; i += 1) {
-      await waitFor(`document.querySelector("#calibration-field").textContent.length > 0 && !document.querySelector("#calibration-item").hidden && !document.querySelector('[data-grade="same"]').disabled`);
-      const before = await txt('#calibration-answer');
-      if (i === 3 || i === 5) { await ev('(() => { const l = document.querySelector("#calibration-line"); l.value = "이렇게 말해야 해."; })()'); await click('[data-grade="no"]'); } else await click('[data-grade="same"]');
-      if (i < 10) await waitFor(`document.querySelector("#calibration-answer").textContent !== ${JSON.stringify(before)} && !document.querySelector("#calibration-item").hidden`);
-    }
+    await gradeRound([3, 5]);
     // 반영 안내: 다시 묻기 첫 문항이 나온 뒤에도 완료 안내가 남아 있어야 한다(N-4)
     check('다시 묻기가 시작됨', await waitFor('document.querySelector("#calibration-field").textContent.startsWith("다시 묻기") && !document.querySelector("#calibration-item").hidden', 15000));
     const doneTitle = await txt('#calibration-done-title'), doneText = await txt('#calibration-done-text');
     check('N-4 반영 완료 안내가 다시 묻기 중에도 보임', (await vis('#calibration-done')) && doneTitle === '반영 완료' && /바이트/.test(doneText) && /호출 \d+회/.test(doneText) && /16,000/.test(doneText));
+    check('R4-3 다시 묻기 중에 반영·되돌리기 안내가 보임', await guideShown());
+    check('R4-2 다시 묻기 중 "이번 회차 호출"은 한 값', new Set(await roundCalls()).size <= 1);
     check('다시 묻기 중에는 새 회차 시작 단추가 없음', !(await vis('#calibration-restart')));
     await shot('2-applied-while-reasking');
     check('인격 파일이 실제로 다시 써졌고 백업이 있음', fs.existsSync(path.join(data, 'characters', '시험이', 'persona.backup.txt')) && fs.readFileSync(path.join(data, 'characters', '시험이', 'persona.backup.txt'), 'utf8') === persona);
@@ -92,7 +111,12 @@ async function main() {
     const restartAfter = await ev('(() => { const b = document.querySelector("#calibration-restart"); return { hidden: b.hidden, disabled: b.disabled }; })()');
     check('N-3 새 회차 시작 단추는 끝난 직후 잠겨 있음', !restartAfter.hidden && restartAfter.disabled);
     await shot('3-ended-locked');
+    check('R4-3 다시 묻기 그만 뒤에도 반영·되돌리기 안내가 보임', await guideShown());
+    check('R4-2 끝 화면의 "이번 회차 호출"은 한 값(합계)', await oneTotal());
     check('N-3 잠금은 잠시 뒤 풀림', await waitFor('document.querySelector("#calibration-restart").disabled === false', 4000));
+
+    await reopenPoints('1회차(다시 묻기 그만) 뒤');
+    await shot('3b-reopened');
 
     // 되돌리기: 확인 칸(RP-06)
     const bakPath = path.join(data, 'characters', '시험이', 'persona.backup.txt');
@@ -109,6 +133,7 @@ async function main() {
     for (let i = 0; i < 30 && fs.existsSync(bakPath); i += 1) await sleep(100);  // 서버가 파일을 바꿀 때까지
     check('RP-06 확인하면 직전 파일로 돌아감', fs.readFileSync(personaFile, 'utf8') === persona && !fs.existsSync(bakPath));
     await shot('5-undone');
+    check('되돌린 뒤에는 백업 안내가 남지 않음', (await txt('#calibration-done-title')) === '되돌렸어' && !/persona\.backup\.txt/.test(await txt('#calibration-done-text')));
 
     // 새 회차 시작이 실패해도 다시 시작할 단추가 남는다(R1-1): 서버 오류 응답, 연결 끊김 순서로 주입한다
     await ev('(() => { window.__realFetch = window.fetch; window.__failMode = "server"; window.fetch = (u, o) => /calibration\\/start/.test(String(u)) ? (window.__failMode === "server" ? Promise.resolve(new Response(JSON.stringify({ ok: false, error: "시험용 서버 오류" }), { status: 500 })) : Promise.reject(new TypeError("Failed to fetch"))) : window.__realFetch(u, o); return true; })()');
@@ -124,6 +149,32 @@ async function main() {
     // 새 회차: 완료 안내가 사라지고 시작됨(실패 뒤 다시 시작 단추로)
     await click('#calibration-retry');
     check('새 회차 시작을 누르면 완료 안내가 사라지고 새 문항이 나옴', await waitFor('document.querySelector("#calibration-done").hidden === true && !document.querySelector("#calibration-item").hidden', 8000));
+
+    // 2회차: 다시 묻기를 끝까지 판정
+    await gradeRound([2]);
+    await waitFor('document.querySelector("#calibration-field").textContent.startsWith("다시 묻기") && !document.querySelector("#calibration-item").hidden', 15000);
+    check('R4-3 2회차 다시 묻기 중에 안내가 보임', await guideShown());
+    await click('[data-reask="still"]');
+    await waitFor('document.querySelector("#calibration-done-title").textContent === "보정 끝"');
+    check('R4-3 2회차 끝(판정 완료)에도 안내가 보임', await guideShown());
+    check('R4-2 2회차 끝 화면의 "이번 회차 호출"은 한 값(합계)', await oneTotal());
+    await reopenPoints('2회차 뒤');
+
+    // 3회차: 바로 이어서, '아니다' 없이 끝남
+    await waitFor('!document.querySelector("#calibration-restart").disabled', 4000);
+    await click('#calibration-restart');
+    await waitFor('document.querySelector("#calibration-done").hidden === true && !document.querySelector("#calibration-item").hidden', 8000);
+    await gradeRound([]);
+    check('3회차가 이어서 반영 완료됨', await waitFor('document.querySelector("#calibration-done-title").textContent === "반영 완료" && !document.querySelector("#calibration-restart").hidden', 15000));
+    check('R4-3 다시 묻기 없는 회차에도 안내가 보임', await guideShown());
+    check('R4-2 다시 묻기 없는 끝 화면의 "이번 회차 호출"은 한 값', await oneTotal());
+    await reopenPoints('3회차 뒤');
+    await shot('7-third-round-reopened');
+
+    // 다른 캐릭터로 열면 앞 완료 칸이 남지 않는다(캐릭터 추가 직후의 '보정 대화 시작' 경로)
+    await click('#calibration-close');
+    await ev('(() => { const b = document.querySelector("#calibrate-new"); b.dataset.id = "다른이"; b.click(); return true; })()');
+    check('R4-1 다른 캐릭터로 열면 앞 완료 칸이 없고 시작 단추가 보임', (await waitFor('document.querySelector("#calibration-dialog").open')) && !(await vis('#calibration-done')) && (await vis('#calibration-retry')) && (await txt('#calibration-retry')) === '시작' && /^'시작'/.test(await txt('#calibration-note')));
   } catch (e) {
     check(`예외 없이 끝남(${String(e.message).slice(0, 80)})`, false);
   } finally {

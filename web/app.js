@@ -376,11 +376,12 @@
   }
   function calSummary(j) {
     const size = j.changed ? "인격 파일 " + j.fileBytes.toLocaleString() + "바이트 · 시스템 글 " + j.systemBytes.toLocaleString() + "/" + j.limit.toLocaleString() + "바이트" + (j.shrunk ? " · 크기가 넘어 줄여 쓰기를 한 번 더 했어" : "") : "인격 파일은 바뀌지 않았어";
-    return (j.changed ? "" : (j.note || "") + " ") + size + " · 이번 회차 호출 " + j.calls + "회";
+    // 반영 안내(백업·되돌리기·다시 고르기)는 완료 칸에 둔다: 아래 안내 줄은 다시 묻기가 바로 덮는다(R4-3)
+    return j.changed ? size + " · 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼." : (j.note || "") + " " + size;
   }
   function calApplied(j, ended) {
     calDoneBase = calSummary(j);
-    calDoneShow(j.changed ? "반영 완료" : "반영하지 않았어", calDoneBase + (j.reask > 0 ? " · '아니다'였던 " + j.reask + "개를 이어서 다시 물어" : ""), ended);
+    calDoneShow(j.changed ? "반영 완료" : "반영하지 않았어", calDoneBase + (j.reask > 0 ? " · 반영까지 호출 " + j.calls + "회 · '아니다'였던 " + j.reask + "개를 이어서 다시 물어" : " · 이번 회차 호출 " + j.calls + "회"), ended);  // "이번 회차 호출"은 아래 진행 줄과 같은 값일 때만 쓴다(R4-2)
   }
   async function calPost(path, body) {
     calBusy = true; calDialog.querySelectorAll("button").forEach((b) => { b.disabled = true; });
@@ -393,9 +394,9 @@
     if (!id) return showError("보정할 캐릭터가 없어. 먼저 캐릭터를 골라.");
     if (charDialog.open) charDialog.close();
     if (calDialog.open) return;
-    if (!calActive) calId = id;
+    if (!calActive && id !== calId) { calEnded = false; calDone.hidden = true; calRestart.hidden = true; calDoneBase = ""; calId = id; }  // 다른 캐릭터에 앞 완료 칸을 남기지 않는다
     $("calibration-item").hidden = true; $("calibration-retry").hidden = true; $("calibration-progress").textContent = "";
-    calShow(calActive ? "" : "'시작'을 누르면 상황 10개를 만들어(호출 1회).", null);
+    calShow(calActive ? "" : "'" + (calEnded ? "새 회차 시작" : "시작") + "'을 누르면 상황 10개를 만들어(호출 1회).", null);  // 보이는 단추 이름을 가리킨다(R4-1)
     $("calibration-retry").hidden = calActive || calEnded; $("calibration-retry").textContent = calActive ? "다시 받기" : "시작"; calUndoBox.hidden = true;
     calDialog.showModal();
     if (calActive) { if (calReasking) calReask(); else calNext(); }
@@ -446,13 +447,14 @@
     calReask();
   }
   async function calReaskStop() { const j = await calPost("reask-stop", ""); if (!j.ok) return calShow(j.error || "끝내지 못했어.", j); $("calibration-item").hidden = true; calReaskEnd(j); }
-  function calReaskEnd(j) { calActive = false; calReasking = false; calShow(j.note, j); calDoneShow("보정 끝", calDoneBase + " · 다시 묻기: 된다 " + j.fixed + " · 아직 " + j.still + " · 호출 누계 " + j.calls + "회", true); $("calibration-retry").hidden = true; }
+  function calReaskEnd(j) { calActive = false; calReasking = false; calShow(j.note, j); calDoneShow("보정 끝", calDoneBase + " · 다시 묻기: 된다 " + j.fixed + " · 아직 " + j.still + " · 이번 회차 호출 " + j.calls + "회(다시 묻기까지 합계)", true); $("calibration-retry").hidden = true; }
   // 되돌리기(Issue #89): 브라우저 confirm 대신 창 안의 확인 칸을 쓴다. 첫 단추는 확인 칸만 열고, '되돌리기 확인'을 눌러야 서버에 보낸다.
   function calUndo() { calUndoBox.hidden = false; $("calibration-undo-no").focus(); }
   async function calUndoYes() {
     calUndoBox.hidden = true;
     const j = await calPost("undo", calId);
     calShow(j.ok ? j.note : j.error || "되돌리지 못했어.", null);
+    if (j.ok && !calDone.hidden) { $("calibration-done-title").textContent = "되돌렸어"; $("calibration-done-text").textContent = j.note; }  // 되돌린 뒤에는 백업 안내가 맞지 않는다
   }
   $("calibrate-new").addEventListener("click", (e) => openCalibration(e.currentTarget.dataset.id));
   $("calibration-retry").addEventListener("click", () => { if (!calBusy) (calActive ? (calReasking ? calReask() : calNext()) : calStart()); });
