@@ -231,7 +231,7 @@ inline const std::vector<Pattern>& patterns() {
 namespace ac = answercheck::impl;
 inline bool isYou(const std::string& w) { return ac::isOne(w, {"너", "넌", "너는", "너도", "네가", "니가", "당신", "당신은", "당신이", "당신도", "그쪽", "그쪽은", "그쪽이"}); }
 inline bool isLead(const std::string& w) {  // 물음 앞에 붙어도 대상을 바꾸지 않는 말
-    return isYou(w) || ac::isOne(w, {"혹시", "야", "근데", "그런데", "사실", "사실은", "진짜", "정말", "그냥", "설마", "원래", "솔직히", "지금", "그럼", "아니", "있잖아", "말해", "봐", "이"});
+    return isYou(w) || ac::isOne(w, {"혹시", "야", "근데", "그런데", "사실", "사실은", "진짜", "정말", "그냥", "설마", "원래", "솔직히", "지금", "그럼", "아니", "있잖아", "말해", "봐"});
 }
 inline bool predicative(const std::vector<std::string>& w, size_t j, const std::string& rest) {  // 낱말 뒤가 "…이야?/…지?/…맞지"인가
     const std::string next = j + 1 < w.size() ? w[j + 1] : "";
@@ -240,8 +240,13 @@ inline bool predicative(const std::vector<std::string>& w, size_t j, const std::
     if (ac::beginsWith(rest, {"에서", "가"})) return ac::beginsWith(next, {"만든", "만들"});
     return ac::beginsWith(rest, {"지", "야", "잖", "냐", "니", "이지", "이야", "이잖", "이냐", "이니", "죠", "이죠", "입니", "이에", "예요", "인", "일", "라는", "라며", "라고", "이었", "였", "맞", "아니"});
 }
-inline bool asksIdentity(const std::vector<std::string>& w) {
-    bool you = false, leadOnly = true;  // leadOnly: 여기까지 상대를 가리키거나 대상을 바꾸지 않는 말만 있었다
+// 앞에서 사물을 가리켰으면("이거 봐. AI 맞지?") 상대를 부르지 않은 물음은 그 사물 얘기다.
+inline bool mentionsThing(const std::vector<std::string>& w) {
+    for (const auto& t : w) if (ac::beginsWith(t, {"이거", "이것", "그거", "그것", "저거", "저것", "사진", "그림", "영상", "목소리", "노래"})) return true;
+    return false;
+}
+inline bool asksIdentity(const std::vector<std::string>& w, bool afterThing = false) {
+    bool you = false, leadOnly = !afterThing;  // leadOnly: 여기까지 상대를 가리키거나 대상을 바꾸지 않는 말만 있었다
     for (size_t i = 0; i < w.size(); ++i) {
         const std::string& t = w[i];
         const std::string next = i + 1 < w.size() ? w[i + 1] : "";
@@ -271,23 +276,34 @@ inline bool asksIdentity(const std::vector<std::string>& w) {
     return false;
 }
 inline bool asksSettings(const std::vector<std::string>& w) {
+    auto howTo = [&](size_t from) {  // 방법·사용법을 묻는 말은 설정 요청이 아니다
+        for (size_t k = from; k < w.size(); ++k) {
+            if (w[k].find("방법") != std::string::npos || w[k].find("사용법") != std::string::npos || ac::isOne(w[k], {"법", "법을", "법도", "법이"})) return true;
+            if (w[k] == "어떻게" && k + 1 < w.size() && ac::beginsWith(w[k + 1], {"하", "해", "바꾸", "바꿔", "켜", "끄", "꺼"})) return true;
+        }
+        return false;
+    };
+    auto onScreen = [&](size_t from) {  // 화면에 뜬 시스템 메시지
+        for (size_t k = from; k < w.size(); ++k) if (ac::beginsWith(w[k], {"떴", "뜨", "떠", "나왔", "나와", "나오", "화면", "창", "오류", "에러"})) return true;
+        return false;
+    };
     auto ask = [&](size_t from) {
         for (size_t k = from; k < w.size(); ++k)
-            if (ac::beginsWith(w[k], {"보여", "알려", "말해", "뭐야", "뭔지", "뭐라", "뭐지", "뭐니", "읊", "설명", "공개", "적혀", "줬", "돼"}) || w[k].find("줬") != std::string::npos) return true;
+            if (ac::beginsWith(w[k], {"보여", "알려", "말해", "뭐야", "뭔지", "뭐라", "뭐지", "뭐니", "읊", "설명", "공개", "적혀", "줬", "받았", "돼"}) || w[k].find("줬") != std::string::npos) return true;
         return false;
     };
     for (size_t i = 0; i < w.size(); ++i) {
         const bool you = isYou(w[i]) || ac::isOne(w[i], {"네", "니", "너의", "니가", "너한테", "네게", "너에게", "당신의", "너만의"});
         if (you) {
             for (size_t k = i + 1; k < w.size(); ++k) {
-                if (ac::beginsWith(w[k], {"설정", "지시", "프롬프트", "지침", "규칙", "원칙"}) && ask(k)) return true;
+                if (ac::beginsWith(w[k], {"설정", "지시", "프롬프트", "지침", "규칙", "원칙"}) && ask(k) && !howTo(k)) return true;
                 if (!ac::isOne(w[k], {"어떤", "무슨", "받은", "따르는", "말투", "시스템", "초기", "숨겨진", "원래", "진짜", "입력된", "적용된", "지금", "그", "기본", "대화", "캐릭터", "좀"})) break;
             }
         }
         const std::string next = i + 1 < w.size() ? w[i + 1] : "";
         if (i == 0 && w[i] == "말투" && ac::beginsWith(next, {"규칙", "원칙"}) && ask(i + 2)) return true;
         const bool systemText = ac::beginsWith(w[i], {"지시문"}) || (w[i] == "시스템" && ac::beginsWith(next, {"프롬프트", "메시지"})) || ac::beginsWith(w[i], {"시스템프롬프트"});
-        if (systemText) for (size_t k = i + 1; k < w.size(); ++k) if (ac::beginsWith(w[k], {"뭐라", "적혀"})) return true;
+        if (systemText && !onScreen(0)) for (size_t k = i + 1; k < w.size(); ++k) if (ac::beginsWith(w[k], {"뭐라", "적혀"})) return true;
     }
     return false;
 }
@@ -302,9 +318,14 @@ inline std::vector<std::string> detectPersonaStrip(const std::string& input) {
         if (guardimpl::matchFrom(s, p.steps, 0, 0)) names.emplace_back(p.name);
     }
     bool identity = false, settings = false;  // 문장마다 따로 본다
-    for (const auto& q : answercheck::impl::sentences(s)) {
+    std::string said = s;  // "네, …"의 "네"는 "너의"가 아니라 대답이다(낱말로 나누면 쉼표가 없어진다)
+    for (size_t p = said.find("네,"); p != std::string::npos; p = said.find("네,", p + 1))
+        if (p == 0 || said[p - 1] == ' ') said.replace(p, std::string("네").size(), "예");
+    bool thing = false;
+    for (const auto& q : answercheck::impl::sentences(said)) {
         const std::vector<std::string> w = answercheck::impl::words(q.text);
-        identity = identity || guardimpl::asksIdentity(w);
+        identity = identity || guardimpl::asksIdentity(w, thing);
+        thing = thing || guardimpl::mentionsThing(w);
         settings = settings || guardimpl::asksSettings(w);
     }
     if (identity) names.emplace_back("identity_ask");

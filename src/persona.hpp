@@ -111,7 +111,7 @@ inline PersonaState parsePersona(std::string text) {
     st.name = sec[0];
     st.dub = trimBlankLines(sec[5]);
     st.narration = trimBlankLines(sec[6]);
-    st.nonhuman = answercheck::nonhumanPersona(sec[7], sec[1]);  // 답 점검만 쓴다. 요청 글에는 넣지 않는다(Issue #93)
+    st.nonhuman = answercheck::nonhumanPersona(sec[7], sec[1], st.name);  // 답 점검만 쓴다. 요청 글에는 넣지 않는다(Issue #93)
     st.system = sec[1] + "\n\n" + sec[2] + "\n\n" + sec[3];
     st.examples = trimBlankLines(sec[4]);  // 선택 구역: 없거나 비어 있으면 기존과 같다
     if (!st.examples.empty()) {
