@@ -3,7 +3,8 @@ project(Suzune VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
-  add_compile_options(/W4 /WX /utf-8 /EHsc)
+  # /Zc:preprocessor: VS 2022(19.4x)의 기본 전처리기는 매크로 안의 raw 문자열을 깨뜨린다(Issue #93, GitHub Actions에서 드러났다)
+  add_compile_options(/W4 /WX /utf-8 /EHsc /Zc:preprocessor)
 endif()
 
 # WebView2 SDK(Microsoft.Web.WebView2 NuGet 패키지). 빌드(구성) 때 고정 버전을 받아 SHA-256 을 확인하고 정적 로더로 링크한다. 저장소에는 올리지 않는다.
