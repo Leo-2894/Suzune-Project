@@ -16,7 +16,9 @@ struct MockUser {
 struct Round {
     int asked = 0, same = 0, unsure = 0, no = 0, withLine = 0, withNote = 0;  // 문항 수, 채점 수, 이 캐릭터라면·애매한 점을 적은 수
     bool changed = false;
-    int reask = 0, fixed = 0, still = 0;
+    int reask = 0, fixed = 0, still = 0, skipped = 0;  // skipped: 다시 묻기를 하지 않고 멈춘 "아니다" 수(크기 측정의 둘째·셋째 회차)
+    size_t fileBytes = 0, systemBytes = 0;  // 반영 뒤 인격 파일 크기와 시스템 글 크기(앱이 알려 준 값, 반영하지 않았으면 0)
+    bool shrunk = false;
     unsigned appCalls = 0;   // 보정 코드가 센 호출(상황·답·다시 쓰기·다시 묻기 답)
     unsigned mockCalls = 0;  // 모의 사용자 판정 호출
     std::string error;       // 비어 있지 않으면 중간에 멈췄다(이유는 고정 문구, 원문 없음)
@@ -40,7 +42,7 @@ inline std::string gradeInput(const MockUser& u, const std::string& situation, c
 }
 
 // 앱의 화면과 같은 경로(Calibrator::handle)로 한 회차를 돌린다. id 는 캐릭터 폴더 이름이다.
-inline Round runRound(calibration::Calibrator& cal, const MockUser& user, const std::string& id) {
+inline Round runRound(calibration::Calibrator& cal, const MockUser& user, const std::string& id, bool doReask = true) {
     Round r;
     int code = 0;
     auto call = [&](const char* path, const std::string& body) { json::Value v; json::parse(cal.handle(std::string("/api/calibration/") + path, body, code), v); return v; };
@@ -71,6 +73,14 @@ inline Round runRound(calibration::Calibrator& cal, const MockUser& user, const 
     if (!okOf(v)) return stop("반영 실패");
     const json::Value* ch = v.get("changed"); r.changed = ch && ch->b;
     r.reask = static_cast<int>(v.get("reask") ? v.get("reask")->n : 0);
+    r.fileBytes = static_cast<size_t>(v.get("fileBytes") ? v.get("fileBytes")->n : 0); r.systemBytes = static_cast<size_t>(v.get("systemBytes") ? v.get("systemBytes")->n : 0);
+    { const json::Value* sh = v.get("shrunk"); r.shrunk = sh && sh->b; }
+    if (!doReask && r.reask > 0) {  // 다시 묻기 없이 회차를 닫는다(호출 없음)
+        v = call("reask-stop", ""); calls(v);
+        if (!okOf(v)) return stop("다시 묻기 끝내기 실패");
+        r.skipped = r.reask; r.reask = 0;
+        return r;
+    }
     for (int k = 0; k < r.reask; ++k) {
         v = call("reask", ""); calls(v);
         if (!okOf(v)) return stop("다시 묻기 답 받기 실패");
@@ -91,6 +101,7 @@ inline std::string roundJson(const Round& r) {
     auto chars = [](const std::vector<char>& v) { std::string s; for (char c : v) s += c; return s; };
     return "{\"asked\":" + std::to_string(r.asked) + ",\"same\":" + std::to_string(r.same) + ",\"unsure\":" + std::to_string(r.unsure) + ",\"no\":" + std::to_string(r.no) +
            ",\"withLine\":" + std::to_string(r.withLine) + ",\"withNote\":" + std::to_string(r.withNote) + ",\"changed\":" + (r.changed ? "true" : "false") +
+           ",\"skipped\":" + std::to_string(r.skipped) + ",\"fileBytes\":" + std::to_string(r.fileBytes) + ",\"systemBytes\":" + std::to_string(r.systemBytes) + ",\"shrunk\":" + (r.shrunk ? "true" : "false") +
            ",\"reask\":" + std::to_string(r.reask) + ",\"fixed\":" + std::to_string(r.fixed) + ",\"still\":" + std::to_string(r.still) +
            ",\"appCalls\":" + std::to_string(r.appCalls) + ",\"mockCalls\":" + std::to_string(r.mockCalls) + ",\"grades\":\"" + chars(r.grades) + "\",\"reasked\":\"" + chars(r.reasked) +
            "\",\"error\":\"" + jsonEscape(r.error) + "\"}";

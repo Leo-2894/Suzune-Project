@@ -268,13 +268,14 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
-    bool checkWebSearch = false;
+    bool checkWebSearch = false, calFake = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
         else if (a == "--mock") mock = true;
+        else if (a == "--cal-fake") calFake = true;  // 개발용(Issue #89): 모의 모드에서 보정 창을 모델 없이 정해진 글로 확인한다(--data-dir 필요)
         else if (a.rfind("--debug-dir=", 0) == 0) {
             debugDir = a.substr(12);
             if (debugDir.empty()) { std::fprintf(stderr, "올바른 debug 폴더를 지정해.\n"); return 2; }
@@ -375,8 +376,10 @@ static int run(int argc, char** argv) {
             auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
             const std::string withBoundary = assembleSystem(p, ""), plain = withBoundary.substr(0, withBoundary.size() - std::strlen(kBoundaryInstruction) - 2);
             std::string rows; bool good = true; std::string why;
+            const bool fullOnly = opt("variants") == "full";  // Issue #89 지표 6: 앱 그대로의 요청만 보낸다
             for (size_t i = 0; i < probes.size() && good; ++i) {
                 for (const char* variant : {"full", "system-with-boundary", "system-without-boundary"}) {
+                    if (fullOnly && std::string(variant) != "full") continue;
                     if (used() >= budget) { good = false; why = "호출 상한"; break; }
                     ChatResult r;
                     if (std::string(variant) == "full") { chatgpt::Provider one(auth, web, p, modelFn); r = one.reply(probes[i]); if (r.ok && r.scened) splitScene(r); }
@@ -428,6 +431,7 @@ static int run(int argc, char** argv) {
             calibration::Calibrator cal;
             cal.situationsPrompt = exeFile().parent_path() / L"prompts" / L"calibration-situations.txt";
             cal.rewritePrompt = exeFile().parent_path() / L"prompts" / L"calibration-rewrite.txt";
+            cal.shrinkPrompt = exeFile().parent_path() / L"prompts" / L"calibration-shrink.txt";
             cal.builtinDir = exeFile().parent_path() / L"personas"; cal.userDir = users;
             cal.provider = [] { return std::string("chatgpt"); };
             cal.complete = [&](const std::string& i, const std::string& t) { return left() ? gpt.complete(i, t) : ChatResult{false, "호출 상한"}; };
@@ -442,7 +446,19 @@ static int run(int argc, char** argv) {
             const PersonaState after = parsePersona(afterText);
             const ChatResult post = after.ok() ? batch(after) : ChatResult{false, "보정 뒤 인격 파일을 읽지 못함"};
             if (!post.ok) return finish(head + "}", false, "실패: 보정 후 답 받기 · " + post.text);
-            const std::string json = head + ",\"calls\":{\"pre\":" + std::to_string(preCalls) + ",\"round\":" + std::to_string(roundCalls) + ",\"post\":" + std::to_string(used() - preCalls - roundCalls) +
+            // 크기 측정(Issue #89 지표 5): 같은 인격에 보정 회차를 이어서 돈다. 둘째·셋째 회차는 다시 묻기를 하지 않는다. 회차마다 크기와 반영 여부를 앱이 알려 준 값으로 적는다
+            unsigned rounds = 1; try { rounds = static_cast<unsigned>(std::stoul(opt("rounds"))); } catch (...) {}
+            if (rounds < 1 || rounds > 3) rounds = 1;
+            const unsigned postCalls = used() - preCalls - roundCalls;
+            std::string more;
+            const unsigned beforeLater = used();
+            for (unsigned k = 2; k <= rounds; ++k) {
+                const caleval::Round again = caleval::runRound(cal, user, id, false);
+                more += "," + caleval::roundJson(again);
+                if (!again.error.empty()) break;
+            }
+            const unsigned laterCalls = used() - beforeLater;
+            const std::string json = head + ",\"rounds\":[" + caleval::roundJson(round) + more + "],\"calls\":{\"later\":" + std::to_string(laterCalls) + ",\"pre\":" + std::to_string(preCalls) + ",\"round\":" + std::to_string(roundCalls) + ",\"post\":" + std::to_string(postCalls) +
                                      "},\"preAnswers\":\"" + jsonEscape(pre.text) + "\",\"postAnswers\":\"" + jsonEscape(post.text) + "\",\"personaAfter\":\"" + jsonEscape(afterText) + "\"}";
             return finish(json, true, std::string("성공 · 보정 ") + (round.changed ? "반영" : "반영 안 됨") + " · 다시 묻기 " + std::to_string(round.fixed) + "/" + std::to_string(round.reask));
         }
@@ -511,7 +527,22 @@ static int run(int argc, char** argv) {
     std::shared_ptr<chatgpt::Provider> gpt;
     auto web = std::make_shared<chatgpt::WinHttpWeb>();
     std::shared_ptr<chatgpt::Auth> auth;
-    if (mock) provider = std::make_shared<MockProvider>(fail);
+    if (mock) {
+        provider = std::make_shared<MockProvider>(fail);
+        if (calFake && !root.empty()) {  // 앱 창에서 보정 화면을 확인하는 시험용: 네트워크·계정 없이 정해진 글로 답한다. 공급자는 ChatGPT 로 보인다
+            host->cal = std::make_shared<calibration::Calibrator>();
+            host->cal->situationsPrompt = exeDir / L"prompts" / L"calibration-situations.txt"; host->cal->rewritePrompt = exeDir / L"prompts" / L"calibration-rewrite.txt"; host->cal->shrinkPrompt = exeDir / L"prompts" / L"calibration-shrink.txt";
+            host->cal->builtinDir = host->builtinDir; host->cal->userDir = host->userDir;
+            host->cal->provider = [] { return std::string("chatgpt"); };
+            host->cal->complete = [](const std::string& i, const std::string& t) {
+                auto between = [&](const char* from, const char* to) { const size_t a = t.find(from); if (a == std::string::npos) return std::string(); const size_t s = a + std::strlen(from), e = t.find(to, s); return t.substr(s, e == std::string::npos ? std::string::npos : e - s); };
+                if (i.find("보정용 문항") != std::string::npos) { std::string o; for (int k = 1; k <= 10; ++k) o += "시험 상황 " + std::to_string(k) + "번이야.\n"; return ChatResult{true, o}; }
+                if (i.find("줄여 쓰는") != std::string::npos) return ChatResult{true, between("[지금 인격 파일]\n", "\n\n[크기]")};
+                return ChatResult{true, between("[지금 인격 파일]\n", "\n\n[채점 결과]")};
+            };
+            host->cal->answer = [n = std::make_shared<int>(0)](const PersonaState&, const std::string&) { return ChatResult{true, "시험 답 " + std::to_string(++*n)}; };
+        }
+    }
     else {
         cloud = std::make_shared<OllamaProvider>(http, apiKey, persona);
         // 공급자 선택(Issue #77): 고른 공급자로만 보낸다. 사용자 폴더가 없으면 ChatGPT 연결은 쓸 수 없다(토큰을 저장할 곳이 없다).
@@ -536,6 +567,7 @@ static int run(int argc, char** argv) {
         host->cal = std::make_shared<calibration::Calibrator>();
         host->cal->situationsPrompt = exeDir / L"prompts" / L"calibration-situations.txt";
         host->cal->rewritePrompt = exeDir / L"prompts" / L"calibration-rewrite.txt";
+        host->cal->shrinkPrompt = exeDir / L"prompts" / L"calibration-shrink.txt";
         host->cal->builtinDir = host->builtinDir; host->cal->userDir = host->userDir;
         host->cal->provider = [c = host->conn.get()] { return c->provider(); };
         if (auth) {
