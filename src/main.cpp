@@ -17,6 +17,7 @@
 #include "commands.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
+#include "quiet.hpp"
 #include "avatar.hpp"
 #include "status.hpp"
 #include "winhttp.hpp"
@@ -340,6 +341,7 @@ static int run(int argc, char** argv) {
         std::printf("시스템 글 %zu바이트를 썼어(기억 제외, 호출 없음).\n", text.size());
         return 0;
     }
+    if (!evalMode.empty() || calFake) quietErrors();  // 시험·측정 실행은 오류 창 없이 종료 코드로 끝난다(Issue #91)
     if (!evalMode.empty()) {  // 개발용(Issue #83): 앱에 저장된 ChatGPT 연결(토큰 갱신·저장은 앱 코드가 한다)로 호출을 한다. 결과 글은 --eval-out 파일에만 쓰고 콘솔에는 숫자와 이유만 낸다
         namespace fs = std::filesystem;
         fs::path root;
@@ -601,6 +603,7 @@ static int run(int argc, char** argv) {
                 return one.reply(situation);
             };
         }
+        host->cal->personaChanged = connection::reloadPersona(host->pick, host->userDir, cloud, gpt);  // 보정이 지금 캐릭터의 파일을 바꾸면 다시 읽는다
         provider = host->conn;
     }
     const std::string token = randomToken();

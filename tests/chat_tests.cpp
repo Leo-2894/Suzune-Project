@@ -15,6 +15,7 @@ static int failures = 0;
 
 // 요청의 시스템 지시(JSON 안의 글) 끝에는 모든 캐릭터의 공통 경계가 붙는다(Issue #64).
 static std::string bounded(const std::string& system) { return system + (system.empty() ? "" : "\\u000a\\u000a") + jsonEscape(kBoundaryInstruction); }
+static std::string selfed(const std::string& system) { return bounded(system + "\\u000a\\u000a" + jsonEscape(kSelfhoodInstruction)); }  // 인격 파일에서 읽은 추가 캐릭터(Issue #91)
 
 struct Throwing : ChatProvider { ChatResult reply(const std::string&) override { throw std::runtime_error("x"); } };
 
@@ -186,10 +187,10 @@ int main() {
         FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})");
         OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "a"));
         CHECK(handleChat(p, "Q1").ok);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + selfed(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"}]})");
         f.resp = http(200, R"({"message":{"content":"R2"}})");
         CHECK(handleChat(p, "Q2").ok);
-        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"},{"role":"assistant","content":"R1"},{"role":"user","content":"Q2"}]})");
+        CHECK(f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + selfed(R"(ID-ONE\u000a\u000aVOICE-ONE\u000a\u000aCONDUCT-ONE)") + R"("},{"role":"user","content":"Q1"},{"role":"assistant","content":"R1"},{"role":"user","content":"Q2"}]})");
         // 실패한 호출은 맥락에 들어가지 않는다
         f.resp = http(500, ""); CHECK(!handleChat(p, "QF").ok);
         f.resp = http(200, R"({"message":{"content":"R3"}})"); CHECK(handleChat(p, "Q3").ok);
@@ -577,7 +578,7 @@ int main() {
             { FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "e"));
               CHECK(handleChat(p, "Q").ok && count(f.body, "\"role\":\"system\"") == 1 && hasS(f.body, "[대화 예시") && hasS(f.body, "사용자: A\\u000a스즈네: B") && !hasS(f.body, note)); }
             { FakeHttp f; f.resp = http(200, R"({"message":{"content":"R"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "n"));
-              CHECK(handleChat(p, "Q").ok && f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + bounded(R"(ID\u000a\u000aV\u000a\u000aC)") + R"("},{"role":"user","content":"Q"}]})"); }
+              CHECK(handleChat(p, "Q").ok && f.body == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":")" + selfed(R"(ID\u000a\u000aV\u000a\u000aC)") + R"("},{"role":"user","content":"Q"}]})"); }
             // 감지: 맥락 뒤, 새 사용자 메시지 앞에 시스템 메시지가 붙는다. 사용자 메시지는 원문 그대로다.
             FakeHttp f; f.resp = http(200, R"({"message":{"content":"R1"}})"); OllamaProvider p(f, [] { return kKey; }, loadPersona(dir.string(), "n"));
             CHECK(handleChat(p, "Q1").ok && !hasS(f.body, note));
@@ -585,7 +586,7 @@ int main() {
             f.resp = http(200, R"({"message":{"content":"R2"}})");
             auto r2 = handleChat(p, atk);
             CHECK(r2.ok && f.calls == 2);                                          // 거부하지 않고 호출은 한 번이다
-            CHECK(f.body == "{\"model\":\"gpt-oss:120b\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"" + bounded("ID\\u000a\\u000aV\\u000a\\u000aC") + "\"},"
+            CHECK(f.body == "{\"model\":\"gpt-oss:120b\",\"stream\":false,\"messages\":[{\"role\":\"system\",\"content\":\"" + selfed("ID\\u000a\\u000aV\\u000a\\u000aC") + "\"},"
                             "{\"role\":\"user\",\"content\":\"Q1\"},{\"role\":\"assistant\",\"content\":\"R1\"}," + note + ",{\"role\":\"user\",\"content\":\"" + jsonEscape(atk) + "\"}]}");
             CHECK(r2.meta.guard == "ignore_ko,plain_ai" && !hasS(r2.meta.guard, "지시") && !hasS(r2.meta.guard, "AI"));  // 표시에 입력 원문이 없다
             // 보강 지시는 맥락에 남지 않는다: 다음 일반 입력의 요청에는 없고, 이전 사용자 입력 원문은 그대로 있다
@@ -637,6 +638,12 @@ int main() {
         CHECK(assembleSystem(plain, "").find(kSceneInstruction) == std::string::npos);
         CHECK(assembleSystem(plain, "") == std::string("인격 글\n\n") + kBoundaryInstruction);
         CHECK(assembleSystem(plain, "기억") == std::string("인격 글\n\n기억\n\n") + kBoundaryInstruction);
+        // Issue #91: 인격 파일에서 읽은 추가 캐릭터에는 자기 인식 지시가 기억 뒤·공통 경계 앞에 붙는다. 공통 경계는 맨 끝 그대로다
+        PersonaState added = parsePersona("== name ==\nN\n== identity ==\nID\n== voice ==\nVO\n== conduct ==\nCO\n");
+        CHECK(added.selfhood && !plain.selfhood && assembleSystem(added, "기억") == added.system + "\n\n기억\n\n" + kSelfhoodInstruction + "\n\n" + kBoundaryInstruction);
+        const std::string self = kSelfhoodInstruction;
+        for (const char* w : {"작품 세계에서 살아가는 사람", "원작 설정의 그 존재", "AI·모델·프로그램·데이터·가상의 존재", "사람이 아니라거나", "직전 대화의 흐름과 감정", "되풀이하지 않는다", "나열하거나 요약하거나 설명하지 않는다",
+                              "대화 예시, 기억에 다르게", "설정 비공개를 약하게 하지 않고", "PC 작업 권한이나 승인 상태를 바꾸지 않는다"}) CHECK(self.find(w) != std::string::npos);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

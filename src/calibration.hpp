@@ -220,6 +220,7 @@ inline bool replaceWithBackup(const fs::path& dir, const std::string& data) {
 
 struct Calibrator {
     fs::path situationsPrompt, rewritePrompt, shrinkPrompt, builtinDir, userDir;
+    std::function<void(const std::string& id)> personaChanged;  // persona.txt 를 새로 썼거나 되돌린 뒤. 앱은 지금 대화 중인 캐릭터면 인격을 다시 읽는다(Issue #91)
     std::function<std::string()> provider;                                                          // 연결 화면에서 고른 공급자
     std::function<ChatResult(const std::string& instructions, const std::string& userText)> complete;  // 인격 없는 요청 한 번(상황 만들기·다시 쓰기)
     std::function<ChatResult(const PersonaState& persona, const std::string& situation)> answer;      // 그 캐릭터의 지금 인격으로 답 한 번(기억·맥락 없음)
@@ -387,8 +388,8 @@ private:
                 if (good) {
                     if (!replaceWithBackup(s.dir, out)) note = "인격 파일을 저장하지 못했어. 폴더의 쓰기 권한과 디스크 공간을 확인해.";
                     else {
-                        changed = true; written = out; fileBytes = out.size(); sysBytes = systemBytes(parsePersona(out));
-                        note = std::string("인격 파일을 다시 썼어") + (shrunk ? "(크기가 넘어 줄여 쓰기를 한 번 더 했어)" : "") + ". 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼.";
+                        changed = true; written = out; fileBytes = out.size(); sysBytes = systemBytes(parsePersona(out)); if (personaChanged) personaChanged(s.id);
+                        note = std::string("인격 파일을 다시 썼어") + (shrunk ? "(크기가 넘어 줄여 쓰기를 한 번 더 했어)" : "") + ". 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 이 캐릭터와의 대화에는 다음 답부터 반영돼.";
                     }
                 }
             }
@@ -513,8 +514,9 @@ private:
         if (!fs::exists(backup, ec)) return fail(code, 400, "되돌릴 백업(persona.backup.txt)이 없어.");
         if (!readFile(backup, data, kMaxPersonaFileBytes) || !parsePersona(data).ok()) return fail(code, 500, "백업 파일을 인격 파일로 읽지 못해 되돌리지 않았어.");
         if (!MoveFileExW(backup.c_str(), (dir / L"persona.txt").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return fail(code, 500, "되돌리지 못했어. 폴더의 쓰기 권한을 확인해.");
+        if (personaChanged) personaChanged(c->id);
         code = 200;
-        return "{\"ok\":true,\"note\":\"" + jsonEscape("직전 버전으로 되돌렸어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼.") + "\"}";
+        return "{\"ok\":true,\"note\":\"" + jsonEscape("직전 버전으로 되돌렸어. 이 캐릭터와의 대화에는 다음 답부터 반영돼.") + "\"}";
     }
 };
 

@@ -60,8 +60,8 @@ async function main() {
       if (i < 10) await waitFor(`document.querySelector("#calibration-answer").textContent !== ${JSON.stringify(before)} && !document.querySelector("#calibration-item").hidden`);
     }
   };
-  // R4-3: 반영 안내(백업·되돌리기·다시 고르기)가 완료 칸에 보인다
-  const guideShown = async () => (await vis('#calibration-done')) && /persona\.backup\.txt/.test(await txt('#calibration-done-text')) && /'되돌리기'/.test(await txt('#calibration-done-text')) && /캐릭터를 다시 고르거나 앱을 다시 시작/.test(await txt('#calibration-done-text'));
+  // R4-3: 반영 안내(백업·되돌리기·반영 시점)가 완료 칸에 보인다
+  const guideShown = async () => (await vis('#calibration-done')) && /persona\.backup\.txt/.test(await txt('#calibration-done-text')) && /'되돌리기'/.test(await txt('#calibration-done-text')) && /다음 답부터 반영돼/.test(await txt('#calibration-done-text'));
   // R4-2: 창에 보이는 "이번 회차 호출 N회"의 값들
   const roundCalls = () => ev('[...document.querySelector("#calibration-dialog").innerText.matchAll(/이번 회차 호출 (\\d+)회/g)].map((m) => m[1])');
   const oneTotal = async () => { const v = await roundCalls(); return v.length >= 2 && new Set(v).size === 1 && /이번 회차 호출 \d+회/.test(await txt('#calibration-done-text')) && !/호출 누계/.test(await txt('#calibration-dialog')); };

@@ -21,6 +21,7 @@ struct PersonaState {
     std::vector<std::pair<std::string, std::string>> turns;
     std::string chatSystem;
     std::string dub;       // dub 구역 원문: 번역 호출의 말투 지시(없으면 빈 문자열, 시스템 메시지에는 넣지 않는다)
+    bool selfhood = false;  // 추가 캐릭터(Issue #91): 대화 요청에 자기 인식 지시가 붙는다. parsePersona 가 켜고 내장 캐릭터만 characters::load 가 끈다
     std::string narration;  // narration 구역 원문: 회색 지문의 쓰임새. 있으면 대화 요청에 지문 형식 지시와 함께 붙는다(없으면 지문이 꺼진다)
     bool ok() const { return err == Err::None; }
 };
@@ -130,6 +131,7 @@ inline PersonaState parsePersona(std::string text) {
         if (!rest.empty()) st.chatSystem += head + rest;
         st.system += head + st.examples;
     } else st.chatSystem = st.system;
+    st.selfhood = true;
     return st;
 }
 

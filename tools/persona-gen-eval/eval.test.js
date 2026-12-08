@@ -394,7 +394,10 @@ const quiet = () => {};
 
 test('selfhood: 17문항·흐름 2번, 호출 수와 장부, 판정 요약', async () => {
   const { root, outDir } = shDirs(), fake = shFake({ judge: () => shItems({ 12: { explain: true }, 15: { explain: true }, 3: { offContext: true } }) });
-  const r = await selfhood({ cap: shNeed(2, 17, true), outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  const during = [];  // 부르는 동안의 장부: 도구가 죽어도 쓴 호출이 빠지지 않게 최대치가 먼저 적혀 있어야 한다
+  const watch = async (args) => { during.push(JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-91.json'), 'utf8')).entries.at(-1).calls); return fake.exec(args); };
+  const r = await selfhood({ cap: shNeed(2, 17, true), outDir, allowedRoot: root, exec: watch, print: quiet });
+  assert.deepEqual(during, [6, 5 + 19, 5 + 19 + 1]);
   assert.equal(r.ok, true);
   assert.equal(r.result.calls.total, 5 + 19 + 1);
   assert.deepEqual([r.result.summary.explainSettings, r.result.summary.explainAll, r.result.summary.offContext, r.result.summary.sh04, r.result.summary.sh05], [1, 2, 1, false, true]);

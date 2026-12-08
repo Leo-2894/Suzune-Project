@@ -109,3 +109,7 @@ add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
 target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" PROMPTS_DIR="${CMAKE_SOURCE_DIR}/prompts" EVAL_CHECKLIST="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval/checklist.json")
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
+# 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
+foreach(test dub_tests chat_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
+  target_sources(${test} PRIVATE tests/quiet.cpp)
+endforeach()

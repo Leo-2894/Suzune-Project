@@ -19,6 +19,16 @@ constexpr const char* kRecommended = "chatgpt";  // 권장(공통 규칙 8, 2026
 constexpr const char* kChooseProvider = "공급자 미선택: 연결 화면(⚙)에서 Ollama Cloud 또는 ChatGPT 를 골라.";
 constexpr const char* kDisconnected = "연결 안 됨: 앱에 저장한 ChatGPT 토큰과 등록 정보를 지웠어. ChatGPT 설정의 연결된 앱(Connected apps)에서 Suzune 연결도 해제해. 다시 쓰려면 ChatGPT 로그인을 눌러.";
 
+// 보정 반영·되돌리기 뒤: 지금 대화 중인 캐릭터의 파일이면 두 공급자의 인격을 다시 읽어, 앱을 다시 시작하지 않아도 다음 답부터 새 인격을 쓴다(Issue #91).
+inline std::function<void(const std::string&)> reloadPersona(characters::Pick current, fs::path userDir, std::shared_ptr<OllamaProvider> cloud, std::shared_ptr<chatgpt::Provider> gpt) {
+    return [current = std::move(current), userDir = std::move(userDir), cloud = std::move(cloud), gpt = std::move(gpt)](const std::string& id) {
+        PersonaState next;
+        if (!characters::reloadCurrent(current, userDir, id, next)) return;
+        if (cloud) cloud->setPersona(next);
+        if (gpt) gpt->setPersona(next);
+    };
+}
+
 // 대화·번역은 고른 공급자로만 간다. 고르지 않았으면 보내지 않는다.
 class Connection : public ChatProvider {
 public:

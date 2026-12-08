@@ -59,6 +59,7 @@ inline bool utf8Name(const fs::path& p, std::string& out) {  // 짝이 맞지 �
 inline Character load(const std::string& id, const fs::path& file, bool builtin) {
     Character c; c.id = id; c.builtin = builtin; c.user = !builtin;
     c.persona = loadPersonaFile(file);
+    if (builtin) c.persona.selfhood = false;  // 내장(예시) 캐릭터의 요청은 그대로 둔다(Issue #91)
     c.name = c.persona.ok() ? displayName(c.persona.name) : id;
     if (c.persona.err == PersonaState::Err::NotFound && !builtin) c.problem = "persona.txt 파일이 없어.";
     else if (!c.persona.ok()) c.problem = personaErrorText(c.persona.err);
@@ -201,6 +202,17 @@ inline PersonaState callPersona(const Pick& p) {
     if (p.choose) s.err = PersonaState::Err::NotFound;
     if (!p.character.voice) s.dub.clear();
     return s;
+}
+
+// 실행 중에 지금 캐릭터의 인격 파일이 바뀌었을 때(보정 반영·되돌리기, Issue #91) 다시 읽는다. 지금 캐릭터가 아니거나 읽지 못하면 false 이고 쓰던 인격을 그대로 둔다.
+inline bool reloadCurrent(const Pick& current, const fs::path& userDir, const std::string& id, PersonaState& out) {
+    if (current.choose || !current.character.user || userDir.empty() || !sameId(current.character.id, id)) return false;
+    Pick p = current;
+    p.character = load(current.character.id, userDir / fs::u8path(current.character.id) / L"persona.txt", false);
+    p.character.voice = current.character.voice;
+    if (!p.character.usable()) return false;
+    out = callPersona(p);
+    return true;
 }
 
 // 고른 캐릭터를 이 실행에 건다(서버 시작 전): 보낼 수 없는 이유, 기억 파일, 음성. base 가 비어 있으면 저장 위치가 없는 실행이다.

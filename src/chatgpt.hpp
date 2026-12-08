@@ -632,12 +632,14 @@ public:
         return r;
     }
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
+    void setPersona(PersonaState p) { std::lock_guard<std::mutex> lk(mu_); persona_ = std::move(p); }  // 다음 요청부터(Issue #91). 대화 맥락은 그대로 둔다
     // 개발용 측정(Issue #91): 같은 대화 흐름에서 질문마다 다시 시작하려고 맥락을 떠 두고 되돌린다.
     std::vector<std::pair<std::string, std::string>> history() { std::lock_guard<std::mutex> lk(mu_); return history_; }
     void setHistory(std::vector<std::pair<std::string, std::string>> h) { std::lock_guard<std::mutex> lk(mu_); history_ = std::move(h); }
     ChatResult translate(const std::string& korean) override {
-        if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
-        const std::string system = kTranslateInstruction + (persona_.dub.empty() ? std::string() : "\n\n" + persona_.dub);
+        const PersonaState now = persona();
+        if (!now.ok()) return {false, personaErrorText(now.err)};
+        const std::string system = kTranslateInstruction + (now.dub.empty() ? std::string() : "\n\n" + now.dub);
         return call(system, "{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}");
     }
 
@@ -686,6 +688,7 @@ public:
     }
 
 private:
+    PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }
     // 응답 요청 한 번(대화·번역·생성 공통). input 은 input 배열의 내용, tools 는 비었거나 "tools":[...], 이다.
     ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string()) {
@@ -705,9 +708,10 @@ private:
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
     ChatResult send(const std::string& input, bool strip) {
-        if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
-        const std::string system = assembleSystem(persona_, memoryPrompt ? memoryPrompt() : std::string());
-        std::string items = exampleItems(persona_, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
+        const PersonaState now = persona();
+        if (!now.ok()) return {false, personaErrorText(now.err)};
+        const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string());
+        std::string items = exampleItems(now, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
             std::lock_guard<std::mutex> lk(mu_);
             size_t bytes = input.size(), first = 0;
@@ -735,7 +739,7 @@ private:
             history_.emplace_back("user", input); history_.emplace_back("assistant", text);
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
-        res.scened = !persona_.narration.empty();
+        res.scened = !now.narration.empty();
         return res;
     }
     Auth& auth_;

@@ -290,7 +290,7 @@ int main(int argc, char** argv) {
         FakeHttp g; OllamaProvider q(g, [] { return std::string("sk-test"); }, parsePersona(base));
         g.queue = {said(raw)}; CommandContext n; const auto plain = handleInput(q, n, "Q");
         CHECK(plain.text == raw && plain.scene.empty() && plain.emotion.empty());
-        CHECK(g.bodies[0] == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":"ID\u000a\u000aV\u000a\u000aC\u000a\u000a)" + jsonEscape(kBoundaryInstruction) + R"("},{"role":"user","content":"Q"}]})");
+        CHECK(g.bodies[0] == R"({"model":"gpt-oss:120b","stream":false,"messages":[{"role":"system","content":"ID\u000a\u000aV\u000a\u000aC\u000a\u000a)" + jsonEscape(kSelfhoodInstruction) + R"(\u000a\u000a)" + jsonEscape(kBoundaryInstruction) + R"("},{"role":"user","content":"Q"}]})");
 
         auto split = [](const std::string& t) { ChatResult x{true, t}; splitScene(x); return x; };
         // CHR-02: 형식이 틀리거나 지문만 있거나 모르는 감정이면 원문 그대로가 대사다
