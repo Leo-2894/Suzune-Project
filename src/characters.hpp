@@ -203,6 +203,20 @@ inline PersonaState callPersona(const Pick& p) {
     return s;
 }
 
+// 이 id 의 파일이 지금 대화 중인 추가 캐릭터의 것인가.
+inline bool isCurrent(const Pick& current, const std::string& id) { return !current.choose && current.character.user && sameId(current.character.id, id); }
+
+// 실행 중에 지금 캐릭터의 인격 파일이 바뀌었을 때(보정 반영·되돌리기, Issue #91) 다시 읽는다. 지금 캐릭터가 아니거나 읽지 못하면 false 이고 쓰던 인격을 그대로 둔다.
+inline bool reloadCurrent(const Pick& current, const fs::path& userDir, const std::string& id, PersonaState& out) {
+    if (!isCurrent(current, id) || userDir.empty()) return false;
+    Pick p = current;
+    p.character = load(current.character.id, userDir / fs::u8path(current.character.id) / L"persona.txt", false);
+    p.character.voice = current.character.voice;
+    if (!p.character.usable()) return false;
+    out = callPersona(p);
+    return true;
+}
+
 // 고른 캐릭터를 이 실행에 건다(서버 시작 전): 보낼 수 없는 이유, 기억 파일, 음성. base 가 비어 있으면 저장 위치가 없는 실행이다.
 inline void apply(CommandContext& ctx, const Pick& p, const fs::path& base, bool mock) {
     if (p.choose) ctx.blocked = kChooseFirst;

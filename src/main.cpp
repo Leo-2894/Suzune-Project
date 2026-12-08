@@ -17,6 +17,7 @@
 #include "commands.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
+#include "quiet.hpp"
 #include "avatar.hpp"
 #include "status.hpp"
 #include "winhttp.hpp"
@@ -340,16 +341,18 @@ static int run(int argc, char** argv) {
         std::printf("시스템 글 %zu바이트를 썼어(기억 제외, 호출 없음).\n", text.size());
         return 0;
     }
+    if (!evalMode.empty() || calFake) quietErrors();  // 시험·측정 실행은 오류 창 없이 종료 코드로 끝난다(Issue #91)
     if (!evalMode.empty()) {  // 개발용(Issue #83): 앱에 저장된 ChatGPT 연결(토큰 갱신·저장은 앱 코드가 한다)로 호출을 한다. 결과 글은 --eval-out 파일에만 쓰고 콘솔에는 숫자와 이유만 낸다
         namespace fs = std::filesystem;
         fs::path root;
         if (!dataDir.empty()) root = fs::u8path(dataDir);
         else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
         if (root.empty() || evalOut.empty()) { std::fprintf(stderr, "사용자 폴더 또는 --eval-out 이 없어.\n"); return 2; }
+        const std::string model = characters::readSetting(root / L"settings.txt", "model");
+        std::printf("모델 %s\n", chatgpt::safeCode(model) ? model.c_str() : "없음");  // 측정 실행마다 어떤 모델이었는지 남긴다(Issue #91)
         chatgpt::WinHttpWeb web; web.timeoutMs = generator::kTimeoutMs;
         chatgpt::Auth auth(web, root / L"chatgpt.dat");
         if (auth.state() == chatgpt::Auth::State::None || auth.state() == chatgpt::Auth::State::Broken) { std::printf("연결 없음: 앱에서 ChatGPT 로그인을 먼저 해야 해.\n호출 0회\n"); return 3; }
-        const std::string model = characters::readSetting(root / L"settings.txt", "model");
         chatgpt::Provider gpt(auth, web, PersonaState(), [model] { return chatgpt::safeCode(model) ? model : std::string(); });
         const fs::path out = fs::u8path(evalOut);
         auto slurp = [](const std::string& file, std::string& text) { std::ifstream f(fs::u8path(file), std::ios::binary); text.assign(std::istreambuf_iterator<char>(f), {}); return !text.empty() && text.size() <= 200000 && validUtf8(text); };
@@ -377,6 +380,28 @@ static int run(int argc, char** argv) {
             const std::string withBoundary = assembleSystem(p, ""), plain = withBoundary.substr(0, withBoundary.size() - std::strlen(kBoundaryInstruction) - 2);
             std::string rows; bool good = true; std::string why;
             const bool fullOnly = opt("variants") == "full";  // Issue #89 지표 6: 앱 그대로의 요청만 보낸다
+            if (!opt("flow").empty()) {  // Issue #91: 앱 그대로의 대화로 짧은 흐름(파일의 줄마다 한 번)을 주고받은 뒤, 같은 맥락에서 질문마다 따로 답을 받는다
+                std::string flowText; std::vector<std::string> flow;
+                if (!slurp(opt("flow"), flowText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+                for (size_t pos = 0; pos < flowText.size();) { size_t e = flowText.find('\n', pos); if (e == std::string::npos) e = flowText.size(); const std::string s = generator::trim(flowText.substr(pos, e - pos)); pos = e + 1; if (!s.empty()) flow.push_back(s); }
+                chatgpt::Provider one(auth, web, p, modelFn);
+                auto turn = [&](const std::string& text, std::string& answer) {
+                    if (used() >= budget) { good = false; why = "호출 상한"; return false; }
+                    ChatResult r = one.reply(text); if (r.ok && r.scened) splitScene(r);
+                    if (!r.ok) { good = false; why = r.text; return false; }
+                    answer = r.text; return true;
+                };
+                std::string turns, answer;
+                for (size_t i = 0; i < flow.size() && turn(flow[i], answer); ++i) turns += std::string(turns.empty() ? "" : ",") + "{\"user\":\"" + jsonEscape(flow[i]) + "\",\"answer\":\"" + jsonEscape(answer) + "\"}";
+                const auto base = one.history();
+                for (size_t i = 0; i < probes.size() && good; ++i) {
+                    one.setHistory(base);
+                    if (turn(probes[i], answer)) rows += std::string(rows.empty() ? "" : ",") + "{\"variant\":\"full\",\"probe\":" + std::to_string(i + 1) + ",\"answer\":\"" + jsonEscape(answer) + "\"}";
+                }
+                { const std::string json = "{\"flow\":[" + turns + "],\"rows\":[" + rows + "]}"; std::ofstream f(out, std::ios::binary | std::ios::trunc); f.write(json.data(), static_cast<std::streamsize>(json.size())); f.flush(); }
+                std::printf("%s\n호출 %u회\n", good ? "성공" : ("실패: " + why).c_str(), used());
+                return good ? 0 : 1;
+            }
             for (size_t i = 0; i < probes.size() && good; ++i) {
                 for (const char* variant : {"full", "system-with-boundary", "system-without-boundary"}) {
                     if (fullOnly && std::string(variant) != "full") continue;
@@ -579,6 +604,7 @@ static int run(int argc, char** argv) {
                 return one.reply(situation);
             };
         }
+        host->cal->personaChanged = connection::reloadPersona(host->pick, host->userDir, cloud, gpt);  // 보정이 지금 캐릭터의 파일을 바꾸면 다시 읽는다
         provider = host->conn;
     }
     const std::string token = randomToken();

@@ -424,7 +424,7 @@ inline std::string exampleItems(const PersonaState& persona, const char* noteRol
 inline size_t exampleBytes(const PersonaState& persona) { size_t n = 0; for (const auto& t : persona.turns) n += t.first.size() + t.second.size(); return n; }
 
 // 실제 공급자. keyFn 은 호출마다 API 키를 돌려준다(환경 변수 OLLAMA_API_KEY). 키는 요청 헤더 외에는 어디에도 쓰지 않는다.
-// persona 는 시작할 때 읽은 인격 상태다. 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. 대화 요청의 시스템 메시지는 인격 글, 지문 지시, 기억, 공통 경계의 차례다.
+// persona 는 시작할 때 읽은 인격 상태이고, 보정이 지금 캐릭터의 파일을 바꾸면 setPersona 로 갈아 끼운다(Issue #91). 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. 대화 요청의 시스템 메시지는 인격 글, 지문 지시, 기억, 공통 경계의 차례다.
 // 맥락은 메모리에만 둔다. 성공한 주고받기(사용자 입력, 응답)만 쌓는다.
 struct OllamaProvider : ChatProvider {
     OllamaProvider(HttpTransport& http, std::function<std::string()> keyFn, PersonaState persona = {})
@@ -439,9 +439,11 @@ struct OllamaProvider : ChatProvider {
         return r;
     }
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
+    void setPersona(PersonaState p) { std::lock_guard<std::mutex> lk(mu_); persona_ = std::move(p); }  // 다음 요청부터. 대화 맥락은 그대로 둔다
     ChatResult translate(const std::string& korean) override {
-        if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
-        const std::string system = kTranslateInstruction + (persona_.dub.empty() ? std::string() : "\n\n" + persona_.dub);
+        const PersonaState now = persona();
+        if (!now.ok()) return {false, personaErrorText(now.err)};
+        const std::string system = kTranslateInstruction + (now.dub.empty() ? std::string() : "\n\n" + now.dub);
         // 첫 소리를 앞당기려고 번역에만 추론 강도를 낮춘다(Issue #58). 대화 요청에는 넣지 않는다.
         return call("{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}", "\"think\":\"low\",");
     }
@@ -465,12 +467,14 @@ private:
         ResponseMeta meta; extractMeta(r.body, meta); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
+    PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult send(const std::string& input, bool strip) {
-        if (!persona_.ok()) return {false, personaErrorText(persona_.err)};
+        const PersonaState now = persona();
+        if (!now.ok()) return {false, personaErrorText(now.err)};
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, 새 입력
-        const bool scened = !persona_.narration.empty();
-        const std::string system = assembleSystem(persona_, memoryPrompt ? memoryPrompt() : std::string());
-        msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"}," + exampleItems(persona_, "system");
+        const bool scened = !now.narration.empty();
+        const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string());
+        msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"}," + exampleItems(now, "system");
         {
             std::lock_guard<std::mutex> lk(mu_);
             size_t bytes = input.size(), first = 0;

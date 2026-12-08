@@ -60,8 +60,8 @@ async function main() {
       if (i < 10) await waitFor(`document.querySelector("#calibration-answer").textContent !== ${JSON.stringify(before)} && !document.querySelector("#calibration-item").hidden`);
     }
   };
-  // R4-3: 반영 안내(백업·되돌리기·다시 고르기)가 완료 칸에 보인다
-  const guideShown = async () => (await vis('#calibration-done')) && /persona\.backup\.txt/.test(await txt('#calibration-done-text')) && /'되돌리기'/.test(await txt('#calibration-done-text')) && /캐릭터를 다시 고르거나 앱을 다시 시작/.test(await txt('#calibration-done-text'));
+  // R4-3: 반영 안내(백업·되돌리기·반영 시점)가 완료 칸에 보인다
+  const guideShown = async () => (await vis('#calibration-done')) && /persona\.backup\.txt/.test(await txt('#calibration-done-text')) && /'되돌리기'/.test(await txt('#calibration-done-text')) && /다음 답부터 반영돼/.test(await txt('#calibration-done-text'));
   // R4-2: 창에 보이는 "이번 회차 호출 N회"의 값들
   const roundCalls = () => ev('[...document.querySelector("#calibration-dialog").innerText.matchAll(/이번 회차 호출 (\\d+)회/g)].map((m) => m[1])');
   const oneTotal = async () => { const v = await roundCalls(); return v.length >= 2 && new Set(v).size === 1 && /이번 회차 호출 \d+회/.test(await txt('#calibration-done-text')) && !/호출 누계/.test(await txt('#calibration-dialog')); };
@@ -170,6 +170,18 @@ async function main() {
     check('R4-2 다시 묻기 없는 끝 화면의 "이번 회차 호출"은 한 값', await oneTotal());
     await reopenPoints('3회차 뒤');
     await shot('7-third-round-reopened');
+
+    // 서버가 다시 읽기에 실패했다고 하면(restart) 완료 칸은 반영됐다고 하지 않고 다시 시작을 말한다(Issue #91). 응답 값만 바꿔 넣는다.
+    await ev('(() => { window.__realFetch = window.fetch; window.fetch = async (u, o) => { const r = await window.__realFetch(u, o); if (!/calibration\\/finish/.test(String(u))) return r; const j = await r.json(); j.restart = true; return new Response(JSON.stringify(j), { status: r.status }); }; return true; })()');
+    await waitFor('!document.querySelector("#calibration-restart").disabled', 4000);
+    await click('#calibration-restart');
+    await waitFor('document.querySelector("#calibration-done").hidden === true && !document.querySelector("#calibration-item").hidden', 8000);
+    await gradeRound([]);
+    await waitFor('!document.querySelector("#calibration-done").hidden && !document.querySelector("#calibration-restart").hidden', 15000);  // 숨은 칸의 앞 제목을 읽지 않는다
+    const stale = await txt('#calibration-done-text');
+    check('다시 읽기 실패(restart)면 완료 칸이 다시 시작을 말하고 다음 답부터라고 하지 않음', /앱을 다시 시작해야 반영돼/.test(stale) && !/다음 답부터/.test(stale));
+    await shot('8-restart-needed');
+    await ev('window.fetch = window.__realFetch; true');
 
     // 다른 캐릭터로 열면 앞 완료 칸이 남지 않는다(캐릭터 추가 직후의 '보정 대화 시작' 경로)
     await click('#calibration-close');

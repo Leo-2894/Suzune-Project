@@ -218,8 +218,12 @@ inline bool replaceWithBackup(const fs::path& dir, const std::string& data) {
     return true;
 }
 
+// 파일을 바꾼 뒤의 반영 안내. 지금 캐릭터의 다시 읽기에 실패하면 반영됐다고 하지 않는다.
+inline const char* reflectNote(bool restart) { return restart ? "지금 대화에는 아직 반영되지 않았어. 앱을 다시 시작해야 반영돼." : "이 캐릭터와의 대화에는 다음 답부터 반영돼."; }
+
 struct Calibrator {
     fs::path situationsPrompt, rewritePrompt, shrinkPrompt, builtinDir, userDir;
+    std::function<bool(const std::string& id)> personaChanged;  // persona.txt 를 새로 썼거나 되돌린 뒤. 앱은 지금 대화 중인 캐릭터면 인격을 다시 읽고, 읽지 못하면 false(Issue #91)
     std::function<std::string()> provider;                                                          // 연결 화면에서 고른 공급자
     std::function<ChatResult(const std::string& instructions, const std::string& userText)> complete;  // 인격 없는 요청 한 번(상황 만들기·다시 쓰기)
     std::function<ChatResult(const PersonaState& persona, const std::string& situation)> answer;      // 그 캐릭터의 지금 인격으로 답 한 번(기억·맥락 없음)
@@ -350,7 +354,7 @@ private:
         if (s_.reasking) return fail(code, 400, "지금은 다시 묻기 단계야. 새 답에 된다·아직을 고르거나 '다시 묻기 그만'을 눌러.", s_.calls);
         Session s = std::move(s_); s_ = Session();
         std::vector<Item> graded(s.items.begin(), s.items.begin() + static_cast<std::ptrdiff_t>(s.graded));
-        bool changed = false, shrunk = false;
+        bool changed = false, shrunk = false, restart = false;
         size_t fileBytes = 0, sysBytes = 0;
         std::string note, written;
         const bool useful = std::any_of(graded.begin(), graded.end(), [](const Item& i) { return i.grade == Grade::Same || (i.grade == Grade::No && !i.line.empty()) || (i.grade == Grade::Unsure && !i.note.empty()); });
@@ -387,8 +391,8 @@ private:
                 if (good) {
                     if (!replaceWithBackup(s.dir, out)) note = "인격 파일을 저장하지 못했어. 폴더의 쓰기 권한과 디스크 공간을 확인해.";
                     else {
-                        changed = true; written = out; fileBytes = out.size(); sysBytes = systemBytes(parsePersona(out));
-                        note = std::string("인격 파일을 다시 썼어") + (shrunk ? "(크기가 넘어 줄여 쓰기를 한 번 더 했어)" : "") + ". 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼.";
+                        changed = true; written = out; fileBytes = out.size(); sysBytes = systemBytes(parsePersona(out)); restart = personaChanged && !personaChanged(s.id);
+                        note = std::string("인격 파일을 다시 썼어") + (shrunk ? "(크기가 넘어 줄여 쓰기를 한 번 더 했어)" : "") + ". 직전 버전은 persona.backup.txt 에 있고 '되돌리기'로 돌릴 수 있어. " + reflectNote(restart);
                     }
                 }
             }
@@ -404,7 +408,7 @@ private:
         if (!again.empty()) s_ = std::move(s);
         code = 200;
         return std::string("{\"ok\":true,\"changed\":") + (changed ? "true" : "false") + ",\"graded\":" + std::to_string(graded.size()) + ",\"reask\":" + std::to_string(again.size()) + ",\"fileBytes\":" + std::to_string(fileBytes) + ",\"systemBytes\":" + std::to_string(sysBytes) + ",\"limit\":" + std::to_string(kMaxSystemBytes) +
-               ",\"shrunk\":" + (shrunk ? "true" : "false") + ",\"note\":\"" + jsonEscape(note) + "\"" + calls(total) + "}";
+               ",\"shrunk\":" + (shrunk ? "true" : "false") + ",\"restart\":" + (restart ? "true" : "false") + ",\"note\":\"" + jsonEscape(note) + "\"" + calls(total) + "}";
     }
 
     // 다음 다시 묻기 상황의 새 답을 받는다(호출 1). 이미 받은 답이 판정 전이면 다시 부르지 않고 그 답을 준다.
@@ -513,8 +517,9 @@ private:
         if (!fs::exists(backup, ec)) return fail(code, 400, "되돌릴 백업(persona.backup.txt)이 없어.");
         if (!readFile(backup, data, kMaxPersonaFileBytes) || !parsePersona(data).ok()) return fail(code, 500, "백업 파일을 인격 파일로 읽지 못해 되돌리지 않았어.");
         if (!MoveFileExW(backup.c_str(), (dir / L"persona.txt").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return fail(code, 500, "되돌리지 못했어. 폴더의 쓰기 권한을 확인해.");
+        const bool restart = personaChanged && !personaChanged(c->id);
         code = 200;
-        return "{\"ok\":true,\"note\":\"" + jsonEscape("직전 버전으로 되돌렸어. 지금 이 캐릭터와 대화 중이면 캐릭터를 다시 고르거나 앱을 다시 시작해야 반영돼.") + "\"}";
+        return "{\"ok\":true,\"note\":\"" + jsonEscape(std::string("직전 버전으로 되돌렸어. ") + reflectNote(restart)) + "\"}";
     }
 };
 

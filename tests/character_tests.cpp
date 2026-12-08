@@ -310,6 +310,27 @@ int wmain(int argc, wchar_t** argv) {
           CHECK(has(js, "\"/api/characters/generate\", name + \"\\n\" + work") && has(js, "\"/api/character/voice\"") && has(js, "\"연결 안 됨\"") && has(js, "s.ready")); }
     }
 
+    // Issue #91: 지금 캐릭터의 파일이 바뀌면 다시 읽는다. 요청의 시스템 글은 인격과 공통 경계뿐이다(SH-02R)
+    {
+        const ch::Catalog c = ch::scan(builtin, user);
+        const fs::path file = user / L"하늘" / L"persona.txt";
+        const std::string disk = read(file);
+        ch::Pick mine = ch::pick(c, sky, {}); mine.character.voice = false;  // 앞 시험이 더빙을 켜 두었다
+        const ch::Pick builtinPick = ch::pick(c, "garam", {});
+        CHECK(assembleSystem(ch::callPersona(mine), "") == mine.character.persona.system + "\n\n" + kBoundaryInstruction);
+        PersonaState next;
+        write(file, pack("하늘이", "NEW", "== dub ==\nNEW-DUB\n"));
+        CHECK(!ch::reloadCurrent(mine, user, "garam", next) && !ch::reloadCurrent(builtinPick, user, "garam", next) && !ch::reloadCurrent(mine, {}, sky, next));
+        { ch::Pick none = mine; none.choose = true; CHECK(!ch::reloadCurrent(none, user, sky, next)); }
+        CHECK(ch::reloadCurrent(mine, user, sky, next) && has(next.system, "NEW-ID") && next.dub.empty());  // 음성이 꺼진 캐릭터는 dub 을 버린다
+        { ch::Pick voiced = mine; voiced.character.voice = true; CHECK(ch::reloadCurrent(voiced, user, sky, next) && next.dub == "NEW-DUB"); }
+        { FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); }, ch::callPersona(mine));
+          handleChat(p, "먼저"); p.setPersona(next); handleChat(p, "다음");
+          CHECK(has(f.bodies[0], "SKY-ID") && has(f.bodies[1], "NEW-ID") && !has(f.bodies[1], "SKY-ID") && has(f.bodies[1], "먼저")); }
+        write(file, "구역 없는 글"); CHECK(!ch::reloadCurrent(mine, user, sky, next));
+        write(file, disk);
+    }
+
     fs::remove_all(root, ec);
     if (failures) { std::printf("%d FAILURES\n", failures); return 1; }
     std::printf("character_tests OK\n");

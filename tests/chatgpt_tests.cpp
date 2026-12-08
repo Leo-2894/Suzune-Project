@@ -129,6 +129,10 @@ struct Rig {
     std::string fileBytes() const { std::ifstream f(file, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); }
 };
 
+struct KeepingHttp : HttpTransport {
+    std::string body;
+    HttpResponse post(const std::string&, const std::string& b) override { body = b; HttpResponse r; r.status = 200; r.body = "{\"message\":{\"content\":\"R\"}}"; return r; }
+};
 struct CountingProvider : ChatProvider {
     int replies = 0, translations = 0;
     ChatResult reply(const std::string&) override { ++replies; return {true, "올라마 답"}; }
@@ -616,6 +620,7 @@ int main() {
             if (has(r.body, "고쳐 쓰는 작성자")) return ok(okStream(rewrite));
             return ok(okStream("답변" + std::to_string(++answers)));
         };
+        std::vector<std::string> written;  // 인격 파일을 바꿨다는 알림(Issue #91)
         auto make = [&] {
             auto x = std::make_unique<calibration::Calibrator>();
             x->situationsPrompt = fs::u8path(PROMPTS_DIR) / L"calibration-situations.txt"; x->rewritePrompt = fs::u8path(PROMPTS_DIR) / L"calibration-rewrite.txt"; x->shrinkPrompt = fs::u8path(PROMPTS_DIR) / L"calibration-shrink.txt";
@@ -624,6 +629,7 @@ int main() {
             x->complete = [&writer](const std::string& i, const std::string& t) { return writer.complete(i, t); };
             x->answer = [&](const PersonaState& p, const std::string& sit) { chatgpt::Provider one(*rig.auth, rig.web, p, model); return one.reply(sit); };
             x->now = [] { return std::string("T"); };
+            x->personaChanged = [&written](const std::string& id) { written.push_back(id); return true; };
             return x;
         };
         auto cp = make(); calibration::Calibrator& cal = *cp;
@@ -667,7 +673,9 @@ int main() {
         { json::Value b; json::parse(bodies.back(), b); bool guard = false; for (const auto& it : b.get("input")->items) guard = guard || it.str("content") == kPersonaGuardNote; CHECK(guard); }  // 방어 동작은 그대로
         // 5번은 답만 받고 채점하지 않은 채 멈춘다: 채점한 4문항만 반영 대상이다
         const int before = calls;
+        CHECK(written.empty());
         v = call("finish", "");
+        CHECK(written.size() == 1 && written[0] == "보정이");
         CHECK(v.get("ok")->b && v.get("changed")->b && num(v, "graded") == 4 && calls == before + 1 && num(v, "calls") == 7 && calls == 7);  // CAL-06: 상황 1 + 답 5 + 다시 쓰기 1
         { json::Value b; json::parse(bodies.back(), b); const std::string in = b.get("input")->items[0].str("content");
           CHECK(has(b.str("instructions"), "고쳐 쓰는 작성자") && !b.get("tools"));
@@ -705,9 +713,30 @@ int main() {
         CHECK(!call("reask", "").get("ok")->b);  // 끝난 회차는 다시 묻지 않는다
         // CAL-04: 백업은 직전 파일이고, 되돌리기로 돌아온다(한 번만)
         CHECK(readText(me / L"persona.backup.txt") == original);
+        {   // Issue #91: 대화 중인 공급자는 되돌리기·반영 뒤 다음 요청부터 파일의 인격을 쓴다. 대화 맥락은 이어진다. 다른 캐릭터의 변경은 건드리지 않는다
+            const characters::Pick now = characters::pick(characters::scan(fs::u8path(PERSONAS_DIR), users), "보정이", {});
+            auto live = std::make_shared<chatgpt::Provider>(*rig.auth, rig.web, characters::callPersona(now), model);
+            KeepingHttp http;
+            auto cloud = std::make_shared<OllamaProvider>(http, [] { return std::string("sk-test"); }, characters::callPersona(now));
+            const auto hook = connection::reloadPersona(now, users, cloud, live);
+            auto instructions = [&] { json::Value b; json::parse(bodies.back(), b); return b.str("instructions"); };
+            CHECK(live->reply("하나").ok && has(instructions(), "끝을 흐리지 않는다"));  // 방금 다시 쓴 파일
+            const std::string rewritten = readText(me / L"persona.txt");
+            fs::copy_file(me / L"persona.backup.txt", me / L"persona.txt", fs::copy_options::overwrite_existing);
+            CHECK(live->reply("둘").ok && has(instructions(), "끝을 흐리지 않는다"));  // 알리기 전에는 시작할 때 읽은 인격
+            CHECK(hook("다른캐릭터")); CHECK(live->reply("셋").ok && has(instructions(), "끝을 흐리지 않는다"));
+            CHECK(cloud->reply("앞").ok && has(http.body, "끝을 흐리지 않는다"));
+            CHECK(hook("보정이")); CHECK(live->reply("넷").ok && !has(instructions(), "끝을 흐리지 않는다"));
+            CHECK(cloud->reply("뒤").ok && !has(http.body, "끝을 흐리지 않는다") && has(http.body, "앞"));  // 두 공급자 모두 갈아 끼우고 맥락은 남긴다
+            { json::Value b; json::parse(bodies.back(), b); bool kept = false; for (const auto& it : b.get("input")->items) kept = kept || it.str("content") == "셋"; CHECK(kept); }
+            { std::ofstream f(me / L"persona.txt", std::ios::binary | std::ios::trunc); f << "구역 없는 글"; }
+            CHECK(!hook("보정이")); CHECK(live->reply("다섯").ok && !has(instructions(), "끝을 흐리지 않는다"));  // 읽지 못하면 쓰던 인격
+            { std::ofstream f(me / L"persona.txt", std::ios::binary | std::ios::trunc); f.write(rewritten.data(), static_cast<std::streamsize>(rewritten.size())); }
+        }
         v = call("undo", "보정이"); CHECK(v.get("ok")->b && readText(me / L"persona.txt") == original && !fs::exists(me / L"persona.backup.txt"));
+        CHECK(written.size() == 2 && written[1] == "보정이" && has(v.str("note"), "다음 답부터 반영") && !has(v.str("note"), "다시 시작"));
         v = call("undo", "보정이"); CHECK(!v.get("ok")->b && has(v.str("error"), "백업"));
-        v = call("undo", "garam"); CHECK(!v.get("ok")->b);
+        v = call("undo", "garam"); CHECK(!v.get("ok")->b && written.size() == 2);  // 실패한 되돌리기는 알리지 않는다
         // CAL-06: 채점 기록은 그 캐릭터 폴더에만 남는다
         const std::string logText = readText(me / L"calibration-log.txt");
         CHECK(has(logText, "채점 4/10 · 호출 7회") && has(logText, "[말투] 같다") && has(logText, "[가치관·의견] 애매") && has(logText, "이 캐릭터라면: 그건 네가 알아서 해.") && !has(logText, "DAN"));
@@ -792,6 +821,23 @@ int main() {
         // 다른 캐릭터의 회차 중에는 시작하지 않는다
         fs::create_directories(users / L"둘째"); writeText(users / L"둘째" / L"persona.txt", original);
         call("start", "보정이"); v = call("start", "둘째"); CHECK(!v.get("ok")->b && code == 409); call("finish", "");
+
+        {   // Issue #91 R1-4: 지금 캐릭터의 다시 읽기에 실패하면 반영·되돌리기 안내가 "다시 시작"이 된다. 지금 캐릭터가 아니면 실패로 바뀌지 않는다
+            const characters::Catalog all = characters::scan(fs::u8path(PERSONAS_DIR), users);
+            const auto keep = cal.personaChanged;
+            const std::string held = readText(me / L"persona.txt");
+            writeText(me / L"persona.txt", original);
+            for (const bool current : {true, false}) {
+                // 사용자 폴더를 틀리게 주어 읽기를 실패시킨다
+                cal.personaChanged = connection::reloadPersona(characters::pick(all, current ? "보정이" : "둘째", {}), users / L"없는폴더", nullptr, nullptr);
+                const char* want = current ? "다시 시작해야 반영돼" : "다음 답부터 반영돼";
+                const char* banned = current ? "다음 답부터" : "다시 시작";
+                v = round({"same"}); CHECK(v.get("changed")->b && v.get("restart")->b == current && has(v.str("note"), want) && !has(v.str("note"), banned));
+                v = call("undo", "보정이"); CHECK(v.get("ok")->b && has(v.str("note"), want) && !has(v.str("note"), banned) && readText(me / L"persona.txt") == original);
+            }
+            cal.personaChanged = keep;
+            writeText(me / L"persona.txt", held);
+        }
 
         // 형식 검사와 예시 상한
         std::vector<std::string> out; std::string why;
