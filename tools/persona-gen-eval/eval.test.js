@@ -369,6 +369,7 @@ test('판정 반복(명세 v2): 같은 입력을 다시 판정해 평균을 내�
 
 // ---- Issue #91: 자기 인식 측정(가짜 앱) ----
 const { selfhood, summarizeSelfhood, shNeed, SH_TOTAL } = require('./eval.js');
+assert.equal(SH_TOTAL, 270);  // 사용자 예외 문장의 호출 수(Issue #91 issuecomment-7502874640)
 
 function shFake({ judge, answersFail = false, model = 'gpt-test-1' } = {}) {
   const seen = [];
