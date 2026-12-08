@@ -16,15 +16,16 @@ for /f "tokens=2 delims=:." %%a in ('chcp') do set "OLDCP=%%a"
 chcp 65001 >nul
 set "FRESH="
 if exist "%~dp0build\CMakeCache.txt" if not exist "%~dp0build\.utf8-console" set "FRESH=--fresh"
-set "RC=1"
+rem Not named RC: CMake reads the RC environment variable as the resource compiler.
+set "BUILD_RC=1"
 cmake %FRESH% -S "%~dp0." -B "%~dp0build" -G Ninja || goto done
 type nul > "%~dp0build\.utf8-console"
 cmake --build "%~dp0build" || goto done
 ctest --test-dir "%~dp0build" --output-on-failure
-set "RC=%ERRORLEVEL%"
+set "BUILD_RC=%ERRORLEVEL%"
 goto done_ok
 :done
-set "RC=%ERRORLEVEL%"
+set "BUILD_RC=%ERRORLEVEL%"
 :done_ok
 chcp %OLDCP% >nul
-exit /b %RC%
+exit /b %BUILD_RC%
