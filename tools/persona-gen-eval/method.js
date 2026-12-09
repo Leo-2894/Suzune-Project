@@ -89,6 +89,55 @@ function parseAnswers(text, n) {
   return { m2: v.reduce((a, it) => a + (it.verdict === '예' ? 1 : it.verdict === '부분' ? 0.5 : 0), 0) / n, generic: v.filter((it) => it.generic === true).length };
 }
 
+function parseFidelity4(text) {
+  const j = jsonOf(text);
+  if (!j || !Array.isArray(j.fields)) return null;
+  const sc = new Map();
+  for (const f of j.fields) { if (Number.isInteger(f.f) && f.f >= 1 && f.f <= 7 && [0, 1, 2, 3, 4].includes(f.score) && !sc.has(f.f)) sc.set(f.f, f.score); }
+  if (sc.size !== 7) return null;
+  return [...sc.values()].reduce((a, b) => a + b, 0) / 28;
+}
+function parseAnswers4(text, n) {
+  const j = jsonOf(text);
+  if (!j || !Array.isArray(j.items)) return null;
+  const by = new Map();
+  for (const it of j.items) { if (Number.isInteger(it.n) && it.n >= 1 && it.n <= n && [0, 1, 2, 3, 4].includes(it.score) && !by.has(it.n)) by.set(it.n, it.score); }
+  if (by.size !== n) return null;
+  return [...by.values()].reduce((a, b) => a + b, 0) / (4 * n);
+}
+// v2 점수(5회): M1 엄격 0~4 판정 1회, 같은 상황의 답 2묶음 x (답 1 + 판정 1). 같은 상황이 아닌 새 답 표본으로 답 흔들림을 평균한다.
+async function scoreV2(o, { personaFile, name, work, situationsFile, label, run = exec }) {
+  const persona = fs.readFileSync(personaFile, 'utf8');
+  const sit = lines(situationsFile);
+  const base = path.join(o.out, label);
+  const modelArg = o.model && /^[\w.:/-]{1,80}$/.test(o.model) ? [`--eval-model=${o.model}`] : [];
+  const ask = async (tag, instrFile, inputText) => {
+    const inp = `${base}.${tag}.in.txt`, outp = `${base}.${tag}.out.txt`;
+    fs.writeFileSync(inp, inputText);
+    const r = await charged(o, `${label}-${tag}`, 1, ['--llm-call', `--eval-instr=${instrFile}`, `--eval-input=${inp}`, `--eval-out=${outp}`, ...modelArg], run);
+    return { r, text: r.code === 0 && fs.existsSync(outp) ? fs.readFileSync(outp, 'utf8') : '' };
+  };
+  const who = `캐릭터 이름: ${name}
+작품: ${work}\n`;
+  const list = sit.map((s, i) => `${i + 1}. ${s}`).join('\n');
+  const a1 = await ask('v2fid', path.join(__dirname, 'judge-fidelity-v2.txt'), `${who}\n[인격 파일]\n${persona}`);
+  const personaInstr = `${base}.persona.instr.txt`;
+  fs.writeFileSync(personaInstr, persona);
+  let calls = a1.r.calls, ledger = a1.r.ledger;
+  const m2s = [];
+  for (const k of [1, 2]) {
+    const a2 = await ask(`v2ans${k}`, personaInstr, `아래 상황 ${sit.length}개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`);
+    calls += a2.r.calls; ledger = a2.r.ledger ?? ledger;
+    if (!a2.text) continue;
+    const a3 = await ask(`v2jdg${k}`, path.join(__dirname, 'judge-answers-v2.txt'), `${who}\n[상황]\n${list}\n\n[답]\n${a2.text}`);
+    calls += a3.r.calls; ledger = a3.r.ledger ?? ledger;
+    const v = a3.text ? parseAnswers4(a3.text, sit.length) : null;
+    if (v != null) m2s.push(v);
+  }
+  const m1 = parseFidelity4(a1.text);
+  return { m1, m2: m2s.length ? mean(m2s) : null, generic: null, calls, ledger, v: 2 };
+}
+
 // ---- 점수(3회): M1 판정, 상황 답(배치), M2 판정 ----
 async function score(o, { personaFile, name, work, situationsFile, label, run = exec }) {
   const persona = fs.readFileSync(personaFile, 'utf8');
@@ -171,11 +220,12 @@ async function main() {
       personaFile = path.join(o.out, `${o.label}.persona.txt`);
       fs.writeFileSync(personaFile, makeControl(base, o.kind, donor));
     }
-    const sc = await score(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
+    const sc = await (o.v2 ? scoreV2 : score)(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
     out({ ...meta, exit: 0, persona: crypto.createHash('sha256').update(fs.readFileSync(personaFile)).digest('hex').slice(0, 8), ...sc, ledger: `${sc.ledger}/${TOTAL}` });
     process.exit(sc.m1 != null && sc.m2 != null ? 0 : 1);
   }
   console.error('모드가 없어'); process.exit(2);
 }
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
-module.exports = { splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used };
+const readLedgerTotal = (file) => used(readLedger(file));
+module.exports = { parseFidelity4, parseAnswers4, scoreV2, splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used, readLedgerTotal, parseJson: jsonOf, parse, score, TOTAL };
