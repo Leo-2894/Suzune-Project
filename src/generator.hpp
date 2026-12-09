@@ -126,6 +126,8 @@ inline std::vector<Item> parseMemo(const std::string& raw) {
 
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
+// 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false; };
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -346,6 +348,7 @@ struct Generator {
     fs::path promptDir, builtinDir, userDir;
     std::function<std::string()> provider;
     std::function<ChatResult(const std::string& instructions, const std::string& userText)> research, complete;
+    GenStats stats;  // build 가 매번 새로 채운다(Issue #97)
 
     // 진행 상황(화면이 따로 묻는다): 지금 단계 이름, 지난 단계 수, 호출 수.
     std::string progressJson() {
@@ -378,11 +381,17 @@ struct Generator {
         if (memo2.size() > kMaxMemoBytes) memo2.resize(kMaxMemoBytes);
         if (!ask(3, "교차 검증 3/5", false, pc, who + "\n\n[메모 1]\n" + memo1 + "\n\n[메모 2]\n" + memo2, cross)) return false;
         Verified v;
-        if (!crossCheck(memo1, memo2, cross, v, why)) return false;
+        stats = GenStats();
+        stats.memo1 = parseMemo(memo1).size(); stats.memo2 = parseMemo(memo2).size();
+        const bool crossOk = crossCheck(memo1, memo2, cross, v, why);
+        stats.strong = v.strong; stats.weak = v.weak; stats.fields = v.fields;
+        { std::vector<std::string> hs; for (const Item& it : v.items) for (const auto& u : it.urls) { const std::string h = hostOf(u); if (std::find(hs.begin(), hs.end(), h) == hs.end()) hs.push_back(h); } stats.hosts = hs.size(); }
+        if (!crossOk) return false;
         if (!ask(4, "작성 4/5", false, pw, writeInput(name, work, v), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
         std::vector<Finding> findings = draftOk ? lintDetail(cur) : std::vector<Finding>{Finding(err)};
+        stats.firstFindings = findings.size();
         // 자체 점검: 문제 목록(없을 수도 있다)과 초안을 넘겨 한 번 고쳐 쓴다. 고친 결과가 더 나쁘면(초안은 깨끗했는데 점검이 문제를 만들면) 초안을 쓴다.
         auto review = [&](const std::string& text, const std::vector<Finding>& list, std::string& out, std::vector<Finding>& after) {
             std::string input = who + "\n\n[점검에서 나온 문제]\n";
@@ -401,6 +410,7 @@ struct Generator {
         else {
             if (calls >= kMaxCalls) { why = "점검에서 고치지 못한 항목: " + after.front().shown(); return false; }
             std::string second; std::vector<Finding> after2;
+            stats.secondReview = true;
             if (!review(cleanPersona(fixed, second, err) ? second : (draftOk ? cur : draft), after, fixed, after2)) return false;
             if (!after2.empty()) { why = "점검에서 고치지 못한 항목: " + after2.front().shown(); return false; }
             cur = fixed;

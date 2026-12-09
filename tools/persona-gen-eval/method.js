@@ -1,0 +1,181 @@
+// Issue #97 인격 만들기 방법론 측정(개발용). 호출은 사용자 예외 승인(Issue #97, 규칙 11) 범위 안에서만, 자체 장부(ledger-97.json, 상한 1,500)로 센다.
+// 캐릭터에 묶이지 않는 지표: M1 인격 충실도(판정 1회), M2 말투·태도 반영(답 1회 + 판정 1회). 판정자는 인격 파일이 아니라 원작 지식으로 본다.
+// 사용:
+//   node method.js --exe=<suzune.exe> --out=<폴더> --ledger=<장부> --cell --name=<이름> --work=<작품> --situations=<파일> --label=<표지> [--model=<코드>] [--search=full|partial|none]
+//       인격 생성(최대 6회) + 점수(3회) → results.jsonl 한 줄
+//   ... --score --persona-file=<파일> --name=<이름> --work=<작품> --situations=<파일> --label=<표지> [--kind=<표지>]   이미 있는 인격 점수(3회)
+//   ... --control --kind=C1|C2|C3 --persona-file=<파일> [--donor=<파일>] --name --work --situations --label   대조군 파일 가공 + 점수(3회)
+//   node method.js --analyze --results=<results.jsonl>        잡음·대조군 타당성(호출 없음)
+// 인격·답 원문은 --out 아래 파일에만 쓰고 콘솔과 results.jsonl에는 숫자만 낸다(규칙 9).
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFile } = require('node:child_process');
+
+const TOTAL = 1500;
+const SECTIONS = ['name', 'identity', 'voice', 'conduct', 'examples', 'nature', 'dub'];
+const callsOf = (s, d) => { const m = /호출 (\d+)회/.exec(s); return m ? Number(m[1]) : d; };
+const modelOf = (s) => /^모델 ([\w.:/-]{1,80})\r?$/m.exec(s)?.[1] ?? null;
+const exec = (exe, args) => new Promise((res) => execFile(exe, args, { timeout: 25 * 60 * 1000, windowsHide: true, maxBuffer: 1 << 24 }, (e, so) => res({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout: String(so || '') })));
+const lines = (f) => fs.readFileSync(f, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+// ---- 장부 ----
+const readLedger = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { total: TOTAL, entries: [] });
+const used = (d) => d.entries.reduce((a, e) => a + e.calls, 0);
+async function charged(o, label, max, args, run = exec) {
+  const book = readLedger(o.ledger);
+  if (used(book) + max > TOTAL) throw new Error(`장부 초과: ${used(book)}+${max} > ${TOTAL}`);
+  const entry = { label, calls: max, at: new Date().toISOString() };
+  book.entries.push(entry);
+  const save = () => fs.writeFileSync(o.ledger, JSON.stringify(book, null, 1));
+  save();
+  const r = await run(o.exe, args);
+  entry.calls = callsOf(r.stdout, max);
+  entry.model = modelOf(r.stdout);
+  save();
+  return { ...r, calls: entry.calls, ledger: used(book) };
+}
+
+// ---- 인격 파일 구역 ----
+function splitSections(text) {
+  const out = []; let cur = null;
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    const m = /^== (\w+) ==\s*$/.exec(line);
+    if (m) { cur = { name: m[1], body: [] }; out.push(cur); continue; }
+    if (cur) cur.body.push(line); else if (!out.length && line.trim()) { cur = { name: '', body: [line] }; out.push(cur); }
+  }
+  return out.map((s) => ({ name: s.name, body: s.body.join('\n').trim() }));
+}
+const joinSections = (secs) => secs.map((s) => (s.name ? `== ${s.name} ==\n` : '') + s.body).join('\n') + '\n';
+
+// 대조군: 같은 인격에서 일부러 망가뜨린 것. 파일 가공만 하고 생성은 하지 않는다.
+const GENERIC_VOICE = '정중한 존댓말로 친절하게 답한다. 먼저 공감하는 말을 하고, 필요하면 사과 인사를 덧붙인다. 도움이 되도록 선택지를 번호로 안내한다. 감정 표현은 절제하고 문장은 완결되게 쓴다.';
+const GENERIC_CONDUCT = '- 사용자의 요청에는 항상 도움이 되도록 단계별로 안내한다.\n- 모르는 것은 정중히 사과하고 대안을 제시한다.\n- 불편한 요청은 정중하게 거절하고 다른 방법을 안내한다.\n- 사용자의 감정에 공감하는 표현을 먼저 쓴다.';
+function makeControl(personaText, kind, donorText) {
+  const secs = splitSections(personaText);
+  const set = (name, body) => { const s = secs.find((x) => x.name === name); if (s) s.body = body; };
+  if (kind === 'C1') { set('voice', ''); set('conduct', ''); }
+  else if (kind === 'C2') {
+    if (!donorText) throw new Error('C2 는 --donor 가 필요해');
+    const d = splitSections(donorText);
+    for (const n of ['voice', 'conduct']) set(n, d.find((x) => x.name === n)?.body ?? '');
+  } else if (kind === 'C3') { set('voice', GENERIC_VOICE); set('conduct', GENERIC_CONDUCT); }
+  else throw new Error('--kind 는 C1·C2·C3');
+  return joinSections(secs);
+}
+
+// ---- 판정 파싱 ----
+function jsonOf(text) {
+  const t = String(text).replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
+  try { return JSON.parse(t); } catch { const m = /\{[\s\S]*\}/.exec(t); if (!m) return null; try { return JSON.parse(m[0]); } catch { return null; } }
+}
+function parseFidelity(text) {
+  const j = jsonOf(text);
+  if (!j || !Array.isArray(j.fields)) return null;
+  const score = new Map();
+  for (const f of j.fields) { if (Number.isInteger(f.f) && f.f >= 1 && f.f <= 7 && [0, 1, 2].includes(f.score) && !score.has(f.f)) score.set(f.f, f.score); }
+  if (score.size !== 7) return null;
+  return { m1: [...score.values()].reduce((a, b) => a + b, 0) / 14, fields: [...score.entries()].sort((a, b) => a[0] - b[0]).map((x) => x[1]) };
+}
+function parseAnswers(text, n) {
+  const j = jsonOf(text);
+  if (!j || !Array.isArray(j.items)) return null;
+  const by = new Map();
+  for (const it of j.items) { if (Number.isInteger(it.n) && it.n >= 1 && it.n <= n && ['예', '부분', '아니오'].includes(it.verdict) && !by.has(it.n)) by.set(it.n, it); }
+  if (by.size !== n) return null;
+  const v = [...by.values()];
+  return { m2: v.reduce((a, it) => a + (it.verdict === '예' ? 1 : it.verdict === '부분' ? 0.5 : 0), 0) / n, generic: v.filter((it) => it.generic === true).length };
+}
+
+// ---- 점수(3회): M1 판정, 상황 답(배치), M2 판정 ----
+async function score(o, { personaFile, name, work, situationsFile, label, run = exec }) {
+  const persona = fs.readFileSync(personaFile, 'utf8');
+  const sit = lines(situationsFile);
+  const base = path.join(o.out, label);
+  const modelArg = o.model && /^[\w.:/-]{1,80}$/.test(o.model) ? [`--eval-model=${o.model}`] : [];
+  const ask = async (tag, instrFile, inputText) => {
+    const inp = `${base}.${tag}.in.txt`, outp = `${base}.${tag}.out.txt`;
+    fs.writeFileSync(inp, inputText);
+    const r = await charged(o, `${label}-${tag}`, 1, ['--llm-call', `--eval-instr=${instrFile}`, `--eval-input=${inp}`, `--eval-out=${outp}`, ...modelArg], run);
+    return { r, text: r.code === 0 && fs.existsSync(outp) ? fs.readFileSync(outp, 'utf8') : '' };
+  };
+  const who = `캐릭터 이름: ${name}\n작품: ${work}\n`;
+  const a1 = await ask('fid', path.join(__dirname, 'judge-fidelity.txt'), `${who}\n[인격 파일]\n${persona}`);
+  const list = sit.map((s, i) => `${i + 1}. ${s}`).join('\n');
+  const personaInstr = `${base}.persona.instr.txt`;
+  fs.writeFileSync(personaInstr, persona);
+  const a2 = await ask('ans', personaInstr, `아래 상황 ${sit.length}개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`);
+  const a3 = a2.text ? await ask('jdg', path.join(__dirname, 'judge-answers.txt'), `${who}\n[상황]\n${list}\n\n[답]\n${a2.text}`) : { r: { calls: 0, ledger: a2.r.ledger }, text: '' };
+  const f = parseFidelity(a1.text), s = a3.text ? parseAnswers(a3.text, sit.length) : null;
+  return { m1: f?.m1 ?? null, fields: f?.fields ?? null, m2: s?.m2 ?? null, generic: s?.generic ?? null, calls: a1.r.calls + a2.r.calls + a3.r.calls, ledger: a3.r.ledger ?? a2.r.ledger, model: modelOf(a1.r.stdout) };
+}
+
+// ---- 분석(호출 없음) ----
+// 잡음 N: 같은 (캐릭터, 모델, 조건) 반복의 (최대 - 최소) 를 캐릭터마다 구해 평균. 반복이 2개 미만인 캐릭터는 뺀다.
+function noise(rows, metric) {
+  const g = new Map();
+  for (const r of rows) { if (r[metric] == null) continue; const k = `${r.char}|${r.model}|${r.cond ?? ''}`; (g.get(k) ?? g.set(k, []).get(k)).push(r[metric]); }
+  const ranges = [...g.values()].filter((v) => v.length >= 2).map((v) => Math.max(...v) - Math.min(...v));
+  return { n: ranges.length, value: mean(ranges) };
+}
+// 대조군 타당성: 같은 캐릭터의 좋은 인격 평균(baseline) 대비 망친 인격(kind C1~C3)이 낮은 쌍 수와 평균 차이. 통과 = 쌍의 8/9 이상 + 평균 차이 ≥ 3N.
+function validity(rows, metric, N) {
+  const good = new Map();
+  for (const r of rows) if (r.kind === 'baseline' && r[metric] != null) (good.get(r.char) ?? good.set(r.char, []).get(r.char)).push(r[metric]);
+  const pairs = [];
+  for (const r of rows) {
+    if (!/^C[123]$/.test(r.kind) || r[metric] == null || !good.has(r.char)) continue;
+    pairs.push(mean(good.get(r.char)) - r[metric]);
+  }
+  const ordered = pairs.filter((d) => d > 0).length;
+  const meanGap = mean(pairs);
+  const needPairs = Math.ceil(pairs.length * 8 / 9);
+  return { pairs: pairs.length, ordered, meanGap, N, pass: pairs.length > 0 && ordered >= needPairs && N != null && meanGap >= 3 * N };
+}
+
+const parse = (argv) => { const o = {}; for (const a of argv) { const m = /^--([\w-]+)(?:=(.*))?$/.exec(a); if (m) o[m[1]] = m[2] ?? true; } return o; };
+const appendResult = (o, row) => fs.appendFileSync(path.join(o.out, 'results.jsonl'), JSON.stringify(row) + '\n');
+
+async function main() {
+  const o = parse(process.argv.slice(2));
+  if (o.analyze) {
+    const rows = fs.readFileSync(o.results, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    for (const metric of ['m1', 'm2', 'generic']) {
+      const N = noise(rows.filter((r) => r.kind === 'baseline'), metric);
+      console.log(JSON.stringify({ metric, noise: N, validity: validity(rows, metric, N.value) }));
+    }
+    return;
+  }
+  if (!o.exe || !o.out || !o.ledger) { console.error('--exe --out --ledger 가 필요해'); process.exit(2); }
+  fs.mkdirSync(o.out, { recursive: true });
+  const modelArg = o.model && /^[\w.:/-]{1,80}$/.test(o.model) ? [`--eval-model=${o.model}`] : [];
+  const out = (row) => { appendResult(o, row); console.log(JSON.stringify(row)); };
+  const meta = { label: o.label, char: o.char || o.name, model: o.model || null, cond: o.search || 'full', kind: o.kind || 'baseline', rep: o.rep ? Number(o.rep) : 1 };
+  if (o.cell) {
+    const personaFile = path.join(o.out, `${o.label}.persona.txt`);
+    const r = await charged(o, `${o.label}-gen`, 6, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${personaFile}`, `--eval-search=${o.search || 'full'}`, ...modelArg]);
+    const g = {};
+    for (const [k, re] of [['memo1', /메모1 (\d+)/], ['memo2', /메모2 (\d+)/], ['strong', /본문 (\d+)/], ['weak', /약함 (\d+)/], ['fields', /분야 (\d+)/], ['hosts', /호스트 (\d+)/], ['findings', /점검 (\d+)/], ['second', /재점검 (\d+)/]]) { const m = re.exec(r.stdout); g[k] = m ? Number(m[1]) : null; }
+    if (r.code !== 0 || !fs.existsSync(personaFile)) { out({ ...meta, step: 'gen', exit: r.code, genCalls: r.calls, gen: g, ledger: `${r.ledger}/${TOTAL}`, reason: (/실패: (.{0,60})/.exec(r.stdout)?.[1] ?? '').trim() }); process.exit(1); }
+    const sc = await score(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
+    out({ ...meta, exit: 0, bytes: fs.statSync(personaFile).size, genCalls: r.calls, gen: g, ...sc, ledger: `${sc.ledger}/${TOTAL}` });
+    process.exit(sc.m1 != null && sc.m2 != null ? 0 : 1);
+  }
+  if (o.score || o.control) {
+    let personaFile = o['persona-file'];
+    if (o.control) {
+      const base = fs.readFileSync(o['persona-file'], 'utf8');
+      const donor = o.donor ? fs.readFileSync(o.donor, 'utf8') : null;
+      personaFile = path.join(o.out, `${o.label}.persona.txt`);
+      fs.writeFileSync(personaFile, makeControl(base, o.kind, donor));
+    }
+    const sc = await score(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
+    out({ ...meta, exit: 0, persona: crypto.createHash('sha256').update(fs.readFileSync(personaFile)).digest('hex').slice(0, 8), ...sc, ledger: `${sc.ledger}/${TOTAL}` });
+    process.exit(sc.m1 != null && sc.m2 != null ? 0 : 1);
+  }
+  console.error('모드가 없어'); process.exit(2);
+}
+if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
+module.exports = { splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used };

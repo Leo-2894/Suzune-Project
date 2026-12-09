@@ -519,10 +519,20 @@ static int run(int argc, char** argv) {
             return finish(json, true, std::string("성공 · 보정 ") + (round.changed ? "반영" : "반영 안 됨") + " · 다시 묻기 " + std::to_string(round.fixed) + "/" + std::to_string(round.reask));
         }
         generator::Generator g; g.promptDir = exeFile().parent_path() / L"prompts";
-        g.research = [&](const std::string& i, const std::string& t) { return gpt.research(i, t); };
+        // Issue #97 검색 민감도(측정 전용): 검색 조건을 모의한다. full(기본)은 제품 그대로, partial 은 검색을 한 번·한 사이트로 제한하는 문장을 덧붙이고, none 은 웹 검색 도구 없이 같은 지시문을 일반 호출로 보낸다.
+        const std::string searchMode = evalExtra.count("search") ? evalExtra["search"] : std::string("full");
+        if (searchMode != "full" && searchMode != "partial" && searchMode != "none") { std::printf("--eval-search 는 full·partial·none 중 하나야.\n호출 0회\n"); return 2; }
+        g.research = [&](const std::string& i, const std::string& t) {
+            if (searchMode == "none") return gpt.complete(i, t);
+            if (searchMode == "partial") return gpt.research(i, t + "\n\n[조건] 웹 검색은 한 번만 하고, 한 사이트의 페이지 하나만 읽어 메모를 쓴다. 다른 사이트는 보지 않는다.");
+            return gpt.research(i, t);
+        };
         g.complete = [&](const std::string& i, const std::string& t) { return gpt.complete(i, t); };
         std::string persona, why; std::vector<std::string> urls; int calls = 0;
-        if (!g.build(evalName, evalWork, persona, urls, calls, why)) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
+        const bool built = g.build(evalName, evalWork, persona, urls, calls, why);
+        const generator::GenStats& st = g.stats;
+        std::printf("자료 메모1 %zu 메모2 %zu 본문 %zu 약함 %zu 분야 %zu 호스트 %zu 점검 %zu 재점검 %d 검색 %s\n", st.memo1, st.memo2, st.strong, st.weak, st.fields, st.hosts, st.firstFindings, st.secondReview ? 1 : 0, searchMode.c_str());
+        if (!built) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
         if (!put(persona)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %d회\n", calls); return 1; }
         std::printf("성공 · 인격 %zu바이트 · 출처 %zu개\n호출 %d회\n", persona.size(), urls.size(), calls);
         return 0;
