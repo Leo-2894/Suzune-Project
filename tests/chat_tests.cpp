@@ -14,7 +14,7 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
 // 요청의 시스템 지시(JSON 안의 글) 끝에는 모든 캐릭터의 공통 경계가 붙는다(Issue #64).
-static std::string bounded(const std::string& system) { return system + (system.empty() ? "" : "\\u000a\\u000a") + jsonEscape(kBoundaryInstruction); }
+static std::string bounded(const std::string& system) { return system + (system.empty() ? "" : "\\u000a\\u000a") + jsonEscape(languageLine("ko")) + "\\u000a\\u000a" + jsonEscape(kBoundaryInstruction); }
 
 struct Throwing : ChatProvider { ChatResult reply(const std::string&) override { throw std::runtime_error("x"); } };
 
@@ -643,8 +643,8 @@ int main() {
         // 지문이 없는 인격은 지문 지시가 없다
         PersonaState plain; plain.system = "인격 글";
         CHECK(assembleSystem(plain, "").find(kSceneInstruction) == std::string::npos);
-        CHECK(assembleSystem(plain, "") == std::string("인격 글\n\n") + kBoundaryInstruction);
-        CHECK(assembleSystem(plain, "기억") == std::string("인격 글\n\n기억\n\n") + kBoundaryInstruction);
+        CHECK(assembleSystem(plain, "") == std::string("인격 글\n\n") + languageLine("ko") + "\n\n" + kBoundaryInstruction);
+        CHECK(assembleSystem(plain, "기억") == std::string("인격 글\n\n기억\n\n") + languageLine("ko") + "\n\n" + kBoundaryInstruction);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);

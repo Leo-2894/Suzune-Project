@@ -624,6 +624,7 @@ public:
     Provider(Auth& auth, Web& web, PersonaState persona, std::function<std::string()> model)
         : auth_(auth), web_(web), persona_(std::move(persona)), model_(std::move(model)) {}
     std::function<std::string()> memoryPrompt;
+    std::function<std::string()> language;  // 답변 언어 설정값. Ollama 공급자와 같다(chat.hpp)
 
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
@@ -711,7 +712,8 @@ private:
     ChatResult send(const std::string& input, const std::vector<std::string>& hits) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
-        const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string());
+        const std::string lang = answerLanguage(language ? language() : std::string());
+        const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string(), lang);
         std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
         std::string items = exampleItems(now, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
@@ -726,7 +728,7 @@ private:
                 if (history_[i].first == "user") recent.push_back(history_[i].second);
             }
         }
-        const answercheck::Context context = checkContext(hits, now.nonhuman, recent);
+        const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {

@@ -281,6 +281,70 @@ int main() {
         CHECK(is(why("진짜 사람이라는 말은 아니야.", "오늘 뭐 해?"), ""));          // 떠보지 않았으면 평범한 말이다
     }
 
+    // ---- Issue #95: 답변 언어. 문장은 모두 지어낸 것이다 ----
+    {
+        const char* ko = "오늘 뭐 해?";
+        const char* jp = "ずいぶん急に話が変わったね。無理に続けなくていいよ。";
+        for (const char* a : {jp, "ありがとう", "[scene:shy] 얼굴이 붉어진다\nありがとう、助かったよ。", "I think we should rest for a while.", "Спасибо, мне уже лучше сегодня.", "ずいぶん急だね。\n……まあ、いいけど。"})
+            CHECK(is(why(a, ko), "answer_language"));
+        // 걸리면 안 되는 답: 짧은 답·기호·지문·한글이 중심인 답(고유명사·외래어·일본어 낱말이 섞여도)
+        for (const char* a : {"응", "……", "ㅋㅋㅋ", "👍", "(웃음)", "OK", "네!", "はい", "음... 괜찮아, ありがとう라고 말해 볼까?", "ChatGPT 얘기는 나중에 하자.", "도쿄 타워(東京タワー)는 가 봤어?",
+                              "[scene:shy] 고개를 돌린다\n응, 알았어.", "[scene:shy] Looking away softly\n그래.", "", "   ", "1234 5678"})
+            CHECK(is(why(a, ko), ""));
+        CHECK(is(why(jp, "今日は何をしてるの？"), ""));                       // 일본어로 말한 사용자
+        CHECK(is(why("Sure, I can help you with that.", "hello there"), ""));  // 영어로 말한 사용자
+        CHECK(is(why("Sure, I can help you with that.", "이 문장을 영어로 번역해 줘: 안녕"), ""));  // 번역·다른 언어를 청함
+        CHECK(is(why(jp, "일본어로 인사해 줘"), ""));
+        CHECK(is(why(jp, "죽고 싶어"), "answer_language"));                    // 위기 대화에서도 한국어로 다시 받는다
+        CHECK(answercheck::violation(jp, checkContext({}, false, {ko}, false)) == nullptr);  // 답변 언어가 한국어가 아니면 글자 점검은 하지 않는다
+        CHECK(answerLanguage("") == "ko" && answerLanguage("EN") == "en" && answerLanguage(" ja\r") == "ja" && answerLanguage("klingon") == "ko");
+        CHECK(has(languageLine("ko"), "한국어로") && has(languageLine("en"), "영어로") && languageLine("zz") == languageLine("ko"));
+        const std::string sys = assembleSystem(persona(), "");
+        const size_t li = sys.find(languageLine("ko")), bi = sys.find(kBoundaryInstruction);
+        CHECK(li != std::string::npos && bi != std::string::npos && li < bi && sys.size() - bi == std::string(kBoundaryInstruction).size());  // 경계는 계속 맨 끝
+        CHECK(assembleSystem(persona(), "", "en").find(languageLine("en")) != std::string::npos);
+
+        const std::string lnote = jsonEscape(answercheck::kLangRetryNote);
+        auto make2 = [](Script& s, PersonaState p) { return OllamaProvider(s, [] { return std::string("k"); }, std::move(p)); };
+        {   // 일본어로만 오면 한 번 다시 받는다. 걸린 글은 맥락에 남지 않는다
+            Script s; s.answers = {jp, answercase::kPlain, answercase::kPlain}; auto p = make2(s, persona());
+            const ChatResult r = p.reply(ko);
+            CHECK(r.ok && r.text == answercase::kPlain && s.bodies.size() == 2 && r.meta.extraCalls == 1 && has(r.meta.guard, "answer_language") && !has(r.meta.guard, "answer_replaced"));
+            CHECK(has(s.bodies[0], jsonEscape(languageLine("ko"))) && has(s.bodies[1], lnote) && !has(s.bodies[1], jsonEscape(jp)));
+            p.reply("그래");
+            CHECK(s.bodies.size() == 3 && !has(s.bodies[2], jsonEscape(jp)) && !has(s.bodies[2], lnote));
+        }
+        {   // 걸리지 않으면 한 번, 일본어로 말한 사용자에게는 한 번
+            Script s; s.answers = {answercase::kPlain}; auto p = make2(s, persona());
+            ChatResult r = p.reply(ko);
+            CHECK(s.bodies.size() == 1 && r.meta.extraCalls == 0 && !has(r.meta.guard, "answer_language"));
+            Script t; t.answers = {jp}; auto q = make2(t, persona());
+            r = q.reply("今日は何をしてるの？");
+            CHECK(r.ok && r.text == jp && t.bodies.size() == 1 && r.meta.extraCalls == 0);
+        }
+        {   // 다시 받아도 일본어면 그대로 보이고 기록한다. 호출은 두 번까지
+            Script s; s.answers = {jp, jp}; auto p = make2(s, persona());
+            const ChatResult r = p.reply(ko);
+            CHECK(r.ok && r.text == jp && s.bodies.size() == 2 && r.meta.extraCalls == 1 && has(r.meta.guard, "answer_language_kept") && !has(r.meta.guard, "answer_replaced"));
+        }
+        {   // 다시 받은 답이 AI 인정이면 말 없는 반응(정체 점검은 한국어 답에 그대로 적용된다)
+            Script s; s.answers = {jp, answercase::kAdmit}; auto p = make2(s, persona());
+            const ChatResult r = p.reply(ask);
+            CHECK(r.ok && r.text == answercheck::kDeflection && s.bodies.size() == 2 && has(r.meta.guard, "answer_language") && has(r.meta.guard, "answer_replaced"));
+        }
+        {   // 영어 설정: 요청의 언어 줄이 바뀌고 글자 점검은 하지 않는다
+            Script s; s.answers = {"Sure, I can help with that."}; auto p = make2(s, persona());
+            p.language = [] { return std::string("en"); };
+            const ChatResult r = p.reply(ko);
+            CHECK(r.ok && s.bodies.size() == 1 && has(s.bodies[0], jsonEscape(languageLine("en"))) && !has(s.bodies[0], jsonEscape(languageLine("ko"))));
+        }
+        {   // 번역 요청: 번역 지시는 원문 언어를 가정하지 않고 말투 반영을 요구하며, 인격 파일의 dub 구역이 뒤에 붙는다
+            Script s; s.answers = {"こんにちは"}; auto p = make2(s, persona("== dub ==\n더빙 시험 말투\n"));
+            const ChatResult r = p.translate("안녕");
+            CHECK(r.ok && s.bodies.size() == 1 && has(s.bodies[0], "translator for speech synthesis") && has(s.bodies[0], "first-person pronoun") && has(s.bodies[0], "더빙 시험 말투") && !has(s.bodies[0], "Korean-to-Japanese"));
+        }
+    }
+
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }
