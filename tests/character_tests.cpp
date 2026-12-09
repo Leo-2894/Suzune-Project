@@ -317,7 +317,7 @@ int wmain(int argc, wchar_t** argv) {
         const std::string disk = read(file);
         ch::Pick mine = ch::pick(c, sky, {}); mine.character.voice = false;  // 앞 시험이 더빙을 켜 두었다
         const ch::Pick builtinPick = ch::pick(c, "garam", {});
-        CHECK(assembleSystem(ch::callPersona(mine), "") == mine.character.persona.system + "\n\n" + kBoundaryInstruction);
+        CHECK(assembleSystem(ch::callPersona(mine), "") == mine.character.persona.system + "\n\n" + languageLine("ko") + "\n\n" + kBoundaryInstruction);
         PersonaState next;
         write(file, pack("하늘이", "NEW", "== dub ==\nNEW-DUB\n"));
         CHECK(!ch::reloadCurrent(mine, user, "garam", next) && !ch::reloadCurrent(builtinPick, user, "garam", next) && !ch::reloadCurrent(mine, {}, sky, next));

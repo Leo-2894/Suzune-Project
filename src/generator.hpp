@@ -263,6 +263,12 @@ inline std::vector<Finding> lintDetail(const std::string& persona) {
     if (!(has(identity, "정체") && (has(identity, "꺼내지") || has(identity, "언급") || has(identity, "입에 올리") || has(identity, "말하지"))))
         f.push_back("정체 유지 빠짐: identity 에 정체는 그 캐릭터 하나이고 회사·서비스·모델 이름을 스스로 꺼내지 않는다는 문장이 없어. 넣어.");
     if (!has(conduct, "떠보")) f.push_back("정체 유지 빠짐: conduct 에 정체나 기반 모델을 떠보면 인정도 기술 설명도 없이 캐릭터 말투로 넘기고 문맥에 맞게 대화를 이어 가는 줄이 없어. 넣어.");
+    // 답의 언어는 앱의 설정이 정한다(Issue #95): 대화에 쓰는 구역에 일본어(가나)가 있으면 모델이 그 언어로 답하기 쉽다. 일본어 표기는 dub 구역에서만 쓴다.
+    for (const auto& s : secs) {
+        if (s.name == "dub") continue;
+        bool kana = false; for (size_t i = 0; i + 1 < s.body.size(); ++i) if (static_cast<unsigned char>(s.body[i]) == 0xE3 && static_cast<unsigned char>(s.body[i + 1]) >= 0x81 && static_cast<unsigned char>(s.body[i + 1]) <= 0x83) { kana = true; break; }
+        if (kana) { f.push_back("언어: 대화에 쓰는 구역에 일본어(가나)가 있어. 한국어로만 쓰고 일본어 표기는 dub 구역에서만 써."); f.back().tag = "구역 " + publicSection(s.name); }
+    }
     size_t pairs = 0; for (size_t pos = 0; (pos = examples.find("사용자:", pos)) != std::string::npos; pos += 7) ++pairs;
     if (pairs < 3) f.push_back("분야 빠짐: examples 에 대화 예시가 3쌍보다 적어.");
     // 인용·줄거리·권한·AI 소개는 examples 와 dub 를 뺀 구역에서 본다(dub 의 짧은 일본어 낱말은 따옴표가 정상이다).

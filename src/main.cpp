@@ -629,6 +629,10 @@ static int run(int argc, char** argv) {
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     if (cloud) cloud->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
     if (gpt) gpt->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
+    // 답변 언어(Issue #95): settings.txt 의 language= 줄. 요청마다 읽어서 파일을 고치면 다음 요청부터 바뀐다. 사용자 폴더가 없으면 비어 있어 한국어다.
+    const auto languageSetting = [root] { return root.empty() ? std::string() : characters::readSetting(root / L"settings.txt", "language"); };
+    if (cloud) cloud->language = languageSetting;
+    if (gpt) gpt->language = languageSetting;
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 없으면 실행 파일 폴더의 상위(저장소 루트) 아래 runtime/kokoro. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     voice.runtime = kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME");

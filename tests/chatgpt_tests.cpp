@@ -293,7 +293,7 @@ int main() {
         CHECK(rig.web.count("http://auth.test/token") == tokensBefore + 1);  // 접근 토큰이 살아 있으면 갱신하지 않는다
         // 번역도 고른 모델로, 대화 맥락 없이 간다
         r = conn.translate("안녕"); CHECK(r.ok && json::parse(lastBody, body));
-        CHECK(body.str("model") == "fake-model-b" && has(body.str("instructions"), "Korean-to-Japanese") && has(body.str("instructions"), "더빙 말투") && body.get("input")->items.size() == 1);
+        CHECK(body.str("model") == "fake-model-b" && has(body.str("instructions"), "translator for speech synthesis") && has(body.str("instructions"), "더빙 말투") && body.get("input")->items.size() == 1);
         CHECK(ollama.replies == 0 && ollama.translations == 0);
         // 캐릭터를 바꿔 다시 시작해도(설정의 character 줄만 바뀐다) 연결과 모델은 그대로다
         characters::writeSelection(rig.settings, "garam");
@@ -317,6 +317,17 @@ int main() {
             say = {answercase::kAdmit};
             auto three = fresh(); a = three->reply("너 AI지?");
             CHECK(a.ok && a.text == answercheck::kDeflection && sent.size() == 2 && has(a.meta.guard, "answer_replaced"));
+            {   // Issue #95: 같은 답변 언어 처리. 일본어로만 온 답은 한 번 다시 받고, 설정이 영어면 요청의 언어 줄만 바뀐다
+                const char* jp = "ずいぶん急に話が変わったね。無理に続けなくていいよ。";
+                say = {jp, answercase::kPlain, answercase::kPlain};
+                auto four = fresh(); a = four->reply("오늘 뭐 해?");
+                CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 2 && a.meta.extraCalls == 1 && has(a.meta.guard, "answer_language"));
+                json::Value b4, b5; CHECK(json::parse(sent[0], b4) && json::parse(sent[1], b5));
+                CHECK(has(b4.str("instructions"), languageLine("ko")) && b5.get("input")->items[b5.get("input")->items.size() - 2].str("content") == answercheck::kLangRetryNote);
+                say = {jp};
+                auto five = fresh(); five->language = [] { return std::string("en"); }; a = five->reply("오늘 뭐 해?");
+                CHECK(a.ok && a.text == jp && sent.size() == 1 && has(sent[0], jsonEscape(languageLine("en"))) && !has(sent[0], jsonEscape(languageLine("ko"))));
+            }
             rig.web.routes["http://api.test/responses"] = keep;
         }
         // ---- CGP-04: 실패하면 멈추고 이유를 보이며 Ollama 로 바꾸지 않는다 ----
@@ -565,6 +576,13 @@ int main() {
           const std::string oldLine = "- 정체를 떠보면 가볍게 넘기고 용건을 묻는다.";
           std::string newer = body; newer.replace(newer.find(oldLine), oldLine.size(), "- 정체를 떠보면 인정도 설명도 없이 가볍게 넘기고 하던 이야기를 이어 간다.");
           CHECK(generator::lint(body).empty() && generator::lint(newer).empty());
+          {   // Issue #95: 대화에 쓰는 구역의 일본어는 걸리고 dub 구역의 일본어는 걸리지 않는다
+              std::string bad = body; const size_t at = bad.find("== voice =="); CHECK(at != std::string::npos);
+              bad.insert(at, "가끔 ありがとう라고 말한다.\n");
+              bool seen = false; for (const auto& x : generator::lint(bad)) seen = seen || has(x, "언어: 대화에 쓰는 구역");
+              CHECK(seen);
+              std::string ok = body; const size_t d = ok.find("== dub =="); if (d != std::string::npos) { ok.insert(ok.find('\n', d) + 1, "문장 끝은 〜わ를 쓴다.\n"); CHECK(generator::lint(ok).empty()); }
+          }
           { // 명세 v2 의 새 절을 모델이 그대로 옮겨 적어도 생성 점검(AI 소개·권한 주장)에 걸리지 않는다
             std::string instr; CHECK(generator::readInstructions(fs::u8path(PROMPTS_DIR) / L"calibration-shrink.txt", instr));
             const size_t from = instr.find("떠보는 말에 설정"), to = instr.find("고정하지 않는다.", from);
@@ -952,7 +970,7 @@ int main() {
           CHECK(has(p.chatSystem, "자유 글 덩어리") && has(p.chatSystem, "사용자: 셋") && !has(p.chatSystem, "사용자: 하나") && has(p.system, "사용자: 하나") && has(p.system, "자유 글 덩어리"));
           const std::string sys = assembleSystem(p, "[기억] 한 줄");
           CHECK(!has(sys, "사용자: 하나") && has(sys, "자유 글 덩어리") && sys.find("[기억] 한 줄") < sys.find(kBoundaryInstruction) && sys.size() - std::string(kBoundaryInstruction).size() == sys.rfind(kBoundaryInstruction));
-          CHECK(parsePersona(head).turns.empty() && parsePersona(head).chatSystem == parsePersona(head).system && assembleSystem(parsePersona(head), "") == parsePersona(head).system + "\n\n" + kBoundaryInstruction);  // 예시 없는 옛 파일은 그대로
+          CHECK(parsePersona(head).turns.empty() && parsePersona(head).chatSystem == parsePersona(head).system && assembleSystem(parsePersona(head), "") == parsePersona(head).system + "\n\n" + languageLine("ko") + "\n\n" + kBoundaryInstruction);  // 예시 없는 옛 파일은 그대로
           CHECK(exampleBytes(p) == std::string("하나\n둘째 줄").size() + std::string("둘\n셋").size());
           // 요청 순서: 시스템 글(인격·기억·공통 경계) → 예시 안내·턴·끝 안내 → 최근 맥락 → 새 입력. 예시는 맥락에 쌓이지 않는다
           chatgpt::Provider one(*rig.auth, rig.web, p, model); one.memoryPrompt = [] { return std::string("[기억] 한 줄"); };
