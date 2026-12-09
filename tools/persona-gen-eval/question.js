@@ -110,6 +110,23 @@ async function main() {
     }
     return;
   }
+  if (o.dcheck) {
+    // 구별력 대조 확인: 고정 상황 10개에서 원본·변형1·변형2 답 묶음 중 인격에 맞는 것을 판정자가 고르는 비율(우연 1/3). 호출 4회(+변형 이미 있음).
+    const persona = fs.readFileSync(o['persona-file'], 'utf8');
+    const v1 = path.join(o.out, `${o.char}-v1.persona.txt`), v2 = path.join(o.out, `${o.char}-v2.persona.txt`);
+    if (!fs.existsSync(v1) || !fs.existsSync(v2)) { console.error('변형 인격이 없어: --variants 를 먼저'); process.exit(2); }
+    const sit = fs.readFileSync(o.situations, 'utf8').split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 10);
+    const list = sit.map((x, i) => `${i + 1}. ${x}`).join('\n');
+    let calls = 0; const ans = [];
+    for (const [tag, file] of [['o', o['persona-file']], ['v1', v1], ['v2', v2]]) {
+      const a = await ask(`${o.label}-ans-${tag}`, file, `아래 상황 10개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`); calls += a.r.calls; ans.push(a.text);
+    }
+    const [lo, l1, l2] = permutation(o.label);
+    const byLabel = { [lo]: ans[0], [l1]: ans[1], [l2]: ans[2] };
+    const d = await ask(`${o.label}-dis`, asInstr(`${o.label}-dis`, fs.readFileSync(path.join(__dirname, 'judge-discriminate.txt'), 'utf8')), `[인격 파일]\n${persona}\n\n[상황]\n${list}\n\n${['A', 'B', 'C'].map((k) => `[답 묶음 ${k}]\n${byLabel[k]}`).join('\n\n')}`); calls += d.r.calls;
+    emit({ kind: 'dcheck', char: o.char, label: o.label, disc: parseDiscrimination(d.text, lo), calls, ledger: `${d.r.ledger}/${m.TOTAL}` });
+    return;
+  }
   if (o.qcell) {
     const method = o.method;
     if (!(method in METHODS)) { console.error('--method 는 M0·M1·M2'); process.exit(2); }

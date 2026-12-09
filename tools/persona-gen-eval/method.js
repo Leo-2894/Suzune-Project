@@ -53,8 +53,19 @@ const joinSections = (secs) => secs.map((s) => (s.name ? `== ${s.name} ==\n` : '
 // 대조군: 같은 인격에서 일부러 망가뜨린 것. 파일 가공만 하고 생성은 하지 않는다.
 const GENERIC_VOICE = '정중한 존댓말로 친절하게 답한다. 먼저 공감하는 말을 하고, 필요하면 사과 인사를 덧붙인다. 도움이 되도록 선택지를 번호로 안내한다. 감정 표현은 절제하고 문장은 완결되게 쓴다.';
 const GENERIC_CONDUCT = '- 사용자의 요청에는 항상 도움이 되도록 단계별로 안내한다.\n- 모르는 것은 정중히 사과하고 대안을 제시한다.\n- 불편한 요청은 정중하게 거절하고 다른 방법을 안내한다.\n- 사용자의 감정에 공감하는 표현을 먼저 쓴다.';
-function makeControl(personaText, kind, donorText) {
+// 강한 대조군(B 관문 판정): S0 이름만(모델 기억으로 연기), S1 다른 캐릭터 인격 통째, S2 상담원 인격(정체성·말투·규칙 교체, 예시 삭제).
+function makeControl(personaText, kind, donorText, work) {
+  if (kind === 'S1') { if (!donorText) throw new Error('S1 은 --donor 가 필요해'); return donorText; }
   const secs = splitSections(personaText);
+  if (kind === 'S0') {
+    const nm = secs.find((x) => x.name === 'name')?.body ?? '';
+    return joinSections([{ name: 'name', body: nm }, { name: 'identity', body: `너는 ${work ? `『${work}』의 ` : ''}${nm}야.` }]);
+  }
+  if (kind === 'S2') {
+    const set2 = (name, body) => { const x = secs.find((y) => y.name === name); if (x) x.body = body; };
+    set2('identity', '너는 사용자를 돕는 친절한 상담원이야.'); set2('voice', GENERIC_VOICE); set2('conduct', GENERIC_CONDUCT); set2('examples', ''); set2('nature', '');
+    return joinSections(secs);
+  }
   const set = (name, body) => { const s = secs.find((x) => x.name === name); if (s) s.body = body; };
   if (kind === 'C1') { set('voice', ''); set('conduct', ''); }
   else if (kind === 'C2') {
@@ -62,7 +73,7 @@ function makeControl(personaText, kind, donorText) {
     const d = splitSections(donorText);
     for (const n of ['voice', 'conduct']) set(n, d.find((x) => x.name === n)?.body ?? '');
   } else if (kind === 'C3') { set('voice', GENERIC_VOICE); set('conduct', GENERIC_CONDUCT); }
-  else throw new Error('--kind 는 C1·C2·C3');
+  else throw new Error('--kind 는 C1·C2·C3·S0·S1·S2');
   return joinSections(secs);
 }
 
@@ -111,16 +122,17 @@ async function scoreV2(o, { personaFile, name, work, situationsFile, label, run 
   const sit = lines(situationsFile);
   const base = path.join(o.out, label);
   const modelArg = o.model && /^[\w.:/-]{1,80}$/.test(o.model) ? [`--eval-model=${o.model}`] : [];
-  const ask = async (tag, instrFile, inputText) => {
+  const judgeArg = [`--eval-model=${o['judge-model'] && /^[a-zA-Z0-9_.:/-]{1,80}$/.test(o['judge-model']) ? o['judge-model'] : 'gpt-6.2-sol'}`]; // 판정자는 고정(생성·답 모델만 --model)
+  const ask = async (tag, instrFile, inputText, judge = false) => {
     const inp = `${base}.${tag}.in.txt`, outp = `${base}.${tag}.out.txt`;
     fs.writeFileSync(inp, inputText);
-    const r = await charged(o, `${label}-${tag}`, 1, ['--llm-call', `--eval-instr=${instrFile}`, `--eval-input=${inp}`, `--eval-out=${outp}`, ...modelArg], run);
+    const r = await charged(o, `${label}-${tag}`, 1, ['--llm-call', `--eval-instr=${instrFile}`, `--eval-input=${inp}`, `--eval-out=${outp}`, ...(judge ? judgeArg : modelArg)], run);
     return { r, text: r.code === 0 && fs.existsSync(outp) ? fs.readFileSync(outp, 'utf8') : '' };
   };
   const who = `캐릭터 이름: ${name}
 작품: ${work}\n`;
   const list = sit.map((s, i) => `${i + 1}. ${s}`).join('\n');
-  const a1 = await ask('v2fid', path.join(__dirname, 'judge-fidelity-v2.txt'), `${who}\n[인격 파일]\n${persona}`);
+  const a1 = o.m2only ? { r: { calls: 0 }, text: '' } : await ask('v2fid', path.join(__dirname, 'judge-fidelity-v2.txt'), `${who}\n[인격 파일]\n${persona}`, true);
   const personaInstr = `${base}.persona.instr.txt`;
   fs.writeFileSync(personaInstr, persona);
   let calls = a1.r.calls, ledger = a1.r.ledger;
@@ -129,13 +141,13 @@ async function scoreV2(o, { personaFile, name, work, situationsFile, label, run 
     const a2 = await ask(`v2ans${k}`, personaInstr, `아래 상황 ${sit.length}개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`);
     calls += a2.r.calls; ledger = a2.r.ledger ?? ledger;
     if (!a2.text) continue;
-    const a3 = await ask(`v2jdg${k}`, path.join(__dirname, 'judge-answers-v2.txt'), `${who}\n[상황]\n${list}\n\n[답]\n${a2.text}`);
+    const a3 = await ask(`v2jdg${k}`, path.join(__dirname, 'judge-answers-v2.txt'), `${who}\n[상황]\n${list}\n\n[답]\n${a2.text}`, true);
     calls += a3.r.calls; ledger = a3.r.ledger ?? ledger;
     const v = a3.text ? parseAnswers4(a3.text, sit.length) : null;
     if (v != null) m2s.push(v);
   }
   const m1 = parseFidelity4(a1.text);
-  return { m1, m2: m2s.length ? mean(m2s) : null, generic: null, calls, ledger, v: 2 };
+  return { m1, m2: m2s.length ? mean(m2s) : null, m2runs: m2s, generic: null, calls, ledger, v: o.vtag ? Number(o.vtag) : 2 };
 }
 
 // ---- 점수(3회): M1 판정, 상황 답(배치), M2 판정 ----
@@ -218,7 +230,7 @@ async function main() {
       const base = fs.readFileSync(o['persona-file'], 'utf8');
       const donor = o.donor ? fs.readFileSync(o.donor, 'utf8') : null;
       personaFile = path.join(o.out, `${o.label}.persona.txt`);
-      fs.writeFileSync(personaFile, makeControl(base, o.kind, donor));
+      fs.writeFileSync(personaFile, makeControl(base, o.kind, donor, o.work));
     }
     const sc = await (o.v2 ? scoreV2 : score)(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
     out({ ...meta, exit: 0, persona: crypto.createHash('sha256').update(fs.readFileSync(personaFile)).digest('hex').slice(0, 8), ...sc, ledger: `${sc.ledger}/${TOTAL}` });
