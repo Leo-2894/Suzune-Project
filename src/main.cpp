@@ -307,7 +307,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -348,7 +348,8 @@ static int run(int argc, char** argv) {
         if (!dataDir.empty()) root = fs::u8path(dataDir);
         else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
         if (root.empty() || evalOut.empty()) { std::fprintf(stderr, "사용자 폴더 또는 --eval-out 이 없어.\n"); return 2; }
-        const std::string model = characters::readSetting(root / L"settings.txt", "model");
+        std::string model = characters::readSetting(root / L"settings.txt", "model");
+        { const auto m = evalExtra.find("model"); if (m != evalExtra.end() && chatgpt::safeCode(m->second)) model = m->second; }  // Issue #95: 사용자 설정을 고치지 않고 측정 모델만 바꾼다
         std::printf("모델 %s\n", chatgpt::safeCode(model) ? model.c_str() : "없음");  // 측정 실행마다 어떤 모델이었는지 남긴다(Issue #91)
         chatgpt::WinHttpWeb web; web.timeoutMs = generator::kTimeoutMs;
         chatgpt::Auth auth(web, root / L"chatgpt.dat");
@@ -357,6 +358,35 @@ static int run(int argc, char** argv) {
         const fs::path out = fs::u8path(evalOut);
         auto slurp = [](const std::string& file, std::string& text) { std::ifstream f(fs::u8path(file), std::ios::binary); text.assign(std::istreambuf_iterator<char>(f), {}); return !text.empty() && text.size() <= 200000 && validUtf8(text); };
         auto put = [&](const std::string& text) { std::ofstream f(out, std::ios::binary | std::ios::trunc); return f && f.write(text.data(), static_cast<std::streamsize>(text.size())).flush(); };
+        if (evalMode == "--models-run") {  // Issue #95: 계정의 모델 목록(요청 1회). 식별자 모양의 slug 만 --eval-out 에 쓴다
+            std::vector<std::string> list; chatgpt::Fail f;
+            const bool ok = gpt.listModels(list, f);
+            std::string text; for (const auto& m : list) text += m + "\n";
+            if (!ok || !put(text)) { std::printf("실패: %s\n호출 1회\n", f.reason.c_str()); return 1; }
+            std::printf("성공 %zu개\n호출 1회\n", list.size()); return 0;
+        }
+        if (evalMode == "--translate-run") {  // Issue #95 LD-04: 더빙 번역 호출(앱 그대로)을 문장마다 한 번씩. 한 줄 = 한 문장, 결과는 줄마다 번역
+            const auto it = evalExtra.find("persona");
+            std::string personaText, lines;
+            if (it == evalExtra.end() || !slurp(it->second, personaText) || !slurp(evalInput, lines)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState p = parsePersona(personaText);
+            if (!p.ok()) { std::printf("인격 파일이 올바르지 않아.\n호출 0회\n"); return 2; }
+            auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            chatgpt::Provider one(auth, web, p, modelFn);
+            std::string text; unsigned n = 0;
+            for (size_t pos = 0; pos < lines.size();) {
+                size_t e = lines.find('\n', pos); if (e == std::string::npos) e = lines.size();
+                const std::string src = generator::trim(lines.substr(pos, e - pos)); pos = e + 1;
+                if (src.empty()) continue;
+                if (++n > 20) break;
+                const ChatResult r = one.translate(src);
+                std::string t = r.ok ? r.text : std::string("(실패)");
+                for (char& c : t) if (c == '\n' || c == '\r') c = ' ';
+                text += t + "\n";
+            }
+            if (!put(text)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", n); return 1; }
+            std::printf("성공\n호출 %u회\n", n); return 0;
+        }
         if (evalMode == "--llm-call") {
             std::string instr, input;
             if (!slurp(evalInstr, instr) || !slurp(evalInput, input)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
