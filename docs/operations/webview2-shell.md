@@ -39,7 +39,7 @@
 - 입수·버전·SHA-256·라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 현재 `Microsoft.Web.WebView2 1.0.4314.35`.
 - CMake가 구성 단계에서 NuGet 패키지를 `build/_deps`에 받고 SHA-256을 확인한다(`file(DOWNLOAD)`와 `file(SHA256)`). 해시가 다르거나 받기에 실패하면 받은 파일을 지우고 `FATAL_ERROR`로 구성을 멈춘다(`file(DOWNLOAD … EXPECTED_HASH)`의 불일치는 구성이 끝까지 도는 일반 오류라 쓰지 않고, 받은 뒤 `file(SHA256)`으로 직접 비교한다. 잘못된 해시와 없는 URL로 실제 구성을 돌려 둘 다 압축 해제 없이 멈추고 파일이 남지 않는 것을 확인했다). 필요한 파일(헤더, x64 정적 로더, 라이선스)만 풀어 쓰고 정적 로더(`WebView2LoaderStatic.lib`)로 링크하므로 `suzune.exe` 하나로 실행된다(별도 `WebView2Loader.dll` 없음). 저장소에는 SDK 바이너리·헤더가 없다.
 - `build.cmd` 한 번으로 빌드된다. 첫 빌드는 인터넷이 필요하다(약 9.8MB 다운로드). 이후에는 `build\_deps`를 쓴다. `build` 폴더를 지우면 다시 받는다.
-- 앱은 실행 중에 아무것도 내려받지 않는다.
+- 앱이 실행 중에 받는 것은 사용자가 확인한 [음성 설치](dubbing.md#음성-설치-issue-103)뿐이다. WebView2 관련 파일은 받지 않는다.
 
 ## 다시 만들 때 확인할 것
 

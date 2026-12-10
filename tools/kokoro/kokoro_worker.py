@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""스즈네 일본어 더빙용 로컬 Kokoro 작업자. 런타임(SUZUNE_KOKORO_RUNTIME)의 venv Python 으로 실행한다.
+"""스즈네 일본어 더빙용 로컬 Kokoro 작업자. 런타임(SUZUNE_KOKORO_RUNTIME)의 Python 으로 실행한다.
 출처: CPP_A tools/kokoro/kokoro_worker.py(persona-horikita-04)를 가져와 런타임·출력 폴더를 환경 변수로만 받고 네트워크 차단을 넓혔다.
 
 표준 입출력 JSON 줄 — 네트워크 포트 없음, 실행 중 외부 접속 금지(socket.connect 를 막는다).
@@ -10,8 +10,8 @@
 
 GPL 부품(kokoro-onnx 의 phonemizer·espeak-ng)을 쓰지 않으려고 onnxruntime 을 직접 부른다. 입력 형식(토큰 앞뒤 0,
 토큰 길이로 고르는 음색 벡터, float 속도)은 kokoro-onnx(MIT, github.com/thewh1teagle/kokoro-onnx)와 같다.
-일본어 음소는 misaki(Apache-2.0)·pyopenjtalk-plus, 어휘는 hexgrad/Kokoro-82M config.json(Apache-2.0)."""
-import json, os, socket, sys, time, wave
+일본어 음소는 misaki(Apache-2.0)·fugashi·unidic-lite, 어휘는 hexgrad/Kokoro-82M config.json(Apache-2.0)."""
+import json, os, re, socket, sys, time, types, wave
 
 def _no_network(*a, **k):
     raise OSError("kokoro_worker: network access is disabled")
@@ -41,6 +41,32 @@ def sha256(path):
             h.update(b)
     return h.hexdigest()
 
+# 앱이 설치한 런타임(Issue #103)에는 아래 두 패키지가 없다. 있는 런타임에서는 전처럼 진짜를 쓴다.
+# mojimoji(컴파일이 필요하다)에서 misaki 가 부르는 두 변환만 같은 결과로 옮겼다. 전체 코드 포인트에서 원본과 대조했다.
+_WIDE = {c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F) if c not in (0xFF02, 0xFF07, 0xFF40)}
+_WIDE.update({0x2018: 0x60, 0x2019: 0x27, 0x201D: 0x22, 0x3000: 0x20, 0xFFE5: 0xA5})
+_KANA = dict(zip(map(chr, range(0xFF61, 0xFFA0)),
+                 "。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜"))
+_MARKED = {"ｳﾞ": "ヴ"}
+_MARKED.update({h + "ﾞ": chr(ord(_KANA[h]) + 1) for h in "ｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾊﾋﾌﾍﾎ"})
+_MARKED.update({h + "ﾟ": chr(ord(_KANA[h]) + 2) for h in "ﾊﾋﾌﾍﾎ"})
+
+def zen_to_han(text, kana=False):   # misaki 는 kana=False 로만 부른다: 전각 영숫자·기호를 반각으로
+    return text.translate(_WIDE)
+
+def han_to_zen(text, digit=False, ascii=False):   # misaki 는 둘 다 False 로만 부른다: 반각 가나를 전각으로
+    return re.sub("|".join(_MARKED) + "|[｡-ﾟ]", lambda m: _MARKED.get(m.group()) or _KANA[m.group()], text)
+
+def stand_ins():
+    try:
+        import mojimoji
+    except ImportError:
+        sys.modules["mojimoji"] = types.SimpleNamespace(zen_to_han=zen_to_han, han_to_zen=han_to_zen)
+    try:
+        import pyopenjtalk
+    except ImportError:   # misaki.ja 가 맨 위에서 불러오지만 여기서 쓰는 방식(cutlet)은 부르지 않는다. 큰 사전 두 개가 함께 빠진다
+        sys.modules["pyopenjtalk"] = types.ModuleType("pyopenjtalk")
+
 class Engine:
     def __init__(self, verify=True):
         models = os.path.join(RT, "models")
@@ -51,6 +77,7 @@ class Engine:
             if verify and sha256(path) != want:
                 raise RuntimeError("model hash mismatch: %s" % name)
         import onnxruntime as rt
+        stand_ins()
         from misaki import ja
         self.session = rt.InferenceSession(os.path.join(models, "kokoro-v1.0.int8.onnx"), providers=["CPUExecutionProvider"])
         with open(os.path.join(models, "config.json"), encoding="utf-8") as f:

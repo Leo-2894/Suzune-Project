@@ -322,9 +322,38 @@
     voiceSaved = (cur && cur.preset) || "";
     $("voice-preset").value = voiceSaved; $("voice-listen").disabled = !voiceSaved; voiceNote("");
     vt.title = "일본어 더빙(음성) 사용 여부. 바꾸면 앱이 다시 시작한다";
+    installConfirming = false; refreshInstall();
     charDialog.showModal();
   }
   let voiceOn = false, voiceSaved = "";
+  // 음성 설치(Issue #103). "확인, 설치 시작"을 누르기 전에는 서버가 아무것도 내려받지 않는다
+  let installConfirming = false, installTimer = 0;
+  const mb = (n) => Math.round(n / 1000000) + "MB";
+  async function refreshInstall(action) {
+    clearTimeout(installTimer);
+    let j;
+    try { j = await post("/api/voice/install", action || "status"); } catch (_) { return; }
+    $("voice-install").hidden = !j.offer;
+    if (!j.offer) return;
+    const running = j.state === "running", done = j.state === "done", confirming = installConfirming && !running && !done;
+    $("install-open").hidden = running || done || confirming;
+    $("install-open").textContent = j.state === "failed" ? "다시 시도" : "음성 설치";
+    $("install-start").hidden = $("install-back").hidden = !confirming;
+    $("install-cancel").hidden = $("install-bar").hidden = !running;
+    $("install-bar").value = Math.floor((j.done * 100) / j.download);
+    let text = "일본어 음성이 아직 설치되지 않았어.";
+    if (confirming) text = "약 " + mb(j.download) + "를 내려받아 설치해(설치 후 약 " + mb(j.installed) + ", 설치 중 여유 공간 " + mb(j.needed) + " 필요).\n설치 위치: " + j.path + "\n받는 곳: python.org, PyPI, GitHub(kokoro-onnx), Hugging Face\n설치 중에도 대화할 수 있어. 앱을 끄거나 캐릭터를 바꾸면 처음부터 다시 받아.";
+    else if (running) text = j.step + " (" + mb(j.done) + " / " + mb(j.download) + ")";
+    else if (done) text = "음성을 설치했어. 이제 들어 보고 더빙을 켤 수 있어.";
+    else if (j.state === "failed") text = j.error === "취소했어." ? "설치를 취소했어." : "설치하지 못했어: " + j.error;
+    $("install-note").textContent = text;
+    if (running && charDialog.open) installTimer = setTimeout(refreshInstall, 500);
+    else if (running) installTimer = setTimeout(refreshInstall, 2000);
+  }
+  $("install-open").addEventListener("click", () => { installConfirming = true; refreshInstall(); });
+  $("install-back").addEventListener("click", () => { installConfirming = false; refreshInstall(); });
+  $("install-start").addEventListener("click", () => { installConfirming = false; refreshInstall("start"); });
+  $("install-cancel").addEventListener("click", () => refreshInstall("cancel"));
   // 목소리 고르기·듣기(Issue #101). 듣기는 이 PC 에서 합성하고 모델을 부르지 않는다
   function voiceNote(text) { $("voice-note").hidden = !text; $("voice-note").textContent = text; }
   $("voice-preset").addEventListener("change", async () => {
