@@ -31,10 +31,15 @@ constexpr int kSteps = 6, kMaxCalls = 10;  // 기본 6 + 둘째 점검 1 + 본�
 constexpr const char* kUngrounded = "검색 근거 없이 모델의 기억으로 만들었다(두 곳 이상의 출처가 받쳐 주는 항목이 0개). 원작과 다를 수 있다.";
 constexpr size_t kMaxMemoBytes = 24 * 1024, kMaxPersonaBytes = 20000, kMinUsable = 8, kMinFields = 5;
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
-constexpr const char* kSpeechFields[5] = {"1인칭", "호칭", "어미", "정중함", "말버릇"};
+constexpr const char* kSpeechFields[8] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기"};
+constexpr int kStyleFields = 5;  // 뒤의 셋은 목소리 특징(Issue #101): 말투 목록·근거 수에 넣지 않는다
+// 목소리 특징에서 받는 낱말. key 는 설정 파일과 목소리 목록(characters::kVoices)의 이름이다
+struct VoiceWord { int field; const char* word; const char* key; };
+constexpr VoiceWord kVoiceWords[] = {{5, "여성", "female"}, {5, "남성", "male"}, {5, "女性", "female"}, {5, "男性", "male"},
+    {6, "높음", "high"}, {6, "중간", "mid"}, {6, "낮음", "low"}, {7, "빠름", "fast"}, {7, "보통", "normal"}, {7, "느림", "slow"}};
 constexpr size_t kMaxSpeechChars = 40, kMaxSpeechSources = 10;
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false; };
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false; };
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -131,7 +136,30 @@ inline std::vector<Item> parseMemo(const std::string& raw, const char* const* fi
 
 // ---- 일본어 말투 조사(Issue #99) ----
 // 낱말·어미 수준만 받는다: 따옴표는 벗기고, 40자를 넘거나 문장 부호가 있는 줄(대사 문장)은 버린다. 같은 항목은 합쳐 서로 다른 사이트를 센다.
-struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; };
+struct Trait { std::string value; std::vector<std::string> urls; };  // value 가 비어 있으면 모름
+struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo; };
+// 목소리 목록의 이름. 성별을 모르면 빈 값(지금 목소리), 높낮이를 모르면 중간
+inline std::string voicePreset(const Speech& s) { return s.gender.value.empty() ? std::string() : s.gender.value + "-" + (s.pitch.value.empty() ? "mid" : s.pitch.value); }
+// 출처가 있는 값만(1곳이어도) 쓴다. 엇갈리면 서로 다른 사이트가 많은 값, 가장 많은 값이 둘 이상이면 모름
+inline Trait judgeTrait(const std::vector<Item>& items, int field) {
+    std::vector<std::pair<std::string, Trait>> values;
+    for (const Item& it : items) {
+        if (it.field != field) continue;
+        const auto w = std::find_if(std::begin(kVoiceWords), std::end(kVoiceWords), [&](const VoiceWord& v) { return v.field == field && it.text == v.word; });
+        if (w == std::end(kVoiceWords)) continue;
+        auto v = std::find_if(values.begin(), values.end(), [&](const auto& p) { return p.first == w->key; });
+        if (v == values.end()) v = values.insert(values.end(), {w->key, Trait{w->key, {}}});
+        for (const auto& u : it.urls) if (std::find(v->second.urls.begin(), v->second.urls.end(), u) == v->second.urls.end()) v->second.urls.push_back(u);
+    }
+    Trait best; size_t top = 0; bool tie = false;
+    for (const auto& p : values) {
+        std::vector<std::string> hosts;
+        for (const auto& u : p.second.urls) if (std::find(hosts.begin(), hosts.end(), hostOf(u)) == hosts.end()) hosts.push_back(hostOf(u));
+        if (hosts.size() > top) { top = hosts.size(); best = p.second; tie = false; }
+        else if (hosts.size() == top) tie = true;
+    }
+    return tie ? Trait() : best;
+}
 inline Speech parseSpeech(std::string raw) {
     for (const char* q : {"「", "」", "『", "』", "“", "”", "\""}) for (size_t p; (p = raw.find(q)) != std::string::npos;) raw.erase(p, std::strlen(q));
     // 모델에 따라 항목 줄 앞의 "- " 를 빼고 답한다: "|" 가 있는 줄은 항목으로 본다(출처·문장 검사는 그대로)
@@ -143,7 +171,10 @@ inline Speech parseSpeech(std::string raw) {
         lines += t + "\n";
     }
     Speech s;
-    for (Item& it : parseMemo(lines, kSpeechFields, 5)) {
+    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 8);
+    s.gender = judgeTrait(all, 5); s.pitch = judgeTrait(all, 6); s.tempo = judgeTrait(all, 7);
+    for (Item it : all) {
+        if (it.field >= kStyleFields) continue;
         bool sentence = chars(it.text) > kMaxSpeechChars;
         for (const char* mark : {"。", "？", "！", "?", "!"}) sentence = sentence || it.text.find(mark) != std::string::npos;
         if (sentence) continue;
@@ -162,7 +193,7 @@ inline Speech parseSpeech(std::string raw) {
 // 분야별 목록. 작성 요청에는 주소 없이, 개발용 측정 파일에는 주소까지 쓴다.
 inline std::string speechText(const Speech& s, bool withUrls) {
     std::string out;
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < kStyleFields; ++k) {
         std::string lines;
         for (const Item& it : s.items) if (it.field == k) {
             lines += "- (" + it.mark + ") " + it.text;
@@ -171,13 +202,24 @@ inline std::string speechText(const Speech& s, bool withUrls) {
         }
         if (!lines.empty()) out += std::string("## ") + kSpeechFields[k] + "\n" + lines;
     }
+    if (withUrls) {  // 목소리 특징은 작성 요청에 보내지 않는다. 개발용 측정 파일에만 판정한 값과 그 주소를 쓴다
+        const Trait* traits[] = {&s.gender, &s.pitch, &s.tempo};
+        for (int k = 0; k < 3; ++k) {
+            if (traits[k]->value.empty()) continue;
+            std::string word;
+            for (const VoiceWord& v : kVoiceWords) if (v.field == kStyleFields + k && traits[k]->value == v.key) { word = v.word; break; }
+            out += std::string("## ") + kSpeechFields[kStyleFields + k] + "\n- " + word + " |";
+            for (const auto& u : traits[k]->urls) out += " " + u;
+            out += "\n";
+        }
+    }
     return out;
 }
 
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; std::string voice, tempo; };
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -458,6 +500,7 @@ struct Generator {
         Speech speech;
         { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); speech = parseSpeech(std::move(raw)); } }
         stats.speechStrong = speech.strong; stats.speechWeak = speech.weak;
+        stats.voice = voicePreset(speech); stats.tempo = stats.voice.empty() ? std::string() : speech.tempo.value;
         if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
@@ -489,6 +532,7 @@ struct Generator {
         persona = cur; urls = sourcesOf(v);
         size_t added = 0;  // 말투 조사의 출처는 본 조사 30개와 별도로 10개까지
         for (const Item& it : speech.items) for (const auto& u : it.urls) if (added < kMaxSpeechSources && std::find(urls.begin(), urls.end(), u) == urls.end()) { urls.push_back(u); ++added; }
+        for (const Trait* t : {&speech.gender, &speech.pitch, &speech.tempo}) for (const auto& u : t->urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
         return true;
     }
 
@@ -530,6 +574,10 @@ struct Generator {
             return fail(500, "저장한 인격 파일을 다시 읽지 못해 지웠어.");
         }
         o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded; o.speechGuessed = stats.speechStrong == 0;
+        // 목소리(Issue #101). 저장하지 못하면 지금 목소리로 말하므로 못 찾은 것과 같이 알린다
+        const fs::path settings = characters::characterSettings(userDir, made->id);
+        o.voiceUnknown = stats.voice.empty() || !characters::writeSetting(settings, "voice", stats.voice);
+        if (!o.voiceUnknown && !stats.tempo.empty()) characters::writeSetting(settings, "tempo", stats.tempo);
         return o;
     }
 

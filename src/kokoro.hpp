@@ -92,6 +92,8 @@ public:
         DWORD startupMs = 20000, synthMs = 20000;
     };
     explicit Kokoro(Config c) : cfg_(std::move(c)), out_(cfg_.outBase) {}
+    // 대화 더빙에 쓸 목소리(Issue #101). 요청마다 실어 보내므로 작업자를 다시 켜지 않는다. 빈 값은 voice.json 의 기본이다.
+    void setVoice(const std::string& voice, const std::string& tempo) { std::lock_guard<std::mutex> lk(voiceMutex_); voice_ = voice; tempo_ = tempo; }
     ~Kokoro() override { shutdown(); }
 
     std::string unavailable() override {
@@ -113,6 +115,11 @@ public:
     unsigned starts() const { return starts_; }
 
     SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) override {
+        std::string voice, tempo;
+        { std::lock_guard<std::mutex> lk(voiceMutex_); voice = voice_; tempo = tempo_; }
+        return speak(japanese, voice, tempo, stale);
+    }
+    SynthResult speak(const std::string& japanese, const std::string& voice, const std::string& tempo, const std::function<bool()>& stale) {
         std::lock_guard<std::mutex> lk(m_);
         SynthResult r;
         using E = SynthResult::Err;
@@ -128,7 +135,7 @@ public:
                 if (warmFailure_.why) { const Failure f = warmFailure_; warmFailure_ = {}; if (!retried_) throw f; }  // 미리 켜다 난 실패
                 start(); starting = false;
             }
-            const std::string line = "{\"id\":" + std::to_string(id) + ",\"text\":\"" + jsonEscape(japanese) + "\",\"out\":\"" + jsonEscape(out.u8string()) + "\"}\n";
+            const std::string line = "{\"id\":" + std::to_string(id) + ",\"text\":\"" + jsonEscape(japanese) + "\",\"out\":\"" + jsonEscape(out.u8string()) + "\"" + (voice.empty() ? std::string() : ",\"voice\":\"" + jsonEscape(voice) + "\"") + (tempo.empty() ? std::string() : ",\"tempo\":\"" + jsonEscape(tempo) + "\"") + "}\n";
             DWORD sent = 0;
             if (!WriteFile(in_, line.data(), static_cast<DWORD>(line.size()), &sent, nullptr) || sent != line.size()) throw Failure{E::Failed, "작업자가 끝났어."};
             const std::string reply = readLine(cfg_.synthMs);
@@ -242,6 +249,8 @@ private:
     Config cfg_;
     OutDir out_;
     std::mutex m_;  // 작업자는 한 번에 한 요청만 받는다
+    std::mutex voiceMutex_;  // m_ 과 따로 둔다: 목소리를 바꿀 때 진행 중인 합성을 기다리지 않게
+    std::string voice_, tempo_;
     HANDLE process_ = nullptr, job_ = nullptr, in_ = nullptr, read_ = nullptr;
     std::string buffer_;
     Failure warmFailure_{};

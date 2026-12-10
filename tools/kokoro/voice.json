@@ -1,1 +1,14 @@
-{"voices": {"jf_alpha": 0.25, "jf_gongitsune": 0.25, "jf_nezumi": 0.5}, "speed": 1.1, "note": "persona-horikita-04: closest to the existing Kokoro voice pack (web/voice) on the same 82 sentences - see .scratch/persona-horikita/evidence/voice-search.json. No real voice actor recording used."}
+{
+ "voices": {"jf_alpha":0.25,"jf_gongitsune":0.25,"jf_nezumi":0.5},
+ "speed": 1.1,
+ "presets": {
+  "female-high": {"jf_tebukuro":0.7,"jf_alpha":0.3},
+  "female-mid": {"jf_alpha":0.25,"jf_gongitsune":0.25,"jf_nezumi":0.5},
+  "female-low": {"jf_gongitsune":0.375,"jf_nezumi":0.375,"jm_kumo":0.25},
+  "male-high": {"jm_kumo":0.6,"jf_alpha":0.4},
+  "male-mid": {"jm_kumo":0.8,"jf_alpha":0.2},
+  "male-low": {"jm_kumo":1}
+ },
+ "tempos": {"fast": 1.25, "normal": 1.1, "slow": 0.95},
+ "note": "persona-horikita-04: closest to the existing Kokoro voice pack (web/voice) on the same 82 sentences - see .scratch/persona-horikita/evidence/voice-search.json. No real voice actor recording used. presets/tempos: Issue #101, blends of the Japanese voices in the same model, chosen by measured pitch."
+}

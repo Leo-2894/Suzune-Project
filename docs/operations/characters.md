@@ -7,7 +7,7 @@
 | 종류 | 파일 | 식별자 |
 |---|---|---|
 | 내장 | 실행 파일 옆 `personas\<식별자>.txt`(저장소의 `personas/`). 예시 가람(`garam`)뿐이다 | 파일 이름 |
-| 추가 | `%APPDATA%\Suzune\characters\<폴더 이름>\persona.txt`. 자동 생성(아래)이나 손으로 만든다. 같은 폴더의 `sources.txt`(자동 생성의 출처)·`settings.txt`(더빙 설정)·`portrait.png`·`portrait.json`은 선택 | 폴더 이름 |
+| 추가 | `%APPDATA%\Suzune\characters\<폴더 이름>\persona.txt`. 자동 생성(아래)이나 손으로 만든다. 같은 폴더의 `sources.txt`(자동 생성의 출처)·`settings.txt`(더빙·목소리 설정)·`portrait.png`·`portrait.json`은 선택 | 폴더 이름 |
 
 스즈네 인격은 Issue #79에서 내장 목록에서 뺐다. 손으로 다듬은 인격 글은 **수작업 기준본**으로 [`docs/reference/suzune-persona.txt`](../reference/suzune-persona.txt)에 보관한다. 앱과 자동 생성기는 이 파일을 읽지 않는다(빌드도 실행 파일 옆에 복사하지 않고, 이전 빌드가 남긴 `personas\suzune.txt` 복사본을 지운다).
 
@@ -75,6 +75,10 @@
 | 기억 파일 | `%APPDATA%\Suzune\characters\<식별자>\memory.dat` |
 | 그림 | 내장(예시)은 `avatars\<식별자>\`, 없으면 `%APPDATA%\Suzune\avatars\<식별자>\`. 추가한 캐릭터는 자기 폴더(`characters\<식별자>\portrait.png`)를 먼저 보고, 없으면 같은 이름의 `avatars\<식별자>\`를 쓴다(Issue #79). 그림이 없으면 빈 패널이고 다른 캐릭터의 그림을 쓰지 않는다 |
 | 일본어 더빙 | 캐릭터별 설정(아래). 꺼져 있으면 번역 호출과 음성 작업자 시작이 없고 `/dubOn`은 켜는 방법을 안내한다 |
+
+### 목소리 (Issue #101)
+
+자동 생성은 검색한 목소리 특징으로 목소리를 정해 같은 폴더의 `settings.txt`에 `voice=`·`tempo=`로 저장하고, 캐릭터 화면에서 바꾸고 들어 볼 수 있다. 목록과 규칙은 [일본어 더빙의 목소리](dubbing.md#목소리-issue-101)에 있다.
 
 ### 더빙 설정 (Issue #79)
 

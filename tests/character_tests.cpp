@@ -267,6 +267,26 @@ int wmain(int argc, wchar_t** argv) {
         fs::remove(user / L"garam" / L"settings.txt"); write(user / L"하늘" / L"settings.txt", "dub=on\n");
     }
 
+    // Issue #101: 목소리는 캐릭터별 settings.txt 의 voice= 와 tempo= 다. 없거나 모르는 값이면 지금 목소리(빈 값)다
+    {
+        const ch::Catalog before = ch::scan(builtin, user);
+        CHECK(before.find("garam")->preset.empty() && before.find(sky)->preset.empty() && before.find(sky)->tempo.empty());  // VO-04: 설정이 없는 캐릭터는 그대로
+        const ch::Pick g = ch::pick(before, "garam", {});
+        write(user / L"garam" / L"settings.txt", "dub=on\n");
+        CHECK(ch::setPreset(g, user, "male-low").empty() && read(user / L"garam" / L"settings.txt") == "dub=on\nvoice=male-low\n");
+        const ch::Catalog after = ch::scan(builtin, user);  // 다시 켜도 유지된다
+        CHECK(after.find("garam")->preset == "male-low" && after.find("garam")->voice && has(ch::listJson(after, g), "\"preset\":\"male-low\""));
+        CHECK(!ch::setPreset(g, user, "robot").empty() && !ch::setPreset(g, user, "").empty() && !ch::setPreset(g, {}, "male-low").empty());
+        { ch::Pick none; none.choose = true; CHECK(!ch::setPreset(none, user, "male-low").empty()); }
+        CHECK(!ch::setPreset(ch::pick(before, "없는이름", {}), user, "male-low").empty() && ch::scan(builtin, user).find("garam")->preset == "male-low");
+        for (const char* id : {"female-high", "female-mid", "female-low", "male-high", "male-mid", "male-low"}) CHECK(ch::validVoice(id));
+        write(user / L"garam" / L"settings.txt", "voice=robot\ntempo=warp\n");
+        CHECK(ch::scan(builtin, user).find("garam")->preset.empty() && ch::scan(builtin, user).find("garam")->tempo.empty());
+        write(user / L"garam" / L"settings.txt", "voice=female-low\ntempo=slow\n");
+        CHECK(ch::scan(builtin, user).find("garam")->preset == "female-low" && ch::scan(builtin, user).find("garam")->tempo == "slow");
+        fs::remove(user / L"garam" / L"settings.txt");
+    }
+
     // PACK-04·08: 그림은 그 캐릭터의 것만, 상태 응답은 고른 이름
     {
         const fs::path avatars = root / L"avatars";

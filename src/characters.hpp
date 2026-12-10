@@ -22,10 +22,17 @@ constexpr size_t kMaxSettingsBytes = 1024;  // 설정 파일은 "키=값" 줄들
 constexpr const char* kChooseFirst = "먼저 캐릭터를 골라 줘. 이름 옆의 '캐릭터' 단추에서 고를 수 있어.";
 constexpr const char* kNoVoice = "이 캐릭터는 더빙이 꺼져 있어. 캐릭터 화면에서 '더빙 켜기'를 누르면 앱이 다시 시작하며 켜져.";
 
+// 목소리 목록(Issue #101). 혼합 비율은 tools/kokoro/voice.json 의 presets 다. 설정이 없으면 같은 파일의 기본 목소리를 쓴다.
+constexpr const char* kVoices[] = {"female-high", "female-mid", "female-low", "male-high", "male-mid", "male-low"};
+constexpr const char* kTempos[] = {"fast", "normal", "slow"};
+inline bool validVoice(const std::string& v) { for (const char* k : kVoices) if (v == k) return true; return false; }
+inline bool validTempo(const std::string& v) { for (const char* k : kTempos) if (v == k) return true; return false; }
+
 struct Character {
     std::string id, name;  // id 는 파일·폴더 이름(UTF-8), name 은 화면에 보이는 이름
     bool builtin = false, user = false;  // 둘 다 아니면 --persona 로 받은, 목록에 없는 이름이다
     bool voice = false;  // 캐릭터별 더빙 설정(dub=on). 꺼져 있으면 음성 작업자를 만들지 않고 dub 구역을 보내지 않는다
+    std::string preset, tempo;  // 목소리(settings.txt 의 voice=, tempo=). 비어 있으면 지금까지의 기본 목소리
     PersonaState persona;
     std::string problem;  // 비어 있으면 고를 수 있다
     bool usable() const { return problem.empty(); }
@@ -68,6 +75,13 @@ inline Character load(const std::string& id, const fs::path& file, bool builtin)
 inline std::string readSetting(const fs::path& file, const std::string& key);
 // 캐릭터별 설정 파일. 내장 캐릭터도 기억 폴더와 같은 자리다. userDir 이 비어 있으면 없다.
 inline fs::path characterSettings(const fs::path& userDir, const std::string& id) { return userDir.empty() ? fs::path() : userDir / fs::u8path(id) / L"settings.txt"; }
+inline void readVoice(Character& c, const fs::path& userDir) {
+    const fs::path file = characterSettings(userDir, c.id);
+    c.voice = readSetting(file, "dub") == "on";
+    const std::string preset = readSetting(file, "voice"), tempo = readSetting(file, "tempo");
+    if (validVoice(preset)) c.preset = preset;
+    if (validTempo(tempo)) c.tempo = tempo;
+}
 
 // userDir 이 비어 있으면 내장 캐릭터만 읽는다.
 inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
@@ -80,7 +94,7 @@ inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
     }
     std::sort(out.items.begin(), out.items.end(), [](const Character& a, const Character& b) { return a.id < b.id; });
     if (userDir.empty() || !fs::exists(userDir, ec)) return out;
-    for (auto& c : out.items) c.voice = readSetting(characterSettings(userDir, c.id), "dub") == "on";
+    for (auto& c : out.items) readVoice(c, userDir);
     const size_t builtins = out.items.size();
     for (fs::directory_iterator it(userDir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code entry;
@@ -92,7 +106,7 @@ inline Catalog scan(const fs::path& builtinDir, const fs::path& userDir) {
             if (fs::exists(file, entry)) out.notes.push_back("추가한 폴더 '" + id + "'은(는) 내장 캐릭터와 이름이 같아서 쓰지 않았어. 폴더 이름을 바꿔.");
             continue;
         }
-        if (validPersonaName(id)) { out.items.push_back(load(id, file, false)); out.items.back().voice = readSetting(characterSettings(userDir, id), "dub") == "on"; }
+        if (validPersonaName(id)) { out.items.push_back(load(id, file, false)); readVoice(out.items.back(), userDir); }
         else { Character c; c.id = c.name = id; c.user = true; c.problem = "폴더 이름은 64바이트(한글 약 21자) 이하여야 하고 점은 쓸 수 없어."; out.items.push_back(c); }
     }
     if (ec) out.notes.push_back("추가한 캐릭터 폴더를 끝까지 읽지 못했어. 폴더 권한을 확인해.");
@@ -249,7 +263,7 @@ inline std::string listJson(const Catalog& catalog, const Pick& current) {
     std::string s = "{\"ok\":true,\"current\":\"" + jsonEscape(current.choose ? std::string() : current.character.id) + "\",\"items\":[";
     for (size_t i = 0; i < catalog.items.size(); ++i) {
         const Character& c = catalog.items[i];
-        s += std::string(i ? "," : "") + "{\"id\":\"" + jsonEscape(c.id) + "\",\"name\":\"" + jsonEscape(c.name) + "\",\"builtin\":" + (c.builtin ? "true" : "false") + ",\"voice\":" + (c.voice ? "true" : "false") +
+        s += std::string(i ? "," : "") + "{\"id\":\"" + jsonEscape(c.id) + "\",\"name\":\"" + jsonEscape(c.name) + "\",\"builtin\":" + (c.builtin ? "true" : "false") + ",\"voice\":" + (c.voice ? "true" : "false") + (c.preset.empty() ? std::string() : ",\"preset\":\"" + c.preset + "\"") +
              ",\"usable\":" + (c.usable() ? "true" : "false") + ",\"reason\":\"" + jsonEscape(c.problem) + "\"}";
     }
     s += "],\"notes\":[";
@@ -290,6 +304,15 @@ inline Switch setVoice(CommandContext& ctx, const Pick& current, const fs::path&
     }
     const fs::path file = characterSettings(userDir, current.character.id);
     return restartWith(ctx, current.character.id, [&] { return writeSetting(file, "dub", on ? "on" : "off"); }, restart);
+}
+
+// 지금 캐릭터의 목소리를 저장한다(다시 시작하지 않는다). 성공하면 빈 문자열, 아니면 이유.
+inline std::string setPreset(const Pick& current, const fs::path& userDir, const std::string& preset) {
+    if (current.choose || !current.character.usable() || (!current.character.builtin && !current.character.user)) return "목록에서 고른 캐릭터로 실행 중일 때만 바꿀 수 있어.";
+    if (userDir.empty()) return "설정을 저장할 폴더가 없는 실행이야.";
+    if (!validVoice(preset)) return "목록에 없는 목소리야.";
+    if (!writeSetting(characterSettings(userDir, current.character.id), "voice", preset)) return "목소리를 저장하지 못했어. 설정 폴더의 쓰기 권한과 디스크 공간을 확인해.";
+    return {};
 }
 
 // ctx.restarting 을 세운 뒤 부른다. save 가 성공해야 새 실행이 이어 간다.

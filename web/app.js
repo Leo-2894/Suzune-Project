@@ -318,10 +318,36 @@
     const cur = j.items.find((c) => c.id === j.current), vt = $("voice-toggle");
     vt.hidden = !cur; voiceOn = !!(cur && cur.voice);
     vt.textContent = voiceOn ? "이 캐릭터 더빙 끄기" : "이 캐릭터 더빙 켜기";
+    $("voice-pick").hidden = !cur;
+    voiceSaved = (cur && cur.preset) || "";
+    $("voice-preset").value = voiceSaved; $("voice-listen").disabled = !voiceSaved; voiceNote("");
     vt.title = "일본어 더빙(음성) 사용 여부. 바꾸면 앱이 다시 시작한다";
     charDialog.showModal();
   }
-  let voiceOn = false;
+  let voiceOn = false, voiceSaved = "";
+  // 목소리 고르기·듣기(Issue #101). 듣기는 이 PC 에서 합성하고 모델을 부르지 않는다
+  function voiceNote(text) { $("voice-note").hidden = !text; $("voice-note").textContent = text; }
+  $("voice-preset").addEventListener("change", async () => {
+    const picked = $("voice-preset").value;
+    let j;
+    try { j = await post("/api/character/preset", picked); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    if (!j.ok) { $("voice-preset").value = voiceSaved; return voiceNote(j.error || "목소리를 바꾸지 못했어."); }
+    voiceSaved = picked; $("voice-listen").disabled = false; voiceNote("저장했어. 다음 더빙부터 이 목소리야.");
+  });
+  $("voice-listen").addEventListener("click", async () => {
+    stopDub();
+    const run = dubRun;
+    $("voice-listen").disabled = true; voiceNote("음성 준비 중…");
+    try {
+      const r = await fetch("/api/voice/preview", { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body: $("voice-preset").value });
+      if ((r.headers.get("Content-Type") || "").startsWith("audio/")) {
+        const blob = await r.blob();
+        if (run === dubRun) { voiceNote("재생 중"); await playBlob(blob); }
+        voiceNote("");
+      } else voiceNote((await r.json()).error || "음성을 만들지 못했어.");
+    } catch (_) { voiceNote("음성 실패: 재생하지 못했어."); }
+    $("voice-listen").disabled = false;
+  });
   async function setVoice() {
     if (busy || restarting) return;
     if (!confirm((voiceOn ? "이 캐릭터의 더빙을 끌까?" : "이 캐릭터의 더빙을 켤까?") + " 앱이 다시 시작되고 화면의 대화가 지워져.")) return;
@@ -347,7 +373,7 @@
     clearInterval(poll);
     $("generate-button").disabled = false;
     if (!j.ok) { note.textContent = j.error || "만들지 못했어."; return; }
-    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
+    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + (j.voiceUnknown ? "목소리 특징을 찾지 못해 기본 목소리야. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
     $("generate-name").value = ""; $("generate-work").value = "";
     charDialog.close(); await openCharacters(); $("generate-note").hidden = false; $("generate-note").textContent = note.textContent;
     const cb = $("calibrate-new"); cb.dataset.id = j.id; cb.hidden = false;  // 생성 직후 보정 대화 단추(Issue #81)
