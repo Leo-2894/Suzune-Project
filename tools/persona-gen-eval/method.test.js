@@ -69,3 +69,10 @@ test('장부: 상한을 넘기 전에 멈추고, 실제 호출 수로 고친다'
   assert.equal(r.ledger, 1499);
   assert.equal(m.readLedger(ledger).entries.at(-1).model, 'm1');
 });
+
+test('앱 경로 답: 앱 요청 구성의 답만 번호 목록으로 만들고, 문항이 빠지면 버린다', () => {
+  const rows = [{ variant: 'full', probe: 2, answer: '둘\n줄' }, { variant: 'full', probe: 1, answer: '하나' }, { variant: 'system-with-boundary', probe: 1, answer: 'x' }];
+  assert.equal(m.numberedFromRows(JSON.stringify({ rows }), 2), '1. 하나\n2. 둘 줄');
+  assert.equal(m.numberedFromRows(JSON.stringify({ rows }), 3), '');
+  assert.equal(m.numberedFromRows('깨짐', 1), '');
+});

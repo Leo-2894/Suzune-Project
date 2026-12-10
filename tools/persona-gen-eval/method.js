@@ -118,6 +118,23 @@ function parseAnswers4(text, n) {
   if (by.size !== n) return null;
   return [...by.values()].reduce((a, b) => a + b, 0) / (4 * n);
 }
+// 앱 요청 구성(예시 턴·공통 경계·답 점검, 선택하면 --compose=C3 의 맥락 뒤 보강)을 지나는 답 받기. --llm-call 은 인격을 지시문에 통째로 넣어 구성 차이가 반영되지 않는다.
+// 답 하나에 호출 1회(답 점검이 다시 받으면 2회). 상황은 최대 60개(--eval-budget 상한 120).
+function numberedFromRows(json, n) {
+  let j; try { j = JSON.parse(json); } catch { return ''; }
+  const by = new Map((j.rows ?? []).filter((r) => r.variant === 'full').map((r) => [r.probe, String(r.answer).replace(/[ \t\r]*[\r\n]+[ \t]*/g, ' ')]));
+  if (by.size !== n) return '';
+  return Array.from({ length: n }, (_, i) => `${i + 1}. ${by.get(i + 1) ?? ''}`).join(String.fromCharCode(10));
+}
+async function appAnswers(o, { personaFile, situations, label, run = exec }) {
+  const probes = `${path.join(o.out, label)}.probes.txt`, out = `${path.join(o.out, label)}.app.json`;
+  fs.writeFileSync(probes, situations.join(String.fromCharCode(10)));
+  const modelArg = o.model && /^[a-zA-Z0-9_.:/-]{1,80}$/.test(o.model) ? [`--eval-model=${o.model}`] : [];
+  const compose = o.compose ? [`--eval-compose=${o.compose}`] : [];
+  const r = await charged(o, label, 2 * situations.length, ['--role-hint-run', `--eval-persona=${personaFile}`, `--eval-probes=${probes}`, '--eval-variants=full', `--eval-budget=${2 * situations.length}`, `--eval-out=${out}`, ...compose, ...modelArg], run);
+  return { r, text: r.code === 0 && fs.existsSync(out) ? numberedFromRows(fs.readFileSync(out, 'utf8'), situations.length) : '' };
+}
+
 // v2 점수(5회): M1 엄격 0~4 판정 1회, 같은 상황의 답 2묶음 x (답 1 + 판정 1). 같은 상황이 아닌 새 답 표본으로 답 흔들림을 평균한다.
 async function scoreV2(o, { personaFile, name, work, situationsFile, label, run = exec }) {
   const persona = fs.readFileSync(personaFile, 'utf8');
@@ -139,8 +156,8 @@ async function scoreV2(o, { personaFile, name, work, situationsFile, label, run 
   fs.writeFileSync(personaInstr, persona);
   let calls = a1.r.calls, ledger = a1.r.ledger;
   const m2s = [];
-  for (const k of o.m1only ? [] : [1, 2]) {
-    const a2 = await ask(`v2ans${k}`, personaInstr, `아래 상황 ${sit.length}개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`);
+  for (const k of o.m1only ? [] : [1, 2].slice(0, o.runs ? Number(o.runs) : 2)) {
+    const a2 = o.app ? await appAnswers(o, { personaFile, situations: sit, label: `${label}-app${k}`, run }) : await ask(`v2ans${k}`, personaInstr, `아래 상황 ${sit.length}개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`);
     calls += a2.r.calls; ledger = a2.r.ledger ?? ledger;
     if (!a2.text) continue;
     const a3 = await ask(`v2jdg${k}`, path.join(__dirname, 'judge-answers-v2.txt'), `${who}\n[상황]\n${list}\n\n[답]\n${a2.text}`, true);
@@ -242,4 +259,4 @@ async function main() {
 }
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 const readLedgerTotal = (file) => used(readLedger(file));
-module.exports = { parseFidelity4, parseAnswers4, scoreV2, splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used, readLedgerTotal, parseJson: jsonOf, parse, score, TOTAL };
+module.exports = { numberedFromRows, appAnswers, parseFidelity4, parseAnswers4, scoreV2, splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used, readLedgerTotal, parseJson: jsonOf, parse, score, TOTAL };

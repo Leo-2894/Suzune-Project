@@ -399,7 +399,10 @@ static int run(int argc, char** argv) {
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
             std::string personaText, probeText;
             if (!slurp(opt("persona"), personaText) || !slurp(opt("probes"), probeText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
-            const PersonaState p = parsePersona(personaText);
+            PersonaState p = parsePersona(personaText);
+            if (opt("compose") == "C3") {  // Issue #97 씌우기 행렬의 배치 칸: 요청마다 맥락 뒤에 말투 한 줄(voice 구역의 앞부분)을 붙인다. 보호 장치의 위치와 내용은 그대로
+                for (const auto& sec : generator::sectionsOf(personaText)) if (sec.name == "voice") p.tailNote = "[말투 유지] " + generator::tidy(sec.body, 160);
+            } else if (!opt("compose").empty()) { std::printf("--eval-compose 는 C3 만 받아(나머지 칸은 인격 파일을 가공해 --eval-persona 로 준다).\n호출 0회\n"); return 2; }
             unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
             if (!p.ok() || budget < 1 || budget > 120) { std::printf("인격 파일·예산(--eval-budget 1~120)이 올바르지 않아.\n호출 0회\n"); return 2; }
             std::vector<std::string> probes;
