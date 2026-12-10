@@ -17,6 +17,10 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 
 세션을 여는 방법과 기존 세션의 규칙 갱신은 [세션과 도구](docs/operations/session-tools.md)에 있다. 전송·접수와 미응답 처리는 [하네스](docs/operations/harness.md#승인된-작업-전달)를 따른다. 실제 세션 간 실행 확인은 [검증 항목](docs/operations/verification.md#세션-전달-실행-확인)에 따라 별도로 수행한다.
 
+## 설치해서 쓰기
+
+개발 도구가 없는 PC 에는 [설치 프로그램](docs/operations/installer.md)으로 설치한다.
+
 ## 문서
 
 | 문서 | 읽을 때 |

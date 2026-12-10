@@ -1,0 +1,91 @@
+# 설치 프로그램을 만들고, 저장소를 받지 않은 새 Windows 에서 설치·실행·업그레이드·제거를 시험한다(Issue #105).
+# 비공개 저장소라 실행 시간이 무료 분량에서 빠지고 음성 파일을 약 213MB 받으므로 설치에 관한 파일이 바뀔 때만 돈다. 키·계정 정보는 쓰지 않는다.
+# 산출물 SuzuneSetup 은 시험용이다. 외부에 배포하지 않는다.
+name: installer
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'installer/**'
+      - 'src/layout.hpp'
+      - 'src/voiceinstall.hpp'
+      - 'src/kokoro.hpp'
+      - 'CMakeLists.txt'
+      - '.github/workflows/installer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 배포용 빌드와 담을 파일 모으기
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
+          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File installer\package.ps1 -Out "%RUNNER_TEMP%\stage"
+      - name: 의존 DLL 검사 (ST-02)
+        shell: pwsh
+        run: .\installer\check-deps.ps1 -Root "$env:RUNNER_TEMP\stage"
+      - name: Inno Setup 7.1.1 (공식 배포처, 해시 고정)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $file
+          if ((Get-FileHash $file).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup 해시가 달라' }
+          $p = Start-Process $file -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\inno" -PassThru -Wait
+          if ($p.ExitCode) { throw "Inno Setup 설치 실패 ($($p.ExitCode))" }
+      - name: 설치 파일 만들기
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "$env:RUNNER_TEMP\inno\ISCC.exe"
+          $version = (Get-Content "$env:RUNNER_TEMP\stage.version").Trim()
+          & $iscc /Qp "/DVersion=$version" "/DStage=$env:RUNNER_TEMP\stage" "/O$env:RUNNER_TEMP\out" installer\suzune.iss
+          if ($LASTEXITCODE) { throw '설치 파일을 만들지 못했어' }
+          # 업그레이드 시험에만 쓰는 더 낮은 버전
+          & $iscc /Qp /DVersion=0.0.1 "/DStage=$env:RUNNER_TEMP\stage" "/O$env:RUNNER_TEMP\test" installer\suzune.iss
+          if ($LASTEXITCODE) { throw '시험용 설치 파일을 만들지 못했어' }
+          Copy-Item installer\test-install.ps1, installer\check-deps.ps1 "$env:RUNNER_TEMP\test"
+          Get-ChildItem "$env:RUNNER_TEMP\out" | ForEach-Object { "$($_.Name)  $($_.Length) bytes  sha256 $((Get-FileHash $_.FullName).Hash)" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SuzuneSetup
+          path: ${{ runner.temp }}/out/SuzuneSetup-*.exe
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-test
+          path: ${{ runner.temp }}/test
+          retention-days: 1
+          if-no-files-found: error
+  test:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      # checkout 을 하지 않는다: 저장소와 빌드 폴더가 없는 PC 에서 설치본만으로 돌아야 한다
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: SuzuneSetup
+          path: ${{ runner.temp }}/out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer-test
+          path: ${{ runner.temp }}/test
+      - name: 설치·실행·업그레이드·제거 시험
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem "$env:RUNNER_TEMP\out\SuzuneSetup-*.exe").FullName
+          $old = (Get-ChildItem "$env:RUNNER_TEMP\test\SuzuneSetup-*.exe").FullName
+          & "$env:RUNNER_TEMP\test\test-install.ps1" -Setup $setup -OldSetup $old

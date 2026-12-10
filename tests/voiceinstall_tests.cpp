@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <map>
 #include "../src/kokoro.hpp"
+#include "../src/layout.hpp"
 #include "../src/voiceinstall.hpp"
 
 namespace fs = std::filesystem;
@@ -193,6 +194,43 @@ int main() {
         CHECK(kokoro::runtimePython(installed) == installed / L"python" / L"python.exe");
         at = kokoro::locateRuntime(L"", root / L"norepo", L"");
         CHECK(!at.installable);
+    }
+
+    // Issue #105: 설치본의 vcrt DLL 을 앱 전용 파이썬 옆에 둔다. 파이썬이 이미 가진 파일은 덮지 않고, vcrt 가 없으면 전처럼 PC 를 확인한다
+    {
+        fs::remove_all(target);
+        const fs::path vcrt = root / L"vcrt";
+        Fake fake;
+        fake.preflight = "재배포 패키지가 필요해.";
+        CHECK(voiceinstall::withBundledRuntime(fake.hooks(), vcrt).preflight() == "재배포 패키지가 필요해.");
+        for (const wchar_t* dll : {L"msvcp140.dll", L"msvcp140_1.dll", L"vcruntime140.dll"}) write(vcrt / dll, "bundled");
+        auto hooks = fake.hooks();
+        hooks.unpack = [inner = hooks.unpack](const File& f, const fs::path& staging, const std::function<bool()>& c) {
+            if (f.kind == Kind::Python) write(staging / L"python" / L"vcruntime140.dll", "python's own");
+            return inner(f, staging, c);
+        };
+        Installer v(target, list, voiceinstall::withBundledRuntime(hooks, vcrt));
+        v.start();
+        CHECK(finish(v).state == "done");
+        CHECK(read(target / L"python" / L"msvcp140.dll") == "bundled" && read(target / L"python" / L"msvcp140_1.dll") == "bundled");
+        CHECK(read(target / L"python" / L"vcruntime140.dll") == "python's own");
+    }
+
+    // Issue #105: 설치본은 설치 폴더 밖의 상위 폴더를 쓰지 않는다. 저장소에서 빌드한 앱은 전과 같다
+    {
+        const fs::path exeDir = root / L"설치 폴더" / L"app", user = root / L"user", appData = root / L"roaming";
+        fs::create_directories(exeDir);
+        auto l = layout::around(exeDir, user, appData);
+        CHECK(!l.installed && l.debugDir == exeDir.parent_path() / L"debug" && l.repoRuntime == exeDir.parent_path() / L"runtime" / L"kokoro");
+        CHECK(l.avatarDirs.size() == 2 && l.avatarDirs[0] == exeDir.parent_path() / L"avatars" && l.avatarDirs[1] == user / L"avatars");
+        write(exeDir / L"installed.txt", "x");
+        l = layout::around(exeDir, user, appData);
+        CHECK(l.installed && l.debugDir == user / L"debug" && l.repoRuntime.empty());
+        CHECK(l.avatarDirs.size() == 1 && l.avatarDirs[0] == user / L"avatars");
+        l = layout::around(exeDir, {}, appData);  // 모의 모드
+        CHECK(l.debugDir == appData / L"Suzune" / L"debug" && l.avatarDirs.empty());
+        const auto at = kokoro::locateRuntime(L"", l.repoRuntime, (root / L"empty-local").wstring());
+        CHECK(at.runtime == root / L"empty-local" / L"Suzune" / L"kokoro" && at.installable);
     }
 
     // 받는 목록: 정한 배포처의 HTTPS 뿐이고, 해시가 requirements.lock 과 작업자의 값과 같다. GPL 부품은 없다

@@ -102,7 +102,7 @@ inline bool runtimePresent(const fs::path& runtime) {
 struct Location { fs::path runtime; bool installable; };
 inline Location locateRuntime(const std::wstring& env, const fs::path& repo, const std::wstring& localAppData) {
     if (!env.empty()) return {env, false};
-    if (runtimePresent(repo) || localAppData.empty()) return {repo, false};
+    if ((!repo.empty() && runtimePresent(repo)) || localAppData.empty()) return {repo, false};  // 설치본은 repo 가 비어 있다
     const fs::path local = fs::path(localAppData) / L"Suzune" / L"kokoro";
     return {local, !runtimePresent(local)};
 }
