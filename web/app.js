@@ -338,7 +338,7 @@
     if (!name || !work || busy || restarting) return;
     if (name.includes("\n") || work.includes("\n")) return;
     $("generate-button").disabled = true; note.hidden = false; note.textContent = "만드는 중이야. 웹 검색과 작성에 몇 분 걸릴 수 있어.";
-    // 진행 단계와 호출 수: 만드는 동안 서버에 단계를 따로 묻는다(본문 없음). 호출은 한 번 만들 때 5~6회이고, 검색 근거가 없어 다시 조사하면 최대 9회다
+    // 진행 단계와 호출 수: 만드는 동안 서버에 단계를 따로 묻는다(본문 없음). 호출은 한 번 만들 때 6~7회이고, 검색 근거가 없어 다시 조사하면 최대 10회다
     const poll = setInterval(async () => {
       try { const p = await post("/api/characters/generate/status", ""); if (p.ok && p.running && p.step) note.textContent = "만드는 중이야 · " + p.label + " · 호출 " + p.calls + "회. 몇 분 걸릴 수 있어."; } catch (_) {}
     }, 1500);
@@ -347,7 +347,7 @@
     clearInterval(poll);
     $("generate-button").disabled = false;
     if (!j.ok) { note.textContent = j.error || "만들지 못했어."; return; }
-    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
+    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
     $("generate-name").value = ""; $("generate-work").value = "";
     charDialog.close(); await openCharacters(); $("generate-note").hidden = false; $("generate-note").textContent = note.textContent;
     const cb = $("calibrate-new"); cb.dataset.id = j.id; cb.hidden = false;  // 생성 직후 보정 대화 단추(Issue #81)

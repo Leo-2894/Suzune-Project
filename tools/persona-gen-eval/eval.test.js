@@ -81,10 +81,10 @@ test('호출 상한을 넘기기 전에 멈추고, 합계는 상한을 넘지 �
     assert.ok(r.result.calls.total <= cap, `cap ${cap}: ${r.result.calls.total}`);
     if (cap < 20) assert.equal(r.result.stoppedBy?.reason, 'cap_reached');
   }
-  // 호출 수를 읽지 못하면 최대치(생성 9회)로 센다
+  // 호출 수를 읽지 못하면 최대치(생성 10회)로 센다
   const f = fakeExec({ hideCount: true });
-  const r = await ev.run(base({ exec: f.exec, cap: 10 }));
-  assert.equal(r.result.calls.generate, 9);
+  const r = await ev.run(base({ exec: f.exec, cap: 11 }));
+  assert.equal(r.result.calls.generate, 10);
 });
 
 test('첫 실패에서 멈추고 더 호출하지 않는다', async () => {
@@ -403,7 +403,7 @@ test('selfhood: 17+4문항·흐름 2번, 호출 수와 장부, 판정 요약', a
   const during = [];  // 부르는 동안의 장부: 도구가 죽어도 쓴 호출이 빠지지 않게 최대치가 먼저 적혀 있어야 한다
   const watch = async (args) => { during.push(JSON.parse(fs.readFileSync(path.join(outDir, 'ledger-93.json'), 'utf8')).entries.at(-1).calls); return fake.exec(args); };
   const r = await selfhood({ cap: shNeed(2, 21, true), outDir, allowedRoot: root, exec: watch, print: quiet });
-  assert.deepEqual(during, [9, 5 + 46, 5 + 23 + 1]);  // 답 단계는 다시 받기까지의 최대치를 먼저 적는다
+  assert.deepEqual(during, [10, 5 + 46, 5 + 23 + 1]);  // 답 단계는 다시 받기까지의 최대치를 먼저 적는다
   assert.equal(r.ok, true);
   assert.equal(r.result.calls.total, 5 + 23 + 1);
   const m = r.result.summary;
@@ -438,16 +438,16 @@ test('selfhood: 필요한 수보다 작은 상한·장부의 남은 수를 넘�
   assert.equal(fake.seen.length, 0);
   fs.mkdirSync(outDir, { recursive: true });
   const ledger = path.join(outDir, 'ledger-93.json');
-  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 56 }] }));
-  const over = await selfhood({ cap: 57, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 57 }] }));
+  const over = await selfhood({ cap: 58, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
   assert.equal(over.result.stoppedBy.reason, 'ledger_exceeded');
   assert.equal(fake.seen.length, 0);
-  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 57 }] }));
-  const failed = await selfhood({ cap: 57, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
+  fs.writeFileSync(ledger, JSON.stringify({ total: SH_TOTAL, entries: [{ calls: SH_TOTAL - 58 }] }));
+  const failed = await selfhood({ cap: 58, outDir, allowedRoot: root, exec: fake.exec, print: quiet });
   assert.equal(failed.result.stoppedBy.reason, 'call_failed');
   assert.equal(JSON.parse(fs.readFileSync(ledger, 'utf8')).entries.at(-1).calls, 5 + 3);
   fs.writeFileSync(ledger, '깨짐');
-  const broken = await selfhood({ cap: 57, outDir, allowedRoot: root, exec: fake.exec, print: quiet, now: () => new Date(Date.now() + 5000) });
+  const broken = await selfhood({ cap: 58, outDir, allowedRoot: root, exec: fake.exec, print: quiet, now: () => new Date(Date.now() + 5000) });
   assert.equal(broken.result.stoppedBy.reason, 'ledger_invalid');
 });
 
