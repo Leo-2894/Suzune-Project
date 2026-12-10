@@ -1,7 +1,7 @@
 // Issue #95 답변 언어 측정(개발용). 호출은 사용자 예외 승인(Issue #95, 규칙 11) 범위 안에서만, 자체 장부(ledger-95.json)로 센다.
 // 사용: node language.js --exe=<suzune.exe> --out=<폴더> --ledger=<장부> <모드>
 //   --models                                   계정의 모델 목록(1회) → models.txt
-//   --gen --name=<이름> --work=<작품> --to=<파일>   인격 생성(최대 6회)
+//   --gen --name=<이름> --work=<작품> --to=<파일>   인격 생성(최대 9회)
 //   --dub --persona-file=<파일> --probes=<한국어 문장 파일> --judge-instr=<파일> --label=<표지>   더빙 번역(앱 그대로) + 말투 판정 1회. 번역문은 --out 파일에만
 //   --answers --persona-file=<파일> --probes=<파일> --flow=<파일> --label=<표지> [--model=<코드>]   앱 그대로의 대화 답(흐름 + 질문마다)
 // 답 원문은 --out 아래 파일에만 쓰고 콘솔에는 숫자만 낸다(규칙 9). 질문·흐름 줄 수는 입력 파일 그대로다.
@@ -75,7 +75,7 @@ async function main() {
     process.exit(r.code === 0 ? 0 : 1);
   }
   if (o.gen) {
-    const r = await charged(o, o.label || 'gen', 6, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${o.to}`, ...modelArg]);
+    const r = await charged(o, o.label || 'gen', 9, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${o.to}`, ...modelArg]);
     const ok = r.code === 0 && fs.existsSync(o.to);
     console.log(ok ? '성공' : `실패 ${r.stdout.trim().split('\n').slice(0, 2).join(' / ')}`, `| 호출 ${r.calls} | 장부 ${r.ledger}/${TOTAL}`);
     process.exit(ok ? 0 : 1);

@@ -1,8 +1,9 @@
 #pragma once
 // 기초 인격 자동 생성(Issue #79, 다단계 Issue #83): 캐릭터 이름·작품명으로 사용자가 고른 공급자의 내장 웹 검색을 써서 characters/<이름>/persona.txt 와 sources.txt 를 만든다.
 // 단계: ① 조사 1(공식 자료) ② 조사 2(공개 위키·해설·인터뷰) ③ 교차 검증 ④ 작성 ⑤ 자체 점검. 호출은 5~6회이고 실패하면 파일을 남기지 않는다.
+// 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 ①~③을 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다(Issue #97, 이때는 최대 9회).
 // 지시문은 캐릭터와 무관한 고정 파일(prompts/gen-*.txt, persona-generator.txt)이다. 요청에 넣는 값은 이름·작품명과 앞 단계의 메모뿐이다(기억·대화·기준본·평가 체크리스트 없음).
-// 근거 검사(출처 둘 이상 사이트면 본문, 하나면 약함, 엇갈리면 제외)와 점검(인용·줄거리·미성년·크기)은 앱 코드가 한다. 다른 공급자로 바꾸지 않고 실패한 호출을 다시 보내지 않는다.
+// 근거 검사(출처 둘 이상 사이트면 본문, 하나면 약함, 엇갈리면 제외)와 점검(인용·줄거리·미성년·크기)은 앱 코드가 한다. 다른 공급자로 바꾸지 않고 실패한 호출을 다시 보내지 않는다(본문 0개일 때의 재조사는 예외).
 // 설명: docs/operations/characters.md, docs/operations/persona-generation.md
 #include <algorithm>
 #include <atomic>
@@ -25,11 +26,12 @@ constexpr size_t kMaxInstructionBytes = 16 * 1024;
 constexpr size_t kMaxSources = 30, kMaxUrlBytes = 500;
 constexpr unsigned kTimeoutMs = 180000;  // 웹 검색과 긴 생성이 함께라 대화 요청(60초)보다 길게 둔다
 constexpr const char* kSourcesFile = "sources.txt";
-constexpr int kSteps = 5, kMaxCalls = 6;
+constexpr int kSteps = 5, kMaxCalls = 9;  // 기본 5 + 둘째 점검 1 + 본문 0개일 때의 재조사 3
+constexpr const char* kUngrounded = "검색 근거 없이 모델의 기억으로 만들었다(두 곳 이상의 출처가 받쳐 주는 항목이 0개). 원작과 다를 수 있다.";
 constexpr size_t kMaxMemoBytes = 24 * 1024, kMaxPersonaBytes = 20000, kMinUsable = 8, kMinFields = 5;
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; };
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false; };
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -127,7 +129,7 @@ inline std::vector<Item> parseMemo(const std::string& raw) {
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; };
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -366,7 +368,7 @@ struct Generator {
         std::string first;
         auto ask = [&](int step, const char* label, bool search, const std::string& instr, const std::string& text, std::string& out) {
             { std::lock_guard<std::mutex> lk(pmu_); step_ = step; label_ = label; }
-            if (calls >= kMaxCalls) { why = "호출 상한(6회)에 닿았어."; return false; }
+            if (calls >= kMaxCalls) { why = "호출 상한(9회)에 닿았어."; return false; }
             ++calls; { std::lock_guard<std::mutex> lk(pmu_); calls_ = calls; }
             ChatResult r = search ? research(instr, text) : complete(instr, text);
             if (!r.ok) { why = std::string(label) + " 단계에서 만들지 못했어: " + r.text; return false; }
@@ -375,15 +377,30 @@ struct Generator {
         };
         const std::string who = userText(name, work);
         std::string memo1, memo2, cross, draft;
-        if (!ask(1, "자료 조사 1/5 · 공식 자료", true, p1, who, memo1)) return false;
-        if (!ask(2, "자료 조사 2/5 · 해설·인터뷰", true, p2, who, memo2)) return false;
-        if (memo1.size() > kMaxMemoBytes) memo1.resize(kMaxMemoBytes);
-        if (memo2.size() > kMaxMemoBytes) memo2.resize(kMaxMemoBytes);
-        if (!ask(3, "교차 검증 3/5", false, pc, who + "\n\n[메모 1]\n" + memo1 + "\n\n[메모 2]\n" + memo2, cross)) return false;
-        Verified v;
         stats = GenStats();
+        // ①~③. again 이면 같은 지시문으로 한 번 더 한다(진행 표시의 이름만 다르다).
+        auto gather = [&](bool again, std::string& m1, std::string& m2) {
+            if (!ask(1, again ? "자료 다시 조사 1/5 · 공식 자료" : "자료 조사 1/5 · 공식 자료", true, p1, who, m1)) return false;
+            if (!ask(2, again ? "자료 다시 조사 2/5 · 해설·인터뷰" : "자료 조사 2/5 · 해설·인터뷰", true, p2, who, m2)) return false;
+            if (m1.size() > kMaxMemoBytes) m1.resize(kMaxMemoBytes);
+            if (m2.size() > kMaxMemoBytes) m2.resize(kMaxMemoBytes);
+            return ask(3, "교차 검증 3/5", false, pc, who + "\n\n[메모 1]\n" + m1 + "\n\n[메모 2]\n" + m2, cross);
+        };
+        if (!gather(false, memo1, memo2)) return false;
+        Verified v;
+        bool crossOk = crossCheck(memo1, memo2, cross, v, why);
+        if (v.strong == 0) {  // 본문 0개: 검색이 약했거나 없었다. 한 번만 다시 조사한다
+            stats.retried = true;
+            std::string again1, again2, againWhy;
+            if (gather(true, again1, again2)) {
+                Verified v2;
+                const bool ok2 = crossCheck(again1, again2, cross, v2, againWhy);
+                if (ok2 && (v2.strong > 0 || !crossOk)) { v = std::move(v2); memo1 = std::move(again1); memo2 = std::move(again2); crossOk = true; }
+                else if (!crossOk) why = againWhy.empty() ? why : againWhy;
+            }
+            // 다시 조사가 실패해도 처음 자료가 문턱을 넘었으면 그것으로 만든다(ask 가 why 를 채웠고, 처음 자료가 모자랐다면 그 실패 이유가 남는다)
+        }
         stats.memo1 = parseMemo(memo1).size(); stats.memo2 = parseMemo(memo2).size();
-        const bool crossOk = crossCheck(memo1, memo2, cross, v, why);
         stats.strong = v.strong; stats.weak = v.weak; stats.fields = v.fields;
         { std::vector<std::string> hs; for (const Item& it : v.items) for (const auto& u : it.urls) { const std::string h = hostOf(u); if (std::find(hs.begin(), hs.end(), h) == hs.end()) hs.push_back(h); } stats.hosts = hs.size(); }
         if (!crossOk) return false;
@@ -438,13 +455,15 @@ struct Generator {
         std::string persona; std::vector<std::string> urls; int calls = 0;
         const bool good = build(name, work, persona, urls, calls, why);
         o.calls = calls;
+        const bool ungrounded = good && stats.strong == 0;
         if (!good) { o = fail(200, "만들지 못했어: " + why + " (호출 " + std::to_string(calls) + "회, 파일은 남기지 않았어)"); o.calls = calls; return o; }
 
         const bool created = !fs::exists(dir, ec);
         fs::create_directories(dir, ec);
-        std::string list = "# 자동 생성(Issue #79, 다단계 Issue #83)에 참고한 출처. 작품: " + work + "\n";
+        const std::string warn = ungrounded ? std::string("# 주의: ") + kUngrounded + "\n" : std::string();
+        std::string list = "# 자동 생성(Issue #79, 다단계 Issue #83)에 참고한 출처. 작품: " + work + "\n" + warn;
         for (const auto& u : urls) list += u + "\n";
-        const std::string head = "# 자동 생성한 기초 인격(Issue #79, 다단계 Issue #83). 작품: " + work + ". 출처는 같은 폴더의 sources.txt.\n";
+        const std::string head = "# 자동 생성한 기초 인격(Issue #79, 다단계 Issue #83). 작품: " + work + ". 출처는 같은 폴더의 sources.txt.\n" + warn;
         const fs::path sourcesPath = dir / fs::u8path(kSourcesFile), personaPath = dir / L"persona.txt";
         if (!writeFile(sourcesPath, list)) { cleanup(dir, created); return fail(500, "출처 파일을 저장하지 못했어. 사용자 폴더의 쓰기 권한과 디스크 공간을 확인해."); }
         if (!writeFile(personaPath, head + persona)) { fs::remove(sourcesPath, ec); cleanup(dir, created); return fail(500, "인격 파일을 저장하지 못했어. 사용자 폴더의 쓰기 권한과 디스크 공간을 확인해."); }
@@ -454,7 +473,7 @@ struct Generator {
             fs::remove(personaPath, ec); fs::remove(sourcesPath, ec); cleanup(dir, created);
             return fail(500, "저장한 인격 파일을 다시 읽지 못해 지웠어.");
         }
-        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls;
+        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded;
         return o;
     }
 

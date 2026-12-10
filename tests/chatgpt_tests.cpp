@@ -453,17 +453,19 @@ int main() {
                                  "== examples ==\n사용자: 안녕\n하늘빛: 안녕하세요.\n\n사용자: 뭐 해?\n하늘빛: 책 읽어요.\n\n사용자: 고마워\n하늘빛: 별것 아니에요.\n== dub ==\n一人称は「私」。丁寧語で、落ち着いた調子。\n";
         const std::string good = body + "== sources ==\nhttps://evil.test/model-said\n";  // 모델이 쓴 출처 구역은 버리고 앱이 만든 목록을 쓴다
         std::string m1 = memo1, m2 = memo2, cr = cross, draft = good, fixedText = body;
-        int calls = 0, failAt = 0, replyStatus = 200; std::vector<std::string> bodies; std::vector<int> stepsSeen;
+        int calls = 0, failAt = 0, failCall = 0, replyStatus = 200; std::string crFirst;  // crFirst 가 있으면 첫 교차 검증만 그 글을 준다(MA-11)
+         std::vector<std::string> bodies; std::vector<int> stepsSeen;
         rig.web.routes["http://api.test/responses"] = [&](const Req& r) {
             ++calls; bodies.push_back(r.body);
             json::Value v; json::parse(r.body, v); const std::string ins = v.str("instructions");
             int step = has(ins, "2차 조사") ? 2 : has(ins, "1차 조사") ? 1 : has(ins, "자료 검증자") ? 3 : has(ins, "인격 파일을 만드는 작성자") ? 4 : has(ins, "인격 파일의 점검자") ? 5 : 0;
             stepsSeen.push_back(step);
-            if (failAt == step || replyStatus != 200) return status(replyStatus != 200 ? replyStatus : 429, R"({"error":{"code":"usage_limit_reached","message":"secret text"}})");
+            if (failAt == step || failCall == calls || replyStatus != 200) return status(replyStatus != 200 ? replyStatus : 429, R"({"error":{"code":"usage_limit_reached","message":"secret text"}})");
+            if (step == 3 && !crFirst.empty() && std::count(stepsSeen.begin(), stepsSeen.end(), 3) == 1) return ok(okStream(crFirst));
             return ok(okStream(step == 1 ? m1 : step == 2 ? m2 : step == 3 ? cr : step == 4 ? draft : fixedText));
         };
         auto files = [&](const std::string& id) { std::error_code e; return fs::exists(users / fs::u8path(id), e); };
-        auto reset = [&] { m1 = memo1; m2 = memo2; cr = cross; draft = good; fixedText = body; failAt = 0; replyStatus = 200; calls = 0; bodies.clear(); stepsSeen.clear(); };
+        auto reset = [&] { m1 = memo1; m2 = memo2; cr = cross; draft = good; fixedText = body; failAt = 0; failCall = 0; crFirst.clear(); replyStatus = 200; calls = 0; bodies.clear(); stepsSeen.clear(); };
 
         // GEN-03·GQ-02: 지시문 파일에 특정 캐릭터 내용이 없고, 기준본·평가 체크리스트의 글이 생성 입력에 들어가지 않는다
         std::string all;
@@ -483,7 +485,7 @@ int main() {
 
         // GEN-01·GQ-01: 다섯 단계를 거쳐 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
         generator::Outcome o = g.create("하늘빛\n가상의 작품");
-        CHECK(o.ok && o.id == "하늘빛" && o.calls == 5 && calls == 5 && o.sources == 3);
+        CHECK(o.ok && o.id == "하늘빛" && o.calls == 5 && calls == 5 && o.sources == 3 && !o.ungrounded);  // MA-11: 근거가 있으면 추가 호출도 알림도 없다
         CHECK(stepsSeen == std::vector<int>({1, 2, 3, 4, 5}));
         const characters::Catalog cat = characters::scan(g.builtinDir, users);
         const characters::Character* made = cat.find("하늘빛");
@@ -564,7 +566,25 @@ int main() {
         reset(); cr = "## 정체성\n- 하나뿐 | https://a.test/x https://b.test/y | 본문\n"; o = g.create("부족\n가상의 작품");
         CHECK(!o.ok && has(o.error, "자료 부족") && calls == 3 && !files("부족"));
         // 형식이 어긋난 조사 메모(출처 없는 줄뿐)도 같은 이유로 끝난다
-        reset(); cr = "## 정체성\n- 출처 없는 줄 | - | 본문\n"; o = g.create("무출처\n가상의 작품"); CHECK(!o.ok && has(o.error, "자료 부족") && calls == 3 && !files("무출처"));
+        reset(); cr = "## 정체성\n- 출처 없는 줄 | - | 본문\n"; o = g.create("무출처\n가상의 작품"); CHECK(!o.ok && has(o.error, "자료 부족") && calls == 6 && !files("무출처"));  // MA-11: 근거 0개라 한 번 다시 조사했다
+        {   // MA-11: 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 조사를 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다
+            std::string weak; for (const char* f : generator::kFields) weak += std::string("## ") + f + "\n- " + f + "의 약한 항목 | https://a.test/x | 약함\n";
+            weak += "## 말투\n- 약한 항목 하나 더 | https://b.test/y | 약함\n## 성향\n- 약한 항목 둘 더 | https://b.test/y | 약함\n";
+            auto read = [&](const std::string& id, const wchar_t* file) { std::ifstream f(users / fs::u8path(id) / file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+            const char* notice = "검색 근거 없이 모델의 기억으로 만들었다";
+            reset(); cr = weak; o = g.create("근거없음\n가상의 작품");
+            CHECK(o.ok && o.ungrounded && o.calls == 8 && calls == 8 && stepsSeen == std::vector<int>({1, 2, 3, 1, 2, 3, 4, 5}));
+            CHECK(has(read("근거없음", L"sources.txt"), notice) && has(read("근거없음", L"persona.txt"), notice));
+            { const characters::Catalog c11 = characters::scan(g.builtinDir, users); const characters::Character* m = c11.find("근거없음"); CHECK(m && m->usable() && !has(m->persona.system, notice)); }
+            reset(); crFirst = weak; o = g.create("다시찾음\n가상의 작품");
+            CHECK(o.ok && !o.ungrounded && calls == 8 && !has(read("다시찾음", L"sources.txt"), notice) && !has(read("다시찾음", L"persona.txt"), notice));
+            reset(); cr = weak; failCall = 4; o = g.create("다시실패\n가상의 작품");  // 다시 조사가 실패해도 처음 자료로 만든다
+            CHECK(o.ok && o.ungrounded && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 1, 4, 5}));
+            reset(); crFirst = weak; cr = "## 정체성\n- 하나뿐 | https://a.test/x https://b.test/y | 본문\n"; o = g.create("다시부족\n가상의 작품");  // 다시 찾은 것이 문턱에 못 미치면 처음 자료
+            CHECK(o.ok && o.ungrounded && calls == 8);
+            reset(); cr = weak; draft = body.substr(0, body.find("== dub ==")); fixedText = draft; o = g.create("상한\n가상의 작품");  // 호출 상한은 9회
+            CHECK(!o.ok && has(o.error, "고치지 못한") && calls == 9 && !files("상한"));
+        }
         // GQ-03: 초안이 어긋나면 점검 단계가 고치고, 고치지 못하면 한 번 더 점검한 뒤 실패한다(호출 6회)
         std::string noDub = body.substr(0, body.find("== dub =="));
         reset(); draft = noDub; o = g.create("고침\n가상의 작품"); CHECK(o.ok && calls == 5 && files("고침"));

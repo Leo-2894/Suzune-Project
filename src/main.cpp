@@ -157,7 +157,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + "}" : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -534,7 +534,7 @@ static int run(int argc, char** argv) {
         std::string persona, why; std::vector<std::string> urls; int calls = 0;
         const bool built = g.build(evalName, evalWork, persona, urls, calls, why);
         const generator::GenStats& st = g.stats;
-        std::printf("자료 메모1 %zu 메모2 %zu 본문 %zu 약함 %zu 분야 %zu 호스트 %zu 점검 %zu 재점검 %d 검색 %s\n", st.memo1, st.memo2, st.strong, st.weak, st.fields, st.hosts, st.firstFindings, st.secondReview ? 1 : 0, searchMode.c_str());
+        std::printf("자료 메모1 %zu 메모2 %zu 본문 %zu 약함 %zu 분야 %zu 호스트 %zu 점검 %zu 재점검 %d 재조사 %d 검색 %s\n", st.memo1, st.memo2, st.strong, st.weak, st.fields, st.hosts, st.firstFindings, st.secondReview ? 1 : 0, st.retried ? 1 : 0, searchMode.c_str());
         if (!built) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
         if (!put(persona)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %d회\n", calls); return 1; }
         std::printf("성공 · 인격 %zu바이트 · 출처 %zu개\n호출 %d회\n", persona.size(), urls.size(), calls);

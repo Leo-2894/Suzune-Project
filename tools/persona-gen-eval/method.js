@@ -2,9 +2,10 @@
 // 캐릭터에 묶이지 않는 지표: M1 인격 충실도(판정 1회), M2 말투·태도 반영(답 1회 + 판정 1회). 판정자는 인격 파일이 아니라 원작 지식으로 본다.
 // 사용:
 //   node method.js --exe=<suzune.exe> --out=<폴더> --ledger=<장부> --cell --name=<이름> --work=<작품> --situations=<파일> --label=<표지> [--model=<코드>] [--search=full|partial|none]
-//       인격 생성(최대 6회) + 점수(3회) → results.jsonl 한 줄
+//       인격 생성(최대 9회) + 점수(3회) → results.jsonl 한 줄
 //   ... --score --persona-file=<파일> --name=<이름> --work=<작품> --situations=<파일> --label=<표지> [--kind=<표지>]   이미 있는 인격 점수(3회)
 //   ... --control --kind=C1|C2|C3 --persona-file=<파일> [--donor=<파일>] --name --work --situations --label   대조군 파일 가공 + 점수(3회)
+//   ... --score --v2 --m2only --app --runs=1 [--wrap=W1|W4] [--compose=C3]   씌우기 행렬 한 칸(앱 요청 구성)
 //   node method.js --analyze --results=<results.jsonl>        잡음·대조군 타당성(호출 없음)
 // 인격·답 원문은 --out 아래 파일에만 쓰고 콘솔과 results.jsonl에는 숫자만 낸다(규칙 9).
 'use strict';
@@ -77,6 +78,18 @@ function makeControl(personaText, kind, donorText, work) {
   } else if (kind === 'C3') { set('voice', GENERIC_VOICE); set('conduct', GENERIC_CONDUCT); }
   else throw new Error('--kind 는 C1·C2·C3·S0·S1·S2');
   return joinSections(secs);
+}
+
+// 씌우기 행렬(④)의 파일 가공 칸. W1 길이: voice·conduct 의 줄을 앞 절반만. W4 형식: 예시 턴 제거. 나머지 구역은 그대로.
+function wrapPersona(text, kind) {
+  const NL = String.fromCharCode(10);
+  const secs = splitSections(text);
+  if (kind === 'W1') {
+    for (const s of secs) if (s.name === 'voice' || s.name === 'conduct') { const ls = s.body.split(NL).filter((l) => l.trim()); s.body = ls.slice(0, Math.ceil(ls.length / 2)).join(NL); }
+    return joinSections(secs);
+  }
+  if (kind === 'W4') return joinSections(secs.filter((s) => s.name !== 'examples'));
+  throw new Error('--wrap 은 W1·W4');
 }
 
 // ---- 판정 파싱 ----
@@ -235,7 +248,7 @@ async function main() {
   const meta = { label: o.label, char: o.char || o.name, model: o.model || null, cond: o.search || 'full', kind: o.kind || 'baseline', rep: o.rep ? Number(o.rep) : 1 };
   if (o.cell) {
     const personaFile = path.join(o.out, `${o.label}.persona.txt`);
-    const r = await charged(o, `${o.label}-gen`, 6, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${personaFile}`, `--eval-search=${o.search || 'full'}`, ...modelArg]);
+    const r = await charged(o, `${o.label}-gen`, 9, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${personaFile}`, `--eval-search=${o.search || 'full'}`, ...modelArg]);
     const g = {};
     for (const [k, re] of [['memo1', /메모1 (\d+)/], ['memo2', /메모2 (\d+)/], ['strong', /본문 (\d+)/], ['weak', /약함 (\d+)/], ['fields', /분야 (\d+)/], ['hosts', /호스트 (\d+)/], ['findings', /점검 (\d+)/], ['second', /재점검 (\d+)/]]) { const m = re.exec(r.stdout); g[k] = m ? Number(m[1]) : null; }
     if (r.code !== 0 || !fs.existsSync(personaFile)) { out({ ...meta, step: 'gen', exit: r.code, genCalls: r.calls, gen: g, ledger: `${r.ledger}/${TOTAL}`, reason: (/실패: (.{0,60})/.exec(r.stdout)?.[1] ?? '').trim() }); process.exit(1); }
@@ -251,6 +264,11 @@ async function main() {
       personaFile = path.join(o.out, `${o.label}.persona.txt`);
       fs.writeFileSync(personaFile, makeControl(base, o.kind, donor, o.work));
     }
+    if (o.wrap) {
+      const src = fs.readFileSync(personaFile, 'utf8');
+      personaFile = path.join(o.out, `${o.label}.persona.txt`);
+      fs.writeFileSync(personaFile, wrapPersona(src, o.wrap));
+    }
     const sc = await (o.v2 ? scoreV2 : score)(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
     out({ ...meta, exit: 0, persona: crypto.createHash('sha256').update(fs.readFileSync(personaFile)).digest('hex').slice(0, 8), ...sc, ledger: `${sc.ledger}/${TOTAL}` });
     process.exit(sc.m1 != null && sc.m2 != null ? 0 : 1);
@@ -259,4 +277,4 @@ async function main() {
 }
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 const readLedgerTotal = (file) => used(readLedger(file));
-module.exports = { numberedFromRows, appAnswers, parseFidelity4, parseAnswers4, scoreV2, splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used, readLedgerTotal, parseJson: jsonOf, parse, score, TOTAL };
+module.exports = { wrapPersona, numberedFromRows, appAnswers, parseFidelity4, parseAnswers4, scoreV2, splitSections, joinSections, makeControl, parseFidelity, parseAnswers, noise, validity, charged, readLedger, used, readLedgerTotal, parseJson: jsonOf, parse, score, TOTAL };

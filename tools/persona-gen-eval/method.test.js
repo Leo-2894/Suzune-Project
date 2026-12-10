@@ -76,3 +76,11 @@ test('앱 경로 답: 앱 요청 구성의 답만 번호 목록으로 만들고,
   assert.equal(m.numberedFromRows(JSON.stringify({ rows }), 3), '');
   assert.equal(m.numberedFromRows('깨짐', 1), '');
 });
+
+test('wrapPersona: W1 은 voice·conduct 줄만 절반, W4 는 examples 구역만 뺀다', () => {
+  const t = ['== name ==', 'n', '== identity ==', 'i1', 'i2', '== voice ==', 'v1', 'v2', 'v3', '== conduct ==', 'c1', 'c2', '== examples ==', 'e', ''].join(String.fromCharCode(10));
+  const w1 = require('./method.js').splitSections(require('./method.js').wrapPersona(t, 'W1'));
+  assert.deepStrictEqual(w1.map((s) => s.body.split(String.fromCharCode(10)).length), [1, 2, 2, 1, 1]);
+  const w4 = require('./method.js').splitSections(require('./method.js').wrapPersona(t, 'W4'));
+  assert.deepStrictEqual(w4.map((s) => s.name), ['name', 'identity', 'voice', 'conduct']);
+});
