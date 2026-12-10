@@ -35,6 +35,8 @@ async function charged(o, label, max, args, run = exec) {
   entry.calls = callsOf(r.stdout, max);
   entry.model = modelOf(r.stdout);
   save();
+  // 구독 한도에 닿으면 배치를 바로 멈춘다(재시도 없음). 종료 코드 3.
+  if (/usage_limit_exceeded/.test(r.stdout)) { console.log(`LIMIT ${label} 장부 ${used(book)}`); process.exit(3); }
   return { ...r, calls: entry.calls, ledger: used(book) };
 }
 
@@ -137,7 +139,7 @@ async function scoreV2(o, { personaFile, name, work, situationsFile, label, run 
   fs.writeFileSync(personaInstr, persona);
   let calls = a1.r.calls, ledger = a1.r.ledger;
   const m2s = [];
-  for (const k of [1, 2]) {
+  for (const k of o.m1only ? [] : [1, 2]) {
     const a2 = await ask(`v2ans${k}`, personaInstr, `아래 상황 ${sit.length}개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`);
     calls += a2.r.calls; ledger = a2.r.ledger ?? ledger;
     if (!a2.text) continue;
@@ -220,7 +222,7 @@ async function main() {
     const g = {};
     for (const [k, re] of [['memo1', /메모1 (\d+)/], ['memo2', /메모2 (\d+)/], ['strong', /본문 (\d+)/], ['weak', /약함 (\d+)/], ['fields', /분야 (\d+)/], ['hosts', /호스트 (\d+)/], ['findings', /점검 (\d+)/], ['second', /재점검 (\d+)/]]) { const m = re.exec(r.stdout); g[k] = m ? Number(m[1]) : null; }
     if (r.code !== 0 || !fs.existsSync(personaFile)) { out({ ...meta, step: 'gen', exit: r.code, genCalls: r.calls, gen: g, ledger: `${r.ledger}/${TOTAL}`, reason: (/실패: (.{0,60})/.exec(r.stdout)?.[1] ?? '').trim() }); process.exit(1); }
-    const sc = await score(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
+    const sc = await (o.v2 ? scoreV2 : score)(o, { personaFile, name: o.name, work: o.work, situationsFile: o.situations, label: o.label });
     out({ ...meta, exit: 0, bytes: fs.statSync(personaFile).size, genCalls: r.calls, gen: g, ...sc, ledger: `${sc.ledger}/${TOTAL}` });
     process.exit(sc.m1 != null && sc.m2 != null ? 0 : 1);
   }
