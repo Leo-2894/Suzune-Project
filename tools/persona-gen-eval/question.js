@@ -89,10 +89,12 @@ async function main() {
   if (!o.exe || !o.out || !o.ledger) { console.error('--exe --out --ledger 가 필요해'); process.exit(2); }
   fs.mkdirSync(o.out, { recursive: true });
   const modelArg = o.model && /^[\w.:/-]{1,80}$/.test(o.model) ? [`--eval-model=${o.model}`] : [];
-  const ask = async (label, instrFile, inputText) => {
+  // 판정(문항 품질·구별력·모의 사용자 채점)은 판정자를 고정하고, 제품 쪽 호출(상황·답·다시 쓰기)만 --model 을 따른다.
+  const judgeArg = ['--eval-model=gpt-6.2-sol'];
+  const ask = async (label, instrFile, inputText, judge = false) => {
     const base = path.join(o.out, label);
     fs.writeFileSync(`${base}.in.txt`, inputText);
-    const r = await m.charged(o, label, 1, ['--llm-call', `--eval-instr=${instrFile}`, `--eval-input=${base}.in.txt`, `--eval-out=${base}.out.txt`, ...modelArg]);
+    const r = await m.charged(o, label, 1, ['--llm-call', `--eval-instr=${instrFile}`, `--eval-input=${base}.in.txt`, `--eval-out=${base}.out.txt`, ...(judge ? judgeArg : modelArg)]);
     return { r, text: r.code === 0 && fs.existsSync(`${base}.out.txt`) ? fs.readFileSync(`${base}.out.txt`, 'utf8') : '' };
   };
   const asInstr = (label, text) => { const f = path.join(o.out, `${label}.instr.txt`); fs.writeFileSync(f, text); return f; };
@@ -123,7 +125,7 @@ async function main() {
     }
     const [lo, l1, l2] = permutation(o.label);
     const byLabel = { [lo]: ans[0], [l1]: ans[1], [l2]: ans[2] };
-    const d = await ask(`${o.label}-dis`, asInstr(`${o.label}-dis`, fs.readFileSync(path.join(__dirname, 'judge-discriminate.txt'), 'utf8')), `[인격 파일]\n${persona}\n\n[상황]\n${list}\n\n${['A', 'B', 'C'].map((k) => `[답 묶음 ${k}]\n${byLabel[k]}`).join('\n\n')}`); calls += d.r.calls;
+    const d = await ask(`${o.label}-dis`, asInstr(`${o.label}-dis`, fs.readFileSync(path.join(__dirname, 'judge-discriminate.txt'), 'utf8')), `[인격 파일]\n${persona}\n\n[상황]\n${list}\n\n${['A', 'B', 'C'].map((k) => `[답 묶음 ${k}]\n${byLabel[k]}`).join('\n\n')}`, true); calls += d.r.calls;
     emit({ kind: 'dcheck', char: o.char, label: o.label, disc: parseDiscrimination(d.text, lo), calls, ledger: `${d.r.ledger}/${m.TOTAL}` });
     return;
   }
@@ -145,7 +147,7 @@ async function main() {
       const list = sit.map((s, i) => `${i + 1}. ${s}`).join('\n');
       const who = `캐릭터 이름: ${o.name}\n작품: ${o.work}\n`;
       step = 'quality';
-      const q = await ask(`${o.label}-qual`, path.join(__dirname, 'judge-questions.txt'), `${who}\n[문항]\n${sit.map((s, i) => `${i + 1}. (${FIELDS[PLAN[i]]}) ${s}`).join('\n')}`); calls += q.r.calls;
+      const q = await ask(`${o.label}-qual`, path.join(__dirname, 'judge-questions.txt'), `${who}\n[문항]\n${sit.map((s, i) => `${i + 1}. (${FIELDS[PLAN[i]]}) ${s}`).join('\n')}`, true); calls += q.r.calls;
       const quality = parseQuality(q.text);
       step = 'answers';
       const askText = `아래 상황 10개에 각각 번호를 붙여 한두 문장으로 답해.\n${list}`;
@@ -156,10 +158,10 @@ async function main() {
       step = 'discriminate';
       const [lo, l1, l2] = permutation(o.label);
       const byLabel = { [lo]: ans[0], [l1]: ans[1], [l2]: ans[2] };
-      const d = await ask(`${o.label}-dis`, asInstr(`${o.label}-dis`, fs.readFileSync(path.join(__dirname, 'judge-discriminate.txt'), 'utf8')), `[인격 파일]\n${persona}\n\n[상황]\n${list}\n\n${['A', 'B', 'C'].map((k) => `[답 묶음 ${k}]\n${byLabel[k]}`).join('\n\n')}`); calls += d.r.calls;
+      const d = await ask(`${o.label}-dis`, asInstr(`${o.label}-dis`, fs.readFileSync(path.join(__dirname, 'judge-discriminate.txt'), 'utf8')), `[인격 파일]\n${persona}\n\n[상황]\n${list}\n\n${['A', 'B', 'C'].map((k) => `[답 묶음 ${k}]\n${byLabel[k]}`).join('\n\n')}`, true); calls += d.r.calls;
       const disc = parseDiscrimination(d.text, lo);
       step = 'grade';
-      const gr = await ask(`${o.label}-gr`, path.join(__dirname, 'mock-user-grade-generic.txt'), `${who}\n[상황과 답]\n${splitAnswers(ans[0], 10).map((a, i) => `${i + 1}. 상황: ${sit[i]}\n   답: ${a}`).join('\n')}`); calls += gr.r.calls;
+      const gr = await ask(`${o.label}-gr`, path.join(__dirname, 'mock-user-grade-generic.txt'), `${who}\n[상황과 답]\n${splitAnswers(ans[0], 10).map((a, i) => `${i + 1}. 상황: ${sit[i]}\n   답: ${a}`).join('\n')}`, true); calls += gr.r.calls;
       const grades = parseGrades(gr.text, 10);
       let effect = null;
       if (grades) {
@@ -172,8 +174,8 @@ async function main() {
           const after = path.join(o.out, `${o.label}.after.persona.txt`);
           fs.writeFileSync(after, merged);
           step = 'after';
-          const sc = await m.score({ ...o, out: o.out }, { personaFile: after, name: o.name, work: o.work, situationsFile: o.situations, label: `${o.label}-after` }); calls += sc.calls;
-          effect = { m1: sc.m1, m2: sc.m2, generic: sc.generic, bytes: Buffer.byteLength(merged), changed: merged !== persona };
+          const sc = await m.scoreV2({ ...o, out: o.out }, { personaFile: after, name: o.name, work: o.work, situationsFile: o.situations, label: `${o.label}-after` }); calls += sc.calls;
+          effect = { m1: sc.m1, m2: sc.m2, bytes: Buffer.byteLength(merged), changed: merged !== persona };
         }
       }
       emit({ ...meta, ok: true, calls, quality, disc, grades: grades ? { same: grades.filter((x) => x.grade === 'same').length, no: grades.filter((x) => x.grade === 'no').length, unsure: grades.filter((x) => x.grade === 'unsure').length } : null, effect, ledger: `${m.readLedgerTotal(o.ledger)}/${m.TOTAL}` });
