@@ -348,8 +348,8 @@ static int run(int argc, char** argv) {
         if (!dataDir.empty()) root = fs::u8path(dataDir);
         else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
         if (root.empty() || evalOut.empty()) { std::fprintf(stderr, "사용자 폴더 또는 --eval-out 이 없어.\n"); return 2; }
-        std::string model = characters::readSetting(root / L"settings.txt", "model");
-        { const auto m = evalExtra.find("model"); if (m != evalExtra.end() && chatgpt::safeCode(m->second)) model = m->second; }  // Issue #95: 사용자 설정을 고치지 않고 측정 모델만 바꾼다
+        std::string model;  // --eval-model 을 주면 사용자 설정 파일을 읽지도 않는다(Issue #95·#99)
+        { const auto m = evalExtra.find("model"); model = m != evalExtra.end() && chatgpt::safeCode(m->second) ? m->second : characters::readSetting(root / L"settings.txt", "model"); }
         std::printf("모델 %s\n", chatgpt::safeCode(model) ? model.c_str() : "없음");  // 측정 실행마다 어떤 모델이었는지 남긴다(Issue #91)
         chatgpt::WinHttpWeb web; web.timeoutMs = generator::kTimeoutMs;
         chatgpt::Auth auth(web, root / L"chatgpt.dat");
