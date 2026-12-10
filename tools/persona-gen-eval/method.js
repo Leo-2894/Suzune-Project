@@ -2,7 +2,7 @@
 // 캐릭터에 묶이지 않는 지표: M1 인격 충실도(판정 1회), M2 말투·태도 반영(답 1회 + 판정 1회). 판정자는 인격 파일이 아니라 원작 지식으로 본다.
 // 사용:
 //   node method.js --exe=<suzune.exe> --out=<폴더> --ledger=<장부> --cell --name=<이름> --work=<작품> --situations=<파일> --label=<표지> [--model=<코드>] [--search=full|partial|none]
-//       인격 생성(최대 9회) + 점수(3회) → results.jsonl 한 줄
+//       인격 생성(최대 10회) + 점수(3회) → results.jsonl 한 줄
 //   ... --score --persona-file=<파일> --name=<이름> --work=<작품> --situations=<파일> --label=<표지> [--kind=<표지>]   이미 있는 인격 점수(3회)
 //   ... --control --kind=C1|C2|C3 --persona-file=<파일> [--donor=<파일>] --name --work --situations --label   대조군 파일 가공 + 점수(3회)
 //   ... --score --v2 --m2only --app --runs=1 [--wrap=W1|W4] [--compose=C3]   씌우기 행렬 한 칸(앱 요청 구성)
@@ -248,7 +248,7 @@ async function main() {
   const meta = { label: o.label, char: o.char || o.name, model: o.model || null, cond: o.search || 'full', kind: o.kind || 'baseline', rep: o.rep ? Number(o.rep) : 1 };
   if (o.cell) {
     const personaFile = path.join(o.out, `${o.label}.persona.txt`);
-    const r = await charged(o, `${o.label}-gen`, 9, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${personaFile}`, `--eval-search=${o.search || 'full'}`, ...modelArg]);
+    const r = await charged(o, `${o.label}-gen`, 10, ['--gen-eval-run', `--eval-name=${o.name}`, `--eval-work=${o.work}`, `--eval-out=${personaFile}`, `--eval-search=${o.search || 'full'}`, ...modelArg]);
     const g = {};
     for (const [k, re] of [['memo1', /메모1 (\d+)/], ['memo2', /메모2 (\d+)/], ['strong', /본문 (\d+)/], ['weak', /약함 (\d+)/], ['fields', /분야 (\d+)/], ['hosts', /호스트 (\d+)/], ['findings', /점검 (\d+)/], ['second', /재점검 (\d+)/]]) { const m = re.exec(r.stdout); g[k] = m ? Number(m[1]) : null; }
     if (r.code !== 0 || !fs.existsSync(personaFile)) { out({ ...meta, step: 'gen', exit: r.code, genCalls: r.calls, gen: g, ledger: `${r.ledger}/${TOTAL}`, reason: (/실패: (.{0,60})/.exec(r.stdout)?.[1] ?? '').trim() }); process.exit(1); }

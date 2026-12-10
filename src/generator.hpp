@@ -1,7 +1,8 @@
 #pragma once
 // 기초 인격 자동 생성(Issue #79, 다단계 Issue #83): 캐릭터 이름·작품명으로 사용자가 고른 공급자의 내장 웹 검색을 써서 characters/<이름>/persona.txt 와 sources.txt 를 만든다.
-// 단계: ① 조사 1(공식 자료) ② 조사 2(공개 위키·해설·인터뷰) ③ 교차 검증 ④ 작성 ⑤ 자체 점검. 호출은 5~6회이고 실패하면 파일을 남기지 않는다.
-// 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 ①~③을 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다(Issue #97, 이때는 최대 9회).
+// 단계: ① 조사 1(공식 자료) ② 조사 2(공개 위키·해설·인터뷰) ③ 교차 검증 ④ 일본어 말투 조사 ⑤ 작성 ⑥ 자체 점검. 호출은 6~7회이고 실패하면 파일을 남기지 않는다.
+// 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 ①~③을 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다(Issue #97, 이때는 최대 10회).
+// ④(Issue #99)는 dub 구역의 근거다. 실패하거나 본문 항목이 0개면 다시 하지 않고 만들되, 말투를 추정했다고 화면 응답에 알린다.
 // 지시문은 캐릭터와 무관한 고정 파일(prompts/gen-*.txt, persona-generator.txt)이다. 요청에 넣는 값은 이름·작품명과 앞 단계의 메모뿐이다(기억·대화·기준본·평가 체크리스트 없음).
 // 근거 검사(출처 둘 이상 사이트면 본문, 하나면 약함, 엇갈리면 제외)와 점검(인용·줄거리·미성년·크기)은 앱 코드가 한다. 다른 공급자로 바꾸지 않고 실패한 호출을 다시 보내지 않는다(본문 0개일 때의 재조사는 예외).
 // 설명: docs/operations/characters.md, docs/operations/persona-generation.md
@@ -26,12 +27,14 @@ constexpr size_t kMaxInstructionBytes = 16 * 1024;
 constexpr size_t kMaxSources = 30, kMaxUrlBytes = 500;
 constexpr unsigned kTimeoutMs = 180000;  // 웹 검색과 긴 생성이 함께라 대화 요청(60초)보다 길게 둔다
 constexpr const char* kSourcesFile = "sources.txt";
-constexpr int kSteps = 5, kMaxCalls = 9;  // 기본 5 + 둘째 점검 1 + 본문 0개일 때의 재조사 3
+constexpr int kSteps = 6, kMaxCalls = 10;  // 기본 6 + 둘째 점검 1 + 본문 0개일 때의 재조사 3
 constexpr const char* kUngrounded = "검색 근거 없이 모델의 기억으로 만들었다(두 곳 이상의 출처가 받쳐 주는 항목이 0개). 원작과 다를 수 있다.";
 constexpr size_t kMaxMemoBytes = 24 * 1024, kMaxPersonaBytes = 20000, kMinUsable = 8, kMinFields = 5;
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
+constexpr const char* kSpeechFields[5] = {"1인칭", "호칭", "어미", "정중함", "말버릇"};
+constexpr size_t kMaxSpeechChars = 40, kMaxSpeechSources = 10;
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false; };
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false; };
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -98,14 +101,14 @@ inline int quoteCount(const std::string& s, size_t minLen, std::vector<std::stri
     return n;
 }
 
-inline std::vector<Item> parseMemo(const std::string& raw) {
+inline std::vector<Item> parseMemo(const std::string& raw, const char* const* fields = kFields, int count = 7) {
     std::vector<Item> items; int field = -1;
     for (size_t pos = 0; pos <= raw.size();) {
         size_t end = raw.find('\n', pos); if (end == std::string::npos) end = raw.size();
         const std::string t = trim(raw.substr(pos, end - pos)); pos = end + 1;
         if (t.rfind("## ", 0) == 0) {
             const std::string name = trim(t.substr(3)); field = -1;
-            for (int k = 0; k < 7; ++k) if (name == kFields[k]) field = k;
+            for (int k = 0; k < count; ++k) if (name == fields[k]) field = k;
             continue;
         }
         if (field < 0 || t.rfind("- ", 0) != 0) continue;
@@ -126,10 +129,55 @@ inline std::vector<Item> parseMemo(const std::string& raw) {
     return items;
 }
 
+// ---- 일본어 말투 조사(Issue #99) ----
+// 낱말·어미 수준만 받는다: 따옴표는 벗기고, 40자를 넘거나 문장 부호가 있는 줄(대사 문장)은 버린다. 같은 항목은 합쳐 서로 다른 사이트를 센다.
+struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; };
+inline Speech parseSpeech(std::string raw) {
+    for (const char* q : {"「", "」", "『", "』", "“", "”", "\""}) for (size_t p; (p = raw.find(q)) != std::string::npos;) raw.erase(p, std::strlen(q));
+    // 모델에 따라 항목 줄 앞의 "- " 를 빼고 답한다: "|" 가 있는 줄은 항목으로 본다(출처·문장 검사는 그대로)
+    std::string lines;
+    for (size_t pos = 0; pos <= raw.size();) {
+        size_t end = raw.find('\n', pos); if (end == std::string::npos) end = raw.size();
+        const std::string t = trim(raw.substr(pos, end - pos)); pos = end + 1;
+        if (t.find('|') != std::string::npos && t.rfind("- ", 0) != 0 && t.rfind("## ", 0) != 0) lines += "- ";
+        lines += t + "\n";
+    }
+    Speech s;
+    for (Item& it : parseMemo(lines, kSpeechFields, 5)) {
+        bool sentence = chars(it.text) > kMaxSpeechChars;
+        for (const char* mark : {"。", "？", "！", "?", "!"}) sentence = sentence || it.text.find(mark) != std::string::npos;
+        if (sentence) continue;
+        auto same = std::find_if(s.items.begin(), s.items.end(), [&](const Item& x) { return x.field == it.field && x.text == it.text; });
+        if (same == s.items.end()) s.items.push_back(std::move(it));
+        else for (const auto& u : it.urls) if (std::find(same->urls.begin(), same->urls.end(), u) == same->urls.end()) same->urls.push_back(u);
+    }
+    for (Item& it : s.items) {
+        std::vector<std::string> hosts;
+        for (const auto& u : it.urls) if (std::find(hosts.begin(), hosts.end(), hostOf(u)) == hosts.end()) hosts.push_back(hostOf(u));
+        it.mark = hosts.size() >= 2 ? "본문" : "약함";
+        (hosts.size() >= 2 ? s.strong : s.weak) += 1;
+    }
+    return s;
+}
+// 분야별 목록. 작성 요청에는 주소 없이, 개발용 측정 파일에는 주소까지 쓴다.
+inline std::string speechText(const Speech& s, bool withUrls) {
+    std::string out;
+    for (int k = 0; k < 5; ++k) {
+        std::string lines;
+        for (const Item& it : s.items) if (it.field == k) {
+            lines += "- (" + it.mark + ") " + it.text;
+            if (withUrls) { lines += " |"; for (const auto& u : it.urls) lines += " " + u; }
+            lines += "\n";
+        }
+        if (!lines.empty()) out += std::string("## ") + kSpeechFields[k] + "\n" + lines;
+    }
+    return out;
+}
+
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; };
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -158,13 +206,15 @@ inline bool crossCheck(const std::string& memo1, const std::string& memo2, const
 }
 
 // 작성 단계 입력: 이름·작품명과 검증된 메모(주소 없음). 약한 항목은 표시한다.
-inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v) {
+inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v, const Speech& speech) {
     std::string s = userText(name, work) + "\n\n[검증된 메모]\n";
     for (int k = 0; k < 7; ++k) {
         s += std::string("## ") + kFields[k] + "\n"; bool any = false;
         for (const Item& it : v.items) if (it.field == k) { s += "- (" + it.mark + ") " + it.text + "\n"; any = true; }
         if (!any) s += "(자료 없음: 지어내서 채우지 마)\n";
     }
+    s += "\n[일본어 말투 조사: dub 구역에만 쓴다]\n";
+    s += speech.items.empty() ? std::string("(검색 근거 없음: 말투를 추정으로 쓰고 확정처럼 쓰지 마)\n") : speechText(speech, false);
     return s;
 }
 // 출처 목록: 본문 항목의 주소를 먼저, 약함 항목의 주소를 뒤에. 30개까지.
@@ -363,12 +413,12 @@ struct Generator {
     bool build(const std::string& name, const std::string& work, std::string& persona, std::vector<std::string>& urls, int& calls, std::string& why) {
         calls = 0; { std::lock_guard<std::mutex> lk(pmu_); calls_ = 0; step_ = 0; label_.clear(); }
         auto prompt = [&](const char* file, std::string& out) { return readInstructions(promptDir / file, out); };
-        std::string p1, p2, pc, pw, pr;
-        if (!prompt("gen-research-1.txt", p1) || !prompt("gen-research-2.txt", p2) || !prompt("gen-crosscheck.txt", pc) || !prompt("persona-generator.txt", pw) || !prompt("gen-review.txt", pr)) { why = "생성 지시문 파일(prompts/gen-*.txt, persona-generator.txt)을 읽지 못했어."; return false; }
+        std::string p1, p2, pc, ps, pw, pr;
+        if (!prompt("gen-research-1.txt", p1) || !prompt("gen-research-2.txt", p2) || !prompt("gen-crosscheck.txt", pc) || !prompt("gen-speech.txt", ps) || !prompt("persona-generator.txt", pw) || !prompt("gen-review.txt", pr)) { why = "생성 지시문 파일(prompts/gen-*.txt, persona-generator.txt)을 읽지 못했어."; return false; }
         std::string first;
         auto ask = [&](int step, const char* label, bool search, const std::string& instr, const std::string& text, std::string& out) {
             { std::lock_guard<std::mutex> lk(pmu_); step_ = step; label_ = label; }
-            if (calls >= kMaxCalls) { why = "호출 상한(9회)에 닿았어."; return false; }
+            if (calls >= kMaxCalls) { why = "호출 상한(10회)에 닿았어."; return false; }
             ++calls; { std::lock_guard<std::mutex> lk(pmu_); calls_ = calls; }
             ChatResult r = search ? research(instr, text) : complete(instr, text);
             if (!r.ok) { why = std::string(label) + " 단계에서 만들지 못했어: " + r.text; return false; }
@@ -380,11 +430,11 @@ struct Generator {
         stats = GenStats();
         // ①~③. again 이면 같은 지시문으로 한 번 더 한다(진행 표시의 이름만 다르다).
         auto gather = [&](bool again, std::string& m1, std::string& m2) {
-            if (!ask(1, again ? "자료 다시 조사 1/5 · 공식 자료" : "자료 조사 1/5 · 공식 자료", true, p1, who, m1)) return false;
-            if (!ask(2, again ? "자료 다시 조사 2/5 · 해설·인터뷰" : "자료 조사 2/5 · 해설·인터뷰", true, p2, who, m2)) return false;
+            if (!ask(1, again ? "자료 다시 조사 1/6 · 공식 자료" : "자료 조사 1/6 · 공식 자료", true, p1, who, m1)) return false;
+            if (!ask(2, again ? "자료 다시 조사 2/6 · 해설·인터뷰" : "자료 조사 2/6 · 해설·인터뷰", true, p2, who, m2)) return false;
             if (m1.size() > kMaxMemoBytes) m1.resize(kMaxMemoBytes);
             if (m2.size() > kMaxMemoBytes) m2.resize(kMaxMemoBytes);
-            return ask(3, "교차 검증 3/5", false, pc, who + "\n\n[메모 1]\n" + m1 + "\n\n[메모 2]\n" + m2, cross);
+            return ask(3, "교차 검증 3/6", false, pc, who + "\n\n[메모 1]\n" + m1 + "\n\n[메모 2]\n" + m2, cross);
         };
         if (!gather(false, memo1, memo2)) return false;
         Verified v;
@@ -404,7 +454,11 @@ struct Generator {
         stats.strong = v.strong; stats.weak = v.weak; stats.fields = v.fields;
         { std::vector<std::string> hs; for (const Item& it : v.items) for (const auto& u : it.urls) { const std::string h = hostOf(u); if (std::find(hs.begin(), hs.end(), h) == hs.end()) hs.push_back(h); } stats.hosts = hs.size(); }
         if (!crossOk) return false;
-        if (!ask(4, "작성 4/5", false, pw, writeInput(name, work, v), draft)) return false;
+        // ④ 실패해도 계속한다(why 는 뒤 단계가 실패하면 덮어쓴다). 다시 하지 않는다
+        Speech speech;
+        { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); speech = parseSpeech(std::move(raw)); } }
+        stats.speechStrong = speech.strong; stats.speechWeak = speech.weak;
+        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
         std::vector<Finding> findings = draftOk ? lintDetail(cur) : std::vector<Finding>{Finding(err)};
@@ -415,7 +469,7 @@ struct Generator {
             if (list.empty()) input += "(없음)\n"; else for (const auto& x : list) input += "- " + x.pub + (x.detail.empty() ? std::string() : " [상세: " + x.detail + "]") + "\n";
             input += "\n[인격 파일 초안]\n" + text;
             std::string raw;
-            if (!ask(5, "자체 점검 5/5", false, pr, input, raw)) return false;
+            if (!ask(6, "자체 점검 6/6", false, pr, input, raw)) return false;
             std::string e;
             if (cleanPersona(raw, out, e)) after = lintDetail(out); else after = {Finding(e)};
             return true;
@@ -433,6 +487,8 @@ struct Generator {
             cur = fixed;
         }
         persona = cur; urls = sourcesOf(v);
+        size_t added = 0;  // 말투 조사의 출처는 본 조사 30개와 별도로 10개까지
+        for (const Item& it : speech.items) for (const auto& u : it.urls) if (added < kMaxSpeechSources && std::find(urls.begin(), urls.end(), u) == urls.end()) { urls.push_back(u); ++added; }
         return true;
     }
 
@@ -473,7 +529,7 @@ struct Generator {
             fs::remove(personaPath, ec); fs::remove(sourcesPath, ec); cleanup(dir, created);
             return fail(500, "저장한 인격 파일을 다시 읽지 못해 지웠어.");
         }
-        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded;
+        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded; o.speechGuessed = stats.speechStrong == 0;
         return o;
     }
 

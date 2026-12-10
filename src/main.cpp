@@ -157,7 +157,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -307,7 +307,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -348,8 +348,8 @@ static int run(int argc, char** argv) {
         if (!dataDir.empty()) root = fs::u8path(dataDir);
         else { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
         if (root.empty() || evalOut.empty()) { std::fprintf(stderr, "사용자 폴더 또는 --eval-out 이 없어.\n"); return 2; }
-        std::string model = characters::readSetting(root / L"settings.txt", "model");
-        { const auto m = evalExtra.find("model"); if (m != evalExtra.end() && chatgpt::safeCode(m->second)) model = m->second; }  // Issue #95: 사용자 설정을 고치지 않고 측정 모델만 바꾼다
+        std::string model;  // --eval-model 을 주면 사용자 설정 파일을 읽지도 않는다(Issue #95·#99)
+        { const auto m = evalExtra.find("model"); model = m != evalExtra.end() && chatgpt::safeCode(m->second) ? m->second : characters::readSetting(root / L"settings.txt", "model"); }
         std::printf("모델 %s\n", chatgpt::safeCode(model) ? model.c_str() : "없음");  // 측정 실행마다 어떤 모델이었는지 남긴다(Issue #91)
         chatgpt::WinHttpWeb web; web.timeoutMs = generator::kTimeoutMs;
         chatgpt::Auth auth(web, root / L"chatgpt.dat");
@@ -521,6 +521,16 @@ static int run(int argc, char** argv) {
                                      "},\"preAnswers\":\"" + jsonEscape(pre.text) + "\",\"postAnswers\":\"" + jsonEscape(post.text) + "\",\"personaAfter\":\"" + jsonEscape(afterText) + "\"}";
             return finish(json, true, std::string("성공 · 보정 ") + (round.changed ? "반영" : "반영 안 됨") + " · 다시 묻기 " + std::to_string(round.fixed) + "/" + std::to_string(round.reask));
         }
+        if (evalMode == "--speech-eval-run") {  // Issue #99 DS-05: 일본어 말투 조사 한 단계만(웹 검색 요청 1회). 분야·표시·낱말·출처를 --eval-out 에, 콘솔에는 숫자만
+            std::string instr;
+            if (evalName.empty() || evalWork.empty() || !generator::readInstructions(exeFile().parent_path() / L"prompts" / L"gen-speech.txt", instr)) { std::printf("이름·작품명·지시문이 필요해.\n호출 0회\n"); return 2; }
+            const ChatResult r = gpt.research(instr, generator::userText(evalName, evalWork));
+            if (!r.ok) { std::printf("실패: %s\n호출 1회\n", r.text.c_str()); return 1; }
+            const generator::Speech s = generator::parseSpeech(r.text);
+            if (!put(generator::speechText(s, true))) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
+            std::printf("성공 · 말투 본문 %zu 약함 %zu\n호출 1회\n", s.strong, s.weak);
+            return 0;
+        }
         generator::Generator g; g.promptDir = exeFile().parent_path() / L"prompts";
         // Issue #97 검색 민감도(측정 전용): 검색 조건을 모의한다. full(기본)은 제품 그대로, partial 은 검색을 한 번·한 사이트로 제한하는 문장을 덧붙이고, none 은 웹 검색 도구 없이 같은 지시문을 일반 호출로 보낸다.
         const std::string searchMode = evalExtra.count("search") ? evalExtra["search"] : std::string("full");
@@ -534,7 +544,7 @@ static int run(int argc, char** argv) {
         std::string persona, why; std::vector<std::string> urls; int calls = 0;
         const bool built = g.build(evalName, evalWork, persona, urls, calls, why);
         const generator::GenStats& st = g.stats;
-        std::printf("자료 메모1 %zu 메모2 %zu 본문 %zu 약함 %zu 분야 %zu 호스트 %zu 점검 %zu 재점검 %d 재조사 %d 검색 %s\n", st.memo1, st.memo2, st.strong, st.weak, st.fields, st.hosts, st.firstFindings, st.secondReview ? 1 : 0, st.retried ? 1 : 0, searchMode.c_str());
+        std::printf("자료 메모1 %zu 메모2 %zu 본문 %zu 약함 %zu 분야 %zu 호스트 %zu 점검 %zu 재점검 %d 재조사 %d 말투본문 %zu 말투약함 %zu 검색 %s\n", st.memo1, st.memo2, st.strong, st.weak, st.fields, st.hosts, st.firstFindings, st.secondReview ? 1 : 0, st.retried ? 1 : 0, st.speechStrong, st.speechWeak, searchMode.c_str());
         if (!built) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
         if (!put(persona)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %d회\n", calls); return 1; }
         std::printf("성공 · 인격 %zu바이트 · 출처 %zu개\n호출 %d회\n", persona.size(), urls.size(), calls);
