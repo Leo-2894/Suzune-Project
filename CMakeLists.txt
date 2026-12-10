@@ -8,7 +8,7 @@ if(MSVC)
 endif()
 
 # WebView2 SDK(Microsoft.Web.WebView2 NuGet 패키지). 빌드(구성) 때 고정 버전을 받아 SHA-256 을 확인하고 정적 로더로 링크한다. 저장소에는 올리지 않는다.
-# 앱은 실행 중에 아무것도 내려받지 않는다. 출처·버전·해시·라이선스: docs/operations/webview2-shell.md, THIRD_PARTY.md
+# 앱이 실행 중에 받는 것은 사용자가 확인한 음성 설치뿐이다(Issue #103). 출처·버전·해시·라이선스: docs/operations/webview2-shell.md, THIRD_PARTY.md
 set(WEBVIEW2_VERSION 1.0.4314.35)
 set(WEBVIEW2_SHA256 90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4)
 set(WEBVIEW2_URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2_VERSION}/microsoft.web.webview2.${WEBVIEW2_VERSION}.nupkg)
@@ -57,6 +57,12 @@ add_executable(dub_tests tests/dub_tests.cpp)
 target_compile_definitions(dub_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt")
 add_test(NAME dub_tests COMMAND dub_tests)
 set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
+# 음성 설치(Issue #103): 임시 폴더와 가짜 내려받기만 쓴다. 실제 네트워크·런타임 없음.
+add_executable(voiceinstall_tests tests/voiceinstall_tests.cpp)
+target_compile_definitions(voiceinstall_tests PRIVATE KOKORO_DIR="${CMAKE_SOURCE_DIR}/tools/kokoro")
+target_link_libraries(voiceinstall_tests PRIVATE bcrypt winhttp)
+add_test(NAME voiceinstall_tests COMMAND voiceinstall_tests)
+set_tests_properties(voiceinstall_tests PROPERTIES TIMEOUT 60)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
@@ -123,7 +129,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
+foreach(test dub_tests voiceinstall_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

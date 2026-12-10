@@ -45,6 +45,11 @@
     <p id="character-note" class="character-note" hidden></p>
     <ul id="character-list" class="character-list"></ul>
     <div class="dialog-actions"><button id="voice-toggle" type="button" hidden></button></div>
+    <div id="voice-install" class="generate-form" hidden>
+      <p id="install-note" class="character-note" role="status"></p>
+      <progress id="install-bar" max="100" value="0" aria-label="음성 설치 진행률" hidden></progress>
+      <div class="dialog-actions"><button id="install-open" type="button">음성 설치</button><button id="install-start" type="button" hidden>확인, 설치 시작</button><button id="install-back" type="button" hidden>그만두기</button><button id="install-cancel" type="button" hidden>설치 취소</button></div>
+    </div>
     <div id="voice-pick" class="generate-form" hidden>
       <label>목소리 <select id="voice-preset"><option value="" disabled>기본 목소리</option><option value="female-high">여성 · 높음</option><option value="female-mid">여성 · 중간</option><option value="female-low">여성 · 낮음</option><option value="male-high">남성 · 높음</option><option value="male-mid">남성 · 중간</option><option value="male-low">남성 · 낮음</option></select></label>
       <div class="dialog-actions"><button id="voice-listen" type="button">들어 보기</button></div>

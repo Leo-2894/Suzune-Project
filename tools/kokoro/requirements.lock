@@ -1,5 +1,6 @@
 # Source: copied from CPP_A tools/kokoro/requirements.lock (persona-horikita-04). Pinned versions of runtime/kokoro/venv (Python 3.14).
-# This app does not install or download anything; the file records what the reused runtime contains.
+# The app installs a subset of these (Issue #103, src/voiceinstall.hpp): addict, fugashi, jaconv, misaki, numpy, onnxruntime, unidic-lite,
+# with the same hashes, on python.org's embeddable Python 3.14.7. The rest are only in the reused CPP_A runtime.
 # Files were downloaded from PyPI into runtime/kokoro/wheelhouse on 2026-10-28; hashes are of those files.
 # CPP_A installed it with no-index, require-hashes, no-deps. No GPL packages (no phonemizer, no espeak-ng).
 addict==2.4.0 --hash=sha256:249bb56bbfd3cdc2a004ea0ff4c2b6ddc84d53bc2194761636eb314d5cfa5dfc

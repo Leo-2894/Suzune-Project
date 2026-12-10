@@ -12,7 +12,7 @@
 | SHA-256 | `90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4` (9,818,548 바이트) |
 | 쓰는 파일 | `build/native/include/WebView2.h`, `WebView2EnvironmentOptions.h`, `build/native/x64/WebView2LoaderStatic.lib`(정적 로더), 라이선스 `LICENSE.txt`, `NOTICE.txt` |
 | 라이선스 | Microsoft의 BSD 3-clause 형식 라이선스(패키지의 `LICENSE.txt`: 소스·바이너리 재배포 시 저작권 고지·조건·면책 문구를 유지하고, Microsoft의 이름을 보증·홍보에 쓰지 않는다). `NOTICE.txt`에 포함된 제3자 고지도 함께 따른다 |
-| 입수 시점 | CMake 구성(configure) 단계(`CMakeLists.txt`). 앱은 실행 중에 아무것도 내려받지 않는다 |
+| 입수 시점 | CMake 구성(configure) 단계(`CMakeLists.txt`). 앱이 실행 중에 받는 것은 사용자가 확인한 음성 설치뿐이다(아래) |
 
 해시는 NuGet이 공개한 패키지 SHA-512와도 대조했다. 버전을 올릴 때는 새 버전의 입수 경로·SHA-256·라이선스를 이 표와 `CMakeLists.txt`에 함께 고친다. 자세한 설명은 [WebView2 셸](docs/operations/webview2-shell.md)에 있다.
 
@@ -24,12 +24,13 @@
 
 ## 일본어 더빙 합성(로컬 Kokoro)
 
-저장소에 있는 것은 작업자 스크립트(`tools/kokoro/kokoro_worker.py`), 목소리 설정(`voice.json`), 버전 고정 목록(`requirements.lock`)이며 모두 이전 구현(CPP_A, persona-horikita-04)에서 가져왔다. 합성 로직 중 `src/kokoro.hpp`(작업자 실행·시간 제한·연속 실패 시 끄기)와 `src/dub.hpp`의 문장 나누기도 CPP_A `kokoro.hpp`를 고친 것이다. 모델·파이썬 환경은 저장소에 올리지 않고, 앱은 내려받거나 설치하지 않는다. 이 PC에 이미 설치된 런타임을 읽기만 한다([일본어 더빙](docs/operations/dubbing.md)).
+저장소에 있는 것은 작업자 스크립트(`tools/kokoro/kokoro_worker.py`), 목소리 설정(`voice.json`), 버전 고정 목록(`requirements.lock`)이며 모두 이전 구현(CPP_A, persona-horikita-04)에서 가져왔다. 합성 로직 중 `src/kokoro.hpp`(작업자 실행·시간 제한·연속 실패 시 끄기)와 `src/dub.hpp`의 문장 나누기도 CPP_A `kokoro.hpp`를 고친 것이다. 모델·파이썬 환경은 저장소에 올리지 않는다. 앱은 사용자가 화면에서 확인한 경우에만 아래 구성 요소를 공식 배포처에서 받아 설치하며(버전·SHA-256 고정, `src/voiceinstall.hpp`), 이미 있는 런타임은 읽기만 한다([일본어 더빙](docs/operations/dubbing.md)).
 
 작업자의 입력 형식(토큰 앞뒤 0, 토큰 길이로 고르는 음색 벡터, float 속도)은 [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)(MIT)를 참고했다. GPL 부품을 불러오는 `kokoro-onnx` 패키지, `phonemizer`, espeak-ng 는 설치하지 않는다.
 
 | 구성 요소 | 출처 | 라이선스 | 확인 |
 |---|---|---|---|
+| Python 3.14.7 embeddable (앱이 설치) | https://www.python.org/ftp/python/3.14.7/ | PSF-2.0 | 설치 때 SHA-256 대조(python.org 공개값과 같다) |
 | `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin` | kokoro-onnx 릴리스 `model-files-v1.0` (원 모델 Kokoro-82M, hexgrad) | Apache-2.0 | 작업자가 시작할 때 SHA-256 대조 |
 | `config.json`(음소 어휘) | https://huggingface.co/hexgrad/Kokoro-82M | Apache-2.0 | 작업자가 시작할 때 SHA-256 대조 |
 | onnxruntime 1.31.1 | PyPI | MIT | 버전 고정 |
@@ -45,5 +46,7 @@
 | regex 2026.9.29 | PyPI | Apache-2.0 AND CNRI-Python | 버전 고정 |
 | typing-extensions 4.16.0 | PyPI | PSF-2.0 | 버전 고정 |
 | setuptools, wheel, Cython (설치 때의 빌드 도구) | PyPI | MIT, MIT, Apache-2.0 | `requirements.lock`에만 있다 |
+
+앱이 설치하는 패키지는 numpy, onnxruntime, misaki, fugashi, jaconv, addict, unidic-lite 일곱 개다. 위 표의 나머지는 이전 구현의 런타임에만 있다. fugashi 에 든 MeCab 과 unidic-lite 에 든 UniDic 사전은 GPL·LGPL·BSD 중에서 고를 수 있는 배포이며 BSD 조건으로 쓴다(원문은 설치 폴더의 `*.dist-info\licenses`, `unidic_lite\dicdir\BSD`). GPL 로만 배포되는 부품은 받지 않는다. 고지 원문은 패키지에 든 대로 설치 폴더에 남는다.
 
 라이선스 열은 설치된 패키지의 메타데이터(`*.dist-info/METADATA`, 2026-11-29 확인)와 CPP_A의 출처 기록을 옮긴 것이다. 패키지 안에 함께 담긴 하위 구성요소·사전의 라이선스 전수 확인은 하지 않았다. 목소리는 Kokoro 의 공개 일본어 음색 벡터를 섞은 것이며 특정 작품·성우의 공식 목소리가 아니고 성우 녹음을 수집·학습·복제하지 않았다. 배포 전에 고지 원문 동봉과 권리를 검토한다.

@@ -1,0 +1,220 @@
+// 음성 설치(Issue #103) 검사. 임시 폴더와 가짜 내려받기·압축 풀기·합성 확인만 쓴다. 네트워크도 실제 런타임도 없다.
+#include <cstdio>
+#include <map>
+#include "../src/kokoro.hpp"
+#include "../src/voiceinstall.hpp"
+
+namespace fs = std::filesystem;
+using voiceinstall::File;
+using voiceinstall::Installer;
+using voiceinstall::Kind;
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+
+static void write(const fs::path& p, const std::string& s) { fs::create_directories(p.parent_path()); std::ofstream(p, std::ios::binary) << s; }
+static std::string read(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+static bool has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
+// 가짜 바깥: 받는 파일의 내용은 "body:<이름>"이다. 아래 값들로 실패를 만든다.
+struct Fake {
+    std::vector<std::string> fetched;
+    std::string cut, wrong, unpackFails, checkFails, preflight;
+    uint64_t free = ~0ull;
+    std::atomic<bool> hold{false}, holding{false};
+    std::atomic<int> installed{0};
+    std::string pth;
+
+    voiceinstall::Hooks hooks() {
+        voiceinstall::Hooks h;
+        h.preflight = [this] { return preflight; };
+        h.freeBytes = [this](const fs::path&) { return free; };
+        h.fetch = [this](const File& f, const fs::path& to, const std::function<bool(uint64_t)>& got) -> std::string {
+            fetched.push_back(f.name);
+            if (f.name == cut) { write(to, "bo"); got(2); return "연결이 중간에 끊겼어."; }
+            write(to, f.name == wrong ? "tampered" : "body:" + f.name);
+            while (hold) { holding = true; if (!got(0)) return "취소했어."; Sleep(5); }
+            return got(f.bytes) ? std::string() : "취소했어.";
+        };
+        h.unpack = [this](const File& f, const fs::path& staging, const std::function<bool()>&) -> std::string {
+            if (f.name == unpackFails) return "압축을 풀지 못했어.";
+            if (f.kind == Kind::Python) write(staging / L"python" / L"python.exe", "exe");
+            return {};
+        };
+        h.check = [this](const fs::path& runtime) {
+            pth = read(runtime / L"python" / L"python314._pth");
+            return checkFails;
+        };
+        return h;
+    }
+};
+
+static std::vector<File> fakeFiles(const fs::path& dir) {
+    std::vector<File> list = {{"py.zip", "https://x/py.zip", "", 0, Kind::Python, ""},
+                              {"pkg.whl", "https://x/pkg.whl", "", 0, Kind::Wheel, ""},
+                              {"kokoro-v1.0.int8.onnx", "https://x/m", "", 0, Kind::Model, ""},
+                              {"voices-v1.0.bin", "https://x/v", "", 0, Kind::Model, ""},
+                              {"config.json", "https://x/c", "", 0, Kind::Model, ""}};
+    for (auto& f : list) {
+        const std::string body = "body:" + f.name;
+        write(dir / L"hash", body);
+        f.sha256 = voiceinstall::sha256File(dir / L"hash"); f.bytes = body.size();
+    }
+    return list;
+}
+
+static voiceinstall::Status finish(Installer& v) { v.wait(); return v.status(); }
+
+int main() {
+    const fs::path root = fs::temp_directory_path() / (L"suzune-voiceinstall-" + std::to_wstring(GetCurrentProcessId()));
+    fs::remove_all(root);
+    fs::create_directories(root);
+    const std::vector<File> list = fakeFiles(root);
+    const fs::path target = root / L"Suzune" / L"kokoro", staging = fs::path(target) += L".partial";
+
+    // SHA-256 이 알려진 값과 같다
+    write(root / L"abc", "abc");
+    CHECK(voiceinstall::sha256File(root / L"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(voiceinstall::sha256File(root / L"none").empty());
+
+    // IN-03: 시작하기 전에는 아무것도 받지 않는다
+    {
+        Fake fake;
+        Installer v(target, list, fake.hooks());
+        CHECK(v.status().state == "idle" && v.totalBytes() > 0 && fake.fetched.empty());
+        v.cancel();
+        CHECK(fake.fetched.empty() && !fs::exists(staging));
+    }
+
+    // IN-02: 어느 실패에서도 설치본이 없고 임시 폴더가 남지 않으며, 이유를 알리고, 같은 설치기로 다시 하면 성공한다
+    const auto failsThenSucceeds = [&](const char* what, const std::function<void(Fake&)>& breakIt, const std::function<void(Fake&)>& mend, const char* reason) {
+        fs::remove_all(target);
+        Fake fake;
+        breakIt(fake);
+        Installer v(target, list, fake.hooks(), [&] { ++fake.installed; });
+        CHECK(v.start());
+        const auto s = finish(v);
+        if (!(s.state == "failed" && has(s.error, reason))) { ++failures; std::printf("FAIL %s: %s / %s\n", what, s.state.c_str(), s.error.c_str()); }
+        CHECK(!fs::exists(target) && !fs::exists(staging) && fake.installed == 0);
+        CHECK(!kokoro::runtimePresent(target));
+        mend(fake);
+        CHECK(v.start());
+        const auto again = finish(v);
+        CHECK(again.state == "done" && again.error.empty() && again.done == again.total && fake.installed == 1);
+        CHECK(kokoro::runtimePresent(target) && !fs::exists(staging) && !fs::exists(target / L"download"));
+    };
+    failsThenSucceeds("hash", [](Fake& f) { f.wrong = "pkg.whl"; }, [](Fake& f) { f.wrong.clear(); }, "원본과 달라");
+    failsThenSucceeds("model hash", [](Fake& f) { f.wrong = "voices-v1.0.bin"; }, [](Fake& f) { f.wrong.clear(); }, "원본과 달라");
+    failsThenSucceeds("cut", [](Fake& f) { f.cut = "kokoro-v1.0.int8.onnx"; }, [](Fake& f) { f.cut.clear(); }, "끊겼어");
+    failsThenSucceeds("disk", [](Fake& f) { f.free = voiceinstall::kNeededBytes - 1; }, [](Fake& f) { f.free = voiceinstall::kNeededBytes; }, "디스크 공간");
+    failsThenSucceeds("unpack", [](Fake& f) { f.unpackFails = "pkg.whl"; }, [](Fake& f) { f.unpackFails.clear(); }, "압축");
+    failsThenSucceeds("check", [](Fake& f) { f.checkFails = "모델을 못 읽었어."; }, [](Fake& f) { f.checkFails.clear(); }, "합성 확인에 실패");
+    failsThenSucceeds("preflight", [](Fake& f) { f.preflight = "재배포 패키지가 필요해."; }, [](Fake& f) { f.preflight.clear(); }, "재배포");
+
+    // 사전 확인이나 공간 부족이면 한 파일도 받지 않는다
+    {
+        fs::remove_all(target);
+        Fake fake;
+        fake.free = 0;
+        Installer v(target, list, fake.hooks());
+        v.start();
+        CHECK(finish(v).state == "failed" && fake.fetched.empty());
+    }
+
+    // IN-02: 취소. 받는 중에 취소하면 설치본이 없고, 다시 하면 성공한다. 진행 중에 또 시작하지 않는다
+    {
+        fs::remove_all(target);
+        Fake fake;
+        fake.hold = true;
+        Installer v(target, list, fake.hooks(), [&] { ++fake.installed; });
+        CHECK(v.start());
+        while (!fake.holding) Sleep(5);
+        CHECK(!v.start() && v.status().state == "running");
+        // 앱이 둘이면 두 번째는 시작하지 않는다
+        Fake other;
+        Installer second(target, list, other.hooks());
+        second.start();
+        const auto blocked = finish(second);
+        CHECK(blocked.state == "failed" && has(blocked.error, "다른 창") && other.fetched.empty() && fs::exists(staging));
+        v.cancel();
+        const auto s = finish(v);
+        CHECK(s.state == "failed" && s.error == "취소했어." && !fs::exists(target) && !fs::exists(staging) && fake.installed == 0);
+        CHECK(fake.fetched.size() == 1);
+        fake.hold = false;
+        CHECK(v.start());
+        CHECK(finish(v).state == "done" && kokoro::runtimePresent(target));
+    }
+
+    // 합성 확인 중에 취소해도 설치본을 두지 않는다
+    {
+        fs::remove_all(target);
+        Fake fake;
+        auto hooks = fake.hooks();
+        Installer* self = nullptr;
+        hooks.check = [&](const fs::path&) { self->cancel(); return std::string(); };
+        Installer v(target, list, hooks);
+        self = &v;
+        v.start();
+        const auto s = finish(v);
+        CHECK(s.state == "failed" && s.error == "취소했어." && !fs::exists(target) && !fs::exists(staging));
+    }
+
+    // 성공한 설치: 확인은 옮기기 전의 폴더에서 하고, 앱 전용 파이썬이 site-packages 를 본다. 앞선 실행이 남긴 임시 폴더와 못 쓰는 옛 폴더는 지운다
+    {
+        fs::remove_all(target);
+        write(staging / L"leftover", "x");
+        write(target / L"broken", "x");
+        Fake fake;
+        Installer v(target, list, fake.hooks());
+        v.start();
+        CHECK(finish(v).state == "done");
+        CHECK(fake.pth == "python314.zip\n.\nLib\\site-packages\n");
+        CHECK(fake.fetched.size() == list.size() && !fs::exists(target / L"leftover") && !fs::exists(target / L"broken"));
+        CHECK(read(target / L"models" / L"config.json") == "body:config.json");
+    }
+
+    // IN-04: 런타임 위치. 환경 변수가 있거나 저장소 런타임이 있으면 그대로 쓰고 설치를 권하지 않는다
+    {
+        const fs::path repo = root / L"repo", local = root / L"local", installed = local / L"Suzune" / L"kokoro";
+        const auto fill = [](const fs::path& rt, bool venv) {
+            write(venv ? rt / L"venv" / L"Scripts" / L"python.exe" : rt / L"python" / L"python.exe", "x");
+            for (const wchar_t* m : {L"kokoro-v1.0.int8.onnx", L"voices-v1.0.bin", L"config.json"}) write(rt / L"models" / m, "x");
+        };
+        auto at = kokoro::locateRuntime(L"C:\\nowhere", repo, local.wstring());
+        CHECK(at.runtime == L"C:\\nowhere" && !at.installable);
+        at = kokoro::locateRuntime(L"", repo, local.wstring());
+        CHECK(at.runtime == installed && at.installable);
+        fill(installed, false);
+        at = kokoro::locateRuntime(L"", repo, local.wstring());
+        CHECK(at.runtime == installed && !at.installable);
+        fill(repo, true);
+        at = kokoro::locateRuntime(L"", repo, local.wstring());
+        CHECK(at.runtime == repo && !at.installable);
+        CHECK(kokoro::runtimePython(repo) == repo / L"venv" / L"Scripts" / L"python.exe");
+        CHECK(kokoro::runtimePython(installed) == installed / L"python" / L"python.exe");
+        at = kokoro::locateRuntime(L"", root / L"norepo", L"");
+        CHECK(!at.installable);
+    }
+
+    // 받는 목록: 정한 배포처의 HTTPS 뿐이고, 해시가 requirements.lock 과 작업자의 값과 같다. GPL 부품은 없다
+    {
+        const std::string lock = read(fs::u8path(KOKORO_DIR) / "requirements.lock"), worker = read(fs::u8path(KOKORO_DIR) / "kokoro_worker.py");
+        CHECK(!lock.empty() && !worker.empty());
+        uint64_t total = 0;
+        for (const File& f : voiceinstall::files()) {
+            bool allowed = false;
+            for (const char* origin : {"https://www.python.org/ftp/python/", "https://files.pythonhosted.org/packages/", "https://github.com/thewh1teagle/kokoro-onnx/releases/download/", "https://huggingface.co/hexgrad/Kokoro-82M/resolve/"})
+                allowed = allowed || f.url.rfind(origin, 0) == 0;
+            CHECK(allowed && f.sha256.size() == 64 && f.bytes > 0);
+            CHECK(f.url.size() > f.name.size() && f.url.compare(f.url.size() - f.name.size(), f.name.size(), f.name) == 0);
+            if (f.kind == Kind::Wheel || f.kind == Kind::Sdist) CHECK(has(lock, ("--hash=sha256:" + f.sha256).c_str()));
+            if (f.kind == Kind::Model) CHECK(has(worker, ("\"" + f.name + "\": \"" + f.sha256 + "\"").c_str()));
+            CHECK(!has(f.name, "phonemizer") && !has(f.name, "espeak"));
+            total += f.bytes;
+        }
+        CHECK(total < 230000000 && voiceinstall::kNeededBytes > total + voiceinstall::kInstalledBytes);
+    }
+
+    fs::remove_all(root);
+    std::printf(failures ? "%d failed\n" : "ok\n", failures);
+    return failures ? 1 : 0;
+}

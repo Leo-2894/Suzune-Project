@@ -33,26 +33,42 @@
 - **저장.** `characters<식별자>settings.txt`의 `voice=`, `tempo=` 줄. 없거나 모르는 값이면 기본 목소리(`voice.json`의 `voices`, 속도 1.1)라서 기존 캐릭터는 그대로다.
 - **바꾸기.** 캐릭터 단추 → **목소리**에서 지금 캐릭터의 것을 고른다. 바로 저장되고 다시 시작 없이 다음 더빙부터 적용된다. **들어 보기**는 고정 일본어 문장을 이 PC에서 합성한다(모델 호출 없음, 더빙이 꺼져 있어도 된다). 런타임이 없으면 이유를 보인다.
 
-## 런타임 설정
+## 음성 설치 (Issue #103)
 
-앱은 아무것도 내려받거나 설치하지 않는다. 다음 파일이 있는 폴더가 필요하다.
+음성이 없는 PC에서는 캐릭터 단추를 누르면 나오는 화면에 **음성 설치**가 보인다. 누르면 내려받을 크기·설치 위치·받는 곳을 보여 주고, **확인, 설치 시작**을 눌러야 받기 시작한다. 그 전에는 아무것도 내려받지 않는다.
 
-```text
-<런타임>\venv\Scripts\python.exe
-<런타임>\models\kokoro-v1.0.int8.onnx
-<런타임>\models\voices-v1.0.bin
-<런타임>\models\config.json
-```
+| 항목 | 값 |
+|---|---|
+| 내려받기 | 약 213MB |
+| 설치 후 | 약 508MB (설치 중에는 여유 공간 900MB 필요) |
+| 위치 | `%LOCALAPPDATA%\Suzune\kokoro` |
+| 받는 곳 | python.org(앱 전용 파이썬), PyPI(패키지 7개), kokoro-onnx GitHub 릴리스(모델·음색), Hugging Face(발음 어휘) |
 
-위치는 환경 변수 `SUZUNE_KOKORO_RUNTIME`, 없으면 저장소의 `runtime\kokoro`(실행 파일 폴더의 상위 폴더 아래. git 에서 제외)다. 이전 구현의 런타임을 그대로 쓰려면 PowerShell 에서 다음과 같이 켠다. 파이썬 환경(venv)은 폴더를 옮기면 깨지므로 원래 위치를 가리킨다. 앱은 그 폴더에 쓰지 않는다.
+- 버전을 고정해 받고 파일마다 SHA-256이 맞아야 쓴다. PC에 설치된 파이썬, 컴파일러, 관리자 권한을 쓰지 않는다.
+- `kokoro.partial` 폴더에 받아 풀고 짧게 합성해 본 다음에야 `kokoro`로 이름을 바꾼다. 실패하거나 취소하면 그 폴더를 지우고 이유를 보이며, **다시 시도**는 처음부터 받는다. 설치 중에도 대화할 수 있다. 앱을 끄거나 캐릭터를 바꾸면 설치가 끊기고, 남은 폴더는 다음 설치가 지운다.
+- 설치가 끝나면 다시 켜지 않아도 목소리를 들어 볼 수 있고 더빙을 켤 수 있다.
+- Microsoft Visual C++ 재배포 패키지(x64)가 있어야 한다. 없으면 받기 전에 알린다. 이 패키지의 설치에는 관리자 권한이 필요하고, 앱은 대신 설치하지 않는다.
+- **지우기:** 앱을 끈 뒤 `%LOCALAPPDATA%\Suzune\kokoro` 폴더를 지운다. PowerShell: `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Suzune\kokoro"`
+
+## 런타임 위치
+
+앱은 다음 순서로 찾는다.
+
+1. 환경 변수 `SUZUNE_KOKORO_RUNTIME`. 정해 두면 그 폴더만 보고, 설치를 권하지 않는다.
+2. 저장소의 `runtime\kokoro`(실행 파일 폴더의 상위 폴더 아래. git 에서 제외).
+3. `%LOCALAPPDATA%\Suzune\kokoro`. 위 둘이 없고 여기에도 없으면 설치를 권한다.
+
+필요한 파일은 파이썬(`python\python.exe` 또는 전부터 쓰던 `venv\Scripts\python.exe`)과 `models\`의 `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin`, `config.json`이다. 이전 구현의 런타임을 그대로 쓰려면 PowerShell 에서 다음과 같이 켠다. 파이썬 환경(venv)은 폴더를 옮기면 깨지므로 원래 위치를 가리킨다. 앱은 그 폴더에 쓰지 않는다.
 
 ```powershell
 $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\build\suzune.exe
 ```
 
+설치한 런타임에는 `pyopenjtalk`(와 그 사전 `sudachi`)와 컴파일이 필요한 `mojimoji`가 없다. 이 앱의 발음 처리(misaki 의 cutlet 방식)는 `pyopenjtalk`를 불러오기만 하고 쓰지 않으며, `mojimoji`에서 쓰는 두 변환은 작업자에 옮겼다. 두 패키지가 있는 런타임에서는 전처럼 그것을 쓴다.
+
 더빙을 켠 캐릭터를 골라 둔다. 아직 고르지 않았으면 목록이 먼저 뜬다.
 
-작업자(`kokoro\kokoro_worker.py`, `voice.json`)는 빌드가 실행 파일 옆에 복사한다. 기본 말 속도는 `voice.json`의 `speed`(1.1, Issue #58에서 0.85에서 바꿈)다. 버전 목록은 `tools/kokoro/requirements.lock`, 라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 새 PC 용 설치 절차는 아직 없다.
+작업자(`kokoro\kokoro_worker.py`, `voice.json`)는 빌드가 실행 파일 옆에 복사한다. 기본 말 속도는 `voice.json`의 `speed`(1.1, Issue #58에서 0.85에서 바꿈)다. 버전 목록은 `tools/kokoro/requirements.lock`, 라이선스는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다.
 
 ## 화면에 보이는 상태
 
@@ -60,7 +76,7 @@ $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\
 |---|---|
 | `일본어 음성 준비 중…` / `일본어 음성 재생 중` | `■ 중단` 단추가 함께 보인다(투명 모드에서도) |
 | `번역 실패: …` | 번역 호출 실패(시간 초과, 한도, 잔액 등), 빈 결과, 한글이 남은 결과, 중간에 잘린 결과 |
-| `음성 없음: 런타임 없음. …` | 런타임 파일이 없다. 번역 호출도 하지 않는다 |
+| `음성 없음: 런타임 없음. …` | 런타임 파일이 없다. 번역 호출도 하지 않는다. 캐릭터 화면에서 설치한다 |
 | `음성 없음: 합성이 연속으로 실패해서 껐어. …` | 합성이 연속 3회 실패했거나 작업자 시작이 멈췄다. `/dubOn`으로 다시 시도 |
 | `합성 시간 초과: …` | 작업자 시작 또는 조각 합성이 20초를 넘었다 |
 | `합성 실패: …` | 작업자가 끝났거나 문장을 읽지 못했다. 남은 조각은 재생하지 않는다 |
@@ -84,7 +100,9 @@ $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\
 
 ## 검증
 
-- 자동: `build.cmd`의 `dub_tests`(가짜 HTTP 계층·가짜 작업자).
+- 자동: `build.cmd`의 `dub_tests`(가짜 HTTP 계층·가짜 작업자), `voiceinstall_tests`(가짜 내려받기).
+- 설치 전체: GitHub Actions `voice-install`이 파이썬·컴파일러 없는 PATH 에서 `suzune.exe --voice-install-run`을 돌린다. 이 PC 에서 시험할 때는 `LOCALAPPDATA`를 임시 폴더로 바꾼 자식 프로세스에서 돌린다.
+- 설치 화면: `--mock`의 설치는 아무것도 받지 않는 흉내이고, `--mock-fail`은 중간에 실패한다(런타임이 없는 것으로 보이게 `LOCALAPPDATA`를 빈 폴더로 바꾼다).
 - 시간 기록: 아래 모의 실행에서 답을 몇 개 받은 뒤 `/debug`를 입력해 저장 파일의 `(ms)` 두 줄을 본다.
 - 모의 번역 + 실제 Kokoro(실제 호출 없음): 시험 폴더에서 예시 캐릭터의 더빙을 켜 둔 뒤(`New-Item -ItemType Directory -Force build\try-dub\characters\garam; Set-Content build\try-dub\characters\garam\settings.txt "dub=on" -Encoding ascii`), 위 PowerShell 명령에 `--mock --data-dir=build\try-dub --persona=garam`을 붙여 켜고 메시지를 보낸다. 모의 번역은 고정된 일본어 네 문장이다. 재생 중에 `■ 중단`, 새 메시지, `/dubOff`를 해 본다.
 - 런타임 없음: `$env:SUZUNE_KOKORO_RUNTIME = "C:\없는폴더"`로 켠다.

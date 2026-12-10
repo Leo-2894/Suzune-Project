@@ -1,0 +1,46 @@
+# 음성 설치를 처음부터 끝까지 돌린다(Issue #103 IN-01). 공식 배포처에서 약 213MB 를 받으므로 설치에 관한 파일이 바뀔 때만 돈다.
+# 설치 단계에서는 PATH 를 Windows 폴더로 줄여 runner 의 파이썬·컴파일러를 쓰지 못하게 한다. 키·계정 정보는 쓰지 않는다.
+name: voice-install
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'src/voiceinstall.hpp'
+      - 'src/kokoro.hpp'
+      - 'tools/kokoro/**'
+      - '.github/workflows/voice-install.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: voice-install-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  install:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 빌드
+        shell: cmd
+        run: .\build.cmd -R voiceinstall_tests
+      - name: 파이썬과 컴파일러 없이 설치하고 합성 확인
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = 'C:\Windows\System32;C:\Windows'
+          if (Get-Command python.exe, cl.exe -ErrorAction SilentlyContinue) { throw '파이썬이나 컴파일러가 PATH 에 남아 있어' }
+          Remove-Item Env:SUZUNE_KOKORO_RUNTIME, Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
+          # 한글과 공백이 있는 사용자 폴더처럼
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ('local ' + [char]0xD55C + [char]0xAE00)
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--voice-install-run' -NoNewWindow -Wait -PassThru -RedirectStandardOutput install.log
+          Get-Content -Encoding UTF8 install.log
+          if ($p.ExitCode -ne 0) { throw "설치 실패 ($($p.ExitCode))" }
+          # 옮긴 뒤의 최종 위치에서도 작업자가 합성한다
+          $env:SUZUNE_KOKORO_RUNTIME = Join-Path $env:LOCALAPPDATA 'Suzune\kokoro'
+          $env:SUZUNE_KOKORO_OUT = $env:RUNNER_TEMP
+          & "$env:SUZUNE_KOKORO_RUNTIME\python\python.exe" -I -B .\build\kokoro\kokoro_worker.py --check
+          if ($LASTEXITCODE -ne 0) { throw "합성 확인 실패" }

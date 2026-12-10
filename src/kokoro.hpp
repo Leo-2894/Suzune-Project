@@ -84,6 +84,29 @@ private:
     fs::path path_; HANDLE lock_ = INVALID_HANDLE_VALUE;
 };
 
+// 런타임의 파이썬: 앱이 설치한 것(python, Issue #103)이거나 전부터 쓰던 가상 환경(venv)이다.
+inline fs::path runtimePython(const fs::path& runtime) {
+    std::error_code ec;
+    const fs::path venv = runtime / L"venv" / L"Scripts" / L"python.exe";
+    return fs::is_regular_file(venv, ec) ? venv : runtime / L"python" / L"python.exe";
+}
+inline bool runtimePresent(const fs::path& runtime) {
+    const fs::path models = runtime / L"models";
+    std::error_code ec;
+    for (const auto& f : {runtimePython(runtime), models / L"kokoro-v1.0.int8.onnx", models / L"voices-v1.0.bin", models / L"config.json"})
+        if (!fs::is_regular_file(f, ec)) return false;
+    return true;
+}
+
+// 런타임 위치: 환경 변수 > 저장소의 runtimekokoro > %LOCALAPPDATA%Suzunekokoro. 앞의 둘이 없을 때만 앱이 마지막 위치에 설치한다.
+struct Location { fs::path runtime; bool installable; };
+inline Location locateRuntime(const std::wstring& env, const fs::path& repo, const std::wstring& localAppData) {
+    if (!env.empty()) return {env, false};
+    if (runtimePresent(repo) || localAppData.empty()) return {repo, false};
+    const fs::path local = fs::path(localAppData) / L"Suzune" / L"kokoro";
+    return {local, !runtimePresent(local)};
+}
+
 class Kokoro : public Synth {
 public:
     struct Config {
@@ -99,7 +122,7 @@ public:
     std::string unavailable() override {
         if (closing_) return "앱을 끝내는 중이야.";
         if (disabled_) return "합성이 연속으로 실패해서 껐어. /dubOn 으로 다시 시도해.";
-        if (!installed()) return "런타임 없음. 환경 변수 SUZUNE_KOKORO_RUNTIME 또는 저장소의 runtime\\kokoro 폴더를 확인해.";
+        if (!installed()) return "런타임 없음. 캐릭터 화면의 '음성 설치'를 누르거나, 환경 변수 SUZUNE_KOKORO_RUNTIME 을 확인해.";
         return {};
     }
     void retry() override { disabled_ = false; failures_ = 0; retried_ = true; }  // 잠그지 않는다: 진행 중인 합성을 /dubOn 이 기다리지 않게
@@ -167,14 +190,11 @@ public:
 private:
     struct Failure { SynthResult::Err err; const char* why; };
 
-    fs::path python() const { return cfg_.runtime / L"venv" / L"Scripts" / L"python.exe"; }
+    fs::path python() const { return runtimePython(cfg_.runtime); }
     bool installed() const {
         if (!cfg_.command.empty()) return true;
-        const fs::path models = cfg_.runtime / L"models";
         std::error_code ec;
-        for (const auto& f : {python(), cfg_.worker, models / L"kokoro-v1.0.int8.onnx", models / L"voices-v1.0.bin", models / L"config.json"})
-            if (!fs::is_regular_file(f, ec)) return false;
-        return true;
+        return fs::is_regular_file(cfg_.worker, ec) && runtimePresent(cfg_.runtime);
     }
     bool running() const { return process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT; }
     static void close(HANDLE& h) { if (h) CloseHandle(h); h = nullptr; }
