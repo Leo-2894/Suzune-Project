@@ -457,7 +457,9 @@ int main() {
         // Issue #99 일본어 말투 조사(단계 표시 9). 본문 2(私, 두 줄을 합친 あなた), 약함 1(따옴표를 벗긴 〜かしら: www 는 같은 사이트), 문장·출처 없는 줄은 버린다. "- " 없이 온 줄도 같은 규칙으로 센다(R1-1)
         const std::string speechMemo = "## 1인칭\n私 | https://j1.test/a https://j2.test/b | 높음\n## 호칭\n- あなた | https://j1.test/a | 중간\n- あなた | https://j2.test/b | 낮음\n"
                                        "## 어미\n「〜かしら」 | https://j1.test/a https://www.j1.test/c | 중간\nこれは台詞をそのまま写した文です。 | https://j1.test/a https://j2.test/b | 높음\n## 말버릇\n출처없는말버릇 | - | 높음\n";
-        std::string sp = speechMemo;
+        // Issue #101 목소리 특징: 남성(두 곳) 대 여성(한 곳), 낮음(한 곳), 빠름(한 곳). 출처 없는 느림은 버린다. 말투 본문·약함 수에는 넣지 않는다
+        const std::string voiceMemo = "## 성별\n- 남성 | https://j1.test/a https://j2.test/b | 높음\n- 여성 | https://j1.test/a | 낮음\n## 목소리 높낮이\n낮음 | https://j1.test/a | 중간\n## 말 빠르기\n- 빠름 | https://v1.test/s | 중간\n- 느림 | - | 높음\n";
+        std::string sp = speechMemo + voiceMemo;
          std::vector<std::string> bodies; std::vector<int> stepsSeen;
         rig.web.routes["http://api.test/responses"] = [&](const Req& r) {
             ++calls; bodies.push_back(r.body);
@@ -469,7 +471,7 @@ int main() {
             return ok(okStream(step == 1 ? m1 : step == 2 ? m2 : step == 3 ? cr : step == 4 ? draft : step == 9 ? sp : fixedText));
         };
         auto files = [&](const std::string& id) { std::error_code e; return fs::exists(users / fs::u8path(id), e); };
-        auto reset = [&] { m1 = memo1; m2 = memo2; cr = cross; draft = good; fixedText = body; failAt = 0; failCall = 0; crFirst.clear(); sp = speechMemo; replyStatus = 200; calls = 0; bodies.clear(); stepsSeen.clear(); };
+        auto reset = [&] { m1 = memo1; m2 = memo2; cr = cross; draft = good; fixedText = body; failAt = 0; failCall = 0; crFirst.clear(); sp = speechMemo + voiceMemo; replyStatus = 200; calls = 0; bodies.clear(); stepsSeen.clear(); };
 
         // GEN-03·GQ-02: 지시문 파일에 특정 캐릭터 내용이 없고, 기준본·평가 체크리스트의 글이 생성 입력에 들어가지 않는다
         std::string all;
@@ -493,7 +495,10 @@ int main() {
 
         // GEN-01·GQ-01: 다섯 단계를 거쳐 인격 파일과 출처 파일이 생기고 로더·크기 검사를 통과한다
         generator::Outcome o = g.create("하늘빛\n가상의 작품");
-        CHECK(o.ok && o.id == "하늘빛" && o.calls == 6 && calls == 6 && o.sources == 6 && !o.ungrounded && !o.speechGuessed);  // MA-11: 근거가 있으면 추가 호출도 알림도 없다
+        CHECK(o.ok && o.id == "하늘빛" && o.calls == 6 && calls == 6 && o.sources == 7 && !o.ungrounded && !o.speechGuessed && !o.voiceUnknown);  // MA-11: 근거가 있으면 추가 호출도 알림도 없다. VO-02: 호출 수는 그대로다
+        auto readSettingsFile = [&](const std::string& id) { std::ifstream f(users / fs::u8path(id) / L"settings.txt", std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+        CHECK(readSettingsFile("하늘빛") == "voice=male-low\ntempo=fast\n");  // VO-01
+        { std::ifstream f(users / L"하늘빛" / L"sources.txt", std::ios::binary); const std::string s(std::istreambuf_iterator<char>(f), {}); CHECK(has(s, "https://v1.test/s\n")); }
         CHECK(stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}));
         const characters::Catalog cat = characters::scan(g.builtinDir, users);
         const characters::Character* made = cat.find("하늘빛");
@@ -518,7 +523,7 @@ int main() {
         { json::Value b; json::parse(bodies[4], b); const std::string in = b.get("input")->items[0].str("content");
           CHECK(has(in, "(본문) 차분한 학생이다") && has(in, "(약함) 말수가 적다") && !has(in, "엇갈리는") && !has(in, "지어낸") && !has(in, "http"));
           // DS-01: 말투 조사 결과가 작성 요청에 표시와 함께 간다. 문장·출처 없는 줄은 가지 않는다
-          CHECK(has(in, "[일본어 말투 조사") && has(in, "(본문) 私") && has(in, "(본문) あなた") && has(in, "(약함) 〜かしら") && !has(in, "台詞") && !has(in, "출처없는말버릇") && !has(in, "「")); }
+          CHECK(has(in, "[일본어 말투 조사") && has(in, "(본문) 私") && has(in, "(본문) あなた") && has(in, "(약함) 〜かしら") && !has(in, "台詞") && !has(in, "출처없는말버릇") && !has(in, "「")); CHECK(!has(in, "## 성별") && !has(in, "남성") && !has(in, "v1.test")); }
         { json::Value b; json::parse(bodies[2], b); const std::string in = b.get("input")->items[0].str("content"); CHECK(has(in, "[메모 1]") && has(in, "[메모 2]") && has(in, "https://c.test/z")); }
         // 바로 그 캐릭터로 바꿀 수 있다(기존 전환 규칙)
         { CommandContext ctx; std::vector<std::string> started;
@@ -604,6 +609,10 @@ int main() {
             CHECK(o.ok && o.speechGuessed && !o.ungrounded && calls == 6 && has(writerInput(4), "(약함) 私") && has(readSrc("말투약함"), "https://j1.test/a\n"));
             reset(); sp = "## 1인칭\n- 私 | - | 높음\n설명만 있는 답\n"; o = g.create("말투없음\n가상의 작품");
             CHECK(o.ok && o.speechGuessed && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}) && has(writerInput(4), "검색 근거 없음") && !has(writerInput(4), "私") && !has(readSrc("말투없음"), "j1.test"));
+            reset(); sp = speechMemo; o = g.create("목소리없음\n가상의 작품");  // VO-01: 성별을 모르면 저장하지 않고 알린다
+            CHECK(o.ok && o.voiceUnknown && !o.speechGuessed && calls == 6 && !fs::exists(users / L"목소리없음" / L"settings.txt"));
+            reset(); sp = voiceMemo; o = g.create("말투는없음\n가상의 작품");  // 목소리 항목은 말투 근거 알림 계산에 넣지 않는다
+            CHECK(o.ok && o.speechGuessed && !o.voiceUnknown && calls == 6 && readSettingsFile("말투는없음") == "voice=male-low\ntempo=fast\n");
             reset(); failAt = 9; o = g.create("말투실패\n가상의 작품");
             CHECK(o.ok && o.speechGuessed && o.calls == 6 && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}) && has(writerInput(4), "검색 근거 없음") && files("말투실패"));
         }
@@ -696,6 +705,15 @@ int main() {
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "ChatGPT 같은 이름은 꺼내지 않아. "); CHECK(!lintHas(t, "AI 소개")); }
         { std::string t = body; t.replace(t.find("정체는 하늘빛"), 0, "PC 권한을 바꿀 수 있어. "); CHECK(lintHas(t, "권한")); }
         CHECK(generator::quoteCount("가 “충분히 긴 인용 문장이야” 나 \"짧음\" 다", 8) == 1 && generator::quoteCount("‘작은따옴표 긴 글은 세지 않는다 세지 않는다’", 8) == 0);
+        {   // VO-01 판정: 1곳이어도 쓰고, 엇갈리면 사이트가 많은 쪽, 같으면 없는 것. 높낮이를 모르면 중간, 성별을 모르면 목소리를 정하지 않는다
+            auto voice = [](const std::string& memo) { const generator::Speech s = generator::parseSpeech(memo); return generator::voicePreset(s) + "/" + s.tempo.value; };
+            CHECK(voice("## 성별\n- 여성 | https://a.test/1 | 낮음\n") == "female-mid/");
+            CHECK(voice("## 성별\n- 女性 | https://a.test/1 | 낮음\n## 목소리 높낮이\n- 높음 | https://a.test/1 | 낮음\n## 말 빠르기\n- 느림 | https://a.test/1 | 낮음\n") == "female-high/slow");
+            CHECK(voice("## 성별\n- 여성 | https://a.test/1 | 낮음\n- 남성 | https://b.test/1 | 높음\n## 목소리 높낮이\n- 낮음 | https://a.test/1 | 낮음\n") == "/");
+            CHECK(voice("## 성별\n- 남성 | https://a.test/1 https://www.a.test/2 | 낮음\n- 여성 | https://b.test/1 | 높음\n- 여성 | https://c.test/1 | 높음\n") == "female-mid/");  // 같은 사이트의 두 주소는 한 곳, 두 줄로 나뉜 두 사이트는 두 곳
+            CHECK(voice("## 성별\n- 남성 | https://a.test/1 | 낮음\n## 목소리 높낮이\n- 높음 | https://a.test/1 | 낮음\n- 낮음 | https://b.test/1 | 낮음\n## 말 빠르기\n- 보통 | https://a.test/1 | 낮음\n") == "male-mid/normal");
+            CHECK(voice("## 성별\n- 남성 | - | 높음\n- 아마 남성 | https://a.test/1 | 높음\n## 목소리 높낮이\n- 낮음 | https://a.test/1 | 낮음\n") == "/");  // 출처 없음·정해진 낱말이 아닌 값
+            const generator::Speech s = generator::parseSpeech("## 성별\n- 남성 | https://a.test/1 https://b.test/1 | 높음\n"); CHECK(s.strong == 0 && s.weak == 0 && s.items.empty() && has(generator::speechText(s, true), "남성") && generator::speechText(s, false).empty()); }
         CHECK(generator::parseMemo("## 말투\n- 문장 | https://a.test/x | 높음\n- 출처 없음 | - | 높음\n- 인용 「아주 긴 원작 대사 문장이다」 | https://a.test/x | 높음\n## 모르는 분야\n- 무시 | https://a.test/x | 높음\n").size() == 1);
 
         // 검색 불가 공급자(Ollama)·공급자 미선택·잘못된 입력은 호출 없이 끝난다

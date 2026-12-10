@@ -113,6 +113,7 @@ struct CharacterHost {
     std::shared_ptr<connection::Connection> conn;  // 공급자 연결(Issue #77). 모의 모드는 없다
     std::shared_ptr<generator::Generator> gen;     // 기초 인격 자동 생성(Issue #79). 모의 모드는 없다
     std::shared_ptr<calibration::Calibrator> cal;  // 보정 대화(Issue #81). 모의 모드는 없다
+    std::shared_ptr<kokoro::Kokoro> speech;        // 목소리 고르기·듣기(Issue #101). 임시 폴더를 알 수 없으면 없다
 };
 
 // 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
@@ -157,7 +158,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -175,6 +176,25 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 restarting = sw.restart;
                 respond(s, sw.status, json, sw.error.empty() ? std::string("{\"ok\":true,\"restart\":") + (sw.restart ? "true}" : "false}")
                                                             : "{\"ok\":false,\"error\":\"" + jsonEscape(sw.error) + "\"}");
+            }
+        } else if (r.method == "POST" && r.path == "/api/character/preset") {  // 지금 캐릭터의 목소리 저장. 다음 더빙부터 바뀐다(다시 시작하지 않는다)
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else {
+                const std::string error = characters::setPreset(host.pick, host.userDir, r.body);
+                if (error.empty() && host.speech) host.speech->setVoice(r.body, host.pick.character.tempo);
+                respond(s, 200, json, error.empty() ? std::string(R"({"ok":true})") : "{\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}");
+            }
+        } else if (r.method == "POST" && r.path == "/api/voice/preview") {  // 고정 문장을 이 PC 에서 합성해 돌려준다. 모델 호출 없음, 화면이 보내는 값은 목록의 목소리 이름뿐이다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!characters::validVoice(r.body)) respond(s, 400, json, R"({"ok":false,"error":"목록에 없는 목소리야."})");
+            else {
+                std::string error = host.speech ? host.speech->unavailable() : std::string("임시 폴더를 쓸 수 없어.");
+                if (error.empty()) {
+                    const SynthResult a = host.speech->speak("こんにちは。これからよろしくね。", r.body, host.pick.character.tempo, [] { return false; });
+                    if (a.err == SynthResult::Err::None) { respond(s, 200, "audio/wav", a.wav); error.clear(); }
+                    else error = a.detail.empty() ? "합성하지 못했어." : a.detail;
+                }
+                if (!error.empty()) respond(s, 200, json, "{\"ok\":false,\"error\":\"" + jsonEscape("음성 없음: " + error) + "\"}");
             }
         } else if (r.method == "POST" && (r.path == "/api/characters" || r.path == "/api/character")) {  // 목록과 전환. 화면이 보내는 값은 목록의 식별자뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -528,7 +548,7 @@ static int run(int argc, char** argv) {
             if (!r.ok) { std::printf("실패: %s\n호출 1회\n", r.text.c_str()); return 1; }
             const generator::Speech s = generator::parseSpeech(r.text);
             if (!put(generator::speechText(s, true))) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
-            std::printf("성공 · 말투 본문 %zu 약함 %zu\n호출 1회\n", s.strong, s.weak);
+            std::printf("성공 · 말투 본문 %zu 약함 %zu · 성별 %s 높낮이 %s 빠르기 %s · 목소리 %s\n호출 1회\n", s.strong, s.weak, s.gender.value.empty() ? "-" : s.gender.value.c_str(), s.pitch.value.empty() ? "-" : s.pitch.value.c_str(), s.tempo.value.empty() ? "-" : s.tempo.value.c_str(), s.gender.value.empty() ? "기본" : generator::voicePreset(s).c_str());
             return 0;
         }
         generator::Generator g; g.promptDir = exeFile().parent_path() / L"prompts";
@@ -541,6 +561,14 @@ static int run(int argc, char** argv) {
             return gpt.research(i, t);
         };
         g.complete = [&](const std::string& i, const std::string& t) { return gpt.complete(i, t); };
+        if (evalExtra.count("userdir")) {  // Issue #101 VO-06: 제품의 만들기 전체(파일 저장까지)를 지정한 빈 폴더에 한다
+            g.userDir = std::filesystem::u8path(evalExtra["userdir"]); g.builtinDir = exeFile().parent_path() / L"personas";
+            g.provider = [] { return std::string("chatgpt"); };
+            const generator::Outcome o = g.create(evalName + "\n" + evalWork);
+            if (!o.ok) { std::printf("실패: %s\n호출 %d회\n", o.error.c_str(), o.calls); return 1; }
+            std::printf("성공 · 목소리 %s 빠르기 %s · 출처 %zu개\n호출 %d회\n", o.voiceUnknown ? "기본" : g.stats.voice.c_str(), g.stats.tempo.empty() ? "-" : g.stats.tempo.c_str(), o.sources, o.calls);
+            return 0;
+        }
         std::string persona, why; std::vector<std::string> urls; int calls = 0;
         const bool built = g.build(evalName, evalWork, persona, urls, calls, why);
         const generator::GenStats& st = g.stats;
@@ -694,8 +722,11 @@ static int run(int argc, char** argv) {
     voice.runtime = std::filesystem::absolute(voice.runtime, pathError);
     voice.worker = exeDir / L"kokoro" / L"kokoro_worker.py";
     voice.outBase = std::filesystem::temp_directory_path(tempError) / "Suzune-dub";  // 음성 파일은 합성 직후 지우고, 폴더는 끝낼 때와 다음 시작 때 지운다
-    std::shared_ptr<kokoro::Kokoro> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다. 음성이 없는 캐릭터면 만들지 않는다
-    characters::attachVoice(*cmd, [&]() -> std::shared_ptr<Synth> { if (!tempError) speech = std::make_shared<kokoro::Kokoro>(voice); return speech; });
+    std::shared_ptr<kokoro::Kokoro> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다. 작업자는 처음 합성할 때(더빙 켠 캐릭터는 시작할 때) 켠다
+    if (!tempError) speech = std::make_shared<kokoro::Kokoro>(voice);
+    if (speech) speech->setVoice(chosen.character.preset, chosen.character.tempo);
+    host->speech = speech;  // 더빙이 꺼진 캐릭터도 목소리를 들어 볼 수 있다
+    characters::attachVoice(*cmd, [&]() -> std::shared_ptr<Synth> { return speech; });
     // 아바타 그림: 내장 캐릭터는 실행 파일 폴더의 상위(저장소 루트) 아래 avatars, 없으면 사용자 폴더의 avatars. 추가한 캐릭터는 자기 폴더. 시작할 때 한 번 읽는다.
     std::vector<fs::path> avatarDirs;
     if (!avatarDir.empty()) avatarDirs.push_back(fs::u8path(avatarDir));

@@ -4,7 +4,7 @@
 
 표준 입출력 JSON 줄 — 네트워크 포트 없음, 실행 중 외부 접속 금지(socket.connect 를 막는다).
   시작:  {"ready": true, "voice": {...}, "speed": s}            (모델 1회 적재)
-  요청:  {"id": n, "text": "<일본어>", "out": "<SUZUNE_KOKORO_OUT 안의 .wav>"}
+  요청:  {"id": n, "text": "<일본어>", "out": "<SUZUNE_KOKORO_OUT 안의 .wav>", "voice": "<voice.json 의 presets 이름, 선택>", "tempo": "<tempos 이름, 선택>"}
   응답:  {"id": n, "ok": true, "path": ..., "ms": 합성시간, "seconds": 길이} 또는 {"id": n, "ok": false, "error": ...}
   --check: 적재·짧은 합성 한 번만 하고 끝낸다(설치 확인).
 
@@ -58,8 +58,12 @@ class Engine:
         voices = np.load(os.path.join(models, "voices-v1.0.bin"))
         conf = json.load(open(VOICE_FILE, encoding="utf-8"))
         self.mix, self.speed = conf["voices"], float(conf.get("speed", 1.0))
-        total = sum(self.mix.values())
-        self.style = sum(voices[name] * (w / total) for name, w in self.mix.items())   # (510, 1, 256)
+        def blend(mix):
+            total = sum(mix.values())
+            return sum(voices[name] * (w / total) for name, w in mix.items())   # (510, 1, 256)
+        self.style = blend(self.mix)
+        self.presets = {name: blend(mix) for name, mix in conf.get("presets", {}).items()}
+        self.tempos = conf.get("tempos", {})
         self.g2p = ja.JAG2P()
 
     def tokens(self, text):
@@ -67,7 +71,9 @@ class Engine:
         ids = [self.vocab[c] for c in " ".join(phonemes.split()) if c in self.vocab]
         return ids
 
-    def synth(self, text):
+    def synth(self, text, voice=None, tempo=None):
+        style = self.presets.get(voice, self.style)    # 모르는 이름과 빈 값은 기본 목소리
+        speed = float(self.tempos.get(tempo, self.speed))
         ids = self.tokens(text)
         if not ids:
             raise ValueError("no phonemes")
@@ -75,8 +81,8 @@ class Engine:
         audio = []
         for c in chunks:
             out = self.session.run(None, {"tokens": np.array([[0, *c, 0]], dtype=np.int64),
-                                          "style": self.style[len(c)].astype(np.float32),
-                                          "speed": np.array([self.speed], dtype=np.float32)})[0]
+                                          "style": style[len(c)].astype(np.float32),
+                                          "speed": np.array([speed], dtype=np.float32)})[0]
             audio.append(np.asarray(out, dtype=np.float32).reshape(-1))
         return trim(np.concatenate(audio))
 
@@ -114,7 +120,7 @@ def handle(engine, req):
     out = safe_out(str(req.get("out") or ""))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     t = time.perf_counter()
-    audio = engine.synth(text)
+    audio = engine.synth(text, str(req.get("voice") or ""), str(req.get("tempo") or ""))
     write_wav(out, audio)
     return {"path": out, "ms": round((time.perf_counter() - t) * 1000), "seconds": round(len(audio) / SAMPLE_RATE, 3)}
 

@@ -32,7 +32,7 @@ static int fakeWorker(const std::string& mode) {
         if (mode == "refuse") { std::printf("{\"id\": %s, \"ok\": false, \"error\": \"no phonemes\"}\n", id.c_str()); std::fflush(stdout); continue; }
         const bool key = GetEnvironmentVariableA("OLLAMA_API_KEY", nullptr, 0) != 0;
         const bool other = GetEnvironmentVariableA("SUZUNE_TEST_SECRET", nullptr, 0) != 0;
-        if (mode != "no-file") std::ofstream(fs::u8path(out), std::ios::binary) << "RIFF key=" << (key ? "yes" : "no") << " other=" << (other ? "yes" : "no");
+        if (mode != "no-file") std::ofstream(fs::u8path(out), std::ios::binary) << "RIFF key=" << (key ? "yes" : "no") << " other=" << (other ? "yes" : "no") << (line.find("\"voice\"") == std::string::npos ? std::string() : " voice=" + kokoro::topValue(line, "voice")) << (line.find("\"tempo\"") == std::string::npos ? std::string() : " tempo=" + kokoro::topValue(line, "tempo"));
         std::printf("{\"path\": \"ok\\\\\", \"ms\": 1, \"id\": %s, \"ok\": true}\n", id.c_str()); std::fflush(stdout);
     }
     return 0;
@@ -224,6 +224,14 @@ int main(int argc, char** argv) {
             CHECK(a.err == E::None && a.wav == "RIFF key=no other=no" && b.err == E::None && k->starts() == 1 && filesLeft() == 0);
             CHECK(k->synthesize(kJa, [] { return true; }).err == E::Cancelled);
             k->shutdown(); CHECK(!fs::exists(mine) && k->synthesize(kJa, never).err == E::Cancelled && k->starts() == 1);
+        }
+        {   // Issue #101: 고른 목소리와 빠르기는 요청마다 실어 보낸다(작업자를 다시 켜지 않는다). 듣기는 지정한 목소리로 만든다
+            auto k = make("ok");
+            k->setVoice("male-low", "fast");
+            CHECK(k->synthesize(kJa, never).wav == "RIFF key=no other=no voice=male-low tempo=fast");
+            CHECK(k->speak(kJa, "female-high", "", never).wav == "RIFF key=no other=no voice=female-high");
+            k->setVoice("female-low", "");
+            CHECK(k->synthesize(kJa, never).wav == "RIFF key=no other=no voice=female-low" && k->starts() == 1);
         }
         {   // 문장 하나를 못 읽은 것은 작업자를 살려 둔다
             auto k = make("refuse");

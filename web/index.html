@@ -45,6 +45,11 @@
     <p id="character-note" class="character-note" hidden></p>
     <ul id="character-list" class="character-list"></ul>
     <div class="dialog-actions"><button id="voice-toggle" type="button" hidden></button></div>
+    <div id="voice-pick" class="generate-form" hidden>
+      <label>목소리 <select id="voice-preset"><option value="" disabled>기본 목소리</option><option value="female-high">여성 · 높음</option><option value="female-mid">여성 · 중간</option><option value="female-low">여성 · 낮음</option><option value="male-high">남성 · 높음</option><option value="male-mid">남성 · 중간</option><option value="male-low">남성 · 낮음</option></select></label>
+      <div class="dialog-actions"><button id="voice-listen" type="button">들어 보기</button></div>
+      <p id="voice-note" class="character-note" role="status" hidden></p>
+    </div>
     <form id="generate-form" class="generate-form" autocomplete="off">
       <h3>캐릭터 추가</h3>
       <p class="character-note">이름과 작품명으로 연결한 공급자의 웹 검색을 써서 기초 인격을 만들어. 원작 대사는 옮기지 않고 요약만 하며, 출처 목록을 함께 저장해. 한 번 만들 때 보통 6회, 많으면 10회 요청해.</p>
