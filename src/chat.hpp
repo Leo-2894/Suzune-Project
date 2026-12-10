@@ -647,6 +647,7 @@ private:
         }
         // 보강 지시: 맥락 뒤, 새 사용자 메시지 앞의 마지막 시스템 메시지. 맥락(history_)에는 넣지 않아 이 요청에만 적용된다.
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
+        if (!now.tailNote.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {

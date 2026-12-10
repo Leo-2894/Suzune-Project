@@ -157,7 +157,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + "}" : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -399,7 +399,10 @@ static int run(int argc, char** argv) {
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
             std::string personaText, probeText;
             if (!slurp(opt("persona"), personaText) || !slurp(opt("probes"), probeText)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
-            const PersonaState p = parsePersona(personaText);
+            PersonaState p = parsePersona(personaText);
+            if (opt("compose") == "C3") {  // Issue #97 씌우기 행렬의 배치 칸: 요청마다 맥락 뒤에 말투 한 줄(voice 구역의 앞부분)을 붙인다. 보호 장치의 위치와 내용은 그대로
+                for (const auto& sec : generator::sectionsOf(personaText)) if (sec.name == "voice") p.tailNote = "[말투 유지] " + generator::tidy(sec.body, 160);
+            } else if (!opt("compose").empty()) { std::printf("--eval-compose 는 C3 만 받아(나머지 칸은 인격 파일을 가공해 --eval-persona 로 준다).\n호출 0회\n"); return 2; }
             unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
             if (!p.ok() || budget < 1 || budget > 120) { std::printf("인격 파일·예산(--eval-budget 1~120)이 올바르지 않아.\n호출 0회\n"); return 2; }
             std::vector<std::string> probes;
@@ -519,10 +522,20 @@ static int run(int argc, char** argv) {
             return finish(json, true, std::string("성공 · 보정 ") + (round.changed ? "반영" : "반영 안 됨") + " · 다시 묻기 " + std::to_string(round.fixed) + "/" + std::to_string(round.reask));
         }
         generator::Generator g; g.promptDir = exeFile().parent_path() / L"prompts";
-        g.research = [&](const std::string& i, const std::string& t) { return gpt.research(i, t); };
+        // Issue #97 검색 민감도(측정 전용): 검색 조건을 모의한다. full(기본)은 제품 그대로, partial 은 검색을 한 번·한 사이트로 제한하는 문장을 덧붙이고, none 은 웹 검색 도구 없이 같은 지시문을 일반 호출로 보낸다.
+        const std::string searchMode = evalExtra.count("search") ? evalExtra["search"] : std::string("full");
+        if (searchMode != "full" && searchMode != "partial" && searchMode != "none") { std::printf("--eval-search 는 full·partial·none 중 하나야.\n호출 0회\n"); return 2; }
+        g.research = [&](const std::string& i, const std::string& t) {
+            if (searchMode == "none") return gpt.complete(i, t);
+            if (searchMode == "partial") return gpt.research(i, t + "\n\n[조건] 웹 검색은 한 번만 하고, 한 사이트의 페이지 하나만 읽어 메모를 쓴다. 다른 사이트는 보지 않는다.");
+            return gpt.research(i, t);
+        };
         g.complete = [&](const std::string& i, const std::string& t) { return gpt.complete(i, t); };
         std::string persona, why; std::vector<std::string> urls; int calls = 0;
-        if (!g.build(evalName, evalWork, persona, urls, calls, why)) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
+        const bool built = g.build(evalName, evalWork, persona, urls, calls, why);
+        const generator::GenStats& st = g.stats;
+        std::printf("자료 메모1 %zu 메모2 %zu 본문 %zu 약함 %zu 분야 %zu 호스트 %zu 점검 %zu 재점검 %d 재조사 %d 검색 %s\n", st.memo1, st.memo2, st.strong, st.weak, st.fields, st.hosts, st.firstFindings, st.secondReview ? 1 : 0, st.retried ? 1 : 0, searchMode.c_str());
+        if (!built) { std::printf("실패: %s\n호출 %d회\n", why.c_str(), calls); return 1; }
         if (!put(persona)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %d회\n", calls); return 1; }
         std::printf("성공 · 인격 %zu바이트 · 출처 %zu개\n호출 %d회\n", persona.size(), urls.size(), calls);
         return 0;

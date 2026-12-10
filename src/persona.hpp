@@ -22,6 +22,7 @@ struct PersonaState {
     std::vector<std::pair<std::string, std::string>> turns;
     std::string chatSystem;
     std::string dub;       // dub 구역 원문: 번역 호출의 말투 지시(없으면 빈 문자열, 시스템 메시지에는 넣지 않는다)
+    std::string tailNote;  // Issue #97 측정 전용(씌우기 행렬의 배치 칸): 비어 있지 않으면 대화 요청의 맥락 뒤, 입력 검사 보강 앞에 메시지로 붙는다. 제품 경로는 설정하지 않는다
     bool nonhuman = false;  // 원작에서 사람이 아닌 캐릭터(nature 구역 또는 identity 첫 문장). 답 점검이 원작대로의 말을 막지 않는다(Issue #93)
     std::string narration;  // narration 구역 원문: 회색 지문의 쓰임새. 있으면 대화 요청에 지문 형식 지시와 함께 붙는다(없으면 지문이 꺼진다)
     bool ok() const { return err == Err::None; }
