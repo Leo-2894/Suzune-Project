@@ -6,6 +6,12 @@ if(MSVC)
   # /Zc:preprocessor: VS 2022(19.4x)의 기본 전처리기는 매크로 안의 raw 문자열을 깨뜨린다(Issue #93, GitHub Actions에서 드러났다)
   add_compile_options(/W4 /WX /utf-8 /EHsc /Zc:preprocessor)
 endif()
+# 배포용 빌드(Issue #105): installer/package.ps1 이 -DSUZUNE_DIST=ON -DCMAKE_BUILD_TYPE=Release 로 쓴다.
+# C/C++ 런타임을 실행 파일에 넣어 Visual C++ 재배포 패키지가 없는 PC 에서도 뜬다. build.cmd 의 빌드는 전과 같다.
+option(SUZUNE_DIST "Installer build: link the C/C++ runtime into the executable" OFF)
+if(SUZUNE_DIST)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+endif()
 
 # WebView2 SDK(Microsoft.Web.WebView2 NuGet 패키지). 빌드(구성) 때 고정 버전을 받아 SHA-256 을 확인하고 정적 로더로 링크한다. 저장소에는 올리지 않는다.
 # 앱이 실행 중에 받는 것은 사용자가 확인한 음성 설치뿐이다(Issue #103). 출처·버전·해시·라이선스: docs/operations/webview2-shell.md, THIRD_PARTY.md

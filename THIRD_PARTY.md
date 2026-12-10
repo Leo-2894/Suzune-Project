@@ -18,6 +18,20 @@
 
 런타임(Evergreen WebView2 Runtime)은 SDK와 별개로 사용자 PC에 설치되어 있어야 하며 이 앱이 설치하거나 내려받지 않는다.
 
+## Inno Setup (설치 프로그램 제작 도구)
+
+| 항목 | 값 |
+|---|---|
+| 버전 | `7.1.1` (x64, 2026-10-28 게시) |
+| 입수 경로 | https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe |
+| SHA-256 | `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` |
+| 쓰는 곳 | GitHub Actions 에서 설치 파일을 만들 때만(`.github/workflows/installer.yml`). 만든 설치 파일에는 Inno Setup 의 설치·제거 프로그램 코드가 들어간다 |
+| 라이선스 | [Inno Setup License](https://github.com/jrsoftware/issrc/blob/is-7_1_1/license.txt)(Copyright (C) 1997-2026 Jordan Russell, Portions Copyright (C) 2000-2026 Martijn Laan). 상업적 사용을 포함해 사용·재배포할 수 있고, 저작권 고지와 웹 주소를 지우지 않으며 원저작자를 속이지 않는다 |
+
+## Microsoft Visual C++ 런타임 (설치 파일에 담는 DLL)
+
+설치 파일의 `vcrt` 폴더에 `msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` 을 담는다. 설치 파일을 만드는 PC 의 Visual Studio 재배포 폴더(`VCRedistMSVC<버전>dMicrosoft.VC*.CRT`)에서 고치지 않고 복사하며, Visual Studio 라이선스의 배포 가능 코드(REDIST 목록)에 속한다. 고지는 `installer/Microsoft-VC-runtime.txt`이고 설치 폴더의 `licenses`에 함께 설치한다. 근거: [Visual C++ 파일 재배포](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files). Microsoft 는 재배포 패키지 설치를 권장하며, 이렇게 담은 DLL 은 Windows Update 가 갱신하지 않는다. 버전은 설치 파일을 만드는 GitHub 의 `windows-2022` 이미지가 가진 것을 따른다(해시를 고정하지 않는다). 디버그 DLL 은 담지 않는다.
+
 ## 아바타 감정 기호와 회색 지문
 
 `web/app.js`의 기호 그리기(`cueSpot`, `drawBubble`, `drawVoiceBars`, `drawCheekLines`, `drawVein`, `drawExclaim`, `drawDrop`, `drawWorry`, `drawSparkle`, `drawGloom`)와 머리 위치 기본값은 이전 구현(CPP_A `web/avatar2d.js`, 머리 값)에서, 인격 파일 `== narration ==`의 지문 쓰임새는 CPP_A `behavior.hpp`의 장면 지시에서 가져와 고쳤다(Issue #58). `personas/suzune.txt`의 대화 태도와 대화 예시는 CPP_A 인격 파일의 `voiceDepth`·`socialExamples`를 다듬은 것이다(Issue #60). 그림 파일은 가져오지 않았다.

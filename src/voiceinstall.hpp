@@ -258,6 +258,23 @@ inline std::string missingSystemLibrary() {
     return {};
 }
 
+// 설치본은 Visual C++ 런타임 DLL 을 함께 가지고 있다(<설치 폴더>\vcrt, Issue #105). 앱 전용 파이썬 옆에 복사하면 PC 에 재배포 패키지가 없어도 되고 관리자 권한도 필요 없다.
+// vcrt 가 없으면(저장소에서 빌드한 앱) 받은 hooks 를 그대로 돌려준다.
+inline Hooks withBundledRuntime(Hooks h, const fs::path& vcrt) {
+    std::error_code ec;
+    if (!fs::is_regular_file(vcrt / L"msvcp140.dll", ec) || !fs::is_regular_file(vcrt / L"msvcp140_1.dll", ec)) return h;
+    h.preflight = {};
+    h.unpack = [inner = h.unpack, vcrt](const File& f, const fs::path& staging, const std::function<bool()>& cancelled) -> std::string {
+        const std::string why = inner(f, staging, cancelled);
+        if (!why.empty() || f.kind != Kind::Python) return why;
+        std::error_code copy;
+        for (fs::directory_iterator it(vcrt, copy), end; !copy && it != end; it.increment(copy))
+            fs::copy_file(it->path(), staging / L"python" / it->path().filename(), fs::copy_options::skip_existing, copy);  // 파이썬이 가진 것은 그대로 둔다
+        return copy ? std::string("Visual C++ 런타임 파일을 복사하지 못했어. 앱을 다시 설치해.") : std::string();
+    };
+    return h;
+}
+
 inline uint64_t freeBytesAt(const fs::path& dir) {
     ULARGE_INTEGER free{};
     return GetDiskFreeSpaceExW(dir.c_str(), &free, nullptr, nullptr) ? free.QuadPart : 0;

@@ -27,6 +27,7 @@
 #include "overlay_window.hpp"
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
+#include "layout.hpp"
 #include "characters.hpp"
 #include "generator.hpp"
 #include "calibration.hpp"
@@ -133,8 +134,17 @@ voiceinstall::Hooks voiceHooks(const std::filesystem::path& worker, const std::f
         const SynthResult r = k.speak("わかったわ。", "", "", [] { return false; });
         return r.err == SynthResult::Err::None ? std::string() : r.detail.empty() ? std::string("합성하지 못했어.") : r.detail;
     };
-    return h;
+    return voiceinstall::withBundledRuntime(h, worker.parent_path().parent_path() / L"vcrt");  // worker 는 <실행 파일 폴더>\kokoro 아래에 있다
 }
+
+// 시작에 실패한 이유. 바로 가기로 켠 사용자는 콘솔이 없으므로 창으로도 알린다. --no-open(시험·측정 실행)에서는 창을 띄우지 않는다.
+int startFailed(const std::string& why, bool window) {
+    std::fprintf(stderr, "%s\n", why.c_str()); std::fflush(stderr);
+    if (window) MessageBoxW(nullptr, shell::widen(why).c_str(), L"Suzune", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    return 1;
+}
+// 같은 포트로 켜진 Suzune 이 있는지 알아보는 표시. 포트를 연 실행이 끝날 때까지 가지고 있는다.
+std::wstring runningMark(unsigned port) { return L"Local\\Suzune-port-" + std::to_wstring(port); }
 
 // 모의 모드의 설치: 아무것도 받지 않고 화면의 진행·취소·실패만 보여 준다. --fail 이면 중간에 연결이 끊긴다.
 std::shared_ptr<voiceinstall::Installer> mockInstaller(const std::filesystem::path& temp, bool fail) {
@@ -404,7 +414,7 @@ static int run(int argc, char** argv) {
     }
     if (voiceInstallRun) {
         const std::filesystem::path dir = exeFile().parent_path();
-        const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), dir.parent_path() / L"runtime" / L"kokoro", kokoro::envWide(L"LOCALAPPDATA"));
+        const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), layout::around(dir, {}, {}).repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
         if (!at.installable) { std::printf("설치할 필요가 없거나 설치할 위치가 아니야.\n"); return 2; }
         voiceinstall::Installer installer(at.runtime, voiceinstall::files(), voiceHooks(dir / L"kokoro" / L"kokoro_worker.py", std::filesystem::temp_directory_path()));
         const ULONGLONG started = GetTickCount64();
@@ -671,9 +681,9 @@ static int run(int argc, char** argv) {
         return 1;
     }
     if (restartFrom) relaunch::waitForPrevious(restartFrom);  // 이전 실행이 포트·단축키·음성 작업자를 놓은 뒤에 시작한다
-    WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) { std::fprintf(stderr, "네트워크 초기화 실패\n"); return 1; }
+    WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) return startFailed("네트워크를 준비하지 못해서 시작하지 못했어.", open);
     SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (l == INVALID_SOCKET) { std::fprintf(stderr, "소켓을 만들지 못했어. (오류 %d)\n", WSAGetLastError()); return 1; }
+    if (l == INVALID_SOCKET) return startFailed("소켓을 만들지 못해서 시작하지 못했어. (오류 " + std::to_string(WSAGetLastError()) + ")", open);
     BOOL excl = TRUE; setsockopt(l, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*>(&excl), sizeof excl);
     sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons(static_cast<u_short>(port));
     const ULONGLONG bindDeadline = GetTickCount64() + (restartFrom ? 10000 : 0);  // 다시 시작이면 포트가 풀리기를 잠깐 기다린다
@@ -681,11 +691,16 @@ static int run(int argc, char** argv) {
     while (!(bound = bind(l, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != SOCKET_ERROR) && GetTickCount64() < bindDeadline) Sleep(200);
     if (!bound || listen(l, 8) == SOCKET_ERROR) {
         int e = WSAGetLastError();
-        if (e == WSAEADDRINUSE) std::fprintf(stderr, "포트 %u 가 사용 중이야. 다른 프로세스는 건드리지 않았어. --port=N 으로 다른 포트를 써.\n", port);
-        else std::fprintf(stderr, "포트 %u 를 열지 못했어. (오류 %d) --port=N 으로 다른 포트를 써.\n", port, e);
-        if (restartFrom && open) MessageBoxW(nullptr, L"캐릭터를 바꾼 뒤 다시 시작하지 못했어(포트를 열 수 없어). 앱을 다시 실행해.", L"Suzune", MB_OK | MB_ICONWARNING);
-        return 1;
+        const HANDLE other = OpenMutexW(SYNCHRONIZE, FALSE, runningMark(port).c_str());
+        if (other) CloseHandle(other);
+        const std::string at = std::to_string(port);
+        std::string why = other ? "Suzune 가 이미 켜져 있어. 작업 표시줄에서 그 창을 확인해. 창이 보이지 않으면 작업 관리자에서 suzune.exe 를 끝낸 뒤 다시 켜."
+                          : e == WSAEADDRINUSE ? "포트 " + at + " 를 다른 프로그램이 쓰고 있어서 시작하지 못했어. 그 프로그램을 끄거나 --port=N 으로 다른 포트를 써."
+                                               : "포트 " + at + " 를 열지 못해서 시작하지 못했어. (오류 " + std::to_string(e) + ") --port=N 으로 다른 포트를 써.";
+        if (restartFrom) why = "캐릭터를 바꾼 뒤 다시 시작하지 못했어. 앱을 다시 실행해.\n" + why;
+        return startFailed(why, open);
     }
+    CreateMutexW(nullptr, FALSE, runningMark(port).c_str());  // 닫지 않는다: 프로세스가 끝나면 사라진다
     WinHttpTransport http;
     std::shared_ptr<ChatProvider> provider;
     namespace fs = std::filesystem;
@@ -767,11 +782,12 @@ static int run(int argc, char** argv) {
         provider = host->conn;
     }
     const std::string token = randomToken();
-    if (token.empty()) { std::fprintf(stderr, "보안 토큰을 만들지 못해 서버를 시작하지 않아.\n"); return 1; }
+    if (token.empty()) return startFailed("보안 토큰을 만들지 못해 서버를 시작하지 않아.", open);
     const std::string authority = "127.0.0.1:" + std::to_string(port);
     const fs::path webDir = exeDir / L"web";
-    // /debug 저장 위치: 지정이 없으면 실행 파일 폴더의 상위 폴더 아래 debug\ (빌드가 <저장소>\build\ 에 있으면 저장소 루트)
-    if (debugDir.empty()) debugDir = (exeDir.parent_path() / L"debug").u8string();
+    // /debug 저장 위치: 지정이 없으면 저장소 루트의 debug 폴더, 설치본은 사용자 폴더의 debug 폴더
+    const layout::Layout places = layout::around(exeDir, root, kokoro::envWide(L"APPDATA"));
+    if (debugDir.empty()) debugDir = places.debugDir.u8string();
     auto cmd = std::make_shared<CommandContext>();
     cmd->info.mode = mock ? (fail ? "mock-fail" : "mock") : "live";
     cmd->info.persona = (!mock && persona.ok()) ? persona.name : std::string();
@@ -793,7 +809,7 @@ static int run(int argc, char** argv) {
     if (gpt) gpt->language = languageSetting;
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 저장소 루트의 runtime/kokoro, 앱이 설치한 %LOCALAPPDATA%\Suzune\kokoro 순서다. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
-    const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), exeDir.parent_path() / L"runtime" / L"kokoro", kokoro::envWide(L"LOCALAPPDATA"));
+    const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), places.repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
     voice.runtime = at.runtime;
     std::error_code tempError, pathError;
     voice.runtime = std::filesystem::absolute(voice.runtime, pathError);
@@ -810,13 +826,8 @@ static int run(int argc, char** argv) {
         else host->installer = std::make_shared<voiceinstall::Installer>(voice.runtime, voiceinstall::files(), voiceHooks(voice.worker, temp),
                                                                          [speech, cmd] { speech->retry(); std::thread([cmd] { cmd->dub.warm(); }).detach(); });
     }
-    // 아바타 그림: 내장 캐릭터는 실행 파일 폴더의 상위(저장소 루트) 아래 avatars, 없으면 사용자 폴더의 avatars. 추가한 캐릭터는 자기 폴더. 시작할 때 한 번 읽는다.
-    std::vector<fs::path> avatarDirs;
-    if (!avatarDir.empty()) avatarDirs.push_back(fs::u8path(avatarDir));
-    else {
-        avatarDirs.push_back(exeDir.parent_path() / L"avatars");
-        if (!root.empty()) avatarDirs.push_back(root / L"avatars");
-    }
+    // 아바타 그림: 내장 캐릭터는 저장소 루트의 avatars(설치본은 보지 않는다), 없으면 사용자 폴더의 avatars. 추가한 캐릭터는 자기 폴더. 시작할 때 한 번 읽는다.
+    const std::vector<fs::path> avatarDirs = avatarDir.empty() ? places.avatarDirs : std::vector<fs::path>{fs::u8path(avatarDir)};
     auto avatar = std::make_shared<AvatarInfo>(characters::avatarFor(chosen, avatarArg, avatarDirs, host->userDir));
     cmd->info.avatarNote = chosen.choose ? std::string() : avatarMessage(*avatar);
     const std::string modeName = mock ? (fail ? "mock-fail" : "mock") : "live";
@@ -892,7 +903,14 @@ static int run(int argc, char** argv) {
     if (shellMode != ShellMode::None && shellMode != ShellMode::Window) std::fprintf(stderr, "%s\n", noRuntimeMessage(forceNoRuntime).c_str());
     std::printf("Suzune 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", modeText, url.c_str());
     std::fflush(stdout);
-    if (open && !openAppWindow(url)) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
+    const bool opened = !open || openAppWindow(url);
+    if (!opened) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
+    // 자체 창이 없는 이유와 해결 방법을 창으로도 알린다(설치본 사용자는 콘솔 글을 놓친다). 닫지 않아도 앱은 계속 돌도록 따로 띄운다.
+    if (open && shellMode != ShellMode::None) {
+        std::string notice = shellMode == ShellMode::Window ? std::string("자체 창을 열지 못했어. WebView2 런타임을 설치하거나 업데이트해 줘: ") + kWebView2Page : noRuntimeMessage(forceNoRuntime);
+        if (!opened) notice += "\n\nEdge/Chrome 도 찾지 못했어. 콘솔에 적힌 주소를 브라우저에 직접 열어.";
+        std::thread([text = shell::widen(notice)] { MessageBoxW(nullptr, text.c_str(), L"Suzune", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND); }).detach();
+    }
     WaitForSingleObject(quit, INFINITE);  // 콘솔을 닫으면 프로세스가 끝난다. 신호는 다시 시작할 때만 온다
     leave();
     return 0;

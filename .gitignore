@@ -22,3 +22,4 @@
 # 아바타 그림은 사용자가 직접 넣는 개인 자산이라 올리지 않는다(README만 추적)
 /avatars/*
 !/avatars/README.md
+build-dist/
