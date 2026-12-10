@@ -44,7 +44,8 @@ Step 'ST-02 설치된 실행 파일의 의존 DLL'
 Step 'ST-08 설치 폴더에 개인 파일·키·그림이 없고 고지가 있다'
 $files = @(Get-ChildItem -LiteralPath $app -Recurse -File)
 $files | ForEach-Object { Write-Host "  $($_.FullName.Substring($app.Length + 1))  $($_.Length)" }
-Check (-not ($files | Where-Object { $_.Extension -in '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.dat', '.env', '.pdb', '.wav' })) '그림·인증 파일·디버그 파일이 없다'
+# unins000.dat 는 Inno Setup 이 제거할 때 쓰는 기록이다(내용은 아래 키 검사가 본다)
+Check (-not ($files | Where-Object { $_.Name -ne 'unins000.dat' -and $_.Extension -in '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.dat', '.env', '.pdb', '.wav' })) '그림·인증 파일·디버그 파일이 없다'
 $secret = 'sk-[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.'
 $leaks = @($files | Where-Object { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($_.FullName)) -cmatch $secret })
 Check ($leaks.Count -eq 0) '키·토큰 모양의 글이 없다'
