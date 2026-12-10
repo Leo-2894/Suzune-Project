@@ -454,9 +454,9 @@ int main() {
         const std::string good = body + "== sources ==\nhttps://evil.test/model-said\n";  // 모델이 쓴 출처 구역은 버리고 앱이 만든 목록을 쓴다
         std::string m1 = memo1, m2 = memo2, cr = cross, draft = good, fixedText = body;
         int calls = 0, failAt = 0, failCall = 0, replyStatus = 200; std::string crFirst;  // crFirst 가 있으면 첫 교차 검증만 그 글을 준다(MA-11)
-        // Issue #99 일본어 말투 조사(단계 표시 9). 본문 2(私, 두 줄을 합친 あなた), 약함 1(따옴표를 벗긴 〜かしら: www 는 같은 사이트), 문장·출처 없는 줄은 버린다
-        const std::string speechMemo = "## 1인칭\n- 私 | https://j1.test/a https://j2.test/b | 높음\n## 호칭\n- あなた | https://j1.test/a | 중간\n- あなた | https://j2.test/b | 낮음\n"
-                                       "## 어미\n- 「〜かしら」 | https://j1.test/a https://www.j1.test/c | 중간\n- これは台詞をそのまま写した文です。 | https://j1.test/a https://j2.test/b | 높음\n## 말버릇\n- 출처없는말버릇 | - | 높음\n";
+        // Issue #99 일본어 말투 조사(단계 표시 9). 본문 2(私, 두 줄을 합친 あなた), 약함 1(따옴표를 벗긴 〜かしら: www 는 같은 사이트), 문장·출처 없는 줄은 버린다. "- " 없이 온 줄도 같은 규칙으로 센다(R1-1)
+        const std::string speechMemo = "## 1인칭\n私 | https://j1.test/a https://j2.test/b | 높음\n## 호칭\n- あなた | https://j1.test/a | 중간\n- あなた | https://j2.test/b | 낮음\n"
+                                       "## 어미\n「〜かしら」 | https://j1.test/a https://www.j1.test/c | 중간\nこれは台詞をそのまま写した文です。 | https://j1.test/a https://j2.test/b | 높음\n## 말버릇\n출처없는말버릇 | - | 높음\n";
         std::string sp = speechMemo;
          std::vector<std::string> bodies; std::vector<int> stepsSeen;
         rig.web.routes["http://api.test/responses"] = [&](const Req& r) {
@@ -500,7 +500,7 @@ int main() {
         CHECK(made && made->user && made->usable() && made->name == "하늘빛" && has(made->persona.system, "차분한 학생") && !made->persona.dub.empty() && !made->voice);
         std::string src; { std::ifstream f(users / L"하늘빛" / L"sources.txt", std::ios::binary); src.assign(std::istreambuf_iterator<char>(f), {}); }
         CHECK(has(src, "https://a.test/x\n") && has(src, "https://b.test/y\n") && has(src, "https://c.test/z\n") && !has(src, "evil") && !has(src, "== "));
-        CHECK(has(src, "https://j1.test/a\n") && has(src, "https://j2.test/b\n"));  // DS-02: 말투 조사 출처도 남는다
+        CHECK(has(src, "https://j1.test/a\n") && has(src, "https://j2.test/b\n") && has(src, "https://www.j1.test/c\n"));  // DS-02: 말투 조사 출처도 남는다
         { std::ifstream f(users / L"하늘빛" / L"persona.txt", std::ios::binary); std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(!has(pt, "== sources ==") && !has(pt, "test/") && !has(pt, "evil")); }
         // 진행 표시: 끝난 뒤에는 running false, 호출 수가 남는다
         { json::Value pj; CHECK(json::parse(g.progressJson(), pj) && !pj.get("running")->b && pj.get("steps")->n == 6 && pj.get("calls")->n == 6); }

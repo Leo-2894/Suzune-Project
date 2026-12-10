@@ -134,8 +134,16 @@ inline std::vector<Item> parseMemo(const std::string& raw, const char* const* fi
 struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; };
 inline Speech parseSpeech(std::string raw) {
     for (const char* q : {"「", "」", "『", "』", "“", "”", "\""}) for (size_t p; (p = raw.find(q)) != std::string::npos;) raw.erase(p, std::strlen(q));
+    // 모델에 따라 항목 줄 앞의 "- " 를 빼고 답한다: "|" 가 있는 줄은 항목으로 본다(출처·문장 검사는 그대로)
+    std::string lines;
+    for (size_t pos = 0; pos <= raw.size();) {
+        size_t end = raw.find('\n', pos); if (end == std::string::npos) end = raw.size();
+        const std::string t = trim(raw.substr(pos, end - pos)); pos = end + 1;
+        if (t.find('|') != std::string::npos && t.rfind("- ", 0) != 0 && t.rfind("## ", 0) != 0) lines += "- ";
+        lines += t + "\n";
+    }
     Speech s;
-    for (Item& it : parseMemo(raw, kSpeechFields, 5)) {
+    for (Item& it : parseMemo(lines, kSpeechFields, 5)) {
         bool sentence = chars(it.text) > kMaxSpeechChars;
         for (const char* mark : {"。", "？", "！", "?", "!"}) sentence = sentence || it.text.find(mark) != std::string::npos;
         if (sentence) continue;
