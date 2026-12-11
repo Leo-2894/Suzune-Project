@@ -718,7 +718,9 @@ static int run(int argc, char** argv) {
             const generator::Outcome o = g.create(evalName + "\n" + evalWork);
             if (!o.ok) { std::printf("실패: %s\n호출 %d회\n", o.error.c_str(), o.calls); return 1; }
             std::printf("말투 본문 %zu 약함 %zu 상징 %zu%s%s\n", g.stats.speechStrong, g.stats.speechWeak, g.phrases.size(), g.speechError.empty() ? "" : " · 조사 실패: ", g.speechError.c_str());
-            std::printf("성공 · 목소리 %s 빠르기 %s · 출처 %zu개\n호출 %d회\n", o.voiceUnknown ? "기본" : g.stats.voice.c_str(), g.stats.tempo.empty() ? "-" : g.stats.tempo.c_str(), o.sources, o.calls);
+            put(g.stats.found);  // Issue #113: 웹에서 찾은 목소리 특징(낱말과 출처 수만)
+            std::printf("성공 · 목소리 %s 빠르기 %s · VOICEVOX %s 억양 %s · 출처 %zu개\n호출 %d회\n", o.voiceUnknown ? "기본" : g.stats.voice.c_str(), g.stats.tempo.empty() ? "-" : g.stats.tempo.c_str(),
+                        g.stats.engineVoice.empty() ? "기본" : g.stats.engineVoice.c_str(), g.stats.accent.empty() ? "-" : g.stats.accent.c_str(), o.sources, o.calls);
             return 0;
         }
         std::string persona, why; std::vector<std::string> urls; int calls = 0;

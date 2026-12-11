@@ -244,7 +244,7 @@ inline std::string speechText(const Speech& s, bool withUrls) {
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; std::string voice, tempo, engineVoice, accent, defaulted; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; std::string voice, tempo, engineVoice, accent, defaulted, found; };
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -548,7 +548,13 @@ struct Generator {
         stats.speechStrong = speech.strong; stats.speechWeak = speech.weak;
         stats.voice = voicePreset(speech); stats.tempo = stats.voice.empty() ? std::string() : speech.tempo.value;
         stats.engineVoice = voices::pick(speech.gender.value, speech.pitch.value, speech.attitude.value); stats.accent = stats.engineVoice.empty() ? std::string() : speech.accent.value;
-        stats.defaulted.clear();
+        stats.defaulted.clear(); stats.found.clear();  // found: 개발용 표(웹에서 찾은 목소리 특징과 출처 수)
+        for (const auto& [field, trait] : {std::pair<int, const Trait*>{5, &speech.gender}, {6, &speech.pitch}, {7, &speech.tempo}, {kAttitudeField, &speech.attitude}, {kAccentField, &speech.accent}}) {
+            std::string word = "-";
+            for (const VoiceWord& w : kVoiceWords) if (w.field == field && trait->value == w.key) { word = w.word; break; }
+            stats.found += std::string(kSpeechFields[field]) + "\t" + word + "\t" + std::to_string(trait->urls.size()) + "\n";
+        }
+        stats.found += "상징 표현\t" + std::to_string(speech.phrases.size()) + "개\t-\n";
         for (const auto& [trait, label] : {std::pair<const Trait*, const char*>{&speech.pitch, "목소리 높낮이"}, {&speech.tempo, "말 빠르기"}, {&speech.attitude, "말하는 태도"}, {&speech.accent, "억양"}})
             if (trait->value.empty()) stats.defaulted += (stats.defaulted.empty() ? "" : "·") + std::string(label);
         if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech), draft)) return false;
