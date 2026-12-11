@@ -528,7 +528,11 @@ constexpr const char* kTranslateInstruction =
     "Translate all of it into natural spoken Japanese without adding or dropping meaning. "
     "If a description of the speaker's voice follows, apply it in every sentence (first-person pronoun, how you address the listener, sentence endings, politeness, warmth, speed) "
     "instead of neutral textbook Japanese, and do not change the meaning to do so. "
-    "Make the speaker's temperament (rough, excited, calm and so on) audible through word choice, sentence endings and punctuation, even when the source text is mild. "
+    "The source text is often milder than the speaker. Keep what is said (every statement, question, request and how certain it is), but take the way it is said from the voice description at full strength, not from the politeness or softness of the source. "
+    "A listener should recognize that temperament from any single sentence, short ones included. Ordinary casual Japanese is not enough when the description is stronger than that. "
+    "When it says the speaker is rough or aggressive, rewrite every sentence, questions and friendly ones too, so that it sounds snapped or shouted and no polite person could say it: end with ！ or ！？, use endings such as んだよ, だろうが, っつーの, やがる, slurred forms such as ねぇ, じゃねぇ, てんだ, bare commands, and a rough word for you. "
+    "For example, the neutral それは違うと思う。早く来てくれない？ becomes そりゃ違ぇだろうが！とっとと来やがれってんだ！ (same content, rough delivery). "
+    "For an excitable speaker, use exclamations and emphatic endings; for a calm or polite speaker, stay restrained. Do not add new insults, remarks or information. "
     "Signature phrases listed with a situation are the exception to 'every sentence': use one only where the text matches that situation. "
     "Output only the Japanese translation: no explanations, quotation marks, romanization, markdown or emoji, and no Korean characters.";
 
