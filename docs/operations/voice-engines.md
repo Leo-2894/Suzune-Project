@@ -64,12 +64,12 @@ Kokoro 크기는 [일본어 더빙](dubbing.md)의 값이다. 이번에 내려�
 | 항목 | Kokoro | VOICEVOX | AivisSpeech | Irodori |
 |---|---|---|---|---|
 | 앱이 사용자 PC에 설치 | 가능 (이미 하고 있다) | 가능 | 가능 | 가능 |
-| 설치 파일에 동봉 | 가능 (Apache-2.0 고지) | 엔진 약관은 허용, 소프트웨어 약관 문구와 다름. 목소리 모델 동봉의 목소리별 조건은 **미확인** | LGPL·GPL 부품 때문에 조건 검토 필요 | 코드·모델은 MIT. 의존 패키지 라이선스는 **미확인** |
+| 설치 파일에 동봉 | 가능 (Apache-2.0 고지) | 엔진 약관은 허용, 소프트웨어 약관 문구와 다름. 목소리 모델 동봉의 목소리별 조건은 **미확인** | LGPL·GPL·**AGPL** 부품 때문에 조건 검토 필요 | 코드·모델은 MIT. 의존 패키지 라이선스는 **미확인** |
 | 크레딧 의무 | 라이선스 고지 | **있음** (목소리별 표기) | 없음 | MIT 고지 |
 | 상업 이용 | 가능 | 가능 (크레딧 표기 조건) | 가능 | 가능 |
-| GPL 계열 | GPL 전용 부품 없음 ([THIRD_PARTY.md](../../THIRD_PARTY.md)) | LGPL (엔진, soxr, libsndfile, mpg123, lame) | LGPL-3.0, **GPL 부품 포함** (`Distance`, `cmudict` GPLv3+) | 의존 패키지 전수 확인 **미확인** |
+| GPL 계열 | GPL 전용 부품 없음 ([THIRD_PARTY.md](../../THIRD_PARTY.md)) | LGPL (엔진, soxr, libsndfile, mpg123, lame) | LGPL-3.0, **GPL 부품 포함** (`Distance`, `cmudict` GPLv3+), **AGPL-3.0 부품 포함** (`style-bert-vits2`) | 의존 패키지 전수 확인 **미확인** |
 
-GPL 계열 항목은 각 배포본에 든 의존성 라이선스 목록(`dependency_licenses.json`)에서 확인했다.
+VOICEVOX·AivisSpeech의 GPL 계열 항목은 각 배포본에 든 의존성 라이선스 목록(`dependency_licenses.json`)에서 확인했다.
 
 ### Kokoro
 
@@ -86,6 +86,7 @@ GPL 계열 항목은 각 배포본에 든 의존성 라이선스 목록(`depende
 ### AivisSpeech
 
 - 엔진 [AivisSpeech-Engine](https://github.com/Aivis-Project/AivisSpeech-Engine): LGPL-3.0. 소프트웨어 크레딧은 필요 없다.
+- 배포본에 든 `style-bert-vits2` 2.7.0은 [AGPL-3.0](https://github.com/tsukumijima/Style-Bert-VITS2/blob/2ab7678425bb47aad188033a2774384282457812/LICENSE)이다(목록의 라이선스 이름 칸은 `UNKNOWN`, 본문이 AGPL). AGPL은 배포뿐 아니라 네트워크로 서비스를 제공할 때도 소스 제공 의무가 있어, 앱에 넣기 전에 검토해야 한다.
 - 기본 모델 まお·コハク: [ACML 1.0](https://github.com/Aivis-Project/ACML/blob/master/ACML-1.0.md). 이용·복제·개변·재배포와 상업 이용 가능, 크레딧 선택. 화자 사칭·공식 오인, 화자 이미지 훼손, 실존 인물 비방, 허위 정보, 기만 광고, 정치·종교·음모론 선전, 범죄 이용 금지.
 - 첫 실행에 받는 일본어 BERT [deberta-v2-large-japanese-char-wwm-onnx](https://huggingface.co/tsukumijima/deberta-v2-large-japanese-char-wwm-onnx): CC BY-SA 4.0.
 
