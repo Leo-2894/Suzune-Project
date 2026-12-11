@@ -319,13 +319,28 @@
     vt.hidden = !cur; voiceOn = !!(cur && cur.voice);
     vt.textContent = voiceOn ? "이 캐릭터 더빙 끄기" : "이 캐릭터 더빙 켜기";
     $("voice-pick").hidden = !cur;
-    voiceSaved = (cur && cur.preset) || "";
-    $("voice-preset").value = voiceSaved; $("voice-listen").disabled = !voiceSaved; voiceNote("");
+    fillVoices(j); voiceNote("");
     vt.title = "일본어 더빙(음성) 사용 여부. 바꾸면 앱이 다시 시작한다";
     installConfirming = false; refreshInstall();
     charDialog.showModal();
   }
-  let voiceOn = false, voiceSaved = "";
+  let voiceOn = false, voiceSaved = "", voiceEngine = false;
+  const kokoroOptions = $("voice-preset").innerHTML;
+  // VOICEVOX 가 있으면(Issue #113) 서버가 준 목소리 목록을, 없으면 전의 여섯 가지를 보인다. 크레딧과 약관 주소는 VOICEVOX 를 쓸 때만 보인다
+  function fillVoices(j) {
+    const cur = j.items.find((c) => c.id === j.current), select = $("voice-preset"), credits = $("voice-credit-list");
+    voiceEngine = !!j.engine;
+    select.innerHTML = kokoroOptions;
+    credits.textContent = "";
+    $("voice-credits").hidden = !voiceEngine;
+    if (voiceEngine) {
+      select.length = 1;
+      for (const v of j.voices) select.add(new Option((v.gender === "female" ? "여성 · " : "남성 · ") + v.label, v.key));
+      for (const line of new Set(j.voices.map((v) => v.credit + " — " + v.terms))) credits.appendChild(Object.assign(document.createElement("li"), { textContent: line }));
+    }
+    voiceSaved = (cur && (voiceEngine ? cur.voicevox : cur.preset)) || "";
+    select.value = voiceSaved; $("voice-listen").disabled = !voiceSaved;
+  }
   // 음성 설치(Issue #103). "확인, 설치 시작"을 누르기 전에는 서버가 아무것도 내려받지 않는다
   let installConfirming = false, installTimer = 0;
   const mb = (n) => Math.round(n / 1000000) + "MB";
@@ -341,12 +356,13 @@
     $("install-start").hidden = $("install-back").hidden = !confirming;
     $("install-cancel").hidden = $("install-bar").hidden = !running;
     $("install-bar").value = Math.floor((j.done * 100) / j.download);
-    let text = "일본어 음성이 아직 설치되지 않았어.";
-    if (confirming) text = "약 " + mb(j.download) + "를 내려받아 설치해(설치 후 약 " + mb(j.installed) + ", 설치 중 여유 공간 " + mb(j.needed) + " 필요).\n설치 위치: " + j.path + "\n받는 곳: python.org, PyPI, GitHub(kokoro-onnx), Hugging Face\n설치 중에도 대화할 수 있어. 앱을 끄거나 캐릭터를 바꾸면 처음부터 다시 받아.";
+    let text = "일본어 음성(VOICEVOX)이 아직 설치되지 않았어.";
+    if (confirming) text = "VOICEVOX 엔진 약 " + mb(j.download) + "를 내려받아 설치해(설치 후 약 " + mb(j.installed) + ", 설치 중 여유 공간 " + mb(j.needed) + " 필요).\n설치 위치: " + j.path + "\n받는 곳: GitHub(VOICEVOX 공식 릴리스)\n목소리마다 크레딧 표기와 금지 용도가 있는 약관을 따라야 해. 설치하면 이 화면에서 볼 수 있어.\n설치 중에도 대화할 수 있어. 앱을 끄거나 캐릭터를 바꾸면 처음부터 다시 받아.";
     else if (running) text = j.step + " (" + mb(j.done) + " / " + mb(j.download) + ")";
     else if (done) text = "음성을 설치했어. 이제 들어 보고 더빙을 켤 수 있어.";
     else if (j.state === "failed") text = j.error === "취소했어." ? "설치를 취소했어." : "설치하지 못했어: " + j.error;
     $("install-note").textContent = text;
+    if (done && !voiceEngine) { try { fillVoices(await post("/api/characters", "")); } catch (_) {} }  // 다시 열지 않아도 목록이 바뀐다
     if (running && charDialog.open) installTimer = setTimeout(refreshInstall, 500);
     else if (running) installTimer = setTimeout(refreshInstall, 2000);
   }
@@ -402,7 +418,7 @@
     clearInterval(poll);
     $("generate-button").disabled = false;
     if (!j.ok) { note.textContent = j.error || "만들지 못했어."; return; }
-    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + (j.voiceUnknown ? "목소리 특징을 찾지 못해 기본 목소리야. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
+    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + (j.voiceUnknown ? "목소리 특징을 찾지 못해 기본 목소리야. " : "") + (j.tempoGuessed ? "말 빠르기는 검색 근거 없이 성격에서 정했어. " : "") + (j.defaulted ? "근거를 찾지 못한 목소리 항목(" + j.defaulted + ")은 기본값이야. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
     $("generate-name").value = ""; $("generate-work").value = "";
     charDialog.close(); await openCharacters(); $("generate-note").hidden = false; $("generate-note").textContent = note.textContent;
     const cb = $("calibrate-new"); cb.dataset.id = j.id; cb.hidden = false;  // 생성 직후 보정 대화 단추(Issue #81)

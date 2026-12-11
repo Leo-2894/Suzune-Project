@@ -36,6 +36,10 @@
 
 `web/app.js`의 기호 그리기(`cueSpot`, `drawBubble`, `drawVoiceBars`, `drawCheekLines`, `drawVein`, `drawExclaim`, `drawDrop`, `drawWorry`, `drawSparkle`, `drawGloom`)와 머리 위치 기본값은 이전 구현(CPP_A `web/avatar2d.js`, 머리 값)에서, 인격 파일 `== narration ==`의 지문 쓰임새는 CPP_A `behavior.hpp`의 장면 지시에서 가져와 고쳤다(Issue #58). `personas/suzune.txt`의 대화 태도와 대화 예시는 CPP_A 인격 파일의 `voiceDepth`·`socialExamples`를 다듬은 것이다(Issue #60). 그림 파일은 가져오지 않았다.
 
+## VOICEVOX ENGINE (Issue #113, 사용자가 확인하면 앱이 받는다)
+
+저장소와 설치 파일에는 넣지 않는다. 사용자가 화면에서 확인한 경우에만 [공식 릴리스](https://github.com/VOICEVOX/voicevox_engine/releases/tag/0.26.2)의 `voicevox_engine-windows-cpu-0.26.2.vvpp`를 받아(SHA-256 고정) 별도 프로세스로 실행하고 HTTP 로만 말한다. 엔진은 LGPL v3(별도 라이선스와 이중)이며 VOICEVOX CORE(MIT), ONNX Runtime(MIT), Open JTalk·MeCab·사전(수정 BSD), soxr·libsndfile·mpg123·lame(LGPL) 등을 담는다. 고지 원문은 설치 폴더의 `licenses.json`, `resources/engine_manifest_assets`에 그대로 남는다. 소프트웨어 약관은 https://voicevox.hiroshiba.jp/term/ , 목소리마다의 약관과 크레딧 표기는 [VOICEVOX 더빙](docs/operations/voicevox.md#목소리-목록과-약관)에 있다.
+
 ## 일본어 더빙 합성(로컬 Kokoro)
 
 저장소에 있는 것은 작업자 스크립트(`tools/kokoro/kokoro_worker.py`), 목소리 설정(`voice.json`), 버전 고정 목록(`requirements.lock`)이며 모두 이전 구현(CPP_A, persona-horikita-04)에서 가져왔다. 합성 로직 중 `src/kokoro.hpp`(작업자 실행·시간 제한·연속 실패 시 끄기)와 `src/dub.hpp`의 문장 나누기도 CPP_A `kokoro.hpp`를 고친 것이다. 모델·파이썬 환경은 저장소에 올리지 않는다. 앱은 사용자가 화면에서 확인한 경우에만 아래 구성 요소를 공식 배포처에서 받아 설치하며(버전·SHA-256 고정, `src/voiceinstall.hpp`), 이미 있는 런타임은 읽기만 한다([일본어 더빙](docs/operations/dubbing.md)).

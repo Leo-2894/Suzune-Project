@@ -1,4 +1,4 @@
-# 음성 설치를 처음부터 끝까지 돌린다(Issue #103 IN-01). 공식 배포처에서 약 213MB 를 받으므로 설치에 관한 파일이 바뀔 때만 돈다.
+# 음성 설치를 처음부터 끝까지 돌린다(Issue #103 IN-01, #113 VV-01). 공식 배포처에서 VOICEVOX 약 2GB 와 Kokoro 약 213MB 를 받으므로 설치에 관한 파일이 바뀔 때만 돈다.
 # 설치 단계에서는 PATH 를 Windows 폴더로 줄여 runner 의 파이썬·컴파일러를 쓰지 못하게 한다. 키·계정 정보는 쓰지 않는다.
 name: voice-install
 on:
@@ -7,6 +7,7 @@ on:
     paths:
       - 'src/voiceinstall.hpp'
       - 'src/kokoro.hpp'
+      - 'src/voicevox.hpp'
       - 'tools/kokoro/**'
       - '.github/workflows/voice-install.yml'
   workflow_dispatch:
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   install:
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -26,7 +27,24 @@ jobs:
       - name: 빌드
         shell: cmd
         run: .\build.cmd -R voiceinstall_tests
-      - name: 파이썬과 컴파일러 없이 설치하고 합성 확인
+      - name: 파이썬과 VOICEVOX 없이 VOICEVOX 설치하고 합성 확인
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = 'C:\Windows\System32;C:\Windows'
+          if (Get-Command python.exe, cl.exe -ErrorAction SilentlyContinue) { throw '파이썬이나 컴파일러가 PATH 에 남아 있어' }
+          Remove-Item Env:SUZUNE_VOICEVOX_DIR -ErrorAction SilentlyContinue
+          # 한글과 공백이 있는 사용자 폴더처럼
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ('vv ' + [char]0xD55C + [char]0xAE00)
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--voice-install-run' -NoNewWindow -Wait -PassThru -RedirectStandardOutput vv.log
+          Get-Content -Encoding UTF8 vv.log
+          if ($p.ExitCode -ne 0) { throw "설치 실패 ($($p.ExitCode))" }
+          $installed = Join-Path $env:LOCALAPPDATA 'Suzune\voicevox'
+          if (-not (Test-Path -LiteralPath (Join-Path $installed 'run.exe'))) { throw '엔진이 설치 위치에 없어' }
+          if (Test-Path -LiteralPath "$installed.partial") { throw '받다 만 폴더가 남았어' }
+          Remove-Item -Recurse -Force -LiteralPath $installed
+      - name: 파이썬과 컴파일러 없이 Kokoro 설치하고 합성 확인
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -36,7 +54,7 @@ jobs:
           # 한글과 공백이 있는 사용자 폴더처럼
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ('local ' + [char]0xD55C + [char]0xAE00)
           New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
-          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--voice-install-run' -NoNewWindow -Wait -PassThru -RedirectStandardOutput install.log
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--voice-install-run=kokoro' -NoNewWindow -Wait -PassThru -RedirectStandardOutput install.log
           Get-Content -Encoding UTF8 install.log
           if ($p.ExitCode -ne 0) { throw "설치 실패 ($($p.ExitCode))" }
           # 옮긴 뒤의 최종 위치에서도 작업자가 합성한다

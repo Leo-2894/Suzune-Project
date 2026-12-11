@@ -89,9 +89,9 @@ $cal = Api $s '/api/calibration/start' 'mine'
 Check $cal.ok "지시문 파일을 읽어 보정 대화를 시작했다 $($cal.error)"
 Stop-Process -Id $s.process.Id -Force; $s.process.WaitForExit()
 
-Step 'ST-05 설치한 앱에서 음성 설치부터 합성까지 (약 213MB 를 공식 배포처에서 받는다)'
+Step 'ST-05 설치한 앱에서 가벼운 음성(Kokoro) 설치부터 합성까지 (약 213MB. VOICEVOX 설치는 voice-install 작업이 확인한다)'
 $log = Join-Path $base 'voice.log'
-$p = Start-Process -FilePath $exe -ArgumentList '--voice-install-run' -RedirectStandardOutput $log -PassThru
+$p = Start-Process -FilePath $exe -ArgumentList '--voice-install-run=kokoro' -RedirectStandardOutput $log -PassThru
 if (-not $p.WaitForExit(900000)) { throw '음성 설치가 15분 안에 끝나지 않았어' }
 Get-Content $log -Encoding utf8
 Check ($p.ExitCode -eq 0) '음성 설치와 앱의 합성 확인'

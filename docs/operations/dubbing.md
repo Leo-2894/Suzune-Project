@@ -1,6 +1,6 @@
 # 일본어 더빙 (SZ-04 첫 범위, Issue #56·#58)
 
-한국어 답변이 먼저 보이고, 이어서 같은 뜻의 일본어 음성이 재생된다. 번역은 Ollama Cloud(같은 모델), 합성은 이 PC의 로컬 Kokoro 다. 목소리는 캐릭터마다 [여섯 가지](#목소리-issue-101) 중 하나다.
+한국어 답변이 먼저 보이고, 이어서 같은 뜻의 일본어 음성이 재생된다. 번역은 Ollama Cloud(같은 모델), 합성은 이 PC에서 한다. [VOICEVOX](voicevox.md)(Issue #113)가 설치돼 있으면 VOICEVOX, 없으면 Kokoro 다. 아래 **목소리**와 **음성 설치**·**런타임 위치**는 Kokoro 의 것이고, VOICEVOX 의 것은 [VOICEVOX 더빙](voicevox.md)에 있다.
 
 ## 동작
 
@@ -35,7 +35,9 @@
 
 ## 음성 설치 (Issue #103)
 
-음성이 없는 PC에서는 캐릭터 단추를 누르면 나오는 화면에 **음성 설치**가 보인다. 누르면 내려받을 크기·설치 위치·받는 곳을 보여 주고, **확인, 설치 시작**을 눌러야 받기 시작한다. 그 전에는 아무것도 내려받지 않는다.
+Issue #113부터 화면의 **음성 설치**는 [VOICEVOX](voicevox.md#설치)를 받는다. 아래 Kokoro 설치는 개발·CI 용 `suzune.exe --voice-install-run=kokoro`로만 실행하며, 이미 설치한 Kokoro 는 VOICEVOX 를 설치하기 전까지 그대로 쓴다. 두 설치의 방식은 같다.
+
+**음성 설치**를 누르면 내려받을 크기·설치 위치·받는 곳을 보여 주고, **확인, 설치 시작**을 눌러야 받기 시작한다. 그 전에는 아무것도 내려받지 않는다.
 
 | 항목 | 값 |
 |---|---|
@@ -101,7 +103,7 @@ $env:SUZUNE_KOKORO_RUNTIME = "$env:USERPROFILE\Desktop\CPP_A\runtime\kokoro"; .\
 ## 검증
 
 - 자동: `build.cmd`의 `dub_tests`(가짜 HTTP 계층·가짜 작업자), `voiceinstall_tests`(가짜 내려받기).
-- 설치 전체: GitHub Actions `voice-install`이 파이썬·컴파일러 없는 PATH 에서 `suzune.exe --voice-install-run`을 돌린다. 이 PC 에서 시험할 때는 `LOCALAPPDATA`를 임시 폴더로 바꾼 자식 프로세스에서 돌린다.
+- 설치 전체: GitHub Actions `voice-install`이 파이썬·컴파일러 없는 PATH 에서 `suzune.exe --voice-install-run`(VOICEVOX)과 `--voice-install-run=kokoro`를 돌린다. 이 PC 에서 시험할 때는 `LOCALAPPDATA`를 임시 폴더로 바꾼 자식 프로세스에서 돌린다.
 - 설치 화면: `--mock`의 설치는 아무것도 받지 않는 흉내이고, `--mock-fail`은 중간에 실패한다(런타임이 없는 것으로 보이게 `LOCALAPPDATA`를 빈 폴더로 바꾼다).
 - 시간 기록: 아래 모의 실행에서 답을 몇 개 받은 뒤 `/debug`를 입력해 저장 파일의 `(ms)` 두 줄을 본다.
 - 모의 번역 + 실제 Kokoro(실제 호출 없음): 시험 폴더에서 예시 캐릭터의 더빙을 켜 둔 뒤(`New-Item -ItemType Directory -Force build\try-dub\characters\garam; Set-Content build\try-dub\characters\garam\settings.txt "dub=on" -Encoding ascii`), 위 PowerShell 명령에 `--mock --data-dir=build\try-dub --persona=garam`을 붙여 켜고 메시지를 보낸다. 모의 번역은 고정된 일본어 네 문장이다. 재생 중에 `■ 중단`, 새 메시지, `/dubOff`를 해 본다.

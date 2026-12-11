@@ -497,7 +497,7 @@ int main() {
         generator::Outcome o = g.create("하늘빛\n가상의 작품");
         CHECK(o.ok && o.id == "하늘빛" && o.calls == 6 && calls == 6 && o.sources == 7 && !o.ungrounded && !o.speechGuessed && !o.voiceUnknown);  // MA-11: 근거가 있으면 추가 호출도 알림도 없다. VO-02: 호출 수는 그대로다
         auto readSettingsFile = [&](const std::string& id) { std::ifstream f(users / fs::u8path(id) / L"settings.txt", std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
-        CHECK(readSettingsFile("하늘빛") == "voice=male-low\ntempo=fast\n");  // VO-01
+        CHECK(readSettingsFile("하늘빛") == "voice=male-low\ntempo=fast\nvoicevox=rito-serious\n");  // VO-01, VV-04
         { std::ifstream f(users / L"하늘빛" / L"sources.txt", std::ios::binary); const std::string s(std::istreambuf_iterator<char>(f), {}); CHECK(has(s, "https://v1.test/s\n")); }
         CHECK(stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}));
         const characters::Catalog cat = characters::scan(g.builtinDir, users);
@@ -611,13 +611,19 @@ int main() {
             CHECK(o.ok && o.speechGuessed && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}) && has(writerInput(4), "검색 근거 없음") && !has(writerInput(4), "私") && !has(readSrc("말투없음"), "j1.test"));
             reset(); sp = speechMemo + "## 성별\n- 남성 | https://j1.test/a | 높음\n## 상징 표현\n- でござる | https://j1.test/a | 높음 | 문장 끝\n"; draft = body + "빠르기: 느림\n"; fixedText = draft;
             o = g.create("상징\n가상의 작품");  // Issue #109: 호출 수는 그대로, 표현은 dub 구역에, 빠르기 근거가 없으면 작성 단계가 고른 값
-            CHECK(o.ok && o.calls == 6 && calls == 6 && !has(writerInput(4), "でござる") && readSettingsFile("상징") == "voice=male-mid\ntempo=slow\n");
+            CHECK(o.ok && o.calls == 6 && calls == 6 && !has(writerInput(4), "でござる") && readSettingsFile("상징") == "voice=male-mid\ntempo=slow\nvoicevox=rito\n");
             { std::ifstream f(users / L"상징" / L"persona.txt", std::ios::binary); const std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(has(pt, "でござる (문장 끝)")); }
             CHECK(has(readSrc("상징"), "# 상징 표현: でござる (문장 끝) https://j1.test/a\n"));
+            CHECK(o.tempoGuessed && o.defaulted == "목소리 높낮이·말하는 태도·억양");  // VV-04: 작성 단계가 고른 빠르기는 기본값이라고 하지 않는다
+            reset(); sp = speechMemo + "## 성별\n- 남성 | https://j1.test/a | 높음\n"; o = g.create("빠르기모름\n가상의 작품");  // VV-04: 작성 단계도 못 정하면 기본값
+            CHECK(o.ok && !o.tempoGuessed && o.defaulted == "목소리 높낮이·말 빠르기·말하는 태도·억양" && readSettingsFile("빠르기모름") == "voice=male-mid\nvoicevox=rito\n");
             reset(); sp = speechMemo; o = g.create("목소리없음\n가상의 작품");  // VO-01: 성별을 모르면 저장하지 않고 알린다
             CHECK(o.ok && o.voiceUnknown && !o.speechGuessed && calls == 6 && !fs::exists(users / L"목소리없음" / L"settings.txt"));
             reset(); sp = voiceMemo; o = g.create("말투는없음\n가상의 작품");  // 목소리 항목은 말투 근거 알림 계산에 넣지 않는다
-            CHECK(o.ok && o.speechGuessed && !o.voiceUnknown && calls == 6 && readSettingsFile("말투는없음") == "voice=male-low\ntempo=fast\n");
+            CHECK(o.ok && o.speechGuessed && !o.voiceUnknown && calls == 6 && readSettingsFile("말투는없음") == "voice=male-low\ntempo=fast\nvoicevox=rito-serious\n");
+            CHECK(o.defaulted == "말하는 태도·억양");  // VV-04: 근거가 없는 항목을 알린다
+            reset(); sp = voiceMemo + "## 말하는 태도\n- 차분 | https://j1.test/a | 높음\n## 억양\n- 작음 | https://j1.test/a | 높음\n"; o = g.create("태도억양\n가상의 작품");
+            CHECK(o.ok && calls == 6 && o.defaulted.empty() && readSettingsFile("태도억양") == "voice=male-low\ntempo=fast\nvoicevox=rito\nintonation=small\n");  // VV-04: 호출 수는 그대로
             reset(); failAt = 9; o = g.create("말투실패\n가상의 작품");
             CHECK(o.ok && o.speechGuessed && o.calls == 6 && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}) && has(writerInput(4), "검색 근거 없음") && files("말투실패"));
         }
@@ -719,6 +725,14 @@ int main() {
             CHECK(voice("## 성별\n- 남성 | https://a.test/1 | 낮음\n## 목소리 높낮이\n- 높음 | https://a.test/1 | 낮음\n- 낮음 | https://b.test/1 | 낮음\n## 말 빠르기\n- 보통 | https://a.test/1 | 낮음\n") == "male-mid/normal");
             CHECK(voice("## 성별\n- 남성 | - | 높음\n- 아마 남성 | https://a.test/1 | 높음\n## 목소리 높낮이\n- 낮음 | https://a.test/1 | 낮음\n") == "/");  // 출처 없음·정해진 낱말이 아닌 값
             const generator::Speech s = generator::parseSpeech("## 성별\n- 남성 | https://a.test/1 https://b.test/1 | 높음\n"); CHECK(s.strong == 0 && s.weak == 0 && s.items.empty() && has(generator::speechText(s, true), "남성") && generator::speechText(s, false).empty()); }
+        {   // Issue #113: 말하는 태도와 억양은 정해진 낱말만 받는다. 태도가 엇갈리면 먼저 적힌 것(모델이 두드러진 것부터 쓴다)
+            const generator::Speech s = generator::parseSpeech("## 말하는 태도\n- 거침 | https://a.test/1 | 높음\n- 활발 | https://b.test/1 | 높음\n## 억양\n- 큼 | https://a.test/1 | 중간\n");
+            CHECK(s.attitude.value == "rough" && s.accent.value == "big" && s.items.empty() && s.strong == 0 && s.weak == 0);
+            CHECK(has(generator::speechText(s, true), "거침") && has(generator::speechText(s, true), "큼") && generator::speechText(s, false).empty());
+            const generator::Speech more = generator::parseSpeech("## 말하는 태도\n- 차분 | https://a.test/1 | 높음\n- 냉담 | https://b.test/1 | 높음\n- 냉담 | https://c.test/1 | 높음\n## 억양\n- 보통 | https://a.test/1 | 중간\n");
+            CHECK(more.attitude.value == "cold" && more.accent.value == "normal");
+            const generator::Speech none = generator::parseSpeech("## 말하는 태도\n- 다혈질 | https://a.test/1 | 높음\n- 상냥 | - | 높음\n## 억양\n- 큼 | https://a.test/1 | 중간\n- 작음 | https://b.test/1 | 중간\n");
+            CHECK(none.attitude.value.empty() && none.accent.value.empty()); }
         {   // Issue #109 상징 표현: "표현 | 출처 | 신뢰도 | 상황". 20자·5개 이내, 출처·상황이 있는 일본어만. 뒤에 붙는 인용 링크는 상황에서 뗀다
             const generator::Speech s = generator::parseSpeech("## 상징 표현\n- 「やあやあ我こそは！」 | https://a.test/1 | 높음 | 자기소개를 할 때 ([a.test](https://a.test/1))\nでござる | https://a.test/1 | 중간 | 문장 끝\n"
                 "- これはとてもとてもながいせりふでぜんぶうつしてはいけない | https://a.test/1 | 높음 | 화낼 때\n- 출처없음だ | - | 높음 | 화낼 때\n- じょうきょうなし | https://a.test/1 | 높음\n- 한글표현 | https://a.test/1 | 높음 | 화낼 때\n"

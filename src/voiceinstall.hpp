@@ -1,5 +1,5 @@
 #pragma once
-// 일본어 음성 런타임 설치(Issue #103). 사용자가 확인한 뒤에만 시작한다.
+// 일본어 음성 런타임 설치(Issue #103: Kokoro, Issue #113: VOICEVOX 엔진). 사용자가 확인한 뒤에만 시작한다.
 // 순서: 옆의 임시 폴더(<설치 위치>.partial)에 고정 버전을 받아 SHA-256 을 확인하고, 풀고, 짧게 합성해 본 다음에야 <설치 위치>로 이름을 바꾼다.
 // 어디서 실패하거나 취소해도 임시 폴더를 지우므로 반쯤 설치된 것은 쓰이지 않는다. 컴파일, 관리자 권한, PC 의 파이썬은 쓰지 않는다.
 #include <windows.h>
@@ -19,8 +19,8 @@ namespace voiceinstall {
 
 namespace fs = std::filesystem;
 
-// Python: 앱 전용 파이썬(embeddable zip). Wheel: site-packages 에 푸는 zip. Sdist: tar.gz 에서 member 폴더만 꺼낸다(컴파일 없음). Model: 그대로 models\ 에 둔다.
-enum class Kind { Python, Wheel, Sdist, Model };
+// Python: 앱 전용 파이썬(embeddable zip). Wheel: site-packages 에 푸는 zip. Sdist: tar.gz 에서 member 폴더만 꺼낸다(컴파일 없음). Model: 그대로 models\ 에 둔다. Engine: 설치 폴더에 통째로 푸는 zip(VOICEVOX 의 vvpp).
+enum class Kind { Python, Wheel, Sdist, Model, Engine };
 struct File { std::string name, url, sha256; uint64_t bytes; Kind kind; std::string member; };
 
 // 받는 파일. 바꾸면 tools/kokoro/requirements.lock, THIRD_PARTY.md, kokoro_worker.py 의 MODEL_SHA 도 맞춘다(시험이 lock 과 대조한다).
@@ -44,6 +44,15 @@ inline std::vector<File> files() {
 
 constexpr uint64_t kInstalledBytes = 510ull * 1000 * 1000;  // 설치 후 크기(실측 508MB 를 올림)
 constexpr uint64_t kNeededBytes = 900ull * 1000 * 1000;     // 받은 파일과 푼 파일이 함께 있는 동안의 여유
+
+// VOICEVOX 엔진(CPU 판, Issue #113). 공식 릴리스의 vvpp 는 zip 이라 어느 Windows 의 tar.exe 로도 풀린다(7z 판은 Windows 10 의 tar 로 풀리지 않을 수 있다).
+// 설치 파일에는 넣지 않고 사용자 PC 가 받는다. 버전·SHA-256 을 바꾸면 THIRD_PARTY.md 와 docs/operations/voicevox.md 도 맞춘다.
+inline std::vector<File> voicevoxFiles() {
+    return {{"voicevox_engine-windows-cpu-0.26.2.vvpp", "https://github.com/VOICEVOX/voicevox_engine/releases/download/0.26.2/voicevox_engine-windows-cpu-0.26.2.vvpp",
+             "82b65585a733afc8bc8fe48af998f0145af88936835ff6ce73dc7254ca74a5d2", 1986613433, Kind::Engine, ""}};
+}
+constexpr uint64_t kVoicevoxInstalledBytes = 2300ull * 1000 * 1000;
+constexpr uint64_t kVoicevoxNeededBytes = 4600ull * 1000 * 1000;
 
 inline uint64_t downloadBytes(const std::vector<File>& list) { uint64_t n = 0; for (const auto& f : list) n += f.bytes; return n; }
 
@@ -80,13 +89,15 @@ struct Status { std::string state = "idle", step, error; uint64_t done = 0, tota
 
 class Installer {
 public:
-    Installer(fs::path target, std::vector<File> list, Hooks hooks, std::function<void()> installed = {})
-        : target_(std::move(target)), files_(std::move(list)), hooks_(std::move(hooks)), installed_(std::move(installed)) {}
+    Installer(fs::path target, std::vector<File> list, Hooks hooks, std::function<void()> installed = {}, uint64_t needed = kNeededBytes, uint64_t installedBytes = kInstalledBytes)
+        : target_(std::move(target)), files_(std::move(list)), hooks_(std::move(hooks)), installed_(std::move(installed)), needed_(needed), installedBytes_(installedBytes) {}
     ~Installer() { cancel(); wait(); }
     Installer(const Installer&) = delete; Installer& operator=(const Installer&) = delete;
 
     const fs::path& target() const { return target_; }
     uint64_t totalBytes() const { return downloadBytes(files_); }
+    uint64_t neededBytes() const { return needed_; }
+    uint64_t installedBytes() const { return installedBytes_; }
     Status status() const { std::lock_guard<std::mutex> lk(m_); return s_; }
     void cancel() { cancel_ = true; }
     void wait() { std::lock_guard<std::mutex> lk(thread_m_); if (worker_.joinable()) worker_.join(); }
@@ -133,11 +144,12 @@ private:
         std::error_code ec;
         fs::remove_all(staging, ec);  // 앞선 실행이 남긴 것
         if (hooks_.preflight) { const std::string why = hooks_.preflight(); if (!why.empty()) return why; }
-        if (hooks_.freeBytes(target_.parent_path()) < kNeededBytes) return "디스크 공간이 부족해. 약 " + std::to_string(kNeededBytes / 1000000) + "MB 가 필요해.";
+        if (hooks_.freeBytes(target_.parent_path()) < needed_) return "디스크 공간이 부족해. 약 " + std::to_string(needed_ / 1000000) + "MB 가 필요해.";
         const fs::path downloads = staging / L"download", models = staging / L"models", python = staging / L"python";
+        bool hasPython = false;  // Kokoro 설치만 앱 전용 파이썬과 models 폴더를 만든다
+        for (const File& f : files_) hasPython = hasPython || f.kind == Kind::Python;
         fs::create_directories(downloads);
-        fs::create_directories(models);
-        fs::create_directories(python / L"Lib" / L"site-packages");
+        if (hasPython) { fs::create_directories(models); fs::create_directories(python / L"Lib" / L"site-packages"); }
         uint64_t before = 0;
         for (const File& f : files_) {
             if (cancelled()) return "취소했어.";
@@ -162,7 +174,7 @@ private:
             const std::string why = hooks_.unpack(f, staging, cancelled);
             if (!why.empty()) return why;
         }
-        {   // 앱 전용 파이썬이 site-packages 를 보게 한다. PC 의 파이썬 설정은 읽지 않는다
+        if (hasPython) {   // 앱 전용 파이썬이 site-packages 를 보게 한다. PC 의 파이썬 설정은 읽지 않는다
             std::ofstream pth(python / L"python314._pth", std::ios::binary | std::ios::trunc);
             pth << "python314.zip\n.\nLib\\site-packages\n";
             pth.close();
@@ -187,6 +199,7 @@ private:
     const std::vector<File> files_;
     const Hooks hooks_;
     const std::function<void()> installed_;
+    const uint64_t needed_, installedBytes_;
     mutable std::mutex m_;
     std::mutex thread_m_;
     Status s_;
@@ -235,7 +248,7 @@ inline std::string unpackTar(const File& f, const fs::path& staging, const std::
     if (!GetSystemDirectoryW(system, MAX_PATH)) return "tar.exe 를 찾지 못했어.";
     const fs::path tar = fs::path(system) / L"tar.exe";
     const std::wstring name(f.name.begin(), f.name.end()), member(f.member.begin(), f.member.end());
-    std::wstring command = L"tar.exe -xf download\\" + name + L" -C " + (f.kind == Kind::Python ? L"python" : L"python\\Lib\\site-packages");
+    std::wstring command = L"tar.exe -xf download\\" + name + L" -C " + (f.kind == Kind::Engine ? L"." : f.kind == Kind::Python ? L"python" : L"python\\Lib\\site-packages");
     if (f.kind == Kind::Sdist) command += L" --strip-components=1 " + member;
     STARTUPINFOW si{}; si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
