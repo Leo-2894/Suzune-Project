@@ -141,6 +141,9 @@ public:
         return out;
     }
 
+    // 합성을 기다리는 일본어 조각. 개발용 확인(Issue #107)만 읽는다
+    std::vector<std::string> pending() { std::lock_guard<std::mutex> lk(m_); return parts_; }
+
     // 조각 하나를 합성한다. 조각마다 한 번만 요청할 수 있다.
     DubAudio audio(unsigned id, size_t index) {
         DubAudio out;

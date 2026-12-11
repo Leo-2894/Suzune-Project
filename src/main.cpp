@@ -117,6 +117,7 @@ struct CharacterHost {
     std::shared_ptr<calibration::Calibrator> cal;  // 보정 대화(Issue #81). 모의 모드는 없다
     std::shared_ptr<kokoro::Kokoro> speech;        // 목소리 고르기·듣기(Issue #101). 임시 폴더를 알 수 없으면 없다
     std::shared_ptr<voiceinstall::Installer> installer;  // 음성 설치(Issue #103). 런타임이 이미 있거나 환경 변수로 지정했으면 없다
+    bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
 };
 
 // 실제 설치가 쓰는 것. 합성 확인은 앱이 쓰는 합성기를 그대로 새 폴더에 대고 한 번 돌린다.
@@ -299,7 +300,12 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else if (!dubNumbers(r.body, id, r.path == "/api/dub/audio" ? &part : nullptr)) respond(s, 400, json, R"({"ok":false,"error":"더빙 번호가 올바르지 않아."})");
             else if (r.path == "/api/dub") {
                 const DubParts p = dubTranslate(provider, cmd, id);
-                respond(s, 200, json, p.ok ? "{\"ok\":true,\"parts\":" + std::to_string(p.parts) + "}"
+                std::string text;
+                if (p.ok && host.showDubText) {
+                    for (const auto& piece : cmd.dub.pending()) text += (text.empty() ? ",\"text\":[\"" : ",\"") + jsonEscape(piece) + "\"";
+                    if (!text.empty()) text += "]";
+                }
+                respond(s, 200, json, p.ok ? "{\"ok\":true,\"parts\":" + std::to_string(p.parts) + text + "}"
                     : std::string("{\"ok\":false,") + (p.cancelled ? "\"cancelled\":true," : "") + "\"error\":\"" + jsonEscape(p.error) + "\"}");
             } else {
                 const DubAudio a = dubAudio(cmd, id, part);
@@ -355,6 +361,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
+    std::string chatgptDir;
     bool checkWebSearch = false, calFake = false, voiceInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
@@ -372,6 +379,9 @@ static int run(int argc, char** argv) {
         } else if (a.rfind("--data-dir=", 0) == 0) {
             dataDir = a.substr(11);
             if (dataDir.empty()) { std::fprintf(stderr, "올바른 데이터 폴더를 지정해.\n"); return 2; }
+        } else if (a.rfind("--chatgpt-dir=", 0) == 0) {  // 개발용(Issue #107): ChatGPT 연결(chatgpt.dat)만 이 폴더 것을 쓰고, 나머지는 --data-dir 의 임시 폴더에 둔다
+            chatgptDir = a.substr(14);
+            if (chatgptDir.empty()) { std::fprintf(stderr, "올바른 ChatGPT 연결 폴더를 지정해.\n"); return 2; }
         } else if (a.rfind("--restart-from=", 0) == 0) {  // 캐릭터를 바꿔 다시 시작할 때 앱이 붙인다
             const auto n = a.substr(15);
             if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos) { std::fprintf(stderr, "올바르지 않은 --restart-from 이야.\n"); return 2; }
@@ -448,7 +458,9 @@ static int run(int argc, char** argv) {
         std::printf("시스템 글 %zu바이트를 썼어(기억 제외, 호출 없음).\n", text.size());
         return 0;
     }
-    if (!evalMode.empty() || calFake) quietErrors();  // 시험·측정 실행은 오류 창 없이 종료 코드로 끝난다(Issue #91)
+    // 화면의 연결 해제가 지정한 폴더의 토큰을 지우지 않게, 창 없는 실행에서만 받는다
+    if (!chatgptDir.empty() && (open || dataDir.empty())) { std::fprintf(stderr, "--chatgpt-dir 는 --no-open, --data-dir 와 함께 써.\n"); return 2; }
+    if (!evalMode.empty() || calFake || !chatgptDir.empty()) quietErrors();  // 시험·측정 실행은 오류 창 없이 종료 코드로 끝난다(Issue #91)
     if (!evalMode.empty()) {  // 개발용(Issue #83): 앱에 저장된 ChatGPT 연결(토큰 갱신·저장은 앱 코드가 한다)로 호출을 한다. 결과 글은 --eval-out 파일에만 쓰고 콘솔에는 숫자와 이유만 낸다
         namespace fs = std::filesystem;
         fs::path root;
@@ -711,6 +723,7 @@ static int run(int argc, char** argv) {
     else if (!mock) { const std::wstring appdata = kokoro::envWide(L"APPDATA"); if (!appdata.empty()) root = fs::path(appdata) / L"Suzune"; }
     auto host = std::make_shared<CharacterHost>();
     host->builtinDir = exeDir / L"personas";
+    host->showDubText = !chatgptDir.empty();
     if (!root.empty()) { host->userDir = root / L"characters"; host->settings = root / L"settings.txt"; }
     // 이번 실행의 캐릭터: --persona, 없으면 저장한 선택. 둘 다 없으면 화면에서 고르기 전까지 보내지 않는다. 인격 파일은 시작할 때 한 번 읽는다.
     host->pick = characters::pick(characters::scan(host->builtinDir, host->userDir), personaName, host->settings);
@@ -745,7 +758,7 @@ static int run(int argc, char** argv) {
     else {
         cloud = std::make_shared<OllamaProvider>(http, apiKey, persona);
         // 공급자 선택(Issue #77): 고른 공급자로만 보낸다. 사용자 폴더가 없으면 ChatGPT 연결은 쓸 수 없다(토큰을 저장할 곳이 없다).
-        if (!root.empty()) auth = std::make_shared<chatgpt::Auth>(*web, root / L"chatgpt.dat");
+        if (!root.empty()) auth = std::make_shared<chatgpt::Auth>(*web, (chatgptDir.empty() ? root : fs::u8path(chatgptDir)) / L"chatgpt.dat");
         host->conn = std::make_shared<connection::Connection>(host->settings, cloud.get(), auth.get(), apiKey);
         if (auth) {
             gpt = std::make_shared<chatgpt::Provider>(*auth, *web, persona, [c = host->conn.get()] { return c->model(); });
