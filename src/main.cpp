@@ -253,7 +253,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.tempoGuessed ? ",\"tempoGuessed\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.sparse ? ",\"sparse\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.tempoGuessed ? ",\"tempoGuessed\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -712,6 +712,16 @@ static int run(int argc, char** argv) {
             return gpt.research(i, t);
         };
         g.complete = [&](const std::string& i, const std::string& t) { return gpt.complete(i, t); };
+        if (evalExtra.count("dump")) {  // 개발용(Issue #115): 호출마다 응답 글(N.txt)과 응답 원문(N.raw, 검색어가 들어 있다)을 차례대로 남긴다
+            const std::filesystem::path dir = std::filesystem::u8path(evalExtra["dump"]);
+            std::error_code ec; std::filesystem::create_directories(dir, ec);
+            auto n = std::make_shared<int>(0);
+            gpt.onResponse = [dir, n](const std::string& body) { std::ofstream(dir / (std::to_string(*n + 1) + ".raw"), std::ios::binary) << body; };
+            auto keep = [dir, n](std::function<ChatResult(const std::string&, const std::string&)> fn) {
+                return [dir, n, fn](const std::string& i, const std::string& t) { ChatResult r = fn(i, t); std::ofstream(dir / (std::to_string(++*n) + ".txt"), std::ios::binary) << (r.ok ? "" : "(failed) ") << r.text; return r; };
+            };
+            g.research = keep(g.research); g.complete = keep(g.complete);
+        }
         if (evalExtra.count("userdir")) {  // Issue #101 VO-06: 제품의 만들기 전체(파일 저장까지)를 지정한 빈 폴더에 한다
             g.userDir = std::filesystem::u8path(evalExtra["userdir"]); g.builtinDir = exeFile().parent_path() / L"personas";
             g.provider = [] { return std::string("chatgpt"); };
@@ -719,6 +729,7 @@ static int run(int argc, char** argv) {
             if (!o.ok) { std::printf("실패: %s\n호출 %d회\n", o.error.c_str(), o.calls); return 1; }
             std::printf("말투 본문 %zu 약함 %zu 상징 %zu%s%s\n", g.stats.speechStrong, g.stats.speechWeak, g.phrases.size(), g.speechError.empty() ? "" : " · 조사 실패: ", g.speechError.c_str());
             put(g.stats.found);  // Issue #113: 웹에서 찾은 목소리 특징(낱말과 출처 수만)
+            if (o.sparse) std::printf("자료 적음\n");
             std::printf("성공 · 목소리 %s 빠르기 %s · VOICEVOX %s 억양 %s · 출처 %zu개\n호출 %d회\n", o.voiceUnknown ? "기본" : g.stats.voice.c_str(), g.stats.tempo.empty() ? "-" : g.stats.tempo.c_str(),
                         g.stats.engineVoice.empty() ? "기본" : g.stats.engineVoice.c_str(), g.stats.accent.empty() ? "-" : g.stats.accent.c_str(), o.sources, o.calls);
             return 0;
