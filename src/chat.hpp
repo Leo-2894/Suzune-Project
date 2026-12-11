@@ -528,6 +528,8 @@ constexpr const char* kTranslateInstruction =
     "Translate all of it into natural spoken Japanese without adding or dropping meaning. "
     "If a description of the speaker's voice follows, apply it in every sentence (first-person pronoun, how you address the listener, sentence endings, politeness, warmth, speed) "
     "instead of neutral textbook Japanese, and do not change the meaning to do so. "
+    "Make the speaker's temperament (rough, excited, calm and so on) audible through word choice, sentence endings and punctuation, even when the source text is mild. "
+    "Signature phrases listed with a situation are the exception to 'every sentence': use one only where the text matches that situation. "
     "Output only the Japanese translation: no explanations, quotation marks, romanization, markdown or emoji, and no Korean characters.";
 
 // 헤더에 넣어도 되는 키인지(길이, 공백·제어 문자·비 ASCII 없음). 비어 있지 않은 키에만 쓴다.
