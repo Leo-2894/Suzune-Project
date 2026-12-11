@@ -27,6 +27,7 @@
 #include "overlay_window.hpp"
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
+#include "speaker.hpp"
 #include "layout.hpp"
 #include "characters.hpp"
 #include "generator.hpp"
@@ -115,8 +116,8 @@ struct CharacterHost {
     std::shared_ptr<connection::Connection> conn;  // 공급자 연결(Issue #77). 모의 모드는 없다
     std::shared_ptr<generator::Generator> gen;     // 기초 인격 자동 생성(Issue #79). 모의 모드는 없다
     std::shared_ptr<calibration::Calibrator> cal;  // 보정 대화(Issue #81). 모의 모드는 없다
-    std::shared_ptr<kokoro::Kokoro> speech;        // 목소리 고르기·듣기(Issue #101). 임시 폴더를 알 수 없으면 없다
-    std::shared_ptr<voiceinstall::Installer> installer;  // 음성 설치(Issue #103). 런타임이 이미 있거나 환경 변수로 지정했으면 없다
+    std::shared_ptr<Speaker> speech;               // 목소리 고르기·듣기(Issue #101·#113). 임시 폴더를 알 수 없으면 없다
+    std::shared_ptr<voiceinstall::Installer> installer;  // VOICEVOX 설치(Issue #113). 이미 있거나 환경 변수로 지정했으면 없다
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
 };
 
@@ -138,6 +139,26 @@ voiceinstall::Hooks voiceHooks(const std::filesystem::path& worker, const std::f
     return voiceinstall::withBundledRuntime(h, worker.parent_path().parent_path() / L"vcrt");  // worker 는 <실행 파일 폴더>\kokoro 아래에 있다
 }
 
+// VOICEVOX 설치가 쓰는 것(Issue #113). 합성 확인은 받아 둔 폴더의 엔진을 켜서 한 문장을 만들어 본다. 엔진은 Visual C++ 런타임을 함께 가지고 있다.
+voiceinstall::Hooks voicevoxHooks() {
+    voiceinstall::Hooks h;
+    h.freeBytes = voiceinstall::freeBytesAt;
+    h.fetch = voiceinstall::fetchHttps;
+    h.unpack = voiceinstall::unpackTar;
+    h.check = [](const std::filesystem::path& dir) -> std::string {
+        voicevox::Engine::Config c;
+        c.dir = dir; c.startupMs = 300000; c.synthMs = 120000;  // 처음 켤 때는 백신 검사로 오래 걸릴 수 있다
+        voicevox::Engine engine(c);
+        const SynthResult r = engine.speak("わかったわ。", {}, [] { return false; });
+        return r.err == SynthResult::Err::None ? std::string() : r.detail.empty() ? std::string("합성하지 못했어.") : r.detail;
+    };
+    return h;
+}
+std::shared_ptr<voiceinstall::Installer> voicevoxInstaller(const std::filesystem::path& target, std::function<void()> installed = {}) {
+    return std::make_shared<voiceinstall::Installer>(target, voiceinstall::voicevoxFiles(), voicevoxHooks(), std::move(installed),
+                                                     voiceinstall::kVoicevoxNeededBytes, voiceinstall::kVoicevoxInstalledBytes);
+}
+
 // 시작에 실패한 이유. 바로 가기로 켠 사용자는 콘솔이 없으므로 창으로도 알린다. --no-open(시험·측정 실행)에서는 창을 띄우지 않는다.
 int startFailed(const std::string& why, bool window) {
     std::fprintf(stderr, "%s\n", why.c_str()); std::fflush(stderr);
@@ -149,7 +170,7 @@ std::wstring runningMark(unsigned port) { return L"Local\\Suzune-port-" + std::t
 
 // 모의 모드의 설치: 아무것도 받지 않고 화면의 진행·취소·실패만 보여 준다. --fail 이면 중간에 연결이 끊긴다.
 std::shared_ptr<voiceinstall::Installer> mockInstaller(const std::filesystem::path& temp, bool fail) {
-    std::vector<voiceinstall::File> list = voiceinstall::files();
+    std::vector<voiceinstall::File> list = voiceinstall::voicevoxFiles();
     for (auto& f : list) f.sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";  // 빈 파일
     voiceinstall::Hooks h;
     h.freeBytes = [](const std::filesystem::path&) { return ~0ull; };
@@ -157,22 +178,37 @@ std::shared_ptr<voiceinstall::Installer> mockInstaller(const std::filesystem::pa
         std::ofstream(to, std::ios::binary);
         for (int i = 0; i < 10; ++i) {
             Sleep(100);
-            if (fail && f.kind == voiceinstall::Kind::Model && i == 5) return "연결이 중간에 끊겼어(" + f.name + "). 다시 시도해.";
+            if (fail && i == 5) return "연결이 중간에 끊겼어(" + f.name + "). 다시 시도해.";
             if (!got(f.bytes / 10)) return "취소했어.";
         }
         return {};
     };
     h.unpack = [](const voiceinstall::File&, const std::filesystem::path&, const std::function<bool()>&) { Sleep(100); return std::string(); };
     h.check = [](const std::filesystem::path&) { Sleep(500); return std::string(); };
-    return std::make_shared<voiceinstall::Installer>(temp / L"Suzune-mock-voice" / L"kokoro", list, h);
+    return std::make_shared<voiceinstall::Installer>(temp / L"Suzune-mock-voice" / L"voicevox", list, h, std::function<void()>(), voiceinstall::kVoicevoxNeededBytes, voiceinstall::kVoicevoxInstalledBytes);
 }
 
 std::string installJson(const voiceinstall::Installer* v) {
     if (!v) return R"({"ok":true,"offer":false})";
     const voiceinstall::Status s = v->status();
     return "{\"ok\":true,\"offer\":true,\"state\":\"" + s.state + "\",\"step\":\"" + jsonEscape(s.step) + "\",\"error\":\"" + jsonEscape(s.error) +
-           "\",\"done\":" + std::to_string(s.done) + ",\"download\":" + std::to_string(v->totalBytes()) + ",\"installed\":" + std::to_string(voiceinstall::kInstalledBytes) +
-           ",\"needed\":" + std::to_string(voiceinstall::kNeededBytes) + ",\"path\":\"" + jsonEscape(v->target().u8string()) + "\"}";
+           "\",\"done\":" + std::to_string(s.done) + ",\"download\":" + std::to_string(v->totalBytes()) + ",\"installed\":" + std::to_string(v->installedBytes()) +
+           ",\"needed\":" + std::to_string(v->neededBytes()) + ",\"path\":\"" + jsonEscape(v->target().u8string()) + "\"}";
+}
+
+// 캐릭터 목록에 목소리 목록을 붙인다(Issue #113). VOICEVOX 를 쓰는 동안 화면은 이 목록에서 고르고 크레딧과 약관 주소를 보인다.
+std::string withVoices(std::string json, bool engine) {
+    if (json.empty() || json.back() != '}') return json;
+    json.pop_back();
+    json += std::string(",\"engine\":") + (engine ? "true" : "false") + ",\"voices\":[";
+    bool first = true;
+    for (const voices::Voice& v : voices::kVoices) {
+        const voices::Speaker* who = voices::speakerOf(v);
+        json += std::string(first ? "" : ",") + "{\"key\":\"" + v.key + "\",\"label\":\"" + jsonEscape(std::string(v.name) + " · " + v.style) + "\",\"gender\":\"" + v.gender +
+                "\",\"credit\":\"" + jsonEscape(who ? who->credit : "") + "\",\"terms\":\"" + jsonEscape(who ? who->terms : "") + "\"}";
+        first = false;
+    }
+    return json + "]}";
 }
 
 // 화면 파일은 이 세 개뿐이다(경로를 받아 파일을 여는 일이 없다). web/ 아래 같은 이름의 파일을 읽는다.
@@ -217,7 +253,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -240,7 +276,11 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
                 const std::string error = characters::setPreset(host.pick, host.userDir, r.body);
-                if (error.empty() && host.speech) host.speech->setVoice(r.body, host.pick.character.tempo);
+                if (error.empty() && host.speech) {
+                    Speaker::Setting now = host.speech->setting();
+                    (voices::find(r.body) ? now.voice : now.preset) = r.body;
+                    host.speech->set(now);
+                }
                 respond(s, 200, json, error.empty() ? std::string(R"({"ok":true})") : "{\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/voice/install") {  // 음성 설치(Issue #103). 본문은 status, start, cancel 중 하나. start 만 네트워크를 쓴다
@@ -253,11 +293,13 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             }
         } else if (r.method == "POST" && r.path == "/api/voice/preview") {  // 고정 문장을 이 PC 에서 합성해 돌려준다. 모델 호출 없음, 화면이 보내는 값은 목록의 목소리 이름뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
-            else if (!characters::validVoice(r.body)) respond(s, 400, json, R"({"ok":false,"error":"목록에 없는 목소리야."})");
+            else if (!characters::validVoice(r.body) && !voices::find(r.body)) respond(s, 400, json, R"({"ok":false,"error":"목록에 없는 목소리야."})");
             else {
                 std::string error = host.speech ? host.speech->unavailable() : std::string("임시 폴더를 쓸 수 없어.");
                 if (error.empty()) {
-                    const SynthResult a = host.speech->speak("こんにちは。これからよろしくね。", r.body, host.pick.character.tempo, [] { return false; });
+                    Speaker::Setting tried = host.speech->setting();  // 빠르기와 억양은 지금 캐릭터의 것
+                    (voices::find(r.body) ? tried.voice : tried.preset) = r.body;
+                    const SynthResult a = host.speech->speak("こんにちは。これからよろしくね。", tried, [] { return false; });
                     if (a.err == SynthResult::Err::None) { respond(s, 200, "audio/wav", a.wav); error.clear(); }
                     else error = a.detail.empty() ? "합성하지 못했어." : a.detail;
                 }
@@ -267,7 +309,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
                 const characters::Catalog catalog = characters::scan(host.builtinDir, host.userDir);  // 요청마다 다시 읽어 새로 넣은 폴더가 보인다
-                if (r.path == "/api/characters") respond(s, 200, json, characters::listJson(catalog, host.pick));
+                if (r.path == "/api/characters") respond(s, 200, json, withVoices(characters::listJson(catalog, host.pick), host.speech && host.speech->usesEngine()));
                 else {
                     const characters::Switch sw = characters::change(cmd, catalog, host.pick, host.settings, r.body, host.restart);
                     restarting = sw.restart;
@@ -362,7 +404,7 @@ static int run(int argc, char** argv) {
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
     std::string chatgptDir;
-    bool checkWebSearch = false, calFake = false, voiceInstallRun = false;
+    bool checkWebSearch = false, calFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
     for (int i = 1; i < argc; ++i) {
@@ -410,6 +452,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--eval-", 0) == 0 && a.find('=') != std::string::npos && a.find('=') > 7 && a.rfind("--eval-instr=", 0) != 0 && a.rfind("--eval-input=", 0) != 0) evalExtra[a.substr(7, a.find('=') - 7)] = a.substr(a.find('=') + 1);
         else if (a.rfind("--eval-instr=", 0) == 0) evalInstr = a.substr(13);
         else if (a.rfind("--eval-input=", 0) == 0) evalInput = a.substr(13);
+        else if (a == "--voice-install-run=kokoro") voiceInstallRun = kokoroInstallRun = true;  // 개발용: 가벼운 음성(Kokoro)의 설치. CI 가 계속 확인한다
         else if (a == "--voice-install-run") voiceInstallRun = true;  // 개발용(Issue #103): 화면 없이 음성을 설치한다. CI 가 깨끗한 PC 에서 처음부터 끝까지 돌린다
         else if (a == "--check-web-search") checkWebSearch = true;  // 개발용: ChatGPT 웹 검색 도구 허용 여부를 한 번 본다(Issue #77)
         else if (a == "--no-open") open = false;
@@ -424,9 +467,17 @@ static int run(int argc, char** argv) {
     }
     if (voiceInstallRun) {
         const std::filesystem::path dir = exeFile().parent_path();
-        const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), layout::around(dir, {}, {}).repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
-        if (!at.installable) { std::printf("설치할 필요가 없거나 설치할 위치가 아니야.\n"); return 2; }
-        voiceinstall::Installer installer(at.runtime, voiceinstall::files(), voiceHooks(dir / L"kokoro" / L"kokoro_worker.py", std::filesystem::temp_directory_path()));
+        std::shared_ptr<voiceinstall::Installer> chosenInstaller;
+        std::filesystem::path installTo;
+        if (kokoroInstallRun) {
+            const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), layout::around(dir, {}, {}).repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
+            if (at.installable) chosenInstaller = std::make_shared<voiceinstall::Installer>(installTo = at.runtime, voiceinstall::files(), voiceHooks(dir / L"kokoro" / L"kokoro_worker.py", std::filesystem::temp_directory_path()));
+        } else {
+            const voicevox::Location at = voicevox::locate(kokoro::envWide(L"SUZUNE_VOICEVOX_DIR"), kokoro::envWide(L"LOCALAPPDATA"));
+            if (at.installable) chosenInstaller = voicevoxInstaller(installTo = at.dir);
+        }
+        if (!chosenInstaller) { std::printf("설치할 필요가 없거나 설치할 위치가 아니야.\n"); return 2; }
+        voiceinstall::Installer& installer = *chosenInstaller;
         const ULONGLONG started = GetTickCount64();
         installer.start();
         std::string last;
@@ -438,7 +489,7 @@ static int run(int argc, char** argv) {
         installer.wait();
         if (st.state != "done") { std::printf("실패: %s\n", st.error.c_str()); return 1; }
         uint64_t size = 0;
-        for (const auto& e : std::filesystem::recursive_directory_iterator(at.runtime)) if (e.is_regular_file()) size += e.file_size();
+        for (const auto& e : std::filesystem::recursive_directory_iterator(installTo)) if (e.is_regular_file()) size += e.file_size();
         std::printf("성공 · 내려받음 %llu 바이트 · 설치 후 %llu 바이트 · %llu초\n", static_cast<unsigned long long>(installer.totalBytes()), static_cast<unsigned long long>(size), (GetTickCount64() - started) / 1000);
         return 0;
     }
@@ -830,16 +881,21 @@ static int run(int argc, char** argv) {
     voice.runtime = std::filesystem::absolute(voice.runtime, pathError);
     voice.worker = exeDir / L"kokoro" / L"kokoro_worker.py";
     voice.outBase = std::filesystem::temp_directory_path(tempError) / "Suzune-dub";  // 음성 파일은 합성 직후 지우고, 폴더는 끝낼 때와 다음 시작 때 지운다
-    std::shared_ptr<kokoro::Kokoro> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다. 작업자는 처음 합성할 때(더빙 켠 캐릭터는 시작할 때) 켠다
-    if (!tempError) speech = std::make_shared<kokoro::Kokoro>(voice);
-    if (speech) speech->setVoice(chosen.character.preset, chosen.character.tempo);
+    // VOICEVOX(Issue #113)가 있으면 그것으로, 없으면 Kokoro 로 말한다. 모의 모드는 환경 변수로 지정한 때만 이 PC 의 VOICEVOX 를 쓴다.
+    const std::wstring vvEnv = kokoro::envWide(L"SUZUNE_VOICEVOX_DIR");
+    const voicevox::Location vvAt = voicevox::locate(vvEnv, mock && vvEnv.empty() ? std::wstring() : kokoro::envWide(L"LOCALAPPDATA"));
+    std::shared_ptr<Speaker> speech;  // 임시 폴더를 알 수 없으면 음성 없이 동작한다. 작업자·엔진은 처음 합성할 때(더빙 켠 캐릭터는 시작할 때) 켠다
+    if (!tempError) {
+        voicevox::Engine::Config engine;
+        engine.dir = vvAt.dir.empty() ? vvAt.dir : std::filesystem::absolute(vvAt.dir, pathError);
+        speech = std::make_shared<Speaker>(std::make_shared<kokoro::Kokoro>(voice), std::make_shared<voicevox::Engine>(engine));
+        speech->set({chosen.character.preset, chosen.character.tempo, chosen.character.voicevox, chosen.character.intonation});
+    }
     host->speech = speech;  // 더빙이 꺼진 캐릭터도 목소리를 들어 볼 수 있다
     characters::attachVoice(*cmd, [&]() -> std::shared_ptr<Synth> { return speech; });
-    if (speech && at.installable) {
-        const std::filesystem::path temp = std::filesystem::temp_directory_path(tempError);
-        if (mock) host->installer = mockInstaller(temp, fail);
-        else host->installer = std::make_shared<voiceinstall::Installer>(voice.runtime, voiceinstall::files(), voiceHooks(voice.worker, temp),
-                                                                         [speech, cmd] { speech->retry(); std::thread([cmd] { cmd->dub.warm(); }).detach(); });
+    if (speech && (mock ? vvEnv.empty() : vvAt.installable)) {
+        if (mock) host->installer = mockInstaller(std::filesystem::temp_directory_path(tempError), fail);
+        else host->installer = voicevoxInstaller(vvAt.dir, [speech, cmd] { speech->retry(); std::thread([cmd] { cmd->dub.warm(); }).detach(); });
     }
     // 아바타 그림: 내장 캐릭터는 저장소 루트의 avatars(설치본은 보지 않는다), 없으면 사용자 폴더의 avatars. 추가한 캐릭터는 자기 폴더. 시작할 때 한 번 읽는다.
     const std::vector<fs::path> avatarDirs = avatarDir.empty() ? places.avatarDirs : std::vector<fs::path>{fs::u8path(avatarDir)};

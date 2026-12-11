@@ -1,0 +1,32 @@
+#pragma once
+// 앱의 목소리(Issue #113): VOICEVOX 가 설치돼 있으면 VOICEVOX, 없으면 전처럼 Kokoro. 설치가 끝나면 다시 켜지 않아도 다음 합성부터 바뀐다.
+#include <memory>
+#include <mutex>
+#include <string>
+#include "voicevox.hpp"
+
+class Speaker : public Synth {
+public:
+    // preset·tempo 는 Kokoro 의 설정, voice·accent 는 VOICEVOX 의 설정이다(캐릭터의 settings.txt). VOICEVOX 도 tempo 를 쓴다.
+    struct Setting { std::string preset, tempo, voice, accent; };
+    Speaker(std::shared_ptr<kokoro::Kokoro> light, std::shared_ptr<voicevox::Engine> engine) : light_(std::move(light)), engine_(std::move(engine)) {}
+
+    bool usesEngine() const { return engine_->installed(); }
+    void set(const Setting& s) { std::lock_guard<std::mutex> lk(m_); setting_ = s; }
+    Setting setting() const { std::lock_guard<std::mutex> lk(m_); return setting_; }
+
+    SynthResult speak(const std::string& japanese, const Setting& s, const std::function<bool()>& stale) {
+        return usesEngine() ? engine_->speak(japanese, voices::params(s.voice, s.preset, s.tempo, s.accent), stale) : light_->speak(japanese, s.preset, s.tempo, stale);
+    }
+    std::string unavailable() override { return usesEngine() ? engine_->unavailable() : light_->unavailable(); }
+    SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) override { return speak(japanese, setting(), stale); }
+    void retry() override { light_->retry(); engine_->retry(); }
+    void warm() override { if (usesEngine()) engine_->warm(); else light_->warm(); }
+    void shutdown() { engine_->shutdown(); light_->shutdown(); }
+
+private:
+    const std::shared_ptr<kokoro::Kokoro> light_;
+    const std::shared_ptr<voicevox::Engine> engine_;
+    mutable std::mutex m_;
+    Setting setting_;
+};

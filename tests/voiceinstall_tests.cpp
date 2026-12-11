@@ -39,6 +39,7 @@ struct Fake {
         h.unpack = [this](const File& f, const fs::path& staging, const std::function<bool()>&) -> std::string {
             if (f.name == unpackFails) return "압축을 풀지 못했어.";
             if (f.kind == Kind::Python) write(staging / L"python" / L"python.exe", "exe");
+            if (f.kind == Kind::Engine) write(staging / L"run.exe", "exe");
             return {};
         };
         h.check = [this](const fs::path& runtime) {
@@ -250,6 +251,27 @@ int main() {
             total += f.bytes;
         }
         CHECK(total < 230000000 && voiceinstall::kNeededBytes > total + voiceinstall::kInstalledBytes);
+    }
+
+    // Issue #113 VV-01: VOICEVOX 는 공식 릴리스 하나를 받아 설치 폴더에 통째로 푼다. 파이썬 폴더는 만들지 않는다
+    {
+        const std::vector<File> engine = voiceinstall::voicevoxFiles();
+        CHECK(engine.size() == 1 && engine[0].kind == Kind::Engine && engine[0].sha256.size() == 64);
+        CHECK(engine[0].url.rfind("https://github.com/VOICEVOX/voicevox_engine/releases/download/", 0) == 0);
+        CHECK(voiceinstall::kVoicevoxNeededBytes > engine[0].bytes + voiceinstall::kVoicevoxInstalledBytes);
+        std::vector<File> fakeEngine = {{"engine.vvpp", "https://x/engine.vvpp", "", 0, Kind::Engine, ""}};
+        write(root / L"hash", "body:engine.vvpp");
+        fakeEngine[0].sha256 = voiceinstall::sha256File(root / L"hash"); fakeEngine[0].bytes = 16;
+        const fs::path vv = root / L"Suzune" / L"voicevox";
+        Fake fake;
+        { Fake low; low.free = 100; voiceinstall::Hooks h = low.hooks(); h.check = [](const fs::path&) { return std::string(); };
+          Installer v(vv, fakeEngine, h, {}, 200, 150); v.start();
+          CHECK(finish(v).state == "failed" && low.fetched.empty() && v.neededBytes() == 200 && v.installedBytes() == 150); }
+        voiceinstall::Hooks h = fake.hooks();
+        h.check = [](const fs::path& dir) { return fs::exists(dir / L"run.exe") && !fs::exists(dir / L"download") ? std::string() : std::string("엔진이 없어"); };
+        Installer v(vv, fakeEngine, h, {}, 200, 150);
+        v.start();
+        CHECK(finish(v).state == "done" && fs::exists(vv / L"run.exe") && !fs::exists(vv / L"python") && !fs::exists(vv / L"models") && !fs::exists(fs::path(vv) += L".partial"));
     }
 
     fs::remove_all(root);

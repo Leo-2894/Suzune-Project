@@ -280,6 +280,13 @@ int wmain(int argc, wchar_t** argv) {
         { ch::Pick none; none.choose = true; CHECK(!ch::setPreset(none, user, "male-low").empty()); }
         CHECK(!ch::setPreset(ch::pick(before, "없는이름", {}), user, "male-low").empty() && ch::scan(builtin, user).find("garam")->preset == "male-low");
         for (const char* id : {"female-high", "female-mid", "female-low", "male-high", "male-mid", "male-low"}) CHECK(ch::validVoice(id));
+        // Issue #113 VV-04: 성별이 같은 것 가운데 태도, 그다음 높낮이. 캐릭터 이름은 보지 않는다
+        CHECK(voices::pick("female", "high", "lively") == "hau" && voices::pick("female", "high", "childish") == "zunda" && voices::pick("female", "mid", "rough") == "metan-tsun");
+        CHECK(voices::pick("female", "", "") == "metan" && voices::pick("male", "", "") == "rito" && voices::pick("male", "low", "rough") == "rito-serious" && voices::pick("", "high", "lively").empty());
+        CHECK(std::string(voices::resolve("", "female-low").key) == "sora" && std::string(voices::resolve("", "").key) == "metan" && std::string(voices::resolve("himari", "male-low").key) == "himari" && std::string(voices::resolve("robot", "").key) == "metan");
+        { const voices::Params p = voices::params("rito", "", "fast", "small"); CHECK(p.style == 99 && p.speed == 1.15 && p.intonation == 0.7); const voices::Params d = voices::params("", "", "", ""); CHECK(d.style == 2 && d.speed == 1.0 && d.intonation == 1.0); }
+        { size_t female = 0, male = 0; for (const auto& s : voices::kSpeakers) for (const auto& v : voices::kVoices) if (std::string(v.name) == s.name) { (std::string(v.gender) == "female" ? female : male) += 1; break; }
+          CHECK(female >= 4 && male >= 3); for (const auto& v : voices::kVoices) CHECK(voices::speakerOf(v) && !ch::validVoice(v.key)); }  // VV-03
         write(user / L"garam" / L"settings.txt", "voice=robot\ntempo=warp\n");
         CHECK(ch::scan(builtin, user).find("garam")->preset.empty() && ch::scan(builtin, user).find("garam")->tempo.empty());
         write(user / L"garam" / L"settings.txt", "voice=female-low\ntempo=slow\n");

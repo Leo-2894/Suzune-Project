@@ -60,6 +60,7 @@ add_custom_command(TARGET suzune POST_BUILD
 enable_testing()
 # 일본어 더빙: 번역 호출·취소·실패 구분과 작업자 프로세스. 가짜 HTTP 계층과 가짜 작업자(이 검사 실행 파일 자신)만 쓴다. 실제 호출·실제 런타임 없음.
 add_executable(dub_tests tests/dub_tests.cpp)
+target_link_libraries(dub_tests PRIVATE ws2_32 winhttp)
 target_compile_definitions(dub_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt")
 add_test(NAME dub_tests COMMAND dub_tests)
 set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)

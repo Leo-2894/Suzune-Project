@@ -1,4 +1,5 @@
 // 일본어 더빙(Issue #56) 검사. 가짜 HTTP 계층, 가짜 합성기, 가짜 작업자(--fake-worker 로 띄운 이 실행 파일)만 쓴다. 실제 호출·실제 런타임 없음.
+#include "../src/voicevox.hpp"  // winsock2.h 가 windows.h 보다 먼저여야 한다
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -391,6 +392,49 @@ int main(int argc, char** argv) {
         }
         { kokoro::Kokoro::Config cfg; cfg.runtime = root / L"none"; cfg.worker = root / L"none.py"; cfg.outBase = root / L"out"; kokoro::Kokoro k(cfg); k.warm(); CHECK(k.starts() == 0); }
         fs::remove_all(root, ec);
+    }
+
+    // Issue #113 VOICEVOX: 가짜 HTTP 와 아무 일도 안 하는 가짜 엔진 프로세스만 쓴다
+    {
+        using E = SynthResult::Err;
+        CHECK(voicevox::urlEncode("a b&=\xE3\x81\x82") == "a%20b%26%3D%E3%81%82");
+        std::string q = "{\"speedScale\":1.0,\"pitchScale\":0.0,\"intonationScale\":1.0}";
+        CHECK(voicevox::setNumber(q, "speedScale", 1.15) && voicevox::setNumber(q, "intonationScale", 0.75) && has(q, "\"speedScale\":1.15") && has(q, "\"intonationScale\":0.75}") && !voicevox::setNumber(q, "none", 1));
+        CHECK(!voicevox::locate(L"C:\\x", L"C:\\y").installable && voicevox::locate(L"C:\\x", L"C:\\y").dir == L"C:\\x");
+        CHECK(voicevox::locate(L"", L"C:\\no-such-dir").installable && voicevox::locate(L"", L"").dir.empty());
+        CHECK(voicevox::freePort() != 0);
+
+        std::vector<std::string> paths; std::string sent; int synthStatus = 200;
+        voicevox::Engine::Config c;
+        c.command = L"C:\\Windows\\System32\\ping.exe -n 60 127.0.0.1";
+        c.http = [&](const wchar_t*, const std::string& path, const std::string& body) {
+            paths.push_back(path);
+            HttpResponse r; r.err = HttpResponse::Err::None; r.status = 200;
+            if (path.rfind("/audio_query", 0) == 0) r.body = "{\"speedScale\":1.0,\"intonationScale\":1.0}";
+            else if (path.rfind("/synthesis", 0) == 0) { sent = body; r.status = synthStatus; r.body = "RIFF" + std::string(60, 'x'); }
+            return r;
+        };
+        voicevox::Engine engine(c);
+        const auto never = [] { return false; };
+        CHECK(engine.speak("あ", {}, [] { return true; }).err == E::Cancelled && paths.empty());
+        const SynthResult ok = engine.speak("あ", {40, 1.15, 1.3}, never);
+        CHECK(ok.err == E::None && ok.wav.rfind("RIFF", 0) == 0 && engine.port() != 0);
+        CHECK(paths.size() == 3 && paths[0] == "/version" && paths[1] == "/audio_query?speaker=40&text=%E3%81%82" && paths[2] == "/synthesis?speaker=40");
+        CHECK(has(sent, "\"speedScale\":1.15") && has(sent, "\"intonationScale\":1.30"));
+        synthStatus = 500;
+        for (int i = 0; i < 3; ++i) CHECK(engine.speak("あ", {}, never).err == E::Failed);
+        CHECK(!engine.unavailable().empty() && engine.speak("あ", {}, never).err == E::Missing);
+        engine.retry(); synthStatus = 200;
+        CHECK(engine.unavailable().empty() && engine.speak("あ", {}, never).err == E::None);
+        engine.shutdown();
+        CHECK(engine.speak("あ", {}, never).err == E::Cancelled);
+
+        voicevox::Engine::Config dies; dies.command = L"C:\\Windows\\System32\\cmd.exe /c exit 1"; dies.startupMs = 5000;
+        dies.http = [](const wchar_t*, const std::string&, const std::string&) { Sleep(300); return HttpResponse(); };
+        voicevox::Engine dead(dies);
+        CHECK(dead.speak("あ", {}, never).err == E::Failed && !dead.unavailable().empty());  // 시작 실패는 바로 끈다
+        voicevox::Engine::Config none; none.dir = L"C:\\no-such-dir";
+        CHECK(!voicevox::Engine(none).installed() && voicevox::Engine(none).speak("あ", {}, never).err == E::Missing);
     }
 
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
