@@ -596,6 +596,12 @@ int main() {
             reset(); m1 = no + memo1; m2 = no + memo2; o = g.create("없는인물\n가상의 작품"); CHECK(!o.ok && has(o.error, "확인하지 못") && calls == 6 && !files("없는인물"));  // LC-05: 항목이 많아도 못 찾았다면 만들지 않는다
             reset(); cr = "## 정체성\n- 하나 | https://a.test/x | 약함\n- 둘 | https://a.test/x | 약함\n- 셋 | https://b.test/y | 약함\n"; m1 = yes + memo1; o = g.create("한분야\n가상의 작품"); CHECK(!o.ok && has(o.error, "자료 부족") && !files("한분야"));
             reset(); m1 = yes + memo1; m2 = no + memo2; o = g.create("한쪽확인\n가상의 작품"); CHECK(o.ok && !o.sparse && calls == 6 && !has(read("한쪽확인", L"sources.txt"), notice));  // LC-07: 자료가 충분하면 전처럼 6회
+            // 만들 수 있는 처음 자료는 만들 수 없는 재조사 자료로 바뀌지 않는다: ① 항목은 늘었지만 한 분야 ② 처음은 모두 약함, 다시 찾은 것은 본문 하나
+            reset(); crFirst = few; cr = "## 정체성\n- 하나 | https://a.test/x | 약함\n- 둘 | https://a.test/x | 약함\n- 셋 | https://b.test/y | 약함\n- 넷 | https://b.test/y | 약함\n"; m1 = yes + memo1; o = g.create("분야줄음\n가상의 작품");
+            CHECK(o.ok && o.sparse && files("분야줄음"));
+            reset(); crFirst = "## 정체성\n- 하나 | https://a.test/x | 약함\n- 둘 | https://b.test/y | 약함\n## 성향\n- 셋 | https://a.test/x | 약함\n- 넷 | https://b.test/y | 약함\n## 말투\n- 다섯 | https://a.test/x | 약함\n";
+            cr = "## 정체성\n- 하나뿐 | https://a.test/x https://b.test/y | 본문\n"; m1 = yes + memo1; o = g.create("본문하나\n가상의 작품");
+            CHECK(o.ok && o.sparse && files("본문하나"));
             std::string t1, t2; CHECK(generator::readInstructions(g.promptDir / "gen-research-1.txt", t1) && generator::readInstructions(g.promptDir / "gen-research-2.txt", t2));
             for (const std::string& t : {t1, t2}) CHECK(has(t, "원어 표기") && has(t, "영어") && has(t, "## 확인") && has(t, "확인 안 됨"));  // LC-02
         }

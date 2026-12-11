@@ -554,17 +554,20 @@ struct Generator {
         if (!gather(false, memo1, memo2)) return false;
         Verified v;
         bool full = crossCheck(memo1, memo2, cross, v, why), researched = true;
+        const auto enoughFor = [](const Verified& x) { return x.items.size() >= kSparseUsable && x.fields >= kSparseFields; };
         if (!full || v.strong == 0 || (seen.denied && !seen.found)) {  // 모자라거나 본문 0개거나 못 찾았다: 한 번만 다시 조사한다
             stats.retried = true;
             std::string again1, again2, unused;
             if (gather(true, again1, again2)) {
                 Verified v2;
                 const bool full2 = crossCheck(again1, again2, cross, v2, unused);
-                if ((full2 && !full) || (full2 == full && ((v2.strong > 0 && v.strong == 0) || (!full && v2.items.size() > v.items.size())))) { v = std::move(v2); memo1 = std::move(again1); memo2 = std::move(again2); full = full2; }
+                // 등급(충분 2 > 자료 적음 1 > 못 만듦 0)이 먼저다. 같은 등급일 때만 본문 유무와 항목 수로 고른다
+                const int tier = full ? 2 : enoughFor(v), tier2 = full2 ? 2 : enoughFor(v2);
+                if (tier2 > tier || (tier2 == tier && ((v2.strong > 0 && v.strong == 0) || (!full && v2.items.size() > v.items.size())))) { v = std::move(v2); memo1 = std::move(again1); memo2 = std::move(again2); full = full2; }
             } else researched = false;
             // 다시 조사가 실패해도 처음 자료로 만들 수 있으면 만든다. 만들 수 없으면 ask 가 채운 실패 이유가 남는다
         }
-        const bool enough = v.items.size() >= kSparseUsable && v.fields >= kSparseFields;
+        const bool enough = enoughFor(v);
         stats.sparse = !full && enough && seen.found;
         const bool denied = seen.denied && !seen.found;
         const bool usable = !denied && (full || stats.sparse);
