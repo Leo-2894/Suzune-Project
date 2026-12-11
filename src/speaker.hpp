@@ -15,11 +15,12 @@ public:
     void set(const Setting& s) { std::lock_guard<std::mutex> lk(m_); setting_ = s; }
     Setting setting() const { std::lock_guard<std::mutex> lk(m_); return setting_; }
 
-    SynthResult speak(const std::string& japanese, const Setting& s, const std::function<bool()>& stale) {
-        return usesEngine() ? engine_->speak(japanese, voices::params(s.voice, s.preset, s.tempo, s.accent), stale) : light_->speak(japanese, s.preset, s.tempo, stale);
+    SynthResult speak(const std::string& japanese, const Setting& s, const std::function<bool()>& stale, const std::string& emotion = {}) {
+        return usesEngine() ? engine_->speak(japanese, voices::params(s.voice, s.preset, s.tempo, s.accent, emotion), stale) : light_->speak(japanese, s.preset, voices::tempoFor(s.tempo, emotion), stale);
     }
     std::string unavailable() override { return usesEngine() ? engine_->unavailable() : light_->unavailable(); }
     SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) override { return speak(japanese, setting(), stale); }
+    SynthResult speakAs(const std::string& japanese, const std::string& emotion, const std::function<bool()>& stale) override { return speak(japanese, setting(), stale, emotion); }
     void retry() override { light_->retry(); engine_->retry(); }
     void warm() override { if (usesEngine()) engine_->warm(); else light_->warm(); }
     void shutdown() { engine_->shutdown(); light_->shutdown(); }

@@ -47,8 +47,8 @@ inline bool setNumber(std::string& json, const char* name, double value) {
     if (at == std::string::npos) return false;
     const size_t from = at + key.size(), to = json.find_first_of(",}", from);
     if (to == std::string::npos) return false;
-    const int hundredths = static_cast<int>(value * 100 + 0.5);  // 로캘과 무관하게 소수점은 '.'
-    json.replace(from, to - from, std::to_string(hundredths / 100) + "." + std::to_string(hundredths / 10 % 10) + std::to_string(hundredths % 10));
+    const int hundredths = static_cast<int>((value < 0 ? -value : value) * 100 + 0.5);  // 로캘과 무관하게 소수점은 '.'
+    json.replace(from, to - from, (value < 0 && hundredths ? "-" : "") + std::to_string(hundredths / 100) + "." + std::to_string(hundredths / 10 % 10) + std::to_string(hundredths % 10));
     return true;
 }
 
@@ -107,7 +107,7 @@ public:
         const std::string speaker = "speaker=" + std::to_string(p.style);
         const HttpResponse q = call(L"POST", "/audio_query?" + speaker + "&text=" + urlEncode(japanese), "", cfg_.synthMs);
         std::string query = q.body;
-        if (q.err == HttpResponse::Err::None && q.status == 200 && setNumber(query, "speedScale", p.speed) && setNumber(query, "intonationScale", p.intonation)) {
+        if (q.err == HttpResponse::Err::None && q.status == 200 && setNumber(query, "speedScale", p.speed) && setNumber(query, "intonationScale", p.intonation) && (p.pitch == 0.0 || setNumber(query, "pitchScale", p.pitch))) {
             const HttpResponse w = call(L"POST", "/synthesis?" + speaker, query, cfg_.synthMs);
             if (w.err == HttpResponse::Err::None && w.status == 200 && w.body.size() > 44 && w.body.compare(0, 4, "RIFF") == 0 && w.body.size() <= kokoro::kMaxWavBytes) {
                 failures_ = 0; r.wav = w.body; return r;
