@@ -581,7 +581,24 @@ int main() {
         }
         // 자료 부족(교차 검증 뒤 쓸 만한 항목이 모자람): 작성 호출 없이 끝난다
         reset(); cr = "## 정체성\n- 하나뿐 | https://a.test/x https://b.test/y | 본문\n"; o = g.create("부족\n가상의 작품");
-        CHECK(!o.ok && has(o.error, "자료 부족") && calls == 3 && !files("부족"));
+        CHECK(!o.ok && has(o.error, "자료 부족") && has(o.error, "원어") && calls == 6 && !files("부족"));  // Issue #115: 한 번 더 조사하고, 다시 해 볼 방법을 알린다
+        {   // Issue #115: 자료가 적어도 그 작품의 그 인물이라는 확인이 있으면 만들고 알린다. 확인이 없거나 못 찾았다고 하면 만들지 않는다
+            const std::string few = "## 정체성\n- 하나 | https://a.test/x | 약함\n- 둘 | https://a.test/x https://b.test/y | 본문\n## 말투\n- 셋 | https://b.test/y | 약함\n";
+            const std::string yes = "## 확인\n- 원어 표기: ほし / さくひん | https://a.test/x | 확인됨\n", no = "## 확인\n- 찾지 못함 | - | 확인 안 됨\n";
+            auto read = [&](const std::string& id, const wchar_t* file) { std::ifstream f(users / fs::u8path(id) / file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+            auto input = [&](size_t i) { json::Value b; json::parse(bodies[i], b); return b.get("input")->items[0].str("content"); };
+            const char* notice = "자료가 적어 일부만 반영했어";
+            reset(); cr = few; m1 = yes + memo1; o = g.create("적은자료\n가상의 작품");
+            CHECK(o.ok && o.sparse && calls == 9 && stepsSeen == std::vector<int>({1, 2, 3, 1, 2, 3, 9, 4, 5}));
+            CHECK(bodies.size() == 9 && !has(input(0), "[다시 조사]") && has(input(3), "[다시 조사]") && has(input(4), "[다시 조사]") && has(input(7), "[자료가 적다]"));
+            CHECK(has(read("적은자료", L"sources.txt"), notice) && has(read("적은자료", L"persona.txt"), notice));
+            reset(); cr = few; o = g.create("확인없음\n가상의 작품"); CHECK(!o.ok && has(o.error, "확인") && has(o.error, "원어") && calls == 6 && !files("확인없음"));
+            reset(); m1 = no + memo1; m2 = no + memo2; o = g.create("없는인물\n가상의 작품"); CHECK(!o.ok && has(o.error, "확인하지 못") && calls == 6 && !files("없는인물"));  // LC-05: 항목이 많아도 못 찾았다면 만들지 않는다
+            reset(); cr = "## 정체성\n- 하나 | https://a.test/x | 약함\n- 둘 | https://a.test/x | 약함\n- 셋 | https://b.test/y | 약함\n"; m1 = yes + memo1; o = g.create("한분야\n가상의 작품"); CHECK(!o.ok && has(o.error, "자료 부족") && !files("한분야"));
+            reset(); m1 = yes + memo1; m2 = no + memo2; o = g.create("한쪽확인\n가상의 작품"); CHECK(o.ok && !o.sparse && calls == 6 && !has(read("한쪽확인", L"sources.txt"), notice));  // LC-07: 자료가 충분하면 전처럼 6회
+            std::string t1, t2; CHECK(generator::readInstructions(g.promptDir / "gen-research-1.txt", t1) && generator::readInstructions(g.promptDir / "gen-research-2.txt", t2));
+            for (const std::string& t : {t1, t2}) CHECK(has(t, "원어 표기") && has(t, "영어") && has(t, "## 확인") && has(t, "확인 안 됨"));  // LC-02
+        }
         // 형식이 어긋난 조사 메모(출처 없는 줄뿐)도 같은 이유로 끝난다
         reset(); cr = "## 정체성\n- 출처 없는 줄 | - | 본문\n"; o = g.create("무출처\n가상의 작품"); CHECK(!o.ok && has(o.error, "자료 부족") && calls == 6 && !files("무출처"));  // MA-11: 근거 0개라 한 번 다시 조사했다
         {   // MA-11: 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 조사를 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다

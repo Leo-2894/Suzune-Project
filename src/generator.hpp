@@ -2,6 +2,7 @@
 // 기초 인격 자동 생성(Issue #79, 다단계 Issue #83): 캐릭터 이름·작품명으로 사용자가 고른 공급자의 내장 웹 검색을 써서 characters/<이름>/persona.txt 와 sources.txt 를 만든다.
 // 단계: ① 조사 1(공식 자료) ② 조사 2(공개 위키·해설·인터뷰) ③ 교차 검증 ④ 일본어 말투 조사 ⑤ 작성 ⑥ 자체 점검. 호출은 6~7회이고 실패하면 파일을 남기지 않는다.
 // 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 ①~③을 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다(Issue #97, 이때는 최대 10회).
+// 항목이 모자라도 같은 때에 검색 방법을 바꿔 다시 한다(Issue #115). 그래도 모자라면, 그 작품의 그 인물이라는 확인이 있고 항목 3개·2분야 이상일 때만 만들고 자료가 적다고 알린다. 조사가 못 찾았다고만 하면 만들지 않는다.
 // ④(Issue #99)는 dub 구역의 근거다. 실패하거나 본문 항목이 0개면 다시 하지 않고 만들되, 말투를 추정했다고 화면 응답에 알린다.
 // 지시문은 캐릭터와 무관한 고정 파일(prompts/gen-*.txt, persona-generator.txt)이다. 요청에 넣는 값은 이름·작품명과 앞 단계의 메모뿐이다(기억·대화·기준본·평가 체크리스트 없음).
 // 근거 검사(출처 둘 이상 사이트면 본문, 하나면 약함, 엇갈리면 제외)와 점검(인용·줄거리·미성년·크기)은 앱 코드가 한다. 다른 공급자로 바꾸지 않고 실패한 호출을 다시 보내지 않는다(본문 0개일 때의 재조사는 예외).
@@ -31,6 +32,10 @@ constexpr const char* kSourcesFile = "sources.txt";
 constexpr int kSteps = 6, kMaxCalls = 10;  // 기본 6 + 둘째 점검 1 + 본문 0개일 때의 재조사 3
 constexpr const char* kUngrounded = "검색 근거 없이 모델의 기억으로 만들었다(두 곳 이상의 출처가 받쳐 주는 항목이 0개). 원작과 다를 수 있다.";
 constexpr size_t kMaxMemoBytes = 24 * 1024, kMaxPersonaBytes = 20000, kMinUsable = 8, kMinFields = 5;
+constexpr size_t kSparseUsable = 3, kSparseFields = 2;  // Issue #115: 확인된 인물은 이만큼이면 만들고 자료가 적다고 알린다
+constexpr const char* kSparse = "자료가 적어 일부만 반영했어. 출처가 받쳐 주는 항목이 적고, 없는 부분은 지어내서 채우지 않았어.";
+constexpr const char* kRetryNote = "\n\n[다시 조사] 앞선 조사에서 자료가 모자랐다. 검색 방법을 바꾼다: 원어 표기의 다른 적기(한자·가나·로마자·별명), 작품의 등장인물 목록과 작품 소개, 팬 위키, 해설·감상 글을 새 검색어로 찾는다.";
+constexpr const char* kRetryHint = " 다시 해 보려면 작품명에 원어 제목을 함께 적거나(예: 한국어 제목 (원어 제목)), 이름이나 작품명을 다른 표기로 적어 봐.";
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
 constexpr const char* kSpeechFields[11] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기", "상징 표현", "말하는 태도", "억양"};
 constexpr int kStyleFields = 5;  // 뒤의 것들은 목소리 특징(Issue #101·#113)과 상징 표현: 말투 목록·근거 수에 넣지 않는다
@@ -44,7 +49,7 @@ constexpr int kAttitudeField = 9, kAccentField = 10;  // Issue #113: VOICEVOX �
 constexpr int kPhraseField = 8;  // 상징 표현(Issue #109): 말투 근거 수와 작성 요청에 넣지 않고 앱이 dub 구역에 직접 붙인다
 constexpr size_t kMaxPhrases = 5, kMaxPhraseChars = 20, kMaxWhenChars = 30;
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false, tempoGuessed = false; std::string defaulted; };  // defaulted: 기본값을 쓴 목소리 항목. tempoGuessed: 빠르기를 근거 없이 작성 단계가 골랐다
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false, tempoGuessed = false, sparse = false; std::string defaulted; };  // defaulted: 기본값을 쓴 목소리 항목. tempoGuessed: 빠르기를 근거 없이 작성 단계가 골랐다
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -244,7 +249,10 @@ inline std::string speechText(const Speech& s, bool withUrls) {
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false, sparse = false; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found; };
+inline std::string shortage(const Verified& v) {
+    return "자료 부족: 출처가 받쳐 주는 항목이 " + std::to_string(v.items.size()) + "개(필요 " + std::to_string(kSparseUsable) + "개 이상), 채워진 분야가 " + std::to_string(v.fields) + "개(필요 " + std::to_string(kSparseFields) + "개 이상)뿐이라 인격을 만들지 않았어.";
+}
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -266,15 +274,17 @@ inline bool crossCheck(const std::string& memo1, const std::string& memo2, const
     }
     for (bool b : seen) v.fields += b;
     if (v.items.size() < kMinUsable || v.fields < kMinFields) {
-        why = "자료 부족: 출처가 받쳐 주는 항목이 " + std::to_string(v.items.size()) + "개(필요 " + std::to_string(kMinUsable) + "개 이상), 채워진 분야가 " + std::to_string(v.fields) + "개(필요 " + std::to_string(kMinFields) + "개 이상)뿐이라 인격을 만들지 않았어.";
+        why = shortage(v);
         return false;
     }
     return true;
 }
 
 // 작성 단계 입력: 이름·작품명과 검증된 메모(주소 없음). 약한 항목은 표시한다.
-inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v, const Speech& speech) {
-    std::string s = userText(name, work) + "\n\n[검증된 메모]\n";
+inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v, const Speech& speech, bool sparse = false) {
+    std::string s = userText(name, work);
+    if (sparse) s += "\n\n[자료가 적다] 확인된 자료가 이것뿐이다. 메모에 없는 설정·과거·관계·취향·능력은 쓰지 마. 문장 수 기준을 채우려고 사실을 늘리지 말고, 메모에 없는 말투와 행동은 확정하지 말고 \"대개 …한다\"는 무난한 경향으로만 써.";
+    s += "\n\n[검증된 메모]\n";
     for (int k = 0; k < 7; ++k) {
         s += std::string("## ") + kFields[k] + "\n"; bool any = false;
         for (const Item& it : v.items) if (it.field == k) { s += "- (" + it.mark + ") " + it.text + "\n"; any = true; }
@@ -324,6 +334,19 @@ inline std::vector<Section> sectionsOf(const std::string& text) {
     return out;
 }
 inline bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+// 조사 메모의 "## 확인" 구역(Issue #115). found: 그 작품의 그 인물이라고 나온 주소가 있다. denied: 찾지 못했다고 적었다
+struct Seen { bool found = false, denied = false; };
+inline void readSeen(const std::string& memo, Seen& seen) {
+    bool in = false;
+    for (size_t pos = 0; pos <= memo.size();) {
+        size_t end = memo.find('\n', pos); if (end == std::string::npos) end = memo.size();
+        const std::string t = trim(memo.substr(pos, end - pos)); pos = end + 1;
+        if (t.rfind("## ", 0) == 0) { in = trim(t.substr(3)) == "확인"; continue; }
+        if (!in || t.rfind("- ", 0) != 0) continue;
+        if (has(t, "확인 안 됨")) seen.denied = true;
+        else if (has(t, "확인됨") && (has(t, "https://") || has(t, "http://"))) seen.found = true;
+    }
+}
 // 상징 표현을 dub 구역 끝에 붙인다. 작성 모델을 거치지 않아 표현이 바뀌거나 빠지지 않는다
 inline std::string appendPhrases(const std::string& persona, const std::vector<Phrase>& phrases) {
     const size_t dub = persona.find("== dub ==");
@@ -516,32 +539,40 @@ struct Generator {
         const std::string who = userText(name, work);
         std::string memo1, memo2, cross, draft;
         stats = GenStats(); phrases.clear(); speechError.clear();
-        // ①~③. again 이면 같은 지시문으로 한 번 더 한다(진행 표시의 이름만 다르다).
+        // ①~③. again 이면 검색 방법을 바꾸라는 말을 덧붙여 한 번 더 하고, 교차 검증에는 처음 메모까지 함께 넘긴다.
+        Seen seen;
         auto gather = [&](bool again, std::string& m1, std::string& m2) {
-            if (!ask(1, again ? "자료 다시 조사 1/6 · 공식 자료" : "자료 조사 1/6 · 공식 자료", true, p1, who, m1)) return false;
-            if (!ask(2, again ? "자료 다시 조사 2/6 · 해설·인터뷰" : "자료 조사 2/6 · 해설·인터뷰", true, p2, who, m2)) return false;
+            const std::string text = again ? who + kRetryNote : who;
+            if (!ask(1, again ? "자료 다시 조사 1/6 · 공식 자료" : "자료 조사 1/6 · 공식 자료", true, p1, text, m1)) return false;
+            if (!ask(2, again ? "자료 다시 조사 2/6 · 해설·인터뷰" : "자료 조사 2/6 · 해설·인터뷰", true, p2, text, m2)) return false;
             if (m1.size() > kMaxMemoBytes) m1.resize(kMaxMemoBytes);
             if (m2.size() > kMaxMemoBytes) m2.resize(kMaxMemoBytes);
+            readSeen(m1, seen); readSeen(m2, seen);
+            if (again) { m1 = memo1 + "\n" + m1; m2 = memo2 + "\n" + m2; }
             return ask(3, "교차 검증 3/6", false, pc, who + "\n\n[메모 1]\n" + m1 + "\n\n[메모 2]\n" + m2, cross);
         };
         if (!gather(false, memo1, memo2)) return false;
         Verified v;
-        bool crossOk = crossCheck(memo1, memo2, cross, v, why);
-        if (v.strong == 0) {  // 본문 0개: 검색이 약했거나 없었다. 한 번만 다시 조사한다
+        bool full = crossCheck(memo1, memo2, cross, v, why), researched = true;
+        if (!full || v.strong == 0 || (seen.denied && !seen.found)) {  // 모자라거나 본문 0개거나 못 찾았다: 한 번만 다시 조사한다
             stats.retried = true;
-            std::string again1, again2, againWhy;
+            std::string again1, again2, unused;
             if (gather(true, again1, again2)) {
                 Verified v2;
-                const bool ok2 = crossCheck(again1, again2, cross, v2, againWhy);
-                if (ok2 && (v2.strong > 0 || !crossOk)) { v = std::move(v2); memo1 = std::move(again1); memo2 = std::move(again2); crossOk = true; }
-                else if (!crossOk) why = againWhy.empty() ? why : againWhy;
-            }
-            // 다시 조사가 실패해도 처음 자료가 문턱을 넘었으면 그것으로 만든다(ask 가 why 를 채웠고, 처음 자료가 모자랐다면 그 실패 이유가 남는다)
+                const bool full2 = crossCheck(again1, again2, cross, v2, unused);
+                if ((full2 && !full) || (full2 == full && ((v2.strong > 0 && v.strong == 0) || (!full && v2.items.size() > v.items.size())))) { v = std::move(v2); memo1 = std::move(again1); memo2 = std::move(again2); full = full2; }
+            } else researched = false;
+            // 다시 조사가 실패해도 처음 자료로 만들 수 있으면 만든다. 만들 수 없으면 ask 가 채운 실패 이유가 남는다
         }
+        const bool enough = v.items.size() >= kSparseUsable && v.fields >= kSparseFields;
+        stats.sparse = !full && enough && seen.found;
+        const bool denied = seen.denied && !seen.found;
+        const bool usable = !denied && (full || stats.sparse);
+        if (!usable && (researched || full)) why = (denied ? std::string("그 작품에서 그 캐릭터를 확인하지 못해 만들지 않았어.") : enough ? std::string("그 작품의 그 캐릭터가 맞는지 확인할 자료를 찾지 못해 만들지 않았어.") : shortage(v)) + kRetryHint;
         stats.memo1 = parseMemo(memo1).size(); stats.memo2 = parseMemo(memo2).size();
         stats.strong = v.strong; stats.weak = v.weak; stats.fields = v.fields;
         { std::vector<std::string> hs; for (const Item& it : v.items) for (const auto& u : it.urls) { const std::string h = hostOf(u); if (std::find(hs.begin(), hs.end(), h) == hs.end()) hs.push_back(h); } stats.hosts = hs.size(); }
-        if (!crossOk) return false;
+        if (!usable) return false;
         // ④ 실패해도 계속한다(why 는 뒤 단계가 실패하면 덮어쓴다). 다시 하지 않는다
         Speech speech;
         { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); speech = parseSpeech(std::move(raw)); } else speechError = why; }
@@ -555,7 +586,7 @@ struct Generator {
             stats.found += std::string(kSpeechFields[field]) + "\t" + word + "\t" + std::to_string(trait->urls.size()) + "\n";
         }
         stats.found += "상징 표현\t" + std::to_string(speech.phrases.size()) + "개\t-\n";
-        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech), draft)) return false;
+        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech, stats.sparse), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
         std::vector<Finding> findings = draftOk ? lintDetail(cur) : std::vector<Finding>{Finding(err)};
@@ -619,7 +650,7 @@ struct Generator {
 
         const bool created = !fs::exists(dir, ec);
         fs::create_directories(dir, ec);
-        const std::string warn = ungrounded ? std::string("# 주의: ") + kUngrounded + "\n" : std::string();
+        const std::string warn = (stats.sparse ? std::string("# 주의: ") + kSparse + "\n" : std::string()) + (ungrounded ? std::string("# 주의: ") + kUngrounded + "\n" : std::string());
         std::string list = "# 자동 생성(Issue #79, 다단계 Issue #83)에 참고한 출처. 작품: " + work + "\n" + warn;
         for (const Phrase& ph : phrases) { list += "# 상징 표현: " + ph.text + " (" + ph.when + ")"; for (const auto& u : ph.urls) list += " " + u; list += "\n"; }
         for (const auto& u : urls) list += u + "\n";
@@ -633,7 +664,7 @@ struct Generator {
             fs::remove(personaPath, ec); fs::remove(sourcesPath, ec); cleanup(dir, created);
             return fail(500, "저장한 인격 파일을 다시 읽지 못해 지웠어.");
         }
-        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded; o.speechGuessed = stats.speechStrong == 0;
+        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded; o.sparse = stats.sparse; o.speechGuessed = stats.speechStrong == 0;
         // 목소리(Issue #101). 저장하지 못하면 지금 목소리로 말하므로 못 찾은 것과 같이 알린다
         const fs::path settings = characters::characterSettings(userDir, made->id);
         o.voiceUnknown = stats.voice.empty() || !characters::writeSetting(settings, "voice", stats.voice);

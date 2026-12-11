@@ -680,6 +680,7 @@ public:
         return ok;
     }
 
+    std::function<void(const std::string& body)> onResponse;  // 개발용 측정(Issue #115): 응답 원문에서 검색어를 본다. 제품은 비워 둔다
     // 기초 인격 생성(Issue #79): 공급자 내장 웹 검색 도구를 붙인 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
     ChatResult research(const std::string& instructions, const std::string& userText) {
         return call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],");
@@ -704,6 +705,7 @@ private:
         if (r.err != HttpResponse::Err::None) return failed(transportFail(r));
         if (r.status == 401) { auth_.invalidate(); f = httpFail("auth_expired", r); return failed(f); }  // 다음 요청에서 갱신한다. 이 요청은 다시 보내지 않는다
         if (r.status != 200) return failed(httpFail("http_error", r));
+        if (onResponse) onResponse(r.body);
         std::string text; ResponseMeta meta;
         if (!readStream(r.body, r.status, text, meta, f)) return failed(f);
         text = printable(text); meta.contentLen = text.size();
