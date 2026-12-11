@@ -609,6 +609,11 @@ int main() {
             CHECK(o.ok && o.speechGuessed && !o.ungrounded && calls == 6 && has(writerInput(4), "(약함) 私") && has(readSrc("말투약함"), "https://j1.test/a\n"));
             reset(); sp = "## 1인칭\n- 私 | - | 높음\n설명만 있는 답\n"; o = g.create("말투없음\n가상의 작품");
             CHECK(o.ok && o.speechGuessed && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}) && has(writerInput(4), "검색 근거 없음") && !has(writerInput(4), "私") && !has(readSrc("말투없음"), "j1.test"));
+            reset(); sp = speechMemo + "## 성별\n- 남성 | https://j1.test/a | 높음\n## 상징 표현\n- でござる | https://j1.test/a | 높음 | 문장 끝\n"; draft = body + "빠르기: 느림\n"; fixedText = draft;
+            o = g.create("상징\n가상의 작품");  // Issue #109: 호출 수는 그대로, 표현은 dub 구역에, 빠르기 근거가 없으면 작성 단계가 고른 값
+            CHECK(o.ok && o.calls == 6 && calls == 6 && !has(writerInput(4), "でござる") && readSettingsFile("상징") == "voice=male-mid\ntempo=slow\n");
+            { std::ifstream f(users / L"상징" / L"persona.txt", std::ios::binary); const std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(has(pt, "でござる (문장 끝)")); }
+            CHECK(has(readSrc("상징"), "# 상징 표현: でござる (문장 끝) https://j1.test/a\n"));
             reset(); sp = speechMemo; o = g.create("목소리없음\n가상의 작품");  // VO-01: 성별을 모르면 저장하지 않고 알린다
             CHECK(o.ok && o.voiceUnknown && !o.speechGuessed && calls == 6 && !fs::exists(users / L"목소리없음" / L"settings.txt"));
             reset(); sp = voiceMemo; o = g.create("말투는없음\n가상의 작품");  // 목소리 항목은 말투 근거 알림 계산에 넣지 않는다
@@ -714,6 +719,19 @@ int main() {
             CHECK(voice("## 성별\n- 남성 | https://a.test/1 | 낮음\n## 목소리 높낮이\n- 높음 | https://a.test/1 | 낮음\n- 낮음 | https://b.test/1 | 낮음\n## 말 빠르기\n- 보통 | https://a.test/1 | 낮음\n") == "male-mid/normal");
             CHECK(voice("## 성별\n- 남성 | - | 높음\n- 아마 남성 | https://a.test/1 | 높음\n## 목소리 높낮이\n- 낮음 | https://a.test/1 | 낮음\n") == "/");  // 출처 없음·정해진 낱말이 아닌 값
             const generator::Speech s = generator::parseSpeech("## 성별\n- 남성 | https://a.test/1 https://b.test/1 | 높음\n"); CHECK(s.strong == 0 && s.weak == 0 && s.items.empty() && has(generator::speechText(s, true), "남성") && generator::speechText(s, false).empty()); }
+        {   // Issue #109 상징 표현: "표현 | 출처 | 신뢰도 | 상황". 20자·5개 이내, 출처·상황이 있는 일본어만. 뒤에 붙는 인용 링크는 상황에서 뗀다
+            const generator::Speech s = generator::parseSpeech("## 상징 표현\n- 「やあやあ我こそは！」 | https://a.test/1 | 높음 | 자기소개를 할 때 ([a.test](https://a.test/1))\nでござる | https://a.test/1 | 중간 | 문장 끝\n"
+                "- これはとてもとてもながいせりふでぜんぶうつしてはいけない | https://a.test/1 | 높음 | 화낼 때\n- 출처없음だ | - | 높음 | 화낼 때\n- じょうきょうなし | https://a.test/1 | 높음\n- 한글표현 | https://a.test/1 | 높음 | 화낼 때\n"
+                "- でござる | https://b.test/1 | 높음 | 문장 끝\n- いち | https://a.test/1 | 높음 | 놀랄 때\n- に | https://a.test/1 | 높음 | 놀랄 때\n- さん | https://a.test/1 | 높음 | 놀랄 때\n- よん | https://a.test/1 | 높음 | 놀랄 때\n");
+            CHECK(s.phrases.size() == 5 && s.items.empty() && s.strong == 0 && s.weak == 0);
+            CHECK(s.phrases.size() == 5 && s.phrases[0].text == "やあやあ我こそは" && s.phrases[0].when == "자기소개를 할 때" && s.phrases[1].text == "でござる" && s.phrases[1].when == "문장 끝" && s.phrases[1].urls.size() == 2);
+            CHECK(has(generator::speechText(s, true), "でござる") && generator::speechText(s, false).empty());  // 작성 요청에는 보내지 않고 앱이 직접 붙인다
+            const std::string base = "== name ==\nx\n== dub ==\n一人称は「私」。\n== nature ==\n사람\n";
+            const std::string with = generator::appendPhrases(base, s.phrases);
+            const size_t at = with.find("でござる (문장 끝)");
+            CHECK(at != std::string::npos && at > with.find("== dub ==") && at < with.find("== nature ==") && has(with, "해당할 때만"));
+            CHECK(generator::appendPhrases(base, {}) == base);  // CF-03: 찾지 못하면 아무것도 더하지 않는다
+            CHECK(generator::dubTempo("== dub ==\n설명.\n빠르기: 빠름\n") == "fast" && generator::dubTempo("== dub ==\n빠르기: 느림\n== nature ==\n사람\n") == "slow" && generator::dubTempo("== voice ==\n빠르기: 빠름\n== dub ==\n설명\n").empty()); }
         CHECK(generator::parseMemo("## 말투\n- 문장 | https://a.test/x | 높음\n- 출처 없음 | - | 높음\n- 인용 「아주 긴 원작 대사 문장이다」 | https://a.test/x | 높음\n## 모르는 분야\n- 무시 | https://a.test/x | 높음\n").size() == 1);
 
         // 검색 불가 공급자(Ollama)·공급자 미선택·잘못된 입력은 호출 없이 끝난다

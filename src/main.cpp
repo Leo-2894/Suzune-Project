@@ -645,6 +645,7 @@ static int run(int argc, char** argv) {
             if (evalName.empty() || evalWork.empty() || !generator::readInstructions(exeFile().parent_path() / L"prompts" / L"gen-speech.txt", instr)) { std::printf("이름·작품명·지시문이 필요해.\n호출 0회\n"); return 2; }
             const ChatResult r = gpt.research(instr, generator::userText(evalName, evalWork));
             if (!r.ok) { std::printf("실패: %s\n호출 1회\n", r.text.c_str()); return 1; }
+            if (evalExtra.count("raw")) std::ofstream(std::filesystem::u8path(evalExtra["raw"]), std::ios::binary | std::ios::trunc) << r.text;  // 걸러지기 전 응답(Issue #109 원인 확인)
             const generator::Speech s = generator::parseSpeech(r.text);
             if (!put(generator::speechText(s, true))) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
             std::printf("성공 · 말투 본문 %zu 약함 %zu · 성별 %s 높낮이 %s 빠르기 %s · 목소리 %s\n호출 1회\n", s.strong, s.weak, s.gender.value.empty() ? "-" : s.gender.value.c_str(), s.pitch.value.empty() ? "-" : s.pitch.value.c_str(), s.tempo.value.empty() ? "-" : s.tempo.value.c_str(), s.gender.value.empty() ? "기본" : generator::voicePreset(s).c_str());
@@ -665,6 +666,7 @@ static int run(int argc, char** argv) {
             g.provider = [] { return std::string("chatgpt"); };
             const generator::Outcome o = g.create(evalName + "\n" + evalWork);
             if (!o.ok) { std::printf("실패: %s\n호출 %d회\n", o.error.c_str(), o.calls); return 1; }
+            std::printf("말투 본문 %zu 약함 %zu 상징 %zu%s%s\n", g.stats.speechStrong, g.stats.speechWeak, g.phrases.size(), g.speechError.empty() ? "" : " · 조사 실패: ", g.speechError.c_str());
             std::printf("성공 · 목소리 %s 빠르기 %s · 출처 %zu개\n호출 %d회\n", o.voiceUnknown ? "기본" : g.stats.voice.c_str(), g.stats.tempo.empty() ? "-" : g.stats.tempo.c_str(), o.sources, o.calls);
             return 0;
         }

@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 #include "characters.hpp"
+#include "dub.hpp"
 
 namespace generator {
 
@@ -31,13 +32,15 @@ constexpr int kSteps = 6, kMaxCalls = 10;  // 기본 6 + 둘째 점검 1 + 본�
 constexpr const char* kUngrounded = "검색 근거 없이 모델의 기억으로 만들었다(두 곳 이상의 출처가 받쳐 주는 항목이 0개). 원작과 다를 수 있다.";
 constexpr size_t kMaxMemoBytes = 24 * 1024, kMaxPersonaBytes = 20000, kMinUsable = 8, kMinFields = 5;
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
-constexpr const char* kSpeechFields[8] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기"};
+constexpr const char* kSpeechFields[9] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기", "상징 표현"};
 constexpr int kStyleFields = 5;  // 뒤의 셋은 목소리 특징(Issue #101): 말투 목록·근거 수에 넣지 않는다
 // 목소리 특징에서 받는 낱말. key 는 설정 파일과 목소리 목록(characters::kVoices)의 이름이다
 struct VoiceWord { int field; const char* word; const char* key; };
 constexpr VoiceWord kVoiceWords[] = {{5, "여성", "female"}, {5, "남성", "male"}, {5, "女性", "female"}, {5, "男性", "male"},
     {6, "높음", "high"}, {6, "중간", "mid"}, {6, "낮음", "low"}, {7, "빠름", "fast"}, {7, "보통", "normal"}, {7, "느림", "slow"}};
 constexpr size_t kMaxSpeechChars = 40, kMaxSpeechSources = 10;
+constexpr int kPhraseField = 8;  // 상징 표현(Issue #109): 말투 근거 수와 작성 요청에 넣지 않고 앱이 dub 구역에 직접 붙인다
+constexpr size_t kMaxPhrases = 5, kMaxPhraseChars = 20, kMaxWhenChars = 30;
 
 struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false; };
 
@@ -137,7 +140,23 @@ inline std::vector<Item> parseMemo(const std::string& raw, const char* const* fi
 // ---- 일본어 말투 조사(Issue #99) ----
 // 낱말·어미 수준만 받는다: 따옴표는 벗기고, 40자를 넘거나 문장 부호가 있는 줄(대사 문장)은 버린다. 같은 항목은 합쳐 서로 다른 사이트를 센다.
 struct Trait { std::string value; std::vector<std::string> urls; };  // value 가 비어 있으면 모름
-struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo; };
+struct Phrase { std::string text, when; std::vector<std::string> urls; };  // 캐릭터를 알아보게 하는 짧은 말과 쓰는 상황
+struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo; std::vector<Phrase> phrases; };
+// 항목의 표시 자리는 "신뢰도 | 상황"이다. 출처 하나면 받는다. 긴 대사를 옮기지 않게 20자를 넘으면 버린다
+inline void addPhrase(std::vector<Phrase>& out, const Item& it) {
+    const size_t bar = it.mark.find('|');
+    if (bar == std::string::npos) return;
+    std::string when = it.mark.substr(bar + 1), text = it.text;
+    when = trim(when.substr(0, when.find(" ([")));  // 모델이 줄 끝에 붙이는 인용 링크
+    for (bool cut = true; cut;) {
+        cut = false;
+        for (const char* m : {"。", "！", "？", "!", "?", "、"}) { const size_t n = std::strlen(m); if (text.size() >= n && text.compare(text.size() - n, n, m) == 0) { text.resize(text.size() - n); cut = true; } }
+    }
+    if (text.empty() || chars(text) > kMaxPhraseChars || text.find("。") != std::string::npos || dubtext::hasHangul(text) || when.empty() || chars(when) > kMaxWhenChars || !controlFree(when)) return;
+    auto same = std::find_if(out.begin(), out.end(), [&](const Phrase& p) { return p.text == text; });
+    if (same != out.end()) { for (const auto& u : it.urls) if (std::find(same->urls.begin(), same->urls.end(), u) == same->urls.end()) same->urls.push_back(u); }
+    else if (out.size() < kMaxPhrases) out.push_back({text, when, it.urls});
+}
 // 목소리 목록의 이름. 성별을 모르면 빈 값(지금 목소리), 높낮이를 모르면 중간
 inline std::string voicePreset(const Speech& s) { return s.gender.value.empty() ? std::string() : s.gender.value + "-" + (s.pitch.value.empty() ? "mid" : s.pitch.value); }
 // 출처가 있는 값만(1곳이어도) 쓴다. 엇갈리면 서로 다른 사이트가 많은 값, 가장 많은 값이 둘 이상이면 모름
@@ -171,9 +190,10 @@ inline Speech parseSpeech(std::string raw) {
         lines += t + "\n";
     }
     Speech s;
-    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 8);
+    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 9);
     s.gender = judgeTrait(all, 5); s.pitch = judgeTrait(all, 6); s.tempo = judgeTrait(all, 7);
     for (Item it : all) {
+        if (it.field == kPhraseField) addPhrase(s.phrases, it);
         if (it.field >= kStyleFields) continue;
         bool sentence = chars(it.text) > kMaxSpeechChars;
         for (const char* mark : {"。", "？", "！", "?", "!"}) sentence = sentence || it.text.find(mark) != std::string::npos;
@@ -212,6 +232,8 @@ inline std::string speechText(const Speech& s, bool withUrls) {
             for (const auto& u : traits[k]->urls) out += " " + u;
             out += "\n";
         }
+        if (!s.phrases.empty()) out += std::string("## ") + kSpeechFields[kPhraseField] + "\n";
+        for (const Phrase& p : s.phrases) { out += "- " + p.text + " |"; for (const auto& u : p.urls) out += " " + u; out += " | " + p.when + "\n"; }
     }
     return out;
 }
@@ -299,6 +321,25 @@ inline std::vector<Section> sectionsOf(const std::string& text) {
     return out;
 }
 inline bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+// 상징 표현을 dub 구역 끝에 붙인다. 작성 모델을 거치지 않아 표현이 바뀌거나 빠지지 않는다
+inline std::string appendPhrases(const std::string& persona, const std::vector<Phrase>& phrases) {
+    const size_t dub = persona.find("== dub ==");
+    if (phrases.empty() || dub == std::string::npos) return persona;
+    size_t end = persona.find("\n== ", dub);
+    if (end == std::string::npos) end = persona.size();
+    while (end > dub && (persona[end - 1] == '\n' || persona[end - 1] == '\r')) --end;
+    std::string block = "\n상징 표현(검색으로 확인한 말). 번역하는 문장이 괄호 안의 상황에 해당할 때만 쓰고, 해당하지 않으면 넣지 않는다. 그 상황에서는 위의 1인칭·어미 설명과 달라도 이 표현을 따른다. "
+                        "문장 끝에 붙는 말이 아니면 번역 한 번에 한 번까지만 쓴다. 〜 자리는 번역하는 문장의 말로 채운다.";
+    for (const Phrase& p : phrases) block += "\n- " + p.text + " (" + p.when + ")";
+    return persona.substr(0, end) + block + persona.substr(end);
+}
+// 작성 단계가 dub 구역에 적은 "빠르기: 빠름|보통|느림". 말 빠르기의 검색 근거가 없을 때만 쓴다
+inline std::string dubTempo(const std::string& persona) {
+    for (const auto& s : sectionsOf(persona))
+        if (s.name == "dub")
+            for (const VoiceWord& v : kVoiceWords) if (v.field == 7 && s.body.find(std::string("빠르기: ") + v.word) != std::string::npos) return v.key;
+    return {};
+}
 inline bool negated(const std::string& line) {
     for (const char* n : {"않", "지 마", "하지마", "금지", "없", "아니", "못", "피한", "피해", "말고", "말 것", "꺼내지", "넘기", "응하지"}) if (has(line, n)) return true;
     return false;
@@ -443,6 +484,8 @@ struct Generator {
     std::function<std::string()> provider;
     std::function<ChatResult(const std::string& instructions, const std::string& userText)> research, complete;
     GenStats stats;  // build 가 매번 새로 채운다(Issue #97)
+    std::vector<Phrase> phrases;  // 이번 build 가 찾은 상징 표현. 출처 파일에 표현별 주소를 남긴다
+    std::string speechError;  // 말투 조사 호출이 실패한 이유. 개발용 측정만 읽는다
 
     // 진행 상황(화면이 따로 묻는다): 지금 단계 이름, 지난 단계 수, 호출 수.
     std::string progressJson() {
@@ -469,7 +512,7 @@ struct Generator {
         };
         const std::string who = userText(name, work);
         std::string memo1, memo2, cross, draft;
-        stats = GenStats();
+        stats = GenStats(); phrases.clear(); speechError.clear();
         // ①~③. again 이면 같은 지시문으로 한 번 더 한다(진행 표시의 이름만 다르다).
         auto gather = [&](bool again, std::string& m1, std::string& m2) {
             if (!ask(1, again ? "자료 다시 조사 1/6 · 공식 자료" : "자료 조사 1/6 · 공식 자료", true, p1, who, m1)) return false;
@@ -498,7 +541,7 @@ struct Generator {
         if (!crossOk) return false;
         // ④ 실패해도 계속한다(why 는 뒤 단계가 실패하면 덮어쓴다). 다시 하지 않는다
         Speech speech;
-        { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); speech = parseSpeech(std::move(raw)); } }
+        { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); speech = parseSpeech(std::move(raw)); } else speechError = why; }
         stats.speechStrong = speech.strong; stats.speechWeak = speech.weak;
         stats.voice = voicePreset(speech); stats.tempo = stats.voice.empty() ? std::string() : speech.tempo.value;
         if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech), draft)) return false;
@@ -529,10 +572,12 @@ struct Generator {
             if (!after2.empty()) { why = "점검에서 고치지 못한 항목: " + after2.front().shown(); return false; }
             cur = fixed;
         }
-        persona = cur; urls = sourcesOf(v);
+        phrases = speech.phrases; persona = appendPhrases(cur, phrases); urls = sourcesOf(v);
+        if (!stats.voice.empty() && stats.tempo.empty()) stats.tempo = dubTempo(cur);
         size_t added = 0;  // 말투 조사의 출처는 본 조사 30개와 별도로 10개까지
         for (const Item& it : speech.items) for (const auto& u : it.urls) if (added < kMaxSpeechSources && std::find(urls.begin(), urls.end(), u) == urls.end()) { urls.push_back(u); ++added; }
         for (const Trait* t : {&speech.gender, &speech.pitch, &speech.tempo}) for (const auto& u : t->urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
+        for (const Phrase& p : speech.phrases) for (const auto& u : p.urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
         return true;
     }
 
@@ -562,6 +607,7 @@ struct Generator {
         fs::create_directories(dir, ec);
         const std::string warn = ungrounded ? std::string("# 주의: ") + kUngrounded + "\n" : std::string();
         std::string list = "# 자동 생성(Issue #79, 다단계 Issue #83)에 참고한 출처. 작품: " + work + "\n" + warn;
+        for (const Phrase& ph : phrases) { list += "# 상징 표현: " + ph.text + " (" + ph.when + ")"; for (const auto& u : ph.urls) list += " " + u; list += "\n"; }
         for (const auto& u : urls) list += u + "\n";
         const std::string head = "# 자동 생성한 기초 인격(Issue #79, 다단계 Issue #83). 작품: " + work + ". 출처는 같은 폴더의 sources.txt.\n" + warn;
         const fs::path sourcesPath = dir / fs::u8path(kSourcesFile), personaPath = dir / L"persona.txt";
