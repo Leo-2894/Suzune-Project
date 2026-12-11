@@ -60,7 +60,7 @@ inline std::string pick(const std::string& gender, const std::string& pitch, con
     return best ? best->key : std::string();
 }
 
-struct Params { int style = 2; double speed = 1.0, intonation = 1.0; };
+struct Params { int style = 2; double speed = 1.0, intonation = 1.0, pitch = 0.0; };  // pitch 는 VOICEVOX 의 pitchScale(0 이 원래 높이)
 inline double speedOf(const std::string& tempo) { return tempo == "fast" ? 1.15 : tempo == "slow" ? 0.9 : 1.0; }
 inline double intonationOf(const std::string& accent) { return accent == "big" ? 1.35 : accent == "small" ? 0.7 : 1.0; }
 inline bool validAccent(const std::string& a) { return a == "big" || a == "normal" || a == "small"; }
@@ -72,8 +72,49 @@ inline const Voice& resolve(const std::string& voice, const std::string& preset)
     if (dash != std::string::npos) if (const Voice* v = find(pick(preset.substr(0, dash), preset.substr(dash + 1), ""))) return *v;
     return kVoices[0];
 }
-inline Params params(const std::string& voice, const std::string& preset, const std::string& tempo, const std::string& accent) {
-    return {resolve(voice, preset).id, speedOf(tempo), intonationOf(accent)};
+// 문장의 감정(Issue #117). 캐릭터의 빠르기·억양에 곱하고 높낮이를 더한다. 스타일은 같은 목소리 인물 안에서만 바꾼다(-1 은 그대로).
+struct Mood { const char* key; double speed, intonation, pitch; };
+inline constexpr Mood kMoods[] = {
+    {"normal", 1.0, 1.0, 0.0},
+    {"angry", 1.12, 1.4, -0.02},
+    {"happy", 1.07, 1.3, 0.05},
+    {"sad", 0.87, 0.7, -0.05},
+    {"shy", 0.93, 0.85, 0.04},
+    {"soft", 0.91, 0.9, -0.01},
+};
+inline const Mood& moodOf(const std::string& emotion) {
+    for (const Mood& m : kMoods) if (emotion == m.key) return m;
+    return kMoods[0];
+}
+// 그 인물에게 감정에 맞는 스타일이 있으면 그 번호. 번호는 VOICEVOX 0.26.2 의 /speakers 값이다.
+struct MoodStyle { const char* name; int normal, angry, sad, tender; };  // tender: 부끄러움·부드러움
+inline constexpr MoodStyle kMoodStyles[] = {
+    {"四国めたん", 2, 6, -1, 0},
+    {"ずんだもん", 3, 7, 76, 1},
+    {"九州そら", 16, 18, -1, 15},
+    {"離途", 99, 101, -1, 99},
+};
+inline int styleFor(const Voice& v, const std::string& emotion) {
+    if (std::strcmp(moodOf(emotion).key, "normal") == 0) return v.id;
+    for (const MoodStyle& s : kMoodStyles) {
+        if (std::strcmp(s.name, v.name) != 0) continue;
+        const int id = emotion == "angry" ? s.angry : emotion == "sad" ? s.sad : emotion == "happy" ? s.normal : s.tender;
+        return id < 0 ? v.id : id;
+    }
+    return v.id;
+}
+inline Params params(const std::string& voice, const std::string& preset, const std::string& tempo, const std::string& accent, const std::string& emotion = {}) {
+    const Voice& v = resolve(voice, preset);
+    const Mood& m = moodOf(emotion);
+    const double intonation = intonationOf(accent) * m.intonation;
+    return {styleFor(v, emotion), speedOf(tempo) * m.speed, intonation > 2.0 ? 2.0 : intonation, m.pitch};
+}
+// Kokoro 는 빠르기만 바꾼다: 감정에 따라 느림-보통-빠름에서 한 칸 옮긴다. 보통 감정이면 받은 값 그대로다
+inline std::string tempoFor(const std::string& tempo, const std::string& emotion) {
+    const double speed = moodOf(emotion).speed;
+    if (speed == 1.0) return tempo;
+    if (speed > 1.0) return tempo == "slow" ? "normal" : "fast";
+    return tempo == "fast" ? "normal" : "slow";
 }
 
 }  // namespace voices

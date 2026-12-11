@@ -445,7 +445,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -512,6 +512,27 @@ static int run(int argc, char** argv) {
     // 화면의 연결 해제가 지정한 폴더의 토큰을 지우지 않게, 창 없는 실행에서만 받는다
     if (!chatgptDir.empty() && (open || dataDir.empty())) { std::fprintf(stderr, "--chatgpt-dir 는 --no-open, --data-dir 와 함께 써.\n"); return 2; }
     if (!evalMode.empty() || calFake || !chatgptDir.empty()) quietErrors();  // 시험·측정 실행은 오류 창 없이 종료 코드로 끝난다(Issue #91)
+    if (evalMode == "--synth-run") {  // 개발용(Issue #117): 감정 표시가 붙은 일본어(--eval-input)를 앱과 같은 방법으로 나눠 VOICEVOX 로 합성한다. 모델 호출 없음, 재생 없음. --eval-out 폴더에 번호.wav, 콘솔에는 감정과 합성 값만
+        std::ifstream in(std::filesystem::u8path(evalInput), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        voicevox::Engine::Config c;
+        c.dir = voicevox::locate(kokoro::envWide(L"SUZUNE_VOICEVOX_DIR"), kokoro::envWide(L"LOCALAPPDATA")).dir; c.startupMs = 300000; c.synthMs = 120000;
+        voicevox::Engine engine(c);
+        const std::filesystem::path out = std::filesystem::u8path(evalOut);
+        std::error_code ec; std::filesystem::create_directories(out, ec);
+        const auto parts = dubtext::tagged(text);
+        if (parts.empty() || evalOut.empty()) { std::puts("입력 글이나 --eval-out 이 없어."); return 2; }
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const voices::Params p = voices::params(evalExtra["voice"], evalExtra["preset"], evalExtra["tempo"], evalExtra["accent"], parts[i].emotion);
+            const SynthResult r = engine.speak(parts[i].text, p, [] { return false; });
+            if (r.err != SynthResult::Err::None) { std::puts(("실패: " + r.detail).c_str()); return 1; }
+            std::ofstream(out / (std::to_wstring(i + 1) + L".wav"), std::ios::binary | std::ios::trunc) << r.wav;
+            char line[128];
+            std::snprintf(line, sizeof line, "%zu %s style=%d speed=%.2f intonation=%.2f pitch=%.2f", i + 1, parts[i].emotion.c_str(), p.style, p.speed, p.intonation, p.pitch);
+            std::puts(line);
+        }
+        return 0;
+    }
     if (!evalMode.empty()) {  // 개발용(Issue #83): 앱에 저장된 ChatGPT 연결(토큰 갱신·저장은 앱 코드가 한다)로 호출을 한다. 결과 글은 --eval-out 파일에만 쓰고 콘솔에는 숫자와 이유만 낸다
         namespace fs = std::filesystem;
         fs::path root;

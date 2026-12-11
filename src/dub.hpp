@@ -21,6 +21,8 @@ struct Synth {
     virtual std::string unavailable() = 0;  // 합성할 수 있으면 빈 문자열, 아니면 이유
     // stale 이 true 를 돌려주면 이미 취소된 요청이라 합성하지 않는다.
     virtual SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) = 0;
+    // 감정(Issue #117: normal·angry·happy·sad·shy·soft)에 맞춰 읽는다. 감정을 다루지 않는 합성기는 그냥 읽는다
+    virtual SynthResult speakAs(const std::string& japanese, const std::string&, const std::function<bool()>& stale) { return synthesize(japanese, stale); }
     virtual void retry() {}  // 연속 실패로 껐던 것을 다시 켠다(/dubOn)
     virtual void warm() {}   // 첫 합성 전에 미리 준비한다(오래 걸릴 수 있어 뒤에서 부른다)
 };
@@ -89,6 +91,42 @@ inline std::vector<std::string> sentences(const std::string& text) {
     return out;
 }
 
+// 합성 단위: 읽을 글과 그 감정
+struct Part { std::string text, emotion; };
+
+// 번역의 감정 표시 "[angry]" 를 떼어 내고 문장으로 나눈다(Issue #117). 표시 뒤의 글은 다음 표시까지 그 감정이다.
+// 표시가 없거나 모르는 낱말이면 보통이다. 영문자가 아닌 대괄호([0] 같은 것)는 글로 남긴다.
+inline std::vector<Part> tagged(const std::string& text) {
+    auto bracket = [&](size_t at, const char* ascii, const char* wide) -> size_t {
+        if (text[at] == ascii[0]) return 1;
+        return text.compare(at, 3, wide) == 0 ? 3 : 0;
+    };
+    std::vector<Part> segments{{"", "normal"}};
+    for (size_t i = 0; i < text.size();) {
+        if (const size_t open = bracket(i, "[", "\xEF\xBC\xBB")) {  // ［
+            size_t j = i + open; std::string word;
+            while (j < text.size() && word.size() <= 12 && ((text[j] >= 'a' && text[j] <= 'z') || (text[j] >= 'A' && text[j] <= 'Z')))
+                word += static_cast<char>(text[j++] | 0x20);
+            const size_t close = j < text.size() ? bracket(j, "]", "\xEF\xBC\xBD") : 0;  // ］
+            if (close && !word.empty() && word.size() <= 12) {
+                const bool known = word == "normal" || word == "angry" || word == "happy" || word == "sad" || word == "shy" || word == "soft";
+                segments.push_back({"", known ? word : "normal"});
+                i = j + close; continue;
+            }
+        }
+        segments.back().text += text[i++];
+    }
+    std::vector<Part> merged;  // 같은 감정이 이어지면 합쳐 전처럼 나눈다
+    for (const Part& s : segments) {
+        if (!letters(s.text) || s.text.find_first_not_of(" \r\n\t") == std::string::npos) continue;
+        if (!merged.empty() && merged.back().emotion == s.emotion) merged.back().text += s.text;
+        else merged.push_back(s);
+    }
+    std::vector<Part> out;
+    for (const Part& s : merged) for (std::string& piece : sentences(s.text)) out.push_back({std::move(piece), s.emotion});
+    return out;
+}
+
 }  // namespace dubtext
 
 // ms 는 번역 호출·조각 합성에 걸린 시간(/debug 용). 하지 않았으면 -1
@@ -136,24 +174,24 @@ public:
         if (!r.ok) out.error = "번역 실패: " + r.text;
         else if (r.meta.doneReason == "length") out.error = "번역 실패: 번역이 중간에 잘렸어.";
         else if (dubtext::hasHangul(r.text)) out.error = "번역 실패: 번역에 한글이 남았어.";
-        else if ((parts_ = dubtext::sentences(r.text)).empty()) out.error = "번역 실패: 번역 결과가 비어 있어.";
+        else if ((parts_ = dubtext::tagged(r.text)).empty()) out.error = "번역 실패: 번역 결과가 비어 있어.";
         else { out.ok = true; out.parts = parts_.size(); }
         return out;
     }
 
     // 합성을 기다리는 일본어 조각. 개발용 확인(Issue #107)만 읽는다
-    std::vector<std::string> pending() { std::lock_guard<std::mutex> lk(m_); return parts_; }
+    std::vector<std::string> pending() { std::lock_guard<std::mutex> lk(m_); std::vector<std::string> out; for (const auto& p : parts_) out.push_back(p.text); return out; }
 
     // 조각 하나를 합성한다. 조각마다 한 번만 요청할 수 있다.
     DubAudio audio(unsigned id, size_t index) {
         DubAudio out;
-        std::string text;
-        { std::lock_guard<std::mutex> lk(m_); if (id == current_ && index < parts_.size()) text.swap(parts_[index]); }
+        std::string text, emotion;
+        { std::lock_guard<std::mutex> lk(m_); if (id == current_ && index < parts_.size()) { text.swap(parts_[index].text); emotion = parts_[index].emotion; } }
         if (text.empty() || !on || !synth) { out.cancelled = true; return out; }
         auto stale = [this, id] { std::lock_guard<std::mutex> lk(m_); return id != current_; };
         SynthResult s;
         const auto start = std::chrono::steady_clock::now();
-        try { s = synth->synthesize(text, stale); } catch (const std::exception&) { s.err = SynthResult::Err::Failed; }
+        try { s = synth->speakAs(text, emotion, stale); } catch (const std::exception&) { s.err = SynthResult::Err::Failed; }
         using E = SynthResult::Err;
         if (s.err != E::Cancelled) out.ms = msSince(start);  // 작업자를 기다린 시간도 들어간다
         if (s.err == E::Cancelled || stale()) { out.cancelled = true; return out; }  // 늦은 결과는 내보내지 않는다
@@ -167,5 +205,5 @@ private:
     std::mutex m_;
     unsigned current_ = 0;
     std::string korean_;              // 번역을 기다리는 답변
-    std::vector<std::string> parts_;  // 합성을 기다리는 일본어 조각
+    std::vector<dubtext::Part> parts_;  // 합성을 기다리는 일본어 조각
 };

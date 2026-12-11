@@ -41,7 +41,8 @@ static int fakeWorker(const std::string& mode) {
 
 // 가짜 합성기: 호출을 기록하고, during 이 있으면 합성하는 동안에 실행한다(늦은 결과 흉내).
 struct FakeSynth : Synth {
-    std::string why; SynthResult next{SynthResult::Err::None, "WAV", ""}; std::vector<std::string> texts; std::function<void()> during; int retries = 0, warms = 0;
+    std::string why; SynthResult next{SynthResult::Err::None, "WAV", ""}; std::vector<std::string> texts, emotions; std::function<void()> during; int retries = 0, warms = 0;
+    SynthResult speakAs(const std::string& t, const std::string& emotion, const std::function<bool()>& stale) override { emotions.push_back(emotion); return synthesize(t, stale); }
     std::string unavailable() override { return why; }
     SynthResult synthesize(const std::string& t, const std::function<bool()>&) override { texts.push_back(t); if (during) during(); return next; }
     void retry() override { ++retries; why.clear(); }
@@ -86,6 +87,37 @@ int main(int argc, char** argv) {
         CHECK(dubtext::hasHangul("これは한글") && dubtext::hasHangul("ㅋㅋ") && !dubtext::hasHangul(kJa + "ABC 123 漢字 …"));
     }
 
+    // Issue #117 SE-03: 감정 표시는 읽을 글에서 빠진다. 없거나 모르는 표시는 보통이다
+    {
+        using dubtext::tagged;
+        const auto t = tagged("[angry]何してんだよ、ふざけるな！[sad]ごめんなさい、私のせいだ。");
+        CHECK(t.size() == 2 && t[0].emotion == "angry" && t[0].text == "何してんだよ、ふざけるな！" && t[1].emotion == "sad" && t[1].text == "ごめんなさい、私のせいだ。");
+        CHECK(tagged(kJa).size() == 2 && tagged(kJa)[0].emotion == "normal" && tagged(kJa)[1].emotion == "normal");
+        CHECK(tagged("[excited]これは知らない表示の文です。").size() == 1 && tagged("[excited]これは知らない表示の文です。")[0].emotion == "normal" && tagged("[excited]これは知らない表示の文です。")[0].text == "これは知らない表示の文です。");
+        CHECK(tagged("［Happy］やったね、すごくうれしい！")[0].emotion == "happy" && tagged("［Happy］やったね、すごくうれしい！")[0].text == "やったね、すごくうれしい！");
+        CHECK(tagged("配列[0]の値を確認してください。")[0].text == "配列[0]の値を確認してください。");  // 표시가 아닌 대괄호는 남는다
+        CHECK(tagged("[shy] [soft]\n").empty() && tagged("").empty());
+        for (const char* tag : {"[normal]", "[angry]", "[happy]", "[sad]", "[shy]", "[soft]"}) CHECK(has(kTranslateInstruction, tag));
+    }
+    // Issue #117 SE-04: 감정마다 합성 값이 다르다. 목소리 인물은 그대로다
+    {
+        const char* emotions[] = {"normal", "angry", "happy", "sad", "shy", "soft"};
+        auto differ = [](const voices::Params& a, const voices::Params& b) { return a.style != b.style || a.speed != b.speed || a.intonation != b.intonation || a.pitch != b.pitch; };
+        for (const voices::Voice& v : voices::kVoices)
+            for (int i = 0; i < 6; ++i)
+                for (int j = 0; j < i; ++j) CHECK(differ(voices::params(v.key, "", "", "", emotions[i]), voices::params(v.key, "", "", "", emotions[j])));
+        auto style = [](const char* voice, const char* emotion) { return voices::params(voice, "", "", "", emotion).style; };
+        CHECK(style("metan", "normal") == 2 && style("metan", "angry") == 6 && style("metan", "soft") == 0);   // 스타일이 여럿인 목소리
+        CHECK(style("zunda", "sad") == 76 && style("rito", "angry") == 101 && style("rito-serious", "soft") == 99 && style("metan-tsun", "happy") == 2);
+        for (const char* e : emotions) CHECK(style("hau", e) == 10 && style("chibi", e) == 42);                 // 하나뿐인 목소리
+        const voices::Params plain = voices::params("metan", "", "fast", "small");
+        for (const char* e : {"", "normal", "excited"}) CHECK(!differ(voices::params("metan", "", "fast", "small", e), plain));
+        CHECK(plain.pitch == 0.0 && voices::params("hau", "", "", "", "angry").speed > 1.0 && voices::params("hau", "", "", "", "sad").speed < 1.0);
+        // Kokoro 는 빠르기만 바꾼다
+        CHECK(voices::tempoFor("normal", "angry") == "fast" && voices::tempoFor("", "sad") == "slow" && voices::tempoFor("fast", "happy") == "fast" && voices::tempoFor("slow", "soft") == "slow");
+        CHECK(voices::tempoFor("slow", "angry") == "normal" && voices::tempoFor("", "normal").empty() && voices::tempoFor("fast", "") == "fast");
+    }
+
     // 인격 파일의 dub 구역(선택). 대화 시스템 메시지에는 들어가지 않는다.
     const std::string base = "== name ==\nN\n== identity ==\nID\n== voice ==\nV\n== conduct ==\nC\n";
     {
@@ -123,6 +155,18 @@ int main(int argc, char** argv) {
         // dub 구역이 없는 인격도 기본 번역 지시로 동작한다
         FakeHttp g; OllamaProvider q(g, [] { return std::string("sk-test"); }, parsePersona(base));
         g.queue = {said(kJa)}; CHECK(q.translate("안녕").ok && has(g.bodies.back(), jsonEscape(kTranslateInstruction)));
+    }
+
+    // Issue #117 SE-06: 감정이 달라도 번역 호출은 답변당 한 번이고, 감정은 합성기에만 간다
+    {
+        FakeHttp f; OllamaProvider p(f, [] { return std::string("sk-test"); }, parsePersona(base));
+        CommandContext c; auto synth = std::make_shared<FakeSynth>(); c.dub.synth = synth;
+        f.queue = {said("한국어 답"), said("[happy]これは最初の文です。[sad]これは二番目の文です。")};
+        const auto r = handleInput(p, c, "Q1");
+        const auto t = dubTranslate(p, c, r.dub);
+        CHECK(t.ok && t.parts == 2 && f.bodies.size() == 2 && c.dub.pending() == std::vector<std::string>({"これは最初の文です。", "これは二番目の文です。"}));
+        CHECK(c.dub.audio(r.dub, 0).ok && c.dub.audio(r.dub, 1).ok);
+        CHECK(synth->emotions == std::vector<std::string>({"happy", "sad"}) && synth->texts[1] == "これは二番目の文です。");
     }
 
     // DUB-02: 새 입력, 중단, /reset, /dubOff 는 이전 더빙을 버린다. 늦은 결과는 나가지 않는다.
@@ -410,7 +454,7 @@ int main(int argc, char** argv) {
         c.http = [&](const wchar_t*, const std::string& path, const std::string& body) {
             paths.push_back(path);
             HttpResponse r; r.err = HttpResponse::Err::None; r.status = 200;
-            if (path.rfind("/audio_query", 0) == 0) r.body = "{\"speedScale\":1.0,\"intonationScale\":1.0}";
+            if (path.rfind("/audio_query", 0) == 0) r.body = "{\"speedScale\":1.0,\"pitchScale\":0.0,\"intonationScale\":1.0}";
             else if (path.rfind("/synthesis", 0) == 0) { sent = body; r.status = synthStatus; r.body = "RIFF" + std::string(60, 'x'); }
             return r;
         };
@@ -420,7 +464,8 @@ int main(int argc, char** argv) {
         const SynthResult ok = engine.speak("あ", {40, 1.15, 1.3}, never);
         CHECK(ok.err == E::None && ok.wav.rfind("RIFF", 0) == 0 && engine.port() != 0);
         CHECK(paths.size() == 3 && paths[0] == "/version" && paths[1] == "/audio_query?speaker=40&text=%E3%81%82" && paths[2] == "/synthesis?speaker=40");
-        CHECK(has(sent, "\"speedScale\":1.15") && has(sent, "\"intonationScale\":1.30"));
+        CHECK(has(sent, "\"speedScale\":1.15") && has(sent, "\"intonationScale\":1.30") && has(sent, "\"pitchScale\":0.0,"));
+        CHECK(engine.speak("あ", {40, 1.0, 1.0, -0.05}, never).err == E::None && has(sent, "\"pitchScale\":-0.05"));
         synthStatus = 500;
         for (int i = 0; i < 3; ++i) CHECK(engine.speak("あ", {}, never).err == E::Failed);
         CHECK(!engine.unavailable().empty() && engine.speak("あ", {}, never).err == E::Missing);
