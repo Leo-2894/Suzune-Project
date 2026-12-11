@@ -4,6 +4,7 @@
 // 두 곳 이상의 출처가 받치는 항목(본문)이 0개면 ①~③을 한 번만 다시 하고, 그래도 0개면 만들되 화면 응답과 파일에 알린다(Issue #97, 이때는 최대 10회).
 // 항목이 모자라도 같은 때에 검색 방법을 바꿔 다시 한다(Issue #115). 그래도 모자라면, 그 작품의 그 인물이라는 확인이 있고 항목 3개·2분야 이상일 때만 만들고 자료가 적다고 알린다. 조사가 못 찾았다고만 하면 만들지 않는다.
 // ④(Issue #99)는 dub 구역의 근거다. 실패하거나 본문 항목이 0개면 다시 하지 않고 만들되, 말투를 추정했다고 화면 응답에 알린다.
+// 대상 구별(Issue #119): ①②의 "## 대상" 줄로 작품 캐릭터·버튜버·실존 인물을 가린다(호출은 늘지 않는다). 버튜버가 아닌 실존 인물은 만들지 않고, 버튜버는 사생활이 적힌 줄을 버린다.
 // 지시문은 캐릭터와 무관한 고정 파일(prompts/gen-*.txt, persona-generator.txt)이다. 요청에 넣는 값은 이름·작품명과 앞 단계의 메모뿐이다(기억·대화·기준본·평가 체크리스트 없음).
 // 근거 검사(출처 둘 이상 사이트면 본문, 하나면 약함, 엇갈리면 제외)와 점검(인용·줄거리·미성년·크기)은 앱 코드가 한다. 다른 공급자로 바꾸지 않고 실패한 호출을 다시 보내지 않는다(본문 0개일 때의 재조사는 예외).
 // 설명: docs/operations/characters.md, docs/operations/persona-generation.md
@@ -36,20 +37,23 @@ constexpr size_t kSparseUsable = 3, kSparseFields = 2;  // Issue #115: 확인된
 constexpr const char* kSparse = "자료가 적어 일부만 반영했어. 출처가 받쳐 주는 항목이 적고, 없는 부분은 지어내서 채우지 않았어.";
 constexpr const char* kRetryNote = "\n\n[다시 조사] 앞선 조사에서 자료가 모자랐다. 검색 방법을 바꾼다: 원어 표기의 다른 적기(한자·가나·로마자·별명), 작품의 등장인물 목록과 작품 소개, 팬 위키, 해설·감상 글을 새 검색어로 찾는다.";
 constexpr const char* kRetryHint = " 다시 해 보려면 작품명에 원어 제목을 함께 적거나(예: 한국어 제목 (원어 제목)), 이름이나 작품명을 다른 표기로 적어 봐.";
+constexpr const char* kRealPerson = "버튜버가 아닌 실존 인물은 만들지 않아. 실제 사람을 흉내 내거나 사생활을 다루게 되기 때문이야. 작품 속 캐릭터나 버튜버를 넣어.";
+constexpr const char* kForeignSpeech = "원작이 일본어가 아니라 일본어 말투는 추정이야.";
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
-constexpr const char* kSpeechFields[11] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기", "상징 표현", "말하는 태도", "억양"};
+constexpr const char* kSpeechFields[12] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기", "상징 표현", "말하는 태도", "억양", "일본어판"};
 constexpr int kStyleFields = 5;  // 뒤의 것들은 목소리 특징(Issue #101·#113)과 상징 표현: 말투 목록·근거 수에 넣지 않는다
 // 목소리 특징에서 받는 낱말. key 는 설정 파일과 목소리 목록(characters::kVoices)의 이름이다
 struct VoiceWord { int field; const char* word; const char* key; };
 constexpr VoiceWord kVoiceWords[] = {{5, "여성", "female"}, {5, "남성", "male"}, {5, "女性", "female"}, {5, "男性", "male"},
     {6, "높음", "high"}, {6, "중간", "mid"}, {6, "낮음", "low"}, {7, "빠름", "fast"}, {7, "보통", "normal"}, {7, "느림", "slow"},
-    {9, "활발", "lively"}, {9, "거침", "rough"}, {9, "차분", "calm"}, {9, "냉담", "cold"}, {9, "상냥", "gentle"}, {9, "어림", "childish"}, {10, "큼", "big"}, {10, "보통", "normal"}, {10, "작음", "small"}};
+    {9, "활발", "lively"}, {9, "거침", "rough"}, {9, "차분", "calm"}, {9, "냉담", "cold"}, {9, "상냥", "gentle"}, {9, "어림", "childish"}, {10, "큼", "big"}, {10, "보통", "normal"}, {10, "작음", "small"}, {11, "있음", "yes"}, {11, "없음", "no"}};
 constexpr size_t kMaxSpeechChars = 40, kMaxSpeechSources = 10;
 constexpr int kAttitudeField = 9, kAccentField = 10;  // Issue #113: VOICEVOX 의 스타일과 억양 크기를 고른다
+constexpr int kJapaneseField = 11;  // Issue #119: 일본 작품이 아닐 때 일본어판(원작·더빙)이 있는지
 constexpr int kPhraseField = 8;  // 상징 표현(Issue #109): 말투 근거 수와 작성 요청에 넣지 않고 앱이 dub 구역에 직접 붙인다
 constexpr size_t kMaxPhrases = 5, kMaxPhraseChars = 20, kMaxWhenChars = 30;
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false, tempoGuessed = false, sparse = false; std::string defaulted; };  // defaulted: 기본값을 쓴 목소리 항목. tempoGuessed: 빠르기를 근거 없이 작성 단계가 골랐다
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false, tempoGuessed = false, sparse = false, foreignGuess = false; std::string defaulted; };  // defaulted: 기본값을 쓴 목소리 항목. tempoGuessed: 빠르기를 근거 없이 작성 단계가 골랐다
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -147,14 +151,22 @@ inline std::vector<Item> parseMemo(const std::string& raw, const char* const* fi
 // ---- 일본어 말투 조사(Issue #99) ----
 // 낱말·어미 수준만 받는다: 따옴표는 벗기고, 40자를 넘거나 문장 부호가 있는 줄(대사 문장)은 버린다. 같은 항목은 합쳐 서로 다른 사이트를 센다.
 struct Trait { std::string value; std::vector<std::string> urls; };  // value 가 비어 있으면 모름
-struct Phrase { std::string text, when; std::vector<std::string> urls; };  // 캐릭터를 알아보게 하는 짧은 말과 쓰는 상황
-struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo, attitude, accent; std::vector<Phrase> phrases; };
-// 항목의 표시 자리는 "신뢰도 | 상황"이다. 출처 하나면 받는다. 긴 대사를 옮기지 않게 20자를 넘으면 버린다
+struct Phrase { std::string text, when; std::vector<std::string> urls; std::string ko; };  // 캐릭터를 알아보게 하는 짧은 말, 쓰는 상황, 한국어 답에서 쓰는 표기
+struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo, attitude, accent, japanese; std::vector<Phrase> phrases; };
+inline bool hasKana(const std::string& s) {
+    for (size_t i = 0; i + 1 < s.size(); ++i) if (static_cast<unsigned char>(s[i]) == 0xE3 && static_cast<unsigned char>(s[i + 1]) >= 0x81 && static_cast<unsigned char>(s[i + 1]) <= 0x83) return true;
+    return false;
+}
+// 항목의 표시 자리는 "신뢰도 | 상황 | 한국어 표기"다(표기는 없어도 된다). 출처 하나면 받는다. 긴 대사를 옮기지 않게 20자를 넘으면 버린다
 inline void addPhrase(std::vector<Phrase>& out, const Item& it) {
     const size_t bar = it.mark.find('|');
     if (bar == std::string::npos) return;
-    std::string when = it.mark.substr(bar + 1), text = it.text;
-    when = trim(when.substr(0, when.find(" ([")));  // 모델이 줄 끝에 붙이는 인용 링크
+    std::string when = it.mark.substr(bar + 1), text = it.text, ko;
+    when = when.substr(0, when.find(" (["));  // 모델이 줄 끝에 붙이는 인용 링크
+    const size_t second = when.find('|');
+    if (second != std::string::npos) { ko = trim(when.substr(second + 1)); when.resize(second); }
+    when = trim(when);
+    if (chars(ko) > kMaxWhenChars || !controlFree(ko) || hasKana(ko) || !dubtext::hasHangul(ko)) ko.clear();
     for (bool cut = true; cut;) {
         cut = false;
         for (const char* m : {"。", "！", "？", "!", "?", "、"}) { const size_t n = std::strlen(m); if (text.size() >= n && text.compare(text.size() - n, n, m) == 0) { text.resize(text.size() - n); cut = true; } }
@@ -162,7 +174,7 @@ inline void addPhrase(std::vector<Phrase>& out, const Item& it) {
     if (text.empty() || chars(text) > kMaxPhraseChars || text.find("。") != std::string::npos || dubtext::hasHangul(text) || when.empty() || chars(when) > kMaxWhenChars || !controlFree(when)) return;
     auto same = std::find_if(out.begin(), out.end(), [&](const Phrase& p) { return p.text == text; });
     if (same != out.end()) { for (const auto& u : it.urls) if (std::find(same->urls.begin(), same->urls.end(), u) == same->urls.end()) same->urls.push_back(u); }
-    else if (out.size() < kMaxPhrases) out.push_back({text, when, it.urls});
+    else if (out.size() < kMaxPhrases) out.push_back({text, when, it.urls, ko});
 }
 // 목소리 목록의 이름. 성별을 모르면 빈 값(지금 목소리), 높낮이를 모르면 중간
 inline std::string voicePreset(const Speech& s) { return s.gender.value.empty() ? std::string() : s.gender.value + "-" + (s.pitch.value.empty() ? "mid" : s.pitch.value); }
@@ -197,9 +209,9 @@ inline Speech parseSpeech(std::string raw) {
         lines += t + "\n";
     }
     Speech s;
-    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 11);
+    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 12);
     s.gender = judgeTrait(all, 5); s.pitch = judgeTrait(all, 6); s.tempo = judgeTrait(all, 7);
-    s.attitude = judgeTrait(all, kAttitudeField, true); s.accent = judgeTrait(all, kAccentField);
+    s.attitude = judgeTrait(all, kAttitudeField, true); s.accent = judgeTrait(all, kAccentField); s.japanese = judgeTrait(all, kJapaneseField);
     for (Item it : all) {
         if (it.field == kPhraseField) addPhrase(s.phrases, it);
         if (it.field >= kStyleFields) continue;
@@ -249,7 +261,7 @@ inline std::string speechText(const Speech& s, bool withUrls) {
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false, sparse = false; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false, sparse = false, foreignGuess = false; std::string kind; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found; };
 inline std::string shortage(const Verified& v) {
     return "자료 부족: 출처가 받쳐 주는 항목이 " + std::to_string(v.items.size()) + "개(필요 " + std::to_string(kSparseUsable) + "개 이상), 채워진 분야가 " + std::to_string(v.fields) + "개(필요 " + std::to_string(kSparseFields) + "개 이상)뿐이라 인격을 만들지 않았어.";
 }
@@ -278,6 +290,53 @@ inline bool crossCheck(const std::string& memo1, const std::string& memo2, const
         return false;
     }
     return true;
+}
+
+// ---- 대상 구별(Issue #119) ----
+// 조사 메모의 "## 대상" 줄을 센다. 버튜버라는 판단이 하나도 없고 실존 인물이라는 판단이 작품 캐릭터보다 적지 않으면 만들지 않는다
+struct Kinds {
+    int japan = 0, foreign = 0, vtuber = 0, real = 0;
+    bool refused() const { return real > 0 && vtuber == 0 && real >= japan + foreign; }
+    const char* name() const { return vtuber ? "버튜버" : refused() ? "실존 인물" : foreign > japan ? "다른 나라 작품 캐릭터" : japan ? "일본 작품 캐릭터" : ""; }
+};
+inline void readKind(const std::string& memo, Kinds& k) {
+    bool in = false;
+    for (size_t pos = 0; pos <= memo.size();) {
+        size_t end = memo.find('\n', pos); if (end == std::string::npos) end = memo.size();
+        const std::string t = trim(memo.substr(pos, end - pos)); pos = end + 1;
+        if (t.rfind("## ", 0) == 0) { in = trim(t.substr(3)) == "대상"; continue; }
+        if (!in || t.empty()) continue;
+        if (t.find("버튜버") != std::string::npos) ++k.vtuber;
+        else if (t.find("실존") != std::string::npos) ++k.real;
+        else if (t.find("다른 나라") != std::string::npos) ++k.foreign;
+        else if (t.find("일본") != std::string::npos) ++k.japan;
+        else continue;
+        in = false;  // 메모 하나에서 한 번만 센다
+    }
+}
+// 버튜버의 본명·연기자·이전 활동·나이·사는 곳이 적힌 줄(주소에 그 낱말이 든 것 포함)은 쓰지 않는다
+// shortcut: 낱말 목록이라 다른 표현으로 적은 사생활은 못 거른다. 지시문이 먼저 막고 이것은 둘째 그물이다
+inline std::string dropPrivate(const std::string& memo) {
+    static const char* const words[] = {"본명", "실명", "本名", "中の人", "중의 사람", "연기자", "성우", "声優", "前世", "전생", "転生", "이전 활동", "과거 활동", "데뷔 전", "前の活動",
+        "생년", "나이는", "나이가", "연령", "年齢", "거주", "사는 곳", "在住", "출신지", "出身地", "real name", "nakanohito", "%E4%B8%AD%E3%81%AE%E4%BA%BA", "%E5%89%8D%E4%B8%96", "%E6%9C%AC%E5%90%8D"};
+    std::string out;
+    for (size_t pos = 0; pos < memo.size();) {
+        size_t end = memo.find('\n', pos); if (end == std::string::npos) end = memo.size();
+        const std::string line = memo.substr(pos, end - pos); pos = end + 1;
+        bool hit = false;
+        for (const char* w : words) hit = hit || line.find(w) != std::string::npos;
+        for (const char* unit : {"살", "歳", "才"}) for (size_t at = 0; !hit && (at = line.find(unit, at)) != std::string::npos; ++at) hit = at > 0 && std::isdigit(static_cast<unsigned char>(line[at - 1]));
+        if (!hit) out += line + "\n";
+    }
+    return out;
+}
+// 작성 요청에 덧붙이는 대상별 안내. 일본 작품 캐릭터는 덧붙이지 않는다
+inline std::string kindNote(const Kinds& k, const Speech& speech) {
+    if (k.vtuber) return "\n\n[대상: 버튜버] 방송하는 그 캐릭터 본인으로 쓰고, 상대는 방송을 보러 온 사람처럼 대한다. 방송 인사, 말버릇, 팬을 부르는 말, 알려진 취향을 살린다. 본명, 연기자, 이전 활동, 나이, 사는 곳은 알고 있어도 쓰지 않는다.";
+    if (std::string(k.name()) != "다른 나라 작품 캐릭터") return {};
+    return speech.japanese.value == "yes"
+        ? "\n\n[대상: 일본 작품이 아닌 캐릭터] dub 구역은 일본어 더빙판의 말투를 따른다."
+        : "\n\n[대상: 일본 작품이 아닌 캐릭터] 일본어 더빙판을 확인하지 못했다. dub 구역은 원작의 성격과 말투에 맞는 일본어를 새로 정하고 항목마다 (추정)을 붙인다.";
 }
 
 // 작성 단계 입력: 이름·작품명과 검증된 메모(주소 없음). 약한 항목은 표시한다.
@@ -347,17 +406,25 @@ inline void readSeen(const std::string& memo, Seen& seen) {
         else if (has(t, "확인됨") && (has(t, "https://") || has(t, "http://"))) seen.found = true;
     }
 }
-// 상징 표현을 dub 구역 끝에 붙인다. 작성 모델을 거치지 않아 표현이 바뀌거나 빠지지 않는다
-inline std::string appendPhrases(const std::string& persona, const std::vector<Phrase>& phrases) {
-    const size_t dub = persona.find("== dub ==");
-    if (phrases.empty() || dub == std::string::npos) return persona;
-    size_t end = persona.find("\n== ", dub);
+// 구역(header) 끝에 글을 넣는다. 구역이 없으면 그대로 둔다
+inline std::string appendTo(const std::string& persona, const char* header, const std::string& block) {
+    const size_t at = persona.find(header);
+    if (at == std::string::npos) return persona;
+    size_t end = persona.find("\n== ", at);
     if (end == std::string::npos) end = persona.size();
-    while (end > dub && (persona[end - 1] == '\n' || persona[end - 1] == '\r')) --end;
+    while (end > at && (persona[end - 1] == '\n' || persona[end - 1] == '\r')) --end;
+    return persona.substr(0, end) + block + persona.substr(end);
+}
+// 상징 표현을 dub 구역 끝에 붙인다. 작성 모델을 거치지 않아 표현이 바뀌거나 빠지지 않는다. 한국어 표기가 있는 것은 대화 답에도 나오게 voice 구역에 붙인다(Issue #119)
+inline std::string appendPhrases(const std::string& persona, const std::vector<Phrase>& phrases) {
+    if (phrases.empty() || persona.find("== dub ==") == std::string::npos) return persona;
+    std::string spoken;
+    for (const Phrase& p : phrases) if (!p.ko.empty()) spoken += "\n- " + p.ko + " (" + p.when + ")";
+    const std::string base = spoken.empty() ? persona : appendTo(persona, "== voice ==", "\n너를 알아보게 하는 말이야. 괄호 안의 상황이 되면 실제로 써. 상황이 아니면 쓰지 말고, 한 답에 하나까지만." + spoken);
     std::string block = "\n상징 표현(검색으로 확인한 말). 번역하는 문장이 괄호 안의 상황에 해당할 때만 쓰고, 해당하지 않으면 넣지 않는다. 그 상황에서는 위의 1인칭·어미 설명과 달라도 이 표현을 따른다. "
                         "문장 끝에 붙는 말이 아니면 번역 한 번에 한 번까지만 쓴다. 〜 자리는 번역하는 문장의 말로 채운다.";
     for (const Phrase& p : phrases) block += "\n- " + p.text + " (" + p.when + ")";
-    return persona.substr(0, end) + block + persona.substr(end);
+    return appendTo(base, "== dub ==", block);
 }
 // 작성 단계가 dub 구역에 적은 "빠르기: 빠름|보통|느림". 말 빠르기의 검색 근거가 없을 때만 쓴다
 inline std::string dubTempo(const std::string& persona) {
@@ -541,6 +608,7 @@ struct Generator {
         stats = GenStats(); phrases.clear(); speechError.clear();
         // ①~③. again 이면 검색 방법을 바꾸라는 말을 덧붙여 한 번 더 하고, 교차 검증에는 처음 메모까지 함께 넘긴다.
         Seen seen;
+        Kinds kinds; bool refused = false;
         auto gather = [&](bool again, std::string& m1, std::string& m2) {
             const std::string text = again ? who + kRetryNote : who;
             if (!ask(1, again ? "자료 다시 조사 1/6 · 공식 자료" : "자료 조사 1/6 · 공식 자료", true, p1, text, m1)) return false;
@@ -548,8 +616,14 @@ struct Generator {
             if (m1.size() > kMaxMemoBytes) m1.resize(kMaxMemoBytes);
             if (m2.size() > kMaxMemoBytes) m2.resize(kMaxMemoBytes);
             readSeen(m1, seen); readSeen(m2, seen);
+            readKind(m1, kinds); readKind(m2, kinds);
+            stats.kind = kinds.name();
+            if (kinds.refused()) { refused = true; why = kRealPerson; return false; }
+            if (kinds.vtuber) { m1 = dropPrivate(m1); m2 = dropPrivate(m2); }
             if (again) { m1 = memo1 + "\n" + m1; m2 = memo2 + "\n" + m2; }
-            return ask(3, "교차 검증 3/6", false, pc, who + "\n\n[메모 1]\n" + m1 + "\n\n[메모 2]\n" + m2, cross);
+            if (!ask(3, "교차 검증 3/6", false, pc, who + "\n\n[메모 1]\n" + m1 + "\n\n[메모 2]\n" + m2, cross)) return false;
+            if (kinds.vtuber) cross = dropPrivate(cross);
+            return true;
         };
         if (!gather(false, memo1, memo2)) return false;
         Verified v;
@@ -564,7 +638,8 @@ struct Generator {
                 // 등급(충분 2 > 자료 적음 1 > 못 만듦 0)이 먼저다. 같은 등급일 때만 본문 유무와 항목 수로 고른다
                 const int tier = full ? 2 : enoughFor(v), tier2 = full2 ? 2 : enoughFor(v2);
                 if (tier2 > tier || (tier2 == tier && ((v2.strong > 0 && v.strong == 0) || (!full && v2.items.size() > v.items.size())))) { v = std::move(v2); memo1 = std::move(again1); memo2 = std::move(again2); full = full2; }
-            } else researched = false;
+            } else if (refused) return false;
+            else researched = false;
             // 다시 조사가 실패해도 처음 자료로 만들 수 있으면 만든다. 만들 수 없으면 ask 가 채운 실패 이유가 남는다
         }
         const bool enough = enoughFor(v);
@@ -578,7 +653,9 @@ struct Generator {
         if (!usable) return false;
         // ④ 실패해도 계속한다(why 는 뒤 단계가 실패하면 덮어쓴다). 다시 하지 않는다
         Speech speech;
-        { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); speech = parseSpeech(std::move(raw)); } else speechError = why; }
+        const bool foreign = stats.kind == "다른 나라 작품 캐릭터";
+        { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, kinds.vtuber ? who + "\n대상 종류: 버튜버" : foreign ? who + "\n대상 종류: 다른 나라 작품 캐릭터" : who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); if (kinds.vtuber) raw = dropPrivate(raw); speech = parseSpeech(std::move(raw)); } else speechError = why; }
+        stats.foreignGuess = foreign && speech.japanese.value != "yes";
         stats.speechStrong = speech.strong; stats.speechWeak = speech.weak;
         stats.voice = voicePreset(speech); stats.tempo = stats.voice.empty() ? std::string() : speech.tempo.value;
         stats.engineVoice = voices::pick(speech.gender.value, speech.pitch.value, speech.attitude.value); stats.accent = stats.engineVoice.empty() ? std::string() : speech.accent.value;
@@ -589,7 +666,7 @@ struct Generator {
             stats.found += std::string(kSpeechFields[field]) + "\t" + word + "\t" + std::to_string(trait->urls.size()) + "\n";
         }
         stats.found += "상징 표현\t" + std::to_string(speech.phrases.size()) + "개\t-\n";
-        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech, stats.sparse), draft)) return false;
+        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech, stats.sparse) + kindNote(kinds, speech), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
         std::vector<Finding> findings = draftOk ? lintDetail(cur) : std::vector<Finding>{Finding(err)};
@@ -667,7 +744,7 @@ struct Generator {
             fs::remove(personaPath, ec); fs::remove(sourcesPath, ec); cleanup(dir, created);
             return fail(500, "저장한 인격 파일을 다시 읽지 못해 지웠어.");
         }
-        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded; o.sparse = stats.sparse; o.speechGuessed = stats.speechStrong == 0;
+        o.ok = true; o.id = made->id; o.sources = urls.size(); o.calls = calls; o.ungrounded = ungrounded; o.sparse = stats.sparse; o.speechGuessed = stats.speechStrong == 0; o.foreignGuess = stats.foreignGuess;
         // 목소리(Issue #101). 저장하지 못하면 지금 목소리로 말하므로 못 찾은 것과 같이 알린다
         const fs::path settings = characters::characterSettings(userDir, made->id);
         o.voiceUnknown = stats.voice.empty() || !characters::writeSetting(settings, "voice", stats.voice);

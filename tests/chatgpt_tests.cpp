@@ -650,6 +650,35 @@ int main() {
             reset(); failAt = 9; o = g.create("말투실패\n가상의 작품");
             CHECK(o.ok && o.speechGuessed && o.calls == 6 && calls == 6 && stepsSeen == std::vector<int>({1, 2, 3, 9, 4, 5}) && has(writerInput(4), "검색 근거 없음") && files("말투실패"));
         }
+        {   // Issue #119: 대상 구별(호출은 늘지 않는다), 버튜버의 사생활 거르기, 일본어 말투 추정 알림, 한국어 상징 표현
+            auto inputOf = [&](size_t i) { json::Value b; json::parse(bodies[i], b); return b.get("input")->items[0].str("content"); };
+            auto fileOf = [&](const std::string& id, const wchar_t* n) { std::ifstream f(users / fs::u8path(id) / n, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+            const std::string real = "## 대상\n- 실존 인물\n", vtuber = "## 대상\n- 버튜버\n", foreign = "## 대상\n- 다른 나라 작품 캐릭터\n", japan = "## 대상\n- 일본 작품 캐릭터\n";
+            reset(); m1 = real; m2 = real; o = g.create("실존\n가수");  // VT-03: 조사 두 번 뒤 멈추고 이유를 알린다
+            CHECK(!o.ok && o.calls == 2 && calls == 2 && has(o.error, "실존 인물") && !files("실존"));
+            reset(); m1 = real; m2 = "설명만 있는 답"; o = g.create("실존한쪽\n가수"); CHECK(!o.ok && calls == 2 && has(o.error, "실존 인물") && !files("실존한쪽"));
+            reset(); m1 = real + memo1; m2 = vtuber + memo2; o = g.create("엇갈림\n소속"); CHECK(o.ok && calls == 6);  // 버튜버라는 판단이 있으면 거절하지 않는다
+            reset(); m1 = japan + memo1; m2 = japan + memo2; o = g.create("일본작품\n가상의 작품"); CHECK(o.ok && calls == 6 && !o.foreignGuess && !has(inputOf(4), "[대상:"));
+            // VT-04: 사생활이 적힌 줄은 교차 검증·작성 입력과 파일·출처에 남지 않는다
+            const std::string secret = "## 정체성\n- 본명은 홍길동이다 | https://p.test/real | 높음\n- 올해 31살이다 | https://p.test/age | 높음\n## 성향\n- 前世は別の配信者 | https://p.test/past | 중간\n";
+            reset(); m1 = vtuber + memo1 + secret; m2 = vtuber + memo2; cr = cross + "## 정체성\n- 중의 사람은 홍길동이다 | https://a.test/x https://b.test/y | 본문\n";
+            sp = speechMemo + "## 말버릇\n- 中の人の口癖 | https://p.test/voice | 높음\n";
+            o = g.create("방송인형\n가상의 소속");
+            CHECK(o.ok && calls == 6 && !o.foreignGuess);
+            for (size_t i : {size_t(2), size_t(4)}) CHECK(!has(inputOf(i), "홍길동") && !has(inputOf(i), "31살") && !has(inputOf(i), "前世"));
+            CHECK(has(inputOf(3), "대상 종류: 버튜버") && has(inputOf(4), "[대상: 버튜버]") && !has(inputOf(4), "中の人"));
+            CHECK(!has(fileOf("방송인형", L"sources.txt"), "p.test") && !has(fileOf("방송인형", L"persona.txt"), "홍길동"));
+            // VT-05: 일본 작품이 아닌데 일본어 더빙판을 확인하지 못하면 알린다
+            reset(); m1 = foreign + memo1; o = g.create("외국\n가상의 작품"); CHECK(o.ok && calls == 6 && o.foreignGuess && has(inputOf(4), "더빙판을 확인하지 못했다"));
+            reset(); m1 = foreign + memo1; sp = speechMemo + "## 일본어판\n- 있음 | https://j1.test/a | 높음\n"; o = g.create("외국더빙\n가상의 작품");
+            CHECK(o.ok && !o.foreignGuess && has(inputOf(4), "일본어 더빙판의 말투"));
+            reset(); sp = speechMemo + "## 상징 표현\n- でござる | https://j1.test/a | 높음 | 문장 끝 | 이옵니다\n- よっ | https://j1.test/a | 높음 | 인사할 때 | よっ\n";
+            o = g.create("한글표현\n가상의 작품"); CHECK(o.ok && calls == 6);
+            { const std::string pt = fileOf("한글표현", L"persona.txt"); const size_t voice = pt.find("== voice =="), conduct = pt.find("== conduct ==");
+              CHECK(voice != std::string::npos && pt.substr(voice, conduct - voice).find("- 이옵니다 (문장 끝)") != std::string::npos);  // 대화 답에도 드러나게 말투 구역에 붙인다
+              CHECK(has(pt, "- でござる (문장 끝)") && has(pt, "- よっ (인사할 때)") && pt.substr(voice, conduct - voice).find("よっ") == std::string::npos); }  // 가나는 말투 구역에 넣지 않는다
+            { std::ifstream f(fs::u8path(PROMPTS_DIR).parent_path() / L"web" / L"index.html", std::ios::binary); const std::string page(std::istreambuf_iterator<char>(f), {}); CHECK(has(page, "작품명(버튜버는 소속)")); }
+        }
         // GQ-03: 초안이 어긋나면 점검 단계가 고치고, 고치지 못하면 한 번 더 점검한 뒤 실패한다(호출 7회)
         std::string noDub = body.substr(0, body.find("== dub =="));
         reset(); draft = noDub; o = g.create("고침\n가상의 작품"); CHECK(o.ok && calls == 6 && files("고침"));

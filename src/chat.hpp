@@ -538,6 +538,7 @@ constexpr const char* kTranslateInstruction =
     "For example, the neutral それは違うと思う。早く来てくれない？ becomes そりゃ違ぇだろうが！とっとと来やがれってんだ！ (same content, rough delivery). "
     "For an excitable speaker, use exclamations and emphatic endings; for a calm or polite speaker, stay restrained. Do not add new insults, remarks or information. "
     "Signature phrases listed with a situation are the exception to 'every sentence': use one only where the text matches that situation. "
+    "Where it does match (a greeting, thanks, a farewell, agreeing and so on), do use the listed phrase in place of the ordinary Japanese one. "
     "Start every sentence with one tag for the feeling it is spoken with, chosen from [normal] [angry] [happy] [sad] [shy] [soft] "
     "(soft means gentle or comforting; use [normal] when unsure). The tag is read by the app, not spoken; write no other brackets of your own. "
     "Apart from these tags, output only the Japanese translation: no explanations, quotation marks, romanization, markdown or emoji, and no Korean characters.";

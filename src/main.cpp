@@ -253,7 +253,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.sparse ? ",\"sparse\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.tempoGuessed ? ",\"tempoGuessed\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.sparse ? ",\"sparse\":true" : "") + (o.foreignGuess ? ",\"foreignGuess\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.tempoGuessed ? ",\"tempoGuessed\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
@@ -751,6 +751,7 @@ static int run(int argc, char** argv) {
             std::printf("말투 본문 %zu 약함 %zu 상징 %zu%s%s\n", g.stats.speechStrong, g.stats.speechWeak, g.phrases.size(), g.speechError.empty() ? "" : " · 조사 실패: ", g.speechError.c_str());
             put(g.stats.found);  // Issue #113: 웹에서 찾은 목소리 특징(낱말과 출처 수만)
             if (o.sparse) std::printf("자료 적음\n");
+            std::printf("대상 %s%s%s\n", g.stats.kind.empty() ? "-" : g.stats.kind.c_str(), o.foreignGuess ? " · " : "", o.foreignGuess ? generator::kForeignSpeech : "");
             std::printf("성공 · 목소리 %s 빠르기 %s · VOICEVOX %s 억양 %s · 출처 %zu개\n호출 %d회\n", o.voiceUnknown ? "기본" : g.stats.voice.c_str(), g.stats.tempo.empty() ? "-" : g.stats.tempo.c_str(),
                         g.stats.engineVoice.empty() ? "기본" : g.stats.engineVoice.c_str(), g.stats.accent.empty() ? "-" : g.stats.accent.c_str(), o.sources, o.calls);
             return 0;
