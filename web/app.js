@@ -418,7 +418,7 @@
     clearInterval(poll);
     $("generate-button").disabled = false;
     if (!j.ok) { note.textContent = j.error || "만들지 못했어."; return; }
-    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + (j.voiceUnknown ? "목소리 특징을 찾지 못해 기본 목소리야. " : "") + (j.defaulted ? "근거를 찾지 못한 목소리 항목(" + j.defaulted + ")은 기본값이야. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
+    note.textContent = (j.ungrounded ? "주의: 검색 근거 없이 모델의 기억으로 만들었어. 원작과 다를 수 있어. " : "") + (j.speechGuessed ? "일본어 말투는 검색 근거 없이 추정했어. " : "") + (j.voiceUnknown ? "목소리 특징을 찾지 못해 기본 목소리야. " : "") + (j.tempoGuessed ? "말 빠르기는 검색 근거 없이 성격에서 정했어. " : "") + (j.defaulted ? "근거를 찾지 못한 목소리 항목(" + j.defaulted + ")은 기본값이야. " : "") + "만들었어(호출 " + j.calls + "회, 출처 " + j.sources + "개). 목록에서 골라 대화할 수 있어. '보정 대화 시작'으로 답을 채점해 인격을 다듬을 수 있어.";
     $("generate-name").value = ""; $("generate-work").value = "";
     charDialog.close(); await openCharacters(); $("generate-note").hidden = false; $("generate-note").textContent = note.textContent;
     const cb = $("calibrate-new"); cb.dataset.id = j.id; cb.hidden = false;  // 생성 직후 보정 대화 단추(Issue #81)

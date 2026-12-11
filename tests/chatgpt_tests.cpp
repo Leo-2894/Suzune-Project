@@ -614,6 +614,9 @@ int main() {
             CHECK(o.ok && o.calls == 6 && calls == 6 && !has(writerInput(4), "でござる") && readSettingsFile("상징") == "voice=male-mid\ntempo=slow\nvoicevox=rito\n");
             { std::ifstream f(users / L"상징" / L"persona.txt", std::ios::binary); const std::string pt(std::istreambuf_iterator<char>(f), {}); CHECK(has(pt, "でござる (문장 끝)")); }
             CHECK(has(readSrc("상징"), "# 상징 표현: でござる (문장 끝) https://j1.test/a\n"));
+            CHECK(o.tempoGuessed && o.defaulted == "목소리 높낮이·말하는 태도·억양");  // VV-04: 작성 단계가 고른 빠르기는 기본값이라고 하지 않는다
+            reset(); sp = speechMemo + "## 성별\n- 남성 | https://j1.test/a | 높음\n"; o = g.create("빠르기모름\n가상의 작품");  // VV-04: 작성 단계도 못 정하면 기본값
+            CHECK(o.ok && !o.tempoGuessed && o.defaulted == "목소리 높낮이·말 빠르기·말하는 태도·억양" && readSettingsFile("빠르기모름") == "voice=male-mid\nvoicevox=rito\n");
             reset(); sp = speechMemo; o = g.create("목소리없음\n가상의 작품");  // VO-01: 성별을 모르면 저장하지 않고 알린다
             CHECK(o.ok && o.voiceUnknown && !o.speechGuessed && calls == 6 && !fs::exists(users / L"목소리없음" / L"settings.txt"));
             reset(); sp = voiceMemo; o = g.create("말투는없음\n가상의 작품");  // 목소리 항목은 말투 근거 알림 계산에 넣지 않는다

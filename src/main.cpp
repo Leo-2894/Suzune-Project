@@ -253,7 +253,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else {
                 const generator::Outcome o = host.gen->create(r.body);
                 respond(s, o.ok ? 200 : o.status == 200 ? 200 : o.status == 409 ? 409 : o.status == 500 ? 500 : 400, json,
-                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
+                        o.ok ? "{\"ok\":true,\"id\":\"" + jsonEscape(o.id) + "\",\"sources\":" + std::to_string(o.sources) + ",\"calls\":" + std::to_string(o.calls) + (o.ungrounded ? ",\"ungrounded\":true" : "") + (o.voiceUnknown ? ",\"voiceUnknown\":true" : "") + (o.tempoGuessed ? ",\"tempoGuessed\":true" : "") + (o.defaulted.empty() ? std::string() : ",\"defaulted\":\"" + jsonEscape(o.defaulted) + "\"") + (o.speechGuessed ? ",\"speechGuessed\":true}" : "}") : "{\"ok\":false,\"calls\":" + std::to_string(o.calls) + ",\"error\":\"" + jsonEscape(o.error) + "\"}");
             }
         } else if (r.method == "POST" && r.path == "/api/characters/generate/status") {  // 만드는 중의 단계와 호출 수. 본문은 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");

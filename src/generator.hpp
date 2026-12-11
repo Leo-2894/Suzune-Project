@@ -44,7 +44,7 @@ constexpr int kAttitudeField = 9, kAccentField = 10;  // Issue #113: VOICEVOX �
 constexpr int kPhraseField = 8;  // 상징 표현(Issue #109): 말투 근거 수와 작성 요청에 넣지 않고 앱이 dub 구역에 직접 붙인다
 constexpr size_t kMaxPhrases = 5, kMaxPhraseChars = 20, kMaxWhenChars = 30;
 
-struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false; std::string defaulted; };  // defaulted: 근거가 없어 기본값을 쓴 목소리 항목
+struct Outcome { bool ok = false; int status = 200; std::string id, error; size_t sources = 0; int calls = 0; bool ungrounded = false, speechGuessed = false, voiceUnknown = false, tempoGuessed = false; std::string defaulted; };  // defaulted: 기본값을 쓴 목소리 항목. tempoGuessed: 빠르기를 근거 없이 작성 단계가 골랐다
 
 inline size_t chars(const std::string& s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
 inline std::string trim(const std::string& s) {
@@ -244,7 +244,7 @@ inline std::string speechText(const Speech& s, bool withUrls) {
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; std::string voice, tempo, engineVoice, accent, defaulted, found; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found; };
 inline bool crossCheck(const std::string& memo1, const std::string& memo2, const std::string& crossRaw, Verified& v, std::string& why) {
     std::vector<std::string> allowed;
     for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) for (const auto& u : it.urls) allowed.push_back(u);
@@ -555,8 +555,6 @@ struct Generator {
             stats.found += std::string(kSpeechFields[field]) + "\t" + word + "\t" + std::to_string(trait->urls.size()) + "\n";
         }
         stats.found += "상징 표현\t" + std::to_string(speech.phrases.size()) + "개\t-\n";
-        for (const auto& [trait, label] : {std::pair<const Trait*, const char*>{&speech.pitch, "목소리 높낮이"}, {&speech.tempo, "말 빠르기"}, {&speech.attitude, "말하는 태도"}, {&speech.accent, "억양"}})
-            if (trait->value.empty()) stats.defaulted += (stats.defaulted.empty() ? "" : "·") + std::string(label);
         if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
@@ -587,6 +585,9 @@ struct Generator {
         }
         phrases = speech.phrases; persona = appendPhrases(cur, phrases); urls = sourcesOf(v);
         if (!stats.voice.empty() && stats.tempo.empty()) stats.tempo = dubTempo(cur);
+        stats.tempoGuessed = speech.tempo.value.empty() && !stats.tempo.empty();
+        for (const auto& [unknown, label] : {std::pair<bool, const char*>{speech.pitch.value.empty(), "목소리 높낮이"}, {stats.tempo.empty(), "말 빠르기"}, {speech.attitude.value.empty(), "말하는 태도"}, {speech.accent.value.empty(), "억양"}})
+            if (unknown) stats.defaulted += (stats.defaulted.empty() ? "" : "·") + std::string(label);
         size_t added = 0;  // 말투 조사의 출처는 본 조사 30개와 별도로 10개까지
         for (const Item& it : speech.items) for (const auto& u : it.urls) if (added < kMaxSpeechSources && std::find(urls.begin(), urls.end(), u) == urls.end()) { urls.push_back(u); ++added; }
         for (const Trait* t : {&speech.gender, &speech.pitch, &speech.tempo, &speech.attitude, &speech.accent}) for (const auto& u : t->urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
@@ -640,7 +641,7 @@ struct Generator {
         if (!o.voiceUnknown) {  // VOICEVOX 의 목소리와 억양(Issue #113). 엔진이 없어도 저장해 두면 나중에 설치했을 때 쓴다
             characters::writeSetting(settings, "voicevox", stats.engineVoice);
             if (!stats.accent.empty()) characters::writeSetting(settings, "intonation", stats.accent);
-            o.defaulted = stats.defaulted;
+            o.defaulted = stats.defaulted; o.tempoGuessed = stats.tempoGuessed;
         }
         return o;
     }
