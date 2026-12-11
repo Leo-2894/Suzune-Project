@@ -40,6 +40,8 @@
 
 `--data-dir=<폴더>`를 주면 `%APPDATA%\Suzune` 대신 그 폴더를 쓴다.
 
+개발용 `--chatgpt-dir=<폴더>`를 더하면 `chatgpt.dat`만 그 폴더 것을 쓴다. 캐릭터·설정·기억은 임시 폴더에 두고 저장해 둔 연결로 실제 호출을 확인할 때 쓰며, `--no-open`과 `--data-dir`가 함께 있어야 켜진다. 토큰 갱신은 앱 코드가 그 파일에 저장한다.
+
 ### 되돌리기와 정리
 
 - Ollama 로 돌아가기: 연결 화면에서 Ollama Cloud 를 고른다. 화면을 열 수 없으면 앱을 끄고 `settings.txt`의 `provider=` 줄을 `provider=ollama` 한 줄로 바꾼다.

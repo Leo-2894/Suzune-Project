@@ -107,6 +107,7 @@ int main(int argc, char** argv) {
         CHECK(synth->texts.empty());
         const auto t = dubTranslate(p, c, r.dub);
         CHECK(t.ok && t.parts == 2 && f.bodies.size() == 2);
+        CHECK(c.dub.pending().size() == 2 && !c.dub.pending()[0].empty());
         const std::string& b = f.bodies.back();
         CHECK(has(b, "\"model\":\"gpt-oss:120b\"") && has(b, "DUB-STYLE") && has(b, "Japanese") && has(b, "{\"role\":\"user\",\"content\":\"한국어 답\"}"));
         CHECK(count(b, "\"role\"") == 2 && !has(b, "Q1") && !has(b, "\"ID"));  // 대화 맥락·인격 본문 없이 번역 지시와 답만
