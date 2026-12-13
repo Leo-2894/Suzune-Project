@@ -63,14 +63,32 @@ jobs:
           & $tar -xf "$d\DLIVING_16k.zip" -C "$d\demand"
           & $tar -xf "$d\DKITCHEN_16k.zip" -C "$d\demand"
           if (-not (Test-Path "$d\fleurs\test")) { throw 'FLEURS 폴더가 예상과 달라' }
+          # 실제 녹음 생활 소리(R2): ESC-50 32개를 이 실행 안에서만 받는다(CC BY-NC 3.0, 시험에만 쓴다)
+          $esc = 'https://raw.githubusercontent.com/karolpiczak/ESC-50/33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6'
+          New-Item -ItemType Directory -Force "$d\esc50\audio" | Out-Null
+          $list = Get-Content tools\voice\esc50-sha256.txt | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { $p = $_ -split '\s+'; @{ sha = $p[0]; name = $p[1] } }
+          if ($list.Count -ne 32) { throw 'ESC-50 목록이 32개가 아니야' }
+          $get = @(@{ url = "$esc/meta/esc50.csv"; out = "$d\esc50\esc50.csv"; sha = 'ca660da60191a97de289983a05821c9382d852a38a2ba8428980816b68cf6246' }) + @($list | ForEach-Object { @{ url = "$esc/audio/$($_.name)"; out = "$d\esc50\audio\$($_.name)"; sha = $_.sha } })
+          foreach ($f in $get) {
+            Invoke-WebRequest -Uri $f.url -OutFile $f.out
+            $h = (Get-FileHash $f.out -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $f.sha) { throw "해시가 달라: $($f.out) $h" }
+          }
           "VOICE_DATA=$d" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: 녹음 파일로 받아쓰기·지어낸 문장 거르기(VO-03 참고·VO-04)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'stt-eval'
-          node tools/voice/stt-eval.js --exe build/suzune.exe --fleurs "$env:VOICE_DATA\fleurs\test" --tsv "$env:VOICE_DATA\test.tsv" --demand "$env:VOICE_DATA\demand" --out $out --count 8
+          node tools/voice/stt-eval.js --exe build/suzune.exe --fleurs "$env:VOICE_DATA\fleurs\test" --tsv "$env:VOICE_DATA\test.tsv" --demand "$env:VOICE_DATA\demand" --esc50 "$env:VOICE_DATA\esc50" --out $out --count 8
           $r = Get-Content -Raw -Encoding UTF8 "$out\results.json" | ConvertFrom-Json
+          # R2: 실제 문 두드림·타자·마우스 소리. 문 삐걱임은 높이가 있는 소리라 표에만 낸다(문서의 한계)
+          $real = @($r.real | Where-Object { $_.kind -ne 'door_wood_creaks' })
+          if (@($real | Where-Object { $_.test -eq 'neg' }).Count -lt 48) { throw '실제 소리 녹음이 빠졌어' }
+          $bad = @($real | Where-Object { $_.test -eq 'neg' -and $_.sent })
+          if ($bad.Count) { throw "실제 소리만 있는 녹음 $($bad.Count)개가 보내졌어: $(($bad | ForEach-Object { "$($_.name)@$($_.level)" }) -join ', ')" }
+          $lost = @($real | Where-Object { $_.test -eq 'talk' -and -not ($_.sent -and $_.heardAll) })
+          if ($lost.Count) { throw "실제 소리 뒤 쉬고 한 말을 받지 못했어: $(($lost | ForEach-Object { "$($_.name)@$($_.level)/$($_.pause)" }) -join ', ')" }
           $sent = @($r.negatives | Where-Object { $_.sent })
           if ($sent.Count) { throw "말 없는 녹음 $($sent.Count)개가 보내졌어: $($sent.name -join ', ')" }
           if (@($r.negatives | Where-Object { $_.name -like 'quiet-then-*' }).Count -lt 14) { throw '조용한 방 뒤 갑작 소음 녹음이 빠졌어' }  # R1-1

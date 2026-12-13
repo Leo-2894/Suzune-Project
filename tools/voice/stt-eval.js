@@ -5,6 +5,7 @@
 // - 음성 부탁(VO-14): make-speech.ps1 로 만든 부탁 녹음에 방 소음·생활 소음을 붙여 --task-eval-run 입력을 만든다(모델 호출은 그 실행이 한다).
 // 녹음과 결과는 --out 폴더(저장소 밖)에 둔다. 저장소에는 받는 방법과 해시만 남긴다.
 // 사용: node tools/voice/stt-eval.js --exe build/suzune.exe --fleurs <wav 폴더> --tsv <test.tsv> --demand <DEMAND 폴더> --speech <make-speech 출력> --out <폴더> [--count 16]
+//       [--esc50 <esc50.csv 와 audio/ 가 든 폴더> --esc-folds 3,4,5 --esc-per 8]
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -12,23 +13,37 @@ const { spawnSync } = require('child_process');
 
 const RATE = 16000;
 
-function readWav(buf) {  // 16비트 정수 또는 32비트 실수 모노 → -1..1 실수 배열
+function readWav(buf, anyRate = false) {  // 16비트 정수 또는 32비트 실수 모노 → -1..1 실수 배열. anyRate 면 16kHz 로 바꾼다
   if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') throw new Error('WAV 가 아니야');
   let p = 12, fmt = null;
   while (p + 8 <= buf.length) {
     const id = buf.toString('ascii', p, p + 4), len = buf.readUInt32LE(p + 4);
     if (id === 'fmt ') fmt = { tag: buf.readUInt16LE(p + 8), ch: buf.readUInt16LE(p + 10), rate: buf.readUInt32LE(p + 12), bits: buf.readUInt16LE(p + 22) };
     if (id === 'data') {
-      if (!fmt || fmt.ch !== 1 || fmt.rate !== RATE) throw new Error('16kHz 모노만 받아');
+      if (!fmt || fmt.ch !== 1 || (fmt.rate !== RATE && !anyRate)) throw new Error('16kHz 모노만 받아');
       const end = Math.min(buf.length, p + 8 + len), out = [];
       if (fmt.tag === 3 && fmt.bits === 32) for (let i = p + 8; i + 4 <= end; i += 4) out.push(buf.readFloatLE(i));
       else if (fmt.tag === 1 && fmt.bits === 16) for (let i = p + 8; i + 2 <= end; i += 2) out.push(buf.readInt16LE(i) / 32768);
       else throw new Error('16비트 정수나 32비트 실수만 받아');
-      return Float32Array.from(out);
+      return fmt.rate === RATE ? Float32Array.from(out) : resample(out, fmt.rate);
     }
     p += 8 + len + (len & 1);
   }
   throw new Error('소리 조각이 없어');
+}
+
+// 16kHz 로 바꾼다: 한 표본마다 7.2kHz 아래만 남기는 Hann 창 sinc(양쪽 16 출력 표본 폭)
+function resample(x, from) {
+  const ratio = from / RATE, fc = 0.45 / ratio, w = Math.ceil(16 * ratio), out = new Float32Array(Math.floor(x.length / ratio));
+  for (let n = 0; n < out.length; n++) {
+    const t = n * ratio, c = Math.floor(t); let s = 0;
+    for (let k = Math.max(0, c - w); k <= Math.min(x.length - 1, c + w); k++) {
+      const u = t - k, h = u === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * u) / (Math.PI * u);
+      s += x[k] * h * (0.5 + 0.5 * Math.cos(Math.PI * u / (w + 1)));
+    }
+    out[n] = s;
+  }
+  return out;
 }
 
 function wav16(samples) {
@@ -91,6 +106,36 @@ function burstNegatives(kitchen, quietRoom) {
 function afterBurst(speech, kind, quietRoom) {
   const r = rng(kind === 'door' ? 21 : 22), s = kind === 'door' ? door(1700, r).slice(0, ms(1500)) : typing(1500, r);
   return under(join(new Float32Array(ms(600)), atLevel(s, 1000), speech, new Float32Array(ms(1500))), quietRoom);
+}
+
+// 실제로 녹음된 생활 소리(ESC-50, CC BY-NC 3.0, 시험에만 쓴다). 문틀·걸쇠·키의 울림이 있어 합성 소리로는 재현되지 않았다(R2 판정).
+// 앞뒤의 디지털 무음(0)을 떼고, 소리 난 부분만 돌려준다. folds 로 조정용(1·2)과 확인용(3~5)을 나눈다
+const ESC_KINDS = ['door_wood_knock', 'door_wood_creaks', 'keyboard_typing', 'mouse_click'];
+function escSounds(csv, dir, folds, perKind = Infinity) {
+  const rows = csv.split(/\r?\n/).slice(1).map((l) => l.split(',')).filter((c) => ESC_KINDS.includes(c[3]) && folds.includes(Number(c[1])))
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const out = [];
+  for (const kind of ESC_KINDS) for (const c of rows.filter((r) => r[3] === kind).slice(0, perKind)) {
+    const file = path.join(dir, c[0]);
+    if (!fs.existsSync(file)) continue;
+    const s = readWav(fs.readFileSync(file), true);
+    let a = 0, z = s.length; while (a < z && Math.abs(s[a]) < 3e-4) a++; while (z > a && Math.abs(s[z - 1]) < 3e-4) z--;
+    if (z - a >= ms(100)) out.push({ name: c[0].replace(/\.wav$/, ''), kind, fold: Number(c[1]), s: s.slice(a, z) });
+  }
+  return out;
+}
+// 조용 0.6초 → 실제 소리(최대 2초) → 쉼 → 말 → 조용 1.5초. 쉼이 끝을 알리는 0.9초보다 길면 "소리를 버리고 계속 듣는" 길을 탄다
+// 말이 실제로 끝나는 때(ms): 마지막으로 가장 큰 30ms 조각의 10% 넘는 조각의 끝. FLEURS 파일은 끝에 조용한 꼬리가 있어 파일 길이로 재면 안 된다
+function lastLoudMs(s) {
+  const f = ms(30), r = [];
+  for (let i = 0; i + f <= s.length; i += f) r.push(rms(s.subarray(i, i + f)));
+  const top = Math.max(0, ...r);
+  for (let k = r.length - 1; k >= 0; k--) if (r[k] >= top * 0.1) return (k + 1) * 30;
+  return 0;
+}
+
+function soundPauseSpeech(sound, level, pauseMs, speech, quietRoom) {
+  return under(join(new Float32Array(ms(600)), atLevel(sound.slice(0, ms(2000)), level), new Float32Array(ms(pauseMs)), speech, new Float32Array(ms(1500))), quietRoom);
 }
 
 const normalize = (t) => String(t).normalize('NFC').toLowerCase().replace(/[\s.,!?~"'“”‘’()[\]{}:;·…\-]/g, '');
@@ -167,8 +212,30 @@ function main(argv) {
     results.afterNoise.push({ name, kind, sent: !!got.ok, chars: e.chars, edits: e.edits, text: got.text || '', why: got.why || '' });
   }
 
+  // 실제로 녹음된 생활 소리(R2): 소리만 있으면 보내지 않고, 소리 → 쉼 → 말이면 소리에서 끝나지 않고 말을 받는다
+  const esc = arg('esc50'), speechDir = arg('speech');
+  const shortClips = speechDir && fs.existsSync(speechDir) ? fs.readdirSync(speechDir).filter((f) => /^short-/.test(f) && !/fast/.test(f)).sort().map((f) => ({ name: f.replace(/\.wav$/, ''), s: readWav(fs.readFileSync(path.join(speechDir, f))) })) : [];
+  if (esc) {
+    const sounds = escSounds(fs.readFileSync(path.join(esc, 'esc50.csv'), 'utf8'), path.join(esc, 'audio'), String(arg('esc-folds', '3,4,5')).split(',').map(Number), Number(arg('esc-per', 8)));
+    const talk = [picked.find((p) => p.gender === 'MALE'), picked.find((p) => p.gender === 'FEMALE')].filter(Boolean).map((r) => ({ name: r.gender === 'MALE' ? 'm' : 'f', ref: r.text, s: readWav(fs.readFileSync(path.join(arg('fleurs'), r.file))) }));
+    results.real = [];
+    sounds.forEach((snd, i) => {
+      for (const level of [300, 1000]) {
+        const got = runClip(exe, save(`real-${snd.name}-${level}`, under(join(new Float32Array(ms(600)), atLevel(snd.s, level), new Float32Array(ms(1500))), quietRoom)));
+        results.real.push({ test: 'neg', name: snd.name, kind: snd.kind, level, pause: 0, sent: !!got.ok, modelCalled: !!got.modelCalled, text: got.text || '', why: got.why || '' });
+      }
+      if (i % 2) return;  // 쉼 뒤 말은 절반만(받아쓰기 시간)
+      const speeches = [talk[(i / 2) % talk.length], ...shortClips.map((c) => ({ ...c, ref: '' }))];
+      for (const sp of speeches) for (const [level, pause] of [[300, 1200], [1000, 1200], [1000, 300]]) {
+        const clip = soundPauseSpeech(snd.s, level, pause, sp.s, quietRoom), speechEnd = 600 + Math.min(snd.s.length, ms(2000)) * 1000 / RATE + pause + lastLoudMs(sp.s);
+        const got = runClip(exe, save(`real-${snd.name}-${level}-${pause}-${sp.name}`, clip)), e = cer(sp.ref, got.text || '');
+        results.real.push({ test: sp.ref ? 'talk' : 'short', name: snd.name, kind: snd.kind, level, pause, speech: sp.name, sent: !!got.ok, heardAll: (got.recordMs || 0) >= speechEnd, chars: e.chars, edits: e.edits, text: got.text || '', why: got.why || '' });
+      }
+    });
+  }
+
   // 짧은 대답(확인 질문)과 음성 부탁(VO-14)
-  const speechDir = arg('speech'); const lines = [];
+  const lines = [];
   if (speechDir && fs.existsSync(speechDir)) for (const f of fs.readdirSync(speechDir).filter((x) => x.endsWith('.wav')).sort()) {
     const s = readWav(fs.readFileSync(path.join(speechDir, f))), base = f.replace(/\.wav$/, '');
     if (base.startsWith('short-')) for (const kind of ['quiet', 'kitchen', 'door', 'typing']) {
@@ -203,9 +270,17 @@ function report(r, numbersOnly = false) {
     r.shorts.map((x) => `| ${x.name} | ${KIND[x.kind]} | ${x.sent ? '예' : '아니오(실패)'} |` + (numbersOnly ? '' : ` ${x.text} |`)).join('\n') + '\n';
   if (r.afterNoise && r.afterNoise.length) s += '\n| 소리 뒤 이어 한 말 | 보냄 | 오류/글자 |\n|---|---|---|\n' +
     r.afterNoise.map((x) => `| ${x.name} | ${x.sent ? '예' : '아니오(실패)'} | ${x.edits}/${x.chars} |`).join('\n') + '\n';
+  if (r.real && r.real.length) {
+    const row = (rows, f) => `${rows.filter(f).length}/${rows.length}`;
+    s += '\n| 실제 소리(ESC-50) | 소리만: 보내지 않음 | 1.2초 쉼 뒤 문장: 받음 | 0.3초 쉼 뒤 문장: 받음 | 1.2초 쉼 뒤 짧은 대답: 받음 |\n|---|---|---|---|---|\n';
+    for (const k of ESC_KINDS) {
+      const x = r.real.filter((y) => y.kind === k), ok = (y) => y.sent && y.heardAll;
+      s += `| ${k} | ${row(x.filter((y) => y.test === 'neg'), (y) => !y.sent)} | ${row(x.filter((y) => y.test === 'talk' && y.pause === 1200), ok)} | ${row(x.filter((y) => y.test === 'talk' && y.pause === 300), ok)} | ${row(x.filter((y) => y.test === 'short' && y.pause === 1200), ok)} |\n`;
+    }
+  }
   if (!numbersOnly) s += '\n## 문장별 글\n' + r.sentences.map((x) => `- ${x.name} 정답: ${x.ref}\n  받아씀: ${x.hyp}${x.why ? ' (' + x.why + ')' : ''}`).join('\n') + '\n';
   return s;
 }
 
-module.exports = { readWav, wav16, mix, pad, cer, normalize, pickFleurs, burstNegatives, afterBurst };
+module.exports = { readWav, wav16, mix, pad, cer, normalize, pickFleurs, burstNegatives, afterBurst, resample, escSounds, soundPauseSpeech, lastLoudMs, atLevel, under, join, ms };
 if (require.main === module) main(process.argv.slice(2));

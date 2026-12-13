@@ -1,7 +1,39 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { readWav, wav16, mix, pad, cer, pickFleurs, burstNegatives, afterBurst } = require('./stt-eval');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { readWav, wav16, mix, pad, cer, pickFleurs, burstNegatives, afterBurst, resample, escSounds, soundPauseSpeech, lastLoudMs } = require('./stt-eval');
+
+test('44.1kHz 녹음은 16kHz 로 바꾸며 높이와 길이를 지킨다', () => {
+  const s = Array.from({ length: 44100 }, (_, i) => Math.sin(2 * Math.PI * 200 * i / 44100) * 0.5);
+  const r = resample(s, 44100);
+  assert.strictEqual(r.length, 16000);
+  let cross = 0; for (let i = 1; i < r.length; i++) if (r[i - 1] < 0 && r[i] >= 0) cross++;
+  assert.ok(Math.abs(cross - 200) <= 1);  // 1초에 200번 오른다
+  const hi = resample(Array.from({ length: 44100 }, (_, i) => Math.sin(2 * Math.PI * 12000 * i / 44100)), 44100);
+  assert.ok(Math.sqrt(hi.slice(200, -200).reduce((a, v) => a + v * v, 0) / (hi.length - 400)) < 0.05);  // 8kHz 위는 남기지 않는다
+});
+
+test('ESC-50 고르기: 분류·fold 로 고르고 앞뒤 무음을 뗀다. 소리 → 쉼 → 말 녹음 길이', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'esc-')); fs.mkdirSync(path.join(dir, 'audio'));
+  const tone = Float32Array.from({ length: 8000 }, (_, i) => (i >= 2000 && i < 6000 ? Math.sin(i / 5) * 0.3 : 0));
+  const csv = ['filename,fold,target,category,esc10,src_file,take', '3-1-A-30.wav,3,30,door_wood_knock,False,1,A', '1-1-A-30.wav,1,30,door_wood_knock,False,1,A', '3-2-A-0.wav,3,0,dog,True,2,A'].join('\n');
+  for (const f of ['3-1-A-30.wav', '1-1-A-30.wav', '3-2-A-0.wav']) fs.writeFileSync(path.join(dir, 'audio', f), wav16(tone));
+  const got = escSounds(csv, path.join(dir, 'audio'), [3, 4, 5]);
+  assert.deepStrictEqual(got.map((x) => x.name), ['3-1-A-30']);
+  assert.ok(Math.abs(got[0].s.length - 4000) < 10);
+  const speech = new Float32Array(3200), room = new Float32Array(160);
+  assert.strictEqual(soundPauseSpeech(got[0].s, 1000, 1200, speech, room).length, 9600 + got[0].s.length + 19200 + 3200 + 24000);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('말 끝은 파일 끝의 조용한 꼬리가 아니라 마지막 큰 조각에서 잰다', () => {
+  const s = new Float32Array(16000 * 3);  // 1.2초 말 + 1.8초 거의 조용
+  for (let i = 0; i < s.length; i++) s[i] = i < 19200 ? Math.sin(i * 0.1) * 0.3 : Math.sin(i * 0.1) * 0.001;
+  assert.strictEqual(lastLoudMs(s), 1200);
+});
 
 test('조용한 방 뒤 갑작 소음 녹음: 처음 0.6초는 조용하고, 소리는 정한 크기이며, 매번 같다', () => {
   const kitchen = Float32Array.from({ length: 16000 * 200 }, (_, i) => Math.sin(i * 0.37) * 0.02 * (i % 4000 < 800 ? 1 : 0));

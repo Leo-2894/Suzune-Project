@@ -16,9 +16,17 @@ static int failures = 0;
 using Pcm = std::vector<int16_t>;
 static std::mt19937 rng(7);
 static void noise(Pcm& p, int ms, double rms) { std::normal_distribution<double> d(0, rms); for (int i = 0; i < stt::kRate * ms / 1000; ++i) p.push_back(static_cast<int16_t>(std::clamp(d(rng), -32000.0, 32000.0))); }
-static void voice(Pcm& p, int ms, double rms, double room = 60) {  // 말 비슷한 소리: 떨리는 음 + 방 소음
-    std::normal_distribution<double> d(0, room);
-    for (int i = 0; i < stt::kRate * ms / 1000; ++i) { const double t = static_cast<double>(i) / stt::kRate; p.push_back(static_cast<int16_t>(rms * 1.414 * std::sin(2 * 3.14159 * (180 + 40 * std::sin(2 * 3.14159 * 4 * t)) * t) + d(rng))); }
+static void voice(Pcm& p, int ms, double rms, double room = 60) {  // 말 비슷한 소리: 높이가 천천히 오르내리는 음(30ms 에 5% 안쪽, 실제 모음처럼) + 방 소음
+    std::normal_distribution<double> d(0, room); double ph = 0;
+    for (int i = 0; i < stt::kRate * ms / 1000; ++i) { const double t = static_cast<double>(i) / stt::kRate; ph += 2 * 3.14159 * (180 + 12 * std::sin(2 * 3.14159 * 3 * t)) / stt::kRate; p.push_back(static_cast<int16_t>(rms * 1.414 * std::sin(ph) + d(rng))); }
+}
+static void knock(Pcm& p, int ms, double peak) {  // 실제 문 두드림·닫힘처럼: 딱 하는 소리 뒤 문틀·걸쇠가 두 높이로 울리며 잦아든다(높은 울림이 먼저 사라져 높이가 바뀐다)
+    std::normal_distribution<double> d(0, 1), room(0, 50);
+    for (int i = 0; i < stt::kRate * ms / 1000; ++i) {
+        const double t = static_cast<double>(i) / stt::kRate;
+        const double v = peak * (std::exp(-t / 0.004) * d(rng) + 0.6 * std::exp(-t / 0.05) * std::sin(2 * 3.14159 * 230 * t) + 0.35 * std::exp(-t / 0.15) * std::sin(2 * 3.14159 * 140 * t));
+        p.push_back(static_cast<int16_t>(std::clamp(v + room(rng), -32000.0, 32000.0)));
+    }
 }
 static void bang(Pcm& p, int ms, double peak) {  // 문 닫는 소리: 갑자기 커졌다 50ms 만에 잦아드는 넓은 띠 잡음, 그 뒤 조용
     std::normal_distribution<double> d(0, 1), room(0, 50);
@@ -74,6 +82,35 @@ int main() {
         }
         Pcm yes; noise(yes, 600, 50); bang(yes, 1500, 8000); voice(yes, 200, 3000, 50); noise(yes, 2000, 50);  // 소음 뒤 "응"
         PcmSource s; s.pcm = yes; CHECK(stt::listen(s, size, tmp).ok);
+    }
+    // ---- VO-04(R2): 울림이 있는 소리(문틀·걸쇠·키)도 말로 확정하지 않는다. 그 뒤 1초쯤 쉬고 한 대답을 받는다 ----
+    {
+        const int before = calls;
+        Pcm knocks; noise(knocks, 600, 50);
+        for (int k = 0; k < 3; ++k) { knock(knocks, 400, 9000); noise(knocks, 300, 50); }
+        noise(knocks, 2500, 50);
+        CHECK(!run(knocks).modelCalled && calls == before);
+        for (int pause : {1200, 300}) for (int len : {200, 600}) {  // "응"·"그래 좋아" 길이
+            Pcm p; noise(p, 600, 50); knock(p, 400, 9000); noise(p, pause, 50);
+            const size_t speechAt = p.size(); voice(p, len, 3000, 50); const size_t speechEnd = p.size(); noise(p, 1500, 50);
+            size_t got = 0;
+            const stt::Transcribe size = [&](const fs::path& wav, std::string&) { got = (fs::file_size(wav) - 44) / 2; return std::string("응"); };
+            PcmSource s; s.pcm = p; const stt::Heard h = stt::listen(s, size, tmp);
+            CHECK(h.ok && h.recordMs * stt::kRate / 1000 > static_cast<long long>(speechEnd));  // 소리에서 끝나지 않고 대답까지 듣는다
+            CHECK(got >= speechEnd - speechAt);  // 대답이 받아쓰기로 간다
+            if (pause == 1200) CHECK(got < speechEnd - speechAt + static_cast<size_t>(stt::kRate));  // 1.2초 쉬면 두드림은 버리고 대답만 보낸다
+        }
+        // 2초 이어진 소리(마우스 연타·청소기)로 문턱이 올라가도, 소리가 그치면 다시 내려와 보통 크기로 한 말을 듣는다
+        for (int pause : {1200, 300}) {
+            Pcm p; noise(p, 600, 50); noise(p, 2000, 900); noise(p, pause, 50); voice(p, 800, 1000, 50); noise(p, 1500, 50);
+            const stt::Heard h = run(p);
+            if (!h.ok) std::printf("pause %d: %s rec %lld\n", pause, h.why.c_str(), h.recordMs);
+            CHECK(h.ok);
+        }
+        // 생활 소음 속 말: 소음에 목소리 주기가 흐려져도(세기 약 0.4) 높이가 고르게 이어지면 말이다(R3: 부엌 소음 속 남성 문장을 놓쳤다)
+        Pcm kitchen; noise(kitchen, 500, 250); voice(kitchen, 1500, 3000, 250); noise(kitchen, 1500, 250);
+        CHECK(run(kitchen).ok);
+        calls = before;  // 아래 시험은 호출 수를 처음부터 센다
     }
     // ---- 말 구간: 짧은 대답 한 음절도 들어오고, 말이 끝나면 멈추고, 녹음은 받아쓴 직후 지운다(VO-02) ----
     {

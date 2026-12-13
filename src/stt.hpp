@@ -2,10 +2,12 @@
 // 누르고 말하기의 받아쓰기(Issue #126 범위 1). 소리는 이 PC 안에서만 다룬다: 녹음은 임시 WAV 한 개로 whisper.cpp 에 넘기고 받아쓴 직후 지운다.
 // 말 구간 감지(SpeechGate): 처음 짧게 방 소음을 재고 그보다 큰 소리 가운데 목소리(유성음)가 든 것만 말로 본다. 조용해지면 끝, 말이 없으면 포기, 최대 길이 상한.
 // 조용하다가 문·타자 소리가 나도 말로 확정하지 않고 계속 듣는다(R1-1: 그 소리에서 Whisper 가 지은 문장이 보내지고 이어 한 말이 버려졌다).
+// 실제 문틀·걸쇠·키의 울림도 목소리처럼 주기가 있어, 높이가 고르게 이어지고 음절에서 가장 큰 유성 조각만 센다(R2).
 // 말소리가 없으면 받아쓰기 모델을 부르지 않는다(조용한 녹음에서 Whisper 가 "감사합니다" 같은 문장을 지어내기 때문).
 // 받아쓴 글에서 소리 설명((끝), [음악])을 떼고, 영상 자막에서 배운 상투 문장만 버린다. 짧은 대답("응", "네", "아니")은 버리지 않는다.
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -33,18 +35,24 @@ struct GateConfig {
     double factor = 3.0;      // 방 소음의 몇 배를 말로 볼지
     double minLevel = 100;    // 아주 조용한 방에서도 이보다 작은 소리는 말이 아니다(RMS, 16비트, 약 -50dBFS). 250 이면 작게 녹음된 말(FLEURS 최대 249)을 버렸다
     double maxFloor = 800;    // 누르자마자 말해 소음 재기에 말이 섞여도 문턱이 말보다 높아지지 않게(약 -32dBFS)
-    // 큰 소리를 말로 확정하는 조건: 목소리(성대가 떠는 80~400Hz 주기)가 있는 조각이 이만큼 들어 있어야 한다.
-    // 문·타자·씹는 소리는 주기가 없어 확정되지 않고 버려지며, 이어서 듣는다. "응" 한 음절은 유성 조각이 4~13개다(tools/voice 묶음)
+    // 큰 소리를 말로 확정하는 조건: 목소리(성대가 떠는 80~400Hz 주기)가 있는 조각이, 높이가 고르게, 이만큼 이어져야 한다.
+    // 문·타자·씹는 소리는 주기가 없고, 문틀·걸쇠·키의 울림은 높이가 튀거나(여러 울림) 딱 소리보다 작아지며 잦아들어 세지 않는다.
+    // 확정되지 않은 소리는 버리고 이어서 듣는다. ESC-50 실제 녹음(조정 fold 1·2, 확인 fold 3~5)으로 골랐다(docs/operations/voice-input.md)
     double voiced = 0.5;      // 조각의 정규화 자기상관 최댓값이 이 이상이면 유성
-    int voicedFrames = 3;
-    int recalMs = 1500;       // 확정되지 않은 큰 소리가 이만큼 이어지면 그것을 새 방 소음으로 본다(누른 뒤 켜진 선풍기·청소기)
+    int voicedFrames = 3;     // 이어지는 유성 조각 수("응" 한 음절도 넘는다)
+    double weakVoiced = 0.35; // 생활 소음 속 목소리는 세기가 0.3~0.45 로 흐려진다(부엌 소음 10dB 남성). 이때는
+    int weakFrames = 5;       // 고른 높이로 이만큼(150ms) 이어져야 한다. 잦아드는 울림은 그 전에 rise 에서 끊긴다
+    double pitchJump = 0.08;  // 이웃 조각 주기의 비가 이 안(log, 약 8%)이어야 이어진 것으로 센다. 말은 30ms 에 5% 안쪽으로 움직인다
+    double rise = 0.6;        // 유성 조각은 앞 150ms 의 가장 큰 조각의 이 배 이상이어야 한다(모음은 그 음절에서 가장 크다. 울림은 딱 소리 뒤에 작아진다)
+    int recalMs = 1500;       // 확정되지 않은 큰 소리가 이만큼 이어지면 그 소리를 새 방 소음으로 본다(누른 뒤 켜진 선풍기·청소기). 구간 시작은 그대로 둔다
 };
 
-// 조각이 목소리처럼 주기적인지(0~1): 고역 강조 뒤 80~400Hz 주기 범위의 정규화 자기상관에서 가장 높은 봉우리.
+// 조각이 목소리처럼 주기적인지(0~1)와 그 주기(표본 수): 고역 강조 뒤 80~400Hz 주기 범위의 정규화 자기상관에서 가장 높은 봉우리.
 // 낮은 울림(문 닫는 쿵)은 고역 강조로 줄고, 봉우리가 아닌 경계값은 세지 않는다.
-inline double voicing(const int16_t* x, size_t n) {
+struct Pitch { double strength = 0; size_t lag = 0; };
+inline Pitch pitch(const int16_t* x, size_t n) {
     constexpr size_t lo = 40, hi = 200;  // 16kHz 에서 400Hz, 80Hz
-    if (n < hi * 2) return 0;
+    if (n < hi * 2) return {};
     std::vector<double> y(n - 1);
     for (size_t i = 1; i < n; ++i) y[i - 1] = x[i] - 0.95 * x[i - 1];
     std::vector<double> r(hi + 2, 0.0);
@@ -53,11 +61,10 @@ inline double voicing(const int16_t* x, size_t n) {
         for (size_t i = 0; i + l < y.size(); ++i) { s += y[i] * y[i + l]; a += y[i] * y[i]; b += y[i + l] * y[i + l]; }
         r[l] = a > 0 && b > 0 ? s / std::sqrt(a * b) : 0;
     }
-    double best = 0;
-    for (size_t l = lo; l <= hi; ++l) if (r[l] >= r[l - 1] && r[l] >= r[l + 1]) best = (std::max)(best, r[l]);
+    Pitch best;
+    for (size_t l = lo; l <= hi; ++l) if (r[l] >= r[l - 1] && r[l] >= r[l + 1] && r[l] > best.strength) best = {r[l], l};
     return best;
 }
-
 enum class Gate { Listening, Done, NoSpeech };
 
 class SpeechGate {
@@ -94,23 +101,37 @@ private:
         const long long at = recordedMs();
         if (at <= c_.calibMs) { floor_ = (std::min)(floor_, rms); return; }  // 가장 조용한 조각: 말하며 시작해도 음절 사이가 방 소음에 가깝다
         const bool loud = rms > (std::max)((std::min)(floor_, c_.maxFloor) * c_.factor, c_.minLevel);
-        const size_t win = (std::min)(all_.size(), frame_ * 2);
-        const bool voiced = loud && !confirmed_ && voicing(all_.data() + all_.size() - win, win) >= c_.voiced;
+        double loudest = 0;
+        for (double r : recent_) loudest = (std::max)(loudest, r);
+        std::rotate(recent_.begin(), recent_.begin() + 1, recent_.end()); recent_.back() = rms;
+        Pitch p;
+        if (loud && !confirmed_ && rms >= c_.rise * loudest) {
+            const size_t win = (std::min)(all_.size(), frame_ * 2);
+            p = pitch(all_.data() + all_.size() - win, win);
+        }
+        if (p.strength >= c_.voiced) {  // 이어지는 유성 조각: 이웃 조각과 높이가 거의 같아야 이어 센다
+            steady_ = prevLag_ && std::abs(std::log(static_cast<double>(p.lag) / static_cast<double>(prevLag_))) <= c_.pitchJump ? steady_ + 1 : 1;
+            prevLag_ = p.lag;
+        } else { steady_ = 0; prevLag_ = 0; }
+        if (p.strength >= c_.weakVoiced) {  // 소음에 흐려진 목소리: 더 길게 고르게 이어져야 센다
+            weak_ = weakLag_ && std::abs(std::log(static_cast<double>(p.lag) / static_cast<double>(weakLag_))) <= c_.pitchJump ? weak_ + 1 : 1;
+            weakLag_ = p.lag;
+        } else { weak_ = 0; weakLag_ = 0; }
+        if (!loud && !confirmed_) floor_ = (std::min)(floor_, rms);  // 이어지던 소리가 그쳐 조용해지면 올라간 문턱을 다시 내린다(R2: 마우스 연타 뒤 한 말을 놓쳤다)
         if (!started_) {  // 큰 소리를 기다린다. 유성 조각은 큰 소리가 시작된 조각부터 센다(짧은 "응")
-            if (loud) { if (run_ == 0) { first_ = all_.size() - frame_; voicedCount_ = 0; candMin_ = 1e18; } run_ += c_.frameMs; voicedCount_ += voiced; candMin_ = (std::min)(candMin_, rms); } else run_ = 0;
+            if (loud) { if (run_ == 0) { first_ = all_.size() - frame_; candMin_ = 1e18; } run_ += c_.frameMs; candMin_ = (std::min)(candMin_, rms); } else run_ = 0;
             if (run_ >= c_.minSpeechMs) { started_ = true; start_ = first_; end_ = all_.size(); quiet_ = 0; candFrom_ = at - run_; }
-        } else {  // 큰 소리 구간: 말로 확정되기 전에 끝나면 버리고 다시 기다린다
-            voicedCount_ += voiced;
+        } else {
             candMin_ = (std::min)(candMin_, rms);
         }
-        if (started_) {
-            if (voicedCount_ >= c_.voicedFrames) confirmed_ = true;
+        if ((started_ || run_ > 0) && (steady_ >= c_.voicedFrames || weak_ >= c_.weakFrames)) confirmed_ = true;
+        if (started_) {  // 큰 소리 구간: 말로 확정되기 전에 끝나면 버리고 다시 기다린다
             quiet_ = loud ? 0 : quiet_ + c_.frameMs;
             if (loud) end_ = all_.size();
             if (quiet_ >= c_.endSilenceMs) {
                 if (confirmed_) { state_ = Gate::Done; return; }
                 started_ = false; run_ = 0;  // 문 닫는 소리 같은 것: 버린다
-            } else if (!confirmed_ && at - candFrom_ >= c_.recalMs) { floor_ = candMin_; started_ = false; run_ = 0; }  // 이어지는 고른 소음은 새 방 소음
+            } else if (!confirmed_ && at - candFrom_ >= c_.recalMs) { floor_ = candMin_; candFrom_ = at; candMin_ = 1e18; }  // 이어지는 고른 소음은 새 방 소음. 소음 속 말이면 시작을 잃지 않게 구간은 그대로
         }
         if (!started_ && !confirmed_ && at >= c_.noSpeechMs) { state_ = Gate::NoSpeech; return; }  // 이어지는 큰 소리는 끝나거나 방 소음이 될 때까지 지켜본다
         if (at >= c_.maxMs) { state_ = confirmed_ ? Gate::Done : Gate::NoSpeech; tooLong_ = confirmed_; if (confirmed_) end_ = all_.size(); }
@@ -122,7 +143,9 @@ private:
     double floor_ = 1e18, candMin_ = 1e18;
     bool started_ = false, confirmed_ = false, tooLong_ = false;
     long long run_ = 0, quiet_ = 0, candFrom_ = 0;
-    int voicedCount_ = 0;
+    int steady_ = 0, weak_ = 0;
+    size_t prevLag_ = 0, weakLag_ = 0;
+    std::array<double, 5> recent_{};  // 앞 150ms 조각들의 RMS
     size_t first_ = 0, start_ = 0, end_ = 0;
     Gate state_ = Gate::Listening;
 };
