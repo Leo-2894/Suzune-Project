@@ -28,6 +28,7 @@
 #include "overlay_window.hpp"
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
+#include "voiceinput.hpp"
 #include "speaker.hpp"
 #include "layout.hpp"
 #include "characters.hpp"
@@ -119,6 +120,10 @@ struct CharacterHost {
     std::shared_ptr<calibration::Calibrator> cal;  // 보정 대화(Issue #81). 모의 모드는 없다
     std::shared_ptr<Speaker> speech;               // 목소리 고르기·듣기(Issue #101·#113). 임시 폴더를 알 수 없으면 없다
     std::shared_ptr<voiceinstall::Installer> installer;  // VOICEVOX 설치(Issue #113). 이미 있거나 환경 변수로 지정했으면 없다
+    std::shared_ptr<voiceinput::Listener> listener;  // 누르고 말하기(Issue #126). 임시 폴더를 알 수 없으면 없다
+    struct Stt { std::mutex mu; std::shared_ptr<voiceinstall::Installer> installer; std::atomic<long long> speedMs{-1}; };
+    std::shared_ptr<Stt> stt = std::make_shared<Stt>();  // 받아쓰기 모델 설치(사용자가 확인한 뒤에만)
+    std::shared_ptr<voiceinput::MicHotkey> micKey = std::make_shared<voiceinput::MicHotkey>();  // 앱 창이 등록한 음성 입력 단축키(창이 없으면 빈 값)
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
 };
 
@@ -187,6 +192,69 @@ std::shared_ptr<voiceinstall::Installer> mockInstaller(const std::filesystem::pa
     h.unpack = [](const voiceinstall::File&, const std::filesystem::path&, const std::function<bool()>&) { Sleep(100); return std::string(); };
     h.check = [](const std::filesystem::path&) { Sleep(500); return std::string(); };
     return std::make_shared<voiceinstall::Installer>(temp / L"Suzune-mock-voice" / L"voicevox", list, h, std::function<void()>(), voiceinstall::kVoicevoxNeededBytes, voiceinstall::kVoicevoxInstalledBytes);
+}
+
+// 받아쓰기 설치(Issue #126). 확인은 받아 둔 폴더의 whisper-cli 로 3초 소리를 두 번 받아써 빠른 쪽을 이 PC 의 속도로 남긴다(speed-ms.txt).
+std::shared_ptr<voiceinstall::Installer> whisperInstaller(const std::filesystem::path& target, const std::string& model, CharacterHost::Stt* stt, std::function<void()> installed = {}) {
+    voiceinstall::Hooks h;
+    h.freeBytes = voiceinstall::freeBytesAt;
+    h.fetch = voiceinstall::fetchHttps;
+    h.unpack = voiceinstall::unpackTar;
+    h.check = [model, stt](const std::filesystem::path& dir) -> std::string {
+        const std::filesystem::path cli = dir / L"Release" / L"whisper-cli.exe", m = dir / L"models" / std::filesystem::u8path("ggml-" + model + ".bin");
+        long long best = -1;
+        for (int i = 0; i < 2; ++i) { const long long ms = voiceinput::measureMs(cli, m, std::filesystem::temp_directory_path()); if (ms >= 0 && (best < 0 || ms < best)) best = ms; }
+        if (best < 0) return "받아쓰기를 시험하지 못했어.";
+        std::ofstream(dir / L"speed-ms.txt") << best;
+        if (stt) stt->speedMs = best;
+        return {};
+    };
+    return std::make_shared<voiceinstall::Installer>(target, voiceinstall::whisperFiles(model), h, std::move(installed), voiceinstall::whisperNeededBytes(model), voiceinstall::whisperInstalledBytes(model));
+}
+long long readSpeed(const std::filesystem::path& dir) { std::ifstream f(dir / L"speed-ms.txt"); long long v = -1; f >> v; return f ? v : -1; }
+
+// 받아쓰기 상태: 설치 여부·모델·이 PC 의 속도와 권장, 설치 진행, 모델별 크기(동의 화면에 보인다).
+std::string sttJson(const CharacterHost& host) {
+    if (!host.listener) return R"({"ok":true,"offer":false})";
+    const voiceinput::Engine e = host.listener->engine();
+    std::lock_guard<std::mutex> lk(host.stt->mu);
+    const long long speed = host.stt->speedMs;
+    std::string key, keyNote;
+    { std::lock_guard<std::mutex> kl(host.micKey->m); key = host.micKey->name; keyNote = host.micKey->note; }
+    std::string s = std::string("{\"ok\":true,\"hotkey\":\"") + jsonEscape(key) + "\",\"hotkeyNote\":\"" + jsonEscape(keyNote) + "\",\"offer\":" + (e.fixed || e.dir.empty() ? "false" : "true") + ",\"installed\":" + (e.present() ? "true" : "false") + ",\"model\":\"" + e.modelName +
+                    "\",\"speedMs\":" + std::to_string(speed) + ",\"slow\":" + (e.modelName == "small" && speed > voiceinput::kSlowMs ? "true" : "false") + ",\"path\":\"" + jsonEscape(e.dir.u8string()) + "\"";
+    for (const char* m : {"small", "base"})
+        s += std::string(",\"") + m + "\":{\"download\":" + std::to_string(voiceinstall::downloadBytes(voiceinstall::whisperFiles(m))) + ",\"installed\":" + std::to_string(voiceinstall::whisperInstalledBytes(m)) + "}";
+    const voiceinstall::Installer* v = host.stt->installer.get();
+    const voiceinstall::Status st = v ? v->status() : voiceinstall::Status{};
+    s += ",\"state\":\"" + (v ? st.state : std::string("idle")) + "\",\"step\":\"" + jsonEscape(st.step) + "\",\"error\":\"" + jsonEscape(st.error) + "\",\"done\":" + std::to_string(st.done) +
+         ",\"download\":" + std::to_string(v ? v->totalBytes() : 0) + ",\"busy\":" + (host.listener->busy() ? "true" : "false") + "}";
+    return s;
+}
+
+// "start small|base": 확인 화면에서 고른 모델을 설치한다. 이미 다른 모델이 있으면 그 폴더(앱이 설치한 것)를 지우고 바꾼다. "cancel": 설치를 멈춘다.
+std::string sttCommand(const CharacterHost& host, const std::string& body, int& code) {
+    code = 200;
+    if (!host.listener) return sttJson(host);
+    if (body == "cancel") { std::lock_guard<std::mutex> lk(host.stt->mu); if (host.stt->installer) host.stt->installer->cancel(); return sttJson(host); }
+    if (body != "start small" && body != "start base") return sttJson(host);
+    const std::string model = body.substr(6);
+    const voiceinput::Engine e = host.listener->engine();
+    if (e.fixed || e.dir.empty()) { code = 400; return R"({"ok":false,"error":"이 실행은 받아쓰기 모델 폴더가 정해져 있어 설치하지 않아."})"; }
+    if (host.listener->busy()) { code = 409; return R"({"ok":false,"error":"듣는 중이라 바꾸지 않았어. 끝난 뒤 다시 해 줘."})"; }
+    {
+        std::lock_guard<std::mutex> lk(host.stt->mu);
+        const bool running = host.stt->installer && host.stt->installer->status().state == "running";
+        if (!running && !(e.present() && e.modelName == model)) {
+            std::error_code ec;
+            if (std::filesystem::exists(e.dir, ec)) std::filesystem::remove_all(e.dir, ec);
+            if (ec) { code = 409; return R"({"ok":false,"error":"설치된 받아쓰기 모델을 지우지 못했어. 앱을 다시 켠 뒤 해 줘."})"; }
+            auto listener = host.listener; const auto dir = e.dir;
+            host.stt->installer = whisperInstaller(dir, model, host.stt.get(), [listener, dir] { listener->use(voiceinput::at(dir, false)); });
+            host.stt->installer->start();
+        }
+    }
+    return sttJson(host);
 }
 
 std::string installJson(const voiceinstall::Installer* v) {
@@ -326,6 +394,21 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (host.installer && r.body == "cancel") host.installer->cancel();
                 respond(s, 200, json, installJson(host.installer.get()));
             }
+        } else if (r.method == "POST" && r.path == "/api/voice/stt") {  // 받아쓰기 모델 설치(Issue #126). 본문은 status, start small, start base, cancel. start 만 네트워크를 쓴다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else { int code = 200; const std::string out = sttCommand(host, r.body, code); respond(s, code, json, out); }
+        } else if (r.method == "POST" && r.path == "/api/voice/listen") {  // 누르고 말하기 한 번(Issue #126). 본문은 start 또는 stop. 소리는 이 PC 안에서 받아쓰고 지운다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!host.listener) respond(s, 200, json, R"({"ok":false,"why":"임시 폴더를 알 수 없어 음성 입력을 쓸 수 없어."})");
+            else if (r.body == "stop") { host.listener->stop(); respond(s, 200, json, R"({"ok":true})"); }
+            else if (r.body != "start") respond(s, 400, json, R"({"ok":false,"error":"start 또는 stop 만 받아."})");
+            else {
+                std::printf("음성 입력: 듣기 시작\n"); std::fflush(stdout);  // 실행 기록(받아쓴 글은 남기지 않는다)
+                const stt::Heard h = host.listener->listen(cmd.info.persona);  // 힌트는 캐릭터 이름(받아쓰기가 이름을 맞게 쓰도록)
+                std::printf("음성 입력: 듣기 끝(%s, %lld ms)\n", h.ok ? "받아씀" : "보내지 않음", h.recordMs); std::fflush(stdout);
+                respond(s, 200, json, std::string("{\"ok\":") + (h.ok ? "true" : "false") + ",\"text\":\"" + jsonEscape(h.text) + "\",\"why\":\"" + jsonEscape(h.why) +
+                                      "\",\"recordMs\":" + std::to_string(h.recordMs) + ",\"transcribeMs\":" + std::to_string(h.transcribeMs) + "}");
+            }
         } else if (r.method == "POST" && r.path == "/api/voice/preview") {  // 고정 문장을 이 PC 에서 합성해 돌려준다. 모델 호출 없음, 화면이 보내는 값은 목록의 목소리 이름뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!characters::validVoice(r.body) && !voices::find(r.body)) respond(s, 400, json, R"({"ok":false,"error":"목록에 없는 목소리야."})");
@@ -360,7 +443,14 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
         } else if (r.method == "POST" && r.path == "/api/chat") {
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else {
-                auto res = handleInput(provider, cmd, r.body);  // "/" 명령은 모델을 부르지 않는다
+                VoiceNote voice;  // 음성으로 받아쓴 입력이면 화면이 "녹음ms,받아쓰기ms"를 붙인다. 승인을 더 엄격하게 할 뿐이라 화면 값을 그대로 쓴다
+                if (r.headers.count("x-suzune-voice")) {
+                    const std::string v = r.headers["x-suzune-voice"]; const size_t c = v.find(',');
+                    auto num = [](const std::string& x) { return !x.empty() && x.size() < 10 && x.find_first_not_of("0123456789") == std::string::npos ? std::stoll(x) : -1LL; };
+                    voice.on = true;
+                    if (c != std::string::npos) { voice.recordMs = num(v.substr(0, c)); voice.transcribeMs = num(v.substr(c + 1)); }
+                }
+                auto res = handleInput(provider, cmd, r.body, voice);  // "/" 명령은 모델을 부르지 않는다
                 std::string dub = res.dubStop ? "\"dubStop\":true," : "";  // 더빙 번역·합성은 화면이 답을 보인 뒤 따로 요청한다
                 if (res.dub) dub += "\"dub\":" + std::to_string(res.dub) + ",";
                 if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
@@ -370,6 +460,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
                 if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
+                if (res.mic) dub += "\"mic\":true,";  // /mic: 화면이 듣기를 시작한다
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
@@ -442,7 +533,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
-    std::string chatgptDir;
+    std::string chatgptDir, whisperInstallRun, sttFile, sttHint, micHotkey = voiceinput::kDefaultMicHotkey;
     bool checkWebSearch = false, calFake = false, pcFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
@@ -485,6 +576,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
+        else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
@@ -492,7 +584,10 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--eval-", 0) == 0 && a.find('=') != std::string::npos && a.find('=') > 7 && a.rfind("--eval-instr=", 0) != 0 && a.rfind("--eval-input=", 0) != 0) evalExtra[a.substr(7, a.find('=') - 7)] = a.substr(a.find('=') + 1);
         else if (a.rfind("--eval-instr=", 0) == 0) evalInstr = a.substr(13);
         else if (a.rfind("--eval-input=", 0) == 0) evalInput = a.substr(13);
-        else if (a == "--voice-install-run=kokoro") voiceInstallRun = kokoroInstallRun = true;  // 개발용: 가벼운 음성(Kokoro)의 설치. CI 가 계속 확인한다
+        else if (a == "--voice-install-run=kokoro") voiceInstallRun = kokoroInstallRun = true;
+        else if (a == "--voice-install-run=whisper" || a == "--voice-install-run=whisper-base") { voiceInstallRun = true; whisperInstallRun = a == "--voice-install-run=whisper-base" ? "base" : "small"; }  // 개발·CI(Issue #126): 받아쓰기 모델 설치
+        else if (a.rfind("--stt-file-run=", 0) == 0) sttFile = a.substr(15);  // 개발·CI(Issue #126): 녹음 파일을 마이크 대신 넣어 받아쓰기 경로를 한 번 돈다
+        else if (a.rfind("--stt-hint=", 0) == 0) sttHint = a.substr(11);  // 개발용: 가벼운 음성(Kokoro)의 설치. CI 가 계속 확인한다
         else if (a == "--voice-install-run") voiceInstallRun = true;  // 개발용(Issue #103): 화면 없이 음성을 설치한다. CI 가 깨끗한 PC 에서 처음부터 끝까지 돌린다
         else if (a == "--check-web-search") checkWebSearch = true;  // 개발용: ChatGPT 웹 검색 도구 허용 여부를 한 번 본다(Issue #77)
         else if (a == "--no-open") open = false;
@@ -509,7 +604,10 @@ static int run(int argc, char** argv) {
         const std::filesystem::path dir = exeFile().parent_path();
         std::shared_ptr<voiceinstall::Installer> chosenInstaller;
         std::filesystem::path installTo;
-        if (kokoroInstallRun) {
+        if (!whisperInstallRun.empty()) {
+            const voiceinput::Engine e = voiceinput::locate(kokoro::envWide(L"SUZUNE_WHISPER_DIR"), kokoro::envWide(L"LOCALAPPDATA"));
+            if (!e.fixed && !e.dir.empty() && !e.present()) chosenInstaller = whisperInstaller(installTo = e.dir, whisperInstallRun, nullptr);
+        } else if (kokoroInstallRun) {
             const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), layout::around(dir, {}, {}).repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
             if (at.installable) chosenInstaller = std::make_shared<voiceinstall::Installer>(installTo = at.runtime, voiceinstall::files(), voiceHooks(dir / L"kokoro" / L"kokoro_worker.py", std::filesystem::temp_directory_path()));
         } else {
@@ -531,7 +629,17 @@ static int run(int argc, char** argv) {
         uint64_t size = 0;
         for (const auto& e : std::filesystem::recursive_directory_iterator(installTo)) if (e.is_regular_file()) size += e.file_size();
         std::printf("성공 · 내려받음 %llu 바이트 · 설치 후 %llu 바이트 · %llu초\n", static_cast<unsigned long long>(installer.totalBytes()), static_cast<unsigned long long>(size), (GetTickCount64() - started) / 1000);
+        if (!whisperInstallRun.empty()) std::printf("받아쓰기 속도 %lldms(3초 소리, 기준 %lldms)\n", readSpeed(installTo), voiceinput::kSlowMs);
         return 0;
+    }
+    if (!sttFile.empty()) {  // 마이크를 열지 않고 녹음 파일로 말 구간 감지·받아쓰기·거르기를 한 번 돈다. 결과는 JSON 한 줄
+        const voiceinput::Engine e = voiceinput::locate(kokoro::envWide(L"SUZUNE_WHISPER_DIR"), kokoro::envWide(L"LOCALAPPDATA"));
+        if (!e.present()) { std::printf("{\"ok\":false,\"why\":\"받아쓰기 모델이 없어.\"}\n"); return 2; }
+        stt::FileSource src{std::filesystem::path(sttFile)};
+        const stt::Heard h = stt::listen(src, [&](const std::filesystem::path& wav, std::string& err) { return stt::runWhisper(e.cli, e.model, wav, sttHint, err); }, std::filesystem::temp_directory_path());
+        std::printf("{\"ok\":%s,\"model\":\"%s\",\"text\":\"%s\",\"why\":\"%s\",\"recordMs\":%lld,\"transcribeMs\":%lld,\"modelCalled\":%s}\n", h.ok ? "true" : "false", e.modelName.c_str(),
+                    jsonEscape(h.text).c_str(), jsonEscape(h.why).c_str(), h.recordMs, h.transcribeMs, h.modelCalled ? "true" : "false");
+        return h.ok ? 0 : 1;
     }
     if (!dumpPrompt.empty()) {
         if (personaName.empty()) { std::fprintf(stderr, "--dump-prompt 는 --persona=<인격 이름> 과 함께 써.\n"); return 2; }
@@ -655,8 +763,37 @@ static int run(int argc, char** argv) {
                 if (used() + 2 > budget) { why = "호출 상한"; break; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다
                 const std::string kind = line.substr(0, tab), rest = line.substr(tab + 1);
                 const size_t tab2 = rest.find('\t');
-                const std::string sentence = rest.substr(0, tab2);
+                std::string sentence = rest.substr(0, tab2);
                 std::string screen = tab2 == std::string::npos ? std::string() : rest.substr(tab2 + 1);
+                // 분류가 "음성"으로 시작하면 둘째 칸은 녹음 파일(16kHz 모노 WAV)이다(Issue #126 VO-14). 앱과 같은 받아쓰기·거르기를 거친 글로 부탁하고, 제안은 음성 부탁으로 다룬다.
+                // 못 알아들으면 모델을 부르지 않고 "못 들음"으로 남긴다.
+                const bool voiceKind = kind.rfind("음성", 0) == 0;
+                if (voiceKind) {
+                    const voiceinput::Engine ve = voiceinput::locate(kokoro::envWide(L"SUZUNE_WHISPER_DIR"), kokoro::envWide(L"LOCALAPPDATA"));
+                    stt::FileSource src{std::filesystem::path(sentence)};
+                    const stt::Heard h = ve.present() ? stt::listen(src, [&](const std::filesystem::path& wav, std::string& err) { return stt::runWhisper(ve.cli, ve.model, wav, "", err); }, std::filesystem::temp_directory_path())
+                                                      : stt::Heard{false, "", "받아쓰기 모델이 없어."};
+                    const std::string file = std::filesystem::path(sentence).filename().u8string();
+                    if (!h.ok) { ++n; rows += std::to_string(n) + "\t" + kind + "\t" + file + " → (" + h.why + ")\t\t\t못 들음(호출 없음)\t아니오\t0\n"; continue; }
+                    sentence = file + " → " + h.text;
+                    if (book) book->expire();
+                    book = std::make_unique<pc::TaskBook>(); book->use(std::make_shared<Dry>());
+                    one = std::make_unique<chatgpt::Provider>(auth, web, p, modelFn);
+                    pc::TaskBook* b = book.get(); one->memoryPrompt = [b] { return b->prompt(); };
+                    ChatResult r = one->reply(h.text);
+                    if (r.ok && r.scened) splitScene(r);
+                    ++n;
+                    std::string verdict = r.ok ? "제안 없음" : "호출 실패";
+                    if (r.ok && !r.taskName.empty()) {
+                        const pc::Task t = book->propose(r.taskName, r.taskWords, h.text, false, true);
+                        verdict = t.status == pc::Status::Succeeded ? "승인 없이 실행" : t.status == pc::Status::Pending ? "승인 대기" : std::string("거부(") + pc::failureName(t.fail) + ")";
+                        sentence += "\t" + r.taskName + "\t" + r.taskWords;
+                    } else sentence += "\t\t";
+                    for (char& c : sentence) if (c == '\n' || c == '\r') c = ' ';
+                    size_t chars = 0; for (unsigned char c : r.text) chars += (c & 0xC0) != 0x80;
+                    rows += std::to_string(n) + "\t" + kind + "\t" + sentence + "\t" + verdict + "\t-\t" + std::to_string(chars) + "\n";
+                    continue;
+                }
                 for (size_t k; (k = screen.find("\\n")) != std::string::npos;) screen.replace(k, 2, "\n");
                 if (kind != "이어서" || !one) {
                     book = std::make_unique<pc::TaskBook>(); book->use(std::make_shared<Dry>());
@@ -1045,6 +1182,15 @@ static int run(int argc, char** argv) {
         if (mock) host->installer = mockInstaller(std::filesystem::temp_directory_path(tempError), fail);
         else host->installer = voicevoxInstaller(vvAt.dir, [speech, cmd] { speech->retry(); std::thread([cmd] { cmd->dub.warm(); }).detach(); });
     }
+    {  // 누르고 말하기(Issue #126). 모의 모드는 SUZUNE_WHISPER_DIR 로 준 폴더만 쓰고 설치하지 않는다(사용자 폴더를 건드리지 않는다)
+        std::error_code ec; const std::filesystem::path temp = std::filesystem::temp_directory_path(ec);
+        if (!ec) {
+            host->listener = std::make_shared<voiceinput::Listener>(temp);
+            const voiceinput::Engine e = voiceinput::locate(kokoro::envWide(L"SUZUNE_WHISPER_DIR"), mock ? std::wstring() : kokoro::envWide(L"LOCALAPPDATA"));
+            host->listener->use(e);
+            if (e.present()) host->stt->speedMs = readSpeed(e.dir);
+        }
+    }
     // 아바타 그림: 내장 캐릭터는 저장소 루트의 avatars(설치본은 보지 않는다), 없으면 사용자 폴더의 avatars. 추가한 캐릭터는 자기 폴더. 시작할 때 한 번 읽는다.
     const std::vector<fs::path> avatarDirs = avatarDir.empty() ? places.avatarDirs : std::vector<fs::path>{fs::u8path(avatarDir)};
     auto avatar = std::make_shared<AvatarInfo>(characters::avatarFor(chosen, avatarArg, avatarDirs, host->userDir));
@@ -1064,9 +1210,11 @@ static int run(int argc, char** argv) {
     const auto fmLink = std::make_shared<fmwin::Link>();  // /fm: 서버 스레드와 앱 창을 잇는다
     const CharacterStatus who{chosen.choose ? std::string() : chosen.character.id, chosen.choose ? std::string() : chosen.character.name, chosen.note, chosen.choose, !cmd->blocked.empty()};
     const PersonaState shownPersona = chosen.choose ? PersonaState() : persona;  // 고르기 전에는 인격 오류가 아니다
-    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
-        const std::string fmNote = fmwin::note(*fmLink);
-        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who,
+    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, micKey = host->micKey, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
+        std::string keyNotes = overlayNote;
+        std::string micNote; { std::lock_guard<std::mutex> lk(micKey->m); micNote = micKey->note; }
+        for (const std::string& n : {fmwin::note(*fmLink), micNote}) if (!n.empty()) keyNotes += (keyNotes.empty() ? "" : " · ") + n;
+        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, keyNotes, cmd->memory.view().state, who,
                           conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true, static_cast<long>(chatgpt::requestCounter().load()));
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
@@ -1098,13 +1246,18 @@ static int run(int argc, char** argv) {
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다
     std::thread([cmd] { cmd->dub.warm(); }).detach();  // 음성 작업자를 미리 켠다. 화면과 첫 입력을 막지 않는다
     // 창을 닫았거나 다시 시작할 때: 작업자와 오버레이를 정리하고 프로세스를 끝낸다(서버 스레드는 프로세스와 함께 사라진다).
-    const auto leave = [&] { if (host->installer) host->installer->cancel(); if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
+    const auto leave = [&] {
+        if (host->installer) host->installer->cancel();
+        if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
+        { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
+        if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
         std::printf("Suzune (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;
         shell::Options shellOptions;
         shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey; shellOptions.fmFocusHotkey = fmFocusHotkey;
         shellOptions.fm.link = fmLink;
+        shellOptions.micHotkey = micHotkey; shellOptions.mic = host->micKey;
         shellOptions.created = [window](HWND h) { *window = h; };
         shellOptions.fm.overlayShown = [&statusOverlay] { return statusOverlay.wanted(); };
         shellOptions.fm.showOverlay = [&statusOverlay](bool on) { if (on) statusOverlay.show(); else statusOverlay.hide(); };

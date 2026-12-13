@@ -54,6 +54,19 @@ inline std::vector<File> voicevoxFiles() {
 constexpr uint64_t kVoicevoxInstalledBytes = 2300ull * 1000 * 1000;
 constexpr uint64_t kVoicevoxNeededBytes = 4600ull * 1000 * 1000;
 
+// 받아쓰기(Issue #126): whisper.cpp 공식 릴리스 실행 파일(zip 은 Release\ 아래로 풀린다)과 Whisper 다국어 모델 하나. 모델은 small(기본) 또는 base(가벼움).
+// 바꾸면 THIRD_PARTY.md 와 docs/operations/voice-input.md 도 맞춘다.
+inline std::vector<File> whisperFiles(const std::string& model) {
+    const std::string hf = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/";
+    std::vector<File> v{{"whisper-bin-x64.zip", "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip",
+                         "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a", 8194445, Kind::Engine, ""}};
+    if (model == "base") v.push_back({"ggml-base.bin", hf + "ggml-base.bin", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", 147951465, Kind::Model, ""});
+    else v.push_back({"ggml-small.bin", hf + "ggml-small.bin", "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", 487601967, Kind::Model, ""});
+    return v;
+}
+inline uint64_t whisperInstalledBytes(const std::string& model) { return (model == "base" ? 170ull : 510ull) * 1000 * 1000; }  // 풀린 실행 파일 21MB + 모델
+inline uint64_t whisperNeededBytes(const std::string& model) { return (model == "base" ? 200ull : 540ull) * 1000 * 1000; }
+
 inline uint64_t downloadBytes(const std::vector<File>& list) { uint64_t n = 0; for (const auto& f : list) n += f.bytes; return n; }
 
 inline std::string sha256File(const fs::path& path) {  // 읽지 못하면 빈 문자열
@@ -146,10 +159,11 @@ private:
         if (hooks_.preflight) { const std::string why = hooks_.preflight(); if (!why.empty()) return why; }
         if (hooks_.freeBytes(target_.parent_path()) < needed_) return "디스크 공간이 부족해. 약 " + std::to_string(needed_ / 1000000) + "MB 가 필요해.";
         const fs::path downloads = staging / L"download", models = staging / L"models", python = staging / L"python";
-        bool hasPython = false;  // Kokoro 설치만 앱 전용 파이썬과 models 폴더를 만든다
-        for (const File& f : files_) hasPython = hasPython || f.kind == Kind::Python;
+        bool hasPython = false, hasModel = false;  // Kokoro 설치만 앱 전용 파이썬을, 모델 파일이 있는 설치(Kokoro·받아쓰기)는 models 폴더를 만든다
+        for (const File& f : files_) { hasPython = hasPython || f.kind == Kind::Python; hasModel = hasModel || f.kind == Kind::Model; }
         fs::create_directories(downloads);
-        if (hasPython) { fs::create_directories(models); fs::create_directories(python / L"Lib" / L"site-packages"); }
+        if (hasModel) fs::create_directories(models);
+        if (hasPython) fs::create_directories(python / L"Lib" / L"site-packages");
         uint64_t before = 0;
         for (const File& f : files_) {
             if (cancelled()) return "취소했어.";

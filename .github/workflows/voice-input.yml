@@ -1,0 +1,149 @@
+# 누르고 말하기(Issue #126 VO-02·VO-04·VO-13·VO-15): 깨끗한 Windows 에서 받아쓰기 모델을 설치하고, 마이크 대신 녹음 파일을 넣어 받아쓰기·거르기·앱 경로를 확인한다.
+# whisper.cpp(약 8MB)와 Whisper small(약 488MB), 시험 녹음(FLEURS 한국어 test 214MB, DEMAND 생활 소음 190MB)을 이 job 안에서만 받는다. 키·계정 정보와 모델 호출은 쓰지 않는다.
+name: voice-input
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'src/stt.hpp'
+      - 'src/voiceinput.hpp'
+      - 'src/voiceinstall.hpp'
+      - 'tools/voice/**'
+      - '.github/workflows/voice-input.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: voice-input-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stt:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 빌드
+        shell: cmd
+        run: .\build.cmd -R "stt_tests|voiceinstall_tests"
+      - name: 파이썬·컴파일러 없이 받아쓰기 모델 설치(한글·공백 사용자 폴더)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = 'C:\Windows\System32;C:\Windows'
+          if (Get-Command python.exe, cl.exe -ErrorAction SilentlyContinue) { throw '파이썬이나 컴파일러가 PATH 에 남아 있어' }
+          Remove-Item Env:SUZUNE_WHISPER_DIR -ErrorAction SilentlyContinue
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP ('stt ' + [char]0xD55C + [char]0xAE00)
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--voice-install-run=whisper' -NoNewWindow -Wait -PassThru -RedirectStandardOutput stt.log
+          Get-Content -Encoding UTF8 stt.log
+          if ($p.ExitCode -ne 0) { throw "설치 실패 ($($p.ExitCode))" }
+          $installed = Join-Path $env:LOCALAPPDATA 'Suzune\whisper'
+          foreach ($f in 'Release\whisper-cli.exe', 'models\ggml-small.bin', 'speed-ms.txt') { if (-not (Test-Path -LiteralPath (Join-Path $installed $f))) { throw "설치 위치에 $f 가 없어" } }
+          if (Test-Path -LiteralPath "$installed.partial") { throw '받다 만 폴더가 남았어' }
+          "SUZUNE_WHISPER_DIR=$installed" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: 시험 녹음 받기(공개 자료, 해시 확인)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $d = Join-Path $env:RUNNER_TEMP 'voice-data'; New-Item -ItemType Directory -Force "$d\fleurs", "$d\demand" | Out-Null
+          $files = @(
+            @{ url = 'https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ko_kr/audio/test.tar.gz'; out = "$d\test.tar.gz"; sha = '3489e529f2aad18d3357b746c5f955941d258b79dc60d8a102d5bced2a223184' },
+            @{ url = 'https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ko_kr/test.tsv'; out = "$d\test.tsv"; sha = 'cf2f7c8765f6203e3c46ef620d5e936d3f331b6e8865455557777dd1347517f5' },
+            @{ url = 'https://zenodo.org/records/1227121/files/DLIVING_16k.zip?download=1'; out = "$d\DLIVING_16k.zip"; sha = '2b1726fe06e41551ce2397f2aaf3e4fb692c912d81914b04708df0bbb5252338' },
+            @{ url = 'https://zenodo.org/records/1227121/files/DKITCHEN_16k.zip?download=1'; out = "$d\DKITCHEN_16k.zip"; sha = '9d68e46d2709847c59580770e2f8aa160607ebff7475788174aa1080332cc845' })
+          foreach ($f in $files) {
+            Invoke-WebRequest -Uri $f.url -OutFile $f.out
+            $h = (Get-FileHash $f.out -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $f.sha) { throw "해시가 달라: $($f.out) $h" }
+          }
+          $tar = "$env:SystemRoot\System32\tar.exe"  # Git 의 tar 는 zip 을 풀지 못한다
+          & $tar -xzf "$d\test.tar.gz" -C "$d\fleurs"
+          & $tar -xf "$d\DLIVING_16k.zip" -C "$d\demand"
+          & $tar -xf "$d\DKITCHEN_16k.zip" -C "$d\demand"
+          if (-not (Test-Path "$d\fleurs\test")) { throw 'FLEURS 폴더가 예상과 달라' }
+          # 실제 녹음 생활 소리(R2): ESC-50 32개를 이 실행 안에서만 받는다(CC BY-NC 3.0, 시험에만 쓴다)
+          $esc = 'https://raw.githubusercontent.com/karolpiczak/ESC-50/33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6'
+          New-Item -ItemType Directory -Force "$d\esc50\audio" | Out-Null
+          $list = Get-Content tools\voice\esc50-sha256.txt | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { $p = $_ -split '\s+'; @{ sha = $p[0]; name = $p[1] } }
+          if ($list.Count -ne 32) { throw 'ESC-50 목록이 32개가 아니야' }
+          $get = @(@{ url = "$esc/meta/esc50.csv"; out = "$d\esc50\esc50.csv"; sha = 'ca660da60191a97de289983a05821c9382d852a38a2ba8428980816b68cf6246' }) + @($list | ForEach-Object { @{ url = "$esc/audio/$($_.name)"; out = "$d\esc50\audio\$($_.name)"; sha = $_.sha } })
+          foreach ($f in $get) {
+            Invoke-WebRequest -Uri $f.url -OutFile $f.out
+            $h = (Get-FileHash $f.out -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $f.sha) { throw "해시가 달라: $($f.out) $h" }
+          }
+          "VOICE_DATA=$d" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: 녹음 파일로 받아쓰기·지어낸 문장 거르기(VO-03 참고·VO-04)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'stt-eval'
+          node tools/voice/stt-eval.js --exe build/suzune.exe --fleurs "$env:VOICE_DATA\fleurs\test" --tsv "$env:VOICE_DATA\test.tsv" --demand "$env:VOICE_DATA\demand" --esc50 "$env:VOICE_DATA\esc50" --out $out --count 8
+          $r = Get-Content -Raw -Encoding UTF8 "$out\results.json" | ConvertFrom-Json
+          # R2: 실제 문 두드림·타자·마우스 소리. 문 삐걱임은 높이가 있는 소리라 표에만 낸다(문서의 한계)
+          $real = @($r.real | Where-Object { $_.kind -ne 'door_wood_creaks' })
+          if (@($real | Where-Object { $_.test -eq 'neg' }).Count -lt 48) { throw '실제 소리 녹음이 빠졌어' }
+          $bad = @($real | Where-Object { $_.test -eq 'neg' -and $_.sent })
+          if ($bad.Count) { throw "실제 소리만 있는 녹음 $($bad.Count)개가 보내졌어: $(($bad | ForEach-Object { "$($_.name)@$($_.level)" }) -join ', ')" }
+          $lost = @($real | Where-Object { $_.test -eq 'talk' -and -not ($_.sent -and $_.heardAll) })
+          if ($lost.Count) { throw "실제 소리 뒤 쉬고 한 말을 받지 못했어: $(($lost | ForEach-Object { "$($_.name)@$($_.level)/$($_.pause)" }) -join ', ')" }
+          $sent = @($r.negatives | Where-Object { $_.sent })
+          if ($sent.Count) { throw "말 없는 녹음 $($sent.Count)개가 보내졌어: $($sent.name -join ', ')" }
+          if (@($r.negatives | Where-Object { $_.name -like 'quiet-then-*' }).Count -lt 14) { throw '조용한 방 뒤 갑작 소음 녹음이 빠졌어' }  # R1-1
+          $lost = @($r.afterNoise | Where-Object { -not $_.sent })
+          if (@($r.afterNoise).Count -lt 4 -or $lost.Count) { throw "소리 뒤 이어 한 말을 보내지 않았어: $($lost.name -join ', ')" }
+          $chars = ($r.sentences | Measure-Object chars -Sum).Sum; $edits = ($r.sentences | Measure-Object edits -Sum).Sum
+          "CER $([math]::Round(100 * $edits / $chars, 1))% ($($r.sentences.Count)문장)"
+          if ($edits / $chars -gt 0.15) { throw '글자 오류율이 15% 를 넘어' }
+      - name: 앱 경로(모의 모드) - 마이크 대신 녹음 파일, 녹음이 남지 않고 PC 밖 연결이 없다(VO-02)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $clip = Join-Path $env:RUNNER_TEMP 'stt-eval\clips\ab-01.wav'
+          $env:SUZUNE_VOICE_FILE = $clip
+          $before = @(Get-ChildItem $env:TEMP -Filter 'suzune-voice-*' -ErrorAction SilentlyContinue).Count
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--no-open', '--port=18765' -PassThru -RedirectStandardOutput app.log
+          $url = $null; for ($i = 0; $i -lt 60 -and -not $url; $i++) { Start-Sleep -Milliseconds 500; $url = (Get-Content -Encoding UTF8 app.log -ErrorAction SilentlyContinue | Select-String 'http://127\.0\.0\.1:18765/#token=(\w+)').Matches.Groups[1].Value }
+          if (-not $url) { throw '앱이 뜨지 않았어' }
+          $h = @{ Authorization = "Bearer $url"; Origin = 'http://127.0.0.1:18765' }
+          $job = Start-Job { param($h) Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18765/api/voice/listen' -Headers $h -Body 'start' -ContentType 'text/plain; charset=utf-8' } -ArgumentList $h
+          $remote = @()
+          while ($job.State -eq 'Running') {
+            $ids = @($p.Id) + @(Get-Process whisper-cli -ErrorAction SilentlyContinue | ForEach-Object Id)
+            $remote += @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '0.0.0.0', '::', '127.0.0.1', '::1' })
+            Start-Sleep -Milliseconds 200
+          }
+          $j = Receive-Job $job
+          Stop-Process -Id $p.Id
+          "listen ok=$($j.ok) 글자=$($j.text.Length) 녹음=$($j.recordMs)ms 받아쓰기=$($j.transcribeMs)ms"
+          if (-not $j.ok -or -not $j.text) { throw "받아쓰지 못했어: $($j.why)" }
+          if ($remote.Count) { throw "PC 밖 연결이 있었어: $($remote | ForEach-Object RemoteAddress | Sort-Object -Unique)" }
+          $after = @(Get-ChildItem $env:TEMP -Filter 'suzune-voice-*' -ErrorAction SilentlyContinue).Count
+          if ($after -ne $before) { throw '녹음 파일이 남았어' }
+          'PC 밖 연결 0, 남은 녹음 0'
+      - name: 단축키에서 듣기까지(R1-2) - 자체 앱 창에 Ctrl+Alt+J 를 보내고 실행 기록으로 확인
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SUZUNE_VOICE_FILE = Join-Path $env:RUNNER_TEMP 'stt-eval\clips\ab-01.wav'
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--persona=garam', '--port=18766' -PassThru -RedirectStandardOutput key.log -RedirectStandardError key.err
+          $log = { (Get-Content -Raw -Encoding UTF8 key.log -ErrorAction SilentlyContinue) + '' }
+          for ($i = 0; $i -lt 60 -and (& $log) -notmatch '음성 입력 단축키 Ctrl\+Alt\+J 등록'; $i++) { Start-Sleep -Milliseconds 500 }
+          if ((& $log) -notmatch '음성 입력 단축키 Ctrl\+Alt\+J 등록') { Get-Content -Encoding UTF8 key.err; Stop-Process -Id $p.Id; throw '단축키를 등록하지 못했어' }
+          Add-Type -Namespace K -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
+          $press = { foreach ($k in 0x11, 0x12, 0x4A) { [K.I]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x4A, 0x12, 0x11) { [K.I]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } }
+          # 화면이 다 뜨기 전에 누르면 알림이 버려져 다시 누른다. 듣는 중에 누르면 듣기를 멈추므로 한 번 누른 뒤 10초까지 기다린다
+          Start-Sleep -Seconds 3
+          for ($i = 0; $i -lt 6 -and (& $log) -notmatch '음성 입력: 듣기 시작'; $i++) {
+            & $press
+            for ($k = 0; $k -lt 40 -and (& $log) -notmatch '음성 입력: 듣기 시작'; $k++) { Start-Sleep -Milliseconds 250 }
+          }
+          for ($i = 0; $i -lt 60 -and (& $log) -notmatch '음성 입력: 듣기 끝'; $i++) { Start-Sleep -Milliseconds 500 }
+          Stop-Process -Id $p.Id
+          $text = & $log
+          ($text -split "`n" | Where-Object { $_ -match '음성 입력' }) -join "`n"
+          if ($text -notmatch '음성 입력 단축키: 화면에 듣기 시작을 알림') { throw '단축키가 앱에 오지 않았어' }
+          if ($text -notmatch '음성 입력: 듣기 시작') { throw '단축키를 눌렀지만 듣기가 시작되지 않았어' }
+          if ($text -notmatch '음성 입력: 듣기 끝\(받아씀') { throw '단축키로 시작한 듣기가 받아쓰지 못했어' }

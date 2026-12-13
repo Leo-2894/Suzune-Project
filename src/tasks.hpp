@@ -80,6 +80,7 @@ struct Task {
     Action action = Action::Unknown;
     std::string name, words;         // 모델이 적은 동작 이름과 대상 글
     bool external = false;           // 화면·웹 자료가 든 호출에서 나온 제안
+    bool voice = false;              // 음성으로 들어온 부탁에서 나온 제안(Issue #126 VO-05: 잘못 들음·주변 소리 대비로 항상 승인)
     std::vector<Target> choices;     // 승인 칸의 후보
     Target target;                   // 실행한(또는 하려던) 대상
     Status status = Status::Proposed;
@@ -132,7 +133,8 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
 inline bool needsApproval(const Task& t) {
     if (t.action == Action::Read) return true;  // 항상 승인
     if (t.external || t.origin == Origin::Model) return true;
-    if (t.action == Action::Search) return false;
+    if (t.action == Action::Search) return false;  // 음성으로 부탁한 검색도 #121 규칙 그대로
+    if (t.voice) return true;
     return t.choices.size() != 1;  // 앱 실행·창 전면화: 후보가 여럿이면 승인
 }
 
@@ -157,9 +159,9 @@ public:
     std::string prompt() { std::lock_guard<std::mutex> lk(mu_); return instruction(*exec_); }
 
     // 모델의 제안 한 줄을 작업으로 만든다. 승인이 필요 없으면 바로 실행한다. input 은 이번 사용자 입력, external 은 화면·웹 자료가 든 호출이다.
-    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external) {
+    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false) {
         std::unique_lock<std::mutex> lk(mu_);
-        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.input = input;
+        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.voice = voice; t.input = input;
         t.origin = originOf(t.action, t.words, input);
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아. 앱 실행, 창 앞으로 가져오기, 지금 창 읽기, 웹 검색만 해."));
         if (!exec_->supports(t.action)) return keep(deny(t, Status::Rejected, Failure::Unsupported, "이 동작은 아직 지원하지 않아."));
@@ -177,7 +179,7 @@ public:
         t.choices = std::move(f.items);
         if (needsApproval(t)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
-            t.why = std::string(t.origin == Origin::Model ? "먼저 제안한 작업이라" : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : t.action == Action::Read ? "창 읽기는 항상" : "후보가 여럿이라") + " 승인이 필요해.";
+            t.why = std::string(t.origin == Origin::Model ? "먼저 제안한 작업이라" : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : t.action == Action::Read ? "창 읽기는 항상" : t.voice ? "음성으로 들어온 부탁이라" : "후보가 여럿이라") + " 승인이 필요해.";
             return keep(t);
         }
         t.target = t.choices[0];

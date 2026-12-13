@@ -37,6 +37,7 @@ inline const std::vector<Command>& commandTable() {
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
         {"/cal", {"/보정"}, "지금 캐릭터의 보정 대화 창을 열어(추가한 캐릭터만, ChatGPT 연결 필요). 한 회차 10문항, 호출 약 12회.", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
+        {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). MIC 단추나 음성 입력 단축키(기본 Ctrl+Alt+J)와 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
         {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -95,7 +96,8 @@ inline std::string nowStamp(bool forFile = false) {
 // 원인을 좁히는 데는 최근 대화로 충분하다. 버린 턴 수는 파일에 "앞선 k턴 생략"으로 남긴다.
 constexpr size_t kMaxDebugTurns = 100;
 
-struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; };  // 시간은 이 답의 더빙(ms, 숫자만)
+struct VoiceNote { bool on = false; long long recordMs = -1, transcribeMs = -1; };  // 음성 입력(Issue #126): 소리·받아쓴 글이 아니라 표시와 시간만
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; };  // 시간은 이 답의 더빙(ms, 숫자만)
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
@@ -238,7 +240,9 @@ inline std::string debugMarkdown(CommandContext& ctx) {
         s += std::string("- content 길이(바이트): ") + (t.ok ? std::to_string(t.meta.contentLen) : std::string("없음")) + "\n";
         s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n";
         s += "- 입력 검사 감지: " + (t.meta.guard.empty() ? std::string("없음") : t.meta.guard) + "\n";  // 패턴 이름뿐이다(입력 원문 아님)
-        s += "- 번역 시간(ms): " + num(t.translateMs) + "\n- 첫 조각 합성 시간(ms): " + num(t.synthMs) + "\n\n";
+        s += "- 번역 시간(ms): " + num(t.translateMs) + "\n- 첫 조각 합성 시간(ms): " + num(t.synthMs) + "\n";
+        if (t.voice.on) s += "- 음성 입력: 예\n- 녹음 길이(ms): " + num(t.voice.recordMs) + "\n- 받아쓰기 시간(ms): " + num(t.voice.transcribeMs) + "\n";  // 소리는 없다
+        s += "\n";
     }
     return s;
 }
@@ -294,8 +298,10 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
+// 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
+constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
-inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input, const VoiceNote& voice = {}) {
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
@@ -313,6 +319,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             std::lock_guard<std::mutex> lk(ctx.mu);
             if (ctx.resetPending) {
                 ctx.resetPending = false;
+                if (input == "확인" && voice.on) return stopped(sys(kSpokenConfirm));
                 if (input == "확인") {
                     ctx.resets.push_back(ctx.now());
                     provider.clearContext();
@@ -323,14 +330,14 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         }
         bool clearMemory = false;
         { std::lock_guard<std::mutex> lk(ctx.mu); std::swap(clearMemory, ctx.memClearPending); }
-        if (clearMemory) return stopped(sys(input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
+        if (clearMemory) return stopped(sys(input == "확인" && voice.on ? std::string(kSpokenConfirm) : input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
             r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
-                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false);
+                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
                 r.taskJson = pendingJson(t);
                 if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
@@ -338,6 +345,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
+            turn.voice = voice;
             if (r.ok && r.scened) splitScene(r);
             if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
@@ -477,6 +485,11 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
         ctx.dub.cancel();
         return stopped(sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 대화 원문은 저장하지 않아서 앱을 다시 실행해도 맥락은 사라져. 저장한 기억은 지우지 않아(`/mem clear`로 지워).\n"
                    "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야."));
+    }
+    if (n == "/mic") {  // 누르고 말하기(Issue #126): 화면이 듣기를 시작한다. 모델을 부르지 않는다
+        ChatResult r = sys("듣는 중이야. 말해 줘.");
+        r.mic = true;
+        return r;
     }
     if (n == "/cal") {  // 보정 대화(Issue #81)는 화면의 창에서 진행한다. 여기서는 모델을 부르지 않는다
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);

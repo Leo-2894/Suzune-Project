@@ -35,7 +35,7 @@
     </section>
     <footer class="composer-area">
       <nav id="quick-commands" class="quick-commands" aria-label="빠른 명령"></nav>
-      <form id="chat-form" autocomplete="off"><label class="input-prefix" for="message-input">YOU&gt;</label><textarea id="message-input" rows="2" placeholder="말 걸기…" aria-label="메시지 입력" spellcheck="false"></textarea><button id="mic-button" type="button" class="soon" disabled aria-disabled="true" aria-label="말로 명령하기 (준비 중)" title="말로 명령하기 · 준비 중">MIC</button><button id="send-button" type="submit" aria-label="메시지 보내기" title="Enter로 보내기">↵</button></form>
+      <form id="chat-form" autocomplete="off"><label class="input-prefix" for="message-input">YOU&gt;</label><textarea id="message-input" rows="2" placeholder="말 걸기…" aria-label="메시지 입력" spellcheck="false"></textarea><span id="mic-status" class="mic-status" role="status" aria-live="polite" hidden></span><button id="mic-button" type="button" aria-pressed="false" aria-label="말로 입력하기" title="말로 입력하기 · /mic">MIC</button><button id="send-button" type="submit" aria-label="메시지 보내기" title="Enter로 보내기">↵</button></form>
       <div class="composer-meta"><span>Enter 전송 · Shift+Enter 줄바꿈</span><span id="byte-count">0 / 4,000</span></div>
       <div class="footnote"><span class="mini-lock" aria-hidden="true">◇</span><span id="footnote-text">Ollama Cloud로 전송 · 기억 항목만 이 PC에 저장</span></div>
     </footer>
@@ -45,6 +45,12 @@
       <div class="avatar-stage"><img id="avatar-img" class="avatar-img" alt="아바타 (정지 그림)" hidden><canvas id="avatar-fx" class="avatar-fx" aria-hidden="true"></canvas><p id="avatar-empty" class="avatar-empty" role="status">아바타 불러오는 중</p><span id="avatar-note" class="avatar-status" role="status" hidden></span></div>
     </section>
   </div>
+  <dialog id="stt-dialog" class="character-dialog" aria-labelledby="stt-title"><!-- 받아쓰기 모델 설치 동의(Issue #126). 단추를 누르기 전에는 아무것도 내려받지 않는다 -->
+    <h2 id="stt-title">음성 입력</h2>
+    <p id="stt-note" class="character-note" role="status"></p>
+    <progress id="stt-bar" max="100" value="0" aria-label="받아쓰기 모델 설치 진행률" hidden></progress>
+    <div class="dialog-actions"><button id="stt-small" type="button">small 설치(권장)</button><button id="stt-base" type="button">base 설치(가벼움)</button><button id="stt-cancel" type="button" hidden>설치 취소</button><button id="stt-close" type="button">닫기</button></div>
+  </dialog>
   <dialog id="character-dialog" class="character-dialog" aria-labelledby="character-title">
     <h2 id="character-title">캐릭터</h2>
     <p id="character-note" class="character-note" hidden></p>

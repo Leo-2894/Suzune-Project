@@ -159,6 +159,7 @@ typeof document !== "undefined" && (() => {
     }
     if (inFm() === on) return;
     document.body.classList.toggle("fm", on);
+    if (on && micKeyNote && errorBar.hidden) showError(micKeyNote);  // 투명 모드에서도 음성 입력 단축키가 없는 이유와 대신 쓸 방법이 보인다
     setPlaceholder();
     markLastPair(); log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
   }
@@ -169,6 +170,7 @@ typeof document !== "undefined" && (() => {
     else if (m.startsWith("fm:key:")) { focusKey = m.slice(7); setPlaceholder(); }
     else if (m.startsWith("fm:key-error:")) { keyError = m.slice(13); showError(keyError); }
     else if (m.startsWith("fm:error:")) showError(m.slice(9));
+    else if (m === "mic:start") toggleMic();  // 음성 입력 전역 단축키(기본 Ctrl+Alt+J). 듣는 중이면 멈춘다
   });
   window.addEventListener("focus", () => { if (inFm()) input.focus(); });  // 다른 앱을 쓰다 입력창을 누르면 바로 입력한다
   // 답을 기다리는 중에도 돌아올 수 있게 입력 흐름(busy)을 거치지 않고 /n 명령을 보낸다. 서버의 같은 검사를 거친다.
@@ -184,8 +186,8 @@ typeof document !== "undefined" && (() => {
   function setBusy(b) { busy = b; working.hidden = !b; $("character-open").disabled = b; updateCount(); }
   function showError(msg) { errorBar.hidden = !msg; errorBar.textContent = msg || ""; }
 
-  async function post(path, body) {
-    const r = await fetch(path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body });
+  async function post(path, body, extra) {
+    const r = await fetch(path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8", ...(extra || {}) }, body });
     const j = await r.json();
     if (/^\/api\/(chat$|calibration\/|characters\/generate$)/.test(path)) refreshRequests();  // ChatGPT 요청 누적 수(Issue #87): 호출을 일으킬 수 있는 요청 뒤에 상태에서 다시 읽는다
     return j;
@@ -759,17 +761,83 @@ typeof document !== "undefined" && (() => {
   }
   $("task-cancel").addEventListener("click", () => answerTask("cancel " + taskId));
 
-  async function submit(fixed) {
+  // 누르고 말하기(Issue #126): 서버가 이 PC 의 마이크로 한 번 듣고 받아쓴다(소리는 화면으로 오지 않는다). 받아쓴 글은 입력 칸에 보인 뒤 그대로 보낸다.
+  // 받아쓰기 모델이 없으면 설치 동의 창을 먼저 연다. 음성으로 들어온 부탁의 PC 작업은 서버가 항상 승인을 묻는다.
+  let listening = false, sttTimer = 0;
+  const sttDialog = $("stt-dialog"), micStatus = $("mic-status"), micButton = $("mic-button");
+  let micKey = "", micKeyNote = "";  // 앱 창이 실제로 등록한 음성 입력 단축키와, 못 했을 때의 안내(이유와 대신 쓸 방법)
+  function setMic(on, text) {
+    listening = on; micButton.setAttribute("aria-pressed", on ? "true" : "false");
+    input.readOnly = on; $("send-button").disabled = on;  // 듣는 동안은 입력·보내기를 막는다(권고 1)
+    micButton.setAttribute("aria-label", on ? "듣기 멈추기" : "말로 입력하기" + (micKey ? " (" + micKey + ")" : ""));
+    micButton.title = micKeyNote || "말로 입력하기 · " + (micKey ? micKey + " · " : "") + "/mic";
+    micStatus.hidden = !text; micStatus.textContent = text || "";
+  }
+  function useMicKey(j) {  // 상태에서 단축키를 받아 단추 이름·툴팁·안내를 실제와 맞춘다
+    micKey = j.hotkey || ""; micKeyNote = j.hotkeyNote || "";
+    if (!listening) setMic(false, "");
+  }
+  post("/api/voice/stt", "status").then(useMicKey).catch(() => {});
+  async function toggleMic() {
+    if (listening) { post("/api/voice/listen", "stop").catch(() => {}); return; }
+    if (busy || restarting) return;
+    if (choosing) return openCharacters();
+    let st;
+    try { st = await post("/api/voice/stt", "status"); } catch (_) { return showError("서버에 연결하지 못했어."); }
+    useMicKey(st);
+    if (!st.installed) return openStt(st);
+    showError(""); setMic(true, "듣는 중");
+    let j = null;
+    try { j = await post("/api/voice/listen", "start"); } catch (_) { showError("서버에 연결하지 못했어."); }
+    setMic(false, "");
+    if (!j) return;
+    if (!j.ok || !j.text) { add("result", "시스템 안내", j.why || "못 들었어."); return; }  // 보내지 않는다
+    input.value = j.text.startsWith("/") ? "/" + j.text : j.text;  // 받아쓴 글이 명령으로 읽히지 않게 한다
+    updateCount();
+    submit(undefined, j);
+  }
+  micButton.addEventListener("click", toggleMic);
+  function openStt(st) { if (!sttDialog.open) sttDialog.showModal(); fillStt(st); }
+  function fillStt(j) {
+    clearTimeout(sttTimer);
+    const running = j.state === "running";
+    $("stt-small").hidden = $("stt-base").hidden = running || !j.offer;
+    $("stt-cancel").hidden = $("stt-bar").hidden = !running;
+    if (running) $("stt-bar").value = Math.floor((j.done * 100) / (j.download || 1));
+    let text;
+    if (!j.offer) text = j.installed ? "받아쓰기 모델을 쓸 수 있어." : "이 실행에서는 받아쓰기 모델을 설치하지 않아(모의 모드나 개발용 폴더).";
+    else if (running) text = j.step + " (" + mb(j.done) + " / " + mb(j.download) + ")";
+    else if (j.state === "failed") text = (j.error === "취소했어." ? "설치를 취소했어." : "설치하지 못했어: " + j.error) + "\n다시 고르면 처음부터 받아.";
+    else if (j.installed) text = "받아쓰기 모델(" + j.model + ")을 설치했어." + (j.speedMs >= 0 ? " 이 PC 에서 3초 소리를 받아쓰는 데 " + (j.speedMs / 1000).toFixed(1) + "초 걸렸어." : "") +
+                               (j.slow ? "\n이 PC 에서는 느린 편이라 더 가벼운 base 를 권해. 이름 부르기(준비 중)도 끄고 누르고 말하기만 쓰는 걸 권해. 바꾸려면 base 설치를 눌러." : "") + "\n이제 MIC 단추" + (j.hotkey ? ", " + j.hotkey : "") + ", /mic 로 말할 수 있어." + (j.hotkeyNote ? "\n" + j.hotkeyNote : "");
+    else text = "말로 입력하려면 이 PC 에서 받아쓰는 모델이 필요해. 처음 한 번만 설치해.\n" +
+                "· small(권장): 약 " + mb(j.small.download) + " 받음, 설치 후 약 " + mb(j.small.installed) + "\n· base(가벼움, 정확도 낮음): 약 " + mb(j.base.download) + " 받음, 설치 후 약 " + mb(j.base.installed) +
+                "\n설치 위치: " + j.path + "\n받는 곳: GitHub(whisper.cpp 공식 릴리스), Hugging Face(Whisper 모델)\n" +
+                "마이크 소리는 이 PC 안에서만 받아쓰고, 받아쓴 직후 지워. 소리를 PC 밖으로 보내거나 저장하지 않아. 받아쓴 글은 타이핑한 말과 똑같이 대화로 보내져.";
+    $("stt-note").textContent = text;
+    if (j.installed && j.model) { $("stt-small").textContent = j.model === "small" ? "small 다시 설치 안 함" : "small 로 바꾸기"; $("stt-small").hidden = $("stt-small").hidden || j.model === "small"; $("stt-base").hidden = $("stt-base").hidden || j.model === "base"; }
+    if (running) sttTimer = setTimeout(async () => { try { fillStt(await post("/api/voice/stt", "status")); } catch (_) {} }, 500);
+  }
+  const sttDo = async (body) => { try { const j = await post("/api/voice/stt", body); if (j.ok === false && j.error) $("stt-note").textContent = j.error; else fillStt(j); } catch (_) { showError("서버에 연결하지 못했어."); } };
+  $("stt-small").addEventListener("click", () => sttDo("start small"));
+  $("stt-base").addEventListener("click", () => sttDo("start base"));
+  $("stt-cancel").addEventListener("click", () => sttDo("cancel"));
+  $("stt-close").addEventListener("click", () => { clearTimeout(sttTimer); sttDialog.close(); input.focus(); });
+
+  async function submit(fixed, voice) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
     if (busy || restarting || !text.trim() || bytes(text) > maxBytes) return;
+    if (listening && !voice) return;  // 듣는 동안 타이핑으로 보내지 않는다(받아쓴 글이 음성 표시 없이 남지 않게)
     const talk = !text.startsWith("/") || text.startsWith("//");  // 모델에게 가는 말
     if (choosing && talk) return openCharacters();  // 고르기 전에는 보내지 않는다(서버도 막는다). 입력은 남긴다
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     showError(""); hideTask(); add("user", "YOU", text); setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
     if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
     setEmotion(""); setThinking(talk || /^\/(search|검색)\s/i.test(text));  // /search 는 모델을 부른다(검색 1회 + 답 1회)
+    let mic = false;
     try {
-      const j = await post("/api/chat", text);
+      const j = await post("/api/chat", text, voice ? { "X-Suzune-Voice": Math.max(0, voice.recordMs | 0) + "," + Math.max(0, voice.transcribeMs | 0) } : undefined);
+      mic = !!j.mic;
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       for (const l of chatLines(j, name || "응답")) add(...l);
@@ -780,6 +848,7 @@ typeof document !== "undefined" && (() => {
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
     setThinking(false); setBusy(false); input.focus();
+    if (mic) toggleMic();  // /mic
   }
 
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
