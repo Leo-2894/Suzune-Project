@@ -57,6 +57,8 @@ inline void fitBounds(State* st) {
 }
 inline void tellPage(State* st, const std::string& message) { if (st->ready && st->wv) st->wv->PostWebMessageAsString(widen(message).c_str()); }
 
+constexpr int kMicHotkeyId = 30;  // 누르고 말하기(Issue #126): Ctrl+Alt+M. 투명 모드 단축키(Ctrl+Alt+K)·상태 오버레이(Ctrl+Alt+O)와 겹치지 않는다
+
 inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     State* st = reinterpret_cast<State*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     switch (m) {
@@ -69,6 +71,7 @@ inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_HOTKEY:
             if (st && w == fmwin::kHotkeyId) { st->fm.ask(fm::Ask::Toggle); return 0; }
             if (st && w == fmwin::kFocusHotkeyId) { st->fm.front(); return 0; }
+            if (st && w == kMicHotkeyId) { tellPage(st, "mic:start"); return 0; }  // 창을 앞으로 가져오지 않는다: 다른 앱을 쓰면서 말할 수 있다
             break;
         case WM_TIMER: if (st && w == fmwin::kTimerId) { st->fm.place(); return 0; } break;
         case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: if (st) st->fm.place(); break;
@@ -97,6 +100,8 @@ inline bool run(const Options& opt, std::string& reason) {
     st.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Suzune", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, wc.hInstance, &st);
     if (!st.hwnd) { reason = "창 만들기 실패"; return false; }
     if (opt.created) opt.created(st.hwnd);
+    // shortcut: 다른 앱이 Ctrl+Alt+M 을 이미 쓰면 콘솔에만 알린다(MIC 단추와 /mic 는 그대로). 화면 안내가 필요해지면 투명 모드 단축키처럼 상태로 넘긴다
+    if (!RegisterHotKey(st.hwnd, kMicHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M')) std::fprintf(stderr, "Ctrl+Alt+M 을 다른 앱이 쓰고 있어 음성 입력 단축키를 등록하지 않았어. MIC 단추나 /mic 를 써.\n");
     if (opt.fm.link) {  // /fm: 앱 창을 알리고 단축키를 등록한다. 조합을 알 수 없거나 이미 쓰이면 이유만 남긴다(/fm 명령은 동작한다).
         State* s = &st;
         st.fm.attach(st.hwnd, opt.fm, {[s] { return s->ready; }, [s] { fitBounds(s); },
