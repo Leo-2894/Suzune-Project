@@ -117,6 +117,29 @@ int main() {
         CHECK(second.status == Status::Succeeded && second.target.path == "모의:앱둘#2" && fake->runs == 3);  // 고른 후보 그대로
     }
 
+    // ---- VO-05: 음성으로 들어온 부탁은 직접 부탁이어도 항상 승인을 묻는다. 웹 검색은 #121 규칙 그대로다 ----
+    {
+        auto b = fresh(fake);
+        const Task v = b->propose("launch", "메모장", "메모장 열어 줘", false, true);
+        CHECK(v.status == Status::Pending && has(v.why, "음성") && fake->runs == 0);
+        CHECK(b->propose("focus", "크롬", ".크롬 앞으로", false, true).status == Status::Pending && fake->runs == 0);
+        CHECK(b->propose("search", "서울 날씨", "서울 날씨 검색해 줘", false, true).status == Status::Succeeded);
+        CHECK(b->propose("launch", "메모장", "메모장 열어 줘", false).status == Status::Succeeded);  // 타이핑한 부탁은 전과 같다
+
+        MockProvider mock(false); CommandContext ctx; ctx.tasks.use(fake = std::make_shared<FakeExecutor>());
+        ChatResult said = handleInput(mock, ctx, "모의작업 launch 메모장 열어줘", VoiceNote{true, 2100, 900});
+        CHECK(said.ok && !said.taskJson.empty() && has(said.notice, "승인 대기") && fake->runs == 0);
+        const long long id = ctx.tasks.list().back().id;
+        ChatResult yes = handleInput(mock, ctx, "승인", VoiceNote{true, 800, 400});  // 음성으로 "승인"이라 해도 승인이 아니다
+        CHECK(yes.taskJson.empty() && fake->runs == 0 && ctx.tasks.list().back().id == id && ctx.tasks.list().back().status == Status::Expired);
+        const std::string debug = debugMarkdown(ctx);
+        CHECK(has(debug, "- 음성 입력: 예") && has(debug, "- 녹음 길이(ms): 2100") && has(debug, "- 받아쓰기 시간(ms): 900"));
+        handleInput(mock, ctx, "타이핑");
+        const std::string all = debugMarkdown(ctx); size_t marks = 0;
+        for (size_t p = all.find("- 음성 입력"); p != std::string::npos; p = all.find("- 음성 입력", p + 1)) ++marks;
+        CHECK(marks == 2);  // 음성 턴 둘에만 있고 타이핑한 턴에는 음성 줄이 없다
+    }
+
     // ---- PC-03·PC-10: 대화 경로. 대화로 쓴 승인은 승인이 아니고, 제안 줄은 화면·맥락·/debug 에 없고, 호출 수는 그대로다 ----
     {
         MockProvider mock(false); CommandContext ctx; ctx.tasks.use(fake = std::make_shared<FakeExecutor>());

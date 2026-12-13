@@ -95,7 +95,8 @@ inline std::string nowStamp(bool forFile = false) {
 // 원인을 좁히는 데는 최근 대화로 충분하다. 버린 턴 수는 파일에 "앞선 k턴 생략"으로 남긴다.
 constexpr size_t kMaxDebugTurns = 100;
 
-struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; };  // 시간은 이 답의 더빙(ms, 숫자만)
+struct VoiceNote { bool on = false; long long recordMs = -1, transcribeMs = -1; };  // 음성 입력(Issue #126): 소리·받아쓴 글이 아니라 표시와 시간만
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; };  // 시간은 이 답의 더빙(ms, 숫자만)
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
@@ -238,7 +239,9 @@ inline std::string debugMarkdown(CommandContext& ctx) {
         s += std::string("- content 길이(바이트): ") + (t.ok ? std::to_string(t.meta.contentLen) : std::string("없음")) + "\n";
         s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n";
         s += "- 입력 검사 감지: " + (t.meta.guard.empty() ? std::string("없음") : t.meta.guard) + "\n";  // 패턴 이름뿐이다(입력 원문 아님)
-        s += "- 번역 시간(ms): " + num(t.translateMs) + "\n- 첫 조각 합성 시간(ms): " + num(t.synthMs) + "\n\n";
+        s += "- 번역 시간(ms): " + num(t.translateMs) + "\n- 첫 조각 합성 시간(ms): " + num(t.synthMs) + "\n";
+        if (t.voice.on) s += "- 음성 입력: 예\n- 녹음 길이(ms): " + num(t.voice.recordMs) + "\n- 받아쓰기 시간(ms): " + num(t.voice.transcribeMs) + "\n";  // 소리는 없다
+        s += "\n";
     }
     return s;
 }
@@ -295,7 +298,7 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
-inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input, const VoiceNote& voice = {}) {
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
@@ -330,7 +333,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (!r.system) {
             r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
-                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false);
+                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
                 r.taskJson = pendingJson(t);
                 if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
@@ -338,6 +341,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
+            turn.voice = voice;
             if (r.ok && r.scened) splitScene(r);
             if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
