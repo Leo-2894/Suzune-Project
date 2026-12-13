@@ -47,7 +47,7 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_SOU
 if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
   target_compile_definitions(suzune PRIVATE SUZUNE_BUILD_SHA="${SUZUNE_GIT_SHA}")
 endif()
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 # 스즈네 인격은 내장 목록에서 빠졌다(Issue #79, 수작업 기준본은 docs/reference/). 이전 빌드가 남긴 복사본을 지운다.
 add_custom_command(TARGET suzune POST_BUILD
@@ -87,6 +87,16 @@ add_executable(task_tests tests/task_tests.cpp)
 target_compile_definitions(task_tests PRIVATE WEB_DIR="${CMAKE_SOURCE_DIR}/web")
 add_test(NAME task_tests COMMAND task_tests)
 set_tests_properties(task_tests PROPERTIES TIMEOUT 60)
+# 앱 실행·창 전면화(Issue #121 ②)의 이름 맞추기·관리자 권한 판정. 앱을 실행하거나 창을 바꾸지 않는다(시스템 실행 파일의 매니페스트만 읽는다).
+add_executable(pcwin_tests tests/pcwin_tests.cpp)
+target_link_libraries(pcwin_tests PRIVATE ole32 shell32 user32 dwmapi userenv)
+add_test(NAME pcwin_tests COMMAND pcwin_tests)
+set_tests_properties(pcwin_tests PROPERTIES TIMEOUT 60)
+# 실제 앱 실행·창 전면화(Issue #121 PC-06). 시작 메뉴의 앱을 실제로 열고, 연 창만 닫는다. 시험 전부터 열려 있던 앱은 건드리지 않고 건너뛴다.
+add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
+target_link_libraries(pcwin_live_tests PRIVATE ole32 shell32 user32 dwmapi userenv)
+add_test(NAME pcwin_live_tests COMMAND pcwin_live_tests)
+set_tests_properties(pcwin_live_tests PROPERTIES TIMEOUT 240)
 # 캐릭터 목록·선택·전환·분리. 임시 폴더의 팩과 가짜 HTTP 계층만 쓴다(다시 시작 검사는 이 검사 실행 파일을 새 프로세스로 띄운다).
 add_executable(character_tests tests/character_tests.cpp)
 target_compile_definitions(character_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")
@@ -139,9 +149,9 @@ target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DI
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests PROPERTIES LABELS window)
+set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests)
+foreach(test dub_tests voiceinstall_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

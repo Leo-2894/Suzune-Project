@@ -92,11 +92,28 @@ inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자
     return o;
 }
 
+// 사용자 입력이 실행해 달라는 말인가(`.`으로 시작하거나 실행·전환을 부탁하는 낱말이 있다). 앱 이름만 나온 잡담은 부탁이 아니다(PR #122 판정 참고 1).
+// shortcut: 낱말 목록이라 돌려 말한 부탁("크롬 좀 볼까")은 모델 제안이 되어 승인을 묻는다. 안전한 쪽으로 틀린다. PC-11 결과를 보고 늘린다.
+inline bool asksToRun(const std::string& input) {
+    std::string in = squash(input);
+    if (!in.empty() && in[0] == '.') return true;
+    while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
+    for (const char* k : {"열어줘", "열어봐", "열어라", "열어주", "켜줘", "켜봐", "켜라", "켜주", "실행해", "실행시켜", "실행좀", "실행부탁", "띄워", "가져와", "앞으로", "전환해", "전환좀", "넘어가줘",
+                          "open", "launch", "switchto", "bringup"})
+        if (in.find(k) != std::string::npos) return true;
+    for (const char* k : {"열어", "켜", "실행", "전환"}) {  // "크롬 열어", "메모장 켜"처럼 끝에 오는 짧은 명령
+        const std::string t(k);
+        if (in.size() >= t.size() && in.compare(in.size() - t.size(), t.size(), t) == 0) return true;
+    }
+    return false;
+}
+
 // 사용자가 이번 입력에서 직접 부탁했는가. 대상 글이 사용자 입력에 그대로 있어야 한다(인격·기억·자료 속 지시는 사용자 입력에 대상이 없어 모델 제안이 된다).
+// 앱 실행·창 전면화는 입력이 실행해 달라는 말이어야 한다(asksToRun).
 // shortcut: 웹 검색은 모델이 검색어를 다듬으므로 입력의 검색 낱말로 본다. 목록 밖 표현은 모델 제안이 되어 승인을 묻는다.
 inline Origin originOf(Action a, const std::string& words, const std::string& input) {
     const std::string w = squash(words), in = squash(input);
-    if (!w.empty() && in.find(w) != std::string::npos) return Origin::User;
+    if (!w.empty() && in.find(w) != std::string::npos && (a == Action::Search || a == Action::Read || asksToRun(input))) return Origin::User;
     if (a == Action::Search)
         for (const char* k : {"검색", "찾아봐", "찾아 봐", "찾아줘", "찾아 줘", "알아봐", "알아 봐", "search"}) if (in.find(squash(k)) != std::string::npos) return Origin::User;
     return Origin::Model;

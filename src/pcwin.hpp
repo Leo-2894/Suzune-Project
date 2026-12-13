@@ -1,0 +1,394 @@
+#pragma once
+// 이 PC 의 앱 실행·창 전면화 실행기(Issue #121 ②). 무엇을 언제 실행해도 되는지는 tasks.hpp(TaskBook)가 정하고, 이 파일은 찾기·실행·확인만 한다.
+// - 앱 실행: 시작 메뉴(사용자 계정과 모든 사용자, Windows 의 AppsFolder)에 등록된 앱만. 인자·파일·주소 없이 앱만 연다.
+//   실행 파일(.exe)이 아닌 항목(인터넷 바로 가기·문서), 제거 프로그램, 관리자 권한을 요구하는 앱, 스즈네 자신은 목록에서 뺀다.
+// - 창 전면화: 지금 열린 일반 창(보이고, 제목이 있고, 소유 창이 아닌 창). 스즈네 창과 관리자 권한으로 실행 중인 창은 뺀다.
+// - 성공은 실제 상태로만 본다: 앱 실행은 그 앱의 창이 새로 생겼거나 앞에 왔을 때, 창 전면화는 그 창이 실제로 앞에 왔을 때.
+// 이름 비교는 표시 이름(Windows 언어에 따라 다름)과 줄임말 표(kNames)를 함께 본다. 그래서 "메모장"은 한국어 Windows 의 "메모장"과 영어 Windows 의 "Notepad"를 모두 찾는다.
+#include <windows.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <dwmapi.h>
+#include <appmodel.h>
+#include <userenv.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <chrono>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+#include "tasks.hpp"
+
+namespace pcwin {
+
+inline std::wstring wide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+inline std::string utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+inline std::wstring lowerW(std::wstring s) { CharLowerBuffW(s.data(), static_cast<DWORD>(s.size())); return s; }
+inline std::string clip(const std::string& s, size_t bytes) {  // UTF-8 글자 중간에서 자르지 않는다
+    if (s.size() <= bytes) return s;
+    size_t n = bytes;
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+    return s.substr(0, n) + "…";
+}
+
+// 사람이 앱을 부르는 말(한국어 이름·줄임말)과 시작 메뉴·창 제목에 실제로 들어가는 이름 조각. 모두 squash 형태(소문자, 공백 없음).
+// 같은 줄의 말은 모두 같은 앱을 가리킨다. 일상어와 겹치는 짧은 말(스타·라인 등)은 넣지 않는다.
+// shortcut: 표에 없는 줄임말은 표시 이름에 그 말이 들어 있어야 찾는다. 자주 틀리는 말이 보이면 줄을 늘린다.
+struct Name { std::vector<const char*> words; };
+inline const std::vector<Name>& kNames() {
+    static const std::vector<Name> names = {
+        {{"메모장", "노트패드", "notepad"}},
+        {{"계산기", "calculator", "calc"}},
+        {{"그림판", "paint", "mspaint"}},
+        {{"캡처도구", "캡쳐도구", "snippingtool"}},
+        {{"작업관리자", "taskmanager", "taskmgr"}},
+        {{"파일탐색기", "탐색기", "fileexplorer", "explorer"}},
+        {{"크롬", "구글크롬", "chrome", "googlechrome"}},
+        {{"엣지", "마이크로소프트엣지", "edge", "microsoftedge"}},
+        {{"웨일", "네이버웨일", "whale", "naverwhale"}},
+        {{"파이어폭스", "firefox"}},
+        {{"브이에스코드", "vs코드", "비주얼스튜디오코드", "vscode", "visualstudiocode"}},
+        {{"비주얼스튜디오", "visualstudio"}},
+        {{"워드", "word"}},
+        {{"엑셀", "excel"}},
+        {{"파워포인트", "피피티", "powerpoint"}},
+        {{"아웃룩", "outlook"}},
+        {{"원노트", "onenote"}},
+        {{"팀즈", "teams", "microsoftteams"}},
+        {{"한글", "한컴오피스한글", "hwp"}},
+        {{"디스코드", "디코", "discord"}},
+        {{"카카오톡", "카톡", "kakaotalk"}},
+        {{"텔레그램", "telegram"}},
+        {{"슬랙", "slack"}},
+        {{"노션", "notion"}},
+        {{"옵시디언", "obsidian"}},
+        {{"스포티파이", "spotify"}},
+        {{"스팀", "steam"}},
+        {{"포토샵", "photoshop"}},
+        {{"클로드", "claude"}},
+        {{"챗지피티", "chatgpt"}},
+        {{"설정", "settings"}},
+        {{"시계", "clock"}},
+        {{"사진", "photos"}},
+        {{"미디어플레이어", "mediaplayer"}},
+        {{"터미널", "terminal", "windowsterminal"}},
+        {{"명령프롬프트", "commandprompt", "cmd"}},
+    };
+    return names;
+}
+
+// 찾을 말들: 사용자가 쓴 말과, 그 말이 표의 한 줄에 있으면 그 줄의 모든 말.
+inline std::vector<std::string> keysFor(const std::string& words) {
+    std::string w = pc::squash(words);
+    for (const char* tail : {"앱", "창", "프로그램"}) {  // "크롬 창", "메모장 앱"
+        const std::string t(tail);
+        if (w.size() > t.size() && w.compare(w.size() - t.size(), t.size(), t) == 0) { w.resize(w.size() - t.size()); break; }
+    }
+    std::vector<std::string> keys;
+    if (w.empty()) return keys;
+    keys.push_back(w);
+    for (const Name& n : kNames())
+        if (std::any_of(n.words.begin(), n.words.end(), [&](const char* x) { return w == x; }))
+            for (const char* x : n.words) if (w != x) keys.push_back(x);
+    return keys;
+}
+
+// 시작 메뉴의 앱 하나.
+struct App {
+    std::string name;      // 표시 이름(UTF-8)
+    std::wstring id;       // AppsFolder 의 파싱 이름(패키지 앱은 AppUserModelID)
+    std::wstring exe;      // 일반 앱의 실행 파일(패키지 앱은 비어 있음)
+    bool packaged = false;
+};
+inline std::string appPath(const App& a) { return a.packaged ? "package:" + utf8(a.id) : utf8(a.exe); }
+
+// 이름으로 앱 후보를 고른다(순수 함수, 시험 대상). 표시 이름이 찾는 말과 같으면 그것만, 아니면 찾는 말이 이름에 들어 있는 앱들.
+inline std::vector<App> matchApps(const std::string& words, const std::vector<App>& apps) {
+    const auto keys = keysFor(words);
+    std::vector<App> exact, partial;
+    for (const App& a : apps) {
+        const std::string n = pc::squash(a.name);
+        bool same = false, part = false;
+        for (const auto& k : keys) {
+            if (n == k) same = true;
+            else if (k.size() >= 3 && n.find(k) != std::string::npos) part = true;
+        }
+        if (same) exact.push_back(a); else if (part) partial.push_back(a);
+    }
+    std::vector<App>& out = exact.empty() ? partial : exact;
+    std::stable_sort(out.begin(), out.end(), [](const App& a, const App& b) { return a.name.size() < b.name.size(); });  // 짧은 이름(본 앱)이 먼저
+    std::vector<App> unique;
+    for (const App& a : out)
+        if (std::none_of(unique.begin(), unique.end(), [&](const App& u) { return appPath(u) == appPath(a); })) unique.push_back(a);
+    return unique;
+}
+
+// 지금 열린 창 하나.
+struct Win {
+    unsigned long long handle = 0;
+    unsigned long pid = 0;
+    std::string title;     // 창 제목(UTF-8)
+    std::string exe;       // 실행 파일 이름(확장자 없이, 소문자)
+    bool elevated = false; // 관리자 권한으로 실행 중(스즈네가 다룰 수 없다)
+};
+
+// 이름으로 창 후보를 고른다(순수 함수, 시험 대상). 창 제목에 찾는 말이 들어 있거나 실행 파일 이름이 찾는 말과 같은 창.
+inline std::vector<Win> matchWindows(const std::string& words, const std::vector<Win>& wins) {
+    const auto keys = keysFor(words);
+    std::vector<Win> out;
+    for (const Win& w : wins) {
+        const std::string t = pc::squash(w.title);
+        for (const auto& k : keys)
+            if ((k.size() >= 3 && t.find(k) != std::string::npos) || w.exe == k) { out.push_back(w); break; }
+    }
+    return out;
+}
+inline pc::Target windowTarget(const Win& w) {
+    return {clip(w.title, 80) + " (" + w.exe + ")", "", clip(w.title, 200), w.pid, w.handle};
+}
+
+// ---- Windows 에서 읽고 실행하는 부분 ----
+
+struct ComScope {
+    HRESULT hr;
+    ComScope() : hr(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
+    ~ComScope() { if (SUCCEEDED(hr)) CoUninitialize(); }
+};
+
+// 실행 파일의 매니페스트가 관리자 권한을 요구하는가(requireAdministrator·highestAvailable, 또는 작업 관리자처럼 스스로 높이는 autoElevate). 그런 앱은 관리자 권한으로 돌아서 열지 않는다.
+inline bool needsAdmin(const std::wstring& exe) {
+    HMODULE m = LoadLibraryExW(exe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!m) return false;
+    bool admin = false;
+    if (HRSRC r = FindResourceW(m, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(24))) {  // 24 = RT_MANIFEST
+        if (HGLOBAL g = LoadResource(m, r)) {
+            const char* p = static_cast<const char*>(LockResource(g));
+            const std::string text(p ? p : "", p ? SizeofResource(m, r) : 0);
+            admin = text.find("requireAdministrator") != std::string::npos || text.find("highestAvailable") != std::string::npos || text.find("autoElevate>true") != std::string::npos || text.find("autoElevate>True") != std::string::npos;
+        }
+    }
+    FreeLibrary(m);
+    return admin;
+}
+
+inline std::wstring ownExe() { wchar_t b[MAX_PATH * 4]; const DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH * 4); return lowerW(std::wstring(b, n)); }
+
+// AppsFolder 의 "{알려진 폴더 GUID}\경로" 꼴 파싱 이름을 실제 경로로 바꾼다.
+inline std::wstring knownFolderPath(const std::wstring& id) {
+    if (id.size() < 39 || id[0] != L'{' || id[37] != L'}') return id;
+    GUID g{};
+    if (FAILED(CLSIDFromString(id.substr(0, 38).c_str(), &g))) return id;
+    PWSTR base = nullptr;
+    if (FAILED(SHGetKnownFolderPath(g, KF_FLAG_DEFAULT, nullptr, &base))) return id;
+    std::wstring out = std::wstring(base) + id.substr(38);
+    CoTaskMemFree(base);
+    return out;
+}
+
+inline bool endsWithI(const std::wstring& s, const wchar_t* tail) {
+    const std::wstring t = lowerW(tail), l = lowerW(s);
+    return l.size() >= t.size() && l.compare(l.size() - t.size(), t.size(), t) == 0;
+}
+
+// 시작 메뉴의 앱 목록. 실행 파일이 아닌 항목, 제거 프로그램, 스즈네 자신은 뺀다. 관리자 권한 판정은 후보에만 한다(파일을 여는 비용).
+inline std::vector<App> startApps() {
+    using Microsoft::WRL::ComPtr;
+    ComScope com;
+    std::vector<App> apps;
+    ComPtr<IShellItem> folder;
+    if (FAILED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&folder)))) return apps;
+    ComPtr<IEnumShellItems> items;
+    if (FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&items)))) return apps;
+    static const PROPERTYKEY kTarget = {{0xB9B4B3FC, 0x2B51, 0x4A42, {0xB5, 0xD8, 0x32, 0x41, 0x46, 0xAF, 0xCF, 0x25}}, 2};  // System.Link.TargetParsingPath
+    const std::wstring self = ownExe();
+    ComPtr<IShellItem> item;
+    while (items->Next(1, &item, nullptr) == S_OK) {
+        PWSTR name = nullptr, id = nullptr;
+        App a;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name))) { a.name = utf8(name); CoTaskMemFree(name); }
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &id))) { a.id = id; CoTaskMemFree(id); }
+        std::wstring exe;
+        ComPtr<IShellItem2> two;  // 바로 가기의 대상 경로는 IShellItem2 의 속성으로 읽는다
+        if (SUCCEEDED(item.As(&two))) {
+            PWSTR target = nullptr;
+            if (SUCCEEDED(two->GetString(kTarget, &target)) && target) { exe = target; CoTaskMemFree(target); }
+        }
+        two.Reset(); item.Reset();
+        if (a.name.empty() || a.id.empty()) continue;
+        const std::string low = pc::squash(a.name);
+        if (low.find("uninstall") != std::string::npos || low.find("제거") != std::string::npos || low.find("언인스톨") != std::string::npos) continue;
+        if (a.id.find(L'!') != std::wstring::npos) { a.packaged = true; apps.push_back(a); continue; }
+        if (exe.empty()) exe = knownFolderPath(a.id);
+        if (!endsWithI(exe, L".exe") || GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) continue;  // 문서·주소·없는 파일은 앱이 아니다
+        if (lowerW(exe) == self) continue;
+        a.exe = exe;
+        apps.push_back(a);
+    }
+    return apps;
+}
+
+inline std::wstring processPath(HANDLE p) {
+    wchar_t b[MAX_PATH * 4]; DWORD n = MAX_PATH * 4;
+    return QueryFullProcessImageNameW(p, 0, b, &n) ? std::wstring(b, n) : std::wstring();
+}
+inline std::wstring packageFamily(HANDLE p) {
+    wchar_t b[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1]; UINT32 n = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
+    return GetPackageFamilyName(p, &n, b) == ERROR_SUCCESS ? std::wstring(b) : std::wstring();
+}
+inline bool elevated(HANDLE p) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(p, TOKEN_QUERY, &token)) return false;
+    TOKEN_ELEVATION e{}; DWORD n = 0;
+    const bool up = GetTokenInformation(token, TokenElevation, &e, sizeof(e), &n) && e.TokenIsElevated;
+    CloseHandle(token);
+    return up;
+}
+inline bool selfElevated() { return elevated(GetCurrentProcess()); }
+
+inline bool normalWindow(HWND h) {
+    if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return false;
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    return GetWindowTextLengthW(h) > 0;
+}
+
+struct WinInfo { Win w; std::wstring path, family; };
+inline std::vector<WinInfo> openWindows() {
+    std::vector<HWND> hs;
+    EnumWindows([](HWND h, LPARAM l) -> BOOL { reinterpret_cast<std::vector<HWND>*>(l)->push_back(h); return TRUE; }, reinterpret_cast<LPARAM>(&hs));
+    const DWORD me = GetCurrentProcessId();
+    const bool meUp = selfElevated();
+    std::vector<WinInfo> out;
+    for (HWND h : hs) {
+        if (!normalWindow(h)) continue;
+        WinInfo i;
+        DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+        if (pid == me) continue;  // 스즈네 창
+        wchar_t t[512]; const int n = GetWindowTextW(h, t, 512);
+        i.w.handle = reinterpret_cast<unsigned long long>(h); i.w.pid = pid; i.w.title = utf8(std::wstring(t, static_cast<size_t>(n)));
+        if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+            i.path = processPath(p); i.family = packageFamily(p);
+            i.w.elevated = !meUp && elevated(p);
+            CloseHandle(p);
+        } else i.w.elevated = true;  // 열어 보지도 못하는 프로세스(시스템·보호 프로세스)는 다루지 않는다
+        std::wstring base = i.path.substr(i.path.find_last_of(L"\\/") + 1);
+        if (endsWithI(base, L".exe")) base.resize(base.size() - 4);
+        i.w.exe = pc::squash(utf8(lowerW(base)));
+        out.push_back(i);
+    }
+    return out;
+}
+
+// 실행한 앱의 창인가: 같은 실행 파일, 같은 패키지, 또는 UWP 틀 창(ApplicationFrameHost)의 제목이 앱 이름을 담는다.
+inline bool belongs(const WinInfo& i, const pc::Target& t) {
+    if (t.path.rfind("package:", 0) == 0) {
+        const std::wstring aumid = wide(t.path.substr(8)), family = aumid.substr(0, aumid.find(L'!'));
+        if (!i.family.empty() && lowerW(i.family) == lowerW(family)) return true;
+        return i.w.exe == "applicationframehost" && pc::squash(i.w.title).find(pc::squash(t.label)) != std::string::npos;
+    }
+    return !i.path.empty() && lowerW(i.path) == lowerW(wide(t.path));
+}
+
+class WinExecutor : public pc::Executor {
+public:
+    int waitMs = 15000;  // 앱 창이 뜨기를 기다리는 시간
+    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus; }
+
+    pc::Found find(pc::Action a, const std::string& words) override {
+        if (a == pc::Action::Focus) {
+            std::vector<Win> wins;
+            for (const auto& i : openWindows()) wins.push_back(i.w);
+            const auto hits = matchWindows(words, wins);
+            if (hits.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
+            pc::Found f;
+            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w));
+            if (f.items.empty()) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 창이라 앞으로 가져올 수 없어.", {}};
+            return f;
+        }
+        if (a != pc::Action::Launch) return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
+        const auto hits = matchApps(words, startApps());
+        if (hits.empty()) return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
+        pc::Found f;
+        for (const App& x : hits) if (x.packaged || !needsAdmin(x.exe)) f.items.push_back({x.name, appPath(x), "", 0, 0});
+        if (f.items.empty()) return {pc::Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아.", {}};
+        return f;
+    }
+
+    pc::Done run(pc::Action a, const pc::Target& t) override {
+        if (a == pc::Action::Focus) return focus(t);
+        if (a == pc::Action::Launch) return launch(t);
+        return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아."};
+    }
+
+private:
+    pc::Done focus(const pc::Target& t) {
+        HWND h = reinterpret_cast<HWND>(t.window);
+        DWORD pid = 0;
+        if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {pc::Failure::NoTarget, "그 창이 닫혀서 앞으로 가져오지 못했어."};
+        if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+        if (!SetForegroundWindow(h)) {  // 스즈네가 앞에 있지 않으면 Windows 가 막는다. 앞 창의 입력 스레드에 잠시 붙어 다시 시도한다
+            const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
+            if (fg && fg != mine && AttachThreadInput(mine, fg, TRUE)) { SetForegroundWindow(h); AttachThreadInput(mine, fg, FALSE); }
+        }
+        for (int i = 0; i < 20; ++i) {
+            if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == h || GetForegroundWindow() == h) return {pc::Failure::None, "창이 앞에 온 것을 확인했어."};
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        return {pc::Failure::VerifyFailed, "창을 앞으로 가져오지 못했어. Windows 가 막았을 수 있어."};
+    }
+
+    pc::Done launch(const pc::Target& t) {
+        std::set<unsigned long long> before;
+        for (const auto& i : openWindows()) before.insert(i.w.handle);
+        DWORD pid = 0;
+        if (t.path.rfind("package:", 0) == 0) {
+            ComScope com;
+            const std::wstring file = L"shell:AppsFolder\\" + wide(t.path.substr(8));
+            SHELLEXECUTEINFOW s{}; s.cbSize = sizeof(s); s.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC; s.lpFile = file.c_str(); s.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&s)) return {GetLastError() == ERROR_CANCELLED ? pc::Failure::NoPermission : pc::Failure::ExecFailed, "앱을 실행하지 못했어."};
+            if (s.hProcess) { pid = GetProcessId(s.hProcess); CloseHandle(s.hProcess); }
+        } else {
+            // 사용자 기본 환경으로, 인자 없이 실행 파일만 연다. CreateProcess 는 관리자 권한이 필요하면 UAC 창 없이 실패한다(740).
+            const std::wstring exe = wide(t.path), dir = exe.substr(0, exe.find_last_of(L"\\/"));
+            std::wstring cmd = L"\"" + exe + L"\"";
+            void* env = nullptr; HANDLE token = nullptr;
+            if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token)) { if (!CreateEnvironmentBlock(&env, token, FALSE)) env = nullptr; CloseHandle(token); }
+            STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_SHOWNORMAL;
+            PROCESS_INFORMATION pi{};
+            const BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, env ? CREATE_UNICODE_ENVIRONMENT : 0, env, dir.c_str(), &si, &pi);
+            const DWORD err = GetLastError();
+            if (env) DestroyEnvironmentBlock(env);
+            if (!ok) return {err == ERROR_ELEVATION_REQUIRED ? pc::Failure::NoPermission : pc::Failure::ExecFailed, err == ERROR_ELEVATION_REQUIRED ? "관리자 권한이 필요한 앱이라 열지 않았어." : "앱을 실행하지 못했어."};
+            pid = pi.dwProcessId;
+            AllowSetForegroundWindow(pid);
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        }
+        // 확인: 그 앱의 창이 새로 생겼거나(이미 켜져 있던 앱은) 그 앱의 창이 앞에 왔다.
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
+        do {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            const HWND fg = GetForegroundWindow();
+            for (const auto& i : openWindows()) {
+                if (!(belongs(i, t) || (pid && i.w.pid == pid))) continue;
+                if (!before.count(i.w.handle)) return {pc::Failure::None, "새 창이 열린 것을 확인했어."};
+                if (reinterpret_cast<HWND>(i.w.handle) == fg) return {pc::Failure::None, "이미 열려 있던 앱 창이 앞에 온 것을 확인했어."};
+            }
+        } while (std::chrono::steady_clock::now() < end);
+        return {pc::Failure::VerifyFailed, "실행을 요청했지만 앱 창이 뜨는 것을 확인하지 못했어."};
+    }
+};
+
+}  // namespace pcwin

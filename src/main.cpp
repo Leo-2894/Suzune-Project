@@ -15,6 +15,7 @@
 #include "chat.hpp"
 #include "connection.hpp"
 #include "commands.hpp"
+#include "pcwin.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
 #include "quiet.hpp"
@@ -923,7 +924,8 @@ static int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
-    if (mock && pcFake) cmd->tasks.use(std::make_shared<pc::FakeExecutor>());  // 실제 동작 실행기는 다음 단계(Issue #121 ②~④)에서 넣는다. 지금은 지원하는 동작이 없어 요청이 전과 같다
+    if (mock && pcFake) cmd->tasks.use(std::make_shared<pc::FakeExecutor>());  // 모의 모드 시험용: 실제로는 아무것도 하지 않는다
+    else if (!mock) cmd->tasks.use(std::make_shared<pcwin::WinExecutor>());  // 앱 실행·창 전면화(Issue #121 ②). 창 읽기·웹 검색은 ③·④에서 넣는다
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
         return m.empty() ? t : t.empty() ? m : m + "\n\n" + t;
