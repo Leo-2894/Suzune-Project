@@ -17,7 +17,7 @@ Issue #126 범위 1, 제품 명세 SZ-16. 말로 한 번 부탁하면 이 PC에�
 
 | 모델 | 받는 양 | 설치 후 | 설치 중 여유 공간 | 비고 |
 |---|---|---|---|---|
-| small(권장) | 약 496MB | 약 510MB | 540MB | 이 PC 기준 FLEURS 한국어 16문장 CER 13.3% |
+| small(권장) | 약 496MB | 약 510MB | 540MB | 이 PC 기준 FLEURS 한국어 16문장 CER 9.8% |
 | base(가벼움) | 약 156MB | 약 170MB | 200MB | 빠르지만 정확도가 낮다 |
 
 - 위치: `%LOCALAPPDATA%\Suzune\whisper` (`Release\whisper-cli.exe`, `models\ggml-<모델>.bin`, `speed-ms.txt`). 받는 곳은 whisper.cpp 공식 릴리스(GitHub)와 Hugging Face, 해시는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 앱 설치 파일은 커지지 않는다.

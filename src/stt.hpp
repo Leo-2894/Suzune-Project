@@ -30,7 +30,7 @@ struct GateConfig {
     int maxMs = 15000;        // 최대 녹음 길이
     int prerollMs = 400;      // 말 시작 앞을 이만큼 더 넘긴다(첫 자음이 잘리지 않게)
     double factor = 3.0;      // 방 소음의 몇 배를 말로 볼지
-    double minLevel = 250;    // 아주 조용한 방에서도 이보다 작은 소리는 말이 아니다(RMS, 16비트)
+    double minLevel = 100;    // 아주 조용한 방에서도 이보다 작은 소리는 말이 아니다(RMS, 16비트, 약 -50dBFS). 250 이면 작게 녹음된 말(FLEURS 최대 249)을 버렸다
     double maxFloor = 800;    // 누르자마자 말해 소음 재기에 말이 섞여도 문턱이 말보다 높아지지 않게(약 -32dBFS)
 };
 

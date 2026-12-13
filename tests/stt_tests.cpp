@@ -44,6 +44,12 @@ int main() {
     }
     // ---- 말 구간: 짧은 대답 한 음절도 들어오고, 말이 끝나면 멈추고, 녹음은 받아쓴 직후 지운다(VO-02) ----
     {
+        {   // 아주 조용한 방에서 작게 말해도 듣는다(FLEURS 한 녹음이 최대 RMS 249 라 버려졌다)
+            Pcm soft; noise(soft, 500, 3); voice(soft, 1500, 150, 3); noise(soft, 1500, 3);
+            const int before = calls; const stt::Heard h = run(soft);
+            CHECK(h.ok && calls == before + 1);
+            calls = before;  // 아래 시험은 호출 수를 처음부터 센다
+        }
         Pcm p; noise(p, 500, 60); voice(p, 200, 3000); noise(p, 3000, 60);  // "응" 길이
         stt::Heard h = run(p);
         CHECK(h.ok && h.modelCalled && calls == 1 && sawWav && h.text == "메모장 열어 줘");
