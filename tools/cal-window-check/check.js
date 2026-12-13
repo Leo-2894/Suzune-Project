@@ -46,11 +46,15 @@ async function main() {
   const vis = (sel) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e || e.hidden) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; })()`);
   const txt = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
   const openCal = async () => {  // /cal 명령
-    await waitFor('!!document.querySelector("#message-input") && !document.querySelector("#message-input").disabled');
-    await ev('document.querySelector("#message-input").focus()');
+    // 입력 칸은 app.js 보다 먼저 보인다. 상태(/api/status)를 읽어 캐릭터를 알아야 /cal 이 창을 연다: 그 뒤에 그려지는 빠른 명령 단추까지 기다린다
+    await waitFor('!!document.querySelector("#message-input") && !document.querySelector("#message-input").disabled && document.querySelectorAll("#quick-commands button").length > 0', 15000);
+    await ev('(() => { const i = document.querySelector("#message-input"); i.value = ""; i.focus(); })()');  // 창이 뜰 때 다른 곳에서 친 글이 들어와 있어도 /cal 만 보낸다
     await send('Input.insertText', { text: '/cal' });
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-    return waitFor('document.querySelector("#calibration-dialog")?.open === true');
+    const opened = await waitFor('document.querySelector("#calibration-dialog")?.open === true');
+    // 실패하면 원인을 가를 화면 상태만 남긴다(글 내용은 남기지 않는다)
+    if (!opened) console.log('  /cal 실패 때 화면:', JSON.stringify(await ev('(() => { const i = document.querySelector("#message-input"); return { inputLen: i.value.length, readOnly: i.readOnly, focus: document.hasFocus(), active: document.activeElement?.id || "", quick: document.querySelectorAll("#quick-commands button").length, working: !document.querySelector("#working").hidden, error: !document.querySelector("#error")?.hidden, connection: document.querySelector("#connection")?.textContent, dialogs: [...document.querySelectorAll("dialog")].filter((d) => d.open).map((d) => d.id) }; })()')));
+    return opened;
   };
   const gradeRound = async (noAt) => {  // 10문항: noAt 번호는 아니다(이 캐릭터라면 한 줄), 나머지는 같다
     for (let i = 1; i <= 10; i += 1) {
