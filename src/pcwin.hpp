@@ -55,6 +55,8 @@ inline const std::vector<Name>& kNames() {
         {{"그림판", "paint", "mspaint"}},
         {{"캡처도구", "캡쳐도구", "snippingtool"}},
         {{"작업관리자", "taskmanager", "taskmgr"}},
+        {{"문자표", "charactermap", "charmap"}},
+        {{"워드패드", "wordpad"}},
         {{"파일탐색기", "탐색기", "fileexplorer", "explorer"}},
         {{"크롬", "구글크롬", "chrome", "googlechrome"}},
         {{"엣지", "마이크로소프트엣지", "edge", "microsoftedge"}},
@@ -309,9 +311,16 @@ public:
 
     pc::Found find(pc::Action a, const std::string& words) override {
         if (a == pc::Action::Focus) {
+            const auto infos = openWindows();
             std::vector<Win> wins;
-            for (const auto& i : openWindows()) wins.push_back(i.w);
-            const auto hits = matchWindows(words, wins);
+            for (const auto& i : infos) wins.push_back(i.w);
+            auto hits = matchWindows(words, wins);
+            // 창 제목에 앱 이름이 없는 앱(예: 제목이 문서 이름뿐인 Electron 앱)도 찾게, 그 이름의 시작 메뉴 앱과 같은 실행 파일·패키지의 창을 더한다
+            const auto apps = matchApps(words, startApps());
+            for (const auto& i : infos) {
+                if (std::any_of(hits.begin(), hits.end(), [&](const Win& h) { return h.handle == i.w.handle; })) continue;
+                if (std::any_of(apps.begin(), apps.end(), [&](const App& x) { return belongs(i, {x.name, appPath(x), "", 0, 0}); })) hits.push_back(i.w);
+            }
             if (hits.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
             pc::Found f;
             for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w));

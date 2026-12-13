@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     WinExecutor exec;
     int failures = 0;
     for (const Case& c : cases) {
-        bool done = false;
+        bool done = false, tried = false;
         for (const std::string& name : c.names) {
             pc::Found f = exec.find(pc::Action::Launch, name);
             if (f.fail != pc::Failure::None || f.items.empty()) { std::printf("  [%s] %s: 찾지 못함(%s)\n", c.kind, name.c_str(), pc::failureName(f.fail)); continue; }
@@ -88,12 +88,13 @@ int main(int argc, char** argv) {
             }
             const int left = closeNew(t, before);
             if (left) std::printf("  [%s] 경고: 시험이 연 창 %d개가 닫히지 않음\n", c.kind, left);
+            tried = true;
             if (launched && focused) { done = true; break; }
-            ++failures;
         }
+        // 종류마다 후보 하나라도 통과하면 된다. 해 봤는데 모두 실패했거나, 필수인데 못 했으면 실패다(건너뛴 것만 있으면 미확인).
         const bool needed = require.find(c.kind) != std::string::npos;
-        if (!done) std::printf("[%s] 확인하지 못함%s\n", c.kind, needed ? " (필수)" : "");
-        if (!done && needed) ++failures;
+        if (!done) std::printf("[%s] %s%s\n", c.kind, tried ? "실패" : "확인하지 못함", needed ? " (필수)" : "");
+        if (!done && (tried || needed)) ++failures;
     }
     if (failures) { std::printf("pcwin_live_tests: %d failures\n", failures); return 1; }
     std::printf("pcwin_live_tests ok\n");
