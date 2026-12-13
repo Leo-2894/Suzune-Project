@@ -315,6 +315,12 @@ int main() {
             CHECK(sent.size() == 2 && !has(sent[1], "크롬 창 앞으로"));
             say = {"[mem:new] 기억만"};
             auto empty = fresh(); CHECK(!empty->reply("a").ok);  // 작업도 대사도 없으면 전처럼 실패
+            // Issue #121 ③ PC-08: 화면 자료는 그 요청에만 developer 메시지로 들어가고, 웹 검색 도구가 없고, 기억 후보는 버리고, 다음 요청에는 원문 대신 표시만 있다
+            say = {std::string(answercase::kPlain) + "\n[mem:new] 화면 기억"};
+            auto screen = fresh(); a = screen->replyScreen("이 창 요약해 줘", "앱: notepad\n창 제목: t\n---\n화면비밀77");
+            CHECK(a.ok && a.mem.empty() && sent.size() == 1 && has(sent[0], "화면비밀77") && has(sent[0], "[화면 자료") && !has(sent[0], "\"tools\"") && !has(sent[0], "web_search"));
+            say = {answercase::kPlain}; screen->reply("고마워");
+            CHECK(sent.size() == 2 && !has(sent[1], "화면비밀77") && has(sent[1], "화면 자료를 읽고 답함"));
             say = {answercase::kAdmit, answercase::kPlain, answercase::kPlain};
             auto two = fresh(); a = two->reply("너 AI지?");
             CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 2 && a.meta.extraCalls == 1 && has(a.meta.guard, "answer_ai") && a.meta.promptEvalCount == 240 && a.meta.evalCount == 14);

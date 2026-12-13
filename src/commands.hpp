@@ -259,6 +259,7 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
     return a;
 }
 
+inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
     {
@@ -313,6 +314,46 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         return stopped(r);
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = ctx.memClearPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화·기억 삭제를 취소한다
+    return handleCommand(ctx, input);
+}
+
+// 창 읽기를 승인해 읽은 뒤(Issue #121 ③): 그 부탁에 화면 자료를 붙여 대화 호출을 한 번 한다.
+// 기억은 저장하지 않는다(사용자가 그 입력에서 "기억해"라고 한 것은 부탁한 턴에서 이미 저장했다). /debug 에는 앱·글자 수만, 화면 원문은 남기지 않는다.
+// 이 호출의 작업 제안은 화면 자료가 든 호출이라 external 이고 항상 승인을 묻는다.
+inline ChatResult screenReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
+        ++ctx.waiting;
+    }
+    struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
+    const unsigned ticket = ctx.dub.cancel();
+    ChatResult r;
+    try { r = provider.replyScreen(read.input, read.material); }
+    catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
+    r.mem.clear(); r.memNo = 0;
+    if (r.ok && !r.taskName.empty()) {
+        const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, read.input, true);
+        r.notice = pc::resultText(t);
+        r.taskJson = pendingJson(t);
+    }
+    if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
+    r.meta.time = ctx.now();
+    const size_t app = read.material.find('\n');
+    size_t chars = 0; for (unsigned char c : read.material) chars += (c & 0xC0) != 0x80;
+    Turn turn{read.input + " [화면 자료: " + read.material.substr(0, std::min<size_t>(app, 80)) + ", " + std::to_string(chars) + "자]", r.ok, r.text, r.meta, r.meta.time};
+    if (r.ok && r.scened) splitScene(r);
+    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
+    turn.dub = r.dub;
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    ctx.turns.push_back(std::move(turn));
+    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
+    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
+    else ctx.tokens.add(r.meta);
+    return stopped(r);
+}
+
+inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
     std::string token = input.substr(0, input.find_first_of(" \t\r\n"));
     const Command* c = findCommand(token);
     if (!c) return sys("알 수 없는 명령: " + token.substr(0, 40) + ". /cm으로 목록을 확인해.", true);

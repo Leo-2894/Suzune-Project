@@ -66,6 +66,11 @@ public:
         if (!p) return {false, failure()};
         return p->reply(input);
     }
+    ChatResult replyScreen(const std::string& input, const std::string& screen) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->replyScreen(input, screen);
+    }
     ChatResult translate(const std::string& korean) override {
         ChatProvider* p = current();
         if (!p) return {false, failure()};

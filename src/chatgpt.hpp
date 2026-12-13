@@ -656,6 +656,12 @@ public:
         if (!names.empty()) r.meta.guard = names + (r.meta.guard.empty() ? "" : "," + r.meta.guard);
         return r;
     }
+    // 화면 자료가 든 대화 호출(Issue #121 ③). 대화 요청처럼 도구를 붙이지 않는다(웹 검색 꺼짐). 기억 후보는 버린다.
+    ChatResult replyScreen(const std::string& input, const std::string& screen) override {
+        ChatResult r = send(input, detectPersonaStrip(input), screen);
+        r.mem.clear(); r.memNo = 0;
+        return r;
+    }
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
     void setPersona(PersonaState p) { std::lock_guard<std::mutex> lk(mu_); persona_ = std::move(p); }  // 다음 요청부터(Issue #91). 대화 맥락은 그대로 둔다
     // 개발용 측정(Issue #91): 같은 대화 흐름에서 질문마다 다시 시작하려고 맥락을 떠 두고 되돌린다.
@@ -734,7 +740,7 @@ private:
         text = printable(text); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
-    ChatResult send(const std::string& input, const std::vector<std::string>& hits) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string()) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         const std::string lang = answerLanguage(language ? language() : std::string());
@@ -756,6 +762,7 @@ private:
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
+        if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kScreenNote + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -773,7 +780,7 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!text.empty()) { history_.emplace_back("user", input); history_.emplace_back("assistant", text); }  // 작업 줄만 온 답은 맥락에 넣지 않는다(chat.hpp 와 같다)
+            if (!text.empty()) { history_.emplace_back("user", screen.empty() ? input : input + kScreenMark); history_.emplace_back("assistant", text); }  // 작업 줄만 온 답은 맥락에 넣지 않는다(chat.hpp 와 같다)
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();

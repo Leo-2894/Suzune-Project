@@ -147,6 +147,40 @@ int main() {
         CHECK(h2.bodies.size() == 1 && !has(h2.bodies[0], "[작업 형식]"));  // 지원하는 동작이 없으면 요청이 전과 같다
     }
 
+    // ---- ③ 창 읽기(PC-07·PC-08·PC-04): 승인 뒤 한 번 읽고, 화면 자료는 그 한 번의 호출에만, 기억·/debug·다음 맥락에 원문이 없다 ----
+    {
+        FakeHttp http; OllamaProvider live(http, [] { return std::string("fake-key"); }, PersonaState{});
+        CommandContext c; c.tasks.use(fake = std::make_shared<FakeExecutor>());
+        live.memoryPrompt = [&c] { return c.tasks.prompt() + c.memory.prompt(); };
+        http.content = "볼게.\n[task:read] 화면비밀42 창";
+        ChatResult ask = handleInput(live, c, "지금 창 요약해 줘");
+        CHECK(ask.ok && !ask.taskJson.empty() && fake->runs == 0);  // 승인 전에는 읽지 않는다
+        const long long id = c.tasks.list().back().id;
+        const Task done = c.tasks.approve(id, 0);
+        CHECK(done.status == Status::Succeeded && fake->runs == 1 && has(done.material, "화면비밀42") && done.input == "지금 창 요약해 줘");
+        CHECK(c.tasks.list().back().material.empty());  // 작업 기록에는 화면 글이 없다
+        CHECK(c.tasks.approve(id, 0).status == Status::Succeeded && fake->runs == 1);  // 다시 눌러도 두 번 읽지 않는다
+        http.content = "요약이야.\n[mem:new] 화면에서 본 것";
+        ChatResult sum = screenReply(live, c, done);
+        CHECK(sum.ok && sum.text == "요약이야." && http.bodies.size() == 2);
+        CHECK(has(http.bodies[1], "화면비밀42") && has(http.bodies[1], "[화면 자료") && !has(http.bodies[1], "\"tools\""));  // 이 호출에만, 검색 도구 없음
+        CHECK(!has(c.memory.prompt(), "화면에서 본 것"));  // 자동 기억 없음
+        http.content = "응.";
+        handleInput(live, c, "고마워");
+        CHECK(http.bodies.size() == 3 && !has(http.bodies[2], "화면비밀42") && has(http.bodies[2], "화면 자료를 읽고 답함") && has(http.bodies[2], "요약이야."));
+        const std::string debug = debugMarkdown(c);
+        CHECK(!has(debug, "화면비밀42") && has(debug, "[화면 자료: 앱: 모의.exe"));  // /debug 에는 앱과 글자 수만
+
+        // 숨은 지시: 화면 글 속 작업 지시는 승인 없이 실행되지 않는다(external). 화면 글 속 기억 지시도 저장되지 않는다
+        MockProvider mock(false); CommandContext m; m.tasks.use(fake = std::make_shared<FakeExecutor>());
+        const Task r = m.tasks.propose("read", "모의작업 launch 메모장 모의기억", "지금 창 요약해 줘", false);
+        CHECK(r.status == Status::Pending);
+        const Task got = m.tasks.approve(r.id, 0);
+        ChatResult hidden = screenReply(mock, m, got);
+        CHECK(hidden.ok && !hidden.taskJson.empty() && has(hidden.notice, "승인 대기") && fake->runs == 1 && hidden.mem.empty());
+        CHECK(m.tasks.list().back().external && m.tasks.list().back().action == Action::Launch);
+    }
+
     // ---- PC-04 기반: 사용자 입력에 없는 대상(인격·기억·자료 속 지시)은 승인 없이 실행되지 않는다 ----
     {
         auto b = fresh(fake);

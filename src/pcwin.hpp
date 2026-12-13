@@ -11,6 +11,7 @@
 #include <dwmapi.h>
 #include <appmodel.h>
 #include <userenv.h>
+#include <uiautomation.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
@@ -162,6 +163,30 @@ inline pc::Target windowTarget(const Win& w) {
     return {clip(w.title, 80) + " (" + w.exe + ")", "", clip(w.title, 200), w.pid, w.handle};
 }
 
+// ---- 창 읽기(Issue #121 ③) ----
+constexpr size_t kMaxScreenBytes = 6000;  // 한 번에 읽는 글의 상한(UTF-8). 넘으면 자른다
+// 읽은 조각을 줄로 잇는다. 빈 조각과 바로 앞과 같은 조각은 버리고, 상한에서 UTF-8 문자 중간을 자르지 않는다. 다 찼으면 false.
+inline bool appendText(std::string& out, std::string s, size_t cap = kMaxScreenBytes) {
+    const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    if (a == std::string::npos) return out.size() < cap;
+    s = s.substr(a, b - a + 1);
+    const size_t last = out.rfind('\n', out.size() ? out.size() - 1 : 0);
+    if (out.compare(last == std::string::npos ? 0 : last + 1, std::string::npos, s) == 0) return out.size() < cap;
+    if (!out.empty()) s = "\n" + s;
+    if (out.size() + s.size() > cap) {
+        size_t n = cap - out.size();
+        while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+        out += s.substr(0, n);
+        return false;
+    }
+    out += s;
+    return out.size() < cap;
+}
+// 화면 자료 글: 앱·제목 머리와 본문. 대화 호출에 그대로 들어간다(chat.hpp kScreenNote 가 앞에 붙는다).
+inline std::string screenMaterial(const std::string& exe, const std::string& title, const std::string& text) {
+    return "앱: " + exe + "\n창 제목: " + clip(title, 200) + "\n---\n" + text;
+}
+
 // ---- Windows 에서 읽고 실행하는 부분 ----
 
 struct ComScope {
@@ -304,12 +329,65 @@ inline bool belongs(const WinInfo& i, const pc::Target& t) {
     return !i.path.empty() && lowerW(i.path) == lowerW(wide(t.path));
 }
 
+// 창의 글자를 접근성 정보(UI Automation)로 한 번 읽는다. 그림·화면 캡처는 쓰지 않는다. 암호 칸(IsPassword)은 이름·값·하위 요소 모두 읽지 않는다.
+// 요소 수·시간·글 양에 상한을 둔다. 컨트롤 보기 순서(문서 순서)로 이름, 값, 문서·편집 칸의 본문을 모은다.
+// shortcut: 요소마다 프로세스 간 호출을 해서 큰 웹 문서는 상한(요소 3000개·5초)에서 끊긴다. 느리면 CacheRequest 로 묶는다.
+inline std::string readWindowText(HWND h) {
+    using Microsoft::WRL::ComPtr;
+    struct Mta { HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED); ~Mta() { if (SUCCEEDED(hr)) CoUninitialize(); } } com;  // UIA 클라이언트는 MTA 를 권한다
+    ComPtr<IUIAutomation> ua;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ua)))) return {};
+    ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationTreeWalker> walker;
+    if (FAILED(ua->ElementFromHandle(h, &root)) || !root || FAILED(ua->get_ControlViewWalker(&walker))) return {};
+    auto take = [](BSTR b) { std::string s = b ? utf8(std::wstring(b, SysStringLen(b))) : std::string(); SysFreeString(b); return s; };
+    std::string out;
+    std::vector<ComPtr<IUIAutomationElement>> stack{root};
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (int seen = 0; !stack.empty() && seen < 3000 && std::chrono::steady_clock::now() < end; ++seen) {
+        ComPtr<IUIAutomationElement> e = stack.back(); stack.pop_back();
+        BOOL pw = FALSE;
+        if (SUCCEEDED(e->get_CurrentIsPassword(&pw)) && pw) continue;  // 암호 칸과 그 안은 읽지 않는다
+        BSTR b = nullptr;
+        std::string name = SUCCEEDED(e->get_CurrentName(&b)) ? take(b) : std::string();
+        bool more = appendText(out, name);
+        CONTROLTYPEID type = 0; e->get_CurrentControlType(&type);
+        ComPtr<IUIAutomationTextPattern> text;
+        if ((type == UIA_DocumentControlTypeId || type == UIA_EditControlTypeId) && SUCCEEDED(e->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&text))) && text) {
+            ComPtr<IUIAutomationTextRange> all; b = nullptr;
+            if (SUCCEEDED(text->get_DocumentRange(&all)) && all && SUCCEEDED(all->GetText(static_cast<int>(kMaxScreenBytes), &b))) more = appendText(out, take(b)) && more;
+        } else {
+            ComPtr<IUIAutomationValuePattern> value; b = nullptr;
+            if (SUCCEEDED(e->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&value))) && value && SUCCEEDED(value->get_CurrentValue(&b))) {
+                const std::string v = take(b);
+                if (v != name) more = appendText(out, v) && more;
+            }
+        }
+        if (!more) break;
+        std::vector<ComPtr<IUIAutomationElement>> kids;  // 문서 순서를 지키려고 자식을 모아 거꾸로 쌓는다
+        ComPtr<IUIAutomationElement> c;
+        if (SUCCEEDED(walker->GetFirstChildElement(e.Get(), &c)))
+            while (c && kids.size() < 500) { kids.push_back(c); ComPtr<IUIAutomationElement> n; if (FAILED(walker->GetNextSiblingElement(c.Get(), &n))) break; c = n; }
+        for (auto it = kids.rbegin(); it != kids.rend(); ++it) stack.push_back(*it);
+    }
+    return out;
+}
+
 class WinExecutor : public pc::Executor {
 public:
     int waitMs = 15000;  // 앱 창이 뜨기를 기다리는 시간
-    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus; }
+    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read; }
 
     pc::Found find(pc::Action a, const std::string& words) override {
+        if (a == pc::Action::Read) {
+            // 사용자가 마지막으로 보던 창: 스즈네 창을 뺀 일반 창 중 Z 순서가 가장 앞인 창. 항상 위 창(작은 떠 있는 창)은 다른 창이 없을 때만 고른다.
+            const auto infos = openWindows();
+            const WinInfo* top = nullptr;
+            for (const auto& i : infos) if (!(GetWindowLongW(reinterpret_cast<HWND>(i.w.handle), GWL_EXSTYLE) & WS_EX_TOPMOST)) { top = &i; break; }
+            if (!top && !infos.empty()) top = &infos[0];
+            if (!top) return {pc::Failure::NoTarget, "읽을 창이 없어.", {}};
+            if (top->w.elevated) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 창이라 읽을 수 없어.", {}};
+            return {pc::Failure::None, "", {windowTarget(top->w)}};
+        }
         if (a == pc::Action::Focus) {
             const auto infos = openWindows();
             std::vector<Win> wins;
@@ -339,10 +417,22 @@ public:
     pc::Done run(pc::Action a, const pc::Target& t) override {
         if (a == pc::Action::Focus) return focus(t);
         if (a == pc::Action::Launch) return launch(t);
+        if (a == pc::Action::Read) return read(t);
         return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아."};
     }
 
 private:
+    pc::Done read(const pc::Target& t) {
+        HWND h = reinterpret_cast<HWND>(t.window);
+        DWORD pid = 0;
+        if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {pc::Failure::NoTarget, "그 창이 닫혀서 읽지 못했어."};
+        std::string text = readWindowText(h);
+        if (text.empty()) { std::this_thread::sleep_for(std::chrono::milliseconds(800)); text = readWindowText(h); }  // 브라우저는 첫 질의 뒤에 접근성 정보를 켠다
+        if (text.empty()) return {pc::Failure::VerifyFailed, "창에서 읽을 글을 찾지 못했어."};
+        size_t chars = 0; for (unsigned char c : text) chars += (c & 0xC0) != 0x80;
+        const std::string exe = t.label.substr(t.label.rfind(" (") == std::string::npos ? 0 : t.label.rfind(" (") + 2);
+        return {pc::Failure::None, "창 글 " + std::to_string(chars) + "자를 읽었어.", screenMaterial(exe.empty() ? exe : exe.substr(0, exe.size() - 1), t.title, text)};
+    }
     pc::Done focus(const pc::Target& t) {
         HWND h = reinterpret_cast<HWND>(t.window);
         DWORD pid = 0;

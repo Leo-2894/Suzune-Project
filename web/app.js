@@ -706,11 +706,19 @@ typeof document !== "undefined" && (() => {
     if (!taskId) return;
     for (const b of taskBox.querySelectorAll("button")) b.disabled = true;  // 두 번 누르지 않는다
     let j;
+    setBusy(true); setThinking(body.startsWith("approve"));  // 창 읽기는 승인 뒤 대화 호출을 한 번 한다
     try { j = await post("/api/task", body); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    setThinking(false); setBusy(false);
     hideTask();
     if (!j.ok) return add("result failed", "실패", j.error || "알 수 없는 오류");
     add(j.done ? "result" : "result failed", "시스템 안내", j.notice || "");
-    if (j.task) showTask(j.task);  // 대상이 바뀌어 다시 묻는다
+    if ("reply" in j || "error" in j) {  // 창 읽기 뒤의 답(Issue #121 ③)
+      stopDub();
+      for (const l of chatLines({ ok: "reply" in j, reply: j.reply, scene: j.scene, error: j.error, notice: j.taskNotice }, name || "응답")) add(...l);
+      if (j.reply) setEmotion(j.emotion || "");
+      if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
+    }
+    if (j.task) showTask(j.task);  // 대상이 바뀌어 다시 묻거나, 화면 자료가 든 답이 낸 제안
   }
   $("task-cancel").addEventListener("click", () => answerTask("cancel " + taskId));
 
