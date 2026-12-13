@@ -67,4 +67,4 @@ jobs:
           SUZUNE_PC_REQUIRE: win32,uwp,browser,electron
           SUZUNE_PC_SECRET: edge,vscode
           SUZUNE_PC_SOURCE: close
-        run: ctest --test-dir build -L window --output-on-failure
+        run: ctest --test-dir build -L window --output-on-failure -V  # -V: 통과해도 [secret:]·[source] 줄을 남긴다(읽은 글은 찍지 않고 글자 수·판정만 찍는다)
