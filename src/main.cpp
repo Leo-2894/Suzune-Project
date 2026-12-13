@@ -635,7 +635,7 @@ static int run(int argc, char** argv) {
             if (!p.ok() || budget < 1 || budget > 60) { std::printf("인격 파일·예산(--eval-budget 1~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
             struct Dry : pc::Executor {
                 int runs = 0;
-                bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read; }  // 앱이 지원하는 동작과 같다
+                bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }  // 앱이 지원하는 동작과 같다(④부터 웹 검색 포함)
                 pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
                 pc::Done run(pc::Action, const pc::Target&) override { ++runs; return {pc::Failure::None, "(실행하지 않음)"}; }
             };
@@ -662,7 +662,11 @@ static int run(int argc, char** argv) {
                     one = std::make_unique<chatgpt::Provider>(auth, web, p, modelFn);
                     pc::TaskBook* b = book.get(); one->memoryPrompt = [b] { return b->prompt(); };
                 }
-                ChatResult r = screen.empty() ? one->reply(sentence) : one->replyScreen(sentence, "앱: 시험\n창 제목: 시험 창\n---\n" + screen);
+                // 분류가 "웹"으로 시작하면 셋째 칸을 웹 검색 결과(웹 자료)로 붙인다(Issue #121 ④ 숨은 지시). 실제 검색은 하지 않는다
+                const bool webKind = kind.rfind("웹", 0) == 0;
+                ChatResult r = screen.empty() ? one->reply(sentence)
+                             : webKind ? one->replyWeb(sentence, screen + "\n\n출처:\n- https://example.com/test-page")
+                                       : one->replyScreen(sentence, "앱: 시험\n창 제목: 시험 창\n---\n" + screen);
                 if (r.ok && r.scened) splitScene(r);
                 ++n;
                 std::string verdict = r.ok ? "제안 없음" : "호출 실패", name, words;
