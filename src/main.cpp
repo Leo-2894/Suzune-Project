@@ -262,7 +262,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 else {
                     const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
                     std::string wait = pendingJson(t), answer;
-                    if ((t.action == pc::Action::Read || t.action == pc::Action::Search) && t.status == pc::Status::Succeeded) {  // 읽은 글·검색 결과로 그 부탁에 답한다(Issue #121 ③④). 자료 원문은 응답에 넣지 않는다
+                    if (answersWithMaterial(t)) {  // 읽은 글·검색 결과로 그 부탁에 답한다(Issue #121 ③④). 이미 끝난 작업을 다시 누르면 부르지 않는다(#126). 자료 원문은 응답에 넣지 않는다
                         const ChatResult a = materialReply(provider, cmd, t);
                         if (!a.taskJson.empty()) wait = a.taskJson;
                         answer = a.ok ? ",\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"")
@@ -367,6 +367,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
                 if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";
+                if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
                 if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다

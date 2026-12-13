@@ -347,8 +347,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
             else ctx.tokens.add(r.meta);
         }
-        if (searched.id) {  // 화면에는 검색 결과로 한 답을 보인다. 처음 답("찾아볼게")은 맥락과 /debug 에만 남는다
+        if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
             ChatResult w = materialReply(provider, ctx, searched);
+            w.first = r.text;
             w.notice = r.notice + (w.notice.empty() ? "" : "\n" + w.notice);
             return w;
         }
@@ -380,6 +381,11 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
 // 창 읽기(Issue #121 ③)나 웹 검색(④)이 끝난 뒤: 그 부탁에 화면·웹 자료를 붙여 대화 호출을 한 번 한다.
 // 기억은 저장하지 않는다(사용자가 그 입력에서 "기억해"라고 한 것은 부탁한 턴에서 이미 저장했다). /debug 에는 앱·출처 수·글자 수만, 자료 원문은 남기지 않는다.
 // 이 호출의 작업 제안은 자료가 든 호출이라 external 이고 항상 승인을 묻는다(방금 끝낸 것과 같은 동작의 제안은 버린다). 웹 검색이면 답에 출처와 검색어를 붙이고, 그 주소만 열 수 있게 기억한다.
+// 승인 단추(/api/task) 뒤에 자료로 답하는 대화 호출을 하는가: 방금 끝낸 창 읽기·웹 검색만. 이미 끝난 작업을 다시 누른 것은 아니다(#126 범위 0-3).
+inline bool answersWithMaterial(const pc::Task& t) {
+    return (t.action == pc::Action::Read || t.action == pc::Action::Search) && t.status == pc::Status::Succeeded && !t.already;
+}
+
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
     const bool web = read.action == pc::Action::Search;
     {

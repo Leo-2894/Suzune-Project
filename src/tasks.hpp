@@ -89,6 +89,7 @@ struct Task {
     std::string input;               // 이 작업을 낳은 사용자 입력(창 읽기 뒤 그 부탁에 답한다)
     std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
     std::vector<std::string> sources, queries;  // 웹 검색의 출처와 검색어(사본에만)
+    bool already = false;            // 이미 끝난 작업을 다시 승인·취소했다(사본에만, #126 범위 0-3)
 };
 
 inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자, 공백 없앰
@@ -188,7 +189,7 @@ public:
         std::unique_lock<std::mutex> lk(mu_);
         Task* t = get(id);
         if (!t) return gone(id);
-        if (t->status != Status::Pending) return note(*t, "이미 끝난 작업이라 실행하지 않았어.");
+        if (t->status != Status::Pending) return ended(*t, "이미 끝난 작업이라 실행하지 않았어.");
         if (nowMs() - t->at > kApprovalMs) return deny(*t, Status::Expired, Failure::None, "승인 시간(2분)이 지나 실행하지 않았어.");
         if (pick >= t->choices.size()) return note(*t, "고른 대상이 없어.");
         const Target chosen = t->choices[pick];
@@ -218,7 +219,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         Task* t = get(id);
         if (!t) return gone(id);
-        if (t->status != Status::Pending) return note(*t, "이미 끝난 작업이야.");
+        if (t->status != Status::Pending) return ended(*t, "취소할 것이 없어.");
         return deny(*t, Status::Cancelled, Failure::None, "작업을 취소했어.");
     }
 
@@ -233,6 +234,7 @@ public:
 private:
     static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; return t; }
     static Task note(const Task& t, const std::string& why) { Task c = t; c.why = why; return c; }
+    static Task ended(const Task& t, const std::string& why) { Task c = note(t, why); c.already = true; return c; }
     static Task gone(long long id) { Task t; t.id = id; t.status = Status::Failed; t.why = "그 작업은 없어."; return t; }
     Task* get(long long id) { for (Task& t : tasks_) if (t.id == id) return &t; return nullptr; }
     Task& keep(const Task& t) {
@@ -263,6 +265,7 @@ private:
 // 화면에 보일 한 줄(시스템 안내). 음성·모델 맥락에는 넣지 않는다.
 inline std::string resultText(const Task& t) {
     const std::string what = std::string(actionName(t.action)) + (t.target.label.empty() ? (t.words.empty() ? "" : " · " + t.words) : " · " + t.target.label);
+    if (t.already) return "이미 끝난 작업: " + what + "\n" + t.why;
     switch (t.status) {
         case Status::Succeeded: return "작업 완료: " + what + (t.why.empty() ? "" : "\n" + t.why);
         case Status::Pending: return "승인 대기: " + what + "\n" + t.why + " 아래 칸의 단추로만 실행돼. 2분이 지나거나 다음 입력을 보내면 취소돼.";

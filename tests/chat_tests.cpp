@@ -97,12 +97,12 @@ int main() {
         CHECK(f.body.find("SECRET") == std::string::npos);  // 요청 본문에 키가 없다
         f.resp = http(200, R"({"message":{"content":"가","role":"assistant"}})");  // 키 순서 무관
         CHECK(handleChat(p, "a").text == "가");
-        // PR #123 R1-1: 대사 없이 작업 줄만 온 답도 실패가 아니라 작업 제안이다. 빈 답은 다음 요청의 맥락에 넣지 않는다
+        // PR #123 R1-1: 대사 없이 작업 줄만 온 답도 실패가 아니라 작업 제안이다. 빈 답 대신 "작업 제안" 한 줄로 맥락에 남긴다(#126 범위 0-4)
         f.resp = http(200, R"({"message":{"content":"[task:focus] 크롬"}})");
         x = handleChat(p, "크롬 창 앞으로 가져와 줘.");
         CHECK(x.ok && x.text.empty() && x.taskName == "focus" && x.taskWords == "크롬");
         f.resp = http(200, R"({"message":{"content":"응"}})"); handleChat(p, "다음");
-        CHECK(f.body.find("크롬 창 앞으로") == std::string::npos && f.body.find(R"("role":"assistant","content":"")") == std::string::npos);
+        CHECK(f.body.find("크롬 창 앞으로") != std::string::npos && f.body.find(R"("role":"assistant","content":"작업 제안: focus · 크롬")") != std::string::npos && f.body.find(R"("role":"assistant","content":"")") == std::string::npos);
         f.resp = http(200, R"({"message":{"content":"[mem:new] 기억만"}})");  // 작업도 대사도 없으면 전처럼 형식 오류
         CHECK(!handleChat(p, "a").ok);
         f.resp = http(200, "{\"message\":{\"content\":\"" + std::string(kMaxReplyBytes + 500, '\xEA') + "\"}}");

@@ -307,12 +307,12 @@ int main() {
             say = {answercase::kPlain};
             auto one = fresh(); ChatResult a = one->reply("너 AI지?");
             CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 1 && a.meta.extraCalls == 0);
-            // PR #123 R1-1: 대사 없이 작업 줄만 온 답도 실패(response_empty)가 아니라 작업 제안이다. 빈 답은 맥락에 넣지 않는다
+            // PR #123 R1-1: 대사 없이 작업 줄만 온 답도 실패(response_empty)가 아니라 작업 제안이다. 빈 답 대신 "작업 제안" 한 줄로 맥락에 남긴다(#126 범위 0-4)
             say = {"[task:focus] 크롬"};
             auto task = fresh(); a = task->reply("크롬 창 앞으로 가져와 줘.");
             CHECK(a.ok && a.text.empty() && a.taskName == "focus" && a.taskWords == "크롬" && sent.size() == 1);
             say = {answercase::kPlain}; task->reply("다음");
-            CHECK(sent.size() == 2 && !has(sent[1], "크롬 창 앞으로"));
+            CHECK(sent.size() == 2 && has(sent[1], "크롬 창 앞으로") && has(sent[1], "작업 제안: focus · 크롬") && !has(sent[1], "[task:"));
             say = {"[mem:new] 기억만"};
             auto empty = fresh(); CHECK(!empty->reply("a").ok);  // 작업도 대사도 없으면 전처럼 실패
             // Issue #121 ③ PC-08: 화면 자료는 그 요청에만 developer 메시지로 들어가고, 웹 검색 도구가 없고, 기억 후보는 버리고, 다음 요청에는 원문 대신 표시만 있다
@@ -347,6 +347,12 @@ int main() {
                 CHECK(a.ok && a.mem.empty() && sent.size() == 1 && has(sent[0], "웹비밀88") && has(sent[0], "[웹 자료") && !has(sent[0], "\"tools\""));
                 web->reply("고마워");
                 CHECK(sent.size() == 2 && !has(sent[1], "웹비밀88") && has(sent[1], "웹 검색 결과를 읽고 답함"));
+                // #126 범위 0-4: 작업 줄만 온 답도 다음 요청에 "작업 제안" 한 줄로 남는다. 자료가 든 호출이면 대상 글(웹 원문일 수 있음)은 빼고 동작 이름만
+                sent.clear(); say = {"[task:launch] 웹비밀88앱", answercase::kPlain};
+                a = web->replyWeb("그거 열어 줘", "웹비밀88 결과");
+                CHECK(a.ok && a.text.empty() && a.taskName == "launch");
+                web->reply("뭐 했어?");
+                CHECK(sent.size() == 2 && has(sent[1], "그거 열어 줘") && has(sent[1], "작업 제안: launch") && !has(sent[1], "웹비밀88"));
             }
             say = {answercase::kAdmit, answercase::kPlain, answercase::kPlain};
             auto two = fresh(); a = two->reply("너 AI지?");
