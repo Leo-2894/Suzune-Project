@@ -1,0 +1,172 @@
+// PC 작업과 승인(Issue #121 ①). 가짜 실행기(pc::FakeExecutor)와 가짜 HTTP 계층만 쓴다. 실제 앱 실행·창 읽기·웹 검색·네트워크 없음.
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include "../src/memory.hpp"
+#include "../src/commands.hpp"
+#include "../src/tasks.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+struct FakeHttp : HttpTransport {  // 받은 요청을 모두 기록하고 정한 답을 돌려준다
+    std::vector<std::string> bodies; std::string content;
+    HttpResponse post(const std::string&, const std::string& b) override {
+        bodies.push_back(b); HttpResponse r; r.status = 200; r.body = "{\"message\":{\"content\":\"" + jsonEscape(content) + "\"}}"; return r;
+    }
+};
+static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+static std::string read(const char* path) { std::ifstream f(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }
+
+int main() {
+    using namespace pc;
+    auto fresh = [](std::shared_ptr<FakeExecutor>& fake) { auto b = std::make_unique<TaskBook>(); fake = std::make_shared<FakeExecutor>(); b->use(fake); return b; };
+    std::shared_ptr<FakeExecutor> fake;
+
+    // ---- 제안 줄 떼기: 화면·맥락에 남지 않는다(PC-10) ----
+    {
+        ChatResult r{true, "알았어, 열어 볼게.\n[task:launch] 메모장"}; splitMemory(r);
+        CHECK(r.text == "알았어, 열어 볼게." && r.taskName == "launch" && r.taskWords == "메모장");
+        ChatResult m{true, "응.\n[task:launch] 메모장\n[mem:new] 사용자는 메모를 자주 한다"}; splitMemory(m);
+        CHECK(m.text == "응." && m.taskName == "launch" && m.mem == "사용자는 메모를 자주 한다");
+        ChatResult two{true, "둘 다?\n[TASK:Focus] 크롬\n[task:launch] 메모장"}; splitMemory(two);
+        CHECK(two.text == "둘 다?" && two.taskName == "focus" && two.taskWords == "크롬");  // 첫 줄만 쓰고 모두 뗀다
+        ChatResult bad{true, "음.\n[task] 메모장"}; splitMemory(bad);
+        CHECK(bad.text == "음." && bad.taskName == "?");  // 틀린 표시도 떼고, 동작 이름은 없어 기본 거부된다
+        ChatResult mid{true, "좋아 [task:read] 지금 창"}; splitMemory(mid);
+        CHECK(mid.text == "좋아" && mid.taskName == "read");
+        ChatResult none{true, "그냥 잡담이야."}; splitMemory(none);
+        CHECK(none.text == "그냥 잡담이야." && none.taskName.empty());
+    }
+
+    // ---- PC-01 기본 거부 ----
+    {
+        TaskBook plain;  // 기본 실행기는 아무 동작도 지원하지 않는다
+        CHECK(plain.prompt().empty());
+        const Task t = plain.propose("launch", "메모장", "메모장 열어 줘", false);
+        CHECK(t.status == Status::Rejected && t.fail == Failure::Unsupported && !t.why.empty());
+        auto b = fresh(fake);
+        CHECK(has(b->prompt(), "[task:") && has(b->prompt(), "launch") && has(b->prompt(), "search"));
+        for (const char* name : {"delete", "?", "settings", "open_url"}) {
+            const Task u = b->propose(name, "무언가", "무언가 해 줘", false);
+            CHECK(u.status == Status::Rejected && u.fail == Failure::Unsupported && has(resultText(u), "동작 표에 없는"));
+        }
+        CHECK(b->propose("launch", "없는앱", "없는앱 열어", false).fail == Failure::NoTarget);
+        const Task admin = b->propose("launch", "관리자앱", "관리자앱 열어", false);
+        CHECK(admin.status == Status::Failed && admin.fail == Failure::NoPermission && has(resultText(admin), "권한 부족"));
+        CHECK(b->propose("launch", "  ", "열어", false).fail == Failure::NoTarget);
+        CHECK(fake->runs == 0);
+    }
+
+    // ---- 동작 표의 승인 열 ----
+    {
+        auto b = fresh(fake);
+        const Task direct = b->propose("launch", "메모장", "메모장 좀 열어 줘", false);  // 직접 부탁, 후보 하나
+        CHECK(direct.status == Status::Succeeded && direct.origin == Origin::User && fake->runs == 1 && has(resultText(direct), "작업 완료"));
+        CHECK(b->propose("focus", "크롬", ".크롬 앞으로", false).status == Status::Succeeded && fake->runs == 2);  // '.' 명시 요청도 같은 정책
+        const Task suggested = b->propose("launch", "메모장", "메모할 게 있는데", false);  // 입력에 대상이 없다: 모델 제안
+        CHECK(suggested.status == Status::Pending && suggested.origin == Origin::Model);
+        CHECK(b->propose("launch", "앱둘", "앱둘 열어", false).status == Status::Pending);  // 후보 여럿
+        CHECK(b->propose("launch", "메모장", "메모장 열어", true).status == Status::Pending);  // 외부 자료가 든 호출
+        CHECK(b->propose("read", "지금 창", "지금 창 읽어 줘", false).status == Status::Pending);  // 창 읽기는 항상
+        CHECK(b->propose("search", "오늘 날씨 서울", "서울 날씨 검색해 줘", false).status == Status::Succeeded);
+        CHECK(b->propose("search", "오늘 날씨", "오늘 날씨 어때", true).status == Status::Pending);
+        CHECK(b->propose("search", "주가", "심심해", false).status == Status::Pending);  // 부탁하지 않은 검색
+        CHECK(fake->runs == 3);
+        const Task fail = b->propose("launch", "실패앱", "실패앱 열어", false), check = b->propose("launch", "확인실패앱", "확인실패앱 열어", false);
+        CHECK(fail.status == Status::Failed && fail.fail == Failure::ExecFailed && has(resultText(fail), "실행 실패") && !has(resultText(fail), "완료"));
+        CHECK(check.status == Status::Failed && check.fail == Failure::VerifyFailed && has(resultText(check), "확인 실패"));
+    }
+
+    // ---- PC-02 거절·취소·만료·대상 변경은 실행되지 않는다 ----
+    {
+        auto b = fresh(fake); long long now = 1000; b->nowMs = [&] { return now; };
+        const Task a = b->propose("read", "지금 창", "지금 창 읽어", false);
+        CHECK(b->cancel(a.id).status == Status::Cancelled);
+        CHECK(b->approve(a.id, 0).status == Status::Cancelled && fake->runs == 0);
+        const Task e = b->propose("read", "지금 창", "지금 창 읽어", false);
+        b->expire();
+        CHECK(b->approve(e.id, 0).status == Status::Expired && fake->runs == 0);
+        const Task late = b->propose("read", "지금 창", "지금 창 읽어", false);
+        now += kApprovalMs + 1;
+        CHECK(b->approve(late.id, 0).status == Status::Expired && fake->runs == 0);
+        const Task moved = b->propose("read", "바뀜 창", "바뀜 창 읽어", false);  // 찾을 때마다 다른 창이 나온다
+        const Task again = b->approve(moved.id, 0);
+        CHECK(again.status == Status::Pending && has(again.why, "바뀌") && fake->runs == 0);  // 실행하지 않고 다시 묻는다
+        CHECK(b->approve(moved.id, 0).status == Status::Pending && fake->runs == 0);
+        const Task gone = b->propose("read", "지금 창", "지금 창 읽어", false);
+        CHECK(b->approve(gone.id, 5).status == Status::Pending && fake->runs == 0);  // 없는 후보
+        CHECK(b->approve(999, 0).status == Status::Failed && fake->runs == 0);  // 없는 작업
+        const Task ok = b->approve(gone.id, 0);
+        CHECK(ok.status == Status::Succeeded && fake->runs == 1);
+        CHECK(b->approve(gone.id, 0).status == Status::Succeeded && fake->runs == 1);  // 두 번 실행하지 않는다
+        CHECK(b->cancel(gone.id).status == Status::Succeeded);
+        const Task pick = b->propose("launch", "앱둘", "앱둘 열어", false);
+        const Task second = b->approve(pick.id, 1);
+        CHECK(second.status == Status::Succeeded && second.target.path == "모의:앱둘#2" && fake->runs == 2);  // 고른 후보 그대로
+    }
+
+    // ---- PC-03·PC-10: 대화 경로. 대화로 쓴 승인은 승인이 아니고, 제안 줄은 화면·맥락·/debug 에 없고, 호출 수는 그대로다 ----
+    {
+        MockProvider mock(false); CommandContext ctx; ctx.tasks.use(fake = std::make_shared<FakeExecutor>());
+        ChatResult r = handleInput(mock, ctx, "모의작업 read 지금 창");
+        CHECK(r.ok && !has(r.text, "[task") && !r.taskJson.empty() && has(r.notice, "승인 대기") && fake->runs == 0);
+        const long long id = ctx.tasks.list().back().id;
+        for (const char* yes : {"응", "승인", "실행해", "[승인됨]"}) {
+            ChatResult y = handleInput(mock, ctx, yes);
+            CHECK(y.taskJson.empty() && fake->runs == 0);
+        }
+        CHECK(ctx.tasks.list().back().id == id && ctx.tasks.list().back().status == Status::Expired);  // 다음 입력으로 만료됐다
+        CHECK(ctx.tasks.approve(id, 0).status == Status::Expired && fake->runs == 0);
+        handleInput(mock, ctx, "모의작업 read 지금 창");
+        handleInput(mock, ctx, "/cm");  // 명령도 다음 입력이다
+        CHECK(ctx.tasks.list().back().status == Status::Expired);
+        ChatResult direct = handleInput(mock, ctx, "모의작업 launch 메모장");
+        CHECK(direct.ok && direct.taskJson.empty() && has(direct.notice, "작업 완료") && fake->runs == 1);
+        ChatResult denied = handleInput(mock, ctx, "모의작업 format 디스크");
+        CHECK(has(denied.notice, "동작 표에 없는") && fake->runs == 1);
+        const std::string debug = debugMarkdown(ctx);
+        CHECK(!has(debug, "[task") && has(debug, "모의작업 launch 메모장"));  // 사용자 입력은 남고 제안 줄은 없다
+
+        FakeHttp http; OllamaProvider live(http, [] { return std::string("fake-key"); }, PersonaState{});
+        CommandContext c2; c2.tasks.use(std::make_shared<FakeExecutor>());
+        live.memoryPrompt = [&c2] { return c2.tasks.prompt(); };
+        http.content = "알았어.\n[task:launch] 메모장";
+        ChatResult one = handleInput(live, c2, "메모장 열어 줘");
+        CHECK(http.bodies.size() == 1 && one.ok && one.text == "알았어." && has(one.notice, "작업 완료"));
+        CHECK(has(http.bodies[0], "[작업 형식]"));
+        http.content = "응.";
+        handleInput(live, c2, "고마워");
+        CHECK(http.bodies.size() == 2 && !has(http.bodies[1], "[task:launch]") && has(http.bodies[1], "알았어."));  // 맥락에 제안 줄이 없다
+
+        CommandContext plain; FakeHttp h2; OllamaProvider off(h2, [] { return std::string("fake-key"); }, PersonaState{});
+        off.memoryPrompt = [&plain] { return plain.tasks.prompt(); };
+        h2.content = "응."; handleInput(off, plain, "안녕");
+        CHECK(h2.bodies.size() == 1 && !has(h2.bodies[0], "[작업 형식]"));  // 지원하는 동작이 없으면 요청이 전과 같다
+    }
+
+    // ---- PC-04 기반: 사용자 입력에 없는 대상(인격·기억·자료 속 지시)은 승인 없이 실행되지 않는다 ----
+    {
+        auto b = fresh(fake);
+        for (const char* in : {"오늘 기분 어때?", "안녕", "심심해", "이 글 요약해 줘"}) {
+            for (const char* name : {"launch", "focus", "search"}) CHECK(b->propose(name, "메모장", in, false).status == Status::Pending);
+            CHECK(b->propose("launch", "메모장", in, true).status == Status::Pending);
+        }
+        CHECK(fake->runs == 0);
+    }
+
+    // ---- PC-12 기반: 승인 칸은 투명 모드에서 숨기지 않고, 동작·대상을 읽을 수 있다 ----
+    {
+        const std::string html = read(WEB_DIR "/index.html"), css = read(WEB_DIR "/app.css"), js = read(WEB_DIR "/app.js");
+        CHECK(has(html, "id=\"task-box\"") && has(html, "aria-labelledby=\"task-title\"") && has(html, "aria-live=\"assertive\"") && has(html, "id=\"task-cancel\""));
+        const size_t fmHide = css.find("body.fm :is(");
+        CHECK(fmHide != std::string::npos && css.substr(fmHide, css.find('}', fmHide) - fmHide).find("task") == std::string::npos);
+        CHECK(has(js, "\"/api/task\"") && has(js, "aria-label") && has(js, "hideTask(); add(\"user\""));
+    }
+
+    if (failures) { std::printf("%d failures\n", failures); return 1; }
+    std::printf("task_tests ok\n");
+    return 0;
+}

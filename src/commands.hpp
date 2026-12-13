@@ -16,6 +16,7 @@
 #include "chat.hpp"
 #include "dub.hpp"
 #include "fm.hpp"
+#include "tasks.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -124,7 +125,21 @@ struct CommandContext {
     std::string noVoice;      // 비어 있지 않으면 음성이 없는 캐릭터라는 안내
     int waiting = 0;          // 처리 중인 입력 수(mu 로 보호). 0 이 아니면 캐릭터를 바꾸지 않는다
     bool restarting = false;  // 다시 시작하기로 했다(mu 로 보호). 더 입력을 받지 않는다
+    pc::TaskBook tasks;       // PC 작업과 승인(Issue #121). 실행기(tasks.use)는 서버 시작 전에 한 번 넣는다. 기본은 아무 동작도 하지 않는다
 };
+
+// 화면 승인 칸에 보낼 대기 작업(JSON 객체). 대기 중이 아니면 빈 문자열.
+inline std::string pendingJson(const pc::Task& t) {
+    if (t.status != pc::Status::Pending) return {};
+    std::string s = "{\"id\":" + std::to_string(t.id) + ",\"action\":\"" + jsonEscape(pc::actionName(t.action)) + "\",\"why\":\"" + jsonEscape(t.why) +
+                    "\",\"seconds\":" + std::to_string(pc::kApprovalMs / 1000) + ",\"choices\":[";
+    for (size_t i = 0; i < t.choices.size(); ++i) {
+        const pc::Target& c = t.choices[i];
+        const std::string where = !c.title.empty() ? c.title : c.path;
+        s += std::string(i ? "," : "") + "\"" + jsonEscape(c.label + (where.empty() || where == c.label ? "" : " — " + where)) + "\"";
+    }
+    return s + "]}";
+}
 
 // ---- 기억 표시 ----
 inline const char* memoryFileState(MemoryStore::State s) {
@@ -252,6 +267,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         ++ctx.waiting;
     }
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
+    ctx.tasks.expire();  // 다음 입력은 승인 대기를 끝낸다. 대화로 쓴 "응", "승인"은 승인이 아니다(승인은 /api/task 단추로만)
     if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
     const bool escaped = input.compare(0, 2, "//") == 0;
     const bool isCmd = input[0] == '/' && !escaped;
@@ -277,6 +293,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         ChatResult r = handleChat(provider, sent);
         if (!r.system) {
             r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
+            if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 화면·웹 자료가 드는 호출은 아직 없어 external 은 false 다
+                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false);
+                r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
+                r.taskJson = pendingJson(t);
+            }
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문

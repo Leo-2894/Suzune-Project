@@ -28,6 +28,11 @@
     <div id="working" class="working" role="status" hidden><span class="blink-block">▍</span><span id="working-text">답을 정리하고 있어요</span><span class="working-dots">···</span></div>
     <div id="dub" class="dub" hidden><span id="dub-text" role="status"></span><button id="dub-stop" type="button" title="일본어 음성 중단">■ 중단</button></div>
     <div id="error" class="error" role="alert" hidden></div>
+    <section id="task-box" class="task-box" role="group" aria-labelledby="task-title" hidden><!-- PC 작업 승인 칸(Issue #121). 승인은 이 단추로만 된다 -->
+      <p id="task-title" class="task-title" role="status" aria-live="assertive"></p>
+      <div id="task-choices" class="task-choices"></div>
+      <button id="task-cancel" type="button">취소</button>
+    </section>
     <footer class="composer-area">
       <nav id="quick-commands" class="quick-commands" aria-label="빠른 명령"></nav>
       <form id="chat-form" autocomplete="off"><label class="input-prefix" for="message-input">YOU&gt;</label><textarea id="message-input" rows="2" placeholder="말 걸기…" aria-label="메시지 입력" spellcheck="false"></textarea><button id="mic-button" type="button" class="soon" disabled aria-disabled="true" aria-label="말로 명령하기 (준비 중)" title="말로 명령하기 · 준비 중">MIC</button><button id="send-button" type="submit" aria-label="메시지 보내기" title="Enter로 보내기">↵</button></form>

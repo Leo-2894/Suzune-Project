@@ -36,7 +36,8 @@ struct TokenTally {
 // dub* 는 명령 처리 계층이 채운다: dub 는 이 답변의 더빙 번호(0 이면 더빙 없음), dubNote 는 더빙을 못 하는 이유, dubStop 은 이전 음성을 취소했다는 표시.
 // scened 는 이 답에 지문 형식을 요청했다는 표시(공급자가 채운다). 명령 처리 계층이 text 를 scene(회색 지문), emotion, 대사(text)로 나눈다.
 // mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; };  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다
+// taskName·taskWords 는 답에서 떼어 낸 작업 제안 줄(Issue #121)의 동작 이름과 대상이고, taskJson 은 화면의 승인 칸에 보낼 대기 작업이다(명령 처리 계층이 채운다).
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; std::string taskName, taskWords, taskJson; };  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -67,10 +68,45 @@ inline void splitScene(ChatResult& r) {
     r.text = t.substr(t.rfind('\n', first) + 1);  // 빈 줄만 버리고 대사의 들여쓰기는 둔다
 }
 
+// ---- 작업 제안 줄(Issue #121) ----
+// 형식은 답의 한 줄 "[task:동작] 대상"이다(지시문은 tasks.hpp). 첫 줄의 동작·대상만 쓰고, 표시가 든 줄은 모두 답에서 떼어 화면·음성·맥락·/debug 에 남기지 않는다.
+// 제안일 뿐이라 실행 여부는 앱(tasks.hpp)이 정한다. 형식이 틀린 표시도 떼어 내고, 그때 동작 이름은 비어 있어 기본 거부된다.
+inline void splitTask(ChatResult& r) {
+    constexpr size_t npos = std::string::npos;
+    const std::string& t = r.text;
+    std::string kept; bool removed = false;
+    for (size_t pos = 0; pos < t.size();) {
+        const size_t end = t.find('\n', pos), next = end == npos ? t.size() : end + 1;
+        const std::string line = t.substr(pos, next - pos); pos = next;
+        std::string low = line; for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        const size_t cut = low.find("[task");
+        if (cut == npos) { kept += line; continue; }
+        if (!removed) {
+            const size_t colon = cut + 5 < low.size() && low[cut + 5] == ':' ? cut + 6 : npos, close = low.find(']', cut);
+            if (colon != npos && close != npos && close > colon) {
+                const std::string name = low.substr(colon, close - colon);
+                if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == npos) r.taskName = name;
+                const size_t a = line.find_first_not_of(" \t", close + 1), b = line.find_last_not_of(" \t\r\n*_`");
+                if (a != npos && b != npos && b >= a) r.taskWords = line.substr(a, b - a + 1);
+            }
+            if (r.taskName.empty()) r.taskName = "?";  // 틀린 표시: 동작 표에 없어 거부된다
+        }
+        removed = true;
+        std::string before = line.substr(0, cut);
+        if (before.find_first_not_of(" \t*_`>-#(") == npos) continue;
+        before.resize(before.find_last_not_of(" \t*_`(") + 1);
+        kept += before; if (end != npos) kept += '\n';
+    }
+    if (!removed) return;
+    const size_t a = kept.find_first_not_of("\r\n"), b = kept.find_last_not_of(" \t\r\n");
+    r.text = a == npos || b == npos ? std::string() : kept.substr(a, b - a + 1);
+}
+
 // ---- 기억 요약 줄(Issue #62) ----
 // 형식은 답의 끝에 한 줄 "[mem:new] 내용" 또는 "[mem:번호] 내용"이다(지시문은 memory.hpp). 형식이 틀려도 답에서는 떼어 낸다.
 // shortcut: 대괄호 등 아래에 적은 표시만 알아본다. 모델이 전혀 다른 표시를 쓰거나 요약을 여러 줄에 쓰면 그 글은 답에 남는다.
 inline void splitMemory(ChatResult& r) {
+    splitTask(r);  // 모든 공급자가 답을 받자마자 이 함수를 부른다. 작업 제안 줄도 여기서 함께 뗀다(Issue #121)
     constexpr size_t npos = std::string::npos;
     const std::string& t = r.text;
     std::string kept; bool removed = false, fenced = false;
@@ -143,6 +179,13 @@ struct MockProvider : ChatProvider {
             const std::string rest = input.substr(cue + std::string("모의기억 ").size());
             const size_t space = rest.find(' ');
             if (space != std::string::npos) memo = "\n[mem:" + rest.substr(0, space) + "] " + rest.substr(space + 1);
+        }
+        // 작업 시험 경로(Issue #121): "모의작업 동작 대상"이면 그 제안 줄을 붙인다(실제 답처럼 떼어 낸다).
+        const size_t job = input.find("모의작업 ");
+        if (job != std::string::npos) {
+            const std::string rest = input.substr(job + std::string("모의작업 ").size());
+            const size_t space = rest.find(' ');
+            if (space != std::string::npos) memo += "\n[task:" + rest.substr(0, space) + "] " + rest.substr(space + 1);
         }
         const bool broken = input.find("모의기억깨짐") != std::string::npos;
         const std::string echo = broken || !memo.empty() ? std::string("(모의 응답) 기억 시험을 받았어.") : "(모의 응답) \"" + input + "\"을 받았어.";
