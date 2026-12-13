@@ -25,6 +25,7 @@ struct PcmSource : stt::Source {
 int main() {
     namespace fs = std::filesystem;
     const fs::path tmp = fs::temp_directory_path() / ("suzune-stt-" + std::to_string(GetCurrentProcessId()));
+    { std::error_code ec; fs::remove_all(tmp, ec); }  // 앞서 멈춘 실행이 같은 번호로 남긴 폴더
     int calls = 0; bool sawWav = false; std::string reply = "메모장 열어 줘";
     const stt::Transcribe fake = [&](const fs::path& wav, std::string&) { ++calls; sawWav = fs::exists(wav) && fs::file_size(wav) > 44; return reply; };
     auto run = [&](const Pcm& p) { PcmSource s; s.pcm = p; return stt::listen(s, fake, tmp); };
