@@ -243,6 +243,20 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (r.body == "on" || r.body == "off") { cmd.avatarOn = r.body == "on"; respond(s, 200, json, status()); }
             else respond(s, 400, json, R"({"ok":false,"error":"on 또는 off 만 받아."})");
+        } else if (r.method == "POST" && r.path == "/api/task") {  // 작업 승인 칸의 단추(Issue #121). 본문은 "approve 번호 후보" 또는 "cancel 번호"뿐이다. 승인은 이 경로로만 된다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else {
+                std::istringstream in(r.body); std::string verb, extra; long long id = 0; long long pick = 0;
+                const bool approve = (in >> verb >> id) && verb == "approve" && (in >> pick) && pick >= 0 && !(in >> extra);
+                std::istringstream again(r.body); std::string verb2; long long id2 = 0;
+                const bool cancel = !approve && (again >> verb2 >> id2) && verb2 == "cancel" && !(again >> extra);
+                if (!approve && !cancel) respond(s, 400, json, R"({"ok":false,"error":"approve 번호 후보 또는 cancel 번호만 받아."})");
+                else {
+                    const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
+                    const std::string wait = pendingJson(t);
+                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(pc::resultText(t)) + "\"}");
+                }
+            }
         } else if (r.method == "POST" && r.path == "/avatar/portrait") {  // 그림은 이 고정 경로 하나로만 나간다. 요청에서 파일 이름·경로를 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!avatar.servable()) respond(s, 404, json, R"({"ok":false,"error":"아바타 그림이 없어."})");
@@ -311,6 +325,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 const characters::Catalog catalog = characters::scan(host.builtinDir, host.userDir);  // 요청마다 다시 읽어 새로 넣은 폴더가 보인다
                 if (r.path == "/api/characters") respond(s, 200, json, withVoices(characters::listJson(catalog, host.pick), host.speech && host.speech->usesEngine()));
                 else {
+                    cmd.tasks.expire();  // 캐릭터를 바꾸면 승인 대기 작업은 만료된다(Issue #121)
                     const characters::Switch sw = characters::change(cmd, catalog, host.pick, host.settings, r.body, host.restart);
                     restarting = sw.restart;
                     respond(s, sw.status, json, sw.error.empty() ? std::string("{\"ok\":true,\"restart\":") + (sw.restart ? "true}" : "false}")
@@ -331,6 +346,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
                 if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";
+                if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
@@ -404,14 +420,15 @@ static int run(int argc, char** argv) {
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
     std::string chatgptDir;
-    bool checkWebSearch = false, calFake = false, voiceInstallRun = false, kokoroInstallRun = false;
+    bool checkWebSearch = false, calFake = false, pcFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--mock-fail") { fail = true; mock = true; }
         else if (a == "--mock") mock = true;
-        else if (a == "--cal-fake") calFake = true;  // 개발용(Issue #89): 모의 모드에서 보정 창을 모델 없이 정해진 글로 확인한다(--data-dir 필요)
+        else if (a == "--cal-fake") calFake = true;
+        else if (a == "--pc-fake") pcFake = true;  // 개발·시험용(Issue #121): 모의 모드에서 작업 제안·승인 칸을 실제 동작 없이 확인한다  // 개발용(Issue #89): 모의 모드에서 보정 창을 모델 없이 정해진 글로 확인한다(--data-dir 필요)
         else if (a.rfind("--debug-dir=", 0) == 0) {
             debugDir = a.substr(12);
             if (debugDir.empty()) { std::fprintf(stderr, "올바른 debug 폴더를 지정해.\n"); return 2; }
@@ -906,8 +923,13 @@ static int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
-    if (cloud) cloud->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
-    if (gpt) gpt->memoryPrompt = [cmd] { return cmd->memory.prompt(); };
+    if (mock && pcFake) cmd->tasks.use(std::make_shared<pc::FakeExecutor>());  // 실제 동작 실행기는 다음 단계(Issue #121 ②~④)에서 넣는다. 지금은 지원하는 동작이 없어 요청이 전과 같다
+    const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
+        const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
+        return m.empty() ? t : t.empty() ? m : m + "\n\n" + t;
+    };
+    if (cloud) cloud->memoryPrompt = chatNotes;
+    if (gpt) gpt->memoryPrompt = chatNotes;
     // 답변 언어(Issue #95): settings.txt 의 language= 줄. 요청마다 읽어서 파일을 고치면 다음 요청부터 바뀐다. 사용자 폴더가 없으면 비어 있어 한국어다.
     const auto languageSetting = [root] { return root.empty() ? std::string() : characters::readSetting(root / L"settings.txt", "language"); };
     if (cloud) cloud->language = languageSetting;

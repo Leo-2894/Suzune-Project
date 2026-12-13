@@ -675,13 +675,41 @@
     updateCount();
   }
 
+  // PC 작업 승인 칸(Issue #121): 동작과 대상을 보이고, 실행은 이 단추로만 한다. 서버가 만료·대상 재확인을 다시 검사한다.
+  const taskBox = $("task-box"); let taskTimer = 0, taskId = 0;
+  function hideTask() { clearTimeout(taskTimer); taskId = 0; taskBox.hidden = true; $("task-choices").replaceChildren(); }
+  function showTask(t) {
+    hideTask(); taskId = t.id;
+    $("task-title").textContent = "승인이 필요해: " + t.action + "\n" + t.why;  // 서버 글도 글자로만 넣는다
+    for (const [i, c] of (t.choices || []).entries()) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = "실행: " + c;
+      b.setAttribute("aria-label", t.action + " 실행: " + c);
+      b.addEventListener("click", () => answerTask("approve " + t.id + " " + i));
+      $("task-choices").appendChild(b);
+    }
+    $("task-cancel").setAttribute("aria-label", t.action + " 취소");
+    taskBox.hidden = false;
+    taskTimer = setTimeout(hideTask, (t.seconds || 120) * 1000);
+  }
+  async function answerTask(body) {
+    if (!taskId) return;
+    for (const b of taskBox.querySelectorAll("button")) b.disabled = true;  // 두 번 누르지 않는다
+    let j;
+    try { j = await post("/api/task", body); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    hideTask();
+    if (!j.ok) return add("result failed", "실패", j.error || "알 수 없는 오류");
+    add(j.done ? "result" : "result failed", "시스템 안내", j.notice || "");
+    if (j.task) showTask(j.task);  // 대상이 바뀌어 다시 묻는다
+  }
+  $("task-cancel").addEventListener("click", () => answerTask("cancel " + taskId));
+
   async function submit(fixed) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
     if (busy || restarting || !text.trim() || bytes(text) > maxBytes) return;
     const talk = !text.startsWith("/") || text.startsWith("//");  // 모델에게 가는 말
     if (choosing && talk) return openCharacters();  // 고르기 전에는 보내지 않는다(서버도 막는다). 입력은 남긴다
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
-    showError(""); add("user", "YOU", text); setBusy(true);
+    showError(""); hideTask(); add("user", "YOU", text); setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
     if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
     setEmotion(""); setThinking(talk);
     try {
@@ -692,6 +720,7 @@
       else if (j.ok) { add("assistant", name || "응답", j.reply, j.scene); setEmotion(j.emotion || ""); }
       else add("result failed", "실패", j.error || "알 수 없는 오류");
       if (j.notice) add("result", "시스템 안내", j.notice);
+      if (j.task) showTask(j.task);
       if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }

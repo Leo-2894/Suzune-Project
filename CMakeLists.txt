@@ -82,6 +82,11 @@ set_tests_properties(answercheck_tests PROPERTIES TIMEOUT 60)
 add_executable(memory_tests tests/memory_tests.cpp)
 add_test(NAME memory_tests COMMAND memory_tests)
 set_tests_properties(memory_tests PROPERTIES TIMEOUT 60)
+# PC 작업과 승인(Issue #121): 기본 거부·승인·만료·대상 재확인·제안 줄. 가짜 실행기와 가짜 HTTP 계층만 쓴다(실제 앱 실행·창 읽기·검색 없음).
+add_executable(task_tests tests/task_tests.cpp)
+target_compile_definitions(task_tests PRIVATE WEB_DIR="${CMAKE_SOURCE_DIR}/web")
+add_test(NAME task_tests COMMAND task_tests)
+set_tests_properties(task_tests PROPERTIES TIMEOUT 60)
 # 캐릭터 목록·선택·전환·분리. 임시 폴더의 팩과 가짜 HTTP 계층만 쓴다(다시 시작 검사는 이 검사 실행 파일을 새 프로세스로 띄운다).
 add_executable(character_tests tests/character_tests.cpp)
 target_compile_definitions(character_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")
@@ -136,7 +141,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests)
+foreach(test dub_tests voiceinstall_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
