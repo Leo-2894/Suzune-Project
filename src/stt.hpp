@@ -1,0 +1,265 @@
+#pragma once
+// 누르고 말하기의 받아쓰기(Issue #126 범위 1). 소리는 이 PC 안에서만 다룬다: 녹음은 임시 WAV 한 개로 whisper.cpp 에 넘기고 받아쓴 직후 지운다.
+// 말 구간 감지(SpeechGate): 처음 짧게 방 소음을 재고 그보다 큰 소리를 말로 본다. 조용해지면 끝, 말이 없으면 포기, 최대 길이 상한.
+// 말소리가 없으면 받아쓰기 모델을 부르지 않는다(조용한 녹음에서 Whisper 가 "감사합니다" 같은 문장을 지어내기 때문).
+// 받아쓴 글에서 소리 설명((끝), [음악])을 떼고, 영상 자막에서 배운 상투 문장만 버린다. 짧은 대답("응", "네", "아니")은 버리지 않는다.
+#include <windows.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace stt {
+
+namespace fs = std::filesystem;
+constexpr int kRate = 16000;  // 16kHz 모노 16비트
+
+struct GateConfig {
+    int frameMs = 30;
+    int calibMs = 300;        // 시작 직후 방 소음을 재는 시간
+    int minSpeechMs = 120;    // 이만큼 이어진 큰 소리부터 말로 본다("응" 한 음절도 들어온다)
+    int endSilenceMs = 900;   // 말 뒤 이만큼 조용하면 끝
+    int noSpeechMs = 6000;    // 이 안에 말이 없으면 포기
+    int maxMs = 15000;        // 최대 녹음 길이
+    int prerollMs = 400;      // 말 시작 앞을 이만큼 더 넘긴다(첫 자음이 잘리지 않게)
+    double factor = 3.0;      // 방 소음의 몇 배를 말로 볼지
+    double minLevel = 250;    // 아주 조용한 방에서도 이보다 작은 소리는 말이 아니다(RMS, 16비트)
+    double maxFloor = 800;    // 누르자마자 말해 소음 재기에 말이 섞여도 문턱이 말보다 높아지지 않게(약 -32dBFS)
+};
+
+enum class Gate { Listening, Done, NoSpeech };
+
+class SpeechGate {
+public:
+    explicit SpeechGate(GateConfig c = {}) : c_(c), frame_(static_cast<size_t>(kRate) * c.frameMs / 1000) {}
+
+    Gate feed(const int16_t* s, size_t n) {
+        for (size_t i = 0; i < n && state_ == Gate::Listening; ++i) {
+            all_.push_back(s[i]);
+            if (all_.size() % frame_ == 0) frame();
+        }
+        return state_;
+    }
+    Gate finish() {  // 소리가 끝났다(파일 끝·장치 멈춤)
+        if (state_ == Gate::Listening) { state_ = started_ ? Gate::Done : Gate::NoSpeech; end_ = all_.size(); }
+        return state_;
+    }
+    Gate state() const { return state_; }
+    bool tooLong() const { return tooLong_; }
+    long long recordedMs() const { return static_cast<long long>(all_.size()) * 1000 / kRate; }
+    double noiseLevel() const { return floor_; }
+    std::vector<int16_t> speech() const {  // 말 구간(앞 여유 포함). 말이 없었으면 빈 값
+        if (!started_) return {};
+        const size_t pre = static_cast<size_t>(kRate) * c_.prerollMs / 1000;
+        const size_t from = start_ > pre ? start_ - pre : 0;
+        return std::vector<int16_t>(all_.begin() + static_cast<std::ptrdiff_t>(from), all_.begin() + static_cast<std::ptrdiff_t>((std::max)(end_, from)));
+    }
+
+private:
+    void frame() {
+        double sum = 0;
+        for (size_t i = all_.size() - frame_; i < all_.size(); ++i) sum += static_cast<double>(all_[i]) * all_[i];
+        const double rms = std::sqrt(sum / static_cast<double>(frame_));
+        const long long at = recordedMs();
+        if (at <= c_.calibMs) { floor_ = (std::min)(floor_, rms); return; }  // 가장 조용한 조각: 말하며 시작해도 음절 사이가 방 소음에 가깝다
+        const bool loud = rms > (std::max)((std::min)(floor_, c_.maxFloor) * c_.factor, c_.minLevel);
+        if (!started_) {
+            if (loud) { if (run_ == 0) first_ = all_.size() - frame_; run_ += c_.frameMs; } else run_ = 0;
+            if (run_ >= c_.minSpeechMs) { started_ = true; start_ = first_; end_ = all_.size(); }
+            else if (at >= c_.noSpeechMs) { state_ = Gate::NoSpeech; return; }
+        } else {
+            quiet_ = loud ? 0 : quiet_ + c_.frameMs;
+            if (loud) end_ = all_.size();
+            if (quiet_ >= c_.endSilenceMs) { state_ = Gate::Done; return; }
+        }
+        if (at >= c_.maxMs) { state_ = started_ ? Gate::Done : Gate::NoSpeech; tooLong_ = started_; if (started_) end_ = all_.size(); }
+    }
+
+    GateConfig c_;
+    size_t frame_;
+    std::vector<int16_t> all_;
+    double floor_ = 1e18;
+    bool started_ = false, tooLong_ = false;
+    long long run_ = 0, quiet_ = 0;
+    size_t first_ = 0, start_ = 0, end_ = 0;
+    Gate state_ = Gate::Listening;
+};
+
+// ---- 받아쓴 글 다듬기 ----
+// 소리 설명 괄호((끝), [음악], *웃음*), 음표, 줄 앞 대시를 떼고 공백을 하나로 모은다.
+inline std::string clean(const std::string& t) {
+    std::string o; int depth = 0; bool star = false;
+    for (size_t i = 0; i < t.size(); ++i) {
+        const char c = t[i];
+        if (c == '(' || c == '[' || c == '{') { ++depth; continue; }
+        if ((c == ')' || c == ']' || c == '}') && depth > 0) { --depth; continue; }
+        if (c == '*') { star = !star; continue; }
+        if (depth > 0 || star) continue;
+        if (t.compare(i, 3, "\xE2\x99\xAA") == 0 || t.compare(i, 3, "\xE2\x99\xAB") == 0) { i += 2; continue; }  // ♪ ♫
+        if (t.compare(i, 3, "\xEF\xBC\x88") == 0) { ++depth; i += 2; continue; }  // （
+        if (t.compare(i, 3, "\xEF\xBC\x89") == 0) { if (depth > 0) --depth; i += 2; continue; }  // ）
+        o += (c == '\r' || c == '\n' || c == '\t') ? ' ' : c;
+    }
+    std::string s; bool space = true;
+    for (char c : o) {
+        if (c == ' ') { if (!space) s += ' '; space = true; continue; }
+        if (c == '-' && space) continue;  // 줄·문장 앞 대시("-감사합니다.")
+        s += c; space = false;
+    }
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s;
+}
+
+inline std::string squashed(const std::string& s) {  // 비교용: 공백·문장부호를 빼고 ASCII 는 소문자
+    std::string o;
+    for (char c : s) {
+        if (c == ' ' || c == '.' || c == ',' || c == '!' || c == '?' || c == '~' || c == '"' || c == '\'' || c == '-') continue;
+        o += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return o;
+}
+
+// 조용한 녹음·잡음에서 Whisper 가 지어내는 문장(영상 자막에서 배운 상투구). 사용자가 앱에 부탁할 때 쓸 말이 아닌 것만 둔다.
+// shortcut: 목록 방식이라 새로 보이는 지어낸 문장은 놓친다. 받아쓰기 시험(tools/voice)에서 나오면 늘린다.
+inline bool invented(const std::string& cleaned) {
+    const std::string q = squashed(cleaned);
+    if (q.empty()) return true;
+    for (const char* k : {"시청해주셔서", "시청해주신", "구독과좋아요", "구독좋아요", "좋아요와구독", "좋아요구독", "구독부탁", "구독버튼", "다음영상에서", "다음시간에만나", "자막제공", "자막by", "한글자막", "mbc뉴스", "kbs뉴스", "sbs뉴스", "ytn뉴스", "jtbc뉴스", "뉴스였습니다", "기자입니다"})
+        if (q.find(k) != std::string::npos) return true;
+    // 같은 문장이 두 번 이상 되풀이되면(4글자 이상) 지어낸 것이다. "네, 네."처럼 짧은 되풀이는 대답일 수 있어 둔다
+    std::vector<std::string> parts; std::string cur;
+    for (char c : cleaned) { if (c == '.' || c == '!' || c == '?') { if (!squashed(cur).empty()) parts.push_back(squashed(cur)); cur.clear(); } else cur += c; }
+    if (!squashed(cur).empty()) parts.push_back(squashed(cur));
+    if (parts.size() >= 2 && parts[0].size() >= 12 && std::all_of(parts.begin(), parts.end(), [&](const std::string& p) { return p == parts[0]; })) return true;
+    return false;
+}
+
+// ---- 녹음 원천 ----
+struct Source {  // 마이크 또는 시험용 녹음 파일
+    virtual ~Source() = default;
+    virtual std::string open() = 0;                         // 실패 이유(빈 문자열이면 열림)
+    virtual size_t read(int16_t* buf, size_t max) = 0;      // 0 이면 끝
+};
+
+// 시험용(CI·이 PC 의 자동 시험): 16kHz 모노 16비트 WAV 를 마이크처럼 조각으로 넘긴다. 마이크를 열지 않는다.
+class FileSource : public Source {
+public:
+    explicit FileSource(fs::path p, bool realTime = false) : path_(std::move(p)), realTime_(realTime) {}
+    std::string open() override {
+        std::ifstream f(path_, std::ios::binary);
+        const std::string b((std::istreambuf_iterator<char>(f)), {});
+        if (b.size() < 44 || b.compare(0, 4, "RIFF") != 0 || b.compare(8, 4, "WAVE") != 0) return "녹음 파일을 읽지 못했어.";
+        size_t p = 12; uint16_t ch = 0, bits = 0; uint32_t rate = 0;
+        while (p + 8 <= b.size()) {
+            const uint32_t len = *reinterpret_cast<const uint32_t*>(b.data() + p + 4);
+            if (b.compare(p, 4, "fmt ") == 0 && len >= 16) { ch = *reinterpret_cast<const uint16_t*>(b.data() + p + 10); rate = *reinterpret_cast<const uint32_t*>(b.data() + p + 12); bits = *reinterpret_cast<const uint16_t*>(b.data() + p + 22); }
+            if (b.compare(p, 4, "data") == 0) {
+                if (ch != 1 || rate != kRate || bits != 16) return "녹음 파일은 16kHz 모노 16비트여야 해.";
+                const size_t n = (std::min<size_t>)(len, b.size() - p - 8) / 2;
+                data_.assign(reinterpret_cast<const int16_t*>(b.data() + p + 8), reinterpret_cast<const int16_t*>(b.data() + p + 8) + n);
+                return {};
+            }
+            p += 8 + len + (len & 1);
+        }
+        return "녹음 파일에 소리가 없어.";
+    }
+    size_t read(int16_t* buf, size_t max) override {
+        const size_t n = (std::min)(max, data_.size() - at_);
+        std::copy(data_.begin() + static_cast<std::ptrdiff_t>(at_), data_.begin() + static_cast<std::ptrdiff_t>(at_ + n), buf);
+        at_ += n;
+        if (realTime_ && n) std::this_thread::sleep_for(std::chrono::milliseconds(n * 1000 / kRate));
+        return n;
+    }
+private:
+    fs::path path_; bool realTime_; std::vector<int16_t> data_; size_t at_ = 0;
+};
+
+inline bool writeWav(const fs::path& p, const std::vector<int16_t>& s) {
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    const uint32_t data = static_cast<uint32_t>(s.size() * 2), riff = 36 + data, fmtLen = 16, rate = kRate, byteRate = kRate * 2;
+    const uint16_t pcm = 1, ch = 1, align = 2, bits = 16;
+    f.write("RIFF", 4); f.write(reinterpret_cast<const char*>(&riff), 4); f.write("WAVEfmt ", 8);
+    f.write(reinterpret_cast<const char*>(&fmtLen), 4); f.write(reinterpret_cast<const char*>(&pcm), 2); f.write(reinterpret_cast<const char*>(&ch), 2);
+    f.write(reinterpret_cast<const char*>(&rate), 4); f.write(reinterpret_cast<const char*>(&byteRate), 4); f.write(reinterpret_cast<const char*>(&align), 2); f.write(reinterpret_cast<const char*>(&bits), 2);
+    f.write("data", 4); f.write(reinterpret_cast<const char*>(&data), 4); f.write(reinterpret_cast<const char*>(s.data()), data);
+    return static_cast<bool>(f);
+}
+
+// ---- 듣기 한 번 ----
+struct Heard { bool ok = false; std::string text, why; long long recordMs = -1, transcribeMs = -1; bool modelCalled = false; };
+// 받아쓰기: WAV 경로와 힌트를 받아 글(UTF-8)을 돌려준다. 실패하면 err 를 채운다.
+using Transcribe = std::function<std::string(const fs::path& wav, std::string& err)>;
+
+inline Heard listen(Source& src, const Transcribe& transcribe, const fs::path& tempDir, const std::function<bool()>& cancelled = {}, GateConfig cfg = {}) {
+    Heard h;
+    if (std::string why = src.open(); !why.empty()) { h.why = why; return h; }
+    SpeechGate gate(cfg);
+    std::vector<int16_t> buf(kRate / 10);
+    while (gate.state() == Gate::Listening) {
+        if (cancelled && cancelled()) { h.why = "듣기를 멈췄어."; return h; }
+        const size_t n = src.read(buf.data(), buf.size());
+        if (n == 0) { gate.finish(); break; }
+        gate.feed(buf.data(), n);
+    }
+    h.recordMs = gate.recordedMs();
+    if (gate.state() == Gate::NoSpeech) { h.why = "못 들었어. 말소리가 없었어."; return h; }
+    std::error_code ec; fs::create_directories(tempDir, ec);
+    const fs::path wav = tempDir / ("suzune-voice-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()) + ".wav");
+    if (!writeWav(wav, gate.speech())) { fs::remove(wav, ec); h.why = "임시 폴더에 녹음을 쓰지 못했어."; return h; }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string err; const std::string raw = transcribe(wav, err);
+    h.modelCalled = true;
+    h.transcribeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    fs::remove(wav, ec);  // 받아쓴 직후 지운다(성공·실패 모두)
+    if (!err.empty()) { h.why = err; return h; }
+    h.text = clean(raw);
+    if (invented(h.text)) { h.text.clear(); h.why = "못 들었어. 다시 말해 줘."; return h; }
+    h.ok = true;
+    return h;
+}
+
+// ---- whisper.cpp ----
+inline std::wstring wide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0'); MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+
+inline std::wstring quoteArg(const std::wstring& a) {  // 따옴표와 역슬래시는 받지 않는 값(경로·힌트)만 넣는다
+    std::wstring o = L"\"";
+    for (wchar_t c : a) if (c != L'"') o += c;
+    while (o.size() > 1 && o.back() == L'\\') o.pop_back();
+    return o + L"\"";
+}
+
+// whisper-cli 를 창 없이 돌려 받아쓴다. 언어는 한국어로 고정하고, 힌트(캐릭터 이름 같은 낱말)를 처음 글로 준다. 결과 txt 는 읽은 뒤 지운다.
+inline std::string runWhisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::string& hint, std::string& err, DWORD timeoutMs = 120000) {
+    const fs::path out = fs::path(wav).replace_extension();
+    const unsigned threads = (std::max)(1u, (std::min)(8u, std::thread::hardware_concurrency()));
+    std::wstring cmd = quoteArg(cli.wstring()) + L" -m " + quoteArg(model.wstring()) + L" -l ko -nt -np -otxt -t " + std::to_wstring(threads) + L" -of " + quoteArg(out.wstring()) + L" -f " + quoteArg(wav.wstring());
+    std::string h; for (char c : hint) if (c != '"' && c != '\\' && c != '\r' && c != '\n') h += c;
+    if (!h.empty()) cmd += L" --prompt " + quoteArg(wide(h.substr(0, 200)));
+    STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+    const std::wstring dir = cli.parent_path().wstring();
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) { err = "받아쓰기 프로그램을 실행하지 못했어."; return {}; }
+    const DWORD w = WaitForSingleObject(pi.hProcess, timeoutMs);
+    DWORD code = 1;
+    if (w != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1); else GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    fs::path txt = out; txt += ".txt";
+    std::ifstream f(txt, std::ios::binary); std::string text((std::istreambuf_iterator<char>(f)), {}); f.close();
+    std::error_code ec; fs::remove(txt, ec);
+    if (w != WAIT_OBJECT_0) { err = "받아쓰기가 너무 오래 걸려 멈췄어."; return {}; }
+    if (code != 0) { err = "받아쓰기에 실패했어(코드 " + std::to_string(code) + ")."; return {}; }
+    return text;
+}
+
+}  // namespace stt
