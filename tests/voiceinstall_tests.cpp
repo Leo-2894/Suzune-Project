@@ -31,6 +31,7 @@ struct Fake {
         h.freeBytes = [this](const fs::path&) { return free; };
         h.fetch = [this](const File& f, const fs::path& to, const std::function<bool(uint64_t)>& got) -> std::string {
             fetched.push_back(f.name);
+            if (!fs::is_directory(to.parent_path())) return "파일을 쓰지 못했어. 디스크 공간을 확인해.";  // 실제 내려받기처럼 폴더를 만들지 않는다
             if (f.name == cut) { write(to, "bo"); got(2); return "연결이 중간에 끊겼어."; }
             write(to, f.name == wrong ? "tampered" : "body:" + f.name);
             while (hold) { holding = true; if (!got(0)) return "취소했어."; Sleep(5); }
@@ -272,6 +273,27 @@ int main() {
         Installer v(vv, fakeEngine, h, {}, 200, 150);
         v.start();
         CHECK(finish(v).state == "done" && fs::exists(vv / L"run.exe") && !fs::exists(vv / L"python") && !fs::exists(vv / L"models") && !fs::exists(fs::path(vv) += L".partial"));
+    }
+
+    // Issue #126: 받아쓰기는 엔진 압축 하나와 models\ 의 모델 하나다. 파이썬이 없어도 models 폴더를 만들어 받는다
+    {
+        for (const char* m : {"small", "base"}) {
+            const std::vector<File> real = voiceinstall::whisperFiles(m);
+            CHECK(real.size() == 2 && real[0].kind == Kind::Engine && real[1].kind == Kind::Model && real[1].name == std::string("ggml-") + m + ".bin");
+            CHECK(real[0].sha256.size() == 64 && real[1].sha256.size() == 64);
+            CHECK(voiceinstall::whisperNeededBytes(m) > real[0].bytes + real[1].bytes);
+        }
+        std::vector<File> fakeWhisper = {{"whisper-bin-x64.zip", "https://x/w.zip", "", 0, Kind::Engine, ""}, {"ggml-small.bin", "https://x/s", "", 0, Kind::Model, ""}};
+        for (auto& f : fakeWhisper) { const std::string body = "body:" + f.name; write(root / L"hash", body); f.sha256 = voiceinstall::sha256File(root / L"hash"); f.bytes = body.size(); }
+        const fs::path wd = root / L"Suzune" / L"whisper";
+        Fake fake;
+        voiceinstall::Hooks h = fake.hooks();
+        h.check = [](const fs::path& dir) { return fs::exists(dir / L"models" / L"ggml-small.bin") ? std::string() : std::string("모델이 없어"); };
+        Installer v(wd, fakeWhisper, h, {}, 200, 150);
+        v.start();
+        const auto s = finish(v);
+        if (s.state != "done") std::printf("whisper: %s\n", s.error.c_str());
+        CHECK(s.state == "done" && fs::exists(wd / L"models" / L"ggml-small.bin") && !fs::exists(wd / L"python") && !fs::exists(fs::path(wd) += L".partial"));
     }
 
     fs::remove_all(root);

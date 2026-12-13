@@ -159,10 +159,11 @@ private:
         if (hooks_.preflight) { const std::string why = hooks_.preflight(); if (!why.empty()) return why; }
         if (hooks_.freeBytes(target_.parent_path()) < needed_) return "디스크 공간이 부족해. 약 " + std::to_string(needed_ / 1000000) + "MB 가 필요해.";
         const fs::path downloads = staging / L"download", models = staging / L"models", python = staging / L"python";
-        bool hasPython = false;  // Kokoro 설치만 앱 전용 파이썬과 models 폴더를 만든다
-        for (const File& f : files_) hasPython = hasPython || f.kind == Kind::Python;
+        bool hasPython = false, hasModel = false;  // Kokoro 설치만 앱 전용 파이썬을, 모델 파일이 있는 설치(Kokoro·받아쓰기)는 models 폴더를 만든다
+        for (const File& f : files_) { hasPython = hasPython || f.kind == Kind::Python; hasModel = hasModel || f.kind == Kind::Model; }
         fs::create_directories(downloads);
-        if (hasPython) { fs::create_directories(models); fs::create_directories(python / L"Lib" / L"site-packages"); }
+        if (hasModel) fs::create_directories(models);
+        if (hasPython) fs::create_directories(python / L"Lib" / L"site-packages");
         uint64_t before = 0;
         for (const File& f : files_) {
             if (cancelled()) return "취소했어.";
