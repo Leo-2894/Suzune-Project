@@ -116,7 +116,12 @@ jobs:
           if ((& $log) -notmatch '음성 입력 단축키 Ctrl\+Alt\+J 등록') { Get-Content -Encoding UTF8 key.err; Stop-Process -Id $p.Id; throw '단축키를 등록하지 못했어' }
           Add-Type -Namespace K -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
           $press = { foreach ($k in 0x11, 0x12, 0x4A) { [K.I]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x4A, 0x12, 0x11) { [K.I]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } }
-          for ($i = 0; $i -lt 8 -and (& $log) -notmatch '음성 입력: 듣기 시작'; $i++) { Start-Sleep -Seconds 3; & $press }  # 화면이 다 뜨기 전에 누르면 알림이 버려진다
+          # 화면이 다 뜨기 전에 누르면 알림이 버려져 다시 누른다. 듣는 중에 누르면 듣기를 멈추므로 한 번 누른 뒤 10초까지 기다린다
+          Start-Sleep -Seconds 3
+          for ($i = 0; $i -lt 6 -and (& $log) -notmatch '음성 입력: 듣기 시작'; $i++) {
+            & $press
+            for ($k = 0; $k -lt 40 -and (& $log) -notmatch '음성 입력: 듣기 시작'; $k++) { Start-Sleep -Milliseconds 250 }
+          }
           for ($i = 0; $i -lt 60 -and (& $log) -notmatch '음성 입력: 듣기 끝'; $i++) { Start-Sleep -Milliseconds 500 }
           Stop-Process -Id $p.Id
           $text = & $log
