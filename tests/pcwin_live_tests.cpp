@@ -2,6 +2,7 @@
 // - 시험 전부터 그 앱의 창이 열려 있으면(사용자가 쓰는 중) 그 앱은 건너뛴다. 사용자 창은 닫거나 조작하지 않는다.
 // - 브라우저는 주소 없이 열고 탭·화면 내용은 읽지 않는다. 창 제목은 콘솔에 찍지 않는다.
 // - 종류(일반 Win32·스토어 UWP·브라우저·Electron)마다 후보 이름을 차례로 찾는다. SUZUNE_PC_REQUIRE(쉼표로 구분한 종류)에 든 종류는 하나도 못 하면 실패다(CI).
+//   SUZUNE_PC_ONE 을 주면 종류마다 처음 시도한 후보 하나만 연다(개발 PC 에서 예고한 앱만 열 때).
 //   SUZUNE_PC_ELECTRON 에 시작 메뉴 이름을 주면 그 앱을 Electron 후보로 쓴다(CI 가 시험용으로 설치한 앱).
 // 사용: pcwin_live_tests [--list]   --list 는 앱을 열지 않고 시작 메뉴 목록의 종류별 개수만 찍는다.
 #include <cstdio>
@@ -58,6 +59,7 @@ int main(int argc, char** argv) {
     };
     if (!env("SUZUNE_PC_ELECTRON").empty()) cases[3].names.insert(cases[3].names.begin(), env("SUZUNE_PC_ELECTRON"));
     const std::string require = env("SUZUNE_PC_REQUIRE");
+    const bool one = !env("SUZUNE_PC_ONE").empty();
     WinExecutor exec;
     int failures = 0;
     for (const Case& c : cases) {
@@ -90,6 +92,7 @@ int main(int argc, char** argv) {
             if (left) std::printf("  [%s] 경고: 시험이 연 창 %d개가 닫히지 않음\n", c.kind, left);
             tried = true;
             if (launched && focused) { done = true; break; }
+            if (one) break;  // 개발 PC: 예고한 앱(종류마다 처음 시도한 하나)만 연다
         }
         // 종류마다 후보 하나라도 통과하면 된다. 해 봤는데 모두 실패했거나, 필수인데 못 했으면 실패다(건너뛴 것만 있으면 미확인).
         const bool needed = require.find(c.kind) != std::string::npos;
