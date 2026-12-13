@@ -733,11 +733,15 @@ static int run(int argc, char** argv) {
             return gpt.research(i, t);
         };
         g.complete = [&](const std::string& i, const std::string& t) { return gpt.complete(i, t); };
-        if (evalExtra.count("dump")) {  // 개발용(Issue #115): 호출마다 응답 글(N.txt)과 응답 원문(N.raw, 검색어가 들어 있다)을 차례대로 남긴다
+        if (evalExtra.count("dump")) {  // 개발용(Issue #115): 호출마다 응답 글(N.txt)과 응답 원문(N.raw)을, 검색어는 queries.txt 에 "N<탭>검색어"로(Issue #119 R1-2) 차례대로 남긴다
             const std::filesystem::path dir = std::filesystem::u8path(evalExtra["dump"]);
             std::error_code ec; std::filesystem::create_directories(dir, ec);
             auto n = std::make_shared<int>(0);
-            gpt.onResponse = [dir, n](const std::string& body) { std::ofstream(dir / (std::to_string(*n + 1) + ".raw"), std::ios::binary) << body; };
+            gpt.onResponse = [dir, n](const std::string& body) {
+                std::ofstream(dir / (std::to_string(*n + 1) + ".raw"), std::ios::binary) << body;
+                std::ofstream q(dir / "queries.txt", std::ios::binary | std::ios::app);
+                for (const std::string& s : chatgpt::searchQueries(body)) q << (*n + 1) << '\t' << s << '\n';
+            };
             auto keep = [dir, n](std::function<ChatResult(const std::string&, const std::string&)> fn) {
                 return [dir, n, fn](const std::string& i, const std::string& t) { ChatResult r = fn(i, t); std::ofstream(dir / (std::to_string(++*n) + ".txt"), std::ios::binary) << (r.ok ? "" : "(failed) ") << r.text; return r; };
             };

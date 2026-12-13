@@ -1201,6 +1201,13 @@ int main() {
         CHECK(chatgpt::readStream(okStream("가나다라"), 200, text, m, f) && text == "가나다라");
         CHECK(chatgpt::readStream("data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\ndata: {\"type\":\"response.completed\"}\n\n", 200, text, m, f) && text == "a");  // LF 구분
         CHECK(!chatgpt::readStream(sse({R"({"type":"error","code":"rate_limit_exceeded"})"}), 200, text, m, f) && f.reason == "response_failed" && f.code == "rate_limit_exceeded");
+        // Issue #119 R1-2: 개발용 덤프가 응답 원문에서 모델이 쓴 검색어를 순서대로, 중복 없이 뽑는다
+        const std::string searched = sse({R"({"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search","query":"星街 wiki","queries":["星街 wiki","b q"]}}})",
+                                          R"({"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"open_page","url":"https://x"}}})",
+                                          R"({"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"query"}]}})",
+                                          R"({"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search","query":"c"}}})"});
+        CHECK((chatgpt::searchQueries(searched) == std::vector<std::string>{"\xE6\x98\x9F\xE8\xA1\x97 wiki", "b q", "c"}));
+        CHECK(chatgpt::searchQueries(okStream("가")).empty() && chatgpt::searchQueries("not sse").empty());
         CHECK(!chatgpt::readStream("", 200, text, m, f) && f.reason == "stream_incomplete");
     }
 
