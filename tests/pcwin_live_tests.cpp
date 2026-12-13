@@ -6,9 +6,18 @@
 //   창 읽기(Issue #121 ③): 별도 프로세스의 시험 창(알려진 글·암호 칸)을 읽고, 연 앱 창이 맨 앞일 때 그 창을 읽는다. 읽은 글은 찍지 않고 글자 수만 찍는다.
 //   SUZUNE_PC_NOREAD(쉼표로 구분한 종류)에 든 종류는 읽지 않는다(개발 PC 에서 사용자 탭·폴더가 복원될 수 있는 브라우저·Electron).
 //   SUZUNE_PC_ELECTRON 에 시작 메뉴 이름을 주면 그 앱을 Electron 후보로 쓴다(CI 가 시험용으로 설치한 앱).
+//   암호 칸(Issue #126 범위 0-1): SUZUNE_PC_SECRET(edge,vscode)에 든 앱을 임시 프로필로 따로 띄워(사용자 창·탭·설정과 섞이지 않는다) 시험용 암호 칸을 읽고,
+//   알려진 글은 읽고 암호 값은 읽지 않는지 본다. 이 시험이 띄운 프로세스와 그 하위 프로세스만 닫는다. SUZUNE_PC_VSCODE 에 Code.exe 경로를 줄 수 있다(CI).
+//   출처 열기(Issue #126 범위 0-5): SUZUNE_PC_SOURCE 가 있으면 제품의 openUrl 로 이 시험의 로컬 주소를 기본 브라우저로 열고, 그 주소에 요청이 오는지 본다.
+//   SUZUNE_PC_SOURCE=close 이면 시험 전에 없던 창을 닫는다(CI 전용. 개발 PC 에서는 사용자 브라우저의 탭으로 열릴 수 있어 닫지 않는다).
 // 사용: pcwin_live_tests [--list]   --list 는 앱을 열지 않고 시작 메뉴 목록의 종류별 개수만 찍는다.
+#include <winsock2.h>  // pcwin.hpp 의 windows.h 보다 먼저
+#include <ws2tcpip.h>
+#include <tlhelp32.h>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -68,11 +77,140 @@ static bool readMine(WinExecutor& exec, unsigned long long mine, std::string& go
     return true;
 }
 
+// 이 시험이 띄운 프로세스와 그 하위 프로세스(브라우저·Electron 은 창을 하위 프로세스가 가질 수 있다).
+static std::set<DWORD> family(DWORD root) {
+    std::set<DWORD> out{root};
+    for (bool grew = true; grew;) {
+        grew = false;
+        const HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (s == INVALID_HANDLE_VALUE) break;
+        PROCESSENTRY32W e{}; e.dwSize = sizeof(e);
+        for (BOOL more = Process32FirstW(s, &e); more; more = Process32NextW(s, &e))
+            if (out.count(e.th32ParentProcessID) && out.insert(e.th32ProcessID).second) grew = true;
+        CloseHandle(s);
+    }
+    return out;
+}
+
+// 암호 칸 시험(#126 범위 0-1): exe 를 args 로 띄워, 그 프로세스의 창을 제품의 전면화로 앞으로 가져와 제품의 창 읽기로 읽는다.
+// 알려진 글이 읽힐 때까지(최대 60초) 다시 읽고, 어느 읽기에도 암호 값이 없어야 통과다. 읽은 글은 찍지 않는다.
+static bool secretCheck(WinExecutor& exec, const char* kind, const std::wstring& exe, const std::wstring& args) {
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) { std::printf("  [secret:%s] 실행 파일이 없어 확인하지 못함\n", kind); return false; }
+    std::wstring cmd = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { std::printf("  [secret:%s] 띄우지 못함\n", kind); return false; }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    bool known = false, leaked = false; int reads = 0; std::string why = "창이 뜨지 않음";
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!known && std::chrono::steady_clock::now() < end) {
+        Sleep(1500);
+        const auto mine = family(pi.dwProcessId);
+        const WinInfo* w = nullptr;
+        const auto wins = openWindows();
+        for (const auto& i : wins) if (mine.count(i.w.pid)) { w = &i; break; }
+        if (!w) continue;
+        exec.run(pc::Action::Focus, windowTarget(w->w));  // 사용자가 보던 창이 되게 제품의 전면화로 앞으로
+        std::string got;
+        if (!readMine(exec, w->w.handle, got, why)) continue;
+        ++reads;
+        known = got.find(utf8(kReadText)) != std::string::npos;
+        leaked = leaked || got.find(utf8(kSecret)) != std::string::npos;
+    }
+    const bool ok = known && !leaked;
+    std::printf("  [secret:%s] 암호 칸 읽기: %s (읽기 %d회, 알려진 글 %s, 암호 값 %s%s)\n", kind, ok ? "통과" : "실패", reads, known ? "있음" : "없음", leaked ? "있음" : "없음", known ? "" : (", " + why).c_str());
+    // 정리: 이 시험이 띄운 프로세스와 그 하위 프로세스만. 창을 닫고, 10초 안에 끝나지 않으면 끝낸다
+    for (const auto& i : openWindows()) if (family(pi.dwProcessId).count(i.w.pid)) PostMessageW(reinterpret_cast<HWND>(i.w.handle), WM_CLOSE, 0, 0);
+    const auto rest = family(pi.dwProcessId);
+    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0)
+        for (DWORD p : rest) if (const HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, p)) { TerminateProcess(h, 1); CloseHandle(h); }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return ok;
+}
+
+static bool secretChecks(WinExecutor& exec, const std::string& which) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / ("suzune-secret-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir / "ext", ec);
+    const std::string text = utf8(kReadText), secret = utf8(kSecret);
+    std::ofstream(dir / "pw.html", std::ios::binary) << "<!doctype html><meta charset=\"utf-8\"><title>Suzune secret test</title><p>" << text
+        << "</p><label>암호 <input type=\"password\" value=\"" << secret << "\" autocomplete=\"off\"></label>";
+    std::ofstream(dir / "ext" / "package.json", std::ios::binary) << R"({"name":"suzune-secret-test","publisher":"suzune","version":"0.0.1","engines":{"vscode":"^1.70.0"},"main":"./extension.js","activationEvents":["onStartupFinished"]})";
+    std::ofstream(dir / "ext" / "extension.js", std::ios::binary) << "const vscode = require('vscode');\nexports.activate = () => { vscode.window.showInputBox({ password: true, value: '" << secret
+        << "', title: '" << text << "', prompt: '" << text << "', ignoreFocusOut: true }); };\n";
+    bool ok = true;
+    if (which.find("edge") != std::string::npos) {
+        wchar_t edge[MAX_PATH] = L""; DWORD n = sizeof(edge);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe", nullptr, RRF_RT_REG_SZ, nullptr, edge, &n) != ERROR_SUCCESS) edge[0] = 0;
+        std::wstring url = L"file:///" + (dir / "pw.html").wstring();
+        for (auto& c : url) if (c == L'\\') c = L'/';
+        ok = secretCheck(exec, "edge", edge, L"--user-data-dir=\"" + (dir / "edge").wstring() + L"\" --no-first-run --no-default-browser-check --disable-sync --new-window \"" + url + L"\"") && ok;
+    }
+    if (which.find("vscode") != std::string::npos) {
+        std::wstring code = wide(env("SUZUNE_PC_VSCODE"));
+        if (code.empty()) {
+            wchar_t local[MAX_PATH] = L"";
+            GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+            code = std::wstring(local) + L"\\Programs\\Microsoft VS Code\\Code.exe";
+        }
+        ok = secretCheck(exec, "vscode", code, L"--user-data-dir \"" + (dir / "vsc").wstring() + L"\" --extensions-dir \"" + (dir / "vscx").wstring() + L"\" --extensionDevelopmentPath=\"" + (dir / "ext").wstring() +
+                                               L"\" --new-window --skip-welcome --skip-release-notes --disable-workspace-trust --disable-telemetry") && ok;
+    }
+    Sleep(1000);
+    fs::remove_all(dir, ec);  // 임시 프로필까지 지운다. 남은 프로세스가 잡고 있으면 남는다(임시 폴더)
+    return ok;
+}
+
+// 출처 열기 시험(#126 범위 0-5): 제품의 openUrl 로 로컬 주소를 열고, 기본 브라우저가 그 주소를 실제로 불러오는지(요청이 오는지) 본다.
+static bool sourceCheck(bool closeNew) {
+    WSADATA wsa; if (WSAStartup(MAKEWORD(2, 2), &wsa)) return false;
+    const SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); int len = sizeof(a);
+    if (l == INVALID_SOCKET || bind(l, reinterpret_cast<sockaddr*>(&a), sizeof(a)) || listen(l, 4) || getsockname(l, reinterpret_cast<sockaddr*>(&a), &len)) { std::printf("  [source] 시험 서버를 열지 못함\n"); return false; }
+    const std::string path = "/suzune-source-test-" + std::to_string(GetCurrentProcessId());
+    const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + path;
+    std::set<unsigned long long> before;
+    for (const auto& i : openWindows()) before.insert(i.w.handle);
+    const bool opened = openUrl(url);
+    bool hit = false;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+    while (opened && !hit && std::chrono::steady_clock::now() < end) {
+        fd_set r; FD_ZERO(&r); FD_SET(l, &r); timeval t{1, 0};
+        if (select(0, &r, nullptr, nullptr, &t) <= 0) continue;
+        const SOCKET c = accept(l, nullptr, nullptr);
+        if (c == INVALID_SOCKET) continue;
+        char buf[2048]; const int n = recv(c, buf, sizeof(buf) - 1, 0);
+        const std::string req = n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+        hit = req.rfind("GET " + path + " ", 0) == 0;
+        const std::string body = hit ? "<!doctype html><meta charset=\"utf-8\"><title>Suzune source test</title><p>스즈네 출처 열기 시험 페이지야. 이 탭은 닫아도 돼.</p>" : "";
+        const std::string res = std::string(hit ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+        send(c, res.data(), static_cast<int>(res.size()), 0);
+        closesocket(c);
+    }
+    closesocket(l); WSACleanup();
+    std::printf("  [source] 출처 주소 기본 브라우저로 열기: %s (열기 %s, 요청 %s)\n", opened && hit ? "통과" : "실패", opened ? "됨" : "안 됨", hit ? "받음" : "없음");
+    if (closeNew) {  // CI 전용: 시험 전에 없던 창을 닫는다
+        Sleep(2000);
+        for (const auto& i : openWindows()) if (!before.count(i.w.handle)) PostMessageW(reinterpret_cast<HWND>(i.w.handle), WM_CLOSE, 0, 0);
+    }
+    return opened && hit;
+}
+
 struct Case { const char* kind; std::vector<std::string> names; };
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--test-window") return testWindow();
     const bool list = argc > 1 && std::string(argv[1]) == "--list";
+    // --extra: 암호 칸·출처 열기 시험(환경 변수로 고른 것)만 한다. 개발 PC 에서 예고한 창만 열 때
+    const bool extraOnly = argc > 1 && std::string(argv[1]) == "--extra";
+    if (extraOnly || !env("SUZUNE_PC_SECRET").empty() || !env("SUZUNE_PC_SOURCE").empty()) {
+        WinExecutor exec;
+        int bad = 0;
+        if (!env("SUZUNE_PC_SECRET").empty() && !secretChecks(exec, env("SUZUNE_PC_SECRET"))) ++bad;
+        if (!env("SUZUNE_PC_SOURCE").empty() && !sourceCheck(env("SUZUNE_PC_SOURCE") == "close")) ++bad;
+        if (extraOnly) { std::printf(bad ? "pcwin_live_tests --extra: %d failures\n" : "pcwin_live_tests --extra ok\n", bad); return bad ? 1 : 0; }
+        if (bad) { std::printf("pcwin_live_tests: 암호 칸·출처 열기 %d failures\n", bad); return 1; }
+    }
     const auto apps = startApps();
     int packaged = 0;
     for (const auto& a : apps) packaged += a.packaged;

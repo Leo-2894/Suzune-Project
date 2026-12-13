@@ -329,6 +329,11 @@ inline bool belongs(const WinInfo& i, const pc::Target& t) {
     return !i.path.empty() && lowerW(i.path) == lowerW(wide(t.path));
 }
 
+// 출처 주소를 기본 브라우저로 연다(/api/open, Issue #121 ④). 주소 검사(검색 결과로 받은 http(s) 주소만)는 부르는 쪽(openSource)이 한다.
+inline bool openUrl(const std::string& u) {
+    return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide(u).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+}
+
 // 창의 글자를 접근성 정보(UI Automation)로 한 번 읽는다. 그림·화면 캡처는 쓰지 않는다. 암호 칸(IsPassword)은 이름·값·하위 요소 모두 읽지 않는다.
 // 요소 수·시간·글 양에 상한을 둔다. 컨트롤 보기 순서(문서 순서)로 이름, 값, 문서·편집 칸의 본문을 모은다.
 // shortcut: 요소마다 프로세스 간 호출을 해서 큰 웹 문서는 상한(요소 3000개·5초)에서 끊긴다. 느리면 CacheRequest 로 묶는다.

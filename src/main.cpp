@@ -275,7 +275,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             }
         } else if (r.method == "POST" && r.path == "/api/open") {  // 출처 주소 누르기(Issue #121 ④). 이 실행의 검색 결과로 받은 주소만 기본 브라우저로 연다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
-            else if (openSource(cmd, r.body, [](const std::string& u) { ShellExecuteW(nullptr, L"open", shell::widen(u).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }))
+            else if (openSource(cmd, r.body, [](const std::string& u) { pcwin::openUrl(u); }))
                 respond(s, 200, json, R"({"ok":true})");
             else respond(s, 400, json, R"({"ok":false,"error":"검색 결과로 받은 주소만 열 수 있어."})");
         } else if (r.method == "POST" && r.path == "/avatar/portrait") {  // 그림은 이 고정 경로 하나로만 나간다. 요청에서 파일 이름·경로를 받지 않는다
