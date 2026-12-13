@@ -4,7 +4,9 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <fstream>
 #include "../src/stt.hpp"
+#include "../src/voiceinput.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -90,6 +92,20 @@ int main() {
         Pcm back(p.size() + 10); CHECK(f.read(back.data(), back.size()) == p.size());
         stt::FileSource bad(tmp / fs::u8path("없음.wav")); CHECK(!bad.open().empty());
         fs::remove(w, ec);
+    }
+    {   // VO-13: 받아쓰기 모델이 없으면 마이크를 열지 않고 설치를 안내한다. 설치 위치는 사용자 폴더 아래, 환경 변수가 있으면 그 폴더(설치 안 함)
+        voiceinput::Listener l(tmp);
+        l.use(voiceinput::locate(L"", (tmp / L"빈 로컬").wstring()));
+        CHECK(!l.engine().present() && !l.engine().fixed && l.engine().dir == tmp / L"빈 로컬" / L"Suzune" / L"whisper");
+        const stt::Heard h = l.listen("");
+        CHECK(!h.ok && !h.modelCalled && h.why.find("설치") != std::string::npos && !l.busy());
+        const fs::path dev = tmp / L"엔진";
+        fs::create_directories(dev / L"Release"); fs::create_directories(dev / L"models");
+        { std::ofstream(dev / L"Release" / L"whisper-cli.exe") << "x"; std::ofstream(dev / L"models" / L"ggml-base.bin") << "x"; }
+        const voiceinput::Engine e = voiceinput::locate(dev.wstring(), L"C:\\무시");
+        CHECK(e.fixed && e.present() && e.modelName == "base");
+        { std::ofstream(dev / L"models" / L"ggml-small.bin") << "x"; }
+        CHECK(voiceinput::at(dev, false).modelName == "small");  // 둘 다 있으면 small
     }
     std::error_code ec; fs::remove_all(tmp, ec);
     if (failures) { std::printf("stt_tests: %d failures\n", failures); return 1; }

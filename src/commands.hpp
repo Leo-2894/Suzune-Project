@@ -37,6 +37,7 @@ inline const std::vector<Command>& commandTable() {
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
         {"/cal", {"/보정"}, "지금 캐릭터의 보정 대화 창을 열어(추가한 캐릭터만, ChatGPT 연결 필요). 한 회차 10문항, 호출 약 12회.", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
+        {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). 마이크 단추나 Ctrl+Alt+M 과 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
         {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -481,6 +482,11 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
         ctx.dub.cancel();
         return stopped(sys("⚠ 최근 대화 맥락(메모리에 있는 최근 메시지)을 지워. 대화 원문은 저장하지 않아서 앱을 다시 실행해도 맥락은 사라져. 저장한 기억은 지우지 않아(`/mem clear`로 지워).\n"
                    "정말 지우려면 바로 다음 입력으로 `확인`이라고만 보내. 다른 입력이나 명령은 취소야."));
+    }
+    if (n == "/mic") {  // 누르고 말하기(Issue #126): 화면이 듣기를 시작한다. 모델을 부르지 않는다
+        ChatResult r = sys("듣는 중이야. 말해 줘.");
+        r.mic = true;
+        return r;
     }
     if (n == "/cal") {  // 보정 대화(Issue #81)는 화면의 창에서 진행한다. 여기서는 모델을 부르지 않는다
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);

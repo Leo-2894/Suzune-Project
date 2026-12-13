@@ -138,6 +138,12 @@ int main() {
         const std::string all = debugMarkdown(ctx); size_t marks = 0;
         for (size_t p = all.find("- 음성 입력"); p != std::string::npos; p = all.find("- 음성 입력", p + 1)) ++marks;
         CHECK(marks == 2);  // 음성 턴 둘에만 있고 타이핑한 턴에는 음성 줄이 없다
+        // VO-16: /mic 은 /cm 에 보이고, 화면에 듣기를 시작하게 할 뿐 모델을 부르지 않는다
+        CHECK(has(cmText(), "/mic") && has(cmText(), "/말하기"));
+        const size_t turns = ctx.turns.size();
+        ChatResult mic = handleInput(mock, ctx, "/mic");
+        CHECK(mic.ok && mic.system && mic.mic && ctx.turns.size() == turns);
+        CHECK(handleInput(mock, ctx, "/말하기").mic);
     }
 
     // ---- PC-03·PC-10: 대화 경로. 대화로 쓴 승인은 승인이 아니고, 제안 줄은 화면·맥락·/debug 에 없고, 호출 수는 그대로다 ----
