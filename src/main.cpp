@@ -123,6 +123,7 @@ struct CharacterHost {
     std::shared_ptr<voiceinput::Listener> listener;  // 누르고 말하기(Issue #126). 임시 폴더를 알 수 없으면 없다
     struct Stt { std::mutex mu; std::shared_ptr<voiceinstall::Installer> installer; std::atomic<long long> speedMs{-1}; };
     std::shared_ptr<Stt> stt = std::make_shared<Stt>();  // 받아쓰기 모델 설치(사용자가 확인한 뒤에만)
+    std::shared_ptr<voiceinput::MicHotkey> micKey = std::make_shared<voiceinput::MicHotkey>();  // 앱 창이 등록한 음성 입력 단축키(창이 없으면 빈 값)
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
 };
 
@@ -218,7 +219,9 @@ std::string sttJson(const CharacterHost& host) {
     const voiceinput::Engine e = host.listener->engine();
     std::lock_guard<std::mutex> lk(host.stt->mu);
     const long long speed = host.stt->speedMs;
-    std::string s = std::string("{\"ok\":true,\"offer\":") + (e.fixed || e.dir.empty() ? "false" : "true") + ",\"installed\":" + (e.present() ? "true" : "false") + ",\"model\":\"" + e.modelName +
+    std::string key, keyNote;
+    { std::lock_guard<std::mutex> kl(host.micKey->m); key = host.micKey->name; keyNote = host.micKey->note; }
+    std::string s = std::string("{\"ok\":true,\"hotkey\":\"") + jsonEscape(key) + "\",\"hotkeyNote\":\"" + jsonEscape(keyNote) + "\",\"offer\":" + (e.fixed || e.dir.empty() ? "false" : "true") + ",\"installed\":" + (e.present() ? "true" : "false") + ",\"model\":\"" + e.modelName +
                     "\",\"speedMs\":" + std::to_string(speed) + ",\"slow\":" + (e.modelName == "small" && speed > voiceinput::kSlowMs ? "true" : "false") + ",\"path\":\"" + jsonEscape(e.dir.u8string()) + "\"";
     for (const char* m : {"small", "base"})
         s += std::string(",\"") + m + "\":{\"download\":" + std::to_string(voiceinstall::downloadBytes(voiceinstall::whisperFiles(m))) + ",\"installed\":" + std::to_string(voiceinstall::whisperInstalledBytes(m)) + "}";
@@ -400,7 +403,9 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             else if (r.body == "stop") { host.listener->stop(); respond(s, 200, json, R"({"ok":true})"); }
             else if (r.body != "start") respond(s, 400, json, R"({"ok":false,"error":"start 또는 stop 만 받아."})");
             else {
+                std::printf("음성 입력: 듣기 시작\n"); std::fflush(stdout);  // 실행 기록(받아쓴 글은 남기지 않는다)
                 const stt::Heard h = host.listener->listen(cmd.info.persona);  // 힌트는 캐릭터 이름(받아쓰기가 이름을 맞게 쓰도록)
+                std::printf("음성 입력: 듣기 끝(%s, %lld ms)\n", h.ok ? "받아씀" : "보내지 않음", h.recordMs); std::fflush(stdout);
                 respond(s, 200, json, std::string("{\"ok\":") + (h.ok ? "true" : "false") + ",\"text\":\"" + jsonEscape(h.text) + "\",\"why\":\"" + jsonEscape(h.why) +
                                       "\",\"recordMs\":" + std::to_string(h.recordMs) + ",\"transcribeMs\":" + std::to_string(h.transcribeMs) + "}");
             }
@@ -528,7 +533,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
-    std::string chatgptDir, whisperInstallRun, sttFile, sttHint;
+    std::string chatgptDir, whisperInstallRun, sttFile, sttHint, micHotkey = voiceinput::kDefaultMicHotkey;
     bool checkWebSearch = false, calFake = false, pcFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
@@ -571,6 +576,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
+        else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
@@ -1204,9 +1210,11 @@ static int run(int argc, char** argv) {
     const auto fmLink = std::make_shared<fmwin::Link>();  // /fm: 서버 스레드와 앱 창을 잇는다
     const CharacterStatus who{chosen.choose ? std::string() : chosen.character.id, chosen.choose ? std::string() : chosen.character.name, chosen.note, chosen.choose, !cmd->blocked.empty()};
     const PersonaState shownPersona = chosen.choose ? PersonaState() : persona;  // 고르기 전에는 인격 오류가 아니다
-    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
-        const std::string fmNote = fmwin::note(*fmLink);
-        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, overlayNote.empty() || fmNote.empty() ? overlayNote + fmNote : overlayNote + " · " + fmNote, cmd->memory.view().state, who,
+    const std::function<std::string()> status = [modeName, shownPersona, who, avatar, cmd, overlayNote, fmLink, micKey = host->micKey, conn = host->conn] {  // 단축키를 등록하지 못한 안내는 한 줄에 모은다
+        std::string keyNotes = overlayNote;
+        std::string micNote; { std::lock_guard<std::mutex> lk(micKey->m); micNote = micKey->note; }
+        for (const std::string& n : {fmwin::note(*fmLink), micNote}) if (!n.empty()) keyNotes += (keyNotes.empty() ? "" : " · ") + n;
+        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, keyNotes, cmd->memory.view().state, who,
                           conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true, static_cast<long>(chatgpt::requestCounter().load()));
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
@@ -1249,6 +1257,7 @@ static int run(int argc, char** argv) {
         shell::Options shellOptions;
         shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey; shellOptions.fmFocusHotkey = fmFocusHotkey;
         shellOptions.fm.link = fmLink;
+        shellOptions.micHotkey = micHotkey; shellOptions.mic = host->micKey;
         shellOptions.created = [window](HWND h) { *window = h; };
         shellOptions.fm.overlayShown = [&statusOverlay] { return statusOverlay.wanted(); };
         shellOptions.fm.showOverlay = [&statusOverlay](bool on) { if (on) statusOverlay.show(); else statusOverlay.hide(); };

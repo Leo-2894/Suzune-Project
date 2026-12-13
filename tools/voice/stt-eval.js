@@ -57,6 +57,42 @@ function pad(speech, room, beforeMs, afterMs) {
   return out;
 }
 
+// 갑자기 나는 생활 소리(R1-1). 조용한 방에서 누른 뒤 나는 소리라 방 소음 재기에 들어가지 않는다. 같은 씨앗이면 같은 소리다.
+function rng(seed) { let s = seed; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; }
+const gauss = (r) => { let u = 0; for (let i = 0; i < 6; i++) u += r(); return (u - 3) * 1.41; };
+const ms = (v) => Math.round(RATE * v / 1000);
+function door(len, r) {  // 문 닫는 소리 두 번: 50ms 만에 잦아드는 넓은 띠 잡음과 낮은 울림
+  const o = new Float32Array(ms(len));
+  for (const h of [ms(300), ms(1800 + r() * 2000)]) for (let i = 0; i < ms(400) && h + i < o.length; i++) { const t = i / RATE; o[h + i] += 0.25 * Math.exp(-t / 0.05) * gauss(r) + 0.18 * Math.exp(-t / 0.12) * Math.sin(2 * Math.PI * 90 * t); }
+  return o;
+}
+function typing(len, r) {  // 빠른 타자: 15ms 딸깍이 40~90ms 간격
+  const o = new Float32Array(ms(len));
+  for (let at = ms(100); at < o.length; at += ms(55 + r() * 50)) for (let i = 0; i < ms(15) && at + i < o.length; i++) o[at + i] += 0.27 * Math.exp(-i / 60) * gauss(r);
+  return o;
+}
+function chewing(len, r) {  // 씹는 소리: 60~120ms 거친 잡음 덩어리가 0.5초쯤마다
+  const o = new Float32Array(ms(len)); let prev = 0;
+  for (let at = ms(200); at < o.length; at += ms(400 + r() * 200)) { const n = ms(60 + r() * 60); for (let i = 0; i < n && at + i < o.length; i++) { prev = 0.6 * prev + gauss(r); o[at + i] += 0.08 * Math.sin(Math.PI * i / n) * prev; } }
+  return o;
+}
+const atLevel = (s, rms16) => { const k = rms16 / 32768 / (rms(s.filter((v) => v)) || 1); return Float32Array.from(s, (v) => v * k); };  // 소리 난 부분의 RMS(16비트 값)
+const join = (...parts) => { const o = new Float32Array(parts.reduce((a, p) => a + p.length, 0)); let k = 0; for (const p of parts) { o.set(p, k); k += p.length; } return o; };
+const under = (s, room) => Float32Array.from(s, (v, i) => v + room[i % room.length]);
+// 조용한 방 0.6초 뒤 8초 동안 나는 소리. 부엌 소리는 DEMAND DKITCHEN 의 그릇·수저 소리 구간. 거실(DLIVING)은 사람 목소리가 섞인 구간이 있어 뺀다
+function burstNegatives(kitchen, quietRoom) {
+  const out = {}, r = rng(11);
+  const sounds = { door: door(8000, r), typing: typing(8000, r), chewing: chewing(8000, r) };
+  for (let k = 0; k < 4; k++) sounds['kitchen' + k] = kitchen.slice(ms(20000 + k * 40000), ms(28000 + k * 40000));
+  for (const [name, s] of Object.entries(sounds)) for (const level of [300, 1000]) out[`quiet-then-${name}-${level}`] = under(join(new Float32Array(ms(600)), atLevel(s, level)), quietRoom);
+  return out;
+}
+// 그 소리 뒤에 이어 한 말: 조용 0.6초 → 문·타자 1.5초(RMS 1000) → 말 → 조용 1.5초
+function afterBurst(speech, kind, quietRoom) {
+  const r = rng(kind === 'door' ? 21 : 22), s = kind === 'door' ? door(1700, r).slice(0, ms(1500)) : typing(1500, r);
+  return under(join(new Float32Array(ms(600)), atLevel(s, 1000), speech, new Float32Array(ms(1500))), quietRoom);
+}
+
 const normalize = (t) => String(t).normalize('NFC').toLowerCase().replace(/[\s.,!?~"'“”‘’()[\]{}:;·…\-]/g, '');
 
 function cer(ref, hyp) {  // 글자 단위 편집 거리 / 정답 글자 수
@@ -101,10 +137,11 @@ function main(argv) {
   };
   const quietRoom = noise.living.map((v) => v * 0.1);  // 조용한 방: 거실 소음을 20dB 낮춘 것
   const save = (name, s) => { const p = path.join(clips, name + '.wav'); fs.writeFileSync(p, wav16(s)); return p; };
-  const results = { sentences: [], negatives: [], shorts: [], requests: [] };
+  const results = { sentences: [], negatives: [], shorts: [], afterNoise: [], requests: [] };
 
   // 문장 묶음(VO-03 A 몫)
-  pickFleurs(fs.readFileSync(arg('tsv'), 'utf8'), count).forEach((r, i) => {
+  const picked = pickFleurs(fs.readFileSync(arg('tsv'), 'utf8'), count);
+  picked.forEach((r, i) => {
     const speech = readWav(fs.readFileSync(path.join(arg('fleurs'), r.file)));
     const kind = i % 2 === 0 ? 'quiet' : i % 4 === 1 ? 'living' : 'kitchen';
     const room = kind === 'quiet' ? quietRoom : noise[kind];
@@ -118,16 +155,25 @@ function main(argv) {
 
   // 지어낸 문장(VO-04): 말이 없는 녹음은 보내지 않아야 한다
   const negs = { silence: new Float32Array(RATE * 6), 'quiet-room': quietRoom.slice(0, RATE * 6), living: noise.living.slice(0, RATE * 6), 'living-loud': noise.living.slice(0, RATE * 6).map((v) => v * 6),
-                 kitchen: noise.kitchen.slice(RATE * 5, RATE * 11), 'kitchen-loud': noise.kitchen.slice(RATE * 5, RATE * 11).map((v) => v * 4), 'kitchen-2': noise.kitchen.slice(RATE * 15, RATE * 21).map((v) => v * 3) };
+                 kitchen: noise.kitchen.slice(RATE * 5, RATE * 11), 'kitchen-loud': noise.kitchen.slice(RATE * 5, RATE * 11).map((v) => v * 4), 'kitchen-2': noise.kitchen.slice(RATE * 15, RATE * 21).map((v) => v * 3),
+                 ...burstNegatives(noise.kitchen, quietRoom) };
   for (const [k, s] of Object.entries(negs)) { const got = runClip(exe, save('neg-' + k, s)); results.negatives.push({ name: k, sent: !!got.ok, modelCalled: !!got.modelCalled, text: got.text || '', why: got.why || '' }); }
+
+  // 갑자기 난 소리 뒤에 이어 한 말은 받아써 보내야 한다(R1-1). 남녀 한 문장씩 × 문·타자
+  for (const r of [picked.find((p) => p.gender === 'MALE'), picked.find((p) => p.gender === 'FEMALE')].filter(Boolean)) for (const kind of ['door', 'typing']) {
+    const name = `after-${kind}-${r.gender === 'MALE' ? 'm' : 'f'}`;
+    const got = runClip(exe, save(name, afterBurst(readWav(fs.readFileSync(path.join(arg('fleurs'), r.file))), kind, quietRoom)));
+    const e = cer(r.text, got.text || '');
+    results.afterNoise.push({ name, kind, sent: !!got.ok, chars: e.chars, edits: e.edits, text: got.text || '', why: got.why || '' });
+  }
 
   // 짧은 대답(확인 질문)과 음성 부탁(VO-14)
   const speechDir = arg('speech'); const lines = [];
   if (speechDir && fs.existsSync(speechDir)) for (const f of fs.readdirSync(speechDir).filter((x) => x.endsWith('.wav')).sort()) {
     const s = readWav(fs.readFileSync(path.join(speechDir, f))), base = f.replace(/\.wav$/, '');
-    if (base.startsWith('short-')) for (const kind of ['quiet', 'kitchen']) {
-      const body = kind === 'quiet' ? s : mix(s, noise.kitchen, 15);
-      const got = runClip(exe, save(base + '-' + kind, pad(body, quietRoom, 500, 1200)));
+    if (base.startsWith('short-')) for (const kind of ['quiet', 'kitchen', 'door', 'typing']) {
+      const clip = kind === 'quiet' ? pad(s, quietRoom, 500, 1200) : kind === 'kitchen' ? pad(mix(s, noise.kitchen, 15), quietRoom, 500, 1200) : afterBurst(s, kind, quietRoom);
+      const got = runClip(exe, save(base + '-' + kind, clip));
       results.shorts.push({ name: base, kind, sent: !!got.ok, text: got.text || '', why: got.why || '' });
     }
     if (base.startsWith('req-')) {
@@ -143,6 +189,7 @@ function main(argv) {
   process.stdout.write(report(results, true));
 }
 
+const KIND = { quiet: '조용한 방', kitchen: '부엌 소음 15dB', door: '문 닫는 소리 뒤', typing: '타자 소리 뒤' };
 function report(r, numbersOnly = false) {
   const pct = (v) => (v * 100).toFixed(1) + '%';
   const sum = (rows) => { const c = rows.reduce((a, x) => a + x.chars, 0), e = rows.reduce((a, x) => a + x.edits, 0); return c ? e / c : 0; };
@@ -153,10 +200,12 @@ function report(r, numbersOnly = false) {
        ` · 남 ${pct(sum(r.sentences.filter((x) => x.gender === 'MALE')))} · 여 ${pct(sum(r.sentences.filter((x) => x.gender === 'FEMALE')))}\n`;
   s += '\n| 말 없는 녹음 | 보냄 | 모델 호출 |\n|---|---|---|\n' + r.negatives.map((x) => `| ${x.name} | ${x.sent ? '예(실패)' : '아니오'} | ${x.modelCalled ? '예' : '아니오'} |`).join('\n') + '\n';
   if (r.shorts.length) s += '\n| 짧은 대답 | 조건 | 보냄 |' + (numbersOnly ? '' : ' 받아쓴 글 |') + '\n|---|---|---|' + (numbersOnly ? '' : '---|') + '\n' +
-    r.shorts.map((x) => `| ${x.name} | ${x.kind === 'quiet' ? '조용한 방' : '부엌 소음 15dB'} | ${x.sent ? '예' : '아니오(실패)'} |` + (numbersOnly ? '' : ` ${x.text} |`)).join('\n') + '\n';
+    r.shorts.map((x) => `| ${x.name} | ${KIND[x.kind]} | ${x.sent ? '예' : '아니오(실패)'} |` + (numbersOnly ? '' : ` ${x.text} |`)).join('\n') + '\n';
+  if (r.afterNoise && r.afterNoise.length) s += '\n| 소리 뒤 이어 한 말 | 보냄 | 오류/글자 |\n|---|---|---|\n' +
+    r.afterNoise.map((x) => `| ${x.name} | ${x.sent ? '예' : '아니오(실패)'} | ${x.edits}/${x.chars} |`).join('\n') + '\n';
   if (!numbersOnly) s += '\n## 문장별 글\n' + r.sentences.map((x) => `- ${x.name} 정답: ${x.ref}\n  받아씀: ${x.hyp}${x.why ? ' (' + x.why + ')' : ''}`).join('\n') + '\n';
   return s;
 }
 
-module.exports = { readWav, wav16, mix, pad, cer, normalize, pickFleurs };
+module.exports = { readWav, wav16, mix, pad, cer, normalize, pickFleurs, burstNegatives, afterBurst };
 if (require.main === module) main(process.argv.slice(2));

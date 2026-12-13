@@ -1,7 +1,24 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { readWav, wav16, mix, pad, cer, pickFleurs } = require('./stt-eval');
+const { readWav, wav16, mix, pad, cer, pickFleurs, burstNegatives, afterBurst } = require('./stt-eval');
+
+test('조용한 방 뒤 갑작 소음 녹음: 처음 0.6초는 조용하고, 소리는 정한 크기이며, 매번 같다', () => {
+  const kitchen = Float32Array.from({ length: 16000 * 200 }, (_, i) => Math.sin(i * 0.37) * 0.02 * (i % 4000 < 800 ? 1 : 0));
+  const room = Float32Array.from({ length: 16000 }, (_, i) => Math.sin(i * 1.3) * 0.0015);
+  const a = burstNegatives(kitchen, room), b = burstNegatives(kitchen, room);
+  const rms = (s) => Math.sqrt(s.reduce((x, v) => x + v * v, 0) / s.length) * 32768;
+  assert.strictEqual(Object.keys(a).length, 14);
+  for (const [k, s] of Object.entries(a)) {
+    assert.strictEqual(s.length, 16000 * 8.6, k);
+    assert.ok(rms(s.slice(0, 9600)) < 60, k);  // 방 소음만
+    assert.deepStrictEqual(s, b[k]);
+  }
+  const speech = Float32Array.from({ length: 16000 }, (_, i) => Math.sin(i / 7) * 0.3);
+  const p = afterBurst(speech, 'door', room);
+  assert.strictEqual(p.length, 16000 * (0.6 + 1.5 + 1 + 1.5));
+  assert.ok(rms(p.slice(9600, 9600 + 8000)) > 300);  // 말 앞에 소리가 난다
+});
 
 test('글자 오류율은 공백·문장부호를 빼고 글자 단위로 센다', () => {
   assert.deepStrictEqual(cer('메모장 열어 줘', '메모장 열어줘.'), { edits: 0, chars: 6 });

@@ -144,6 +144,13 @@ int main() {
         ChatResult mic = handleInput(mock, ctx, "/mic");
         CHECK(mic.ok && mic.system && mic.mic && ctx.turns.size() == turns);
         CHECK(handleInput(mock, ctx, "/말하기").mic);
+        // 권고 2: 말로 한 "확인"은 맥락 초기화·기억 삭제 확인으로 받지 않는다(타이핑한 "확인"만)
+        handleInput(mock, ctx, "/reset");
+        ChatResult spoken = handleInput(mock, ctx, "확인", VoiceNote{true, 600, 300});
+        CHECK(ctx.resets.empty() && has(spoken.text, "말로 한"));
+        handleInput(mock, ctx, "/reset");
+        handleInput(mock, ctx, "확인");
+        CHECK(ctx.resets.size() == 1);  // 타이핑한 확인은 그대로 된다
     }
 
     // ---- PC-03·PC-10: 대화 경로. 대화로 쓴 승인은 승인이 아니고, 제안 줄은 화면·맥락·/debug 에 없고, 호출 수는 그대로다 ----

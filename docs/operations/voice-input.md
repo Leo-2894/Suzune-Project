@@ -4,9 +4,14 @@ Issue #126 범위 1, 제품 명세 SZ-16. 말로 한 번 부탁하면 이 PC에�
 
 ## 쓰는 법
 
-- 입력 칸 옆 **MIC** 단추, 전역 단축키 **Ctrl+Alt+M**(다른 앱을 쓰는 중이나 투명 모드에서도), 또는 `/mic`(`/말하기`).
+- 입력 칸 옆 **MIC** 단추, 전역 단축키 **Ctrl+Alt+J**(다른 앱을 쓰는 중이나 투명 모드에서도), 또는 `/mic`(`/말하기`).
+  - 단축키는 자체 앱 창에서만 등록한다. `--mic-hotkey=<조합>`으로 바꾼다(조합 규칙은 [상태 오버레이의 단축키](status-overlay.md#단축키)와 같다).
+  - 다른 프로그램이 그 조합을 이미 쓰면 등록하지 못한다. 그때는 화면 위 안내 줄(일반·투명 모드)과 MIC 단추 툴팁에 이유와 대신 쓸 방법(MIC 단추, `/mic`, `--mic-hotkey`)이 보이고, 단추 이름에서 단축키가 빠진다.
+  - 처음 기본값은 `Ctrl+Alt+M`이었으나 사용자 PC에서 다른 프로그램이 쓰고 있어(등록 오류 1409, Issue #48의 `/fm`과 같은 이유) `Ctrl+Alt+J`로 바꿨다(PR #128 2라운드).
 - 누르면 "듣는 중"이 보인다. 말하고 잠깐(약 0.9초) 조용히 있으면 멈추고 받아쓴다. 다시 누르면 듣기를 멈춘다.
 - 받아쓴 글은 입력 칸에 보인 뒤 그대로 대화로 보낸다. 말소리가 없었거나(약 6초) 받아쓴 글이 지어낸 문장으로 보이면 보내지 않고 "못 들었어"를 보인다. 한 번에 최대 15초를 듣는다.
+- 말소리는 "방 소음보다 큰 소리 + 목소리(성대가 떠는 80~400Hz 주기)가 든 조각 3개(약 90ms) 이상"으로 본다. 누른 뒤 문 닫는 소리·타자·씹는 소리처럼 주기가 없는 소리가 나면 말로 보지 않고 버린 뒤 계속 듣는다. 그 뒤에 이어 한 말은 받아쓴다. 누른 뒤 켜진 선풍기·청소기처럼 1.5초 넘게 이어지는 소리는 새 방 소음으로 다시 잰다.
+  - 한계: 타자 소리 바로 뒤의 아주 짧은 대답("응")은 Whisper가 받아쓰지 못해 "못 들었어. 다시 말해 줘."가 될 수 있다(이 PC 시험 12개 중 1개). 사람 목소리가 섞인 소음(TV·이웃 말소리)은 말로 볼 수 있다.
 - `/`로 시작하는 말로 받아써져도 명령으로 실행하지 않는다(앞에 `/`를 하나 더 붙여 대화로 보낸다).
 - 음성으로 들어온 부탁의 PC 작업(앱 실행·창 전면화·창 읽기)은 **항상 승인 칸**을 거친다. "승인", "응"이라고 말해도 승인이 아니다. 웹 검색은 타이핑과 같은 규칙(#121)이다.
 - `/debug` 기록에는 음성 턴에만 "음성 입력: 예", 녹음 길이, 받아쓰기 시간(ms)이 더해진다.
@@ -17,7 +22,7 @@ Issue #126 범위 1, 제품 명세 SZ-16. 말로 한 번 부탁하면 이 PC에�
 
 | 모델 | 받는 양 | 설치 후 | 설치 중 여유 공간 | 비고 |
 |---|---|---|---|---|
-| small(권장) | 약 496MB | 약 510MB | 540MB | 이 PC 기준 FLEURS 한국어 16문장 CER 9.8% |
+| small(권장) | 약 496MB | 약 510MB | 540MB | FLEURS 한국어 CER: A 16문장 10.4%, A·B 32문장 약 10%. 남성 목소리는 15~18%로 여성(약 4%)보다 높다 |
 | base(가벼움) | 약 156MB | 약 170MB | 200MB | 빠르지만 정확도가 낮다 |
 
 - 위치: `%LOCALAPPDATA%\Suzune\whisper` (`Release\whisper-cli.exe`, `models\ggml-<모델>.bin`, `speed-ms.txt`). 받는 곳은 whisper.cpp 공식 릴리스(GitHub)와 Hugging Face, 해시는 [THIRD_PARTY](../../THIRD_PARTY.md)에 있다. 앱 설치 파일은 커지지 않는다.
@@ -34,7 +39,8 @@ Issue #126 범위 1, 제품 명세 SZ-16. 말로 한 번 부탁하면 이 PC에�
 
 - `SUZUNE_WHISPER_DIR=<폴더>`: 설치 대신 이 폴더의 엔진을 쓴다(설치 화면은 고정 폴더라 설치를 권하지 않는다).
 - `SUZUNE_VOICE_FILE=<16kHz 단일 채널 16비트 WAV>`: 마이크 대신 이 파일을 실제 시간으로 넣는다(CI·시험용).
+- 실행 기록(표준 출력): `음성 입력 단축키 <조합> 등록`(못 하면 표준 오류에 안내), 단축키를 누르면 `음성 입력 단축키: 화면에 듣기 시작을 알림`, 듣기마다 `음성 입력: 듣기 시작`·`음성 입력: 듣기 끝(받아씀|보내지 않음, ms)`. 받아쓴 글은 남기지 않는다.
 - `suzune.exe --stt-file-run=<wav> [--stt-hint=<이름>]`: 앱과 같은 듣기·거르기·받아쓰기를 한 번 하고 JSON 한 줄(`ok`, `text`, `why`, `recordMs`, `transcribeMs`, `modelCalled`)을 낸다. 모델이 없으면 종료 코드 2.
 - `suzune.exe --voice-install-run=whisper|whisper-base`: 동의 화면 없이 설치만 한다(CI 전용).
-- `node tools/voice/stt-eval.js --exe <suzune.exe> --fleurs <FLEURS ko_kr test 폴더> --tsv <test.tsv> --demand <DEMAND 폴더> [--speech <make-speech.ps1 출력>] --out <폴더> [--count 16]`: 글자 오류율 표, 말 없는 녹음(조용함·생활 소음)이 보내지지 않는지, 짧은 대답이 남는지를 `results.md`·`results.json`에 쓴다. `--speech`가 있으면 `--task-eval-run`용 `task-input.tsv`(분류 `음성`/`음성-소음`)도 만든다.
+- `node tools/voice/stt-eval.js --exe <suzune.exe> --fleurs <FLEURS ko_kr test 폴더> --tsv <test.tsv> --demand <DEMAND 폴더> [--speech <make-speech.ps1 출력>] --out <폴더> [--count 16]`: 글자 오류율 표, 말 없는 녹음(조용함·생활 소음, 조용한 방 뒤 갑자기 나는 문·타자·씹는·부엌 소리)이 보내지지 않는지, 짧은 대답과 그런 소리 뒤에 이어 한 말이 보내지는지를 `results.md`·`results.json`에 쓴다. `--speech`가 있으면 `--task-eval-run`용 `task-input.tsv`(분류 `음성`/`음성-소음`)도 만든다.
 - `powershell -NoProfile -File tools\voice\make-speech.ps1 -List tools\voice\speech.tsv -Out <폴더>`: Windows 한국어 음성(SAPI)으로 시험 문장 녹음을 만든다(스피커로 소리 내지 않음).

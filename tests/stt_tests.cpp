@@ -7,6 +7,8 @@
 #include <fstream>
 #include "../src/stt.hpp"
 #include "../src/voiceinput.hpp"
+#include "../src/overlay_model.hpp"
+#include "../src/fm.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -17,6 +19,15 @@ static void noise(Pcm& p, int ms, double rms) { std::normal_distribution<double>
 static void voice(Pcm& p, int ms, double rms, double room = 60) {  // 말 비슷한 소리: 떨리는 음 + 방 소음
     std::normal_distribution<double> d(0, room);
     for (int i = 0; i < stt::kRate * ms / 1000; ++i) { const double t = static_cast<double>(i) / stt::kRate; p.push_back(static_cast<int16_t>(rms * 1.414 * std::sin(2 * 3.14159 * (180 + 40 * std::sin(2 * 3.14159 * 4 * t)) * t) + d(rng))); }
+}
+static void bang(Pcm& p, int ms, double peak) {  // 문 닫는 소리: 갑자기 커졌다 50ms 만에 잦아드는 넓은 띠 잡음, 그 뒤 조용
+    std::normal_distribution<double> d(0, 1), room(0, 50);
+    for (int i = 0; i < stt::kRate * ms / 1000; ++i) p.push_back(static_cast<int16_t>(std::clamp(peak * std::exp(-i / (0.05 * stt::kRate)) * d(rng) + room(rng), -32000.0, 32000.0)));
+}
+static void typing(Pcm& p, int ms) {  // 빠른 타자 소리: 15ms 딸깍이 40~90ms 간격(30ms 조각마다 커서 말처럼 이어진다)
+    std::normal_distribution<double> d(0, 1), room(0, 50); std::uniform_int_distribution<int> gap(640, 1440);
+    const size_t end = p.size() + static_cast<size_t>(stt::kRate) * ms / 1000; size_t next = p.size() + 1600;
+    while (p.size() < end) { const size_t at = p.size(); const double k = at >= next && at < next + 240 ? 9000 * std::exp(-static_cast<double>(at - next) / 60) : 0; p.push_back(static_cast<int16_t>(std::clamp(k * d(rng) + room(rng), -32000.0, 32000.0))); if (at >= next + 240) next = at + static_cast<size_t>(gap(rng)); }
 }
 struct PcmSource : stt::Source {
     Pcm pcm; size_t at = 0; std::string fail;
@@ -41,6 +52,28 @@ int main() {
         Pcm hiss; noise(hiss, 7000, 40); CHECK(!run(hiss).modelCalled);
         Pcm room; noise(room, 7000, 450); CHECK(!run(room).modelCalled && calls == 0);  // 시끄러운 방(고른 잡음)도 말이 아니다
         CHECK(run(quiet).recordMs <= 6100);  // 말이 없으면 정한 시간에 포기한다
+    }
+    // ---- VO-04(R1-1): 조용하다가 갑자기 나는 소리(문·타자)와 중간에 켜진 고른 소음은 말이 아니다 ----
+    {
+        const int before = calls;
+        Pcm door; noise(door, 600, 50); bang(door, 2000, 8000); bang(door, 4000, 8000);
+        CHECK(!run(door).modelCalled);
+        Pcm keys; noise(keys, 600, 50); typing(keys, 8000);
+        CHECK(!run(keys).modelCalled);
+        Pcm fan; noise(fan, 600, 50); noise(fan, 8000, 450);  // 누른 뒤 켜진 선풍기·청소기
+        CHECK(!run(fan).modelCalled && calls == before);
+        // 소음 뒤에 이어 한 말은 버리지 않는다: 녹음은 말 끝까지 이어지고 말 구간이 받아쓰기로 간다
+        size_t got = 0;
+        const stt::Transcribe size = [&](const fs::path& wav, std::string&) { got = (fs::file_size(wav) - 44) / 2; return std::string("메모장 열어 줘"); };
+        for (int k = 0; k < 2; ++k) {
+            Pcm after; noise(after, 600, 50); if (k == 0) bang(after, 1500, 8000); else typing(after, 1500);
+            const size_t speechAt = after.size(); voice(after, 1500, 3000, 50); noise(after, 2000, 50);
+            PcmSource s; s.pcm = after; const stt::Heard h = stt::listen(s, size, tmp);
+            CHECK(h.ok && h.recordMs * stt::kRate / 1000 > static_cast<long long>(speechAt) + stt::kRate * 3 / 2);
+            CHECK(got >= static_cast<size_t>(stt::kRate) * 3 / 2);  // 말 1.5초가 다 들어간다
+        }
+        Pcm yes; noise(yes, 600, 50); bang(yes, 1500, 8000); voice(yes, 200, 3000, 50); noise(yes, 2000, 50);  // 소음 뒤 "응"
+        PcmSource s; s.pcm = yes; CHECK(stt::listen(s, size, tmp).ok);
     }
     // ---- 말 구간: 짧은 대답 한 음절도 들어오고, 말이 끝나면 멈추고, 녹음은 받아쓴 직후 지운다(VO-02) ----
     {
@@ -117,6 +150,17 @@ int main() {
         CHECK(e.fixed && e.present() && e.modelName == "base");
         { std::ofstream(dev / L"models" / L"ggml-small.bin") << "x"; }
         CHECK(voiceinput::at(dev, false).modelName == "small");  // 둘 다 있으면 small
+    }
+    {   // VO-02(R1-2): 단축키를 등록하지 못하면 이유와 대신 쓸 방법(MIC 단추, /mic, 바꾸는 법)을 화면 안내로 남긴다
+        const std::string taken = voiceinput::micHotkeyNote("Ctrl+Alt+M", "", 1409);
+        CHECK(taken.find("Ctrl+Alt+M") != std::string::npos && taken.find("다른 프로그램") != std::string::npos);
+        for (const std::string& n : {taken, voiceinput::micHotkeyNote("Ctrl+Alt+M", "", 5), voiceinput::micHotkeyNote("Ctrl+Q+", "키가 없어.", 0)})
+            CHECK(n.find("MIC 단추") != std::string::npos && n.find("/mic") != std::string::npos && n.find("--mic-hotkey=") != std::string::npos);
+        CHECK(voiceinput::micHotkeyNote("Ctrl+Alt+M", "", 5).find("오류 5") != std::string::npos);
+        CHECK(voiceinput::micHotkeyNote("Ctrl+Q+", "키가 없어.", 0).find("키가 없어.") != std::string::npos);
+        CHECK(std::string(voiceinput::kDefaultMicHotkey) == "Ctrl+Alt+J");  // 사용자 PC 에서 Ctrl+Alt+M 은 이미 쓰인다(1409)
+        overlay::Hotkey k; std::string why; CHECK(overlay::parseHotkey(voiceinput::kDefaultMicHotkey, k, why) && k.vk == 'J');  // 앱 창이 등록할 수 있는 조합
+        CHECK(std::string(voiceinput::kDefaultMicHotkey) != fm::kDefaultHotkey && std::string(voiceinput::kDefaultMicHotkey) != overlay::kDefaultHotkey);  // 앱의 다른 단축키와 겹치지 않는다
     }
     std::error_code ec; fs::remove_all(tmp, ec);
     if (failures) { std::printf("stt_tests: %d failures\n", failures); return 1; }

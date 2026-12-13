@@ -142,6 +142,18 @@ private:
 
 // 설치 직후 이 PC 의 받아쓰기 속도를 잰다: 3초짜리 말 비슷한 소리를 한 번 받아쓴 시간(ms). 실패하면 -1.
 // 기준(docs/operations/voice-input.md): small 이 kSlowMs 를 넘으면 base 를 권한다.
+// 전역 단축키(자체 앱 창에서만 등록). 다른 프로그램이 이미 쓰면 등록하지 못하고, 그 이유와 대신 쓸 방법을 화면 안내로 보인다(R1-2).
+// Ctrl+Alt+M 은 사용자 PC 에서 다른 프로그램이 쓰고 있어(1409, Issue #48 에서도 같은 이유로 /fm 기본값을 바꿨다) J 로 정했다
+constexpr const char* kDefaultMicHotkey = "Ctrl+Alt+J";
+struct MicHotkey { std::mutex m; std::string name, note; };  // 등록한 조합(못 했으면 빈 값)과 화면 안내
+// why 가 있으면 조합을 알 수 없는 경우, 없으면 RegisterHotKey 실패(error 는 GetLastError)
+inline std::string micHotkeyNote(const std::string& combo, const std::string& why, unsigned long error) {
+    const std::string head = !why.empty() ? "음성 입력 단축키 조합(" + combo + ")을 알 수 없어 등록하지 않았어: " + why
+                           : error == 1409 ? "음성 입력 단축키 " + combo + " 는 다른 프로그램이 이미 쓰고 있어 등록하지 못했어."
+                           : "음성 입력 단축키 " + combo + " 를 등록하지 못했어(오류 " + std::to_string(error) + ").";
+    return head + " MIC 단추나 /mic 로 말할 수 있고, --mic-hotkey=<조합> 으로 단축키를 바꿀 수 있어.";
+}
+
 constexpr long long kSlowMs = 4000;
 inline long long measureMs(const fs::path& cli, const fs::path& model, const fs::path& temp) {
     std::vector<int16_t> s;

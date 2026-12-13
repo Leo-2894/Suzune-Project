@@ -72,7 +72,10 @@ jobs:
           node tools/voice/stt-eval.js --exe build/suzune.exe --fleurs "$env:VOICE_DATA\fleurs\test" --tsv "$env:VOICE_DATA\test.tsv" --demand "$env:VOICE_DATA\demand" --out $out --count 8
           $r = Get-Content -Raw -Encoding UTF8 "$out\results.json" | ConvertFrom-Json
           $sent = @($r.negatives | Where-Object { $_.sent })
-          if ($sent.Count) { throw "말 없는 녹음 $($sent.Count)개가 보내졌어" }
+          if ($sent.Count) { throw "말 없는 녹음 $($sent.Count)개가 보내졌어: $($sent.name -join ', ')" }
+          if (@($r.negatives | Where-Object { $_.name -like 'quiet-then-*' }).Count -lt 14) { throw '조용한 방 뒤 갑작 소음 녹음이 빠졌어' }  # R1-1
+          $lost = @($r.afterNoise | Where-Object { -not $_.sent })
+          if (@($r.afterNoise).Count -lt 4 -or $lost.Count) { throw "소리 뒤 이어 한 말을 보내지 않았어: $($lost.name -join ', ')" }
           $chars = ($r.sentences | Measure-Object chars -Sum).Sum; $edits = ($r.sentences | Measure-Object edits -Sum).Sum
           "CER $([math]::Round(100 * $edits / $chars, 1))% ($($r.sentences.Count)문장)"
           if ($edits / $chars -gt 0.15) { throw '글자 오류율이 15% 를 넘어' }
@@ -102,3 +105,22 @@ jobs:
           $after = @(Get-ChildItem $env:TEMP -Filter 'suzune-voice-*' -ErrorAction SilentlyContinue).Count
           if ($after -ne $before) { throw '녹음 파일이 남았어' }
           'PC 밖 연결 0, 남은 녹음 0'
+      - name: 단축키에서 듣기까지(R1-2) - 자체 앱 창에 Ctrl+Alt+J 를 보내고 실행 기록으로 확인
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SUZUNE_VOICE_FILE = Join-Path $env:RUNNER_TEMP 'stt-eval\clips\ab-01.wav'
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--persona=garam', '--port=18766' -PassThru -RedirectStandardOutput key.log -RedirectStandardError key.err
+          $log = { (Get-Content -Raw -Encoding UTF8 key.log -ErrorAction SilentlyContinue) + '' }
+          for ($i = 0; $i -lt 60 -and (& $log) -notmatch '음성 입력 단축키 Ctrl\+Alt\+J 등록'; $i++) { Start-Sleep -Milliseconds 500 }
+          if ((& $log) -notmatch '음성 입력 단축키 Ctrl\+Alt\+J 등록') { Get-Content -Encoding UTF8 key.err; Stop-Process -Id $p.Id; throw '단축키를 등록하지 못했어' }
+          Add-Type -Namespace K -Name I -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
+          $press = { foreach ($k in 0x11, 0x12, 0x4A) { [K.I]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x4A, 0x12, 0x11) { [K.I]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } }
+          for ($i = 0; $i -lt 8 -and (& $log) -notmatch '음성 입력: 듣기 시작'; $i++) { Start-Sleep -Seconds 3; & $press }  # 화면이 다 뜨기 전에 누르면 알림이 버려진다
+          for ($i = 0; $i -lt 60 -and (& $log) -notmatch '음성 입력: 듣기 끝'; $i++) { Start-Sleep -Milliseconds 500 }
+          Stop-Process -Id $p.Id
+          $text = & $log
+          ($text -split "`n" | Where-Object { $_ -match '음성 입력' }) -join "`n"
+          if ($text -notmatch '음성 입력 단축키: 화면에 듣기 시작을 알림') { throw '단축키가 앱에 오지 않았어' }
+          if ($text -notmatch '음성 입력: 듣기 시작') { throw '단축키를 눌렀지만 듣기가 시작되지 않았어' }
+          if ($text -notmatch '음성 입력: 듣기 끝\(받아씀') { throw '단축키로 시작한 듣기가 받아쓰지 못했어' }
