@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines } = require("../../web/app.js");
+const { chatLines, sourceBlock } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -16,4 +16,11 @@ test("대사가 있는 답, 시스템 안내, 실패는 전과 같다", () => {
   assert.deepStrictEqual(chatLines({ ok: false, error: "연결 안 됨" }, "스즈"), [["result failed", "실패", "연결 안 됨"]]);
   assert.deepStrictEqual(kinds({ ok: false }), ["result failed"]);
   assert.deepStrictEqual(kinds({ ok: true, reply: "응", notice: "기억함" }), ["assistant", "result"]);
+});
+
+test("웹 검색 답 아래에 검색어와 http(s) 출처만 보인다(Issue #121 ④ PC-09)", () => {
+  assert.deepStrictEqual(sourceBlock({ ok: true, reply: "맑아", sources: ["https://a.example/x", "javascript:alert(1)", "file:///C:/x", "http://b.example"], queries: ["서울 날씨", ""] }),
+    { queries: "검색어: 서울 날씨", urls: ["https://a.example/x", "http://b.example"] });
+  assert.strictEqual(sourceBlock({ ok: true, reply: "응" }), null);  // 검색이 아닌 답에는 없다
+  assert.deepStrictEqual(sourceBlock({ ok: false, error: "실패", queries: ["q"] }), { queries: "검색어: q", urls: [] });
 });

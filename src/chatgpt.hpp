@@ -630,6 +630,47 @@ inline std::vector<std::string> searchQueries(const std::string& body) {
     return out;
 }
 
+// 출처 주소로 보일 수 있는가: http(s) 이고, 공백·제어 문자·따옴표가 없고, 2048바이트 이하
+inline bool webAddress(const std::string& u) {
+    if (u.size() > 2048 || (u.rfind("https://", 0) != 0 && u.rfind("http://", 0) != 0) || u.size() <= 8) return false;
+    for (unsigned char c : u) if (c <= 0x20 || c == 0x7F || c == '"' || c == '<' || c == '>' || c == '\\') return false;
+    return true;
+}
+
+// 웹 검색(Issue #121 ④): 응답 원문에서 출처 주소를 나온 순서대로, 중복 없이 뽑는다.
+// 답 글의 인용(url_citation)과 검색 도구가 연 페이지·출처 목록을 본다. 형식이 맞지 않는 주소는 버린다.
+inline std::vector<std::string> searchSources(const std::string& body) {
+    std::vector<std::string> out;
+    auto add = [&](const json::Value* v) {
+        if (v && v->type == json::Value::Type::String && webAddress(v->s) && std::find(out.begin(), out.end(), v->s) == out.end()) out.push_back(v->s);
+    };
+    auto cites = [&](const json::Value* list) {
+        if (list && list->type == json::Value::Type::Array) for (const auto& a : list->items) if (a.str("type") == "url_citation") add(a.get("url"));
+    };
+    for (size_t lp = 0; lp < body.size();) {
+        size_t le = body.find('\n', lp); if (le == std::string::npos) le = body.size();
+        std::string line = body.substr(lp, le - lp); lp = le + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("data:", 0) != 0) continue;
+        json::Value ev;
+        if (!json::parse(line.substr(line.size() > 5 && line[5] == ' ' ? 6 : 5), ev)) continue;
+        const std::string type = ev.str("type");
+        if (type == "response.output_text.annotation.added") { if (const json::Value* a = ev.get("annotation"); a && a->str("type") == "url_citation") add(a->get("url")); continue; }
+        if (type != "response.output_item.done") continue;
+        const json::Value* item = ev.get("item");
+        if (!item) continue;
+        if (item->str("type") == "message") {
+            if (const json::Value* c = item->get("content"); c && c->type == json::Value::Type::Array) for (const auto& part : c->items) cites(part.get("annotations"));
+        } else if (item->str("type") == "web_search_call") {
+            if (const json::Value* act = item->get("action")) {
+                add(act->get("url"));
+                if (const json::Value* s = act->get("sources"); s && s->type == json::Value::Type::Array) for (const auto& x : s->items) add(x.get("url"));
+            }
+        }
+    }
+    return out;
+}
+
 // 화면에 낼 수 없는 제어 문자를 뺀다(줄바꿈·탭은 둔다)
 inline std::string printable(const std::string& s) {
     std::string o;
@@ -659,6 +700,22 @@ public:
     // 화면 자료가 든 대화 호출(Issue #121 ③). 대화 요청처럼 도구를 붙이지 않는다(웹 검색 꺼짐). 기억 후보는 버린다.
     ChatResult replyScreen(const std::string& input, const std::string& screen) override {
         ChatResult r = send(input, detectPersonaStrip(input), screen);
+        r.mem.clear(); r.memNo = 0;
+        return r;
+    }
+    // 웹 검색(Issue #121 ④): 공급자 내장 웹 검색 도구를 붙인 요청 한 번. 인격·기억·대화 맥락·화면 자료는 넣지 않고, 짧은 지시와 사용자의 이번 요청 글만 보낸다.
+    // 답의 작업·기억 줄은 떼지 않는다(이 글은 대화 호출의 웹 자료로만 쓰인다). 재시도하지 않는다.
+    ChatResult search(const std::string& request) override {
+        std::string raw;
+        ChatResult r = call(kSearchInstruction, "{\"role\":\"user\",\"content\":\"" + jsonEscape(request) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],", &raw);
+        if (!r.ok) return r;
+        r.sources = searchSources(raw); r.queries = searchQueries(raw);
+        if (r.sources.size() > kMaxSources) r.sources.resize(kMaxSources);
+        SecureZeroMemory(raw.data(), raw.size());
+        return r;
+    }
+    ChatResult replyWeb(const std::string& input, const std::string& web) override {
+        ChatResult r = send(input, detectPersonaStrip(input), web, true);
         r.mem.clear(); r.memNo = 0;
         return r;
     }
@@ -723,7 +780,7 @@ private:
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }
     // 응답 요청 한 번(대화·번역·생성 공통). input 은 input 배열의 내용, tools 는 비었거나 "tools":[...], 이다.
-    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string()) {
+    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr) {
         const std::string model = model_ ? model_() : std::string();
         if (model.empty()) return failed({"model_missing"});
         Fail f; std::string token;
@@ -735,12 +792,13 @@ private:
         if (r.status == 401) { auth_.invalidate(); f = httpFail("auth_expired", r); return failed(f); }  // 다음 요청에서 갱신한다. 이 요청은 다시 보내지 않는다
         if (r.status != 200) return failed(httpFail("http_error", r));
         if (onResponse) onResponse(r.body);
+        if (raw) *raw = r.body;
         std::string text; ResponseMeta meta;
         if (!readStream(r.body, r.status, text, meta, f)) return failed(f);
         text = printable(text); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
-    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string()) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool web = false) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         const std::string lang = answerLanguage(language ? language() : std::string());
@@ -762,7 +820,7 @@ private:
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
-        if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kScreenNote + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
+        if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape((web ? kWebNote : kScreenNote) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -780,7 +838,7 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!text.empty()) { history_.emplace_back("user", screen.empty() ? input : input + kScreenMark); history_.emplace_back("assistant", text); }  // 작업 줄만 온 답은 맥락에 넣지 않는다(chat.hpp 와 같다)
+            if (!text.empty()) { history_.emplace_back("user", screen.empty() ? input : input + (web ? kWebMark : kScreenMark)); history_.emplace_back("assistant", text); }  // 작업 줄만 온 답은 맥락에 넣지 않는다(chat.hpp 와 같다)
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();

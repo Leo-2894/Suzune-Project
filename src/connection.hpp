@@ -71,6 +71,17 @@ public:
         if (!p) return {false, failure()};
         return p->replyScreen(input, screen);
     }
+    // 웹 검색은 고른 공급자에게만 맡긴다. Ollama 는 지원하지 않는다고 답하고 다른 공급자로 바꾸지 않는다(규칙 8).
+    ChatResult search(const std::string& request) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->search(request);
+    }
+    ChatResult replyWeb(const std::string& input, const std::string& web) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->replyWeb(input, web);
+    }
     ChatResult translate(const std::string& korean) override {
         ChatProvider* p = current();
         if (!p) return {false, failure()};
