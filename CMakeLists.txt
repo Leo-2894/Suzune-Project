@@ -40,6 +40,7 @@ if(NOT EXISTS ${WEBVIEW2_DIR}/build/native/include/WebView2.h OR NOT EXISTS ${WE
 endif()
 
 add_executable(suzune WIN32 src/main.cpp)
+target_compile_options(suzune PRIVATE /bigobj)  # 헤더 하나짜리 앱이라 디버그 빌드(CI)에서 구역 수 상한(C1128)을 넘는다
 target_include_directories(suzune PRIVATE ${WEBVIEW2_DIR}/build/native/include)
 # /debug 파일에 적는 버전과 빌드 SHA. git 이 없거나 SHA 를 못 얻으면 정의하지 않고 코드가 "unknown" 을 쓴다. SHA 는 구성(configure) 시점 값이다.
 target_compile_definitions(suzune PRIVATE SUZUNE_VERSION="${PROJECT_VERSION}")
