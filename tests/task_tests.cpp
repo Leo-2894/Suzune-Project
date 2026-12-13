@@ -123,12 +123,12 @@ int main() {
         handleInput(mock, ctx, "모의작업 read 지금 창");
         handleInput(mock, ctx, "/cm");  // 명령도 다음 입력이다
         CHECK(ctx.tasks.list().back().status == Status::Expired);
-        ChatResult direct = handleInput(mock, ctx, "모의작업 launch 메모장");
+        ChatResult direct = handleInput(mock, ctx, "모의작업 launch 메모장 열어줘");
         CHECK(direct.ok && direct.taskJson.empty() && has(direct.notice, "작업 완료") && fake->runs == 1);
         ChatResult denied = handleInput(mock, ctx, "모의작업 format 디스크");
         CHECK(has(denied.notice, "동작 표에 없는") && fake->runs == 1);
         const std::string debug = debugMarkdown(ctx);
-        CHECK(!has(debug, "[task") && has(debug, "모의작업 launch 메모장"));  // 사용자 입력은 남고 제안 줄은 없다
+        CHECK(!has(debug, "[task") && has(debug, "모의작업 launch 메모장 열어줘"));  // 사용자 입력은 남고 제안 줄은 없다
 
         FakeHttp http; OllamaProvider live(http, [] { return std::string("fake-key"); }, PersonaState{});
         CommandContext c2; c2.tasks.use(std::make_shared<FakeExecutor>());
@@ -155,6 +155,24 @@ int main() {
             CHECK(b->propose("launch", "메모장", in, true).status == Status::Pending);
         }
         CHECK(fake->runs == 0);
+    }
+
+    // ---- PR #122 판정 참고 1: 앱 이름만 나온 잡담은 직접 부탁이 아니다(실행해 달라는 말이 있어야 한다) ----
+    {
+        auto b = fresh(fake);
+        for (const char* chat : {"어제 크롬으로 영화 봤어", "크롬 너무 무거워", "메모장에 적어 둔 거 있어", "크롬이 켜져 있네"}) {
+            const Task t = b->propose("launch", chat[0] == '\xEB' ? "메모장" : "크롬", chat, false);
+            CHECK(t.status == Status::Pending && t.origin == Origin::Model);
+        }
+        CHECK(fake->runs == 0);
+        for (const char* ask : {"크롬 열어", "크롬 켜줘", "크롬 좀 실행해 줘", ".크롬", "크롬 창 앞으로 가져와", "open chrome"})
+            CHECK(originOf(Action::Launch, ask[0] == 'o' ? "chrome" : "크롬", ask) == Origin::User);
+        CHECK(!asksToRun("크롬이 켜져 있네") && !asksToRun("메모장 좋아") && asksToRun("메모장 켜") && asksToRun("계산기 열어!"));
+        // PR #123 참고 A: 하지 말라는 말과 "앞으로(이제부터)"는 실행 부탁이 아니다
+        for (const char* s : {"메모장 열어주지 마", "크롬 켜지 마!", "계산기 실행하지 말아 줘", "앞으로 크롬은 내가 열게", "메모장 열지 말고 그냥 있어", "don't open chrome"})
+            CHECK(!asksToRun(s));
+        CHECK(asksToRun("크롬 창 앞으로 가져와 줘") && asksToRun("크롬 창 앞으로") && asksToRun("메모장 창 앞으로 와"));
+        CHECK(originOf(Action::Launch, "메모장", "메모장 열어주지 마") == Origin::Model);
     }
 
     // ---- PC-12 기반: 승인 칸은 투명 모드에서 숨기지 않고, 동작·대상을 읽을 수 있다 ----

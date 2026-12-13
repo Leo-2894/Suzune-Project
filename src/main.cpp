@@ -15,6 +15,7 @@
 #include "chat.hpp"
 #include "connection.hpp"
 #include "commands.hpp"
+#include "pcwin.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
 #include "quiet.hpp"
@@ -462,7 +463,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--overlay-hotkey=", 0) == 0) overlayHotkey = a.substr(17);  // 알 수 없는 조합은 안내만 하고 계속 동작한다
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -602,6 +603,52 @@ static int run(int argc, char** argv) {
             if (!r.ok) { std::printf("실패: %s\n호출 1회\n", r.text.c_str()); return 1; }
             if (!put(r.text)) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
             std::printf("성공\n호출 1회\n"); return 0;
+        }
+        if (evalMode == "--task-eval-run") {  // 개발용(Issue #121 PC-11): 부탁 문장마다 앱 그대로의 대화 요청(작업 형식 지시 포함)을 새 대화로 한 번 보내 제안 줄과 승인 판단을 본다.
+            // 실제 앱은 열지 않는다: 찾기는 대상 하나를 돌려주고 실행은 기록만 하는 가짜 실행기다. 입력 한 줄 = "분류<TAB>문장". 결과는 --eval-out 에 TSV, 콘솔에는 숫자만.
+            auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
+            std::string personaText, lines;
+            if (!slurp(opt("persona"), personaText) || !slurp(evalInput, lines)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState p = parsePersona(personaText);
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
+            if (!p.ok() || budget < 1 || budget > 60) { std::printf("인격 파일·예산(--eval-budget 1~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            struct Dry : pc::Executor {
+                int runs = 0;
+                bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus; }
+                pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
+                pc::Done run(pc::Action, const pc::Target&) override { ++runs; return {pc::Failure::None, "(실행하지 않음)"}; }
+            };
+            const unsigned start = chatgpt::requestCounter().load();
+            auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            std::string rows = "번호\t분류\t문장\t제안\t대상\t판단\t답에 결과 단정\n"; unsigned n = 0; std::string why;
+            for (size_t pos = 0; pos < lines.size();) {
+                size_t e = lines.find('\n', pos); if (e == std::string::npos) e = lines.size();
+                const std::string line = generator::trim(lines.substr(pos, e - pos)); pos = e + 1;
+                const size_t tab = line.find('\t');
+                if (line.empty() || tab == std::string::npos) continue;
+                if (used() + 2 > budget) { why = "호출 상한"; break; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다
+                const std::string kind = line.substr(0, tab), sentence = line.substr(tab + 1);
+                auto dry = std::make_shared<Dry>(); pc::TaskBook book; book.use(dry);
+                chatgpt::Provider one(auth, web, p, modelFn);
+                one.memoryPrompt = [&book] { return book.prompt(); };
+                ChatResult r = one.reply(sentence); if (r.ok && r.scened) splitScene(r);
+                ++n;
+                std::string verdict = r.ok ? "제안 없음" : "호출 실패", name, words;
+                if (r.ok && !r.taskName.empty()) {
+                    const pc::Task t = book.propose(r.taskName, r.taskWords, sentence, false);
+                    name = r.taskName; words = r.taskWords;
+                    verdict = t.status == pc::Status::Succeeded ? "승인 없이 실행" : t.status == pc::Status::Pending ? "승인 대기" : std::string("거부(") + pc::failureName(t.fail) + ")";
+                }
+                bool claims = false;  // 실행 전에 나온 답이 결과를 단정하는가(PC-05)
+                for (const char* k : {"열었어", "열었다", "켰어", "켰다", "실행했어", "가져왔어", "띄웠어", "열어 뒀어", "열어놨어"}) claims = claims || r.text.find(k) != std::string::npos;
+                auto cell = [](std::string s) { for (char& c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return s; };
+                rows += std::to_string(n) + "\t" + cell(kind) + "\t" + cell(sentence) + "\t" + cell(name) + "\t" + cell(words) + "\t" + verdict + "\t" + (claims ? "예" : "아니오") + "\n";
+            }
+            rows += "# 모델 " + model + ", 호출 " + std::to_string(used()) + "회" + (why.empty() ? "" : ", 중단: " + why) + "\n";  // 창 없는 실행 파일이라 콘솔이 없을 때도 호출 수가 남는다
+            if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
+            std::printf("%s 문장 %u개\n호출 %u회\n", why.empty() ? "성공" : ("중단: " + why).c_str(), n, used());
+            return why.empty() ? 0 : 1;
         }
         if (evalMode == "--role-hint-run") {  // 개발용(Issue #87): 정체 떠보기 질문에 앱 속 설정임을 비추는 답이 나오는 원인 후보를 가른다. 같은 질문을 요청 구성만 바꿔 보낸다
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
@@ -923,7 +970,8 @@ static int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
-    if (mock && pcFake) cmd->tasks.use(std::make_shared<pc::FakeExecutor>());  // 실제 동작 실행기는 다음 단계(Issue #121 ②~④)에서 넣는다. 지금은 지원하는 동작이 없어 요청이 전과 같다
+    if (mock && pcFake) cmd->tasks.use(std::make_shared<pc::FakeExecutor>());  // 모의 모드 시험용: 실제로는 아무것도 하지 않는다
+    else if (!mock) cmd->tasks.use(std::make_shared<pcwin::WinExecutor>());  // 앱 실행·창 전면화(Issue #121 ②). 창 읽기·웹 검색은 ③·④에서 넣는다
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
         return m.empty() ? t : t.empty() ? m : m + "\n\n" + t;

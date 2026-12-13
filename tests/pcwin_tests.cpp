@@ -1,0 +1,65 @@
+// 앱 실행·창 전면화(Issue #121 ②)의 이름 맞추기와 관리자 권한 판정. 앱을 실행하거나 창을 바꾸지 않는다.
+#include <cstdio>
+#include <string>
+#include <vector>
+#include "../src/pcwin.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+int main() {
+    using namespace pcwin;
+    // 줄임말 표: 한국어 이름·줄임말이 영어 표시 이름으로도 이어진다
+    const auto k = keysFor("크롬 창");
+    CHECK(k.size() > 1 && k[0] == "크롬" && std::find(k.begin(), k.end(), std::string("googlechrome")) != k.end());
+    CHECK(keysFor("Note Pad")[0] == "notepad" && keysFor("  ").empty());
+
+    // 한국어 Windows 와 영어 Windows 의 시작 메뉴(PC-06: 다른 언어의 PC 에서도 찾는다)
+    const std::vector<App> ko = {{"메모장", L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", L"", true}, {"Google Chrome", L"Chrome", L"C:\\P\\chrome.exe", false},
+                                 {"계산기", L"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", L"", true}, {"Chrome 원격 데스크톱", L"x", L"C:\\P\\remote.exe", false},
+                                 {"Visual Studio Code", L"vsc", L"C:\\U\\Code.exe", false}, {"Google Chrome", L"Chrome2", L"C:\\P\\chrome.exe", false}};
+    const std::vector<App> en = {{"Notepad", L"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe", L"C:\\Windows\\System32\\notepad.exe", false}, {"Microsoft Edge", L"MSEdge", L"C:\\E\\msedge.exe", false},
+                                 {"Calculator", L"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", L"", true}};
+    auto names = [](const std::vector<App>& v) { std::string s; for (const auto& a : v) s += a.name + "|"; return s; };
+    CHECK(names(matchApps("메모장", ko)) == "메모장|");
+    CHECK(names(matchApps("메모장", en)) == "Notepad|");
+    CHECK(names(matchApps("notepad", en)) == "Notepad|");
+    CHECK(names(matchApps("계산기", en)) == "Calculator|");
+    CHECK(names(matchApps("엣지", en)) == "Microsoft Edge|");
+    CHECK(names(matchApps("크롬", ko)) == "Google Chrome|");                 // 같은 실행 파일의 바로 가기 둘은 하나로, 이름이 같은 쪽만
+    CHECK(names(matchApps("chrome", ko)) == "Google Chrome|");
+    CHECK(names(matchApps("vscode", ko)) == "Visual Studio Code|");
+    CHECK(matchApps("원격", ko).size() == 1 && matchApps("없는앱", ko).empty());
+    CHECK(matchApps("크롬 원격", ko).empty());                                // 모르는 조합은 찾지 않는다(대상 없음)
+    CHECK(appPath(ko[0]) == "package:Microsoft.WindowsNotepad_8wekyb3d8bbwe!App" && appPath(ko[1]) == "C:\\P\\chrome.exe");
+
+    // 열린 창: 제목이나 실행 파일 이름으로
+    const std::vector<Win> wins = {{1, 10, "제목 없음 - 메모장", "notepad"}, {2, 20, "새 탭 - Google Chrome", "chrome"}, {3, 30, "README.md - Visual Studio Code", "code"},
+                                   {4, 40, "Untitled - Notepad", "notepad"}, {5, 50, "작업 관리자", "taskmgr", true}};
+    auto titles = [](const std::vector<Win>& v) { std::string s; for (const auto& w : v) s += std::to_string(w.handle); return s; };
+    CHECK(titles(matchWindows("메모장", wins)) == "14");
+    CHECK(titles(matchWindows("크롬", wins)) == "2");
+    CHECK(titles(matchWindows("vscode", wins)) == "3");
+    CHECK(titles(matchWindows("작업관리자", wins)) == "5" && matchWindows("작업관리자", wins)[0].elevated);
+    CHECK(matchWindows("없는창", wins).empty());
+    const pc::Target t = windowTarget(wins[1]);
+    CHECK(t.pid == 20 && t.window == 2 && t.title == "새 탭 - Google Chrome" && t.label == "새 탭 - Google Chrome (chrome)");
+    CHECK(clip(std::string(100, 'a') + "가나다", 101).size() == 100 + std::string("…").size());  // 글자 중간에서 자르지 않는다
+
+    // 관리자 권한 판정: Windows 기본 실행 파일의 매니페스트로 본다(작업 관리자는 autoElevate, 레지스트리 편집기는 highestAvailable, 메모장은 asInvoker)
+    wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring dir(sys);
+    CHECK(needsAdmin(dir + L"\\Taskmgr.exe") && needsAdmin(dir + L"\\..\\regedit.exe"));
+    CHECK(!needsAdmin(dir + L"\\notepad.exe") && !needsAdmin(dir + L"\\없는파일.exe"));
+
+    // 실행기가 지원하는 동작은 앱 실행·창 전면화뿐이다(창 읽기·웹 검색은 ③·④)
+    WinExecutor e;
+    CHECK(e.supports(pc::Action::Launch) && e.supports(pc::Action::Focus) && !e.supports(pc::Action::Read) && !e.supports(pc::Action::Search));
+    CHECK(e.find(pc::Action::Read, "x").fail == pc::Failure::Unsupported && e.run(pc::Action::Search, {}).fail == pc::Failure::Unsupported);
+    const std::string prompt = pc::instruction(e);
+    CHECK(prompt.find("launch") != std::string::npos && prompt.find("focus") != std::string::npos && prompt.find("read(") == std::string::npos);
+
+    if (failures) { std::printf("pcwin_tests: %d failures\n", failures); return 1; }
+    std::printf("pcwin_tests ok\n");
+    return 0;
+}

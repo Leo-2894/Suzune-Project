@@ -710,7 +710,7 @@ private:
             ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
             if (!one.ok) return one;
             splitMemory(one);  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
-            if (one.text.empty()) { ChatResult bad{false, "응답 형식 오류: 응답을 읽지 못했어."}; return bad; }
+            if (one.text.empty() && one.taskName.empty()) { ChatResult bad{false, "응답 형식 오류: 응답을 읽지 못했어."}; return bad; }  // 작업 줄만 온 답은 정상(PR #123 R1-1)
             return one;
         }, context);
         if (!res.ok) return res;
@@ -722,7 +722,8 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            history_.emplace_back("user", input); history_.emplace_back("assistant", text);
+            // shortcut: 작업 줄만 온 답(대사 없음)은 그 쌍을 맥락에 넣지 않는다. 빈 대사를 따라 하지 않게. 다음 답이 그 부탁을 기억하지 못한다
+            if (!text.empty()) { history_.emplace_back("user", input); history_.emplace_back("assistant", text); }
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = scened;

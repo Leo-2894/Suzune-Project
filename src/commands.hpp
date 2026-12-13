@@ -302,7 +302,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             r.meta.time = ctx.now();
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
             if (r.ok && r.scened) splitScene(r);
-            if (r.ok) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
+            if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
             std::lock_guard<std::mutex> lk(ctx.mu);
             ctx.turns.push_back(std::move(turn));

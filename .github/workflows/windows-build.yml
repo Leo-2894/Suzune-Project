@@ -32,7 +32,24 @@ jobs:
       - name: 빌드와 창 없는 시험
         shell: cmd
         run: .\build.cmd -LE window
+      # 앱 실행·창 전면화 시험(Issue #121 PC-06)의 Electron 앱: 이 CI 안에서만 설치하고 시작 메뉴에 바로 가기를 둔다.
+      - name: 시험용 Electron 앱 설치 (CI 안에서만)
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'electron-app'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          npm install --prefix $d --no-save --no-audit --no-fund electron@33.2.1
+          $exe = Join-Path $d 'node_modules\electron\dist\electron.exe'
+          if (-not (Test-Path $exe)) { throw 'electron.exe 없음' }
+          $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Suzune Electron Test.lnk'))
+          $link.TargetPath = $exe
+          $link.Save()
+          'SUZUNE_PC_ELECTRON=Suzune Electron Test' >> $env:GITHUB_ENV
       - name: 실제 창을 만드는 시험 (window)
         if: success() || failure()
         shell: cmd
+        env:
+          SUZUNE_PC_REQUIRE: win32,uwp,browser,electron
         run: ctest --test-dir build -L window --output-on-failure
