@@ -3,6 +3,7 @@
 // 대화 답 한 건(/api/chat)을 화면 줄 [종류, 이름, 글, 지문] 로 바꾼다. 창 없이 시험하려고 밖에 둔다(tools/web-check/app.test.js).
 function chatLines(j, who) {
   const out = [];
+  if (j.first && !j.system) out.push(["assistant", who, j.first]);  // 대화로 검색을 부탁했을 때 검색 전의 첫 답(#126 범위 0-2)
   if (j.ok && j.system) out.push(["result", "시스템 안내", j.reply]);
   else if (j.ok) { if (j.reply) out.push(["assistant", who, j.reply, j.scene]); }  // 대사 없이 작업만 온 답도 정상이다(PR #123 R2-1)
   else out.push(["result failed", "실패", j.error || "알 수 없는 오류"]);

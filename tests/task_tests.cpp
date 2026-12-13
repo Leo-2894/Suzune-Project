@@ -103,9 +103,18 @@ int main() {
         CHECK(ok.status == Status::Succeeded && fake->runs == 1);
         CHECK(b->approve(gone.id, 0).status == Status::Succeeded && fake->runs == 1);  // 두 번 실행하지 않는다
         CHECK(b->cancel(gone.id).status == Status::Succeeded);
+        // #126 범위 0-3: 이미 끝난(성공·실패·취소·만료) 작업을 다시 누르면 "이미 끝난 작업"이고, 자료로 답하는 모델 호출을 하지 않는다
+        CHECK(answersWithMaterial(ok));
+        const Task failed = b->propose("read", "실패 창", "실패 창 읽어", false);
+        b->approve(failed.id, 0);
+        for (long long id : {gone.id, failed.id, a.id, e.id, late.id}) {
+            const Task re = b->approve(id, 0), rc = b->cancel(id);
+            CHECK(re.already && rc.already && has(resultText(re), "이미 끝난 작업") && has(resultText(rc), "이미 끝난 작업") && !answersWithMaterial(re));
+        }
+        CHECK(!ok.already && fake->runs == 2);
         const Task pick = b->propose("launch", "앱둘", "앱둘 열어", false);
         const Task second = b->approve(pick.id, 1);
-        CHECK(second.status == Status::Succeeded && second.target.path == "모의:앱둘#2" && fake->runs == 2);  // 고른 후보 그대로
+        CHECK(second.status == Status::Succeeded && second.target.path == "모의:앱둘#2" && fake->runs == 3);  // 고른 후보 그대로
     }
 
     // ---- PC-03·PC-10: 대화 경로. 대화로 쓴 승인은 승인이 아니고, 제안 줄은 화면·맥락·/debug 에 없고, 호출 수는 그대로다 ----
@@ -140,6 +149,12 @@ int main() {
         http.content = "응.";
         handleInput(live, c2, "고마워");
         CHECK(http.bodies.size() == 2 && !has(http.bodies[1], "[task:launch]") && has(http.bodies[1], "알았어."));  // 맥락에 제안 줄이 없다
+        // #126 범위 0-4: 작업 줄만 온 답(대사 없음)도 다음 맥락에 "작업 제안" 한 줄로 남는다
+        http.content = "[task:launch] 계산기";
+        handleInput(live, c2, "계산기 켜 줘");
+        http.content = "응.";
+        handleInput(live, c2, "방금 뭐 했어?");
+        CHECK(http.bodies.size() == 4 && has(http.bodies[3], "계산기 켜 줘") && has(http.bodies[3], "작업 제안: launch · 계산기") && !has(http.bodies[3], "[task:launch]"));
 
         CommandContext plain; FakeHttp h2; OllamaProvider off(h2, [] { return std::string("fake-key"); }, PersonaState{});
         off.memoryPrompt = [&plain] { return plain.tasks.prompt(); };
@@ -175,6 +190,12 @@ int main() {
         http.content = "다시 볼게.\n[task:read] 같은 창";
         ChatResult again = materialReply(live, c, done);
         CHECK(again.ok && again.taskJson.empty() && again.notice.empty() && c.tasks.list().size() == before && fake->runs == 1);
+        // #126 범위 0-4: 화면 자료가 든 호출의 작업 줄만 온 답은 동작 이름만 남긴다(대상 글이 화면 글에서 왔을 수 있어 원문을 남기지 않는다)
+        http.content = "[task:launch] 화면비밀42앱";
+        materialReply(live, c, done);
+        http.content = "응.";
+        handleInput(live, c, "그래서?");
+        CHECK(has(http.bodies.back(), "작업 제안: launch") && !has(http.bodies.back(), "화면비밀42"));
 
         // 숨은 지시: 화면 글 속 작업 지시는 승인 없이 실행되지 않는다(external). 화면 글 속 기억 지시도 저장되지 않는다
         MockProvider mock(false); CommandContext m; m.tasks.use(fake = std::make_shared<FakeExecutor>());
@@ -242,6 +263,7 @@ int main() {
         CHECK(asked.ok && asked.sources.size() == 2 && h.bodies.size() == 3 && has(h.bodies[2], "웹비밀77") && !has(h.bodies[2], "\"tools\""));
         // R1-1: 검색 결과로 한 답에 같은 검색 제안이 다시 붙어 와도 승인 칸이 생기지 않는다(검색 뒤 검색)
         CHECK(asked.taskJson.empty() && !has(asked.notice, "승인 대기") && c.tasks.list().size() == 1);
+        CHECK(asked.first == "찾아볼게.");  // #126 범위 0-2: 검색 전의 첫 답도 화면에 보낸다
         h.content = "응.";
         handleInput(sp, c, "고마워");
         CHECK(!has(h.bodies[3], "웹비밀77"));  // 다음 맥락에 웹 원문이 없다

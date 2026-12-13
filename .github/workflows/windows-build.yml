@@ -47,9 +47,24 @@ jobs:
           $link.TargetPath = $exe
           $link.Save()
           'SUZUNE_PC_ELECTRON=Suzune Electron Test' >> $env:GITHUB_ENV
+      # 암호 칸 시험(Issue #126 범위 0-1)의 VS Code: 공식 압축본을 이 CI 안에서만 받아 풀고, 받은 파일의 해시를 로그에 남긴다. Edge 는 이미지에 있다.
+      - name: 시험용 VS Code 받기 (CI 안에서만)
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'vscode.zip'
+          Invoke-WebRequest -Uri 'https://update.code.visualstudio.com/latest/win32-x64-archive/stable' -OutFile $zip
+          "vscode.zip SHA256 $((Get-FileHash $zip -Algorithm SHA256).Hash)"
+          $d = Join-Path $env:RUNNER_TEMP 'vscode'
+          tar -xf $zip -C (New-Item -ItemType Directory -Force $d).FullName
+          $exe = Join-Path $d 'Code.exe'
+          if (-not (Test-Path $exe)) { throw 'Code.exe 없음' }
+          "SUZUNE_PC_VSCODE=$exe" >> $env:GITHUB_ENV
       - name: 실제 창을 만드는 시험 (window)
         if: success() || failure()
         shell: cmd
         env:
           SUZUNE_PC_REQUIRE: win32,uwp,browser,electron
-        run: ctest --test-dir build -L window --output-on-failure
+          SUZUNE_PC_SECRET: edge,vscode
+          SUZUNE_PC_SOURCE: close
+        run: ctest --test-dir build -L window --output-on-failure -V  # -V: 통과해도 [secret:]·[source] 줄을 남긴다(읽은 글은 찍지 않고 글자 수·판정만 찍는다)

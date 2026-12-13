@@ -94,9 +94,9 @@ add_test(NAME pcwin_tests COMMAND pcwin_tests)
 set_tests_properties(pcwin_tests PROPERTIES TIMEOUT 60)
 # 실제 앱 실행·창 전면화(Issue #121 PC-06). 시작 메뉴의 앱을 실제로 열고, 연 창만 닫는다. 시험 전부터 열려 있던 앱은 건드리지 않고 건너뛴다.
 add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
-target_link_libraries(pcwin_live_tests PRIVATE ole32 shell32 user32 dwmapi userenv)
+target_link_libraries(pcwin_live_tests PRIVATE ole32 shell32 user32 dwmapi userenv advapi32 ws2_32)
 add_test(NAME pcwin_live_tests COMMAND pcwin_live_tests)
-set_tests_properties(pcwin_live_tests PROPERTIES TIMEOUT 240)
+set_tests_properties(pcwin_live_tests PROPERTIES TIMEOUT 420)
 # 캐릭터 목록·선택·전환·분리. 임시 폴더의 팩과 가짜 HTTP 계층만 쓴다(다시 시작 검사는 이 검사 실행 파일을 새 프로세스로 띄운다).
 add_executable(character_tests tests/character_tests.cpp)
 target_compile_definitions(character_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")

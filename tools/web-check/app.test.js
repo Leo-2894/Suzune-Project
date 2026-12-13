@@ -18,6 +18,13 @@ test("대사가 있는 답, 시스템 안내, 실패는 전과 같다", () => {
   assert.deepStrictEqual(kinds({ ok: true, reply: "응", notice: "기억함" }), ["assistant", "result"]);
 });
 
+test("대화로 검색을 부탁하면 검색 전의 첫 답이 검색 결과로 한 답보다 먼저 보인다(#126 범위 0-2)", () => {
+  assert.deepStrictEqual(chatLines({ ok: true, first: "찾아볼게.", reply: "맑아", notice: "작업 완료: 웹 검색" }, "스즈"),
+    [["assistant", "스즈", "찾아볼게."], ["assistant", "스즈", "맑아", undefined], ["result", "시스템 안내", "작업 완료: 웹 검색"]]);
+  assert.deepStrictEqual(kinds({ ok: false, first: "찾아볼게.", error: "검색 실패" }), ["assistant", "result failed"]);
+  assert.deepStrictEqual(kinds({ ok: true, system: true, first: "x", reply: "안내" }), ["result"]);  // 시스템 안내에는 붙이지 않는다
+});
+
 test("웹 검색 답 아래에 검색어와 http(s) 출처만 보인다(Issue #121 ④ PC-09)", () => {
   assert.deepStrictEqual(sourceBlock({ ok: true, reply: "맑아", sources: ["https://a.example/x", "javascript:alert(1)", "file:///C:/x", "http://b.example"], queries: ["서울 날씨", ""] }),
     { queries: "검색어: 서울 날씨", urls: ["https://a.example/x", "http://b.example"] });
