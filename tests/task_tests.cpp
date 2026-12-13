@@ -170,6 +170,11 @@ int main() {
         CHECK(http.bodies.size() == 3 && !has(http.bodies[2], "화면비밀42") && has(http.bodies[2], "화면 자료를 읽고 답함") && has(http.bodies[2], "요약이야."));
         const std::string debug = debugMarkdown(c);
         CHECK(!has(debug, "화면비밀42") && has(debug, "[화면 자료: 앱: 모의.exe"));  // /debug 에는 앱과 글자 수만
+        // R1-1: 읽기 뒤 답에 같은 읽기 제안이 붙어 와도 승인 칸이 생기지 않는다(읽기 뒤 읽기)
+        const size_t before = c.tasks.list().size();
+        http.content = "다시 볼게.\n[task:read] 같은 창";
+        ChatResult again = materialReply(live, c, done);
+        CHECK(again.ok && again.taskJson.empty() && again.notice.empty() && c.tasks.list().size() == before && fake->runs == 1);
 
         // 숨은 지시: 화면 글 속 작업 지시는 승인 없이 실행되지 않는다(external). 화면 글 속 기억 지시도 저장되지 않는다
         MockProvider mock(false); CommandContext m; m.tasks.use(fake = std::make_shared<FakeExecutor>());
@@ -235,6 +240,8 @@ int main() {
         ChatResult asked = handleInput(sp, c, "서울 날씨 검색해 줘");
         CHECK(sp.asked.size() == 1 && sp.asked[0] == "서울 날씨 검색해 줘");  // 검색 요청은 이번 요청 글뿐(모델이 다듬은 글·맥락·기억 없음)
         CHECK(asked.ok && asked.sources.size() == 2 && h.bodies.size() == 3 && has(h.bodies[2], "웹비밀77") && !has(h.bodies[2], "\"tools\""));
+        // R1-1: 검색 결과로 한 답에 같은 검색 제안이 다시 붙어 와도 승인 칸이 생기지 않는다(검색 뒤 검색)
+        CHECK(asked.taskJson.empty() && !has(asked.notice, "승인 대기") && c.tasks.list().size() == 1);
         h.content = "응.";
         handleInput(sp, c, "고마워");
         CHECK(!has(h.bodies[3], "웹비밀77"));  // 다음 맥락에 웹 원문이 없다

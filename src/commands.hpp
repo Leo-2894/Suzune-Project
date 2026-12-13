@@ -379,7 +379,7 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
 
 // 창 읽기(Issue #121 ③)나 웹 검색(④)이 끝난 뒤: 그 부탁에 화면·웹 자료를 붙여 대화 호출을 한 번 한다.
 // 기억은 저장하지 않는다(사용자가 그 입력에서 "기억해"라고 한 것은 부탁한 턴에서 이미 저장했다). /debug 에는 앱·출처 수·글자 수만, 자료 원문은 남기지 않는다.
-// 이 호출의 작업 제안은 자료가 든 호출이라 external 이고 항상 승인을 묻는다. 웹 검색이면 답에 출처와 검색어를 붙이고, 그 주소만 열 수 있게 기억한다.
+// 이 호출의 작업 제안은 자료가 든 호출이라 external 이고 항상 승인을 묻는다(방금 끝낸 것과 같은 동작의 제안은 버린다). 웹 검색이면 답에 출처와 검색어를 붙이고, 그 주소만 열 수 있게 기억한다.
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
     const bool web = read.action == pc::Action::Search;
     {
@@ -393,7 +393,8 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     try { r = web ? provider.replyWeb(read.input, read.material) : provider.replyScreen(read.input, read.material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
     r.mem.clear(); r.memNo = 0;
-    if (r.ok && !r.taskName.empty()) {
+    // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)
+    if (r.ok && !r.taskName.empty() && pc::actionOf(r.taskName) != read.action) {
         const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, read.input, true);
         r.notice = pc::resultText(t);
         r.taskJson = pendingJson(t);
