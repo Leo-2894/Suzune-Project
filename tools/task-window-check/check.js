@@ -19,12 +19,16 @@ const getJson = (url) => new Promise((resolve, reject) => http.get(url, (res) =>
 const results = [];
 const check = (name, ok) => { results.push([name, !!ok]); console.log(`${ok ? '통과' : '실패'} · ${name}`); };
 
+// 인격이 없으면 앱이 캐릭터를 골라 다시 시작해 연결이 끊긴다. 시험용 인격을 임시 폴더에 둔다.
+const persona = '== name ==\n시험이\n== identity ==\n너는 가상의 작품의 학생 시험이야. 정체는 시험이 하나야.\n== voice ==\n짧은 반말.\n== conduct ==\n- 근거 없는 말은 하지 않는다.\n- 정체를 떠보면 가볍게 넘기고 하던 이야기를 이어 간다.\n== dub ==\n一人称は「私」。\n';
+
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suzune-taskcheck-'));
   const data = path.join(tmp, 'data'), local = path.join(tmp, 'local'), roam = path.join(tmp, 'roam');
-  for (const d of [data, local, roam]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [data, local, roam, path.join(data, 'characters', '시험이')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(data, 'characters', '시험이', 'persona.txt'), persona);
   const env = { ...process.env, LOCALAPPDATA: local, APPDATA: roam, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${DEBUG}` };
-  const app = spawn(exe, ['--mock', '--pc-fake', `--data-dir=${data}`, `--port=${PORT}`], { env, stdio: 'ignore', windowsHide: false });
+  const app = spawn(exe, ['--mock', '--pc-fake', `--data-dir=${data}`, '--persona=시험이', `--port=${PORT}`], { env, stdio: 'ignore', windowsHide: false });
   let ws = null, seq = 0;
   const pending = new Map();
   const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++seq; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
@@ -39,10 +43,12 @@ async function main() {
   };
   const say = async (text) => {  // 입력창에 쓰고 Enter
     await waitFor('!!document.querySelector("#message-input") && !document.querySelector("#message-input").disabled');
+    const before = await ev('document.querySelectorAll(".entry").length');
     await ev('document.querySelector("#message-input").focus()');
     await send('Input.insertText', { text });
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-    await waitFor('!document.querySelector("#message-input").disabled');
+    // 입력창은 답을 기다리는 동안에도 비활성이 아니라서, 내 입력과 그 답(항목 2개 이상)이 붙을 때까지 기다린다. 안 기다리면 다음 입력이 무시된다
+    await waitFor(`document.querySelectorAll(".entry").length >= ${before + 2}`);
   };
   const shot = async (name) => { if (!shots) return; fs.mkdirSync(shots, { recursive: true }); const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(r.data, 'base64')); };
   const boxShown = () => ev('(() => { const e = document.querySelector("#task-box"); if (!e || e.hidden) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; })()');
@@ -57,7 +63,9 @@ async function main() {
     if (!target) throw new Error('앱 창(WebView2)을 찾지 못함');
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-    ws.onmessage = (m) => { const d = JSON.parse(m.data); const p = pending.get(d.id); if (p) { pending.delete(d.id); d.error ? p.reject(new Error(d.error.message)) : p.resolve(d.result); } };
+    ws.onclose = () => { for (const p of pending.values()) p.reject(new Error('앱 창 연결이 끊김')); pending.clear(); };  // 조용히 끝나지 않게
+    const pageErrors = [];
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') pageErrors.push(d.params.exceptionDetails?.exception?.description || d.params.exceptionDetails?.text || '?'); const p = pending.get(d.id); if (p) { pending.delete(d.id); d.error ? p.reject(new Error(d.error.message)) : p.resolve(d.result); } };
     await send('Page.enable'); await send('Runtime.enable'); await send('Accessibility.enable');
     check('앱 창(WebView2) 연결', await ev('!!window.chrome?.webview && typeof window.__suzuneToken === "string"'));
 
@@ -65,7 +73,13 @@ async function main() {
 
     // 일반 창: 창 읽기 제안 → 승인 칸
     await say('모의작업 read 지금 창');
-    check('승인이 필요한 작업이면 승인 칸이 보임', await waitFor('!document.querySelector("#task-box").hidden') && await boxShown());
+    const shown = await waitFor('!document.querySelector("#task-box").hidden') && await boxShown();
+    check('승인이 필요한 작업이면 승인 칸이 보임', shown);
+    if (!shown) {  // 원인 확인용: 시험 창의 모의 글과 페이지 오류만 콘솔에 보인다
+      console.log('  페이지 오류:', pageErrors.slice(0, 3).join(' | ') || '없음');
+      console.log('  최근 항목:', JSON.stringify(await ev('[...document.querySelectorAll(".entry")].slice(-4).map((e) => e.className + ": " + e.textContent.slice(0, 80))')));
+      console.log('  칸:', JSON.stringify(await ev('(() => { const e = document.querySelector("#task-box"); const r = e.getBoundingClientRect(); return { hidden: e.hidden, display: getComputedStyle(e).display, top: r.top, h: r.height, vh: innerHeight }; })()')));
+    }
     const names = await axNames();
     check('PC-12 스크린 리더 이름에 동작과 대상이 있음(실행 단추)', names.some((n) => n.startsWith('button:') && n.includes('지금 창 읽기 실행') && n.includes('지금 창')));
     check('PC-12 스크린 리더 이름에 동작이 있음(취소 단추)', names.some((n) => n === 'button:지금 창 읽기 취소'));
@@ -106,13 +120,16 @@ async function main() {
     await say('모의작업 read 바뀜 창');
     await waitFor('!document.querySelector("#task-box").hidden');
     await click('#task-choices button');
-    check('PC-02 대상이 바뀌면 실행하지 않고 칸이 다시 보임', await waitFor('!document.querySelector("#task-box").hidden') && /바뀌어서 실행하지 않았어/.test(await ev('document.querySelector("#task-title").textContent')));
+    // 누른 뒤 답이 오기 전에도 옛 칸이 보이므로, 칸이 아니라 새 제목을 기다린다
+    check('PC-02 대상이 바뀌면 실행하지 않고 칸이 다시 보임', await waitFor('/바뀌어서 실행하지 않았어/.test(document.querySelector("#task-title").textContent)') && await boxShown());
     await shot('3-changed');
   } catch (e) {
     check(`예외 없이 끝남(${String(e.message).slice(0, 80)})`, false);
   } finally {
     try { ws?.close(); } catch { /* 이미 닫힘 */ }
     app.kill();
+    // 앱이 스스로 다시 시작했으면 새 프로세스도 이 임시 폴더를 쓴다. 그것만 끈다.
+    try { require('node:child_process').execFileSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='suzune.exe'" | Where-Object { $_.CommandLine -like '*${path.basename(tmp)}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { stdio: 'ignore' }); } catch { /* 없음 */ }
     await sleep(500);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 남아도 임시 폴더 */ }
   }
