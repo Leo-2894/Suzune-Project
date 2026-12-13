@@ -13,6 +13,7 @@
 #include <bcrypt.h>
 #include <wincrypt.h>
 #include <shellapi.h>
+#include <algorithm>
 #include <atomic>
 #include <ctime>
 #include <filesystem>
@@ -605,6 +606,28 @@ inline bool readStream(const std::string& body, int status, std::string& text, R
     }
     fail = {"stream_incomplete", "", status};
     return false;
+}
+
+// 개발용 덤프(Issue #119 R1-2): 응답 원문에서 모델이 쓴 웹 검색어를 순서대로, 중복 없이 뽑는다. 제품 경로는 부르지 않는다
+inline std::vector<std::string> searchQueries(const std::string& body) {
+    std::vector<std::string> out;
+    auto add = [&](const json::Value* v) {
+        if (v && v->type == json::Value::Type::String && !v->s.empty() && std::find(out.begin(), out.end(), v->s) == out.end()) out.push_back(v->s);
+    };
+    for (size_t lp = 0; lp < body.size();) {
+        size_t le = body.find('\n', lp); if (le == std::string::npos) le = body.size();
+        std::string line = body.substr(lp, le - lp); lp = le + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("data:", 0) != 0) continue;
+        json::Value ev;
+        if (!json::parse(line.substr(line.size() > 5 && line[5] == ' ' ? 6 : 5), ev) || ev.str("type") != "response.output_item.done") continue;
+        const json::Value* item = ev.get("item");
+        const json::Value* act = item && item->str("type") == "web_search_call" ? item->get("action") : nullptr;
+        if (!act) continue;
+        add(act->get("query"));
+        if (const json::Value* qs = act->get("queries"); qs && qs->type == json::Value::Type::Array) for (const auto& q : qs->items) add(&q);
+    }
+    return out;
 }
 
 // 화면에 낼 수 없는 제어 문자를 뺀다(줄바꿈·탭은 둔다)
