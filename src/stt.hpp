@@ -241,10 +241,16 @@ inline std::wstring quoteArg(const std::wstring& a) {  // 따옴표와 역슬래
 }
 
 // whisper-cli 를 창 없이 돌려 받아쓴다. 언어는 한국어로 고정하고, 힌트(캐릭터 이름 같은 낱말)를 처음 글로 준다. 결과 txt 는 읽은 뒤 지운다.
+// whisper-cli 는 모델 경로에 한글이 있으면 열지 못하고 죽는다(사용자 이름이 한글인 PC). 실행 폴더(cli 옆) 기준 상대 경로를 준다.
+inline std::wstring modelArg(const fs::path& cli, const fs::path& model) {
+    const fs::path rel = model.lexically_relative(cli.parent_path());
+    return rel.empty() ? model.wstring() : rel.wstring();
+}
+
 inline std::string runWhisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::string& hint, std::string& err, DWORD timeoutMs = 120000) {
     const fs::path out = fs::path(wav).replace_extension();
     const unsigned threads = (std::max)(1u, (std::min)(8u, std::thread::hardware_concurrency()));
-    std::wstring cmd = quoteArg(cli.wstring()) + L" -m " + quoteArg(model.wstring()) + L" -l ko -nt -np -otxt -t " + std::to_wstring(threads) + L" -of " + quoteArg(out.wstring()) + L" -f " + quoteArg(wav.wstring());
+    std::wstring cmd = quoteArg(cli.wstring()) + L" -m " + quoteArg(modelArg(cli, model)) + L" -l ko -nt -np -otxt -t " + std::to_wstring(threads) + L" -of " + quoteArg(out.wstring()) + L" -f " + quoteArg(wav.wstring());
     std::string h; for (char c : hint) if (c != '"' && c != '\\' && c != '\r' && c != '\n') h += c;
     if (!h.empty()) cmd += L" --prompt " + quoteArg(wide(h.substr(0, 200)));
     STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};

@@ -93,6 +93,11 @@ int main() {
         stt::FileSource bad(tmp / fs::u8path("없음.wav")); CHECK(!bad.open().empty());
         fs::remove(w, ec);
     }
+    {   // whisper-cli 는 한글이 든 모델 경로를 열지 못하고 죽는다(이 PC 에서 확인). 실행 폴더 기준 상대 경로로 준다
+        const fs::path dir = fs::path(L"C:\\Users\\홍길동\\AppData\\Local\\Suzune\\whisper");
+        CHECK(stt::modelArg(dir / L"Release" / L"whisper-cli.exe", dir / L"models" / L"ggml-small.bin") == L"..\\models\\ggml-small.bin");
+        CHECK(stt::modelArg(fs::path(L"C:\\a\\Release\\whisper-cli.exe"), fs::path(L"D:\\m\\ggml-base.bin")) == L"D:\\m\\ggml-base.bin");  // 다른 드라이브면 그대로
+    }
     {   // VO-13: 받아쓰기 모델이 없으면 마이크를 열지 않고 설치를 안내한다. 설치 위치는 사용자 폴더 아래, 환경 변수가 있으면 그 폴더(설치 안 함)
         voiceinput::Listener l(tmp);
         l.use(voiceinput::locate(L"", (tmp / L"빈 로컬").wstring()));
