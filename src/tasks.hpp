@@ -62,7 +62,8 @@ struct Target {
 inline bool same(const Target& a, const Target& b) { return a.path == b.path && a.title == b.title && a.pid == b.pid && a.window == b.window; }
 
 struct Found { Failure fail = Failure::None; std::string why; std::vector<Target> items; };  // 대상 찾기 결과
-struct Done { Failure fail = Failure::None; std::string detail; };                         // 실행과 확인의 결과. None 은 앱이 실제 상태를 확인했다는 뜻
+// 실행과 확인의 결과. None 은 앱이 실제 상태를 확인했다는 뜻. material 은 창 읽기가 읽은 글(앱·제목·본문)이고 작업 기록에는 남기지 않는다.
+struct Done { Failure fail = Failure::None; std::string detail; std::string material; };
 
 // 실제 동작을 하는 쪽. 기본은 아무 동작도 지원하지 않는다(①: 실제 동작은 다음 단계에서 넣는다).
 struct Executor {
@@ -84,6 +85,8 @@ struct Task {
     Failure fail = Failure::None;
     std::string why;                 // 화면에 보일 이유·결과
     long long at = 0;                // 승인 대기를 시작한 시각(ms)
+    std::string input;               // 이 작업을 낳은 사용자 입력(창 읽기 뒤 그 부탁에 답한다)
+    std::string material;            // 실행이 돌려준 화면 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
 };
 
 inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자, 공백 없앰
@@ -153,7 +156,7 @@ public:
     // 모델의 제안 한 줄을 작업으로 만든다. 승인이 필요 없으면 바로 실행한다. input 은 이번 사용자 입력, external 은 화면·웹 자료가 든 호출이다.
     Task propose(const std::string& name, const std::string& words, const std::string& input, bool external) {
         std::unique_lock<std::mutex> lk(mu_);
-        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external;
+        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.input = input;
         t.origin = originOf(t.action, t.words, input);
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아. 앱 실행, 창 앞으로 가져오기, 지금 창 읽기, 웹 검색만 해."));
         if (!exec_->supports(t.action)) return keep(deny(t, Status::Rejected, Failure::Unsupported, "이 동작은 아직 지원하지 않아."));
@@ -242,6 +245,7 @@ private:
         Task out = now ? *now : before;
         out.status = d.fail == Failure::None ? Status::Succeeded : Status::Failed; out.fail = d.fail; out.why = d.detail;
         if (now) *now = out;
+        out.material = d.material;  // 기록에는 넣지 않는다
         return out;
     }
 
@@ -277,10 +281,11 @@ struct FakeExecutor : Executor {
         Target u = t; u.label = w + " 2 (모의)"; u.path += "#2";
         return {Failure::None, "", {t, u}};
     }
-    Done run(Action, const Target& t) override {
+    Done run(Action a, const Target& t) override {
         ++runs;
         if (t.path.find("확인실패") != std::string::npos) return {Failure::VerifyFailed, "실행했지만 결과를 확인하지 못했어(모의)."};
         if (t.path.find("실패") != std::string::npos) return {Failure::ExecFailed, "실행하지 못했어(모의)."};
+        if (a == Action::Read) return {Failure::None, "모의 창 글을 읽었어.", "앱: 모의.exe\n창 제목: " + t.label + "\n---\n" + t.path.substr(t.path.find(':') + 1)};  // 대상 글이 곧 화면 글이다
         return {Failure::None, "모의 실행이라 실제로는 아무것도 하지 않았어."};
     }
 };

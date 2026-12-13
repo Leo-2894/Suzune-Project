@@ -254,8 +254,15 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!approve && !cancel) respond(s, 400, json, R"({"ok":false,"error":"approve 번호 후보 또는 cancel 번호만 받아."})");
                 else {
                     const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
-                    const std::string wait = pendingJson(t);
-                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(pc::resultText(t)) + "\"}");
+                    std::string wait = pendingJson(t), answer;
+                    if (t.action == pc::Action::Read && t.status == pc::Status::Succeeded) {  // 읽은 글로 그 부탁에 답한다(Issue #121 ③). 화면 원문은 응답에 넣지 않는다
+                        const ChatResult a = screenReply(provider, cmd, t);
+                        if (!a.taskJson.empty()) wait = a.taskJson;
+                        answer = a.ok ? ",\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"")
+                                      : ",\"error\":\"" + jsonEscape(a.text) + "\"";
+                        if (!a.notice.empty()) answer += ",\"taskNotice\":\"" + jsonEscape(a.notice) + "\"";
+                    }
+                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(pc::resultText(t)) + "\"" + answer + "}");
                 }
             }
         } else if (r.method == "POST" && r.path == "/avatar/portrait") {  // 그림은 이 고정 경로 하나로만 나간다. 요청에서 파일 이름·경로를 받지 않는다

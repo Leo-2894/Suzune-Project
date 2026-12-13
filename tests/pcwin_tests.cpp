@@ -52,12 +52,23 @@ int main() {
     CHECK(needsAdmin(dir + L"\\Taskmgr.exe") && needsAdmin(dir + L"\\..\\regedit.exe"));
     CHECK(!needsAdmin(dir + L"\\notepad.exe") && !needsAdmin(dir + L"\\없는파일.exe"));
 
-    // 실행기가 지원하는 동작은 앱 실행·창 전면화뿐이다(창 읽기·웹 검색은 ③·④)
+    // 실행기가 지원하는 동작은 앱 실행·창 전면화·창 읽기다(웹 검색은 ④)
     WinExecutor e;
-    CHECK(e.supports(pc::Action::Launch) && e.supports(pc::Action::Focus) && !e.supports(pc::Action::Read) && !e.supports(pc::Action::Search));
-    CHECK(e.find(pc::Action::Read, "x").fail == pc::Failure::Unsupported && e.run(pc::Action::Search, {}).fail == pc::Failure::Unsupported);
+    CHECK(e.supports(pc::Action::Launch) && e.supports(pc::Action::Focus) && e.supports(pc::Action::Read) && !e.supports(pc::Action::Search));
+    CHECK(e.run(pc::Action::Search, {}).fail == pc::Failure::Unsupported);
+    CHECK(e.run(pc::Action::Read, {"x (y)", "", "x", 1, 0}).fail == pc::Failure::NoTarget);  // 없는 창은 읽지 않는다
     const std::string prompt = pc::instruction(e);
-    CHECK(prompt.find("launch") != std::string::npos && prompt.find("focus") != std::string::npos && prompt.find("read(") == std::string::npos);
+    CHECK(prompt.find("launch") != std::string::npos && prompt.find("focus") != std::string::npos && prompt.find("read(") != std::string::npos && prompt.find("search(") == std::string::npos);
+
+    // 창 읽기의 글 모으기: 빈 조각·바로 앞과 같은 조각은 버리고, 상한에서 한글 중간을 자르지 않는다
+    {
+        std::string out;
+        CHECK(appendText(out, "  제목 ") && appendText(out, "제목") && appendText(out, "") && appendText(out, "본문"));
+        CHECK(out == "제목\n본문");
+        std::string full;
+        CHECK(!appendText(full, "가나다라", 7) && full == "가나");  // 3바이트 문자 둘 = 6바이트
+        CHECK(screenMaterial("notepad", "메모.txt - 메모장", "본문") == "앱: notepad\n창 제목: 메모.txt - 메모장\n---\n본문");
+    }
 
     if (failures) { std::printf("pcwin_tests: %d failures\n", failures); return 1; }
     std::printf("pcwin_tests ok\n");
