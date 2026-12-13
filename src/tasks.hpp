@@ -63,7 +63,8 @@ inline bool same(const Target& a, const Target& b) { return a.path == b.path && 
 
 struct Found { Failure fail = Failure::None; std::string why; std::vector<Target> items; };  // 대상 찾기 결과
 // 실행과 확인의 결과. None 은 앱이 실제 상태를 확인했다는 뜻. material 은 창 읽기가 읽은 글(앱·제목·본문)이고 작업 기록에는 남기지 않는다.
-struct Done { Failure fail = Failure::None; std::string detail; std::string material; };
+// sources·queries 는 웹 검색이 받은 출처 주소와 검색어다(material 과 같이 돌려주는 사본에만 있다).
+struct Done { Failure fail = Failure::None; std::string detail; std::string material; std::vector<std::string> sources, queries; };
 
 // 실제 동작을 하는 쪽. 기본은 아무 동작도 지원하지 않는다(①: 실제 동작은 다음 단계에서 넣는다).
 struct Executor {
@@ -86,7 +87,8 @@ struct Task {
     std::string why;                 // 화면에 보일 이유·결과
     long long at = 0;                // 승인 대기를 시작한 시각(ms)
     std::string input;               // 이 작업을 낳은 사용자 입력(창 읽기 뒤 그 부탁에 답한다)
-    std::string material;            // 실행이 돌려준 화면 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
+    std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
+    std::vector<std::string> sources, queries;  // 웹 검색의 출처와 검색어(사본에만)
 };
 
 inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자, 공백 없앰
@@ -162,8 +164,11 @@ public:
         if (!exec_->supports(t.action)) return keep(deny(t, Status::Rejected, Failure::Unsupported, "이 동작은 아직 지원하지 않아."));
         if (squash(t.words).empty()) return keep(deny(t, Status::Rejected, Failure::NoTarget, "대상이 없어."));
         const auto exec = exec_;
+        // 사용자가 직접 부탁한 웹 검색은 모델이 다듬은 검색어 대신 사용자의 이번 요청 글을 보낸다(검색 요청에 맥락·기억이 섞이지 않게).
+        // 그 밖의 검색은 승인 칸에 보인 검색어 그대로 보낸다.
+        const bool ownWords = t.action == Action::Search && t.origin == Origin::User && !external;
         lk.unlock();
-        Found f = exec->find(t.action, t.words);
+        Found f = exec->find(t.action, ownWords ? input : t.words);
         lk.lock();
         if (f.fail != Failure::None) return keep(deny(t, Status::Failed, f.fail, f.why));
         if (f.items.empty()) return keep(deny(t, Status::Failed, Failure::NoTarget, "대상을 찾지 못했어."));
@@ -245,7 +250,7 @@ private:
         Task out = now ? *now : before;
         out.status = d.fail == Failure::None ? Status::Succeeded : Status::Failed; out.fail = d.fail; out.why = d.detail;
         if (now) *now = out;
-        out.material = d.material;  // 기록에는 넣지 않는다
+        out.material = d.material; out.sources = d.sources; out.queries = d.queries;  // 기록에는 넣지 않는다
         return out;
     }
 
@@ -265,6 +270,22 @@ inline std::string resultText(const Task& t) {
         default: return "작업 안 함(" + std::string(t.fail == Failure::None ? "거부" : failureName(t.fail)) + "): " + what + (t.why.empty() ? "" : "\n" + t.why);
     }
 }
+
+// 웹 검색(Issue #121 ④)은 대화 공급자가 하고, 나머지 동작은 base 실행기가 한다. search 는 검색 요청 글을 받아 결과를 돌려준다.
+// 검색 대상은 공개 웹이라 찾기 단계에서는 요청 글을 그대로 대상으로 삼는다. 결과(출처나 글)가 왔을 때만 성공이다.
+struct SearchExecutor : Executor {
+    SearchExecutor(std::shared_ptr<Executor> b, std::function<Done(const std::string&)> s) : base(b ? std::move(b) : std::make_shared<Executor>()), search(std::move(s)) {}
+    std::shared_ptr<Executor> base;
+    std::function<Done(const std::string&)> search;
+    bool supports(Action a) const override { return a == Action::Search ? static_cast<bool>(search) : base->supports(a); }
+    Found find(Action a, const std::string& w) override {
+        if (a != Action::Search) return base->find(a, w);
+        size_t n = std::min<size_t>(w.size(), 80);
+        while (n > 0 && n < w.size() && (static_cast<unsigned char>(w[n]) & 0xC0) == 0x80) --n;  // UTF-8 글자 중간에서 자르지 않는다
+        return {Failure::None, "", {Target{w.substr(0, n) + (n < w.size() ? "…" : ""), w, "", 0, 0}}};
+    }
+    Done run(Action a, const Target& t) override { return a == Action::Search ? search(t.path) : base->run(a, t); }
+};
 
 // 개발·시험용(--pc-fake, 모의 모드에서만). 실제로는 아무것도 하지 않고 대상 글의 낱말로 결과를 정한다:
 // "없는" 대상 없음, "관리자" 권한 부족, "둘" 후보 둘, "바뀜" 찾을 때마다 다른 대상, "확인실패" 확인 실패, "실패" 실행 실패.

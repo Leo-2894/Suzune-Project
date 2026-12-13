@@ -9,7 +9,14 @@ function chatLines(j, who) {
   if (j.notice) out.push(["result", "시스템 안내", j.notice]);
   return out;
 }
-if (typeof module !== "undefined") module.exports = { chatLines };
+// 웹 검색 답 아래에 붙일 출처(Issue #121 ④). 검색어 줄과 http(s) 주소 목록이다. 출처·검색어가 없으면 null.
+function sourceBlock(j) {
+  const urls = (j.sources || []).filter((u) => typeof u === "string" && /^https?:\/\/\S+$/.test(u));
+  const queries = (j.queries || []).filter((q) => typeof q === "string" && q);
+  if (!urls.length && !queries.length) return null;
+  return { queries: queries.length ? "검색어: " + queries.join(" · ") : "", urls };
+}
+if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -47,6 +54,34 @@ typeof document !== "undefined" && (() => {
     if (scene) { const s = document.createElement("p"); s.className = "scene"; s.textContent = scene; d.appendChild(s); }  // 모델 글은 글자로만 넣는다
     d.appendChild(p); log.appendChild(d);
     markLastPair();
+    if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
+  }
+
+  // 출처 목록(Issue #121 ④). 주소를 누르면 서버가 기본 브라우저로 연다(이 창은 앱 밖으로 이동하지 않는다). 서버는 검색 결과로 받은 주소만 연다.
+  function addSources(j) {
+    const b = sourceBlock(j);
+    if (!b) return;
+    const follow = atBottom();
+    const d = document.createElement("div"); d.className = "entry result sources";
+    const head = document.createElement("div"); head.className = "entry-head";
+    const w = document.createElement("span"); w.className = "speaker"; w.textContent = "출처";
+    head.appendChild(w); d.appendChild(head);
+    if (b.queries) { const q = document.createElement("p"); q.className = "speech"; q.textContent = b.queries; d.appendChild(q); }
+    if (b.urls.length) {
+      const ul = document.createElement("ul"); ul.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
+      for (const u of b.urls) {
+        const li = document.createElement("li"), a = document.createElement("a");
+        a.href = u; a.textContent = u; a.title = "기본 브라우저로 열기";
+        a.addEventListener("click", async (e) => {
+          e.preventDefault();
+          let r; try { r = await post("/api/open", u); } catch (_) { r = { ok: false, error: "서버에 연결하지 못했어." }; }
+          if (!r.ok) showError(r.error || "주소를 열지 못했어.");
+        });
+        li.appendChild(a); ul.appendChild(li);
+      }
+      d.appendChild(ul);
+    }
+    log.appendChild(d);
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
 
@@ -715,6 +750,7 @@ typeof document !== "undefined" && (() => {
     if ("reply" in j || "error" in j) {  // 창 읽기 뒤의 답(Issue #121 ③)
       stopDub();
       for (const l of chatLines({ ok: "reply" in j, reply: j.reply, scene: j.scene, error: j.error, notice: j.taskNotice }, name || "응답")) add(...l);
+      addSources(j);
       if (j.reply) setEmotion(j.emotion || "");
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     }
@@ -730,12 +766,13 @@ typeof document !== "undefined" && (() => {
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     showError(""); hideTask(); add("user", "YOU", text); setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
     if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
-    setEmotion(""); setThinking(talk);
+    setEmotion(""); setThinking(talk || /^\/(search|검색)\s/i.test(text));  // /search 는 모델을 부른다(검색 1회 + 답 1회)
     try {
       const j = await post("/api/chat", text);
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       for (const l of chatLines(j, name || "응답")) add(...l);
+      addSources(j);
       if (j.ok && !j.system && j.reply) setEmotion(j.emotion || "");
       if (j.task) showTask(j.task);
       if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)

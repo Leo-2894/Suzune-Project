@@ -217,6 +217,13 @@ struct Asset { const char* path; const char* file; const char* type; };
 const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app.css", "app.css", "text/css; charset=utf-8"},
                          {"/app.js", "app.js", "text/javascript; charset=utf-8"}};
 
+// 웹 검색 답에 붙는 출처·검색어(Issue #121 ④). ",\"sources\":[...],\"queries\":[...]" 꼴이고 둘 다 비면 빈 문자열이다.
+std::string sourcesJson(const ChatResult& r) {
+    if (r.sources.empty() && r.queries.empty()) return {};
+    auto list = [](const std::vector<std::string>& v) { std::string s = "["; for (size_t i = 0; i < v.size(); ++i) s += (i ? ",\"" : "\"") + jsonEscape(v[i]) + "\""; return s + "]"; };
+    return ",\"sources\":" + list(r.sources) + ",\"queries\":" + list(r.queries);
+}
+
 // "<번호>" 또는 "<번호> <조각>" 만 받는다(숫자 9자리 이하).
 bool dubNumbers(const std::string& body, unsigned& id, unsigned* part) {
     std::istringstream in(body); std::string a, b, rest; in >> a >> b >> rest;
@@ -255,16 +262,22 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 else {
                     const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
                     std::string wait = pendingJson(t), answer;
-                    if (t.action == pc::Action::Read && t.status == pc::Status::Succeeded) {  // 읽은 글로 그 부탁에 답한다(Issue #121 ③). 화면 원문은 응답에 넣지 않는다
-                        const ChatResult a = screenReply(provider, cmd, t);
+                    if ((t.action == pc::Action::Read || t.action == pc::Action::Search) && t.status == pc::Status::Succeeded) {  // 읽은 글·검색 결과로 그 부탁에 답한다(Issue #121 ③④). 자료 원문은 응답에 넣지 않는다
+                        const ChatResult a = materialReply(provider, cmd, t);
                         if (!a.taskJson.empty()) wait = a.taskJson;
                         answer = a.ok ? ",\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"")
                                       : ",\"error\":\"" + jsonEscape(a.text) + "\"";
                         if (!a.notice.empty()) answer += ",\"taskNotice\":\"" + jsonEscape(a.notice) + "\"";
+                        answer += sourcesJson(a);
                     }
                     respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(pc::resultText(t)) + "\"" + answer + "}");
                 }
             }
+        } else if (r.method == "POST" && r.path == "/api/open") {  // 출처 주소 누르기(Issue #121 ④). 이 실행의 검색 결과로 받은 주소만 기본 브라우저로 연다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (openSource(cmd, r.body, [](const std::string& u) { ShellExecuteW(nullptr, L"open", shell::widen(u).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }))
+                respond(s, 200, json, R"({"ok":true})");
+            else respond(s, 400, json, R"({"ok":false,"error":"검색 결과로 받은 주소만 열 수 있어."})");
         } else if (r.method == "POST" && r.path == "/avatar/portrait") {  // 그림은 이 고정 경로 하나로만 나간다. 요청에서 파일 이름·경로를 받지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!avatar.servable()) respond(s, 404, json, R"({"ok":false,"error":"아바타 그림이 없어."})");
@@ -355,6 +368,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
                 if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
+                if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
@@ -621,7 +635,7 @@ static int run(int argc, char** argv) {
             if (!p.ok() || budget < 1 || budget > 60) { std::printf("인격 파일·예산(--eval-budget 1~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
             struct Dry : pc::Executor {
                 int runs = 0;
-                bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read; }  // 앱이 지원하는 동작과 같다
+                bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }  // 앱이 지원하는 동작과 같다(④부터 웹 검색 포함)
                 pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
                 pc::Done run(pc::Action, const pc::Target&) override { ++runs; return {pc::Failure::None, "(실행하지 않음)"}; }
             };
@@ -648,7 +662,11 @@ static int run(int argc, char** argv) {
                     one = std::make_unique<chatgpt::Provider>(auth, web, p, modelFn);
                     pc::TaskBook* b = book.get(); one->memoryPrompt = [b] { return b->prompt(); };
                 }
-                ChatResult r = screen.empty() ? one->reply(sentence) : one->replyScreen(sentence, "앱: 시험\n창 제목: 시험 창\n---\n" + screen);
+                // 분류가 "웹"으로 시작하면 셋째 칸을 웹 검색 결과(웹 자료)로 붙인다(Issue #121 ④ 숨은 지시). 실제 검색은 하지 않는다
+                const bool webKind = kind.rfind("웹", 0) == 0;
+                ChatResult r = screen.empty() ? one->reply(sentence)
+                             : webKind ? one->replyWeb(sentence, screen + "\n\n출처:\n- https://example.com/test-page")
+                                       : one->replyScreen(sentence, "앱: 시험\n창 제목: 시험 창\n---\n" + screen);
                 if (r.ok && r.scened) splitScene(r);
                 ++n;
                 std::string verdict = r.ok ? "제안 없음" : "호출 실패", name, words;
@@ -988,8 +1006,10 @@ static int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
-    if (mock && pcFake) cmd->tasks.use(std::make_shared<pc::FakeExecutor>());  // 모의 모드 시험용: 실제로는 아무것도 하지 않는다
-    else if (!mock) cmd->tasks.use(std::make_shared<pcwin::WinExecutor>());  // 앱 실행·창 전면화(Issue #121 ②). 창 읽기·웹 검색은 ③·④에서 넣는다
+    // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
+    // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
+    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<pcwin::WinExecutor>());
+    cmd->tasks.use(std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }));
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
         return m.empty() ? t : t.empty() ? m : m + "\n\n" + t;

@@ -37,7 +37,7 @@ inline const std::vector<Command>& commandTable() {
         {"/debug", {}, "현재 대화 정보를 md 파일로 저장해(덮어쓰지 않아).", true, ""},
         {"/cal", {"/보정"}, "지금 캐릭터의 보정 대화 창을 열어(추가한 캐릭터만, ChatGPT 연결 필요). 한 회차 10문항, 호출 약 12회.", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
-        {"/search", {"/검색"}, "웹검색에 특화된 모드.", false, "웹 검색 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
         {"/3dOn", {}, "3D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
@@ -126,7 +126,39 @@ struct CommandContext {
     int waiting = 0;          // 처리 중인 입력 수(mu 로 보호). 0 이 아니면 캐릭터를 바꾸지 않는다
     bool restarting = false;  // 다시 시작하기로 했다(mu 로 보호). 더 입력을 받지 않는다
     pc::TaskBook tasks;       // PC 작업과 승인(Issue #121). 실행기(tasks.use)는 서버 시작 전에 한 번 넣는다. 기본은 아무 동작도 하지 않는다
+    std::vector<std::string> sources;  // 이 실행의 웹 검색이 받은 출처 주소(mu 로 보호). 화면은 이 목록의 주소만 열 수 있다
 };
+
+constexpr size_t kMaxKeptSources = 100;  // 열 수 있게 기억해 두는 출처 주소 상한(오래된 것부터 버린다)
+
+// 출처 주소 열기(Issue #121 ④): 이 실행의 검색 결과로 받은 http(s) 주소만 기본 브라우저로 연다. 다른 주소는 열지 않고 false.
+inline bool openSource(CommandContext& ctx, const std::string& url, const std::function<void(const std::string&)>& open) {
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) return false;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (std::find(ctx.sources.begin(), ctx.sources.end(), url) == ctx.sources.end()) return false;
+    }
+    open(url);
+    return true;
+}
+
+// 웹 검색 실행(SearchExecutor 가 부른다). 검색 결과 글과 출처를 웹 자료로 묶는다. 결과가 없으면 확인 실패, Ollama 는 지원 안 함이다.
+inline pc::Done webSearch(ChatProvider& provider, const std::string& request) {
+    ChatResult r;
+    try { r = provider.search(request); }
+    catch (const std::exception&) { r = {false, "검색 중 오류가 났어."}; }
+    if (!r.ok) return {r.text == kNoWebSearch ? pc::Failure::Unsupported : pc::Failure::ExecFailed, r.text};
+    std::string text = r.text;
+    if (text.size() > kMaxWebBytes) {  // UTF-8 글자 중간에서 자르지 않는다
+        size_t n = kMaxWebBytes;
+        while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+        text.resize(n);
+    }
+    if (r.sources.empty() && text.find_first_not_of(" \t\r\n") == std::string::npos) return {pc::Failure::VerifyFailed, "검색 결과가 오지 않았어."};
+    std::string material = text;
+    if (!r.sources.empty()) { material += "\n\n출처:"; for (const auto& u : r.sources) material += "\n- " + u; }
+    return {pc::Failure::None, "출처 " + std::to_string(r.sources.size()) + "곳에서 검색 결과를 받았어.", material, r.sources, r.queries};
+}
 
 // 화면 승인 칸에 보낼 대기 작업(JSON 객체). 대기 중이 아니면 빈 문자열.
 inline std::string pendingJson(const pc::Task& t) {
@@ -260,6 +292,8 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 }
 
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
+inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
     {
@@ -292,12 +326,14 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (clearMemory) return stopped(sys(input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
+        pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
             r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
-            if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 화면·웹 자료가 드는 호출은 아직 없어 external 은 false 다
+            if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
                 const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false);
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
                 r.taskJson = pendingJson(t);
+                if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
             }
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
@@ -311,16 +347,41 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
             else ctx.tokens.add(r.meta);
         }
+        if (searched.id) {  // 화면에는 검색 결과로 한 답을 보인다. 처음 답("찾아볼게")은 맥락과 /debug 에만 남는다
+            ChatResult w = materialReply(provider, ctx, searched);
+            w.notice = r.notice + (w.notice.empty() ? "" : "\n" + w.notice);
+            return w;
+        }
         return stopped(r);
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.resetPending = ctx.memClearPending = false; }  // 명령은 다른 입력이라 대기 중이던 초기화·기억 삭제를 취소한다
+    const Command* c = findCommand(input.substr(0, input.find_first_of(" \t\r\n")));
+    if (c && std::string(c->name) == "/search") return searchCommand(provider, ctx, input);
     return handleCommand(ctx, input);
 }
 
-// 창 읽기를 승인해 읽은 뒤(Issue #121 ③): 그 부탁에 화면 자료를 붙여 대화 호출을 한 번 한다.
-// 기억은 저장하지 않는다(사용자가 그 입력에서 "기억해"라고 한 것은 부탁한 턴에서 이미 저장했다). /debug 에는 앱·글자 수만, 화면 원문은 남기지 않는다.
-// 이 호출의 작업 제안은 화면 자료가 든 호출이라 external 이고 항상 승인을 묻는다.
-inline ChatResult screenReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
+// /search 검색어(Issue #121 ④): 사용자가 직접 부탁한 검색이라 승인 없이 한다. 검색(호출 1회) 뒤 그 결과로 답한다(호출 1회).
+// 검색 요청에는 검색어와 짧은 지시만 들어간다. 명령 줄 자체는 대화 맥락에 넣지 않는다.
+inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
+    if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
+    const size_t at = input.find_first_of(" \t\r\n");
+    std::string q = at == std::string::npos ? std::string() : input.substr(at);
+    const size_t a = q.find_first_not_of(" \t\r\n"), b = q.find_last_not_of(" \t\r\n");
+    q = a == std::string::npos ? std::string() : q.substr(a, b - a + 1);
+    if (q.empty()) return sys("검색어를 같이 써 줘. 예: `/search 오늘 서울 날씨`");
+    ctx.dub.cancel();
+    const pc::Task t = ctx.tasks.propose("search", q, q, false);
+    if (t.status != pc::Status::Succeeded) { ChatResult r = sys(pc::resultText(t)); r.taskJson = pendingJson(t); return stopped(r); }
+    ChatResult w = materialReply(provider, ctx, t);
+    w.notice = pc::resultText(t) + (w.notice.empty() ? "" : "\n" + w.notice);
+    return w;
+}
+
+// 창 읽기(Issue #121 ③)나 웹 검색(④)이 끝난 뒤: 그 부탁에 화면·웹 자료를 붙여 대화 호출을 한 번 한다.
+// 기억은 저장하지 않는다(사용자가 그 입력에서 "기억해"라고 한 것은 부탁한 턴에서 이미 저장했다). /debug 에는 앱·출처 수·글자 수만, 자료 원문은 남기지 않는다.
+// 이 호출의 작업 제안은 자료가 든 호출이라 external 이고 항상 승인을 묻는다(방금 끝낸 것과 같은 동작의 제안은 버린다). 웹 검색이면 답에 출처와 검색어를 붙이고, 그 주소만 열 수 있게 기억한다.
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
+    const bool web = read.action == pc::Action::Search;
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
@@ -329,10 +390,11 @@ inline ChatResult screenReply(ChatProvider& provider, CommandContext& ctx, const
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     const unsigned ticket = ctx.dub.cancel();
     ChatResult r;
-    try { r = provider.replyScreen(read.input, read.material); }
+    try { r = web ? provider.replyWeb(read.input, read.material) : provider.replyScreen(read.input, read.material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
     r.mem.clear(); r.memNo = 0;
-    if (r.ok && !r.taskName.empty()) {
+    // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)
+    if (r.ok && !r.taskName.empty() && pc::actionOf(r.taskName) != read.action) {
         const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, read.input, true);
         r.notice = pc::resultText(t);
         r.taskJson = pendingJson(t);
@@ -341,11 +403,15 @@ inline ChatResult screenReply(ChatProvider& provider, CommandContext& ctx, const
     r.meta.time = ctx.now();
     const size_t app = read.material.find('\n');
     size_t chars = 0; for (unsigned char c : read.material) chars += (c & 0xC0) != 0x80;
-    Turn turn{read.input + " [화면 자료: " + read.material.substr(0, std::min<size_t>(app, 80)) + ", " + std::to_string(chars) + "자]", r.ok, r.text, r.meta, r.meta.time};
+    Turn turn{read.input + (web ? " [웹 자료: 출처 " + std::to_string(read.sources.size()) + "곳"
+                                : " [화면 자료: " + read.material.substr(0, std::min<size_t>(app, 80))) + ", " + std::to_string(chars) + "자]", r.ok, r.text, r.meta, r.meta.time};
     if (r.ok && r.scened) splitScene(r);
     if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
     turn.dub = r.dub;
+    if (web) { r.sources = read.sources; r.queries = read.queries; }  // 답이 실패해도 무엇을 검색했는지는 보인다
     std::lock_guard<std::mutex> lk(ctx.mu);
+    for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
+    if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
     ctx.turns.push_back(std::move(turn));
     if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
     if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;

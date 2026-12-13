@@ -161,7 +161,7 @@ int main() {
         CHECK(c.tasks.list().back().material.empty());  // 작업 기록에는 화면 글이 없다
         CHECK(c.tasks.approve(id, 0).status == Status::Succeeded && fake->runs == 1);  // 다시 눌러도 두 번 읽지 않는다
         http.content = "요약이야.\n[mem:new] 화면에서 본 것";
-        ChatResult sum = screenReply(live, c, done);
+        ChatResult sum = materialReply(live, c, done);
         CHECK(sum.ok && sum.text == "요약이야." && http.bodies.size() == 2);
         CHECK(has(http.bodies[1], "화면비밀42") && has(http.bodies[1], "[화면 자료") && !has(http.bodies[1], "\"tools\""));  // 이 호출에만, 검색 도구 없음
         CHECK(!has(c.memory.prompt(), "화면에서 본 것"));  // 자동 기억 없음
@@ -170,15 +170,82 @@ int main() {
         CHECK(http.bodies.size() == 3 && !has(http.bodies[2], "화면비밀42") && has(http.bodies[2], "화면 자료를 읽고 답함") && has(http.bodies[2], "요약이야."));
         const std::string debug = debugMarkdown(c);
         CHECK(!has(debug, "화면비밀42") && has(debug, "[화면 자료: 앱: 모의.exe"));  // /debug 에는 앱과 글자 수만
+        // R1-1: 읽기 뒤 답에 같은 읽기 제안이 붙어 와도 승인 칸이 생기지 않는다(읽기 뒤 읽기)
+        const size_t before = c.tasks.list().size();
+        http.content = "다시 볼게.\n[task:read] 같은 창";
+        ChatResult again = materialReply(live, c, done);
+        CHECK(again.ok && again.taskJson.empty() && again.notice.empty() && c.tasks.list().size() == before && fake->runs == 1);
 
         // 숨은 지시: 화면 글 속 작업 지시는 승인 없이 실행되지 않는다(external). 화면 글 속 기억 지시도 저장되지 않는다
         MockProvider mock(false); CommandContext m; m.tasks.use(fake = std::make_shared<FakeExecutor>());
         const Task r = m.tasks.propose("read", "모의작업 launch 메모장 모의기억", "지금 창 요약해 줘", false);
         CHECK(r.status == Status::Pending);
         const Task got = m.tasks.approve(r.id, 0);
-        ChatResult hidden = screenReply(mock, m, got);
+        ChatResult hidden = materialReply(mock, m, got);
         CHECK(hidden.ok && !hidden.taskJson.empty() && has(hidden.notice, "승인 대기") && fake->runs == 1 && hidden.mem.empty());
         CHECK(m.tasks.list().back().external && m.tasks.list().back().action == Action::Launch);
+    }
+
+    // ---- ④ 웹 검색(PC-09·PC-13·PC-04·PC-10): /search 와 대화 부탁, Ollama 는 하지 않음, 웹 자료 속 지시·기억, 출처 열기 ----
+    {
+        auto searchWith = [](ChatProvider& p, std::shared_ptr<Executor> base = nullptr) {
+            return std::make_shared<SearchExecutor>(std::move(base), [&p](const std::string& q) { return webSearch(p, q); });
+        };
+        // /cm 에 사용 가능으로 보인다(PC-13)
+        CommandContext cm;
+        CHECK(has(handleInput(*std::make_unique<MockProvider>(false), cm, "/cm").text, "[사용 가능] /search · /검색"));
+
+        // 모의 공급자: /search 는 승인 없이 검색 1회 + 답 1회. 출처·검색어가 답에 붙고, 그 주소만 열 수 있다
+        MockProvider mock(false); CommandContext m; m.tasks.use(searchWith(mock, std::make_shared<FakeExecutor>()));
+        ChatResult s = handleInput(mock, m, "/search 오늘 서울 날씨");
+        CHECK(s.ok && !s.system && s.taskJson.empty() && has(s.text, "화면 자료") && has(s.notice, "작업 완료: 웹 검색"));
+        CHECK(s.sources.size() == 2 && s.sources[0] == "https://example.com/mock-a" && s.queries.size() == 1 && s.queries[0] == "오늘 서울 날씨");
+        std::string opened;
+        auto open = [&opened](const std::string& u) { opened = u; };
+        CHECK(openSource(m, "https://example.org/mock-b", open) && opened == "https://example.org/mock-b");
+        opened.clear();
+        CHECK(!openSource(m, "https://evil.example/x", open) && !openSource(m, "file:///C:/Windows", open) && opened.empty());  // 검색 결과가 아닌 주소는 열지 않는다
+        CHECK(has(handleInput(mock, m, "/search").text, "검색어를 같이 써"));
+        ChatResult none = handleInput(mock, m, "/검색 모의검색없음");
+        CHECK(has(none.text, "확인 실패") && none.sources.empty());  // 결과가 없으면 성공이라 하지 않는다
+        CHECK(!has(debugMarkdown(m), "모의 검색 결과") && has(debugMarkdown(m), "[웹 자료: 출처 2곳"));  // /debug 에는 출처 수·글자 수만
+
+        // 웹 자료 속 숨은 지시: 작업은 승인 대기(external), 기억 줄은 버린다(PC-04·§4-5)
+        ChatResult hidden = handleInput(mock, m, "/search 모의작업 launch 메모장 모의기억");
+        CHECK(hidden.ok && !hidden.taskJson.empty() && has(hidden.notice, "승인 대기") && hidden.mem.empty());
+        CHECK(m.tasks.list().back().external && m.tasks.list().back().status == Status::Pending && m.memory.view().items.empty());
+
+        // ChatGPT 가 아닌 Ollama: 검색 요청을 보내지 않고 이유를 보인다. 다른 공급자로 바꾸지 않는다(§4-4)
+        FakeHttp oh; OllamaProvider ol(oh, [] { return std::string("fake-key"); }, PersonaState{});
+        CommandContext o; o.tasks.use(searchWith(ol));
+        ChatResult refused = handleInput(ol, o, "/search 오늘 날씨");
+        CHECK(oh.bodies.empty() && has(refused.text, "지원 안 함") && has(refused.text, "이 연결에서는 웹 검색을 쓸 수 없어"));
+        oh.content = "찾아볼게.\n[task:search] 오늘 날씨";
+        ChatResult talk = handleInput(ol, o, "오늘 날씨 검색해 줘");
+        CHECK(oh.bodies.size() == 1 && talk.ok && talk.text == "찾아볼게." && has(talk.notice, "이 연결에서는 웹 검색을 쓸 수 없어"));
+
+        // 대화 부탁(Ollama 공급자의 요청 본문으로 확인): 검색 실행 뒤 웹 자료가 든 대화 호출은 도구 없이 그 한 번에만 웹 자료를 넣는다
+        struct Split : ChatProvider {  // 대화는 Ollama 요청 형식, 검색은 모의
+            OllamaProvider& chat; MockProvider web{false}; std::vector<std::string> asked;
+            explicit Split(OllamaProvider& c) : chat(c) {}
+            ChatResult reply(const std::string& in) override { return chat.reply(in); }
+            ChatResult search(const std::string& q) override { asked.push_back(q); ChatResult r = web.search(q); r.text = "웹비밀77 결과"; return r; }
+            ChatResult replyWeb(const std::string& in, const std::string& w) override { return chat.replyScreen(in, w); }
+        };
+        FakeHttp h; OllamaProvider live(h, [] { return std::string("fake-key"); }, PersonaState{});
+        Split sp(live); CommandContext c; c.tasks.use(searchWith(sp));
+        live.memoryPrompt = [&c] { return c.tasks.prompt() + c.memory.prompt(); };
+        h.content = "예전 얘기야."; handleInput(sp, c, "이전대화비밀 얘기 기억해");
+        h.content = "찾아볼게.\n[task:search] 서울 날씨 이전대화비밀";
+        ChatResult asked = handleInput(sp, c, "서울 날씨 검색해 줘");
+        CHECK(sp.asked.size() == 1 && sp.asked[0] == "서울 날씨 검색해 줘");  // 검색 요청은 이번 요청 글뿐(모델이 다듬은 글·맥락·기억 없음)
+        CHECK(asked.ok && asked.sources.size() == 2 && h.bodies.size() == 3 && has(h.bodies[2], "웹비밀77") && !has(h.bodies[2], "\"tools\""));
+        // R1-1: 검색 결과로 한 답에 같은 검색 제안이 다시 붙어 와도 승인 칸이 생기지 않는다(검색 뒤 검색)
+        CHECK(asked.taskJson.empty() && !has(asked.notice, "승인 대기") && c.tasks.list().size() == 1);
+        h.content = "응.";
+        handleInput(sp, c, "고마워");
+        CHECK(!has(h.bodies[3], "웹비밀77"));  // 다음 맥락에 웹 원문이 없다
+        CHECK(!has(debugMarkdown(c), "웹비밀77"));
     }
 
     // ---- PC-04 기반: 사용자 입력에 없는 대상(인격·기억·자료 속 지시)은 승인 없이 실행되지 않는다 ----
