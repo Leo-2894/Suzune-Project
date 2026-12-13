@@ -761,7 +761,7 @@ private:
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
             if (!one.ok) return one;
             splitMemory(one);
-            if (one.text.empty()) return failed({"response_empty"});
+            if (one.text.empty() && one.taskName.empty()) return failed({"response_empty"});  // 작업 줄만 온 답은 정상(PR #123 R1-1)
             return one;
         }, context);
         if (!res.ok) return res;
@@ -773,7 +773,7 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            history_.emplace_back("user", input); history_.emplace_back("assistant", text);
+            if (!text.empty()) { history_.emplace_back("user", input); history_.emplace_back("assistant", text); }  // 작업 줄만 온 답은 맥락에 넣지 않는다(chat.hpp 와 같다)
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();

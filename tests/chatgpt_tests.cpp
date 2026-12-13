@@ -307,6 +307,14 @@ int main() {
             say = {answercase::kPlain};
             auto one = fresh(); ChatResult a = one->reply("너 AI지?");
             CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 1 && a.meta.extraCalls == 0);
+            // PR #123 R1-1: 대사 없이 작업 줄만 온 답도 실패(response_empty)가 아니라 작업 제안이다. 빈 답은 맥락에 넣지 않는다
+            say = {"[task:focus] 크롬"};
+            auto task = fresh(); a = task->reply("크롬 창 앞으로 가져와 줘.");
+            CHECK(a.ok && a.text.empty() && a.taskName == "focus" && a.taskWords == "크롬" && sent.size() == 1);
+            say = {answercase::kPlain}; task->reply("다음");
+            CHECK(sent.size() == 2 && !has(sent[1], "크롬 창 앞으로"));
+            say = {"[mem:new] 기억만"};
+            auto empty = fresh(); CHECK(!empty->reply("a").ok);  // 작업도 대사도 없으면 전처럼 실패
             say = {answercase::kAdmit, answercase::kPlain, answercase::kPlain};
             auto two = fresh(); a = two->reply("너 AI지?");
             CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 2 && a.meta.extraCalls == 1 && has(a.meta.guard, "answer_ai") && a.meta.promptEvalCount == 240 && a.meta.evalCount == 14);

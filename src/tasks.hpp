@@ -98,10 +98,13 @@ inline bool asksToRun(const std::string& input) {
     std::string in = squash(input);
     if (!in.empty() && in[0] == '.') return true;
     while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
-    for (const char* k : {"열어줘", "열어봐", "열어라", "열어주", "켜줘", "켜봐", "켜라", "켜주", "실행해", "실행시켜", "실행좀", "실행부탁", "띄워", "가져와", "앞으로", "전환해", "전환좀", "넘어가줘",
+    // 하지 말라는 말은 부탁이 아니다(PR #123 참고 A). 섞인 말("열지 말고 켜 줘")도 승인을 묻는 쪽으로 둔다
+    for (const char* k : {"지마", "지말", "지않", "don't", "dont", "donot", "never"})
+        if (in.find(k) != std::string::npos) return false;
+    for (const char* k : {"열어줘", "열어봐", "열어라", "열어주", "켜줘", "켜봐", "켜라", "켜주", "실행해", "실행시켜", "실행좀", "실행부탁", "띄워", "가져와", "앞으로와", "전환해", "전환좀", "넘어가줘",
                           "open", "launch", "switchto", "bringup"})
         if (in.find(k) != std::string::npos) return true;
-    for (const char* k : {"열어", "켜", "실행", "전환"}) {  // "크롬 열어", "메모장 켜"처럼 끝에 오는 짧은 명령
+    for (const char* k : {"열어", "켜", "실행", "전환", "앞으로"}) {  // "크롬 열어", "크롬 창 앞으로"처럼 끝에 오는 짧은 명령. 문장 앞의 "앞으로(이제부터)"는 아니다
         const std::string t(k);
         if (in.size() >= t.size() && in.compare(in.size() - t.size(), t.size(), t) == 0) return true;
     }

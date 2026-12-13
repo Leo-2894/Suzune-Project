@@ -168,6 +168,11 @@ int main() {
         for (const char* ask : {"크롬 열어", "크롬 켜줘", "크롬 좀 실행해 줘", ".크롬", "크롬 창 앞으로 가져와", "open chrome"})
             CHECK(originOf(Action::Launch, ask[0] == 'o' ? "chrome" : "크롬", ask) == Origin::User);
         CHECK(!asksToRun("크롬이 켜져 있네") && !asksToRun("메모장 좋아") && asksToRun("메모장 켜") && asksToRun("계산기 열어!"));
+        // PR #123 참고 A: 하지 말라는 말과 "앞으로(이제부터)"는 실행 부탁이 아니다
+        for (const char* s : {"메모장 열어주지 마", "크롬 켜지 마!", "계산기 실행하지 말아 줘", "앞으로 크롬은 내가 열게", "메모장 열지 말고 그냥 있어", "don't open chrome"})
+            CHECK(!asksToRun(s));
+        CHECK(asksToRun("크롬 창 앞으로 가져와 줘") && asksToRun("크롬 창 앞으로") && asksToRun("메모장 창 앞으로 와"));
+        CHECK(originOf(Action::Launch, "메모장", "메모장 열어주지 마") == Origin::Model);
     }
 
     // ---- PC-12 기반: 승인 칸은 투명 모드에서 숨기지 않고, 동작·대상을 읽을 수 있다 ----

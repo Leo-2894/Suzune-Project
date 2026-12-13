@@ -717,7 +717,7 @@
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       if (j.ok && j.system) add("result", "시스템 안내", j.reply);
-      else if (j.ok) { add("assistant", name || "응답", j.reply, j.scene); setEmotion(j.emotion || ""); }
+      else if (j.ok && j.reply) { add("assistant", name || "응답", j.reply, j.scene); setEmotion(j.emotion || ""); }
       else add("result failed", "실패", j.error || "알 수 없는 오류");
       if (j.notice) add("result", "시스템 안내", j.notice);
       if (j.task) showTask(j.task);
