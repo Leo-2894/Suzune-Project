@@ -2,6 +2,7 @@
 // 이름 호출 판정(Issue #126 범위 2). 호출 대기가 받아쓴 짧은 말의 **맨 앞**이 부르는 이름인지 본다.
 // 한글을 자모(초성·중성·종성)로 나눠 비슷한 정도를 잰다: 받아쓰기가 흔히 흔들리는 모음(ㅔ/ㅐ 등)·예사소리와 된소리·받침 하나는 싸게 친다.
 // 이름 뒤는 끝·공백·문장부호이거나 부르는 말끝(아·야·님·씨)이어야 한다("레이저"는 "레이"가 아니다). 이름 뒤에 이어진 말은 부탁으로 넘긴다.
+// 두 음절 이하 이름은 뒤에 공백만 오면 호출이 아니다("레이 지금…"은 받지 않고 "레이, 지금…"·"레이야 지금…"은 받는다).
 // 받아쓴 글은 비교에만 쓰고 남기지 않는다(호출 대기의 소리·글은 저장·전송·기억·/debug 없음, VO-09).
 #include <algorithm>
 #include <string>
@@ -121,11 +122,15 @@ inline Match match(const std::string& text, const std::vector<std::string>& name
             // 이름 뒤 경계: 끝, 문장부호·공백, 또는 부르는 말끝(아·야·님·씨) 뒤의 끝·문장부호·공백
             size_t after = syl[k - 1] + 1;
             auto boundary = [&](size_t at) { return at >= cps.size() || separator(cps[at].c); };
+            // 두 음절 이하 이름 뒤 공백만으로는 부른 것으로 보지 않는다(방송 말소리의 "레이 <문장>" 잘못된 호출, v2 측정)
+            if (len <= 2 && after < cps.size() && space(cps[after].c)) continue;
             if (!boundary(after)) {
                 if (!vocative(cps[after].c) || !boundary(after + 1)) continue;
                 ++after;
             }
             while (after < cps.size() && separator(cps[after].c) && !(cps[after].c == '?' || cps[after].c == '!')) ++after;
+            // 두 음절 이하 이름은 뒤에 부탁이 이어져야 호출이다(방송 말의 짧은 조각을 "레이"로만 받아쓴 잘못된 호출, v2 빔 2개 측정)
+            if (len <= 2 && std::all_of(cps.begin() + static_cast<std::ptrdiff_t>(after), cps.end(), [](const Cp& c) { return separator(c.c); })) continue;
             bestScore = dist;
             best = {true, name, after < cps.size() ? trim(text.substr(cps[after].at)) : std::string(), dist};
         }

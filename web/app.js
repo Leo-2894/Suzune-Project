@@ -90,6 +90,7 @@ typeof document !== "undefined" && (() => {
   // 답을 보인 뒤에 번역(/api/dub)과 조각별 음성(/api/dub/audio)을 요청해 차례로 튼다. dubRun 이 바뀌면 늦게 온 결과를 버린다.
   const dubBar = $("dub"), dubText = $("dub-text"), dubStopButton = $("dub-stop");
   let dubRun = 0, dubStopPlaying = null;
+  let listenState = null;  // 호출 대기 상태(아래 호출 대기 부분이 채운다)
   function showDub(text, active) {
     dubBar.hidden = !text; dubText.textContent = text; dubStopButton.hidden = !active;
     dubBar.classList.toggle("failed", !!text && !active);
@@ -171,6 +172,8 @@ typeof document !== "undefined" && (() => {
     else if (m.startsWith("fm:key-error:")) { keyError = m.slice(13); showError(keyError); }
     else if (m.startsWith("fm:error:")) showError(m.slice(9));
     else if (m === "mic:start") toggleMic();  // 음성 입력 전역 단축키(기본 Ctrl+Alt+J). 듣는 중이면 멈춘다
+    else if (m.startsWith("listen:call:")) called(m.slice(12));  // 호출 대기가 이름을 들었다(창은 이미 앞으로 나왔다)
+    else if (m === "listen:changed") refreshListen();  // 호출 대기 단축키(기본 Ctrl+Alt+L)
   });
   window.addEventListener("focus", () => { if (inFm()) input.focus(); });  // 다른 앱을 쓰다 입력창을 누르면 바로 입력한다
   // 답을 기다리는 중에도 돌아올 수 있게 입력 흐름(busy)을 거치지 않고 /n 명령을 보낸다. 서버의 같은 검사를 거친다.
@@ -240,7 +243,11 @@ typeof document !== "undefined" && (() => {
     drawFx();
   }
   function setThinking(on) { thinking = on; drawFx(); }
-  function setSpeaking(on) { speaking = on; drawFx(); }
+  function setSpeaking(on) {
+    speaking = on; drawFx();
+    // 캐릭터가 말하는 동안 호출 대기는 마이크를 닫는다(VO-09). 서버는 재생 조각마다 받은 알림을 60초 동안 믿는다
+    if (listenState && listenState.on) post("/api/voice/standby", on ? "speaking on" : "speaking off").catch(() => {});
+  }
   function drawFx() {
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     fx.width = Math.max(1, Math.round(fx.clientWidth * ratio)); fx.height = Math.max(1, Math.round(fx.clientHeight * ratio));  // 크기를 넣으면 지워진다
@@ -778,20 +785,21 @@ typeof document !== "undefined" && (() => {
     if (!listening) setMic(false, "");
   }
   post("/api/voice/stt", "status").then(useMicKey).catch(() => {});
-  async function toggleMic() {
-    if (listening) { post("/api/voice/listen", "stop").catch(() => {}); return; }
+  async function toggleMic(fromCall) {  // fromCall: 이름만 불러 호출된 뒤 이어 듣기(말이 없으면 조용히 호출 대기로 돌아간다). 단추 누름은 이벤트가 온다
+    const call = fromCall === true;
+    if (listening) { if (!call) post("/api/voice/listen", "stop").catch(() => {}); return; }
     if (busy || restarting) return;
     if (choosing) return openCharacters();
     let st;
     try { st = await post("/api/voice/stt", "status"); } catch (_) { return showError("서버에 연결하지 못했어."); }
     useMicKey(st);
     if (!st.installed) return openStt(st);
-    showError(""); setMic(true, "듣는 중");
+    showError(""); setMic(true, call ? "불렀어 · 말해 줘" : "듣는 중");
     let j = null;
     try { j = await post("/api/voice/listen", "start"); } catch (_) { showError("서버에 연결하지 못했어."); }
     setMic(false, "");
     if (!j) return;
-    if (!j.ok || !j.text) { add("result", "시스템 안내", j.why || "못 들었어."); return; }  // 보내지 않는다
+    if (!j.ok || !j.text) { if (!call || j.transcribeMs >= 0) add("result", "시스템 안내", j.why || "못 들었어."); return; }  // 보내지 않는다
     input.value = j.text.startsWith("/") ? "/" + j.text : j.text;  // 받아쓴 글이 명령으로 읽히지 않게 한다
     updateCount();
     submit(undefined, j);
@@ -809,7 +817,7 @@ typeof document !== "undefined" && (() => {
     else if (running) text = j.step + " (" + mb(j.done) + " / " + mb(j.download) + ")";
     else if (j.state === "failed") text = (j.error === "취소했어." ? "설치를 취소했어." : "설치하지 못했어: " + j.error) + "\n다시 고르면 처음부터 받아.";
     else if (j.installed) text = "받아쓰기 모델(" + j.model + ")을 설치했어." + (j.speedMs >= 0 ? " 이 PC 에서 3초 소리를 받아쓰는 데 " + (j.speedMs / 1000).toFixed(1) + "초 걸렸어." : "") +
-                               (j.slow ? "\n이 PC 에서는 느린 편이라 더 가벼운 base 를 권해. 이름 부르기(준비 중)도 끄고 누르고 말하기만 쓰는 걸 권해. 바꾸려면 base 설치를 눌러." : "") + "\n이제 MIC 단추" + (j.hotkey ? ", " + j.hotkey : "") + ", /mic 로 말할 수 있어." + (j.hotkeyNote ? "\n" + j.hotkeyNote : "");
+                               (j.slow ? "\n이 PC 에서는 느린 편이라 더 가벼운 base 를 권해. 이름 불러 호출하기도 끄고 누르고 말하기만 쓰는 걸 권해. 바꾸려면 base 설치를 눌러." : "") + "\n이제 MIC 단추" + (j.hotkey ? ", " + j.hotkey : "") + ", /mic 로 말할 수 있어." + (j.hotkeyNote ? "\n" + j.hotkeyNote : "");
     else text = "말로 입력하려면 이 PC 에서 받아쓰는 모델이 필요해. 처음 한 번만 설치해.\n" +
                 "· small(권장): 약 " + mb(j.small.download) + " 받음, 설치 후 약 " + mb(j.small.installed) + "\n· base(가벼움, 정확도 낮음): 약 " + mb(j.base.download) + " 받음, 설치 후 약 " + mb(j.base.installed) +
                 "\n설치 위치: " + j.path + "\n받는 곳: GitHub(whisper.cpp 공식 릴리스), Hugging Face(Whisper 모델)\n" +
@@ -823,6 +831,84 @@ typeof document !== "undefined" && (() => {
   $("stt-base").addEventListener("click", () => sttDo("start base"));
   $("stt-cancel").addEventListener("click", () => sttDo("cancel"));
   $("stt-close").addEventListener("click", () => { clearTimeout(sttTimer); sttDialog.close(); input.focus(); });
+
+  // 호출 대기(Issue #126 범위 2): 서버가 마이크를 듣다가 맨 앞에 부르는 이름이 들리면 앱 창이 앞으로 나오고 이 화면에 알린다.
+  // 이름 뒤에 부탁이 있으면 그대로 보내고(음성 입력이라 PC 작업은 늘 승인을 묻는다), 이름만이면 짧은 소리로 대답한 뒤 이어서 듣는다.
+  // 소리와 받아쓴 글은 화면으로 오지 않는다. 화면은 켜기·끄기·이름·말하는 중 알림만 보낸다.
+  const listenDialog = $("listen-dialog"), listenStatus = $("listen-status"), listenButton = $("listen-button");
+  let listenTimer = 0;
+  const listenConsent = "켜면 앱이 켜져 있는 동안 이 PC 의 마이크를 계속 들어. 말소리가 들릴 때만 이 PC 안에서 짧게 받아써 맨 앞이 부르는 이름인지 보고 바로 버려. " +
+    "소리와 받아쓴 글은 PC 밖으로 보내지 않고 저장·기억하지 않으며 /debug 에도 남기지 않아. 캐릭터가 말하는 동안은 듣지 않아. 앱을 끄면 마이크도 닫혀.\n끄기: 이 창의 '끄기', /listen off";
+  const listenRest = { model: "받아쓰기 모델 없음", names: "부르는 이름 없음", speaking: "말하는 중이라 쉼", mic: "음성 입력 중", fullscreen: "전체 화면이라 쉼" };
+  function showListen(j) {
+    clearTimeout(listenTimer);
+    if (!j || j.offer === false) { listenButton.hidden = true; listenStatus.hidden = true; return; }
+    listenState = j; listenButton.hidden = false;
+    listenButton.setAttribute("aria-pressed", j.on ? "true" : "false");
+    const rest = listenRest[j.resting] || "";
+    listenStatus.hidden = !j.on;  // 켜 둔 동안 늘 보인다(투명 모드 포함). 스크린 리더는 바뀔 때 읽는다
+    listenStatus.classList.toggle("resting", !!rest || !!j.problem);
+    listenStatus.textContent = !j.on ? "" : j.problem ? "호출 대기 · " + j.problem : rest ? "호출 대기 · " + rest : "듣는 중 · 호출 대기";
+    listenStatus.title = j.on ? "부르는 이름: " + j.names.join(", ") + " · 끄기: " + (j.hotkey ? j.hotkey + " · " : "") + "/listen off" : "";
+    if (j.on) listenTimer = setTimeout(() => refreshListen(), 3000);
+  }
+  async function refreshListen(body) {
+    let j = null;
+    try { j = await post("/api/voice/standby", body || "status"); } catch (_) { return null; }
+    if (j.ok === false) { $("listen-note").textContent = j.error || ""; return j; }
+    showListen(j); if (listenDialog.open) fillListen(j);
+    return j;
+  }
+  function fillListen(j) {
+    const names = $("listen-names");
+    if (document.activeElement !== names) names.value = (j.names || []).join(", ");
+    $("listen-fullscreen").checked = j.fullscreenPause !== false;
+    $("listen-on").hidden = j.on; $("listen-off").hidden = !j.on;
+    $("listen-on").textContent = j.consented ? "켜기" : "동의하고 켜기";
+    let t = j.on ? "호출 대기 켜짐. 이름을 맨 앞에 불러 줘(예: \"" + (j.names[0] || "이름") + ", 메모장 열어 줘\").\n끄기: 이 창의 '끄기', /listen off" : listenConsent;
+    if (!j.installed) t += "\n먼저 받아쓰기 모델이 필요해. '켜기'를 누르면 설치 창을 열어.";
+    if (!j.names.length) t += "\n캐릭터 이름이 한글이 아니면 부르는 이름을 먼저 정해 줘.";
+    t += j.hotkey ? "\n단축키 " + j.hotkey + " 로 바로 끄고 켜." : j.hotkeyNote ? "\n" + j.hotkeyNote : "";
+    $("listen-note").textContent = t;
+  }
+  async function saveNames() {
+    const j = await refreshListen("names " + $("listen-names").value.trim());
+    if (!j || j.ok === false) return false;
+    $("listen-note").textContent = j.short ? "짧은 이름은 잘 못 알아들을 수 있어요. 세 글자 이상이 잘 됩니다" : "부르는 이름을 저장했어.";  // v2: 두 글자 이하면 한 번 보이고 막지 않는다
+    return true;
+  }
+  async function openListen() {
+    const j = await refreshListen();
+    if (!j) return showError("서버에 연결하지 못했어.");
+    if (!listenDialog.open) listenDialog.showModal();
+    if (listenState) fillListen(listenState);
+  }
+  listenButton.addEventListener("click", openListen);
+  $("listen-save").addEventListener("click", saveNames);
+  $("listen-on").addEventListener("click", async () => {
+    if (listenState && !listenState.installed) { listenDialog.close(); try { openStt(await post("/api/voice/stt", "status")); } catch (_) { showError("서버에 연결하지 못했어."); } return; }
+    const typed = $("listen-names").value.trim();
+    if (listenState && typed !== listenState.names.join(", ") && !(await saveNames())) return;
+    const j = await refreshListen("on");
+    if (j && j.ok !== false) input.focus();
+  });
+  $("listen-off").addEventListener("click", () => refreshListen("off"));
+  $("listen-close").addEventListener("click", () => { listenDialog.close(); input.focus(); });
+  $("listen-fullscreen").addEventListener("change", (e) => refreshListen(e.target.checked ? "fullscreen pause" : "fullscreen listen"));
+  function chime() {  // 호출 대답: 모델을 부르지 않는 짧은 두 음
+    try {
+      const ctx = new AudioContext(), g = ctx.createGain(); g.gain.value = 0.08; g.connect(ctx.destination);
+      [[880, 0], [1320, 0.12]].forEach(([f, t]) => { const o = ctx.createOscillator(); o.frequency.value = f; o.connect(g); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.1); });
+      setTimeout(() => ctx.close(), 600);
+    } catch (_) {}
+  }
+  function called(request) {
+    chime(); refreshListen();
+    if (busy || restarting || listening) return;  // 답을 기다리거나 듣는 중이면 창만 앞으로 나온다
+    if (request) { input.value = request.startsWith("/") ? "/" + request : request; updateCount(); submit(undefined, { recordMs: 0, transcribeMs: 0 }); }
+    else setTimeout(() => toggleMic(true), 300);  // 대답 소리가 끝난 뒤 듣는다
+  }
+  refreshListen();
 
   async function submit(fixed, voice) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다

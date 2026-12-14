@@ -8,6 +8,9 @@ on:
       - 'src/stt.hpp'
       - 'src/voiceinput.hpp'
       - 'src/voiceinstall.hpp'
+      - 'src/standby.hpp'
+      - 'src/namecall.hpp'
+      - 'src/shell.hpp'
       - 'tools/voice/**'
       - '.github/workflows/voice-input.yml'
   workflow_dispatch:
@@ -26,7 +29,7 @@ jobs:
           persist-credentials: false
       - name: 빌드
         shell: cmd
-        run: .\build.cmd -R "stt_tests|voiceinstall_tests"
+        run: .\build.cmd -R "stt_tests|voiceinstall_tests|namecall_tests|standby_tests"
       - name: 파이썬·컴파일러 없이 받아쓰기 모델 설치(한글·공백 사용자 폴더)
         shell: pwsh
         run: |
@@ -147,3 +150,124 @@ jobs:
           if ($text -notmatch '음성 입력 단축키: 화면에 듣기 시작을 알림') { throw '단축키가 앱에 오지 않았어' }
           if ($text -notmatch '음성 입력: 듣기 시작') { throw '단축키를 눌렀지만 듣기가 시작되지 않았어' }
           if ($text -notmatch '음성 입력: 듣기 끝\(받아씀') { throw '단축키로 시작한 듣기가 받아쓰지 못했어' }
+      - name: 호출 대기 받아쓰기(VO-07·VO-10·VO-15) - 녹음 파일을 호출 대기에 넣어 이름 호출·잘못된 호출·반응 시간·CPU
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 깨끗한 Windows 에는 한국어 합성 목소리가 없어 FLEURS 문장의 첫 낱말(세 음절 이상)을 부르는 이름으로 쓴다. 정확도는 이 PC 의 합성 음성으로 잰다(PR 표)
+          $r = Get-Content -Raw -Encoding UTF8 "$env:RUNNER_TEMP\stt-eval\results.json" | ConvertFrom-Json
+          $pick = $r.sentences | Where-Object { $_.kind -eq 'quiet' -and $_.ref -match '^([\uAC00-\uD7A3]{3,6}) ' } | Select-Object -First 1
+          if (-not $pick) { throw '첫 낱말이 세 음절 이상인 조용한 문장이 없어' }
+          $word = [regex]::Match($pick.ref, '^([\uAC00-\uD7A3]{3,6}) ').Groups[1].Value
+          $neg = $r.sentences | Where-Object { $_.kind -eq 'quiet' -and $_.name -ne $pick.name -and $_.ref -notmatch $word } | Select-Object -First 1
+          $clips = Join-Path $env:RUNNER_TEMP 'stt-eval\clips'
+          "STANDBY_NAME=$word" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "STANDBY_CALL=$clips\$($pick.name).wav" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "STANDBY_NEG=$clips\$($neg.name).wav" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          function Invoke-Standby($clip) {
+            $psi = New-Object Diagnostics.ProcessStartInfo (Resolve-Path .\build\suzune.exe).Path
+            $psi.Arguments = "--console `"--standby-file-run=$clip`" `"--standby-names=$word`""; $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true
+            $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $p = [Diagnostics.Process]::Start($psi); $out = $p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $sw.Stop()
+            [pscustomobject]@{ segs = @($out -split "`n" | Where-Object { $_ -match '"atMs"' } | ForEach-Object { $_ | ConvertFrom-Json }); wallMs = $sw.ElapsedMilliseconds; cpuMs = [int]$p.TotalProcessorTime.TotalMilliseconds }
+          }
+          $call = Invoke-Standby "$clips\$($pick.name).wav"
+          $hit = @($call.segs | Where-Object { $_.called -and $_.name -eq $word })
+          "호출 녹음: 구간 $($call.segs.Count), 호출 $($hit.Count), 반응(말 끝 대기+받아쓰기) $(($call.segs | ForEach-Object { $_.endWaitMs + $_.transcribeMs }) -join ', ')ms"
+          if (-not $hit.Count) { throw "이름을 맨 앞에 부른 녹음이 호출되지 않았어" }
+          $other = Invoke-Standby "$clips\$($neg.name).wav"
+          "이름 없는 녹음: 구간 $($other.segs.Count), 호출 $(@($other.segs | Where-Object called).Count)"
+          if (@($other.segs | Where-Object called).Count) { throw '이름 없는 말이 호출됐어' }
+          $quiet = Invoke-Standby "$clips\neg-quiet-room.wav"
+          "조용한 방 6초: 구간 $($quiet.segs.Count)(받아쓰기 없음이어야 함), 앱 CPU $($quiet.cpuMs)ms / 실행 $($quiet.wallMs)ms"
+          if ($quiet.segs.Count) { throw '말 없는 녹음에서 받아쓰기를 불렀어' }
+          "말소리 녹음: 앱 CPU $($call.cpuMs)ms(받아쓰기 프로그램 제외)"
+          # 받아쓰기 한 번의 CPU(호출 대기와 같은 인자)
+          $wh = $env:SUZUNE_WHISPER_DIR; $g = Join-Path $env:RUNNER_TEMP 'standby.gbnf'
+          [IO.File]::WriteAllText($g, "root ::= `" `"? (`"$word`") [^\x00]*`n", (New-Object Text.UTF8Encoding $false))
+          $psi = New-Object Diagnostics.ProcessStartInfo "$wh\Release\whisper-cli.exe"
+          # 설치 폴더가 한글 경로라 whisper-cli 가 열 수 있게 앱처럼 모델을 상대 경로로 준다
+          $psi.Arguments = "-m models\ggml-small.bin -l ko -nt -np -t 16 -nf -bs 2 -bo 1 --grammar `"$g`" --grammar-rule root --grammar-penalty 5 -f `"$clips\$($pick.name).wav`""
+          $psi.WorkingDirectory = $wh; $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+          $sw = [Diagnostics.Stopwatch]::StartNew(); $p = [Diagnostics.Process]::Start($psi); $null = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync(); $p.WaitForExit(); $sw.Stop()
+          "받아쓰기 한 번(코어 $([Environment]::ProcessorCount)개): $($sw.ElapsedMilliseconds)ms, CPU $([int]$p.TotalProcessorTime.TotalMilliseconds)ms"
+          Remove-Item $g
+      - name: 호출 대기 앱 경로(VO-06·VO-07·VO-08·VO-15) - 이름 없는 말은 아무것도 남기지 않고, 부르면 최소화·뒤에 있던 창이 앞으로, 단축키로 끄면 멈춤
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -Namespace W -Name U -MemberDefinition @'
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);
+          [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+          [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+          [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+          [DllImport("user32.dll")] public static extern System.IntPtr GetTopWindow(System.IntPtr h);
+          [DllImport("user32.dll")] public static extern System.IntPtr GetWindow(System.IntPtr h, uint c);
+          [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+          [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
+          '@
+          # a 가 b 보다 위(z 순서)에 있는가
+          function Test-Above($a, $b) { $h = [W.U]::GetTopWindow([IntPtr]::Zero); while ($h -ne [IntPtr]::Zero) { if ($h -eq $a) { return $true }; if ($h -eq $b) { return $false }; $h = [W.U]::GetWindow($h, 2) }; $false }
+          $utf8 = New-Object Text.UTF8Encoding $false
+          $data = Join-Path $env:RUNNER_TEMP 'standby-data'; New-Item -ItemType Directory -Force "$data\characters\garam" | Out-Null
+          [IO.File]::WriteAllText("$data\settings.txt", "listen=on`n", $utf8)  # 동의하고 켠 상태
+          [IO.File]::WriteAllText("$data\characters\garam\settings.txt", "callnames=$env:STANDBY_NAME`n", $utf8)
+          $tempBefore = @(Get-ChildItem $env:TEMP -Filter 'suzune-voice-*' -ErrorAction SilentlyContinue).Count
+          $script:remote = @()
+          function Start-App($clip, $log) {
+            $env:SUZUNE_STANDBY_FILE = $clip
+            $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--persona=garam', '--port=18767', "--data-dir=$data" -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+            for ($i = 0; $i -lt 60 -and (Get-Content -Raw -Encoding UTF8 $log -ErrorAction SilentlyContinue) -notmatch '호출 대기 단축키 Ctrl\+Alt\+L 등록'; $i++) { Start-Sleep -Milliseconds 500 }
+            $text = Get-Content -Raw -Encoding UTF8 $log
+            if ($text -notmatch '호출 대기 단축키 Ctrl\+Alt\+L 등록' -or $text -notmatch '호출 대기: 켬\(저장한 설정, 이름 1개\)') { $text; Get-Content -Encoding UTF8 "$log.err"; Stop-Process -Id $p.Id; throw '호출 대기가 켜진 채로 뜨지 않았어' }
+            $p
+          }
+          function Watch-Net($p) { $ids = @($p.Id) + @(Get-Process whisper-cli -ErrorAction SilentlyContinue | ForEach-Object Id); $script:remote += @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '0.0.0.0', '::', '127.0.0.1', '::1' }) }
+          function Count-Calls($log) { ([regex]::Matches((Get-Content -Raw -Encoding UTF8 $log) + '', '호출 대기: 호출됨')).Count }
+          function Close-App($p) { $h = [W.U]::FindWindow('SuzuneShell', $null); if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }; if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id; throw '창을 닫아도 앱이 끝나지 않았어' } }
+          $files = { @(Get-ChildItem -Recurse -File $data | ForEach-Object { $_.FullName + ':' + $_.Length }) }
+          $dataBefore = & $files
+
+          # 1) 이름 없는 말을 40초 되풀이: 호출 0, 사용자 폴더에 새로 생기거나 바뀐 파일 0, 실행 기록에 받아쓴 글 없음
+          $p = Start-App $env:STANDBY_NEG 'neg.log'
+          for ($i = 0; $i -lt 160; $i++) { Watch-Net $p; Start-Sleep -Milliseconds 250 }
+          Close-App $p
+          $neg = Get-Content -Raw -Encoding UTF8 'neg.log'
+          if ((Count-Calls 'neg.log') -ne 0) { throw '이름 없는 말이 호출됐어' }
+          $changed = Compare-Object $dataBefore (& $files)
+          if ($changed) { $changed; throw '호출 대기가 사용자 폴더에 무언가를 남겼어' }
+          $words = @(($r = Get-Content -Raw -Encoding UTF8 "$env:RUNNER_TEMP\stt-eval\results.json" | ConvertFrom-Json).sentences | Where-Object { "$($env:STANDBY_NEG)" -like "*$($_.name).wav" } | ForEach-Object { $_.hyp -split '\s+' } | Where-Object { $_.Length -ge 2 })
+          $leaked = @($words | Where-Object { $neg.Contains($_) })
+          if ($leaked.Count) { throw "실행 기록에 받아쓴 낱말이 남았어($($leaked.Count)개)" }
+          "이름 없는 말 40초: 호출 0, 사용자 폴더 변화 0, 실행 기록의 받아쓴 낱말 0/$($words.Count)"
+
+          # 2) 이름을 맨 앞에 부르는 녹음: 최소화한 창, 다른 창 뒤에 있던 창이 앞으로 나온다
+          $p = Start-App $env:STANDBY_CALL 'call.log'
+          $main = [W.U]::FindWindow('SuzuneShell', $null)
+          if ($main -eq [IntPtr]::Zero) { Close-App $p; throw '앱 창을 찾지 못했어' }
+          $cover = Start-Process notepad -PassThru
+          for ($i = 0; $i -lt 40 -and $cover.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $cover.Refresh() }
+          function Wait-Call($sec) { $n = Count-Calls 'call.log'; for ($i = 0; $i -lt $sec * 4 -and (Count-Calls 'call.log') -le $n; $i++) { Watch-Net $p; Start-Sleep -Milliseconds 250 }; Start-Sleep -Milliseconds 700; (Count-Calls 'call.log') -gt $n }
+          [void][W.U]::ShowWindow($main, 6)  # 최소화
+          if (-not (Wait-Call 60)) { Stop-Process -Id $cover.Id; Close-App $p; throw '최소화한 채로 부른 이름이 호출되지 않았어' }
+          if ([W.U]::IsIconic($main)) { Stop-Process -Id $cover.Id; Close-App $p; throw '호출됐지만 최소화가 풀리지 않았어' }
+          '최소화 → 호출 → 창 복원: 통과'
+          [void][W.U]::SetForegroundWindow($cover.MainWindowHandle); Start-Sleep -Milliseconds 500
+          if (Test-Above $main $cover.MainWindowHandle) { 'notepad 를 앞으로 가져오지 못해 뒤에 있던 창 검사가 약해졌어' }
+          if (-not (Wait-Call 60)) { Stop-Process -Id $cover.Id; Close-App $p; throw '다른 창 뒤에서 부른 이름이 호출되지 않았어' }
+          if (-not (Test-Above $main $cover.MainWindowHandle)) { Stop-Process -Id $cover.Id; Close-App $p; throw '호출됐지만 앱 창이 다른 창 위로 오지 않았어' }
+          '다른 창 뒤 → 호출 → 앱 창이 위로: 통과'
+          Stop-Process -Id $cover.Id
+
+          # 3) 단축키(Ctrl+Alt+L)로 끄면 더는 호출되지 않는다(마이크를 닫는다)
+          foreach ($k in 0x11, 0x12, 0x4C) { [W.U]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x4C, 0x12, 0x11) { [W.U]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+          for ($i = 0; $i -lt 20 -and (Get-Content -Raw -Encoding UTF8 'call.log') -notmatch '호출 대기: 끔'; $i++) { Start-Sleep -Milliseconds 250 }
+          if ((Get-Content -Raw -Encoding UTF8 'call.log') -notmatch '호출 대기: 끔') { Close-App $p; throw '단축키로 호출 대기가 꺼지지 않았어' }
+          Start-Sleep -Seconds 3; $n = Count-Calls 'call.log'
+          if (Wait-Call 25) { Close-App $p; throw '끈 뒤에도 호출됐어' }
+          "단축키로 끔 → 25초 동안 호출 0(호출 누계 $n): 통과"
+          Close-App $p
+          (Get-Content -Encoding UTF8 'call.log' | Where-Object { $_ -match '호출 대기' }) -join "`n"
+          if ($script:remote.Count) { throw "PC 밖 연결이 있었어: $($script:remote | ForEach-Object RemoteAddress | Sort-Object -Unique)" }
+          if (@(Get-ChildItem $env:TEMP -Filter 'suzune-voice-*' -ErrorAction SilentlyContinue).Count -ne $tempBefore) { throw '호출 대기 녹음·문법 파일이 남았어' }
+          'PC 밖 연결 0, 남은 녹음 0'

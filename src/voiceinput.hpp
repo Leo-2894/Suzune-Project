@@ -153,6 +153,14 @@ inline std::string micHotkeyNote(const std::string& combo, const std::string& wh
                            : "음성 입력 단축키 " + combo + " 를 등록하지 못했어(오류 " + std::to_string(error) + ").";
     return head + " MIC 단추나 /mic 로 말할 수 있고, --mic-hotkey=<조합> 으로 단축키를 바꿀 수 있어.";
 }
+// 호출 대기(Issue #126 범위 2) 켜기·끄기 단축키. 누르고 말하기(J)·투명 모드(K)·오버레이(O)와 겹치지 않는다
+constexpr const char* kDefaultListenHotkey = "Ctrl+Alt+L";
+inline std::string listenHotkeyNote(const std::string& combo, const std::string& why, unsigned long error) {
+    const std::string head = !why.empty() ? "호출 대기 단축키 조합(" + combo + ")을 알 수 없어 등록하지 않았어: " + why
+                           : error == 1409 ? "호출 대기 단축키 " + combo + " 는 다른 프로그램이 이미 쓰고 있어 등록하지 못했어."
+                           : "호출 대기 단축키 " + combo + " 를 등록하지 못했어(오류 " + std::to_string(error) + ").";
+    return head + " 화면 위 '호출' 단추나 /listen off 로 끌 수 있고, --listen-hotkey=<조합> 으로 단축키를 바꿀 수 있어.";
+}
 
 constexpr long long kSlowMs = 4000;
 inline long long measureMs(const fs::path& cli, const fs::path& model, const fs::path& temp) {

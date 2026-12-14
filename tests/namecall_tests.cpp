@@ -13,16 +13,29 @@ int main() {
     const std::vector<std::string> rei{"레이"}, suzune{"스즈네"}, three{"스즈네", "레이", "아스카"};
 
     // 맨 앞에 부르면 호출. 이름 뒤 말은 부탁으로 넘긴다
-    CHECK(m("레이", rei).called && m("레이", rei).request.empty());
-    CHECK(m("레이.", rei).called && m("레이.", rei).request.empty());
-    CHECK(m("레이야", rei).called && m("레이야", rei).request.empty());
+    CHECK(m("스즈네", suzune).called && m("스즈네", suzune).request.empty());
+    CHECK(m("스즈네.", suzune).called && m("스즈네.", suzune).request.empty());
+    CHECK(m("스즈네야", suzune).called && m("스즈네야", suzune).request.empty());
     CHECK(m("레이, 메모장 열어 줘.", rei).called && m("레이, 메모장 열어 줘.", rei).request == "메모장 열어 줘.");
     CHECK(m("레이야 지금 몇 시야?", rei).request == "지금 몇 시야?");
     CHECK(m("스즈네 메모장 열어줘", suzune).request == "메모장 열어줘");
     CHECK(m("아스카", three).called && m("아스카", three).name == "아스카");
 
     // 받아쓰기 흔들림은 받아 준다(모음 ㅔ/ㅐ, 자모 하나)
-    CHECK(m("래이 지금 몇 시야", rei).called);
+    CHECK(m("래이, 지금 몇 시야", rei).called);
+
+    // 두 음절 이하 이름은 뒤에 공백만 오면 호출이 아니다: 방송 말소리에서 "레이 <문장>"으로 잘못 받아쓴 것이 잘못된 호출의 전부였다(v2, PR #130 측정).
+    // 끝·문장부호·부르는 말끝(아·야·님·씨)이 와야 한다. 세 음절 이상은 공백 뒤 부탁도 받는다
+    CHECK(!m("레이 지금 몇 시야", rei).called);
+    CHECK(!m("레이 레이 하는 노래 알아?", rei).called);
+    CHECK(m("레이야 불 꺼 줘", rei).called && m("레이야 불 꺼 줘", rei).request == "불 꺼 줘");
+    CHECK(m("레이! 불 꺼 줘", rei).called);
+    // 두 음절 이하 이름만 부른 것도 호출이 아니다: 방송 말의 짧은 조각을 "레이"로만 받아쓴 것이 빔 2개에서 61분에 10번(v2 측정). 명세 v2는 이름만 짧게 부른 것을 놓쳐도 된다
+    CHECK(!m("레이", rei).called);
+    CHECK(!m("레이..", rei).called);
+    CHECK(!m("레이?", rei).called);
+    CHECK(!m("레이야", rei).called);
+    CHECK(m("스즈네 불 꺼 줘", three).called && m("스즈네 불 꺼 줘", three).request == "불 꺼 줘");
     CHECK(m("스즈내, 메모장 열어 줘", suzune).called);
     CHECK(m("스지네", suzune).called);
     CHECK(m("스즈 네, 불 꺼 줘", suzune).called && m("스즈 네, 불 꺼 줘", suzune).request == "불 꺼 줘");
