@@ -197,7 +197,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -Namespace W -Name U -MemberDefinition @'
-          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);  // 제목 자리에는 [NullString]::Value: pwsh 는 $null 을 빈 문자열로 넘겨 제목 "" 인 창을 찾는다
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
           [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
           [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
           [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
@@ -208,6 +209,9 @@ jobs:
           '@
           # a 가 b 보다 위(z 순서)에 있는가
           function Test-Above($a, $b) { $h = [W.U]::GetTopWindow([IntPtr]::Zero); while ($h -ne [IntPtr]::Zero) { if ($h -eq $a) { return $true }; if ($h -eq $b) { return $false }; $h = [W.U]::GetWindow($h, 2) }; $false }
+          # 이 프로세스의 최상위 창들(클래스 이름과 함께). 앞 시험의 앱이나 다른 창과 헷갈리지 않게 프로세스로 고른다
+          function Get-TopWindows($procId) { $h = [W.U]::GetTopWindow([IntPtr]::Zero); while ($h -ne [IntPtr]::Zero) { $o = 0; [void][W.U]::GetWindowThreadProcessId($h, [ref]$o); if ($o -eq $procId) { $s = New-Object Text.StringBuilder 64; [void][W.U]::GetClassName($h, $s, 64); [pscustomobject]@{ Handle = $h; Class = $s.ToString() } }; $h = [W.U]::GetWindow($h, 2) } }
+          function Find-Main($p) { for ($i = 0; $i -lt 40; $i++) { $w = @(Get-TopWindows $p.Id | Where-Object Class -eq 'SuzuneShell'); if ($w.Count) { return $w[0].Handle }; Start-Sleep -Milliseconds 250 }; [IntPtr]::Zero }
           $utf8 = New-Object Text.UTF8Encoding $false
           $data = Join-Path $env:RUNNER_TEMP 'standby-data'; New-Item -ItemType Directory -Force "$data\characters\garam" | Out-Null
           [IO.File]::WriteAllText("$data\settings.txt", "listen=on`n", $utf8)  # 동의하고 켠 상태
@@ -225,10 +229,10 @@ jobs:
           function Watch-Net($p) { $ids = @($p.Id) + @(Get-Process whisper-cli -ErrorAction SilentlyContinue | ForEach-Object Id); $script:remote += @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '0.0.0.0', '::', '127.0.0.1', '::1' }) }
           function Count-Calls($log) { ([regex]::Matches((Get-Content -Raw -Encoding UTF8 $log) + '', '호출 대기: 호출됨')).Count }
           function Close-App($p) {
-            $h = [W.U]::FindWindow('SuzuneShell', [NullString]::Value); if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+            $h = Find-Main $p; if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
             $sw = [Diagnostics.Stopwatch]::StartNew(); $done = $p.WaitForExit(15000)
             if (-not $done) {
-              "창 찾음: $($h -ne [IntPtr]::Zero), 남은 whisper-cli: $(@(Get-Process whisper-cli -ErrorAction SilentlyContinue).Count)"
+              "창 찾음: $($h -ne [IntPtr]::Zero), 이 프로세스의 최상위 창 클래스: $((Get-TopWindows $p.Id).Class -join ', '), 남은 whisper-cli: $(@(Get-Process whisper-cli -ErrorAction SilentlyContinue).Count)"
               Get-ChildItem *.log, *.log.err | ForEach-Object { "--- $($_.Name)"; Get-Content -Encoding UTF8 $_.FullName -Tail 8 | Where-Object { $_ -notmatch 'token=' } }
               Stop-Process -Id $p.Id; throw '창을 닫아도 앱이 끝나지 않았어'
             }
@@ -252,7 +256,7 @@ jobs:
 
           # 2) 이름을 맨 앞에 부르는 녹음: 최소화한 창, 다른 창 뒤에 있던 창이 앞으로 나온다
           $p = Start-App $env:STANDBY_CALL 'call.log'
-          $main = [W.U]::FindWindow('SuzuneShell', [NullString]::Value)
+          $main = Find-Main $p
           if ($main -eq [IntPtr]::Zero) { Close-App $p; throw '앱 창을 찾지 못했어' }
           $cover = Start-Process notepad -PassThru
           for ($i = 0; $i -lt 40 -and $cover.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $cover.Refresh() }
