@@ -86,7 +86,7 @@ inline void splitTask(ChatResult& r) {
             const size_t colon = cut + 5 < low.size() && low[cut + 5] == ':' ? cut + 6 : npos, close = low.find(']', cut);
             if (colon != npos && close != npos && close > colon) {
                 const std::string name = low.substr(colon, close - colon);
-                if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == npos) r.taskName = name;
+                if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyz.") == npos) r.taskName = name;  // "volume.set" 같은 #131 동작 이름
                 const size_t a = line.find_first_not_of(" \t", close + 1), b = line.find_last_not_of(" \t\r\n*_`");
                 if (a != npos && b != npos && b >= a) r.taskWords = line.substr(a, b - a + 1);
             }
@@ -194,6 +194,11 @@ struct ChatProvider {
     virtual void clearContext() {}  // 메모리의 최근 맥락을 지운다(/reset). 맥락이 없는 공급자는 할 일이 없다
     // 한국어 답변의 일본어 번역(더빙용). 성공이면 text 는 모델이 낸 그대로이고 검사는 호출한 쪽(dub.hpp)이 한다. 대화 맥락에 넣지 않는다.
     virtual ChatResult translate(const std::string&) { return {false, "이 공급자는 번역을 지원하지 않아."}; }
+    // `.` 명령의 결정 호출(Issue #131 §1-4). note 는 동작 표와 고정 답 형식(dot::instruction), input 은 `.` 뒤 명령 글이다.
+    // 인격·기억·대화 맥락·도구를 넣지 않고, 답은 맥락에 남기지 않는다. 성공이면 text 는 모델이 낸 그대로이고 검사는 호출한 쪽이 한다.
+    virtual ChatResult decide(const std::string&, const std::string&) { return {false, "이 공급자는 명령 결정을 지원하지 않아."}; }
+    // 다음 대화 맥락에 남길 한 쌍(`.` 명령의 "작업: 동작 · 대상" 요약, #131 §1-1). 맥락이 없는 공급자는 할 일이 없다.
+    virtual void addContext(const std::string&, const std::string&) {}
 };
 
 // 모의 공급자. fail=true 이면 항상 실패한다(--mock-fail).
@@ -250,6 +255,15 @@ struct MockProvider : ChatProvider {
     // 모의 번역: 입력과 무관한 고정 일본어. 재생 중 중단을 확인할 수 있게 몇 문장이다.
     ChatResult translate(const std::string&) override {
         return {true, "これはテスト用の音声です。これは二番目の文章で、少し長めに話しています。三番目の文章です。ここまで聞こえたら、再生は正しく動いています。"};
+    }
+    // 모의 결정: "모의계획 줄1/줄2"가 있으면 그 줄들을(`/`는 줄바꿈), 없으면 할 수 없다고 답한다.
+    ChatResult decide(const std::string&, const std::string& input) override {
+        if (fail_) return {false, "모의 실패: 결정하지 못했어."};
+        const size_t at = input.find("모의계획 ");
+        if (at == std::string::npos) return {true, "none|모의 모드에서는 정해 둔 계획만 해"};
+        std::string plan = input.substr(at + std::string("모의계획 ").size());
+        for (char& c : plan) if (c == '/') c = '\n';
+        return {true, plan};
     }
 private:
     bool fail_;
@@ -720,6 +734,14 @@ struct OllamaProvider : ChatProvider {
         const std::string system = kTranslateInstruction + (now.dub.empty() ? std::string() : "\n\n" + now.dub);
         // 첫 소리를 앞당기려고 번역에만 추론 강도를 낮춘다(Issue #58). 대화 요청에는 넣지 않는다.
         return call("{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}", "\"think\":\"low\",");
+    }
+    ChatResult decide(const std::string& note, const std::string& input) override {
+        return call("{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}", "\"think\":\"low\",");
+    }
+    void addContext(const std::string& user, const std::string& reply) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        history_.emplace_back("user", user); history_.emplace_back("assistant", reply);
+        while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
     }
 private:
     // 모델 호출 한 번(채팅·번역 공통). messages 는 배열의 내용이다. 성공이면 content 원문(비어 있을 수 있다)과 메타를 돌려준다.

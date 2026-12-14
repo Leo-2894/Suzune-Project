@@ -87,6 +87,12 @@ public:
         if (!p) return {false, failure()};
         return p->translate(korean);
     }
+    ChatResult decide(const std::string& note, const std::string& input) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->decide(note, input);
+    }
+    void addContext(const std::string& user, const std::string& reply) override { if (ChatProvider* p = current()) p->addContext(user, reply); }
     void clearContext() override { if (ollama_) ollama_->clearContext(); if (gpt) gpt->clearContext(); }
 
     // 화면 요청 하나를 처리한다. 응답은 JSON 이다.

@@ -17,6 +17,7 @@
 #include "dub.hpp"
 #include "fm.hpp"
 #include "tasks.hpp"
+#include "dot.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -300,10 +301,14 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
+inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body);
+inline bool answersWithMaterial(const pc::Task& t);
 // 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
 constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
-inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& input, const VoiceNote& voice = {}) {
+// 음성 입력은 받아쓴 글 앞의 `.`·`…`를 지운다(#131 §1-3: 말로는 `.` 명령을 만들 수 없다).
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}) {
+    const std::string input = voice.on ? dot::stripVoiceDot(heard) : heard;
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
@@ -333,6 +338,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         bool clearMemory = false;
         { std::lock_guard<std::mutex> lk(ctx.mu); std::swap(clearMemory, ctx.memClearPending); }
         if (clearMemory) return stopped(sys(input == "확인" && voice.on ? std::string(kSpokenConfirm) : input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
+        const dot::Classified cmd = dot::classify(input);  // #131 §1-1 판별 표
+        if (cmd.kind == dot::Kind::Empty) return stopped(sys("명령이 비었어. `.` 뒤에 할 일을 써 줘. 예: `.볼륨 30`"));
+        if (cmd.kind == dot::Kind::Command) return dotCommand(provider, ctx, cmd.body);
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
@@ -386,6 +394,59 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     ChatResult w = materialReply(provider, ctx, t);
     w.notice = pc::resultText(t) + (w.notice.empty() ? "" : "\n" + w.notice);
     return w;
+}
+
+// `.` 명령(Issue #131 §1). 결과는 시스템 줄이다. 입력은 자동 기억에 넣지 않고, 다음 대화 맥락에는 "작업: 동작 · 대상" 요약만 남긴다.
+// 모델 호출: 모델 없이 알아들은 짧은 명령 0, 그 밖은 결정 1(형식 오류면 한 번 더), `.검색`은 /search 와 같다. 창 읽기 결과는 자료 답 경로로 캐릭터가 답한다.
+// shortcut: 여러 단계 중 승인이 필요한 단계를 만나면 거기서 멈추고 그 단계만 묻는다. 계획 전체를 한 번에 승인받는 것(§2 여러 단계)은 AS-06 차수에서 넣는다.
+inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body) {
+    for (const std::string head : {"검색", "찾아봐"})
+        if (body.compare(0, head.size(), head) == 0 && (body.size() == head.size() || body[head.size()] == ' ')) return searchCommand(provider, ctx, "/search" + body.substr(head.size()));
+    dot::Plan plan = dot::quick(body);
+    for (int tries = 0; plan.steps.empty() && tries < 2; ++tries) {  // 형식 오류는 한 번만 다시 묻는다
+        ChatResult d;
+        try { d = provider.decide(dot::instruction(), body); }
+        catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
+        if (!d.ok) return stopped(sys(d.text, false));
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); }
+        plan = dot::parsePlan(d.text);
+        if (!plan.error) break;
+    }
+    auto line = [](const dot::Step& s) { return std::string(pc::actionName(pc::actionOf(s.action))) + (s.words.empty() ? "" : " · " + s.words); };
+    if (plan.error) return stopped(sys("이해하지 못했어. 다르게 말해 주거나 `.` 없이 부탁해 줘."));
+    if (!plan.cannot.empty()) return stopped(sys("이건 아직 못 해: " + plan.cannot));
+    if (plan.tooMany) {
+        std::string s = "3단계까지만 할 수 있어. 실행하지 않았어. 앞 3단계 계획:";
+        for (size_t i = 0; i < plan.steps.size(); ++i) s += "\n" + std::to_string(i + 1) + ". " + line(plan.steps[i]);
+        return stopped(sys(s));
+    }
+    std::string text, summary, json;
+    const bool many = plan.steps.size() > 1;
+    for (size_t i = 0; i < plan.steps.size(); ++i) {
+        const pc::Task t = ctx.tasks.propose(plan.steps[i].action, plan.steps[i].words, body, false, false, true);
+        const std::string no = many ? std::to_string(i + 1) + ". " : "";
+        if (!text.empty()) text += "\n";
+        summary += (summary.empty() ? "" : ", ") + line(plan.steps[i]);
+        if (t.status == pc::Status::Succeeded) {
+            if (!many && answersWithMaterial(t)) {  // 창 읽기: 캐릭터가 그 자료로 답한다(결정 1 + 답 1)
+                provider.addContext("." + body, "작업: " + summary);
+                ChatResult w = materialReply(provider, ctx, t);
+                w.notice = "✓ " + line(plan.steps[i]) + (w.notice.empty() ? "" : "\n" + w.notice);
+                return w;
+            }
+            text += no + "✓ " + line(plan.steps[i]) + (t.why.empty() ? "" : " — " + t.why);
+            continue;
+        }
+        if (t.status == pc::Status::Pending) { text += no + pc::resultText(t); json = pendingJson(t); break; }
+        if (t.fail == pc::Failure::Unsupported) text += no + "이건 아직 못 해: " + line(plan.steps[i]) + " — " + t.why;
+        else text += no + "✗ " + (t.fail == pc::Failure::None ? std::string("거부") : pc::failureName(t.fail)) + ": " + line(plan.steps[i]) + (t.why.empty() ? "" : " — " + t.why);
+        if (many && i + 1 < plan.steps.size()) text += "\n" + std::to_string(i) + "단계까지 하고 멈췄어.";
+        break;
+    }
+    provider.addContext("." + body, "작업: " + summary);
+    ChatResult r = sys(text);
+    r.taskJson = json;
+    return stopped(r);
 }
 
 // 창 읽기(Issue #121 ③)나 웹 검색(④)이 끝난 뒤: 그 부탁에 화면·웹 자료를 붙여 대화 호출을 한 번 한다.

@@ -70,7 +70,7 @@ int main() {
         CHECK(suggested.status == Status::Pending && suggested.origin == Origin::Model);
         CHECK(b->propose("launch", "앱둘", "앱둘 열어", false).status == Status::Pending);  // 후보 여럿
         CHECK(b->propose("launch", "메모장", "메모장 열어", true).status == Status::Pending);  // 외부 자료가 든 호출
-        CHECK(b->propose("read", "지금 창", "지금 창 읽어 줘", false).status == Status::Pending);  // 창 읽기는 항상
+        CHECK(b->propose("read", "지금 창", "지금 창 읽어 줘", false).status == Status::Pending);  // 대화 부탁의 창 읽기는 승인
         CHECK(b->propose("search", "오늘 날씨 서울", "서울 날씨 검색해 줘", false).status == Status::Succeeded);
         CHECK(b->propose("search", "오늘 날씨", "오늘 날씨 어때", true).status == Status::Pending);
         CHECK(b->propose("search", "주가", "심심해", false).status == Status::Pending);  // 부탁하지 않은 검색
@@ -117,17 +117,19 @@ int main() {
         CHECK(second.status == Status::Succeeded && second.target.path == "모의:앱둘#2" && fake->runs == 3);  // 고른 후보 그대로
     }
 
-    // ---- VO-05: 음성으로 들어온 부탁은 직접 부탁이어도 항상 승인을 묻는다. 웹 검색은 #121 규칙 그대로다 ----
+    // ---- 음성 승인: #131 §3 음성 열이 #126 VO-05 의 "항상 승인"을 대체한다. 앱 실행·창 전환·웹 검색은 바로, 창 닫기·파일 정리·창 읽기는 승인 ----
     {
         auto b = fresh(fake);
         const Task v = b->propose("launch", "메모장", "메모장 열어 줘", false, true);
-        CHECK(v.status == Status::Pending && has(v.why, "음성") && fake->runs == 0);
-        CHECK(b->propose("focus", "크롬", ".크롬 앞으로", false, true).status == Status::Pending && fake->runs == 0);
+        CHECK(v.status == Status::Succeeded && fake->runs == 1);
+        CHECK(b->propose("focus", "크롬", "크롬 앞으로", false, true).status == Status::Succeeded && fake->runs == 2);
         CHECK(b->propose("search", "서울 날씨", "서울 날씨 검색해 줘", false, true).status == Status::Succeeded);
-        CHECK(b->propose("launch", "메모장", "메모장 열어 줘", false).status == Status::Succeeded);  // 타이핑한 부탁은 전과 같다
+        const Task close = b->propose("window.close", "메모장", "메모장 창 닫아 줘", false, true);
+        CHECK(close.status == Status::Pending && has(close.why, "음성") && fake->runs == 3);
+        CHECK(b->propose("read", "지금 창", "지금 창 읽어 줘", false, true).status == Status::Pending && fake->runs == 3);
 
         MockProvider mock(false); CommandContext ctx; ctx.tasks.use(fake = std::make_shared<FakeExecutor>());
-        ChatResult said = handleInput(mock, ctx, "모의작업 launch 메모장 열어줘", VoiceNote{true, 2100, 900});
+        ChatResult said = handleInput(mock, ctx, "모의작업 window.close 메모장 닫아줘", VoiceNote{true, 2100, 900});
         CHECK(said.ok && !said.taskJson.empty() && has(said.notice, "승인 대기") && fake->runs == 0);
         const long long id = ctx.tasks.list().back().id;
         ChatResult yes = handleInput(mock, ctx, "승인", VoiceNote{true, 800, 400});  // 음성으로 "승인"이라 해도 승인이 아니다
@@ -333,8 +335,11 @@ int main() {
             CHECK(t.status == Status::Pending && t.origin == Origin::Model);
         }
         CHECK(fake->runs == 0);
-        for (const char* ask : {"크롬 열어", "크롬 켜줘", "크롬 좀 실행해 줘", ".크롬", "크롬 창 앞으로 가져와", "open chrome"})
+        for (const char* ask : {"크롬 열어", "크롬 켜줘", "크롬 좀 실행해 줘", "크롬 창 앞으로 가져와", "open chrome"})
             CHECK(originOf(Action::Launch, ask[0] == 'o' ? "chrome" : "크롬", ask) == Origin::User);
+        // #131 §1-1: `.` 명령은 앱이 먼저 판별해 dot 으로 넘긴다. 말줄임표로 시작하는 글은 대화라 `.`만으로 직접 시킴이 되지 않는다
+        CHECK(b->propose("launch", "크롬", ".크롬", false, false, true).origin == Origin::User);
+        CHECK(originOf(Action::Launch, "크롬", "...크롬") == Origin::Model);
         CHECK(!asksToRun("크롬이 켜져 있네") && !asksToRun("메모장 좋아") && asksToRun("메모장 켜") && asksToRun("계산기 열어!"));
         // PR #123 참고 A: 하지 말라는 말과 "앞으로(이제부터)"는 실행 부탁이 아니다
         for (const char* s : {"메모장 열어주지 마", "크롬 켜지 마!", "계산기 실행하지 말아 줘", "앞으로 크롬은 내가 열게", "메모장 열지 말고 그냥 있어", "don't open chrome"})
