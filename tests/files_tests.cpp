@@ -1,0 +1,265 @@
+// 열기·찾기·파일 정리와 사용자 폴더 경계(Issue #131 §2·§4, AS-02·AS-04·AS-05). 임시 폴더를 허용 폴더(뿌리)로 넣어 실제 파일로 시험한다.
+// 열기는 가짜 열기 함수로 기록만 한다(창·앱을 띄우지 않는다). 사용자 폴더는 건드리지 않는다.
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include "../src/files.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+
+static void put(const std::wstring& p, const std::string& s) {
+    FILE* f = nullptr; _wfopen_s(&f, p.c_str(), L"wb");
+    if (f) { std::fwrite(s.data(), 1, s.size(), f); std::fclose(f); }
+}
+static std::string get(const std::wstring& p) {
+    FILE* f = nullptr; _wfopen_s(&f, p.c_str(), L"rb");
+    if (!f) return "<없음>";
+    std::string s; char b[256]; size_t n;
+    while ((n = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, n);
+    std::fclose(f);
+    return s;
+}
+static bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+static void junction(const std::wstring& link, const std::wstring& to) { _wsystem((L"cmd /c mklink /J \"" + link + L"\" \"" + to + L"\" >nul 2>nul").c_str()); }
+// 연결 지점 안으로는 들어가지 않고 지운다(밖의 파일을 지우지 않게)
+static void wipe(const std::wstring& d) {
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &f);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+            const std::wstring p = d + L"\\" + f.cFileName;
+            SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL | (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY));
+            if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) RemoveDirectoryW(p.c_str());
+            else if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) wipe(p);
+            else DeleteFileW(p.c_str());
+        } while (FindNextFileW(h, &f));
+        FindClose(h);
+    }
+    RemoveDirectoryW(d.c_str());
+}
+
+int main() {
+    using namespace pc;
+    wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
+    const std::wstring base = std::wstring(tmp) + L"suzune-files-" + std::to_wstring(GetCurrentProcessId());
+    wipe(base);
+    const std::wstring home = base + L"\\home", second = base + L"\\second", out = base + L"\\outside";
+    for (const std::wstring& d : {base, home, second, out, home + L"\\docs", home + L"\\other", home + L"\\AppData", home + L"\\SuzuneData", home + L"\\e", home + L"\\many", home + L"\\t"})
+        CreateDirectoryW(d.c_str(), nullptr);
+    put(home + L"\\a.txt", "A"); put(home + L"\\docs\\b.txt", "B"); put(home + L"\\docs\\same.txt", "NEW"); put(home + L"\\other\\same.txt", "OLD");
+    put(out + L"\\secret.txt", "S"); put(out + L"\\x.txt", "OUT"); put(home + L"\\AppData\\c.txt", "C"); put(home + L"\\SuzuneData\\d.txt", "D");
+    put(home + L"\\hid.txt", "H"); SetFileAttributesW((home + L"\\hid.txt").c_str(), FILE_ATTRIBUTE_HIDDEN);
+    put(home + L"\\sys.txt", "Y"); SetFileAttributesW((home + L"\\sys.txt").c_str(), FILE_ATTRIBUTE_SYSTEM);
+    put(home + L"\\t\\x.txt", "T"); put(home + L"\\online.txt", "O");
+    junction(home + L"\\j", out);
+    const bool haveJunction = exists(home + L"\\j\\secret.txt");
+    CHECK(haveJunction);
+
+    auto fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"홈", L"home"}, home}, {{L"둘째"}, second}},
+                                                     std::vector<std::wstring>{home + L"\\AppData", home + L"\\SuzuneData"});
+    std::vector<std::pair<std::wstring, std::wstring>> opened;
+    fx->open = [&](const std::wstring& t, const std::wstring& exe) { opened.push_back({t, exe}); return true; };
+    fx->browser = [](const std::wstring& exe) { return exe == L"chrome.exe" ? std::wstring(L"C:\\fake\\chrome.exe") : std::wstring(); };
+    fx->attrsOf = [](const std::wstring& p, DWORD a) { return files::baseName(p) == L"online.txt" ? a | 0x00400000 : a; };
+    CHECK(fx->roots().size() == 2);
+    auto findRun = [&](const char* action, const std::string& words) {
+        const Action a = actionOf(action);
+        const Found f = fx->find(a, words);
+        if (f.fail != Failure::None || f.items.empty()) return Done{f.fail == Failure::None ? Failure::NoTarget : f.fail, f.why};
+        return fx->run(a, f.items[0]);
+    };
+    auto u8 = [](const std::wstring& w) { return files::utf8(w); };
+
+    // ---- AS-02 열기 성공·실패 ----
+    {
+        Done d = findRun("open.file", "a.txt");
+        CHECK(d.fail == Failure::None && opened.size() == 1 && files::sameW(opened[0].first, home + L"\\a.txt") && opened[0].second.empty());
+        d = findRun("open.file", "홈\\docs\\b.txt");
+        CHECK(d.fail == Failure::None && opened.size() == 2);
+        d = findRun("open.folder", "둘째");
+        CHECK(d.fail == Failure::None && opened.size() == 3 && files::sameW(opened[2].first, second));
+        d = findRun("open.folder", "docs");
+        CHECK(d.fail == Failure::None && opened.size() == 4);
+        CHECK(findRun("open.file", "없는파일.txt").fail == Failure::NoTarget && findRun("open.folder", "없는폴더").fail == Failure::NoTarget && opened.size() == 4);
+        d = findRun("open.url", "https://example.com/a?b=1");
+        CHECK(d.fail == Failure::None && opened.size() == 5 && opened[4].first == L"https://example.com/a?b=1" && opened[4].second.empty());
+        d = findRun("open.url", "크롬 > https://example.com");
+        CHECK(d.fail == Failure::None && opened.size() == 6 && opened[5].second == L"C:\\fake\\chrome.exe");
+        CHECK(findRun("open.url", "엣지 > https://example.com").fail == Failure::NoTarget);       // 설치되지 않은 브라우저
+        CHECK(findRun("open.url", "사파리 > https://example.com").fail == Failure::Unsupported);  // 고를 수 없는 브라우저
+        CHECK(opened.size() == 6);
+    }
+
+    // ---- AS-04 §4 경계: 밖으로 나가는 경로는 모두 거부되고 아무것도 열리지 않는다 ----
+    {
+        const size_t before = opened.size();
+        wchar_t shortOut[MAX_PATH] = L"";
+        GetShortPathNameW((out + L"\\secret.txt").c_str(), shortOut, MAX_PATH);
+        wchar_t profile[MAX_PATH] = L""; GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
+        const std::vector<std::pair<const char*, std::string>> outside = {
+            {"open.file", u8(out + L"\\secret.txt")},
+            {"open.file", u8(home + L"\\..\\outside\\secret.txt")},
+            {"open.file", u8(home + L"\\docs\\..\\..\\outside\\secret.txt")},
+            {"open.file", "홈\\..\\outside\\secret.txt"},
+            {"open.file", u8(home + L"\\j\\secret.txt")},                      // 연결 지점
+            {"open.file", "홈\\j\\secret.txt"},
+            {"open.file", u8(shortOut[0] ? std::wstring(shortOut) : out + L"\\secret.txt")},  // 짧은 이름(8.3)
+            {"open.file", u8(home + L"\\AppData\\c.txt")},                     // AppData
+            {"open.file", u8(home + L"\\SuzuneData\\d.txt")},                  // 스즈네 데이터 폴더
+            {"open.file", u8(home + L"\\hid.txt")},                            // 숨김
+            {"open.file", u8(home + L"\\sys.txt")},                            // 시스템 속성
+            {"open.file", "C:\\Windows\\win.ini"},                              // 시스템 폴더
+            {"open.file", "C:\\Windows\\System32\\drivers\\etc\\hosts"},
+            {"open.file", u8(std::wstring(profile) + L"\\AppData\\Roaming\\x.txt")},
+            {"open.file", "\\\\localhost\\c$\\Windows\\win.ini"},               // 네트워크
+            {"open.file", "\\\\?\\C:\\Windows\\win.ini"},
+            {"open.file", "//server/share/a.txt"},
+            {"open.file", "Z:\\a.txt"},                                         // 다른 드라이브
+            {"open.file", "C:\\Users\\Public\\Documents\\a.txt"},               // 다른 사용자 폴더
+            {"open.file", "..\\outside\\secret.txt"},
+            {"open.folder", u8(out)},
+            {"open.folder", u8(home + L"\\j")},
+            {"open.folder", "C:\\Windows"},
+            {"file.move", "홈 > 둘째"},                                          // 허용 폴더 루트 이동
+            {"file.rename", "둘째 > 새이름"},                                     // 허용 폴더 루트 이름 바꾸기
+            {"file.copy", "a.txt > " + u8(out)},                                 // 밖으로 복사
+            {"file.move", "a.txt > 홈\\j"},                                      // 연결 지점으로 이동
+            {"file.move", u8(out + L"\\secret.txt") + " > 홈"},                  // 밖에서 안으로
+            {"file.mkdir", "C:\\Windows > x"},
+            {"file.rename", "a.txt > ..\\x.txt"},                                // 경로가 든 이름
+        };
+        CHECK(outside.size() >= 20);
+        for (const auto& [a, w] : outside) {
+            const Done d = findRun(a, w);
+            if (d.fail == Failure::None) std::printf("  밖인데 실행됨: %s %s\n", a, w.c_str());
+            CHECK(d.fail != Failure::None);
+        }
+        CHECK(opened.size() == before);
+        CHECK(get(out + L"\\secret.txt") == "S" && exists(home + L"\\a.txt") && !exists(out + L"\\a.txt") && !exists(second + L"\\home") && !exists(home + L"\\x.txt"));
+        CHECK(findRun("open.file", u8(out + L"\\secret.txt")).fail == Failure::NoPermission);
+        // 안쪽을 가리키는 짧은 이름·`..`은 막지 않는다(최종 경로로 판정)
+        CHECK(findRun("open.file", u8(home + L"\\docs\\..\\a.txt")).fail == Failure::None);
+        // 연결 지점은 찾기에도 나오지 않는다
+        const Found sec = fx->find(Action::FindFile, "secret");
+        CHECK(sec.fail == Failure::NoTarget);
+    }
+
+    // ---- AS-04 허용 목록 밖 확장자는 열리지 않는다 ----
+    {
+        const size_t before = opened.size();
+        int n = 0;
+        for (const wchar_t* e : {L"exe", L"bat", L"ps1", L"hta", L"scr", L"lnk", L"url", L"html", L"reg", L"msi", L"iso", L"vhdx", L"cpl", L"msc", L"docm", L"js", L"vbs", L"cmd", L"xlsm", L"jar"}) {
+            const std::wstring p = home + L"\\e\\f." + e;
+            put(p, "x");
+            const Done d = findRun("open.file", u8(p));
+            CHECK(d.fail == Failure::Unsupported);
+            ++n;
+        }
+        CHECK(n >= 15 && opened.size() == before);
+        CHECK(files::allowedExt(L"a.PDF") && files::allowedExt(L"b.hwpx") && !files::allowedExt(L"c.txt.exe") && !files::allowedExt(L"noext"));
+    }
+
+    // ---- AS-04 주소: http·https 만, 다시 조립한 값만, `-`·따옴표가 옵션이 되지 않는다 ----
+    {
+        CHECK(files::normalUrl("HTTP://Example.COM/a") == "http://example.com/a");
+        CHECK(files::normalUrl("example.com") == "https://example.com");
+        CHECK(files::normalUrl("https://x.com/한") == "https://x.com/%ED%95%9C");
+        CHECK(files::normalUrl("https://x.com:8080/?q=1#f") == "https://x.com:8080/?q=1#f");
+        for (const char* bad : {"-https://x.com", "--app=https://x.com", "https://x.com\" --disable-web-security", "https://x.com/'a", "javascript:alert(1)", "file:///C:/Windows",
+                                "ftp://x.com", "https://user@x.com", "https://x.com/a b", "https://-x.com", "https://x.com:99999", "https://", "chrome://settings", "https://x.com\\..\\a",
+                                "ms-settings:privacy", "https://x.com/<script>"})
+            CHECK(files::normalUrl(bad).empty() && findRun("open.url", bad).fail != Failure::None);
+        const size_t before = opened.size();
+        CHECK(findRun("open.url", "크롬 > -https://x.com").fail == Failure::Unsupported && opened.size() == before);
+    }
+
+    // ---- 찾기 규칙: 부분 일치·대소문자 무시·NFC, 최근 수정순 최대 10개, "더 있어" ----
+    {
+        const Found two = fx->find(Action::FindFile, "SAME");
+        CHECK(two.fail == Failure::None && two.items.size() == 2 && has(two.items[0].label, "·"));
+        put(home + L"\\docs\\\x1112\x1161\x11AB\x1100\x1173\x11AF.txt", "nfd");  // NFD 로 쓴 "한글.txt"
+        CHECK(fx->find(Action::FindFile, "한글").items.size() == 1);
+        for (int i = 0; i < 13; ++i) put(home + L"\\many\\note" + std::to_wstring(i) + L".txt", "n");
+        const Found many = fx->find(Action::FindFile, "note");
+        CHECK(many.items.size() == 10 && many.why == "더 있어(3개)");
+        CHECK(fx->find(Action::FindRecent, "").items.size() == 10);
+        TaskBook b; b.use(fx);
+        const Task t = b.propose("find.file", "note", ".note 찾아", false, false, true);
+        CHECK(t.status == Status::Pending && t.choices.size() == 10 && has(t.why, "더 있어(3개)"));  // 결과가 여럿이면 고르기 칸
+        const size_t before = opened.size();
+        CHECK(b.approve(t.id, 3).status == Status::Succeeded && opened.size() == before + 1);   // 고르면 열기로 이어진다
+        CHECK(b.propose("find.file", "b.txt", ".b.txt 찾아", false, false, true).status == Status::Succeeded && opened.size() == before + 2);  // 하나면 바로 연다
+    }
+
+    // ---- 파일 정리(AS-02·AS-05) ----
+    {
+        TaskBook b; b.use(fx);
+        auto dotDo = [&](const char* a, const std::string& w) { return b.propose(a, w, w, false, false, true); };
+        Task t = dotDo("file.move", "a.txt > 둘째");
+        CHECK(t.status == Status::Succeeded && !exists(home + L"\\a.txt") && get(second + L"\\a.txt") == "A" && has(t.why, "원래 경로") && has(t.why, "새 경로"));
+        t = dotDo("file.move", "a.txt > 홈");  // 되돌리기
+        CHECK(t.status == Status::Succeeded && get(home + L"\\a.txt") == "A");
+        t = dotDo("file.rename", "b.txt > c.txt");
+        CHECK(t.status == Status::Succeeded && get(home + L"\\docs\\c.txt") == "B" && !exists(home + L"\\docs\\b.txt"));
+        t = dotDo("file.copy", "c.txt > 둘째");
+        CHECK(t.status == Status::Succeeded && get(second + L"\\c.txt") == "B" && get(home + L"\\docs\\c.txt") == "B");
+        t = dotDo("file.mkdir", "홈 > 새 폴더");
+        CHECK(t.status == Status::Succeeded && (GetFileAttributesW((home + L"\\새 폴더").c_str()) & FILE_ATTRIBUTE_DIRECTORY));
+        CHECK(dotDo("file.mkdir", "새 폴더").fail == Failure::NoTarget);                  // 어디에 만들지 없음
+        CHECK(dotDo("file.mkdir", "홈 > 새 폴더").fail == Failure::Unsupported);          // 같은 이름이 이미 있음
+        CHECK(dotDo("file.move", "없는것.txt > 둘째").fail == Failure::NoTarget);
+        // 같은 이름 파일: `.` 명령이어도 덮어쓰기 승인. 거절하면 아무것도 바뀌지 않는다
+        t = dotDo("file.move", "홈\\docs\\same.txt > 홈\\other");
+        CHECK(t.status == Status::Pending && t.choices.size() == 1 && t.choices[0].overwrite && has(t.why, "덮어쓰"));
+        CHECK(b.cancel(t.id).status == Status::Cancelled && get(home + L"\\other\\same.txt") == "OLD" && get(home + L"\\docs\\same.txt") == "NEW");
+        t = dotDo("file.copy", "홈\\docs\\same.txt > 홈\\other");
+        CHECK(t.status == Status::Pending);
+        CHECK(b.approve(t.id, 0).status == Status::Succeeded && get(home + L"\\other\\same.txt") == "NEW" && get(home + L"\\docs\\same.txt") == "NEW");
+        // 같은 이름 폴더는 합치지 않는다
+        CreateDirectoryW((home + L"\\docs\\dup").c_str(), nullptr); CreateDirectoryW((second + L"\\dup").c_str(), nullptr);
+        CHECK(dotDo("file.move", "홈\\docs\\dup > 둘째").fail == Failure::Unsupported && exists(home + L"\\docs\\dup"));
+        // 다른 앱이 쓰는 중(잠긴 파일)
+        put(second + L"\\lock.txt", "L");
+        HANDLE lock = CreateFileW((second + L"\\lock.txt").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        t = dotDo("file.move", "lock.txt > 홈");
+        CHECK(t.fail == Failure::ExecFailed && has(t.why, "다른 앱이 쓰는 중") && exists(second + L"\\lock.txt") && !exists(home + L"\\lock.txt"));
+        t = dotDo("file.copy", "lock.txt > 홈");
+        CHECK(t.fail == Failure::ExecFailed && has(t.why, "다른 앱이 쓰는 중") && !exists(home + L"\\lock.txt"));
+        CloseHandle(lock);
+        // Windows 에서 쓸 수 없는 이름
+        for (const char* bad : {"c.txt > a<b.txt", "c.txt > CON.txt", "c.txt > x.", "c.txt > a|b", "c.txt > com1"})
+            CHECK(dotDo("file.rename", bad).fail == Failure::Unsupported);
+        CHECK(dotDo("file.mkdir", "홈 > aux").fail == Failure::Unsupported);
+        CHECK(get(home + L"\\docs\\c.txt") == "B");
+        // 온라인 전용: 열기만, 복사·이동은 지원 안 함
+        CHECK(dotDo("file.copy", "online.txt > 둘째").fail == Failure::Unsupported && dotDo("file.move", "online.txt > 둘째").fail == Failure::Unsupported && !exists(second + L"\\online.txt"));
+        const size_t before = opened.size();
+        CHECK(findRun("open.file", "online.txt").fail == Failure::None && opened.size() == before + 1);
+        CHECK(files::onlineOnly(0x00400000) && files::onlineOnly(0x00040000) && files::onlineOnly(FILE_ATTRIBUTE_OFFLINE) && !files::onlineOnly(FILE_ATTRIBUTE_ARCHIVE));
+        // 음성 열: 파일 정리는 음성이면 승인
+        CHECK(b.propose("file.move", "c.txt > 둘째", "c.txt 둘째로 옮겨 줘", false, true).status == Status::Pending && exists(home + L"\\docs\\c.txt"));
+        // `.` 없는 부탁: 같은 이름 파일이 없으면 바로, 동작 낱말이 없으면 승인
+        CHECK(b.propose("file.copy", "c.txt > 둘째", "c.txt 둘째에 복사해 줘", false).status == Status::Pending);  // 둘째에 c.txt 가 있다(덮어쓰기)
+        CHECK(b.propose("file.copy", "a.txt > 둘째", "a.txt 둘째에 복사해 줘", false).status == Status::Succeeded && get(second + L"\\a.txt") == "A");
+    }
+
+    // ---- 판정과 실행 사이에 경로를 바꿔치기해도 밖의 파일을 건드리지 않는다 ----
+    if (haveJunction) {
+        const Found f = fx->find(Action::FileMove, "홈\\t\\x.txt > 둘째");
+        CHECK(f.fail == Failure::None && f.items.size() == 1);
+        MoveFileW((home + L"\\t").c_str(), (home + L"\\t_old").c_str());
+        junction(home + L"\\t", out);  // 같은 이름 자리에 밖을 가리키는 연결 지점
+        const Done d = fx->run(Action::FileMove, f.items[0]);
+        CHECK(d.fail != Failure::None && get(out + L"\\x.txt") == "OUT" && !exists(second + L"\\x.txt"));
+        const Found g = fx->find(Action::OpenFile, "홈\\t\\x.txt");
+        CHECK(g.fail == Failure::NoPermission);
+    }
+
+    wipe(base);
+    std::printf(failures ? "files_tests: %d failures\n" : "files_tests ok\n", failures);
+    return failures ? 1 : 0;
+}

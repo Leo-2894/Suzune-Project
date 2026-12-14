@@ -157,7 +157,11 @@ inline std::string instruction() {
         if (r.action == pc::Action::Unknown) continue;
         s += std::string("- ") + r.code + " : " + r.name;
         if (r.action == pc::Action::VolumeSet || r.action == pc::Action::BrightnessSet) s += " (target: number 0-100)";
-        else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove || r.action == pc::Action::FileRename) s += " (target: `from > to`)";
+        else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
+        else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";
+        else if (r.action == pc::Action::FileMkdir) s += " (target: `parent folder > new folder name`)";
+        else if (r.action == pc::Action::OpenUrl) s += " (target: http(s) address, or `chrome|edge|firefox|whale > address`)";
+        else if (r.action == pc::Action::OpenFile || r.action == pc::Action::OpenFolder || r.action == pc::Action::FindFile) s += " (target: name or path as the user wrote it)";
         else if (r.targetless) s += " (no target)";
         s += "\n";
     }
