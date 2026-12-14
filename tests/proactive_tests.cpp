@@ -118,6 +118,24 @@ int main() {
         CHECK(p.find("작업") != std::string::npos && p.find("기억") != std::string::npos);
     }
 
+    // ---- 말 걸기 설정: 화면이 보내는 글을 검사하고 settings.txt 에 남길 키·값을 낸다 ----
+    {
+        Settings s; std::string k, v;
+        CHECK(change(s, "talk on", k, v).empty() && s.on && k == "talk" && v == "on");
+        CHECK(change(s, "minutes 30", k, v).empty() && s.minutes == 30 && k == "talkMinutes" && v == "30");
+        CHECK(change(s, "cap 3", k, v).empty() && s.dailyCap == 3 && v == "3");
+        CHECK(change(s, "quiet 22-7", k, v).empty() && s.quietFrom == 22 * 60 && s.quietTo == 7 * 60 && k == "talkQuiet" && v == "22-7");
+        CHECK(change(s, "quiet 0-0", k, v).empty() && s.quietFrom == s.quietTo);  // 방해 금지 없음
+        const Settings before = s;
+        for (const char* bad : {"minutes 5", "minutes 721", "minutes x", "cap 0", "cap 21", "quiet 24-7", "quiet 7", "talk maybe", "minutes 30 extra", "", "minutes 0030000"}) {
+            CHECK(!change(s, bad, k, v).empty());
+        }
+        CHECK(s.minutes == before.minutes && s.dailyCap == before.dailyCap && s.quietFrom == before.quietFrom && s.on == before.on);
+        // settings.txt 의 값으로 시작한다(없거나 틀린 값은 기본값)
+        const Settings l = load([](const std::string& key) { return key == "talk" ? std::string("on") : key == "talkMinutes" ? std::string("90") : key == "talkCap" ? std::string("99") : std::string(); });
+        CHECK(l.on && l.minutes == 90 && l.dailyCap == 5 && l.quietFrom == 23 * 60 && l.quietTo == 8 * 60);
+        CHECK(!load([](const std::string&) { return std::string(); }).on);  // 기본 꺼짐
+    }
     // ---- 앱 경로(VO-11): 알림 줄은 같은 대화 호출의 답에서 만들고, 호출 수는 늘지 않는다 ----
     {
         CommandContext ctx; Counting p;
@@ -136,6 +154,10 @@ int main() {
         MockProvider mock(false);
         const ChatResult m = handleInput(mock, ctx, "모의알림 +3 차 | お茶");
         CHECK(m.ok && !has(m.text, "[remind") && ctx.reminders.list().size() == 2);
+        // /remind(/알림): 목록을 보인다(모델 호출 없음). /cm 에 사용 가능으로 나온다
+        const ChatResult listed = handleInput(p, ctx, "/알림");
+        CHECK(listed.system && has(listed.text, "14:40 물 마셔") && has(listed.text, "14:33 차") && has(listed.text, "앱을 끄면") && p.replies == 2);
+        CHECK(has(handleInput(p, ctx, "/cm").text, "[사용 가능] /remind · /알림"));
         // 알림 시각: 꺼낼 뿐 모델을 부르지 않는다
         CHECK(ctx.reminders.takeDue(day0 + 600).size() == 2 && p.replies == 2 && p.others() == 0);
     }

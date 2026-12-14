@@ -122,6 +122,34 @@ struct Env { long long now = 0; int secOfDay = 0; long long lastChat = 0, lastIn
 constexpr long long kAwaySec = 5 * 60;  // 이만큼 입력이 없으면 자리를 비운 것으로 본다
 enum class Why { Off, Quiet, Fullscreen, Locked, Away, Waiting, Cap, Go };
 
+// 화면이 보낸 설정 한 줄("talk on|off", "minutes 10~720", "cap 1~20", "quiet 시-시")을 검사해 바꾼다.
+// 성공이면 빈 문자열과 settings.txt 에 남길 키·값, 실패면 이유(설정은 그대로)
+inline std::string change(Settings& s, const std::string& body, std::string& key, std::string& value) {
+    const size_t sp = body.find(' ');
+    const std::string verb = body.substr(0, sp), arg = sp == std::string::npos ? std::string() : body.substr(sp + 1);
+    auto num = [](const std::string& t, int lo, int hi, int& out) { if (!detail::digits(t) || t.size() > 3) return false; out = std::stoi(t); return out >= lo && out <= hi; };
+    int a = 0, b = 0;
+    if (verb == "talk" && (arg == "on" || arg == "off")) { s.on = arg == "on"; key = "talk"; value = arg; return {}; }
+    if (verb == "minutes" && num(arg, 10, 720, a)) { s.minutes = a; key = "talkMinutes"; value = std::to_string(a); return {}; }
+    if (verb == "cap" && num(arg, 1, 20, a)) { s.dailyCap = a; key = "talkCap"; value = std::to_string(a); return {}; }
+    const size_t dash = arg.find('-');
+    if (verb == "quiet" && dash != std::string::npos && num(arg.substr(0, dash), 0, 23, a) && num(arg.substr(dash + 1), 0, 23, b)) {
+        s.quietFrom = a * 60; s.quietTo = b * 60; key = "talkQuiet"; value = std::to_string(a) + "-" + std::to_string(b); return {};
+    }
+    return "말 걸기 설정은 talk on|off, minutes 10~720, cap 1~20, quiet 시-시(0~23) 만 받아.";
+}
+// settings.txt 의 값(read(키))으로 시작한다. 없거나 틀린 값은 기본값
+template <class Read> Settings load(Read read) {
+    Settings s; std::string k, v;
+    for (const char* key : {"talk", "talkMinutes", "talkCap", "talkQuiet"}) {
+        const std::string saved = read(key);
+        if (saved.empty()) continue;
+        const std::string verb = std::string(key) == "talk" ? "talk" : std::string(key) == "talkMinutes" ? "minutes" : std::string(key) == "talkCap" ? "cap" : "quiet";
+        change(s, verb + " " + saved, k, v);
+    }
+    return s;
+}
+
 inline bool quiet(const Settings& s, int secOfDay) {
     const int m = secOfDay / 60;
     if (s.quietFrom == s.quietTo) return false;

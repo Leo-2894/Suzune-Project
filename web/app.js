@@ -17,7 +17,14 @@ function sourceBlock(j) {
   if (!urls.length && !queries.length) return null;
   return { queries: queries.length ? "검색어: " + queries.join(" · ") : "", urls };
 }
-if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock };
+// 먼저 말 걸기·알림(Issue #126 범위 3)의 poll 응답 한 건을 화면 줄로 바꾼다. 때가 된 알림과 말 걸기 답만 그린다.
+function proactiveLines(j, who) {
+  if (!j || !j.ok) return [];
+  const out = (j.fired || []).map((f) => ["result reminder", "알림", f.text]);
+  if (j.talk && j.talk.reply) out.push(["assistant", who, j.talk.reply, j.talk.scene]);
+  return out;
+}
+if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -909,6 +916,74 @@ typeof document !== "undefined" && (() => {
     else setTimeout(() => toggleMic(true), 300);  // 대답 소리가 끝난 뒤 듣는다
   }
   refreshListen();
+
+  // ---- 먼저 말 걸기·알림(Issue #126 범위 3) ----
+  // 5초마다 서버에 묻는다. 때가 된 알림은 모델 없이 정해진 틀로 보이고(음성은 일본어 고정 틀), 말 걸기는 서버가 조건을 볼 때만 대화 호출을 한 번 한다.
+  const talkDialog = $("talk-dialog"), talkStatus = $("talk-status");
+  let talkState = null, polling = false;
+  async function reminderVoice(id) {
+    const r = await fetch("/api/proactive", { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body: "audio " + id });
+    if (!(r.headers.get("content-type") || "").startsWith("audio/")) return;
+    stopDub(); showDub("알림 음성 재생 중", true); setSpeaking(true);
+    try { await playBlob(await r.blob()); } catch (_) {}
+    showDub("", false);
+  }
+  function showTalk(j) {
+    talkState = j;
+    const n = (j.reminders || []).length;
+    talkStatus.hidden = !n && !j.on;  // 투명 모드에서도 보인다. 스크린 리더는 바뀔 때 읽는다
+    talkStatus.textContent = [j.on ? "말 걸기 켜짐" : "", n ? "알림 " + n + "개" : ""].filter(Boolean).join(" · ");
+    talkStatus.title = (j.reminders || []).map((r) => r.at + " " + r.text).join("\n");
+    if (talkDialog.open) fillTalk(j);
+  }
+  async function talkPost(body) {
+    let j = null;
+    try { j = await post("/api/proactive", body); } catch (_) { return null; }
+    if (j.ok === false) { if (talkDialog.open) $("talk-note").textContent = j.error || ""; return j; }
+    showTalk(j);
+    return j;
+  }
+  async function pollTalk() {
+    if (polling || busy || restarting || choosing || listening) return;  // 답을 기다리거나 듣는 동안은 묻지 않는다(서버도 대화 중이면 말 걸지 않는다)
+    polling = true;
+    const j = await talkPost("poll");
+    polling = false;
+    if (!j || j.ok === false) return;
+    for (const l of proactiveLines(j, name || "응답")) add(...l);
+    for (const f of j.fired || []) if (f.voice) await reminderVoice(f.id).catch(() => {});
+    if (j.talk) { setEmotion(j.talk.emotion || ""); if (j.talk.dub) playDub(j.talk.dub); else if (j.talk.dubNote) showDub(j.talk.dubNote, false); }
+  }
+  function fillTalk(j) {
+    if (!talkDialog.contains(document.activeElement) || document.activeElement.tagName === "BUTTON") {
+      $("talk-on").checked = j.on; $("talk-minutes").value = j.minutes; $("talk-cap").value = j.cap; $("talk-quiet-from").value = j.quietFrom; $("talk-quiet-to").value = j.quietTo;
+    }
+    const list = $("talk-reminders"); list.textContent = "";
+    for (const r of j.reminders || []) {
+      const li = document.createElement("li"), b = document.createElement("button");
+      li.textContent = r.at + " " + r.text + " ";
+      b.type = "button"; b.textContent = "지우기"; b.setAttribute("aria-label", r.at + " 알림 지우기");
+      b.addEventListener("click", async () => { await talkPost("delete " + r.id); $("talk-note").textContent = "알림을 지웠어."; });
+      li.appendChild(b); list.appendChild(li);
+    }
+    $("talk-empty").hidden = (j.reminders || []).length > 0;
+  }
+  async function openTalk() {
+    const j = await talkPost("state");
+    if (!j) return showError("서버에 연결하지 못했어.");
+    $("talk-note").textContent = "";
+    if (!talkDialog.open) talkDialog.showModal();
+    if (talkState) fillTalk(talkState);
+  }
+  $("talk-button").addEventListener("click", openTalk);
+  talkStatus.addEventListener("click", openTalk);
+  $("talk-save").addEventListener("click", async () => {
+    const sets = ["talk " + ($("talk-on").checked ? "on" : "off"), "minutes " + $("talk-minutes").value.trim(), "cap " + $("talk-cap").value.trim(),
+                  "quiet " + $("talk-quiet-from").value.trim() + "-" + $("talk-quiet-to").value.trim()];
+    for (const s of sets) { const j = await talkPost(s); if (!j || j.ok === false) return; }
+    $("talk-note").textContent = "저장했어.";
+  });
+  $("talk-close").addEventListener("click", () => { talkDialog.close(); input.focus(); });
+  talkPost("state"); setInterval(pollTalk, 5000);
 
   async function submit(fixed, voice) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다

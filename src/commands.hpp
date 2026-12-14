@@ -39,6 +39,7 @@ inline const std::vector<Command>& commandTable() {
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
         {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). MIC 단추나 음성 입력 단축키(기본 Ctrl+Alt+J)와 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
         {"/listen", {"/호출"}, "이름 불러 호출하기(호출 대기)를 켜고 꺼: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`. 켜 둔 동안 마이크를 듣지만 소리와 받아쓴 글은 이 PC 안에서 이름 비교에만 쓰고 바로 버려. 단축키 기본 Ctrl+Alt+L.", true, ""},
+        {"/remind", {"/알림"}, "맞춘 알림 목록을 보여 줘. 알림은 대화로 부탁해(예: \"10분 뒤에 알려줘\", 하루 안의 한 번짜리만). 지우기와 먼저 말 걸기(기본 꺼짐) 설정은 위의 '알림' 단추야. 앱을 끄면 알림은 사라져.", true, ""},
         {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -494,6 +495,12 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
     };
     if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine() + "\n- " + memoryNotice(ctx.memory.view().state)));
     if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine() + "\n" + memoryNotice(ctx.memory.view().state)));
+    if (n == "/remind") {
+        const proactive::Clock clk = ctx.clock();
+        std::string s = "맞춘 알림";
+        { std::lock_guard<std::mutex> lk(ctx.mu); for (const auto& r : ctx.reminders.list()) s += "\n- " + proactive::hhmm(r.due, clk) + " " + r.text; if (ctx.reminders.list().empty()) s += ": 없어"; }
+        return sys(s + "\n(앱을 끄면 사라져. 지우기와 먼저 말 걸기 설정은 '알림' 단추에서 해.)");
+    }
     if (n == "/mem") {
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
         std::istringstream in(input); std::string name, action, number, extra; in >> name >> action >> number >> extra;

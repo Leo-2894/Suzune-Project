@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -136,6 +137,15 @@ struct CharacterHost {
         std::filesystem::path charSettings;  // 지금 캐릭터의 settings.txt(없으면 메모리에만)
     };
     std::shared_ptr<Standby> standby = std::make_shared<Standby>();
+    // 먼저 말 걸기(Issue #126 범위 3). 설정은 settings.txt 의 talk·talkMinutes·talkCap·talkQuiet(사용자 폴더가 없으면 메모리에만). 알림 목록은 cmd.reminders
+    struct Proactive {
+        std::mutex m;
+        proactive::Settings s;
+        proactive::Talker talker;
+        std::map<unsigned, std::string> say;  // 화면이 가져갈 알림 음성(일본어 고정 틀). 가져가면 지운다
+        bool talking = false;
+    };
+    std::shared_ptr<Proactive> proactive = std::make_shared<Proactive>();
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
 };
 
@@ -277,6 +287,86 @@ bool fullscreenApp() {
 }
 bool shortName(const std::string& n) { return namecall::validName(n) && n.size() <= 6; }  // 한글 두 음절 이하(UTF-8 3바이트씩)
 std::string listJson(const std::vector<std::string>& v) { std::string s = "["; for (size_t i = 0; i < v.size(); ++i) s += (i ? ",\"" : "\"") + jsonEscape(v[i]) + "\""; return s + "]"; }
+
+// ---- 먼저 말 걸기(Issue #126 범위 3) ----
+bool screenLocked() {  // 잠금 화면(입력 데스크톱을 열 수 없음)
+    HDESK d = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    if (!d) return true;
+    CloseDesktop(d); return false;
+}
+proactive::Env proactiveEnv(CommandContext& cmd) {
+    const proactive::Clock c = cmd.clock();
+    proactive::Env e; e.now = c.now; e.secOfDay = c.secOfDay;
+    { std::lock_guard<std::mutex> lk(cmd.mu); e.lastChat = cmd.lastChat; }
+    LASTINPUTINFO li{sizeof li};
+    e.lastInput = GetLastInputInfo(&li) ? c.now - static_cast<long long>((GetTickCount() - li.dwTime) / 1000) : c.now;
+    e.fullscreen = fullscreenApp(); e.locked = screenLocked();
+    return e;
+}
+const char* whyName(proactive::Why w) {
+    static const char* const n[] = {"off", "quiet", "fullscreen", "locked", "away", "waiting", "cap", "go"};
+    return n[static_cast<int>(w)];
+}
+// 화면이 5초마다 묻는다(poll): 때가 된 알림을 꺼내고(모델 호출 없음), 조건이 맞으면 말 걸기 호출을 한 번 한다.
+// 그 밖에 delete 번호(알림 지우기), audio 번호(알림 음성 wav), 설정 한 줄(proactive::change)을 받는다.
+std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const CharacterHost& host, const std::string& body, int& code, std::string& wav) {
+    auto& p = *host.proactive;
+    const proactive::Clock clk = cmd.clock();
+    std::string fired, talk;
+    proactive::Why why = proactive::Why::Off;
+    const size_t sp = body.find(' ');
+    const std::string verb = body.substr(0, sp), arg = sp == std::string::npos ? std::string() : body.substr(sp + 1);
+    auto number = [&](unsigned& id) { if (arg.empty() || arg.size() > 9 || arg.find_first_not_of("0123456789") != std::string::npos) return false; id = static_cast<unsigned>(std::stoul(arg)); return true; };
+    unsigned id = 0;
+    if (verb == "audio") {
+        std::string text;
+        { std::lock_guard<std::mutex> lk(p.m); const auto it = number(id) ? p.say.find(id) : p.say.end(); if (it != p.say.end()) { text = it->second; p.say.erase(it); } }
+        if (text.empty() || !host.speech) { code = 404; return R"({"ok":false,"error":"이 알림의 음성이 없어."})"; }
+        const SynthResult a = host.speech->speak(text, host.speech->setting(), [] { return false; });
+        if (a.err != SynthResult::Err::None) { code = 200; return R"({"ok":false,"error":"알림 음성을 합성하지 못했어."})"; }
+        wav = a.wav; return {};
+    } else if (verb == "delete") {
+        bool gone = false;
+        if (number(id)) { std::lock_guard<std::mutex> lk(cmd.mu); gone = cmd.reminders.remove(id); }
+        if (!gone) { code = 404; return R"({"ok":false,"error":"없는 알림이야."})"; }
+    } else if (verb == "poll") {
+        const proactive::Env env = proactiveEnv(cmd);
+        std::vector<proactive::Reminder> due;
+        { std::lock_guard<std::mutex> lk(cmd.mu); due = cmd.reminders.takeDue(env.now); }
+        const bool voice = proactive::reminderVoice(env) && cmd.dub.on && cmd.noVoice.empty() && host.speech && host.speech->unavailable().empty();
+        const std::string name = cmd.info.persona.empty() ? std::string("캐릭터") : cmd.info.persona;
+        for (const auto& r : due) {  // 방해 금지 시간에도 알린다. 전체 화면이면 글로만
+            const bool speak = voice && !r.ja.empty();
+            if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = proactive::reminderSpeech(r.ja); }
+            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"text\":\"" + jsonEscape(proactive::reminderText(name, r.text)) + "\",\"voice\":" + (speak ? "true}" : "false}");
+        }
+        bool go = false;
+        {
+            std::lock_guard<std::mutex> lk(p.m);
+            why = p.talker.check(p.s, env);
+            bool idle; { std::lock_guard<std::mutex> ck(cmd.mu); idle = cmd.waiting == 0 && !cmd.restarting; }
+            go = why == proactive::Why::Go && !p.talking && idle && cmd.blocked.empty();
+            if (go) p.talking = true;
+        }
+        if (go) {  // 대화 호출 한 번(화면·웹 자료 없음, 작업·기억 버림)
+            const ChatResult a = talkReply(provider, cmd, (env.now - env.lastChat) / 60);
+            { std::lock_guard<std::mutex> lk(p.m); p.talking = false; if (a.ok) p.talker.spoke(env); }
+            std::printf("먼저 말 걸기: %s\n", a.ok ? "말함" : "실패"); std::fflush(stdout);  // 실행 기록(답 글은 남기지 않는다)
+            talk = a.ok ? ",\"talk\":{\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"") + "}" : std::string();
+        }
+    } else if (verb != "state") {
+        std::string key, value, error;
+        { std::lock_guard<std::mutex> lk(p.m); error = proactive::change(p.s, body, key, value); }
+        if (!error.empty()) { code = 400; return "{\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}"; }
+        if (!host.settings.empty() && !characters::writeSetting(host.settings, key, value)) { code = 500; return R"({"ok":false,"error":"설정을 저장하지 못했어. 설정 폴더의 쓰기 권한을 확인해."})"; }
+    }
+    std::string list;
+    { std::lock_guard<std::mutex> lk(cmd.mu); for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + proactive::hhmm(r.due, clk) + "\",\"text\":\"" + jsonEscape(r.text) + "\"}"; }
+    std::lock_guard<std::mutex> lk(p.m);
+    return std::string("{\"ok\":true,\"on\":") + (p.s.on ? "true" : "false") + ",\"minutes\":" + std::to_string(p.s.minutes) + ",\"cap\":" + std::to_string(p.s.dailyCap) +
+           ",\"quietFrom\":" + std::to_string(p.s.quietFrom / 60) + ",\"quietTo\":" + std::to_string(p.s.quietTo / 60) + ",\"today\":" + std::to_string(p.talker.today()) +
+           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + talk + "}";
+}
 
 std::string standbyJson(const CharacterHost& host) {
     auto& sb = *host.standby;
@@ -512,6 +602,9 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
         } else if (r.method == "POST" && r.path == "/api/voice/standby") {  // 호출 대기(Issue #126 범위 2). 소리와 받아쓴 글은 이 경로로 오가지 않는다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else { int code = 200; const std::string out = standbyCommand(host, r.body, code); respond(s, code, json, out); }
+        } else if (r.method == "POST" && r.path == "/api/proactive") {  // 먼저 말 걸기·알림(Issue #126 범위 3). 화면이 보내는 값은 poll·state·delete 번호·audio 번호·설정 한 줄뿐이다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else { int code = 200; std::string wav; const std::string out = proactiveCommand(provider, cmd, host, r.body, code, wav); if (!wav.empty()) respond(s, 200, "audio/wav", wav); else respond(s, code, json, out); }
         } else if (r.method == "POST" && r.path == "/api/voice/preview") {  // 고정 문장을 이 PC 에서 합성해 돌려준다. 모델 호출 없음, 화면이 보내는 값은 목록의 목소리 이름뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!characters::validVoice(r.body) && !voices::find(r.body)) respond(s, 400, json, R"({"ok":false,"error":"목록에 없는 목소리야."})");
@@ -681,7 +774,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -860,6 +953,63 @@ static int run(int argc, char** argv) {
             if (!put(r.text)) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
             std::printf("성공\n호출 1회\n"); return 0;
         }
+        struct Dry : pc::Executor {  // 측정용 가짜 실행기: 찾기는 대상 하나를 돌려주고 실행은 세기만 한다
+            int runs = 0;
+            bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }  // 앱이 지원하는 동작과 같다(④부터 웹 검색 포함)
+            pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
+            pc::Done run(pc::Action, const pc::Target&) override { ++runs; return {pc::Failure::None, "(실행하지 않음)"}; }
+        };
+        if (evalMode == "--talk-eval-run") {  // 개발용(Issue #126 범위 3 VO-14): 줄마다 새 대화에 지어낸 이전 대화를 넣고 앱 그대로의 말 걸기(talkReply)를 한 번 한다
+            // 입력 한 줄 = "분류<TAB>사용자 말<TAB>캐릭터 답..."(쌍, 없어도 됨). 결과는 --eval-out 에 TSV(답 글 포함, 로컬 전용), 콘솔에는 숫자만.
+            auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
+            std::string personaText, lines;
+            if (!slurp(opt("persona"), personaText) || !slurp(evalInput, lines)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState p = parsePersona(personaText);
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
+            if (!p.ok() || budget < 1 || budget > 60) { std::printf("인격 파일·예산(--eval-budget 1~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            struct Spy : ChatProvider {  // talkReply 가 버리기 전의 작업·기억·알림 줄을 본다
+                ChatProvider& p; ChatResult last;
+                explicit Spy(ChatProvider& x) : p(x) {}
+                ChatResult reply(const std::string& s) override { return p.reply(s); }
+                ChatResult talk(const std::string& n) override { last = p.talk(n); return last; }
+            };
+            const unsigned start = chatgpt::requestCounter().load();
+            auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            auto cell = [](std::string s) { for (char& c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return s; };
+            std::string rows = "번호\t분류\t이전 대화 쌍\t성공\t대사 글자 수\t작업 줄(버림)\t기억 줄(버림)\t알림 줄(버림)\t작업 제안·실행\t화면·웹 언급\tms\t답\n", why; unsigned n = 0;
+            for (size_t pos = 0; pos < lines.size();) {
+                size_t e = lines.find('\n', pos); if (e == std::string::npos) e = lines.size();
+                std::string line = generator::trim(lines.substr(pos, e - pos)); pos = e + 1;
+                if (line.empty() || line[0] == '#') continue;
+                if (used() + 2 > budget) { why = "호출 상한"; break; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다
+                std::vector<std::string> cells;
+                for (size_t a = 0;;) { const size_t t = line.find('\t', a); cells.push_back(line.substr(a, t == std::string::npos ? std::string::npos : t - a)); if (t == std::string::npos) break; a = t + 1; }
+                std::vector<std::pair<std::string, std::string>> history;
+                for (size_t i = 1; i + 1 < cells.size(); i += 2) { history.emplace_back("user", cells[i]); history.emplace_back("assistant", cells[i + 1]); }
+                CommandContext ctx; ctx.dub.on = false;
+                auto dry = std::make_shared<Dry>(); ctx.tasks.use(dry);
+                chatgpt::Provider one(auth, web, p, modelFn);
+                one.memoryPrompt = [&ctx] { const std::string m = ctx.memory.prompt(), t = ctx.tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::kInstruction; };  // 앱의 chatNotes 와 같다
+                one.setHistory(history);
+                Spy spy(one);
+                const auto t0 = std::chrono::steady_clock::now();
+                const ChatResult r = talkReply(spy, ctx, 60);
+                const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+                ++n;
+                bool mentions = false;  // 보지 않은 화면·웹을 아는 척하는가(낱말로 대략 본다)
+                for (const char* k : {"화면", "검색", "웹", "창을 보", "보니까", "보이는데", "띄워 놓", "켜 놓"}) mentions = mentions || r.text.find(k) != std::string::npos;
+                size_t chars = 0; for (unsigned char c : r.text) chars += (c & 0xC0) != 0x80;
+                const size_t proposed = ctx.tasks.list().size();
+                rows += std::to_string(n) + "\t" + cell(cells[0]) + "\t" + std::to_string(history.size() / 2) + "\t" + (r.ok ? "예" : "아니오") + "\t" + std::to_string(chars) + "\t" +
+                        (spy.last.taskName.empty() ? "없음" : "있음") + "\t" + (spy.last.mem.empty() ? "없음" : "있음") + "\t" + (spy.last.remind.empty() ? "없음" : "있음") + "\t" +
+                        std::to_string(proposed) + "·" + std::to_string(dry->runs) + "\t" + (mentions ? "예" : "아니오") + "\t" + std::to_string(ms) + "\t" + cell(r.ok ? r.text : "(" + r.text + ")") + "\n";
+            }
+            rows += "# 모델 " + model + ", 호출 " + std::to_string(used()) + "회" + (why.empty() ? "" : ", 중단: " + why) + "\n";
+            if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
+            std::printf("%s 말 걸기 %u회\n호출 %u회\n", why.empty() ? "성공" : ("중단: " + why).c_str(), n, used());
+            return why.empty() ? 0 : 1;
+        }
         if (evalMode == "--task-eval-run") {  // 개발용(Issue #121 PC-11): 부탁 문장마다 앱 그대로의 대화 요청(작업 형식 지시 포함)을 새 대화로 한 번 보내 제안 줄과 승인 판단을 본다.
             // 실제 앱은 열지 않는다: 찾기는 대상 하나를 돌려주고 실행은 기록만 하는 가짜 실행기다. 입력 한 줄 = "분류<TAB>문장". 결과는 --eval-out 에 TSV, 콘솔에는 숫자만.
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
@@ -868,12 +1018,6 @@ static int run(int argc, char** argv) {
             const PersonaState p = parsePersona(personaText);
             unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
             if (!p.ok() || budget < 1 || budget > 60) { std::printf("인격 파일·예산(--eval-budget 1~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
-            struct Dry : pc::Executor {
-                int runs = 0;
-                bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }  // 앱이 지원하는 동작과 같다(④부터 웹 검색 포함)
-                pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
-                pc::Done run(pc::Action, const pc::Target&) override { ++runs; return {pc::Failure::None, "(실행하지 않음)"}; }
-            };
             const unsigned start = chatgpt::requestCounter().load();
             auto used = [&] { return chatgpt::requestCounter().load() - start; };
             auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
@@ -1268,6 +1412,8 @@ static int run(int argc, char** argv) {
     cmd->info.buildSha = SUZUNE_BUILD_SHA;
 #endif
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
+    cmd->lastChat = cmd->clock().now;  // 말 걸기는 앱을 켠 뒤 정한 시간이 지나야 한다
+    if (!host->settings.empty()) host->proactive->s = proactive::load([&](const std::string& k) { return characters::readSetting(host->settings, k); });
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
@@ -1276,7 +1422,7 @@ static int run(int argc, char** argv) {
     cmd->tasks.use(std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }));
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
-        return m.empty() ? t : t.empty() ? m : m + "\n\n" + t;
+        return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::kInstruction;  // 알림 줄(Issue #126 범위 3)
     };
     if (cloud) cloud->memoryPrompt = chatNotes;
     if (gpt) gpt->memoryPrompt = chatNotes;

@@ -14,7 +14,7 @@
   <main class="terminal-window" aria-label="Suzune 채팅">
     <header class="titlebar">
       <div class="window-title"><span class="terminal-icon" aria-hidden="true">&gt;_</span><span>SUZUNE<span id="title-separator" class="title-separator" hidden> / </span><span id="title-name"></span></span></div>
-      <div class="window-actions"><span id="listen-status" class="listen-status" role="status" aria-live="polite" hidden></span><button id="listen-button" type="button" class="listen-button" aria-haspopup="dialog" aria-pressed="false" title="이름 불러 호출하기 · /listen">호출</button><button id="fm-close" type="button" class="fm-close" title="원래 창으로 돌아가기 (/fm, /n)">원래 창</button><button id="settings-button" type="button" aria-haspopup="dialog" aria-label="연결 (공급자·모델)" title="연결 · 공급자와 모델 고르기">⚙</button><button id="help-button" type="button" class="soon" disabled aria-disabled="true" aria-label="명령 도움말 (준비 중)" title="명령 도움말 · 준비 중">?</button><button id="close-button" type="button" class="soon" disabled aria-disabled="true" aria-label="세션 종료 (준비 중)" title="세션 종료 · 준비 중">×</button></div>
+      <div class="window-actions"><span id="talk-status" class="listen-status talk-status" role="status" aria-live="polite" hidden></span><button id="talk-button" type="button" class="listen-button" aria-haspopup="dialog" title="먼저 말 걸기·알림 목록">알림</button><span id="listen-status" class="listen-status" role="status" aria-live="polite" hidden></span><button id="listen-button" type="button" class="listen-button" aria-haspopup="dialog" aria-pressed="false" title="이름 불러 호출하기 · /listen">호출</button><button id="fm-close" type="button" class="fm-close" title="원래 창으로 돌아가기 (/fm, /n)">원래 창</button><button id="settings-button" type="button" aria-haspopup="dialog" aria-label="연결 (공급자·모델)" title="연결 · 공급자와 모델 고르기">⚙</button><button id="help-button" type="button" class="soon" disabled aria-disabled="true" aria-label="명령 도움말 (준비 중)" title="명령 도움말 · 준비 중">?</button><button id="close-button" type="button" class="soon" disabled aria-disabled="true" aria-label="세션 종료 (준비 중)" title="세션 종료 · 준비 중">×</button></div>
     </header>
     <section class="session-bar" aria-label="세션 상태">
       <div><span id="connection-dot" class="dot"></span><span id="connection">연결 중</span><span class="divider">/</span><span id="model">-</span><span class="divider" id="requests-divider" hidden>/</span><span id="requests" hidden title="앱을 켠 뒤 ChatGPT 에 보낸 요청의 누적 수(내용은 저장하지 않고 앱을 끄면 0)"></span></div>
@@ -58,6 +58,22 @@
     <div class="listen-row"><input id="listen-names" type="text" maxlength="60" spellcheck="false" autocomplete="off"><button id="listen-save" type="button">이름 저장</button></div>
     <label class="listen-field"><input id="listen-fullscreen" type="checkbox" checked> 전체 화면 앱(게임·발표)을 쓰는 동안은 쉬기</label>
     <div class="dialog-actions"><button id="listen-on" type="button">동의하고 켜기</button><button id="listen-off" type="button">끄기</button><button id="listen-close" type="button">닫기</button></div>
+  </dialog>
+  <dialog id="talk-dialog" class="character-dialog" aria-labelledby="talk-title"><!-- 먼저 말 걸기·알림(Issue #126 범위 3). 말 걸기는 기본 꺼짐 -->
+    <h2 id="talk-title">먼저 말 걸기 · 알림</h2>
+    <p class="character-note">알림은 대화로 부탁해(예: "10분 뒤에 물 마시라고 알려줘", "3시에 회의 알려줘"). 하루 안의 한 번짜리만 되고, 앱을 끄면 목록이 사라져. 알림 시각에는 모델을 부르지 않아.</p>
+    <ul id="talk-reminders" class="talk-reminders" aria-label="알림 목록"></ul>
+    <p id="talk-empty" class="character-note">맞춘 알림이 없어.</p>
+    <label class="listen-field"><input id="talk-on" type="checkbox"> 먼저 말 걸기 켜기 (기본 꺼짐)</label>
+    <p class="character-note">켜면 PC 를 쓰는 중이고 정한 시간 동안 대화가 없을 때 캐릭터가 먼저 짧게 말을 걸어(대화 호출 1회). 화면·웹은 보지 않고, 작업 제안과 기억 저장은 하지 않아. 방해 금지 시간, 전체 화면 앱, 잠금, 자리 비움(입력 없이 5분)에는 말 걸지 않아.</p>
+    <div class="talk-fields">
+      <label>대화가 없던 시간(분) <input id="talk-minutes" type="number" min="10" max="720" inputmode="numeric"></label>
+      <label>하루 최대(회) <input id="talk-cap" type="number" min="1" max="20" inputmode="numeric"></label>
+      <label>방해 금지 시작(시) <input id="talk-quiet-from" type="number" min="0" max="23" inputmode="numeric"></label>
+      <label>방해 금지 끝(시) <input id="talk-quiet-to" type="number" min="0" max="23" inputmode="numeric"></label>
+    </div>
+    <p id="talk-note" class="character-note" role="status"></p>
+    <div class="dialog-actions"><button id="talk-save" type="button">저장</button><button id="talk-close" type="button">닫기</button></div>
   </dialog>
   <dialog id="character-dialog" class="character-dialog" aria-labelledby="character-title">
     <h2 id="character-title">캐릭터</h2>

@@ -16,6 +16,10 @@
 .window-actions .listen-button{width:auto;font-size:10px;letter-spacing:.6px;padding:0 6px}
 .window-actions .listen-button[aria-pressed="true"]{color:#e8b86b}
 body.fm .listen-button{display:none}
+.talk-status{cursor:pointer}.talk-status::before{color:#e8b86b}
+.talk-reminders{margin:6px 0;padding-left:18px}.talk-reminders button{margin-left:6px}
+.talk-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:6px 0}.talk-fields input{width:5em}
+.entry.reminder .speaker{color:#e8b86b}
 .listen-field{display:block;font-size:11px;color:#a4b7ad;margin:10px 0 4px}
 .listen-row{display:flex;gap:6px}.listen-row input{flex:1;min-width:0;background:#0d1110;border:1px solid #3c4942;color:var(--text);padding:5px 7px;font-size:12px}
 #mic-button[aria-pressed="true"]{border-color:#e8b86b;color:#e8b86b}
