@@ -1,0 +1,145 @@
+#pragma once
+// 소리·밝기·미디어·시스템 정보 실행기(Issue #131 ②). 무엇을 바꾸고 어떻게 확인할지만 정하고, 장치 읽기·쓰기는 Devices 가 한다.
+// 성공은 바꾼 뒤 장치를 다시 읽어 값이 맞을 때만이다. 기본 Devices 는 "장치 없음"이라 장치 없는 PC(CI)의 경로를 그대로 시험한다.
+// 실제 장치(Core Audio·WMI·SMTC·전원·드라이브)는 syswin.hpp 의 WinDevices 다.
+#include <cstdio>
+#include <ctime>
+#include <memory>
+#include <string>
+#include <vector>
+#include "tasks.hpp"
+
+namespace sysctl {
+
+struct Media { bool session = false, playing = false; std::string track; };  // track 은 비교용이고 결과 줄·기록에 넣지 않는다
+struct Battery { bool present = false, charging = false, plugged = false; int percent = -1; };
+struct Drive { std::string name; unsigned long long freeBytes = 0, totalBytes = 0; };
+
+// 장치 읽기·쓰기. 기본은 모두 "없음"이다(-1 = 장치 없음·지원 안 함).
+struct Devices {
+    virtual ~Devices() = default;
+    virtual int volume() { return -1; }
+    virtual bool setVolume(int) { return false; }
+    virtual int muted() { return -1; }
+    virtual bool setMuted(bool) { return false; }
+    virtual int brightness() { return -1; }
+    virtual bool setBrightness(int) { return false; }
+    virtual Media media() { return {}; }
+    virtual bool mediaSend(pc::Action) { return false; }
+    virtual Battery battery() { return {}; }
+    virtual std::vector<Drive> drives() { return {}; }
+    virtual std::tm now() { std::time_t t = std::time(nullptr); std::tm m{}; localtime_s(&m, &t); return m; }
+    virtual void wait(int) {}
+};
+
+inline bool sound(pc::Action a) { using pc::Action; return a == Action::VolumeSet || a == Action::VolumeUp || a == Action::VolumeDown || a == Action::Mute || a == Action::Unmute; }
+inline bool light(pc::Action a) { using pc::Action; return a == Action::BrightnessSet || a == Action::BrightnessUp || a == Action::BrightnessDown; }
+inline bool mediaAct(pc::Action a) { using pc::Action; return a == Action::MediaToggle || a == Action::MediaNext || a == Action::MediaPrev; }
+inline bool info(pc::Action a) { using pc::Action; return a == Action::SysTime || a == Action::SysBattery || a == Action::SysDisk; }
+inline bool mine(pc::Action a) { return sound(a) || light(a) || mediaAct(a) || info(a); }
+
+// "30", "30%" 처럼 0~100 숫자 하나. 아니면 -1
+inline int percentOf(const std::string& w) {
+    std::string s; for (char c : w) if (c != ' ' && c != '%') s += c;
+    if (s.empty() || s.size() > 3) return -1;
+    for (char c : s) if (c < '0' || c > '9') return -1;
+    const int v = std::stoi(s);
+    return v <= 100 ? v : -1;
+}
+inline int clamp100(int v) { return v < 0 ? 0 : v > 100 ? 100 : v; }
+
+inline std::string gb(unsigned long long b) { char s[32]; std::snprintf(s, sizeof s, "%.1fGB", static_cast<double>(b) / (1ull << 30)); return s; }
+
+struct SysExecutor : pc::Executor {
+    SysExecutor(std::shared_ptr<pc::Executor> b, std::shared_ptr<Devices> d) : base(b ? std::move(b) : std::make_shared<pc::Executor>()), dev(d ? std::move(d) : std::make_shared<Devices>()) {}
+    std::shared_ptr<pc::Executor> base;
+    std::shared_ptr<Devices> dev;
+    int settleMs = 1500, mediaMs = 3000;  // 바꾼 뒤 다시 읽어 확인하는 시간
+
+    bool supports(pc::Action a) const override { return mine(a) || base->supports(a); }
+
+    pc::Found find(pc::Action a, const std::string& w) override {
+        using pc::Failure;
+        if (!mine(a)) return base->find(a, w);
+        const bool setter = a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet;
+        const bool step = a == pc::Action::VolumeUp || a == pc::Action::VolumeDown || a == pc::Action::BrightnessUp || a == pc::Action::BrightnessDown;
+        const int v = percentOf(w);
+        if (sound(a) && dev->volume() < 0) return {Failure::NoTarget, "소리 출력 장치가 없어.", {}};
+        if (light(a) && dev->brightness() < 0) return {Failure::Unsupported, "이 화면은 밝기를 바꿀 수 없어.", {}};
+        if ((setter || (step && !pc::squash(w).empty())) && v < 0) return {Failure::NoTarget, "값(0~100)을 알아듣지 못했어.", {}};
+        if (mediaAct(a) && !dev->media().session) return {Failure::NoTarget, "재생 중인 앱이 없어.", {}};
+        if (a == pc::Action::SysBattery && !dev->battery().present) return {Failure::NoTarget, "배터리가 없는 PC야.", {}};
+        if (a == pc::Action::SysDisk && dev->drives().empty()) return {Failure::NoTarget, "남은 공간을 읽을 드라이브가 없어.", {}};
+        const char* label = sound(a) ? "기본 출력 장치" : light(a) ? "내장 화면" : mediaAct(a) ? "지금 재생 중인 앱" : "이 PC";
+        return {Failure::None, "", {pc::Target{label, (setter || step) && v >= 0 ? std::to_string(v) : "", "", 0, 0}}};
+    }
+
+    pc::Done run(pc::Action a, const pc::Target& t) override {
+        using pc::Action; using pc::Failure;
+        if (!mine(a)) return base->run(a, t);
+        const int v = t.path.empty() ? -1 : percentOf(t.path);
+        if (sound(a)) {
+            if (a == Action::Mute || a == Action::Unmute) {
+                const bool on = a == Action::Mute;
+                if (!dev->setMuted(on)) return {Failure::ExecFailed, "음소거를 바꾸지 못했어."};
+                if (!settle([&] { return dev->muted() == (on ? 1 : 0); }, settleMs)) return {Failure::VerifyFailed, "음소거를 바꾸라고 했지만 다시 읽어 보니 그대로야."};
+                return {Failure::None, on ? "소리를 껐어." : "소리를 다시 켰어."};
+            }
+            const int now = dev->volume();
+            const int want = a == Action::VolumeSet ? v : clamp100(now + (a == Action::VolumeUp ? 1 : -1) * (v < 0 ? 10 : v));
+            if (!dev->setVolume(want)) return {Failure::ExecFailed, "볼륨을 바꾸지 못했어."};
+            int got = -1;
+            if (!settle([&] { got = dev->volume(); return got >= want - 1 && got <= want + 1; }, settleMs))
+                return {Failure::VerifyFailed, "볼륨을 " + std::to_string(want) + "(으)로 바꾸라고 했지만 다시 읽어 보니 " + std::to_string(got) + "이야."};
+            return {Failure::None, "볼륨 " + std::to_string(now) + " → " + std::to_string(got)};
+        }
+        if (light(a)) {
+            const int now = dev->brightness();
+            const int want = a == Action::BrightnessSet ? v : clamp100(now + (a == Action::BrightnessUp ? 1 : -1) * (v < 0 ? 10 : v));
+            if (!dev->setBrightness(want)) return {Failure::ExecFailed, "밝기를 바꾸지 못했어."};
+            int got = -1;  // 화면마다 밝기 단계가 있어 ±5 안이면 바뀐 것으로 보고 실제 값을 알린다
+            if (!settle([&] { got = dev->brightness(); return got >= want - 5 && got <= want + 5 && (got != now || want == now); }, settleMs))
+                return {Failure::VerifyFailed, "밝기를 " + std::to_string(want) + "(으)로 바꾸라고 했지만 다시 읽어 보니 " + std::to_string(got) + "이야."};
+            return {Failure::None, "밝기 " + std::to_string(now) + " → " + std::to_string(got)};
+        }
+        if (mediaAct(a)) {
+            const Media before = dev->media();
+            if (!dev->mediaSend(a)) return {Failure::ExecFailed, "재생 중인 앱이 명령을 받지 않았어."};
+            Media after;
+            const bool ok = settle([&] { after = dev->media(); return a == Action::MediaToggle ? after.playing != before.playing : after.track != before.track; }, mediaMs);
+            if (!ok) return {Failure::VerifyFailed, a == Action::MediaToggle ? "재생 상태가 바뀌지 않았어." : a == Action::MediaNext ? "곡이 바뀌지 않았어."
+                                                                                                         : "곡이 바뀌지 않았어. 앱에 따라 같은 곡을 처음부터 다시 틀었을 수도 있어."};
+            return {Failure::None, a == Action::MediaToggle ? (after.playing ? "재생했어." : "멈췄어.") : a == Action::MediaNext ? "다음 곡으로 넘겼어." : "이전 곡으로 돌렸어."};
+        }
+        if (a == Action::SysTime) {
+            const std::tm m = dev->now();
+            if (m.tm_year < 100 || m.tm_mday < 1) return {Failure::VerifyFailed, "시계를 읽지 못했어."};
+            static const char* days[] = {"일", "월", "화", "수", "목", "금", "토"};
+            const int h = m.tm_hour % 12 == 0 ? 12 : m.tm_hour % 12;
+            char s[96]; std::snprintf(s, sizeof s, "%d년 %d월 %d일(%s) %s %d:%02d", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, days[m.tm_wday % 7], m.tm_hour < 12 ? "오전" : "오후", h, m.tm_min);
+            return {Failure::None, s};
+        }
+        if (a == Action::SysBattery) {
+            const Battery b = dev->battery();
+            if (!b.present) return {Failure::NoTarget, "배터리가 없는 PC야."};
+            if (b.percent < 0 || b.percent > 100) return {Failure::VerifyFailed, "배터리 잔량을 읽지 못했어."};
+            return {Failure::None, "배터리 " + std::to_string(b.percent) + "%" + (b.charging ? ", 충전 중" : b.plugged ? ", 전원 연결됨(충전 안 함)" : ", 전원 연결 안 됨")};
+        }
+        const std::vector<Drive> ds = dev->drives();  // SysDisk
+        if (ds.empty()) return {Failure::NoTarget, "남은 공간을 읽을 드라이브가 없어."};
+        std::string s;
+        for (const Drive& d : ds) s += (s.empty() ? "" : " · ") + d.name + " " + gb(d.freeBytes) + " 남음(전체 " + gb(d.totalBytes) + ")";
+        return {Failure::None, s};
+    }
+
+private:
+    template <class F> bool settle(F ok, int ms) {  // 바로 맞으면 기다리지 않는다
+        for (int waited = 0;; waited += 100) {
+            if (ok()) return true;
+            if (waited >= ms) return false;
+            dev->wait(100);
+        }
+    }
+};
+
+}  // namespace sysctl

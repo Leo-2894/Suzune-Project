@@ -57,8 +57,14 @@ int main() {
     CHECK(e.supports(pc::Action::Launch) && e.supports(pc::Action::Focus) && e.supports(pc::Action::Read) && !e.supports(pc::Action::Search));
     CHECK(e.run(pc::Action::Search, {}).fail == pc::Failure::Unsupported);
     CHECK(e.run(pc::Action::Read, {"x (y)", "", "x", 1, 0}).fail == pc::Failure::NoTarget);  // 없는 창은 읽지 않는다
+    // 창 최소화·최대화·원래 크기·닫기(#131 ②): 없는 창은 대상 없음이다(실제 창으로 하는 성공·확인 대기는 pcwin_live_tests, CI)
+    for (pc::Action a : {pc::Action::WindowMin, pc::Action::WindowMax, pc::Action::WindowRestore, pc::Action::WindowClose}) {
+        CHECK(e.supports(a));
+        CHECK(e.run(a, {"x (y)", "", "x", 1, 0}).fail == pc::Failure::NoTarget);
+    }
     const std::string prompt = pc::instruction(e);
     CHECK(prompt.find("launch") != std::string::npos && prompt.find("focus") != std::string::npos && prompt.find("read(") != std::string::npos && prompt.find("search(") == std::string::npos);
+    CHECK(prompt.find("window.close(") != std::string::npos && prompt.find("volume.set(") == std::string::npos);  // 소리 등은 sysctl.hpp 실행기가 더한다
 
     // 창 읽기의 글 모으기: 빈 조각·바로 앞과 같은 조각은 버리고, 상한에서 한글 중간을 자르지 않는다
     {
