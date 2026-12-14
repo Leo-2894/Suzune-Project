@@ -61,8 +61,10 @@ static int online(const std::wstring& path) {
 int main(int argc, char** argv) {
     using namespace pc;
     if (argc > 2 && std::string(argv[1]) == "--online") { int n = 0; wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n); return online(n > 2 ? w[2] : L""); }
-    wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
-    const std::wstring base = std::wstring(tmp) + L"suzune-files-" + std::to_wstring(GetCurrentProcessId());
+    // 임시 폴더는 긴 이름으로 쓴다: CI 러너의 TEMP 는 8.3 짧은 이름(C:\Users\RUNNER~1\…)인데, 제품은 최종 경로(긴 이름)를 넘긴다
+    wchar_t tmp[MAX_PATH], full[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
+    const DWORD longLen = GetLongPathNameW(tmp, full, MAX_PATH);
+    const std::wstring base = std::wstring(longLen > 0 && longLen < MAX_PATH ? full : tmp) + L"suzune-files-" + std::to_wstring(GetCurrentProcessId());
     wipe(base);
     const std::wstring home = base + L"\\home", second = base + L"\\second", out = base + L"\\outside";
     for (const std::wstring& d : {base, home, second, out, home + L"\\docs", home + L"\\other", home + L"\\AppData", home + L"\\SuzuneData", home + L"\\e", home + L"\\many", home + L"\\t"})
