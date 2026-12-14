@@ -87,7 +87,7 @@ int main() {
         // 바로 실행: `.` 명령은 직접 시킴, 표의 승인 열 "없음"
         CHECK(st("launch", "크롬", ".크롬", false, false, true) == Status::Succeeded);
         CHECK(st("volume.set", "30", ".소리 크게", false, false, true) == Status::Succeeded);
-        CHECK(st("read", "지금 창", ".요약", false, false, true) == Status::Succeeded);          // `.` 명령의 창 읽기는 바로
+        CHECK(st("read", "지금 창", ".요약", false, false, true) == Status::Pending);            // `.` 명령의 창 읽기도 §5 보호(④) 전까지 승인
         CHECK(st("clip.summary", "클립보드", ".요약", false, false, true) == Status::Succeeded);
         CHECK(st("window.close", "메모장", "메모장 창 닫아 줘") == Status::Succeeded);            // 글로 시킨 창 닫기는 바로
         CHECK(st("volume.set", "30", "볼륨 30으로 해 줘") == Status::Succeeded);                 // 대상 없는 동작: 동작 낱말이 입력에 있다
@@ -144,6 +144,14 @@ int main() {
         p.plans = {"volume.set|30\nmedia.next|"}; p.decides = 0;
         const ChatResult two = handleInput(p, ctx, ".볼륨 30에 다음 곡");
         CHECK(p.decides == 1 && fake->runs == 4 && has(two.text, "1.") && has(two.text, "2."));
+    }
+    {   // F1: 결정 답이 창 읽기면 승인 칸을 띄우고, 승인 전에는 읽지도 화면 호출도 하지 않는다(모델이 잘못 고른 경우도)
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
+        for (const char* in : {".지금 창 요약해", ".크롬 열어"}) {
+            p.plans = {"read|지금 창"}; p.decides = 0;
+            const ChatResult r = handleInput(p, ctx, in);
+            CHECK(!r.taskJson.empty() && p.screens == 0 && p.replies == 0 && fake->runs == 0);
+        }
     }
     {   // `.검색`은 /search 와 같다(검색 1 + 답 1, 결정 0)
         CommandContext ctx; Counting p; p.text = "맑대.";

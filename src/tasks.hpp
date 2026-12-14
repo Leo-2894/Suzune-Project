@@ -207,6 +207,8 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
 // §3 의 표 승인 열(음성·글). 글 열의 "있음"은 `.` 명령이면 없음이다.
 inline bool tableAsks(const Task& t) {
     const ActionRow& r = actionRow(t.action);
+    // shortcut: 창 읽기는 `.` 명령이어도 승인, §5(읽기 직전 창 이름 줄·숫자 가리기)를 넣는 ④ PR에서 푼다
+    if (t.action == Action::Read) return true;
     return t.voice ? r.voiceAsks : (r.textAsks && !t.dot);
 }
 
@@ -259,7 +261,8 @@ public:
         if (needsApproval(t)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
             t.why = std::string(t.origin == Origin::Model ? "먼저 제안한 작업이라" : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
-                                : t.voice ? "음성으로 들어온 부탁이라" : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해.";
+                                : t.voice ? "음성으로 들어온 부탁이라" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
+                                : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해.";
             return keep(t);
         }
         t.target = t.choices[0];
