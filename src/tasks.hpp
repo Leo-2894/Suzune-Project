@@ -230,6 +230,23 @@ inline bool targetIn(const std::string& w, const std::string& in) {
     return true;
 }
 
+// 웹 주소 열기의 대상("크롬 > https://naver.com")이 입력에 있는가: 모델이 붙인 http(s):// 와 끝 `/`는 빼고, 브라우저는 한국어·영어 이름 어느 쪽이든 본다. w·in 은 squash 한 글
+inline bool urlIn(const std::string& w, const std::string& in) {
+    const size_t gt = w.find('>');
+    std::string url = gt == std::string::npos ? w : w.substr(gt + 1);
+    for (const char* s : {"https://", "http://"}) if (url.compare(0, std::string(s).size(), s) == 0) { url = url.substr(std::string(s).size()); break; }
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    if (url.empty() || in.find(url) == std::string::npos) return false;
+    if (gt == std::string::npos) return true;
+    const std::string who = w.substr(0, gt);
+    for (const auto& names : {std::vector<std::string>{"chrome", "크롬"}, {"edge", "msedge", "엣지"}, {"firefox", "파이어폭스"}, {"whale", "웨일"}}) {
+        bool named = false, said = false;
+        for (const std::string& n : names) { named = named || who == n; said = said || in.find(n) != std::string::npos; }
+        if (named) return said;
+    }
+    return in.find(who) != std::string::npos;
+}
+
 // 정보를 읽기만 하는 동작. 묻는 꼴("지금 몇 시야?")도 부탁으로 본다
 inline bool infoAction(Action a) { return a == Action::SysTime || a == Action::SysBattery || a == Action::SysDisk || a == Action::FindRecent || a == Action::RemindList; }
 
@@ -263,7 +280,7 @@ inline Origin dotOrigin(Action a, const std::string& words, const std::string& i
     if (a == Action::Search || a == Action::Read) return Origin::User;
     const std::string w = squash(words), in = squash(input);
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
-    return targetIn(w, in) ? Origin::User : Origin::Model;
+    return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }
 
 inline Origin originOf(Action a, const std::string& words, const std::string& input) {
@@ -275,7 +292,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
     }
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
-    if (w.empty() ? !row.targetless : !targetIn(w, in)) return Origin::Model;
+    if (w.empty() ? !row.targetless : !(a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in))) return Origin::Model;
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
     if (negated(in) || endNegated(input)) return Origin::Model;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
