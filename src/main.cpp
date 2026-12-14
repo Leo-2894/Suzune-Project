@@ -1407,7 +1407,7 @@ static int run(int argc, char** argv) {
     const auto leave = [&] {
         if (host->installer) host->installer->cancel();
         if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
-        host->standby->svc.reset();  // 호출 대기의 마이크를 닫는다(VO-06)
+        if (host->standby->svc) { host->standby->svc.reset(); std::printf("호출 대기: 앱 종료로 마이크 닫음\n"); std::fflush(stdout); }  // VO-06
         { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
         if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {

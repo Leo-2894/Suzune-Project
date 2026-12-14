@@ -224,7 +224,16 @@ jobs:
           }
           function Watch-Net($p) { $ids = @($p.Id) + @(Get-Process whisper-cli -ErrorAction SilentlyContinue | ForEach-Object Id); $script:remote += @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '0.0.0.0', '::', '127.0.0.1', '::1' }) }
           function Count-Calls($log) { ([regex]::Matches((Get-Content -Raw -Encoding UTF8 $log) + '', '호출 대기: 호출됨')).Count }
-          function Close-App($p) { $h = [W.U]::FindWindow('SuzuneShell', $null); if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }; if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id; throw '창을 닫아도 앱이 끝나지 않았어' } }
+          function Close-App($p) {
+            $h = [W.U]::FindWindow('SuzuneShell', $null); if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $done = $p.WaitForExit(15000)
+            if (-not $done) {
+              "창 찾음: $($h -ne [IntPtr]::Zero), 남은 whisper-cli: $(@(Get-Process whisper-cli -ErrorAction SilentlyContinue).Count)"
+              Get-ChildItem *.log, *.log.err | ForEach-Object { "--- $($_.Name)"; Get-Content -Encoding UTF8 $_.FullName -Tail 8 | Where-Object { $_ -notmatch 'token=' } }
+              Stop-Process -Id $p.Id; throw '창을 닫아도 앱이 끝나지 않았어'
+            }
+            "앱 종료 $($sw.ElapsedMilliseconds)ms"
+          }
           $files = { @(Get-ChildItem -Recurse -File $data | ForEach-Object { $_.FullName + ':' + $_.Length }) }
           $dataBefore = & $files
 
