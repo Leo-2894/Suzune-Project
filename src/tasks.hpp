@@ -55,7 +55,7 @@ inline const ActionRow (&actionTable())[37] {
         {Action::BrightnessSet, "brightness.set", "밝기 정하기", false, false, false, "밝기"},
         {Action::BrightnessUp, "brightness.up", "밝기 올리기", true, false, false, "밝기 밝게 화면밝"},
         {Action::BrightnessDown, "brightness.down", "밝기 내리기", true, false, false, "밝기 어둡게"},
-        {Action::MediaToggle, "media.toggle", "재생/멈춤", true, false, false, "재생 일시정지 멈춰 정지"},
+        {Action::MediaToggle, "media.toggle", "재생/멈춤", true, false, false, "재생 일시정지 멈춰 정지 틀어"},
         {Action::MediaNext, "media.next", "다음 곡", true, false, false, "다음곡 다음노래 다음트랙 넘겨"},
         {Action::MediaPrev, "media.prev", "이전 곡", true, false, false, "이전곡 이전노래 이전트랙 앞곡 앞노래"},
         {Action::WindowMin, "window.min", "창 최소화", false, false, false, "최소화 내려"},
@@ -153,11 +153,33 @@ inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자
 inline bool negated(const std::string& in) {
     for (const char* k : {"지마", "지말", "지않", "don't", "dont", "donot", "never"})
         if (in.find(k) != std::string::npos) return true;
-    // PR #134 F1: 시키는 말 바로 앞의 "안·못"("볼륨 안 올려", "크롬 못 열어")도 하지 말라는 말이다. 낱말 속 "안"("안내", "안방")은 뒤가 시키는 말이 아니라 넘어간다
-    // shortcut: "보안 해제해" 같은 말도 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
-    for (const char* no : {"안", "못"})
-        for (const char* v : {"해", "하", "올려", "내려", "줄여", "키워", "낮춰", "높여", "꺼", "켜", "닫", "넘겨", "틀어", "멈춰", "풀어", "돌려", "맞춰", "알려", "열", "실행", "띄워", "가져와", "전환", "최소화", "최대화"})
-            if (in.find(std::string(no) + v) != std::string::npos) return true;
+    return false;
+}
+
+// #131 §3 보완(Issue 댓글 7702718701): 끝의 시키는 말 바로 앞에 "안·못"이 있는가("볼륨 안 올려", "메모장 안 켜 줘", "크롬못열어").
+// 문장 안 다른 곳의 "안·못"("미안해, 볼륨 좀 낮춰 줘", "공부 안 하니까 음악 틀어 줘", "잘못 열었어")은 보지 않는다. input 은 빈칸이 있는 원래 글이다.
+// shortcut: 끝 낱말이 "미안해"처럼 "안"+시키는 말 꼴이면 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
+inline bool endNegated(const std::string& input) {
+    std::vector<std::string> w;
+    std::string cur;
+    for (char c : input) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',' || c == '.' || c == '!' || c == '?' || c == '~') { if (!cur.empty()) w.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+    if (!cur.empty()) w.push_back(cur);
+    auto isOne = [](const std::string& s, std::initializer_list<const char*> ks) { for (const char* k : ks) if (s == k) return true; return false; };
+    while (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "please"})) w.pop_back();
+    if (w.empty()) return false;
+    if (w.size() > 1 && isOne(w[w.size() - 2], {"안", "못"})) return true;
+    const std::string& v = w.back();  // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가
+    for (const char* no : {"안", "못"}) {
+        const size_t p = v.rfind(no);
+        if (p == std::string::npos) continue;
+        const std::string rest = v.substr(p + std::string(no).size());
+        for (const char* stem : {"해", "하", "올려", "내려", "줄여", "키워", "낮춰", "높여", "꺼", "끄", "켜", "닫", "넘겨", "틀어", "멈춰", "풀어", "돌려", "맞춰", "알려", "열", "실행",
+                                 "띄워", "가져와", "전환", "최소화", "최대화", "옮겨", "복사", "바꿔", "만들", "찾아", "보여"})
+            if (rest.compare(0, std::string(stem).size(), stem) == 0) return true;
+    }
     return false;
 }
 
@@ -167,7 +189,7 @@ inline bool negated(const std::string& in) {
 inline bool asksToRun(const std::string& input) {
     std::string in = squash(input);
     while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
-    if (negated(in)) return false;
+    if (negated(in) || endNegated(input)) return false;
     for (const char* k : {"열어줘", "열어봐", "열어라", "열어주", "켜줘", "켜봐", "켜라", "켜주", "실행해", "실행시켜", "실행좀", "실행부탁", "띄워", "가져와", "앞으로와", "전환해", "전환좀", "넘어가줘",
                           "open", "launch", "switchto", "bringup"})
         if (in.find(k) != std::string::npos) return true;
@@ -215,7 +237,7 @@ inline bool requestForm(Action a, const std::string& input) {
     std::string in = squash(input);
     const bool asked = !in.empty() && in.back() == '?';
     while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
-    if (negated(in)) return false;
+    if (negated(in) || endNegated(input)) return false;
     if (asksToRun(input)) return true;
     // PR #134 F1: "좋아해(요)·싫어해·미워해"는 느낌을 말하는 평서문이다. 맨 "해"·"해요" 끝말로 부탁이 되지 않게 먼저 뺀다
     for (const char* k : {"아해", "어해", "워해", "아해요", "어해요", "워해요"}) if (endsWith(in, k)) return false;
@@ -253,7 +275,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
     const ActionRow& row = actionRow(a);
     if (w.empty() ? !row.targetless : !targetIn(w, in)) return Origin::Model;
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
-    if (negated(in)) return Origin::Model;
+    if (negated(in) || endNegated(input)) return Origin::Model;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
 }
 

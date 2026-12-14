@@ -128,6 +128,14 @@ int main() {
             CHECK(st("media.next", "", "다음 곡 틀어 줘") == Status::Succeeded && st("brightness.up", "", "화면 밝게 해 줘") == Status::Succeeded);
             CHECK(st("volume.up", "", "볼륨 올려") == Status::Succeeded && st("mute", "", "음소거 해") == Status::Succeeded);   // 맨 어간 명령은 그대로 부탁이다
         }
+        // §3 보완(7702718701) 2: "안·못"은 끝의 시키는 말 바로 앞에서만 본다
+        CHECK(st("volume.down", "", "미안해, 볼륨 좀 낮춰 줘") == Status::Succeeded);
+        CHECK(st("media.toggle", "", "공부 안 하니까 음악 틀어 줘") == Status::Succeeded);
+        CHECK(st("volume.down", "", "편안하게 소리 좀 줄여 줘") == Status::Succeeded);
+        CHECK(st("window.close", "메모장", "잘못 열었어, 메모장 창 닫아 줘") == Status::Succeeded);
+        CHECK(st("launch", "크롬", "크롬 안 열어") == Status::Pending);
+        CHECK(st("launch", "메모장", "메모장 안 켜 줘") == Status::Pending);
+        CHECK(st("volume.up", "", "볼륨 못 올려") == Status::Pending);
         // 음성 열: 소리·밝기·미디어·창 크기·시스템 정보는 음성도 바로(창 닫기만 승인)
         CHECK(st("volume.up", "", "볼륨 좀 올려 줘", false, true) == Status::Succeeded);
         CHECK(st("window.max", "크롬", "크롬 창 최대화해 줘", false, true) == Status::Succeeded);
@@ -187,6 +195,18 @@ int main() {
         p.plans = {"volume.set|30\nmedia.next|"}; p.decides = 0;
         const ChatResult two = handleInput(p, ctx, ".볼륨 30에 다음 곡");
         CHECK(p.decides == 1 && fake->runs == 4 && has(two.text, "1.") && has(two.text, "2."));
+    }
+    {   // §3 보완(7702718701) 1: `.` 명령 끝의 시키는 말 바로 앞 "안·못"은 실행하지 않는다. 승인 칸 없음, 모델 호출 0, `.` 판별은 그대로
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
+        p.plans = {"volume.up|", "launch|크롬"};
+        for (const char* in : {".볼륨 안 올려", ".크롬 못 열어", ".메모장 안 켜 줘", ".음소거 안 해", ".볼륨안올려"}) {
+            const ChatResult r = handleInput(p, ctx, in);
+            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty());
+        }
+        CHECK(p.decides == 0 && p.replies == 0 && fake->runs == 0);
+        CHECK(has(handleInput(p, ctx, ".볼륨 올려").text, "✓") && fake->runs == 1);  // 부정이 아니면 그대로
+        p.plans = {"launch|크롬"};
+        CHECK(has(handleInput(p, ctx, ".미안한데 크롬 열어").text, "✓") && p.decides == 1);  // 끝말 앞이 아닌 "안"은 부정이 아니다
     }
     {   // F1: 결정 답이 창 읽기면 승인 칸을 띄우고, 승인 전에는 읽지도 화면 호출도 하지 않는다(모델이 잘못 고른 경우도)
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;

@@ -999,7 +999,7 @@ static int run(int argc, char** argv) {
                 const std::string kind = line.substr(0, t1), sentence = line.substr(t1 + 1, t2 - t1 - 1), want = generator::trim(line.substr(t2 + 1));
                 const bool voiceKind = kind == "받아쓰기";
                 const dot::Classified c = dot::classify(voiceKind ? dot::stripVoiceDot(sentence) : sentence);
-                const bool isDot = c.kind == dot::Kind::Command, free = isDot && !dot::quick(c.body).steps.empty();
+                const bool isDot = c.kind == dot::Kind::Command, free = isDot && (pc::endNegated(c.body) || !dot::quick(c.body).steps.empty());  // 부정 `.` 명령도 호출 0
                 if (!free && used() + 3 > budget) { ++skipped; continue; }  // 결정 + 다시 묻기 + 자료 답까지 남겨 둔다
                 auto ctx = std::make_unique<CommandContext>();
                 ctx->tasks.use(std::make_shared<Dry>());
