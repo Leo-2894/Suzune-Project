@@ -751,7 +751,7 @@ static int run(int argc, char** argv) {
         if (names.empty()) { std::printf("{\"ok\":false,\"why\":\"--standby-names=<한글 이름,…> 이 필요해.\"}\n"); return 2; }
         standby::Hooks h;
         h.open = [&] { return std::make_unique<stt::FileSource>(std::filesystem::path(standbyFile)); };
-        h.transcribe = [&](const std::filesystem::path& wav, const std::vector<std::string>& n, std::string& err) { return standby::whisper(e.cli, e.model, wav, n, err); };
+        h.transcribe = [&](const std::filesystem::path& wav, const std::vector<std::string>& n, std::string& err, const std::function<bool()>&) { return standby::whisper(e.cli, e.model, wav, n, err); };
         h.names = [&] { return names; };
         std::string why;
         h.problem = [&](const std::string& p) { if (!p.empty()) why = p; };
@@ -1361,10 +1361,10 @@ static int run(int argc, char** argv) {
         const std::wstring file = voiceinput::envWide(L"SUZUNE_STANDBY_FILE");
         standby::Service::Deps d;
         d.open = [file]() -> std::unique_ptr<stt::Source> { if (!file.empty()) return std::make_unique<stt::FileSource>(fs::path(file), true); return std::make_unique<voiceinput::WaveIn>(); };
-        d.transcribe = [listener](const fs::path& wav, const std::vector<std::string>& n, std::string& err) {
+        d.transcribe = [listener](const fs::path& wav, const std::vector<std::string>& n, std::string& err, const std::function<bool()>& stop) {
             const voiceinput::Engine e = listener->engine();
             if (!e.present()) { err = "받아쓰기 모델이 없어."; return std::string(); }
-            return standby::whisper(e.cli, e.model, wav, n, err);
+            return standby::whisper(e.cli, e.model, wav, n, err, stop);
         };
         d.busy = [listener, sb] {  // 누르고 말하기 중, 모델 없음, 전체 화면 앱 사용 중(설정)
             if (listener->busy() || !listener->engine().present()) return true;

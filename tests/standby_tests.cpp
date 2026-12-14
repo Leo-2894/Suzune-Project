@@ -50,7 +50,7 @@ int main() {
         std::vector<standby::Segment> got; bool sawWav = false, sawNames = false;
         standby::Hooks h;
         h.open = [&] { return std::make_unique<PcmSource>(p); };
-        h.transcribe = [&](const fs::path& wav, const std::vector<std::string>& names, std::string&) { sawWav = fs::exists(wav) && fs::file_size(wav) > 44; sawNames = names.size() == 1; return next < replies.size() ? replies[next++] : std::string(); };
+        h.transcribe = [&](const fs::path& wav, const std::vector<std::string>& names, std::string&, const std::function<bool()>&) { sawWav = fs::exists(wav) && fs::file_size(wav) > 44; sawNames = names.size() == 1; return next < replies.size() ? replies[next++] : std::string(); };
         h.names = [] { return std::vector<std::string>{"스즈네"}; };
         h.heard = [&](const standby::Segment& s) { got.push_back(s); };
         standby::run(h, tmp, true);
@@ -69,7 +69,7 @@ int main() {
         Pcm p; quiet(p, 600); voice(p, 700); quiet(p, 900);
         standby::Hooks h;
         h.open = [&] { ++opened; return std::make_unique<PcmSource>(p); };
-        h.transcribe = [&](const fs::path&, const std::vector<std::string>&, std::string&) { ++transcribed; return std::string("스즈네"); };
+        h.transcribe = [&](const fs::path&, const std::vector<std::string>&, std::string&, const std::function<bool()>&) { ++transcribed; return std::string("스즈네"); };
         h.names = [] { return std::vector<std::string>{"스즈네"}; };
         h.paused = [] { return true; };
         h.stopped = [&] { return ++checks > 20; };
@@ -82,7 +82,7 @@ int main() {
         int transcribed = 0, reads = 0; std::atomic<int> alive{0};
         standby::Hooks h;
         h.open = [&] { return std::make_unique<PcmSource>(p, &alive); };
-        h.transcribe = [&](const fs::path&, const std::vector<std::string>&, std::string&) { ++transcribed; return std::string("스즈네"); };
+        h.transcribe = [&](const fs::path&, const std::vector<std::string>&, std::string&, const std::function<bool()>&) { ++transcribed; return std::string("스즈네"); };
         h.names = [] { return std::vector<std::string>{"스즈네"}; };
         h.paused = [&] { return ++reads > 9; };  // 0.9초쯤(말 한가운데)부터 말하는 중
         int quitAfter = 0; h.stopped = [&] { return reads > 9 && ++quitAfter > 3; };
@@ -95,7 +95,7 @@ int main() {
         std::atomic<int> alive{0}, opened{0};
         standby::Service::Deps d;
         d.open = [&] { ++opened; return std::make_unique<PcmSource>(Pcm{}, &alive, true); };
-        d.transcribe = [](const fs::path&, const std::vector<std::string>&, std::string&) { return std::string(); };
+        d.transcribe = [](const fs::path&, const std::vector<std::string>&, std::string&, const std::function<bool()>&) { return std::string(); };
         d.temp = tmp;
         {
             standby::Service s(d);
@@ -123,10 +123,29 @@ int main() {
         standby::Service::Deps d;
         struct Broken : stt::Source { std::string open() override { return "마이크가 없어."; } size_t read(int16_t*, size_t) override { return 0; } };
         d.open = [] { return std::make_unique<Broken>(); };
-        d.transcribe = [](const fs::path&, const std::vector<std::string>&, std::string&) { return std::string(); };
+        d.transcribe = [](const fs::path&, const std::vector<std::string>&, std::string&, const std::function<bool()>&) { return std::string(); };
         d.temp = tmp;
         standby::Service s(d); s.names({"스즈네"}); s.set(true);
         CHECK(within(1000, [&] { return s.problem() == "마이크가 없어."; }) && !s.micOpen());
+    }
+    // 받아쓰는 중에 앱을 꺼도 곧바로 끝나고 마이크를 닫는다: 받아쓰기에 그만두라고 알린다(느린 PC는 받아쓰기가 10초를 넘는다)
+    {
+        Pcm p; quiet(p, 600); voice(p, 700); quiet(p, 900);
+        std::atomic<bool> inside{false}; std::atomic<int> alive{0};
+        standby::Service::Deps d;
+        d.open = [&] { return std::make_unique<PcmSource>(p, &alive); };
+        d.transcribe = [&](const fs::path&, const std::vector<std::string>&, std::string&, const std::function<bool()>& stop) {
+            inside = true;
+            for (int i = 0; i < 2000 && !stop(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return std::string();
+        };
+        d.temp = tmp;
+        auto s = std::make_unique<standby::Service>(d); s->names({"스즈네"}); s->set(true);
+        CHECK(within(5000, [&] { return inside.load(); }));
+        const auto t0 = std::chrono::steady_clock::now();
+        s.reset();
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2) && alive == 0);
+        CHECK(empty());
     }
 
     { std::error_code ec; fs::remove_all(tmp, ec); }

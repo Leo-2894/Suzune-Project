@@ -43,19 +43,20 @@ inline std::string hint(const std::vector<std::string>& names) {
 // 문법 파일은 녹음 옆에 두고 함께 지운다. whisper-cli 는 한글 경로를 열지 못해 실행 폴더 기준 상대 경로로 넘긴다.
 constexpr unsigned kThreads = 16;
 constexpr DWORD kTimeoutMs = 30000;  // 멈춘 받아쓰기를 끊는 안전망. 코어가 적은 PC(CI 실행기)는 긴 문장에 10초를 넘겼다
-inline std::string whisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::vector<std::string>& names, std::string& err) {
+inline std::string whisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::vector<std::string>& names, std::string& err, const std::function<bool()>& stop = {}) {
     const fs::path g = fs::path(wav).replace_extension(".gbnf");
     { std::ofstream f(g, std::ios::binary | std::ios::trunc); f << grammar(names); if (!f) { err = "임시 폴더에 문법 파일을 쓰지 못했어."; return {}; } }
     // 빔 5개(기본)는 1초짜리 이름에서 6초까지 걸리고(VO-10 긴 꼬리) 빔 1개는 이름 뒤를 엉뚱한 글로 받아써 놓친다. 빔 2개가 둘 다 피했다(v2 측정, 최대 2.8초). 온도를 올려 다시 받아쓰지도 않는다
     const std::wstring extra = L" --grammar " + stt::quoteArg(stt::modelArg(cli, g)) + L" --grammar-rule root --grammar-penalty 5 -nf -bs 2 -bo 1";
-    const std::string text = stt::runWhisper(cli, model, wav, hint(names), err, kTimeoutMs, kThreads, extra);
+    const std::string text = stt::runWhisper(cli, model, wav, hint(names), err, kTimeoutMs, kThreads, extra, stop);
     std::error_code ec; fs::remove(g, ec);
     return text;
 }
 
 // 말 구간 하나의 결과. 받아쓴 글은 없다: 호출이면 이름과 이름 뒤의 부탁만 있다
 struct Segment { namecall::Match match; long long atMs = 0, lenMs = 0, endWaitMs = 0, transcribeMs = -1; std::string error; };
-using Transcribe = std::function<std::string(const fs::path& wav, const std::vector<std::string>& names, std::string& err)>;
+// stop: 참이 되면 받아쓰기를 곧바로 그만둔다(호출 대기를 없앨 때)
+using Transcribe = std::function<std::string(const fs::path& wav, const std::vector<std::string>& names, std::string& err, const std::function<bool()>& stop)>;
 
 struct Hooks {
     std::function<std::unique_ptr<stt::Source>()> open;  // 마이크(또는 시험용 녹음 파일)
@@ -84,7 +85,7 @@ inline void transcribe(const Hooks& h, const stt::SpeechGate& gate, long long of
     if (!stt::writeWav(wav, speech)) { fs::remove(wav, ec); s.error = "임시 폴더에 녹음을 쓰지 못했어."; h.heard(s); return; }
     const auto t0 = std::chrono::steady_clock::now();
     std::string err;
-    const std::string text = h.transcribe(wav, names, err);
+    const std::string text = h.transcribe(wav, names, err, h.stopped);
     s.transcribeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     fs::remove(wav, ec);  // 받아쓴 직후 지운다(성공·실패 모두)
     s.error = err;
