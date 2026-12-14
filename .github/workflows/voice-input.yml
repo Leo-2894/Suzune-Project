@@ -47,7 +47,7 @@ jobs:
           '@
           $data = Join-Path $env:RUNNER_TEMP 'remind-data'; New-Item -ItemType Directory -Force $data | Out-Null
           $env:SUZUNE_TEST_REMIND = '6'  # 모의 모드에서만 받는다. Chromium 은 5분 넘게 숨은 화면의 타이머를 1분 간격까지 늦춘다
-          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--port=18768', "--data-dir=$data" -PassThru -RedirectStandardOutput remind.log -RedirectStandardError remind.err
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--persona=garam', '--port=18768', "--data-dir=$data" -PassThru -RedirectStandardOutput remind.log -RedirectStandardError remind.err
           $main = [IntPtr]::Zero
           for ($i = 0; $i -lt 80 -and $main -eq [IntPtr]::Zero; $i++) {
             Start-Sleep -Milliseconds 250
@@ -55,8 +55,11 @@ jobs:
             while ($h -ne [IntPtr]::Zero) { $o = 0; [void][M.U]::GetWindowThreadProcessId($h, [ref]$o); $s = New-Object Text.StringBuilder 64; [void][M.U]::GetClassName($h, $s, 64); if ($o -eq $p.Id -and $s.ToString() -eq 'SuzuneShell') { $main = $h; break }; $h = [M.U]::GetWindow($h, 2) }
           }
           if ($main -eq [IntPtr]::Zero) { Get-Content -Encoding UTF8 remind.err; Stop-Process -Id $p.Id; throw '앱 창을 찾지 못했어' }
-          Start-Sleep -Seconds 5; [void][M.U]::ShowWindow($main, 6)  # 화면이 뜬 뒤 최소화
           $log = { (Get-Content -Raw -Encoding UTF8 remind.log -ErrorAction SilentlyContinue) + '' }
+          # 캐릭터를 고르기 전에는 화면이 묻지 않는다(--persona 로 고른 채 켠다). 화면이 묻기 시작한 뒤 최소화한다
+          for ($i = 0; $i -lt 60 -and (& $log) -notmatch '알림: 화면이 묻기 시작'; $i++) { Start-Sleep -Milliseconds 500 }
+          if ((& $log) -notmatch '알림: 화면이 묻기 시작') { (& $log) -split "`n" | Where-Object { $_ -notmatch 'token=' }; Stop-Process -Id $p.Id; throw '창을 띄운 채로도 화면이 알림을 묻지 않았어' }
+          [void][M.U]::ShowWindow($main, 6)  # 최소화
           $sw = [Diagnostics.Stopwatch]::StartNew()
           while ($sw.Elapsed.TotalSeconds -lt 480 -and (& $log) -notmatch '알림: \d+번 꺼냄') { if (-not [M.U]::IsIconic($main)) { Stop-Process -Id $p.Id; throw '기다리는 동안 창이 최소화에서 풀렸어' }; Start-Sleep -Seconds 2 }
           $iconic = [M.U]::IsIconic($main)

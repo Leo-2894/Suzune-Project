@@ -330,6 +330,8 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         if (number(id)) { std::lock_guard<std::mutex> lk(cmd.mu); gone = cmd.reminders.remove(id); }
         if (!gone) { code = 404; return R"({"ok":false,"error":"없는 알림이야."})"; }
     } else if (verb == "poll") {
+        static std::atomic<bool> polled{false};  // 실행 기록 한 번(시험이 창을 최소화하기 전에 화면이 묻는지 본다)
+        if (!polled.exchange(true)) { std::printf("알림: 화면이 묻기 시작\n"); std::fflush(stdout); }
         const proactive::Env env = proactiveEnv(cmd);
         std::vector<proactive::Reminder> due;
         { std::lock_guard<std::mutex> lk(cmd.mu); due = cmd.reminders.takeDue(env.now); }
