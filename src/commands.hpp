@@ -305,6 +305,14 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
+// 모델 답이 나간 대화(일반 대화, 자료 답, 말 걸기)를 기록하는 공통 지점. 말 걸기 시간도 여기서 다시 센다(PR #132 R1 F3). ctx.mu 를 잡고 부른다
+inline void keepTurn(CommandContext& ctx, Turn&& turn, const ChatResult& r) {
+    ctx.lastChat = ctx.clock().now;
+    ctx.turns.push_back(std::move(turn));
+    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
+    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
+    else ctx.tokens.add(r.meta);
+}
 // 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
 constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
@@ -341,7 +349,6 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
         const proactive::Clock clk = ctx.clock();
-        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.lastChat = clk.now; }
         if (r.ok && !r.remind.empty()) {  // 알림 줄(Issue #126 범위 3): 이 대화 호출의 답에서만 만든다. 호출을 늘리지 않는다
             const proactive::Line l = proactive::takeLine(r.remind, clk.now, clk.secOfDay);
             unsigned id = 0;
@@ -368,10 +375,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
             std::lock_guard<std::mutex> lk(ctx.mu);
-            ctx.turns.push_back(std::move(turn));
-            if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
-            if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
-            else ctx.tokens.add(r.meta);
+            keepTurn(ctx, std::move(turn), r);
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
             ChatResult w = materialReply(provider, ctx, searched);
@@ -444,10 +448,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
     if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
-    ctx.turns.push_back(std::move(turn));
-    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
-    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
-    else ctx.tokens.add(r.meta);
+    keepTurn(ctx, std::move(turn), r);
     return stopped(r);
 }
 
@@ -473,11 +474,7 @@ inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long lo
     if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
     turn.dub = r.dub;
     std::lock_guard<std::mutex> lk(ctx.mu);
-    ctx.lastChat = ctx.clock().now;
-    ctx.turns.push_back(std::move(turn));
-    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
-    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
-    else ctx.tokens.add(r.meta);
+    keepTurn(ctx, std::move(turn), r);
     return stopped(r);
 }
 

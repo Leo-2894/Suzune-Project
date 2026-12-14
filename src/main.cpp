@@ -338,6 +338,7 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         for (const auto& r : due) {  // 방해 금지 시간에도 알린다. 전체 화면이면 글로만
             const bool speak = voice && !r.ja.empty();
             if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = proactive::reminderSpeech(r.ja); }
+            std::printf("알림: %u번 꺼냄, 정한 시각보다 %lld초 뒤\n", r.id, env.now - r.due); std::fflush(stdout);  // 실행 기록(시험이 알림 시각을 확인한다). 알림 글은 찍지 않는다
             fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"text\":\"" + jsonEscape(proactive::reminderText(name, r.text)) + "\",\"voice\":" + (speak ? "true}" : "false}");
         }
         bool go = false;
@@ -1414,6 +1415,11 @@ static int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     cmd->lastChat = cmd->clock().now;  // 말 걸기는 앱을 켠 뒤 정한 시간이 지나야 한다
     if (!host->settings.empty()) host->proactive->s = proactive::load([&](const std::string& k) { return characters::readSetting(host->settings, k); });
+    // 시험(CI): 모의 모드에서만 SUZUNE_TEST_REMIND 분 뒤 알림 하나를 맞춘다(창을 최소화한 채 알림 시각 확인, PR #132 R1 F2)
+    if (mock) {
+        const long n = std::wcstol(voiceinput::envWide(L"SUZUNE_TEST_REMIND").c_str(), nullptr, 10);
+        if (n > 0 && n <= 1440) cmd->reminders.add(cmd->clock().now + n * 60LL, "시험 알림", "");
+    }
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.

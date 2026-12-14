@@ -11,6 +11,8 @@ on:
       - 'src/standby.hpp'
       - 'src/namecall.hpp'
       - 'src/shell.hpp'
+      - 'src/proactive.hpp'
+      - 'web/app.js'
       - 'tools/voice/**'
       - '.github/workflows/voice-input.yml'
   workflow_dispatch:
@@ -30,6 +32,41 @@ jobs:
       - name: 빌드
         shell: cmd
         run: .\build.cmd -R "stt_tests|voiceinstall_tests|namecall_tests|standby_tests"
+      - name: 최소화한 창의 알림 시각(VO-11, PR #132 R1 F2) - 6분 뒤 알림이 정한 시각 30초 안에 꺼내진다
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -Namespace M -Name U -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
+          [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+          [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+          [DllImport("user32.dll")] public static extern System.IntPtr GetTopWindow(System.IntPtr h);
+          [DllImport("user32.dll")] public static extern System.IntPtr GetWindow(System.IntPtr h, uint c);
+          [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+          '@
+          $data = Join-Path $env:RUNNER_TEMP 'remind-data'; New-Item -ItemType Directory -Force $data | Out-Null
+          $env:SUZUNE_TEST_REMIND = '6'  # 모의 모드에서만 받는다. Chromium 은 5분 넘게 숨은 화면의 타이머를 1분 간격까지 늦춘다
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--port=18768', "--data-dir=$data" -PassThru -RedirectStandardOutput remind.log -RedirectStandardError remind.err
+          $main = [IntPtr]::Zero
+          for ($i = 0; $i -lt 80 -and $main -eq [IntPtr]::Zero; $i++) {
+            Start-Sleep -Milliseconds 250
+            $h = [M.U]::GetTopWindow([IntPtr]::Zero)
+            while ($h -ne [IntPtr]::Zero) { $o = 0; [void][M.U]::GetWindowThreadProcessId($h, [ref]$o); $s = New-Object Text.StringBuilder 64; [void][M.U]::GetClassName($h, $s, 64); if ($o -eq $p.Id -and $s.ToString() -eq 'SuzuneShell') { $main = $h; break }; $h = [M.U]::GetWindow($h, 2) }
+          }
+          if ($main -eq [IntPtr]::Zero) { Get-Content -Encoding UTF8 remind.err; Stop-Process -Id $p.Id; throw '앱 창을 찾지 못했어' }
+          Start-Sleep -Seconds 5; [void][M.U]::ShowWindow($main, 6)  # 화면이 뜬 뒤 최소화
+          $log = { (Get-Content -Raw -Encoding UTF8 remind.log -ErrorAction SilentlyContinue) + '' }
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          while ($sw.Elapsed.TotalSeconds -lt 480 -and (& $log) -notmatch '알림: \d+번 꺼냄') { if (-not [M.U]::IsIconic($main)) { Stop-Process -Id $p.Id; throw '기다리는 동안 창이 최소화에서 풀렸어' }; Start-Sleep -Seconds 2 }
+          $iconic = [M.U]::IsIconic($main)
+          [void][M.U]::PostMessage($main, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); if (-not $p.WaitForExit(15000)) { Stop-Process -Id $p.Id }
+          $m = [regex]::Match((& $log), '알림: \d+번 꺼냄, 정한 시각보다 (-?\d+)초 뒤')
+          if (-not $m.Success) { (& $log) -split "`n" | Where-Object { $_ -notmatch 'token=' }; throw '최소화한 창에서 8분 안에 알림이 꺼내지지 않았어' }
+          $late = [int]$m.Groups[1].Value
+          "최소화 유지: $iconic, 알림이 정한 시각보다 ${late}초 뒤에 꺼내짐(기준 30초 이하)"
+          if (-not $iconic) { throw '알림을 꺼낼 때 창이 최소화 상태가 아니었어' }
+          if ($late -lt 0 -or $late -gt 30) { throw "알림이 ${late}초 늦었어" }
       - name: 파이썬·컴파일러 없이 받아쓰기 모델 설치(한글·공백 사용자 폴더)
         shell: pwsh
         run: |

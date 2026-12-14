@@ -116,6 +116,9 @@ int main() {
         const std::string p = talkPrompt(65);
         CHECK(p.find("65분") != std::string::npos && p.find("[task") == std::string::npos);
         CHECK(p.find("작업") != std::string::npos && p.find("기억") != std::string::npos);
+        // PR #132 R1 F1: 넣지 않은 앞 대화를 지어내지 않는다
+        CHECK(has(p, "넣어 준 이전 대화에 없는 일을 사용자가 말했거나 했다고 하지 않는다") && has(p, "이전 대화가 없으면 처음 말을 거는 것처럼 한다"));
+        CHECK(has(p, "짐작해") && has(p, "실제로 있는 말만"));  // R2 재측정 9회 중 1회가 짐작한 앞 대화를 말해 보강
     }
 
     // ---- 말 걸기 설정: 화면이 보내는 글을 검사하고 settings.txt 에 남길 키·값을 낸다 ----
@@ -177,6 +180,22 @@ int main() {
         // 사용자가 답하면 평소 대화로 이어진다(대화 호출 1회)
         p.text = "그렇구나.";
         CHECK(handleInput(p, ctx, "그냥 일해").ok && p.replies == 1 && p.talks == 1);
+    }
+    // ---- PR #132 R1 F3: 모델 답이 나간 모든 대화 경로(/search, 승인 뒤 결과 답)가 말 걸기 시간을 다시 센다 ----
+    {
+        long long now = day0;
+        MockProvider mock(false); CommandContext ctx;
+        ctx.clock = [&] { return Clock{now, at1430}; };
+        ctx.tasks.use(std::make_shared<pc::SearchExecutor>(nullptr, [&mock](const std::string& q) { return webSearch(mock, q); }));
+        now = day0 + 50 * 60;
+        CHECK(handleInput(mock, ctx, "/search 오늘 서울 날씨").ok && ctx.lastChat == now);  // searchCommand
+        Counting p;
+        pc::Task read; read.action = pc::Action::Read; read.status = pc::Status::Succeeded; read.input = "창 요약해 줘"; read.material = "앱: 모의.exe\n글";
+        now = day0 + 55 * 60; p.text = "요약이야.";
+        CHECK(materialReply(p, ctx, read).ok && ctx.lastChat == now);  // 승인 뒤 결과 답
+        now = day0 + 56 * 60; p.text = "말 걸기.";
+        talkReply(p, ctx, 61);
+        CHECK(ctx.lastChat == now);
     }
     {  // 모의 공급자도 말 걸기를 받는다(앱 경로 시험용)
         CommandContext ctx; MockProvider mock(false);

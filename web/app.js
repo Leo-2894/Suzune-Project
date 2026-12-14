@@ -181,6 +181,7 @@ typeof document !== "undefined" && (() => {
     else if (m === "mic:start") toggleMic();  // 음성 입력 전역 단축키(기본 Ctrl+Alt+J). 듣는 중이면 멈춘다
     else if (m.startsWith("listen:call:")) called(m.slice(12));  // 호출 대기가 이름을 들었다(창은 이미 앞으로 나왔다)
     else if (m === "listen:changed") refreshListen();  // 호출 대기 단축키(기본 Ctrl+Alt+L)
+    else if (m === "talk:poll") pollTalk();  // 자체 창의 타이머(5초): 창을 최소화해도 늦춰지지 않는다
   });
   window.addEventListener("focus", () => { if (inFm()) input.focus(); });  // 다른 앱을 쓰다 입력창을 누르면 바로 입력한다
   // 답을 기다리는 중에도 돌아올 수 있게 입력 흐름(busy)을 거치지 않고 /n 명령을 보낸다. 서버의 같은 검사를 거친다.
@@ -983,7 +984,9 @@ typeof document !== "undefined" && (() => {
     $("talk-note").textContent = "저장했어.";
   });
   $("talk-close").addEventListener("click", () => { talkDialog.close(); input.focus(); });
-  talkPost("state"); setInterval(pollTalk, 5000);
+  talkPost("state");
+  // shortcut: 브라우저 앱 창(WebView2 런타임이 없을 때)은 화면 타이머로 묻는다. 뒤에 두면 최대 1분 늦을 수 있다. 서버가 화면에 알리는 길이 생기면 바꾼다
+  if (!window.chrome?.webview) setInterval(pollTalk, 5000);
 
   async function submit(fixed, voice) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
