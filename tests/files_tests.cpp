@@ -42,8 +42,25 @@ static void wipe(const std::wstring& d) {
     RemoveDirectoryW(d.c_str());
 }
 
-int main() {
+// --online <OneDrive 안 파일 경로>: 사용자 승인을 받은 이 PC 기록용(ctest 는 부르지 않는다). 앱과 같은 허용 폴더로 찾기만 하고 실행하지 않는다.
+// 파일을 열거나 바꾸지 않고 속성만 읽는다(내려받기를 일으키지 않는다). 경로·이름은 찍지 않는다.
+static int online(const std::wstring& path) {
+    auto fx = files::userFiles(nullptr, L"");
+    const files::Spot s = fx->spot(path);
+    const std::string w = files::utf8(path);
+    std::printf("온라인 전용 속성: %s\n", files::onlineOnly(s.attrs) ? "예" : "아니오");
+    std::printf("허용 폴더 안: %s\n", s.where == files::Where::Inside ? "예" : "아니오");
+    std::printf("열기 찾기: %s\n", fx->find(pc::Action::OpenFile, w).fail == pc::Failure::None ? "됨" : "안 됨");
+    const pc::Found c = fx->find(pc::Action::FileCopy, w + " > OneDrive"), m = fx->find(pc::Action::FileMove, w + " > 문서");
+    std::printf("복사: %s\n이동: %s\n", pc::failureName(c.fail), pc::failureName(m.fail));
+    const bool ok = files::onlineOnly(s.attrs) && c.fail == pc::Failure::Unsupported && m.fail == pc::Failure::Unsupported;
+    std::printf(ok ? "files_tests --online ok\n" : "files_tests --online: 기대와 다름\n");
+    return ok ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
     using namespace pc;
+    if (argc > 2 && std::string(argv[1]) == "--online") { int n = 0; wchar_t** w = CommandLineToArgvW(GetCommandLineW(), &n); return online(n > 2 ? w[2] : L""); }
     wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
     const std::wstring base = std::wstring(tmp) + L"suzune-files-" + std::to_wstring(GetCurrentProcessId());
     wipe(base);
