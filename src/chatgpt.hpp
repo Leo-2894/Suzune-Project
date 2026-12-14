@@ -730,6 +730,15 @@ public:
         const std::string system = kTranslateInstruction + (now.dub.empty() ? std::string() : "\n\n" + now.dub);
         return call(system, "{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}");
     }
+    // `.` 명령 결정(#131 §1-4): 인격 없이 동작 표 지시와 명령 글만 보낸다. 도구·맥락 없음.
+    ChatResult decide(const std::string& note, const std::string& input) override {
+        return call(note, "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}");
+    }
+    void addContext(const std::string& user, const std::string& reply) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        history_.emplace_back("user", user); history_.emplace_back("assistant", reply);
+        while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
+    }
 
     // 모델 목록(API 요청 1회). visibility 가 list 이고 식별자 모양인 slug 만 돌려준다.
     bool listModels(std::vector<std::string>& out, Fail& fail) {
