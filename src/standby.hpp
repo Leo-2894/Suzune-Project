@@ -42,7 +42,7 @@ inline std::string hint(const std::vector<std::string>& names) {
 // 스레드는 16까지(8 보다 0.46초 빠름), 글이 흔들릴 때 온도를 올려 다시 푸는 것(fallback)은 하지 않는다(이름만 부른 짧은 녹음이 6초 걸린 원인).
 // 문법 파일은 녹음 옆에 두고 함께 지운다. whisper-cli 는 한글 경로를 열지 못해 실행 폴더 기준 상대 경로로 넘긴다.
 constexpr unsigned kThreads = 16;
-constexpr DWORD kTimeoutMs = 10000;  // 이보다 오래 걸리면 호출로 보지 않는다
+constexpr DWORD kTimeoutMs = 30000;  // 멈춘 받아쓰기를 끊는 안전망. 코어가 적은 PC(CI 실행기)는 긴 문장에 10초를 넘겼다
 inline std::string whisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::vector<std::string>& names, std::string& err) {
     const fs::path g = fs::path(wav).replace_extension(".gbnf");
     { std::ofstream f(g, std::ios::binary | std::ios::trunc); f << grammar(names); if (!f) { err = "임시 폴더에 문법 파일을 쓰지 못했어."; return {}; } }
