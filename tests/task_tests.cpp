@@ -346,6 +346,12 @@ int main() {
             CHECK(!asksToRun(s));
         CHECK(asksToRun("크롬 창 앞으로 가져와 줘") && asksToRun("크롬 창 앞으로") && asksToRun("메모장 창 앞으로 와"));
         CHECK(originOf(Action::Launch, "메모장", "메모장 열어주지 마") == Origin::Model);
+        // PR #134 F1: 어간 앞 "안·못"도 하지 말라는 말이다(앱 실행도 같은 판정)
+        for (const char* s : {"크롬 안 열어", "메모장 안 켜", "크롬 못 열어", "메모장 안 켜줘"}) {
+            CHECK(!asksToRun(s));
+            CHECK(originOf(Action::Launch, has(s, "크롬") ? "크롬" : "메모장", s) == Origin::Model);
+        }
+        CHECK(asksToRun("안방 크롬 열어") && asksToRun("안내 창 켜"));  // 낱말 속 "안"은 부정이 아니다
     }
 
     // ---- PC-12 기반: 승인 칸은 투명 모드에서 숨기지 않고, 동작·대상을 읽을 수 있다 ----

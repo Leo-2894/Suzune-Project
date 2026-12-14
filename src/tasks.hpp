@@ -153,6 +153,11 @@ inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자
 inline bool negated(const std::string& in) {
     for (const char* k : {"지마", "지말", "지않", "don't", "dont", "donot", "never"})
         if (in.find(k) != std::string::npos) return true;
+    // PR #134 F1: 시키는 말 바로 앞의 "안·못"("볼륨 안 올려", "크롬 못 열어")도 하지 말라는 말이다. 낱말 속 "안"("안내", "안방")은 뒤가 시키는 말이 아니라 넘어간다
+    // shortcut: "보안 해제해" 같은 말도 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
+    for (const char* no : {"안", "못"})
+        for (const char* v : {"해", "하", "올려", "내려", "줄여", "키워", "낮춰", "높여", "꺼", "켜", "닫", "넘겨", "틀어", "멈춰", "풀어", "돌려", "맞춰", "알려", "열", "실행", "띄워", "가져와", "전환", "최소화", "최대화"})
+            if (in.find(std::string(no) + v) != std::string::npos) return true;
     return false;
 }
 
@@ -212,6 +217,8 @@ inline bool requestForm(Action a, const std::string& input) {
     while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
     if (negated(in)) return false;
     if (asksToRun(input)) return true;
+    // PR #134 F1: "좋아해(요)·싫어해·미워해"는 느낌을 말하는 평서문이다. 맨 "해"·"해요" 끝말로 부탁이 되지 않게 먼저 뺀다
+    for (const char* k : {"아해", "어해", "워해", "아해요", "어해요", "워해요"}) if (endsWith(in, k)) return false;
     for (const char* k : {"주세요", "줄래요", "줄래", "주실래요", "주라", "해봐", "하자", "해요", "please"}) if (endsWith(in, k)) return true;
     for (const char* stem : {"줘", "해", "올려", "내려", "줄여", "키워", "낮춰", "높여", "꺼", "켜", "닫아", "닫어", "넘겨", "틀어", "멈춰", "풀어", "돌려", "맞춰", "알려", "켜줘", "최소화", "최대화"})
         for (const char* tail : {"", "라", "요"}) {

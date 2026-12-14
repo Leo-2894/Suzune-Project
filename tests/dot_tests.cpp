@@ -117,6 +117,17 @@ int main() {
         CHECK(st("sys.time", "", "지금 몇 시인지 모르겠지만 졸려") == Status::Pending);
         CHECK(st("sys.battery", "", "배터리가 금방 닳아서 걱정이야") == Status::Pending);
         CHECK(st("volume.up", "", "볼륨 올리지 마") == Status::Pending);                         // 하지 말라는 말
+        // PR #134 F1: 어간 앞 "안·못" 부정과 "-아해/-어해" 평서문은 부탁이 아니다. 모델이 작업을 내도 승인을 묻는다
+        {
+            const int before = fake->runs;
+            for (const char* no : {"음소거 안 해", "볼륨 안 올려", "볼륨 못 올려", "메모장 창 안 닫아", "메모장 창 못 닫아", "다음 곡 좋아해", "음악 재생하는 거 싫어해", "화면 밝게 하는 거 좋아해",
+                                   "다음 곡 좋아해요", "볼륨 안 올려요"})
+                CHECK(st(has(no, "음소거") ? "mute" : has(no, "닫") ? "window.close" : has(no, "다음") ? "media.next" : has(no, "음악") ? "media.toggle" : has(no, "밝게") ? "brightness.up" : "volume.up",
+                         has(no, "닫") ? "메모장" : "", no) == Status::Pending);
+            CHECK(fake->runs == before);
+            CHECK(st("media.next", "", "다음 곡 틀어 줘") == Status::Succeeded && st("brightness.up", "", "화면 밝게 해 줘") == Status::Succeeded);
+            CHECK(st("volume.up", "", "볼륨 올려") == Status::Succeeded && st("mute", "", "음소거 해") == Status::Succeeded);   // 맨 어간 명령은 그대로 부탁이다
+        }
         // 음성 열: 소리·밝기·미디어·창 크기·시스템 정보는 음성도 바로(창 닫기만 승인)
         CHECK(st("volume.up", "", "볼륨 좀 올려 줘", false, true) == Status::Succeeded);
         CHECK(st("window.max", "크롬", "크롬 창 최대화해 줘", false, true) == Status::Succeeded);
