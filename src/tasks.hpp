@@ -46,31 +46,31 @@ inline const ActionRow (&actionTable())[37] {
         {Action::OpenFolder, "open.folder", "폴더 열기", false, false, false, ""},
         {Action::OpenUrl, "open.url", "웹 주소 열기", false, false, false, ""},
         {Action::FindFile, "find.file", "파일 찾기", false, false, false, "찾아 찾기 어딨 어디있"},
-        {Action::FindRecent, "find.recent", "최근 파일", true, false, false, "최근파일 최근에"},
+        {Action::FindRecent, "find.recent", "최근 파일", true, false, false, "최근파일 최근에 최근"},
         {Action::VolumeSet, "volume.set", "볼륨 정하기", false, false, false, "볼륨 소리 음량"},
         {Action::VolumeUp, "volume.up", "볼륨 올리기", true, false, false, "볼륨 소리 음량"},
         {Action::VolumeDown, "volume.down", "볼륨 내리기", true, false, false, "볼륨 소리 음량"},
         {Action::Mute, "mute", "음소거", true, false, false, "음소거 무음 소리꺼 소리끄"},
         {Action::Unmute, "unmute", "음소거 해제", true, false, false, "음소거 소리켜"},
         {Action::BrightnessSet, "brightness.set", "밝기 정하기", false, false, false, "밝기"},
-        {Action::BrightnessUp, "brightness.up", "밝기 올리기", true, false, false, "밝기"},
-        {Action::BrightnessDown, "brightness.down", "밝기 내리기", true, false, false, "밝기"},
+        {Action::BrightnessUp, "brightness.up", "밝기 올리기", true, false, false, "밝기 밝게 화면밝"},
+        {Action::BrightnessDown, "brightness.down", "밝기 내리기", true, false, false, "밝기 어둡게"},
         {Action::MediaToggle, "media.toggle", "재생/멈춤", true, false, false, "재생 일시정지 멈춰 정지"},
         {Action::MediaNext, "media.next", "다음 곡", true, false, false, "다음곡 다음노래 다음트랙 넘겨"},
-        {Action::MediaPrev, "media.prev", "이전 곡", true, false, false, "이전곡 이전노래 이전트랙"},
-        {Action::WindowMin, "window.min", "창 최소화", false, false, false, "최소화"},
-        {Action::WindowMax, "window.max", "창 최대화", false, false, false, "최대화"},
-        {Action::WindowRestore, "window.restore", "창 원래 크기", false, false, false, "원래크기 복원"},
+        {Action::MediaPrev, "media.prev", "이전 곡", true, false, false, "이전곡 이전노래 이전트랙 앞곡 앞노래"},
+        {Action::WindowMin, "window.min", "창 최소화", false, false, false, "최소화 내려"},
+        {Action::WindowMax, "window.max", "창 최대화", false, false, false, "최대화 크게 전체화면"},
+        {Action::WindowRestore, "window.restore", "창 원래 크기", false, false, false, "원래크기 복원 원래"},
         {Action::WindowClose, "window.close", "창 닫기", false, true, false, "닫아 닫기 닫어"},
         {Action::FileCopy, "file.copy", "파일 복사", false, true, false, "복사"},
         {Action::FileMove, "file.move", "파일 이동", false, true, false, "옮겨 이동"},
         {Action::FileRename, "file.rename", "이름 바꾸기", false, true, false, "이름바꿔 이름변경 이름을바"},
         {Action::FileMkdir, "file.mkdir", "새 폴더", false, true, false, "폴더만들 새폴더"},
-        {Action::SysTime, "sys.time", "날짜·시각", true, false, false, "몇시 시간 날짜 며칠 무슨요일"},
-        {Action::SysBattery, "sys.battery", "배터리", true, false, false, "배터리"},
-        {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크"},
-        {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드"},
-        {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드"},
+        {Action::SysTime, "sys.time", "날짜·시각", true, false, false, "몇시 시간 날짜 며칠 무슨요일 시각 요일"},
+        {Action::SysBattery, "sys.battery", "배터리", true, false, false, "배터리 충전"},
+        {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크 저장공간 공간"},
+        {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한 복사해둔"},
+        {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한 복사해둔"},
         {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알려줘 깨워"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", false, false, false, "알림"},
@@ -153,6 +153,11 @@ inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자
 inline bool negated(const std::string& in) {
     for (const char* k : {"지마", "지말", "지않", "don't", "dont", "donot", "never"})
         if (in.find(k) != std::string::npos) return true;
+    // PR #134 F1: 시키는 말 바로 앞의 "안·못"("볼륨 안 올려", "크롬 못 열어")도 하지 말라는 말이다. 낱말 속 "안"("안내", "안방")은 뒤가 시키는 말이 아니라 넘어간다
+    // shortcut: "보안 해제해" 같은 말도 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
+    for (const char* no : {"안", "못"})
+        for (const char* v : {"해", "하", "올려", "내려", "줄여", "키워", "낮춰", "높여", "꺼", "켜", "닫", "넘겨", "틀어", "멈춰", "풀어", "돌려", "맞춰", "알려", "열", "실행", "띄워", "가져와", "전환", "최소화", "최대화"})
+            if (in.find(std::string(no) + v) != std::string::npos) return true;
     return false;
 }
 
@@ -178,6 +183,65 @@ inline bool asksToRun(const std::string& input) {
 // shortcut: 웹 검색은 모델이 검색어를 다듬으므로 입력의 검색 낱말로 본다. 목록 밖 표현은 모델 제안이 되어 승인을 묻는다.
 // #131 §3: `.` 없는 부탁은 대상 글이 입력에 있고(파일 정리의 "a > b"는 양쪽 모두), 동작 낱말(ActionRow::words)이 입력에 있어야 직접 시킴이다.
 // 대상 값이 없는 동작(볼륨 올리기·음소거·다음 곡 등)은 동작 낱말만 보면 된다. 낱말 목록은 docs/operations/pc-control.md 에 적는다.
+inline bool endsWith(const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; }
+
+// 동작 낱말(ActionRow::words) 하나가 squash 한 입력에 있는가
+inline bool hasActionWord(Action a, const std::string& in) {
+    for (const char* k = actionRow(a).words; *k;) {
+        const char* e = k; while (*e && *e != ' ') ++e;
+        if (e > k && in.find(std::string(k, e)) != std::string::npos) return true;
+        k = *e ? e + 1 : e;
+    }
+    return false;
+}
+
+// 대상 조각(파일 정리의 "a > b"는 양쪽)마다 squash 한 입력에 있는가
+inline bool targetIn(const std::string& w, const std::string& in) {
+    if (w.empty()) return false;
+    for (size_t p = 0; p <= w.size();) {
+        const size_t q = (std::min)(w.find('>', p), w.size());
+        if (q > p && in.find(w.substr(p, q - p)) == std::string::npos) return false;
+        p = q + 1;
+    }
+    return true;
+}
+
+// 정보를 읽기만 하는 동작. 묻는 꼴("지금 몇 시야?")도 부탁으로 본다
+inline bool infoAction(Action a) { return a == Action::SysTime || a == Action::SysBattery || a == Action::SysDisk || a == Action::FindRecent || a == Action::RemindList; }
+
+// #131 사용자 결정 N1: `.` 없는 입력은 부탁하는 꼴일 때만 직접 시킴이다(asksToRun 과 같은 기준에 명령형 끝말을 더함).
+// shortcut: 끝말 목록이라 돌려 말한 부탁("소리가 좀 컸으면")은 승인을 묻는다. 안전한 쪽으로 틀린다. AS-09 결과를 보고 늘린다.
+inline bool requestForm(Action a, const std::string& input) {
+    std::string in = squash(input);
+    const bool asked = !in.empty() && in.back() == '?';
+    while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
+    if (negated(in)) return false;
+    if (asksToRun(input)) return true;
+    // PR #134 F1: "좋아해(요)·싫어해·미워해"는 느낌을 말하는 평서문이다. 맨 "해"·"해요" 끝말로 부탁이 되지 않게 먼저 뺀다
+    for (const char* k : {"아해", "어해", "워해", "아해요", "어해요", "워해요"}) if (endsWith(in, k)) return false;
+    for (const char* k : {"주세요", "줄래요", "줄래", "주실래요", "주라", "해봐", "하자", "해요", "please"}) if (endsWith(in, k)) return true;
+    for (const char* stem : {"줘", "해", "올려", "내려", "줄여", "키워", "낮춰", "높여", "꺼", "켜", "닫아", "닫어", "넘겨", "틀어", "멈춰", "풀어", "돌려", "맞춰", "알려", "켜줘", "최소화", "최대화"})
+        for (const char* tail : {"", "라", "요"}) {
+            if (!*tail && (std::string(stem) == "최소화" || std::string(stem) == "최대화")) continue;  // "창 최소화" 같은 이름만 있는 말은 부탁 꼴이 아니다
+            if (endsWith(in, std::string(stem) + tail)) return true;
+        }
+    if (!infoAction(a)) return false;
+    bool question = asked;
+    for (const char* k : {"야", "냐", "니", "나요", "까", "지", "요", "어"}) if (endsWith(in, k)) question = true;
+    if (!question) return false;
+    for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "어떻게", "어때", "남았", "있어", "있나"}) if (in.find(k) != std::string::npos) return true;  // 묻는 낱말이 있어야 질문이다
+    return false;
+}
+
+// #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.
+// 웹 검색은 `.검색`과 같이 요청 글을 그대로 보내고, 창 읽기는 늘 승인을 묻는다.
+inline Origin dotOrigin(Action a, const std::string& words, const std::string& input) {
+    if (a == Action::Search || a == Action::Read) return Origin::User;
+    const std::string w = squash(words), in = squash(input);
+    if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
+    return targetIn(w, in) ? Origin::User : Origin::Model;
+}
+
 inline Origin originOf(Action a, const std::string& words, const std::string& input) {
     const std::string w = squash(words), in = squash(input);
     if (!w.empty() && in.find(w) != std::string::npos && (a == Action::Search || a == Action::Read)) return Origin::User;
@@ -187,21 +251,10 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
     }
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
-    bool wordsIn = !w.empty() || row.targetless;
-    for (size_t p = 0; wordsIn && p <= w.size();) {  // 대상 조각마다 입력에 있어야 한다
-        const size_t q = (std::min)(w.find('>', p), w.size());
-        if (q > p && in.find(w.substr(p, q - p)) == std::string::npos) wordsIn = false;
-        p = q + 1;
-    }
-    if (!wordsIn) return Origin::Model;
+    if (w.empty() ? !row.targetless : !targetIn(w, in)) return Origin::Model;
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
     if (negated(in)) return Origin::Model;
-    for (const char* k = row.words; *k;) {
-        const char* e = k; while (*e && *e != ' ') ++e;
-        if (e > k && in.find(std::string(k, e)) != std::string::npos) return Origin::User;
-        k = *e ? e + 1 : e;
-    }
-    return Origin::Model;
+    return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
 }
 
 // §3 의 표 승인 열(음성·글). 글 열의 "있음"은 `.` 명령이면 없음이다.
@@ -243,7 +296,7 @@ public:
     Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false) {
         std::unique_lock<std::mutex> lk(mu_);
         Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.voice = voice; t.dot = dot; t.input = input;
-        t.origin = dot && !external ? Origin::User : originOf(t.action, t.words, input);
+        t.origin = dot && !external ? dotOrigin(t.action, t.words, input) : originOf(t.action, t.words, input);
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
         if (!exec_->supports(t.action)) return keep(deny(t, Status::Rejected, Failure::Unsupported, "이 동작은 아직 지원하지 않아."));
         if (squash(t.words).empty() && !actionRow(t.action).targetless) return keep(deny(t, Status::Rejected, Failure::NoTarget, "대상이 없어."));
@@ -260,7 +313,7 @@ public:
         t.choices = std::move(f.items);
         if (needsApproval(t)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
-            t.why = std::string(t.origin == Origin::Model ? "먼저 제안한 작업이라" : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해.";
             return keep(t);

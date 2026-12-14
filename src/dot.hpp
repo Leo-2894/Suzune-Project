@@ -68,7 +68,7 @@ inline Plan quick(const std::string& body) {
     while (!s.empty() && (s.back() == '?' || s.back() == '!' || s.back() == '.' || s.back() == '~')) s.pop_back();
     for (bool cut = true; cut;) {  // 끝의 높임·부탁 꼬리
         cut = false;
-        for (const char* t : {"줘", "해", "야", "요", "좀"}) if (s.size() > 3 && endsWith(s, t)) { s.resize(s.size() - std::string(t).size()); cut = true; }
+        for (const char* t : {"줘", "해", "야", "요", "좀", "알려"}) if (s.size() > 3 && endsWith(s, t)) { s.resize(s.size() - std::string(t).size()); cut = true; }
     }
     auto one = [](const char* a, const std::string& w = {}) { Plan p; p.steps.push_back({a, w}); return p; };
     auto is = [&](std::initializer_list<const char*> ks) { for (const char* k : ks) if (s == k) return true; return false; };
@@ -89,13 +89,23 @@ inline Plan quick(const std::string& body) {
         if (!light && (rest == "켜" || rest == "켜기")) return one("unmute");
         return {};
     }
+    if (is({"화면밝게", "밝게"})) return one("brightness.up");
+    if (is({"화면어둡게", "어둡게"})) return one("brightness.down");
+    // 창 크기: 대상이 입력에 그대로 있는 "지금 창·이 창"만(N5). 창 닫기는 모델이 대상을 정한다
+    for (const char* who : {"지금창", "이창", "현재창"}) {
+        if (s.compare(0, std::string(who).size(), who) != 0) continue;
+        const std::string rest = s.substr(std::string(who).size()), w = who == std::string("지금창") ? "지금 창" : who == std::string("이창") ? "이 창" : "현재 창";
+        if (rest == "최소화") return one("window.min", w);
+        if (rest == "최대화") return one("window.max", w);
+        if (rest == "원래크기" || rest == "복원") return one("window.restore", w);
+    }
     if (is({"음소거", "무음"})) return one("mute");
     if (is({"음소거해제", "음소거풀어", "음소거꺼"})) return one("unmute");
     if (is({"다음곡", "다음노래", "다음트랙"})) return one("media.next");
-    if (is({"이전곡", "이전노래", "이전트랙"})) return one("media.prev");
+    if (is({"이전곡", "이전노래", "이전트랙", "앞곡", "앞노래"})) return one("media.prev");
     if (is({"일시정지", "재생", "멈춰", "정지", "다시재생"})) return one("media.toggle");
-    if (is({"지금몇시", "몇시", "시간", "지금시간", "시각", "날짜", "오늘날짜", "오늘며칠", "며칠"})) return one("sys.time");
-    if (is({"배터리", "배터리얼마", "배터리남은양"})) return one("sys.battery");
+    if (is({"지금몇시", "몇시", "시간", "지금시간", "시각", "날짜", "오늘날짜", "오늘며칠", "며칠", "요일", "무슨요일", "오늘무슨요일"})) return one("sys.time");
+    if (is({"배터리", "배터리얼마", "배터리남은양", "충전상태", "배터리상태"})) return one("sys.battery");
     if (is({"남은공간", "디스크", "남은용량", "용량", "저장공간"})) return one("sys.disk");
     if (is({"최근파일", "최근에연파일", "최근문서"})) return one("find.recent");
     if (is({"/alarm", "/알림", "알림목록", "알림"})) return one("remind.list");

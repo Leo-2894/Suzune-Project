@@ -380,20 +380,23 @@ inline std::string readWindowText(HWND h) {
 class WinExecutor : public pc::Executor {
 public:
     int waitMs = 15000;  // 앱 창이 뜨기를 기다리는 시간
-    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read; }
+    int closeWaitMs = 3000;  // 창 닫기: 닫으라는 요청 뒤 창이 사라지기를 기다리는 시간(#131 ②)
+    static bool sizing(pc::Action a) { return a == pc::Action::WindowMin || a == pc::Action::WindowMax || a == pc::Action::WindowRestore || a == pc::Action::WindowClose; }
+    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read || sizing(a); }
 
     pc::Found find(pc::Action a, const std::string& words) override {
-        if (a == pc::Action::Read) {
+        const std::string sq = pc::squash(words);
+        if (a == pc::Action::Read || (sizing(a) && (sq == "지금창" || sq == "이창" || sq == "현재창" || sq == "지금보는창" || sq == "앞창"))) {
             // 사용자가 마지막으로 보던 창: 스즈네 창을 뺀 일반 창 중 Z 순서가 가장 앞인 창. 항상 위 창(작은 떠 있는 창)은 다른 창이 없을 때만 고른다.
             const auto infos = openWindows();
             const WinInfo* top = nullptr;
             for (const auto& i : infos) if (!(GetWindowLongW(reinterpret_cast<HWND>(i.w.handle), GWL_EXSTYLE) & WS_EX_TOPMOST)) { top = &i; break; }
             if (!top && !infos.empty()) top = &infos[0];
-            if (!top) return {pc::Failure::NoTarget, "읽을 창이 없어.", {}};
-            if (top->w.elevated) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 창이라 읽을 수 없어.", {}};
+            if (!top) return {pc::Failure::NoTarget, a == pc::Action::Read ? "읽을 창이 없어." : "다룰 창이 없어.", {}};
+            if (top->w.elevated) return {pc::Failure::NoPermission, a == pc::Action::Read ? "관리자 권한으로 실행 중인 창이라 읽을 수 없어." : "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
             return {pc::Failure::None, "", {windowTarget(top->w)}};
         }
-        if (a == pc::Action::Focus) {
+        if (a == pc::Action::Focus || sizing(a)) {
             const auto infos = openWindows();
             std::vector<Win> wins;
             for (const auto& i : infos) wins.push_back(i.w);
@@ -407,7 +410,7 @@ public:
             if (hits.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
             pc::Found f;
             for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w));
-            if (f.items.empty()) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 창이라 앞으로 가져올 수 없어.", {}};
+            if (f.items.empty()) return {pc::Failure::NoPermission, a == pc::Action::Focus ? "관리자 권한으로 실행 중인 창이라 앞으로 가져올 수 없어." : "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
             return f;
         }
         if (a != pc::Action::Launch) return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
@@ -423,10 +426,35 @@ public:
         if (a == pc::Action::Focus) return focus(t);
         if (a == pc::Action::Launch) return launch(t);
         if (a == pc::Action::Read) return read(t);
+        if (sizing(a)) return size(a, t);
         return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아."};
     }
 
 private:
+    // 창 최소화·최대화·원래 크기·닫기(#131 ②). 닫기는 보통의 닫기 요청(WM_CLOSE)만 보내고 강제로 끝내지 않는다.
+    // 성공은 다시 읽은 창 상태로만 정한다: 최소화 IsIconic, 최대화 IsZoomed, 원래 크기 둘 다 아님, 닫기 closeWaitMs 안에 창이 사라짐.
+    pc::Done size(pc::Action a, const pc::Target& t) {
+        HWND h = reinterpret_cast<HWND>(t.window);
+        DWORD pid = 0;
+        if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {pc::Failure::NoTarget, "그 창이 이미 닫혀 있어."};
+        if (a == pc::Action::WindowClose) {
+            if (!PostMessageW(h, WM_CLOSE, 0, 0)) return {pc::Failure::ExecFailed, "창에 닫기 요청을 보내지 못했어."};
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(closeWaitMs);
+            do {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (!IsWindow(h) || !IsWindowVisible(h)) return {pc::Failure::None, "창이 닫힌 것을 확인했어."};
+            } while (std::chrono::steady_clock::now() < end);
+            return {pc::Failure::VerifyFailed, "창이 확인을 기다리고 있어. 저장할지 묻는 창이면 직접 답해 줘."};
+        }
+        ShowWindowAsync(h, a == pc::Action::WindowMin ? SW_MINIMIZE : a == pc::Action::WindowMax ? SW_MAXIMIZE : SW_RESTORE);  // 응답 없는 창에 묶이지 않는다
+        for (int i = 0; i < 20; ++i) {
+            const bool ok = a == pc::Action::WindowMin ? IsIconic(h) != 0 : a == pc::Action::WindowMax ? IsZoomed(h) != 0 : !IsIconic(h) && !IsZoomed(h);
+            if (ok) return {pc::Failure::None, a == pc::Action::WindowMin ? "창이 최소화된 것을 확인했어." : a == pc::Action::WindowMax ? "창이 최대화된 것을 확인했어." : "창이 원래 크기로 돌아온 것을 확인했어."};
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        return {pc::Failure::VerifyFailed, "창 크기가 바뀌지 않았어. 그 창이 크기 바꾸기를 막았을 수 있어."};
+    }
+
     pc::Done read(const pc::Target& t) {
         HWND h = reinterpret_cast<HWND>(t.window);
         DWORD pid = 0;
