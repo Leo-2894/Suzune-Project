@@ -294,6 +294,41 @@ int main(int argc, char** argv) {
         CHECK(b.propose("file.copy", "a.txt > 둘째", "a.txt 둘째에 복사해 줘", false).status == Status::Succeeded && get(second + L"\\a.txt") == "A");
     }
 
+    // ---- 복사·다른 드라이브 이동은 인터넷에서 받은 파일 표시(Zone.Identifier)와 속성을 남긴다(PR #135 R1 F3) ----
+    {
+        const std::string mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
+        put(home + L"\\motw.docm", "M"); put(home + L"\\motw.docm:Zone.Identifier", mark);
+        SetFileAttributesW((home + L"\\motw.docm").c_str(), FILE_ATTRIBUTE_READONLY);
+        TaskBook b; b.use(fx);
+        Task t = b.propose("file.copy", "motw.docm > 둘째", ".motw.docm 둘째로 복사", false, false, true);
+        CHECK(t.status == Status::Succeeded && get(second + L"\\motw.docm") == "M");
+        CHECK(get(second + L"\\motw.docm:Zone.Identifier") == mark);
+        CHECK((GetFileAttributesW((second + L"\\motw.docm").c_str()) & FILE_ATTRIBUTE_READONLY) != 0);
+        // 덮어쓰기 승인으로 바꿔 넣어도 표시가 남는다
+        put(home + L"\\docs\\motw.docm", "M2"); put(home + L"\\docs\\motw.docm:Zone.Identifier", mark);
+        SetFileAttributesW((second + L"\\motw.docm").c_str(), FILE_ATTRIBUTE_NORMAL);
+        t = b.propose("file.copy", "홈\\docs\\motw.docm > 둘째", ".복사", false, false, true);
+        CHECK(t.status == Status::Pending && b.approve(t.id, 0).status == Status::Succeeded && get(second + L"\\motw.docm") == "M2" && get(second + L"\\motw.docm:Zone.Identifier") == mark);
+        // 복사가 남긴 임시 파일이 없다
+        WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((second + L"\\.~suzune-*").c_str(), &fd);
+        CHECK(fh == INVALID_HANDLE_VALUE); if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
+        // 다른 드라이브 이동: 빌드 폴더가 임시 폴더와 다른 드라이브일 때만(CI 는 D: 와 C:). 사용자 폴더는 쓰지 않는다
+        wchar_t cwd[MAX_PATH]; GetCurrentDirectoryW(MAX_PATH, cwd);
+        if (towupper(cwd[0]) != towupper(base[0])) {
+            const std::wstring xdir = std::wstring(cwd) + L"\\files-xdrive-" + std::to_wstring(GetCurrentProcessId());
+            wipe(xdir); CreateDirectoryW(xdir.c_str(), nullptr);
+            wchar_t farLong[MAX_PATH]; GetLongPathNameW(xdir.c_str(), farLong, MAX_PATH);
+            auto fx2 = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"홈"}, home}, {{L"먼곳"}, farLong}}, std::vector<std::wstring>{});
+            put(home + L"\\xmove.docm", "X"); put(home + L"\\xmove.docm:Zone.Identifier", mark);
+            const Found f = fx2->find(Action::FileMove, "홈\\xmove.docm > 먼곳");
+            const Done d = f.items.empty() ? Done{f.fail, f.why} : fx2->run(Action::FileMove, f.items[0]);
+            CHECK(d.fail == Failure::None && !exists(home + L"\\xmove.docm") && get(xdir + L"\\xmove.docm") == "X" && get(xdir + L"\\xmove.docm:Zone.Identifier") == mark);
+            wipe(xdir);
+        } else {
+            std::printf("files_tests: 다른 드라이브 이동 시험은 건너뜀(빌드 폴더와 임시 폴더가 같은 드라이브)\n");
+        }
+    }
+
     // ---- 판정과 실행 사이에 경로를 바꿔치기해도 밖의 파일을 건드리지 않는다 ----
     if (haveJunction) {
         const Found f = fx->find(Action::FileMove, "홈\\t\\x.txt > 둘째");

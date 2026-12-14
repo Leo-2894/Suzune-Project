@@ -494,7 +494,19 @@ struct FileExecutor : pc::Executor {
         memcpy(info->FileName, to.c_str(), to.size() * sizeof(wchar_t));
         return SetFileInformationByHandle(h, FileRenameInfo, info, static_cast<DWORD>(buf.size())) != FALSE;
     }
-    static bool dropFile(HANDLE h) { FILE_DISPOSITION_INFO d{TRUE}; return SetFileInformationByHandle(h, FileDispositionInfo, &d, sizeof d) != FALSE; }
+    // 읽기 전용 파일도 지운다(복사본·다른 드라이브 이동의 원본은 원본 속성을 따른다). 오래된 Windows 는 보통 지우기로
+    static bool dropFile(HANDLE h) {
+        FILE_DISPOSITION_INFO_EX x{FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE};
+        if (SetFileInformationByHandle(h, FileDispositionInfoEx, &x, sizeof x)) return true;
+        FILE_DISPOSITION_INFO d{TRUE}; return SetFileInformationByHandle(h, FileDispositionInfo, &d, sizeof d) != FALSE;
+    }
+    // path 가 지금도 info 와 같은 파일인가(볼륨 일련번호·파일 번호)
+    static bool sameFile(const std::wstring& path, const BY_HANDLE_FILE_INFORMATION& info) {
+        Handle h = openPath(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        BY_HANDLE_FILE_INFORMATION n{};
+        return h.ok() && GetFileInformationByHandle(h.h, &n) && n.dwVolumeSerialNumber == info.dwVolumeSerialNumber &&
+               n.nFileIndexHigh == info.nFileIndexHigh && n.nFileIndexLow == info.nFileIndexLow;
+    }
     // 실행 중에 같은 이름이 새로 생겼는가(승인받지 않은 덮어쓰기는 하지 않는다)
     pc::Done destCheck(const std::wstring& to, bool overwrite) const {
         const DWORD da = GetFileAttributesW(to.c_str());
@@ -544,23 +556,24 @@ struct FileExecutor : pc::Executor {
         Handle dir = holdDir(parentOf(to));
         if (!dir.ok()) return {Failure::NoPermission, "복사할 폴더를 다시 확인하지 못해 하지 않았어."};
         if (pc::Done d = destCheck(to, overwrite); d.fail != Failure::None) return d;
-        // 임시 파일에 다 쓴 뒤 이름을 바꾼다(덮어쓰기면 그때 바꿔 넣는다). 중간에 실패하면 임시 파일만 지운다
+        // 임시 파일에 다 복사한 뒤 이름을 바꾼다(덮어쓰기면 그때 바꿔 넣는다). 중간에 실패하면 임시 파일만 지운다.
+        // CopyFile2 는 대체 스트림(인터넷에서 받은 파일 표시 Zone.Identifier)·속성·EFS 암호화를 함께 옮긴다(PR #135 R1 F3).
+        // 원본은 경로로 다시 열리지만, 위 핸들이 지우기·쓰기 공유 없이 잡혀 있어 그사이 바뀌거나 옮겨지지 않고, 복사 뒤 같은 파일인지 다시 본다
         const std::wstring tmp = parentOf(to) + L"\\.~suzune-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".tmp";
-        Handle out(CreateFileW(tmp.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (!out.ok()) return busy(GetLastError(), "복사하지");
-        if (!sameW(parentOf(finalPath(out.h)), parentOf(to))) { dropFile(out.h); return {Failure::NoPermission, "복사할 폴더가 바뀌어 하지 않았어."}; }
-        std::vector<char> buf(1 << 20);
-        unsigned long long total = 0;
-        for (;;) {
-            DWORD got = 0, put = 0;
-            if (!ReadFile(src.h, buf.data(), static_cast<DWORD>(buf.size()), &got, nullptr)) { const DWORD e = GetLastError(); dropFile(out.h); return busy(e, "복사하지"); }
-            if (got == 0) break;
-            if (!WriteFile(out.h, buf.data(), got, &put, nullptr) || put != got) { const DWORD e = GetLastError(); dropFile(out.h); return busy(e, "복사하지"); }
-            total += got;
+        COPYFILE2_EXTENDED_PARAMETERS cp{sizeof cp, COPY_FILE_FAIL_IF_EXISTS, nullptr, nullptr, nullptr};
+        if (const HRESULT hr = CopyFile2(now.c_str(), tmp.c_str(), &cp); FAILED(hr)) {
+            const DWORD e = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : static_cast<DWORD>(hr);
+            return e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::ExecFailed, "임시 파일 이름이 겹쳐 하지 않았어. 다시 시켜 줘."} : busy(e, "복사하지");
         }
-        SetFileTime(out.h, nullptr, nullptr, &info.ftLastWriteTime);
-        const unsigned long long size = (static_cast<unsigned long long>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-        if (total != size) { dropFile(out.h); return {Failure::VerifyFailed, "복사한 크기가 원본과 달라 지웠어."}; }
+        // 임시 파일은 연결을 따라가지 않고 연다: 그사이 링크로 바뀌었으면 밖의 파일을 옮기거나 지우지 않는다
+        Handle out(CreateFileW(tmp.c_str(), DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!out.ok()) return busy(GetLastError(), "복사하지");
+        BY_HANDLE_FILE_INFORMATION oi{};
+        if (!GetFileInformationByHandle(out.h, &oi) || (oi.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+            return {Failure::NoPermission, "복사한 임시 파일이 바뀌어 하지 않았어."};
+        if (!sameW(parentOf(finalPath(out.h)), parentOf(to))) { dropFile(out.h); return {Failure::NoPermission, "복사할 폴더가 바뀌어 하지 않았어."}; }
+        if (!sameFile(now, info)) { dropFile(out.h); return {Failure::NoTarget, "복사하는 사이 원본이 바뀌어 하지 않았어. 다시 시켜 줘."}; }
+        if (oi.nFileSizeHigh != info.nFileSizeHigh || oi.nFileSizeLow != info.nFileSizeLow) { dropFile(out.h); return {Failure::VerifyFailed, "복사한 크기가 원본과 달라 지웠어."}; }
         if (!renameTo(out.h, to, overwrite)) { const DWORD e = GetLastError(); dropFile(out.h); return e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::ExecFailed, "그사이 같은 이름 파일이 생겨서 하지 않았어."} : busy(e, "복사하지"); }
         const std::wstring after = finalPath(out.h);
         if (!sameW(after, to)) return {Failure::VerifyFailed, "복사한 위치를 확인하지 못했어: " + utf8(after)};
