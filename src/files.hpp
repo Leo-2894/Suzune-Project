@@ -130,6 +130,12 @@ struct Handle {
     ~Handle() { if (ok()) CloseHandle(h); }
     bool ok() const { return h != INVALID_HANDLE_VALUE; }
 };
+// 폴더 돌기에 넣고 들어갈 항목인가: 숨김·시스템은 빼고, 재분석 지점은 클라우드 파일 태그(IO_REPARSE_TAG_CLOUD 계열, OneDrive)만 넣는다.
+// 연결 지점·심볼릭 링크와 모르는 재분석 종류는 §4 밖으로 이어질 수 있어 뺀다. 태그는 목록 읽기 값(dwReserved0)이라 파일 내용을 읽지 않는다
+inline bool walkable(DWORD attrs, DWORD tag) {
+    if (attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) return false;
+    return !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) || (tag & ~0x0000F000u) == 0x9000001Au;
+}
 // 연결 지점·심볼릭 링크는 따라간다(최종 경로로 판정하려고). 폴더도 열린다
 inline Handle openPath(const std::wstring& p, DWORD access, DWORD share) {
     return Handle(CreateFileW(p.c_str(), access, share, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
@@ -268,7 +274,7 @@ struct FileExecutor : pc::Executor {
         });
         return out;
     }
-    // 허용 폴더 안을 돈다. 숨김·시스템 항목과 연결 지점·링크(재분석 지점)는 넣지도 들어가지도 않는다
+    // 허용 폴더 안을 돈다. 숨김·시스템 항목과, 클라우드 파일이 아닌 재분석 지점(연결 지점·링크 등)은 넣지도 들어가지도 않는다
     void walk(const std::function<void(const std::wstring&, const WIN32_FIND_DATAW&)>& f) const {
         size_t seen = 0;
         for (const Root& r : roots_) {
@@ -280,7 +286,7 @@ struct FileExecutor : pc::Executor {
                 if (h == INVALID_HANDLE_VALUE) continue;
                 do {
                     if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
-                    if (d.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+                    if (!walkable(d.dwFileAttributes, d.dwReserved0)) continue;
                     if (++seen > walkLimit) break;
                     const std::wstring p = dir + L"\\" + d.cFileName;
                     f(p, d);

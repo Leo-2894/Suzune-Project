@@ -194,6 +194,22 @@ int main(int argc, char** argv) {
         CHECK(findRun("open.url", "크롬 > -https://x.com").fail == Failure::Unsupported && opened.size() == before);
     }
 
+    // ---- 폴더 돌기: 재분석 지점은 클라우드 파일(OneDrive)만 넣고 들어간다(#131 §4 OneDrive 루트, 마더 답 PR #135) ----
+    {
+        const DWORD rp = FILE_ATTRIBUTE_REPARSE_POINT, cloudOnline = rp | 0x400000 | FILE_ATTRIBUTE_OFFLINE;
+        CHECK(files::walkable(FILE_ATTRIBUTE_ARCHIVE, 0));
+        CHECK(files::walkable(cloudOnline, 0x9000001A));                                  // IO_REPARSE_TAG_CLOUD
+        CHECK(files::walkable(rp | FILE_ATTRIBUTE_DIRECTORY, 0x9000601A));                // IO_REPARSE_TAG_CLOUD_6 폴더
+        CHECK(files::walkable(rp, 0x9000F01A));                                           // IO_REPARSE_TAG_CLOUD_F
+        CHECK(!files::walkable(rp | FILE_ATTRIBUTE_DIRECTORY, 0xA0000003));               // 연결 지점
+        CHECK(!files::walkable(rp, 0xA000000C));                                          // 심볼릭 링크
+        CHECK(!files::walkable(rp, 0x8000001B));                                          // 앱 실행 별칭
+        CHECK(!files::walkable(rp, 0x80000013));                                          // 중복 제거
+        CHECK(!files::walkable(rp, 0x9000101B));                                          // 클라우드와 비슷한 다른 태그
+        CHECK(!files::walkable(cloudOnline | FILE_ATTRIBUTE_HIDDEN, 0x9000001A));         // 숨김은 클라우드여도 뺀다
+        CHECK(!files::walkable(FILE_ATTRIBUTE_SYSTEM, 0));
+    }
+
     // ---- 찾기 규칙: 부분 일치·대소문자 무시·NFC, 최근 수정순 최대 10개, "더 있어" ----
     {
         const Found two = fx->find(Action::FindFile, "SAME");
