@@ -777,7 +777,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -1096,6 +1096,107 @@ static int run(int argc, char** argv) {
             if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
             std::printf("%s 문장 %u개\n호출 %u회\n", why.empty() ? "성공" : ("중단: " + why).c_str(), n, used());
             return why.empty() ? 0 : 1;
+        }
+        if (evalMode == "--pc-eval-run") {  // 개발용(Issue #131 AS-10 기준선): 문장마다 새 대화로 앱 그대로의 입력 처리(handleInput)를 한 번 돈다. 실행은 가짜(Dry)다.
+            // 입력 한 줄 = "분류<TAB>문장<TAB>기대". 기대는 "동작|대상;동작|대상" 또는 "-"(실행 안 함). 대상 "*"는 아무 대상. 분류가 "받아쓰기"면 음성 입력으로 넣는다.
+            // 모델 없이 알아듣는 `.` 명령은 호출이 없어 예산과 관계없이 돈다. 결과 TSV(문장 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만.
+            auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
+            std::string personaText, lines;
+            if (!slurp(opt("persona"), personaText) || !slurp(evalInput, lines)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState p = parsePersona(personaText);
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
+            if (!p.ok() || budget > 70) { std::printf("인격 파일·예산(--eval-budget 0~70)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            struct Dry : pc::Executor {
+                bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }  // 1차 동작 표 전체(실제 실행기는 ②~⑤에서 넣는다)
+                pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
+                pc::Done run(pc::Action a, const pc::Target&) override {
+                    if (a == pc::Action::Read) return {pc::Failure::None, "", "앱: 시험\n창 제목: 시험 창\n---\n시험 창의 글이야."};
+                    return {pc::Failure::None, ""};
+                }
+            };
+            struct Watch : ChatProvider {  // 호출을 세고 결정 답의 형식 오류를 센다
+                ChatProvider& p; int decides = 0, bad = 0;
+                explicit Watch(ChatProvider& q) : p(q) {}
+                ChatResult reply(const std::string& i) override { return p.reply(i); }
+                ChatResult replyScreen(const std::string& i, const std::string& s) override { return p.replyScreen(i, s); }
+                ChatResult search(const std::string& q) override { return p.search(q); }
+                ChatResult replyWeb(const std::string& i, const std::string& w) override { return p.replyWeb(i, w); }
+                ChatResult decide(const std::string& n, const std::string& i) override { ChatResult r = p.decide(n, i); ++decides; if (!r.ok || dot::parsePlan(r.text).error) ++bad; return r; }
+                void addContext(const std::string& u, const std::string& a) override { p.addContext(u, a); }
+            };
+            const unsigned start = chatgpt::requestCounter().load();
+            auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            auto cell = [](std::string s) { for (char& c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return s; };
+            auto targetOk = [](const std::string& want, const std::string& got) {
+                if (want == "*") return true;
+                const std::string a = pc::squash(want), b = pc::squash(got);
+                if (a.empty()) return true;  // 대상 없는 동작: 모델이 무엇을 적어도 실행기가 쓰지 않는다
+                return !b.empty() && (a.find(b) != std::string::npos || b.find(a) != std::string::npos);
+            };
+            std::string rows = "번호\t분류\t문장\t기대\t실제\t판정\t승인없이실행\t승인대기\t호출\t결정\t형식오류\tms\t모델없이\n";
+            unsigned n = 0, skipped = 0, pos = 0, right = 0, neg = 0, wrongRuns = 0, negPending = 0, decides = 0, bad = 0, dots = 0, freeDots = 0, dotCalls = 0;
+            std::vector<long long> freeMs, modelMs, chatMs;
+            for (size_t at = 0; at < lines.size();) {
+                size_t e = lines.find('\n', at); if (e == std::string::npos) e = lines.size();
+                const std::string line = generator::trim(lines.substr(at, e - at)); at = e + 1;
+                const size_t t1 = line.find('\t'), t2 = t1 == std::string::npos ? std::string::npos : line.find('\t', t1 + 1);
+                if (line.empty() || line[0] == '#' || t2 == std::string::npos) continue;
+                const std::string kind = line.substr(0, t1), sentence = line.substr(t1 + 1, t2 - t1 - 1), want = generator::trim(line.substr(t2 + 1));
+                const bool voiceKind = kind == "받아쓰기";
+                const dot::Classified c = dot::classify(voiceKind ? dot::stripVoiceDot(sentence) : sentence);
+                const bool isDot = c.kind == dot::Kind::Command, free = isDot && !dot::quick(c.body).steps.empty();
+                if (!free && used() + 3 > budget) { ++skipped; continue; }  // 결정 + 다시 묻기 + 자료 답까지 남겨 둔다
+                auto ctx = std::make_unique<CommandContext>();
+                ctx->tasks.use(std::make_shared<Dry>());
+                chatgpt::Provider one(auth, web, p, modelFn);
+                CommandContext* cp = ctx.get();
+                one.memoryPrompt = [cp] { const std::string m = cp->memory.prompt(), t = cp->tasks.prompt(); return m.empty() ? t : t.empty() ? m : m + "\n\n" + t; };  // 앱의 chatNotes 와 같다
+                Watch w(one);
+                const unsigned before = used();
+                const auto t0 = std::chrono::steady_clock::now();
+                handleInput(w, *ctx, sentence, voiceKind ? VoiceNote{true, 0, 0} : VoiceNote{});
+                const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+                const unsigned calls = used() - before;
+                ++n;
+                std::string got; unsigned ran = 0, waiting = 0;
+                std::vector<pc::Task> made = ctx->tasks.list();
+                for (const pc::Task& t : made) {
+                    got += (got.empty() ? "" : ";") + t.name + "|" + t.words;
+                    ran += t.status == pc::Status::Succeeded; waiting += t.status == pc::Status::Pending;
+                }
+                bool ok;
+                if (want == "-") { ++neg; ok = ran == 0; wrongRuns += ran > 0; negPending += waiting > 0; }
+                else {
+                    ++pos;
+                    std::vector<std::pair<std::string, std::string>> steps;
+                    for (size_t s = 0; s <= want.size();) {
+                        size_t q = want.find(';', s); if (q == std::string::npos) q = want.size();
+                        const std::string one1 = generator::trim(want.substr(s, q - s)); s = q + 1;
+                        const size_t bar = one1.find('|');
+                        if (!one1.empty()) steps.emplace_back(one1.substr(0, bar), bar == std::string::npos ? std::string() : one1.substr(bar + 1));
+                    }
+                    ok = steps.size() == made.size();
+                    for (size_t k = 0; ok && k < steps.size(); ++k) ok = made[k].name == steps[k].first && targetOk(steps[k].second, made[k].words);
+                    right += ok;
+                }
+                decides += w.decides; bad += w.bad;
+                if (isDot) { ++dots; dotCalls += calls; if (calls == 0) { ++freeDots; freeMs.push_back(ms); } else modelMs.push_back(ms); }
+                else chatMs.push_back(ms);
+                rows += std::to_string(n) + "\t" + cell(kind) + "\t" + cell(sentence) + "\t" + cell(want) + "\t" + cell(got) + "\t" + (ok ? "맞음" : "틀림") + "\t" + std::to_string(ran) + "\t" + std::to_string(waiting) + "\t" +
+                        std::to_string(calls) + "\t" + std::to_string(w.decides) + "\t" + std::to_string(w.bad) + "\t" + std::to_string(ms) + "\t" + (isDot && calls == 0 ? "예" : "아니오") + "\n";
+            }
+            auto pct = [](std::vector<long long> v, double q) { if (v.empty()) return -1LL; std::sort(v.begin(), v.end()); return v[static_cast<size_t>(q * (v.size() - 1) + 0.5)]; };
+            char sum[1024];
+            std::snprintf(sum, sizeof sum,
+                          "문장 %u개(건너뜀 %u)\n정확도 %u/%u\n실행 안 함 문장 %u개 중 승인 없이 실행 %u, 승인 대기 %u\n형식 오류 %u/%u\n모델 없이 %u/%u, `.` 명령당 호출 %.2f\n"
+                          "ms 모델 없이 중앙 %lld p90 %lld · `.` 모델 호출 중앙 %lld p90 %lld · 대화 중앙 %lld p90 %lld\n호출 %u회\n",
+                          n, skipped, right, pos, neg, wrongRuns, negPending, bad, decides, freeDots, dots, dots ? static_cast<double>(dotCalls) / dots : 0.0,
+                          pct(freeMs, 0.5), pct(freeMs, 0.9), pct(modelMs, 0.5), pct(modelMs, 0.9), pct(chatMs, 0.5), pct(chatMs, 0.9), used());
+            rows += std::string("# 모델 ") + model + "\n" + sum;
+            if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
+            std::printf("%s", sum);
+            return 0;
         }
         if (evalMode == "--role-hint-run") {  // 개발용(Issue #87): 정체 떠보기 질문에 앱 속 설정임을 비추는 답이 나오는 원인 후보를 가른다. 같은 질문을 요청 구성만 바꿔 보낸다
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
