@@ -29,6 +29,7 @@
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
 #include "voiceinput.hpp"
+#include "standby.hpp"
 #include "speaker.hpp"
 #include "layout.hpp"
 #include "characters.hpp"
@@ -124,6 +125,17 @@ struct CharacterHost {
     struct Stt { std::mutex mu; std::shared_ptr<voiceinstall::Installer> installer; std::atomic<long long> speedMs{-1}; };
     std::shared_ptr<Stt> stt = std::make_shared<Stt>();  // 받아쓰기 모델 설치(사용자가 확인한 뒤에만)
     std::shared_ptr<voiceinput::MicHotkey> micKey = std::make_shared<voiceinput::MicHotkey>();  // 앱 창이 등록한 음성 입력 단축키(창이 없으면 빈 값)
+    // 호출 대기(Issue #126 범위 2). 켜기는 settings.txt 의 listen=on|off, 동의는 켤 때 남기는 listenConsent=yes(listen=on 도 동의로 본다. listen=off 만 있으면 동의 전), 전체 화면 앱 사용 중 쉬기는 listenFullscreen=listen 이면 끈다.
+    // 부르는 이름은 캐릭터 설정의 callnames=(없으면 한글 표시 이름). 사용자 폴더를 쓰지 않는 실행(모의 모드)은 메모리에만 둔다.
+    struct Standby {
+        std::shared_ptr<standby::Service> svc;  // 임시 폴더를 알 수 없으면 없다
+        std::mutex m;
+        bool consented = false, fullscreenPause = true;
+        std::string request; bool pending = false;  // 앱 창이 가져갈 호출(이름 뒤 부탁)
+        std::shared_ptr<voiceinput::MicHotkey> key = std::make_shared<voiceinput::MicHotkey>();
+        std::filesystem::path charSettings;  // 지금 캐릭터의 settings.txt(없으면 메모리에만)
+    };
+    std::shared_ptr<Standby> standby = std::make_shared<Standby>();
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
 };
 
@@ -255,6 +267,94 @@ std::string sttCommand(const CharacterHost& host, const std::string& body, int& 
         }
     }
     return sttJson(host);
+}
+
+// ---- 호출 대기(Issue #126 범위 2) ----
+// 다른 앱이 전체 화면(게임·발표)인가
+bool fullscreenApp() {
+    QUERY_USER_NOTIFICATION_STATE s{};
+    return SUCCEEDED(SHQueryUserNotificationState(&s)) && (s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE);
+}
+bool shortName(const std::string& n) { return namecall::validName(n) && n.size() <= 6; }  // 한글 두 음절 이하(UTF-8 3바이트씩)
+std::string listJson(const std::vector<std::string>& v) { std::string s = "["; for (size_t i = 0; i < v.size(); ++i) s += (i ? ",\"" : "\"") + jsonEscape(v[i]) + "\""; return s + "]"; }
+
+std::string standbyJson(const CharacterHost& host) {
+    auto& sb = *host.standby;
+    if (!sb.svc || !host.listener) return R"({"ok":true,"offer":false})";
+    std::string key, keyNote; { std::lock_guard<std::mutex> kl(sb.key->m); key = sb.key->name; keyNote = sb.key->note; }
+    bool consented, fullscreenPause; { std::lock_guard<std::mutex> lk(sb.m); consented = sb.consented; fullscreenPause = sb.fullscreenPause; }
+    const std::vector<std::string> names = sb.svc->names();
+    const bool installed = host.listener->engine().present();
+    const char* rest = !sb.svc->on() ? "" : !installed ? "model" : names.empty() ? "names" : sb.svc->speakingNow() ? "speaking" : host.listener->busy() ? "mic" : fullscreenPause && fullscreenApp() ? "fullscreen" : "";
+    return std::string("{\"ok\":true,\"offer\":true,\"consented\":") + (consented ? "true" : "false") + ",\"on\":" + (sb.svc->on() ? "true" : "false") + ",\"mic\":" + (sb.svc->micOpen() ? "true" : "false") +
+           ",\"installed\":" + (installed ? "true" : "false") + ",\"names\":" + listJson(names) + ",\"short\":" + (std::any_of(names.begin(), names.end(), shortName) ? "true" : "false") +
+           ",\"resting\":\"" + rest + "\",\"fullscreenPause\":" + (fullscreenPause ? "true" : "false") + ",\"problem\":\"" + jsonEscape(sb.svc->problem()) + "\",\"hotkey\":\"" + jsonEscape(key) + "\",\"hotkeyNote\":\"" + jsonEscape(keyNote) + "\"}";
+}
+
+// 켜기(on)는 동의를 겸한다: 화면이 동의 글을 보인 뒤에만 보낸다. 끄면 바로 마이크를 닫는다.
+std::string setListening(const CharacterHost& host, bool on) {
+    auto& sb = *host.standby;
+    if (!sb.svc) return "이 실행에서는 호출 대기를 쓸 수 없어(임시 폴더를 알 수 없어).";
+    if (on && !host.listener->engine().present()) return "받아쓰기 모델이 아직 없어. MIC 단추를 눌러 먼저 설치해 줘.";
+    if (on && sb.svc->names().empty()) return "부르는 이름을 먼저 정해 줘(한글 1~6글자, 쉼표로 최대 3개). 화면 위 '호출' 단추에서 정할 수 있어.";
+    { std::lock_guard<std::mutex> lk(sb.m); if (on) sb.consented = true; }
+    sb.svc->set(on);
+    if (!host.settings.empty()) {
+        if (on) characters::writeSetting(host.settings, "listenConsent", "yes");  // 동의는 켤 때만 남긴다(끄기만 해서는 동의가 아니다)
+        characters::writeSetting(host.settings, "listen", on ? "on" : "off");
+    }
+    std::printf("호출 대기: %s\n", on ? "켬" : "끔"); std::fflush(stdout);
+    return {};
+}
+
+// 단축키: 켜져 있으면 끄고, 꺼져 있으면 동의한 뒤에만 켠다
+std::string setListeningToggle(const CharacterHost& host) {
+    auto& sb = *host.standby;
+    if (sb.svc && sb.svc->on()) return setListening(host, false);
+    bool consented; { std::lock_guard<std::mutex> lk(sb.m); consented = sb.consented; }
+    if (!consented) return "처음 한 번은 화면 위 '호출' 단추에서 설명을 보고 켜 줘.";
+    return setListening(host, true);
+}
+
+std::string listenText(const CharacterHost& host, const std::string& want) {  // /listen
+    auto& sb = *host.standby;
+    if (want == "on") {
+        bool consented; { std::lock_guard<std::mutex> lk(sb.m); consented = sb.consented; }
+        if (!consented) return "처음 한 번은 화면 위 '호출' 단추에서 설명을 보고 켜 줘(마이크를 계속 듣는다는 것과 소리를 다루는 방법을 보여 줘).";
+        const std::string why = setListening(host, true);
+        if (!why.empty()) return why;
+    } else if (want == "off") { const std::string why = setListening(host, false); if (!why.empty()) return why; }
+    if (!sb.svc) return "이 실행에서는 호출 대기를 쓸 수 없어.";
+    const std::vector<std::string> names = sb.svc->names();
+    std::string n; for (const auto& x : names) n += (n.empty() ? "" : ", ") + x;
+    if (!sb.svc->on()) return "호출 대기: 꺼짐. `/listen on`으로 켜.";
+    return "호출 대기: 켜짐 · 부르는 이름: " + (n.empty() ? std::string("없음") : n) + "\n이름을 맨 앞에 불러 줘(예: \"" + (names.empty() ? std::string("스즈네") : names[0]) + ", 메모장 열어 줘\"). `/listen off`로 꺼.";
+}
+
+// 화면의 호출 단추·창: status | on | off | toggle | names <쉼표 목록> | speaking on|off | fullscreen pause|listen
+std::string standbyCommand(const CharacterHost& host, const std::string& body, int& code) {
+    code = 200;
+    auto& sb = *host.standby;
+    if (!sb.svc || !host.listener) return standbyJson(host);
+    auto fail = [&](const std::string& why) { code = 400; return "{\"ok\":false,\"error\":\"" + jsonEscape(why) + "\"}"; };
+    if (body == "on" || body == "off" || body == "toggle") {
+        const std::string why = body == "toggle" ? setListeningToggle(host) : setListening(host, body == "on");
+        if (!why.empty()) { code = 409; return "{\"ok\":false,\"error\":\"" + jsonEscape(why) + "\"}"; }
+    } else if (body.rfind("names ", 0) == 0 || body == "names") {
+        const std::string csv = body.size() > 6 ? body.substr(6) : std::string();
+        const std::vector<std::string> names = namecall::parseNames(csv);
+        if (names.empty()) return fail("부르는 이름은 한글 1~6글자로, 쉼표로 나눠 최대 3개까지 정할 수 있어.");
+        std::lock_guard<std::mutex> lk(sb.m);
+        if (!sb.charSettings.empty() && !characters::writeSetting(sb.charSettings, "callnames", namecall::joinNames(names))) return fail("부르는 이름을 저장하지 못했어. 설정 폴더의 쓰기 권한을 확인해.");
+        sb.svc->names(names);
+    } else if (body == "speaking on" || body == "speaking off") {
+        sb.svc->speaking(body == "speaking on");
+    } else if (body == "fullscreen pause" || body == "fullscreen listen") {
+        std::lock_guard<std::mutex> lk(sb.m);
+        sb.fullscreenPause = body == "fullscreen pause";
+        if (!host.settings.empty()) characters::writeSetting(host.settings, "listenFullscreen", sb.fullscreenPause ? "pause" : "listen");
+    } else if (body != "status") return fail("status, on, off, toggle, names, speaking, fullscreen 만 받아.");
+    return standbyJson(host);
 }
 
 std::string installJson(const voiceinstall::Installer* v) {
@@ -409,6 +509,9 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 respond(s, 200, json, std::string("{\"ok\":") + (h.ok ? "true" : "false") + ",\"text\":\"" + jsonEscape(h.text) + "\",\"why\":\"" + jsonEscape(h.why) +
                                       "\",\"recordMs\":" + std::to_string(h.recordMs) + ",\"transcribeMs\":" + std::to_string(h.transcribeMs) + "}");
             }
+        } else if (r.method == "POST" && r.path == "/api/voice/standby") {  // 호출 대기(Issue #126 범위 2). 소리와 받아쓴 글은 이 경로로 오가지 않는다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else { int code = 200; const std::string out = standbyCommand(host, r.body, code); respond(s, code, json, out); }
         } else if (r.method == "POST" && r.path == "/api/voice/preview") {  // 고정 문장을 이 PC 에서 합성해 돌려준다. 모델 호출 없음, 화면이 보내는 값은 목록의 목소리 이름뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!characters::validVoice(r.body) && !voices::find(r.body)) respond(s, 400, json, R"({"ok":false,"error":"목록에 없는 목소리야."})");
@@ -533,7 +636,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
-    std::string chatgptDir, whisperInstallRun, sttFile, sttHint, micHotkey = voiceinput::kDefaultMicHotkey;
+    std::string chatgptDir, whisperInstallRun, sttFile, sttHint, standbyFile, standbyNames, micHotkey = voiceinput::kDefaultMicHotkey, listenHotkey = voiceinput::kDefaultListenHotkey;
     bool checkWebSearch = false, calFake = false, pcFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
     std::string evalMode, evalName, evalWork, evalOut, evalInstr, evalInput;  // 개발용 평가 도구가 쓰는 호출 모드(Issue #83): --gen-eval-run, --llm-call
@@ -577,6 +680,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-hotkey=", 0) == 0) fmHotkey = a.substr(12);  // 투명 모드 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
+        else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
         else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
@@ -587,7 +691,9 @@ static int run(int argc, char** argv) {
         else if (a == "--voice-install-run=kokoro") voiceInstallRun = kokoroInstallRun = true;
         else if (a == "--voice-install-run=whisper" || a == "--voice-install-run=whisper-base") { voiceInstallRun = true; whisperInstallRun = a == "--voice-install-run=whisper-base" ? "base" : "small"; }  // 개발·CI(Issue #126): 받아쓰기 모델 설치
         else if (a.rfind("--stt-file-run=", 0) == 0) sttFile = a.substr(15);  // 개발·CI(Issue #126): 녹음 파일을 마이크 대신 넣어 받아쓰기 경로를 한 번 돈다
-        else if (a.rfind("--stt-hint=", 0) == 0) sttHint = a.substr(11);  // 개발용: 가벼운 음성(Kokoro)의 설치. CI 가 계속 확인한다
+        else if (a.rfind("--stt-hint=", 0) == 0) sttHint = a.substr(11);
+        else if (a.rfind("--standby-file-run=", 0) == 0) standbyFile = a.substr(19);  // 개발·CI(Issue #126 범위 2): 녹음 파일을 호출 대기에 넣어 구간마다 호출 여부와 시간을 낸다(받아쓴 글은 내지 않는다)
+        else if (a.rfind("--standby-names=", 0) == 0) standbyNames = a.substr(16);  // 개발용: 가벼운 음성(Kokoro)의 설치. CI 가 계속 확인한다
         else if (a == "--voice-install-run") voiceInstallRun = true;  // 개발용(Issue #103): 화면 없이 음성을 설치한다. CI 가 깨끗한 PC 에서 처음부터 끝까지 돌린다
         else if (a == "--check-web-search") checkWebSearch = true;  // 개발용: ChatGPT 웹 검색 도구 허용 여부를 한 번 본다(Issue #77)
         else if (a == "--no-open") open = false;
@@ -640,6 +746,26 @@ static int run(int argc, char** argv) {
         std::printf("{\"ok\":%s,\"model\":\"%s\",\"text\":\"%s\",\"why\":\"%s\",\"recordMs\":%lld,\"transcribeMs\":%lld,\"modelCalled\":%s}\n", h.ok ? "true" : "false", e.modelName.c_str(),
                     jsonEscape(h.text).c_str(), jsonEscape(h.why).c_str(), h.recordMs, h.transcribeMs, h.modelCalled ? "true" : "false");
         return h.ok ? 0 : 1;
+    }
+    if (!standbyFile.empty()) {  // 마이크를 열지 않고 녹음 파일을 호출 대기에 넣는다. 구간마다 JSON 한 줄(호출이면 이름과 부탁 글자 수만)
+        const voiceinput::Engine e = voiceinput::locate(kokoro::envWide(L"SUZUNE_WHISPER_DIR"), kokoro::envWide(L"LOCALAPPDATA"));
+        if (!e.present()) { std::printf("{\"ok\":false,\"why\":\"받아쓰기 모델이 없어.\"}\n"); return 2; }
+        const std::vector<std::string> names = namecall::parseNames(standbyNames);
+        if (names.empty()) { std::printf("{\"ok\":false,\"why\":\"--standby-names=<한글 이름,…> 이 필요해.\"}\n"); return 2; }
+        standby::Hooks h;
+        h.open = [&] { return std::make_unique<stt::FileSource>(std::filesystem::path(standbyFile)); };
+        h.transcribe = [&](const std::filesystem::path& wav, const std::vector<std::string>& n, std::string& err, const std::function<bool()>&) { return standby::whisper(e.cli, e.model, wav, n, err); };
+        h.names = [&] { return names; };
+        std::string why;
+        h.problem = [&](const std::string& p) { if (!p.empty()) why = p; };
+        h.heard = [](const standby::Segment& s) {
+            std::printf("{\"atMs\":%lld,\"lenMs\":%lld,\"endWaitMs\":%lld,\"transcribeMs\":%lld,\"called\":%s,\"name\":\"%s\",\"requestChars\":%zu,\"error\":\"%s\"}\n", s.atMs, s.lenMs, s.endWaitMs, s.transcribeMs,
+                        s.match.called ? "true" : "false", jsonEscape(s.match.name).c_str(), s.match.request.size(), jsonEscape(s.error).c_str());
+            std::fflush(stdout);
+        };
+        standby::run(h, std::filesystem::temp_directory_path(), true);
+        std::printf("{\"ok\":%s,\"model\":\"%s\",\"why\":\"%s\"}\n", why.empty() ? "true" : "false", e.modelName.c_str(), jsonEscape(why).c_str());
+        return why.empty() ? 0 : 1;
     }
     if (!dumpPrompt.empty()) {
         if (personaName.empty()) { std::fprintf(stderr, "--dump-prompt 는 --persona=<인격 이름> 과 함께 써.\n"); return 2; }
@@ -1227,6 +1353,41 @@ static int run(int argc, char** argv) {
         return relaunch::start(exe, relaunch::args(launchArgs, shell::widen(id), GetCurrentProcessId()), commit);
     };
     host->quit = [quit, window] { SetEvent(quit); if (const HWND h = *window) PostMessageW(h, shell::kQuitMessage, 0, 0); };
+    if (host->listener) {  // 호출 대기(Issue #126 범위 2): 켜기 전에는 마이크를 열지 않는다. 시험(CI)은 SUZUNE_STANDBY_FILE 의 녹음을 마이크처럼 되풀이해 넣는다
+        auto sb = host->standby; auto listener = host->listener;
+        sb->charSettings = chosen.choose ? fs::path() : characters::characterSettings(host->userDir, chosen.character.id);
+        std::vector<std::string> names = sb->charSettings.empty() ? std::vector<std::string>() : namecall::parseNames(characters::readSetting(sb->charSettings, "callnames"));
+        if (names.empty() && !chosen.choose && namecall::validName(chosen.character.name)) names = {chosen.character.name};  // 한글 표시 이름이 기본
+        const std::string saved = host->settings.empty() ? std::string() : characters::readSetting(host->settings, "listen");
+        sb->consented = !host->settings.empty() && standby::consentedAtStart(saved, characters::readSetting(host->settings, "listenConsent"));
+        sb->fullscreenPause = host->settings.empty() || characters::readSetting(host->settings, "listenFullscreen") != "listen";
+        const std::wstring file = voiceinput::envWide(L"SUZUNE_STANDBY_FILE");
+        standby::Service::Deps d;
+        d.open = [file]() -> std::unique_ptr<stt::Source> { if (!file.empty()) return std::make_unique<stt::FileSource>(fs::path(file), true); return std::make_unique<voiceinput::WaveIn>(); };
+        d.transcribe = [listener](const fs::path& wav, const std::vector<std::string>& n, std::string& err, const std::function<bool()>& stop) {
+            const voiceinput::Engine e = listener->engine();
+            if (!e.present()) { err = "받아쓰기 모델이 없어."; return std::string(); }
+            return standby::whisper(e.cli, e.model, wav, n, err, stop);
+        };
+        d.busy = [listener, sb] {  // 누르고 말하기 중, 모델 없음, 전체 화면 앱 사용 중(설정)
+            if (listener->busy() || !listener->engine().present()) return true;
+            bool pauseFull; { std::lock_guard<std::mutex> lk(sb->m); pauseFull = sb->fullscreenPause; }
+            return pauseFull && fullscreenApp();
+        };
+        d.heard = [sb, window](const standby::Segment& s) {  // 호출이 아니면 아무것도 남기지 않는다(VO-09)
+            if (!s.match.called) return;
+            std::printf("호출 대기: 호출됨(부탁 %zu바이트, 받아쓰기 %lldms)\n", s.match.request.size(), s.transcribeMs); std::fflush(stdout);
+            { std::lock_guard<std::mutex> lk(sb->m); sb->request = s.match.request; sb->pending = true; }
+            if (const HWND h = *window) PostMessageW(h, shell::kCallMessage, 0, 0);
+        };
+        d.temp = std::filesystem::temp_directory_path(tempError);
+        if (!tempError) {
+            sb->svc = std::make_shared<standby::Service>(d);
+            sb->svc->names(names);
+            if (saved == "on") { sb->svc->set(true); std::printf("호출 대기: 켬(저장한 설정, 이름 %zu개)\n", names.size()); std::fflush(stdout); }
+        }
+        cmd->listen = [host](const std::string& want) { return listenText(*host, want); };
+    }
     const std::string url = "http://" + authority + "/#token=" + token;  // 콘솔 출력·브라우저 대체용. 셸(자체 창)은 이 주소를 명령줄에 싣지 않는다
     const char* modeText = mock ? (fail ? "모의 실패 모드" : "모의 응답 모드") : "실제 호출 · 공급자는 연결 화면에서 고른 것";
     // 서버: 연결을 받아 스레드 하나씩 처리한다. 셸이 있으면 별도 스레드에서, 없으면 이 스레드에서 돈다.
@@ -1249,6 +1410,7 @@ static int run(int argc, char** argv) {
     const auto leave = [&] {
         if (host->installer) host->installer->cancel();
         if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
+        if (host->standby->svc) { host->standby->svc.reset(); std::printf("호출 대기: 앱 종료로 마이크 닫음\n"); std::fflush(stdout); }  // VO-06
         { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
         if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
@@ -1258,6 +1420,9 @@ static int run(int argc, char** argv) {
         shellOptions.port = port; shellOptions.token = token; shellOptions.devtools = devtools; shellOptions.fmHotkey = fmHotkey; shellOptions.fmFocusHotkey = fmFocusHotkey;
         shellOptions.fm.link = fmLink;
         shellOptions.micHotkey = micHotkey; shellOptions.mic = host->micKey;
+        shellOptions.listenHotkey = listenHotkey; shellOptions.listenKey = host->standby->key;
+        shellOptions.listenToggle = [host] { if (host->standby->svc) { const std::string why = setListeningToggle(*host); if (!why.empty()) { std::printf("호출 대기: %s\n", why.c_str()); std::fflush(stdout); } } };
+        shellOptions.takeCall = [sb = host->standby] { std::lock_guard<std::mutex> lk(sb->m); sb->pending = false; return std::exchange(sb->request, std::string()); };
         shellOptions.created = [window](HWND h) { *window = h; };
         shellOptions.fm.overlayShown = [&statusOverlay] { return statusOverlay.wanted(); };
         shellOptions.fm.showOverlay = [&statusOverlay](bool on) { if (on) statusOverlay.show(); else statusOverlay.hide(); };

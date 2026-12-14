@@ -38,6 +38,7 @@ inline const std::vector<Command>& commandTable() {
         {"/cal", {"/보정"}, "지금 캐릭터의 보정 대화 창을 열어(추가한 캐릭터만, ChatGPT 연결 필요). 한 회차 10문항, 호출 약 12회.", true, ""},
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
         {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). MIC 단추나 음성 입력 단축키(기본 Ctrl+Alt+J)와 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
+        {"/listen", {"/호출"}, "이름 불러 호출하기(호출 대기)를 켜고 꺼: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`. 켜 둔 동안 마이크를 듣지만 소리와 받아쓴 글은 이 PC 안에서 이름 비교에만 쓰고 바로 버려. 단축키 기본 Ctrl+Alt+L.", true, ""},
         {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -122,6 +123,7 @@ struct CommandContext {
     TokenTally tokenTally() { std::lock_guard<std::mutex> lk(mu); return tokens; }
     Dub dub;  // 일본어 더빙. 합성기(dub.synth)는 서버 시작 전에 한 번 넣는다
     std::function<fm::Reply(fm::Ask)> fm;  // 투명 모드 전환(자체 앱 창). 비어 있으면 지원하지 않는 실행이다. 서버 시작 전에 한 번 넣는다
+    std::function<std::string(const std::string&)> listen;  // 호출 대기(Issue #126): "on"·"off"·"" 를 받아 안내 글을 돌려준다. 비어 있으면 쓸 수 없는 실행이다
     // 캐릭터(Issue #64, characters.hpp). blocked 와 noVoice 는 서버 시작 전에 한 번 넣는다
     std::string blocked;      // 비어 있지 않으면 대화와 /mem 을 받지 않고 이 이유를 보인다(고르기 전, 읽지 못한 캐릭터)
     std::string noVoice;      // 비어 있지 않으면 음성이 없는 캐릭터라는 안내
@@ -490,6 +492,14 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
         ChatResult r = sys("듣는 중이야. 말해 줘.");
         r.mic = true;
         return r;
+    }
+    if (n == "/listen") {  // 호출 대기(Issue #126 범위 2). 모델을 부르지 않는다
+        std::istringstream in(input); std::string name, arg, extra; in >> name >> arg >> extra;
+        const std::string a = asciiLower(arg);
+        const std::string want = a == "on" || arg == "켜기" ? "on" : a == "off" || arg == "끄기" ? "off" : arg.empty() ? "" : "?";
+        if (want == "?" || !extra.empty()) return sys("사용법: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`.");
+        if (!ctx.listen) return sys("이 실행에서는 호출 대기를 쓸 수 없어.", false);
+        return sys(ctx.listen(want));
     }
     if (n == "/cal") {  // 보정 대화(Issue #81)는 화면의 창에서 진행한다. 여기서는 모델을 부르지 않는다
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);

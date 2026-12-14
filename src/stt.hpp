@@ -85,6 +85,7 @@ public:
     Gate state() const { return state_; }
     bool tooLong() const { return tooLong_; }
     long long recordedMs() const { return static_cast<long long>(all_.size()) * 1000 / kRate; }
+    long long endMs() const { return static_cast<long long>(end_) * 1000 / kRate; }  // 말 구간이 끝난 곳(호출 대기의 반응 시간)
     double noiseLevel() const { return floor_; }
     std::vector<int16_t> speech() const {  // 말 구간(앞 여유 포함). 말이 없었으면 빈 값
         if (!confirmed_) return {};
@@ -305,16 +306,23 @@ inline std::wstring modelArg(const fs::path& cli, const fs::path& model) {
     return rel.empty() ? model.wstring() : rel.wstring();
 }
 
-inline std::string runWhisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::string& hint, std::string& err, DWORD timeoutMs = 120000) {
+// extra: 덧붙일 인자(호출 대기의 문법). 경로는 quoteArg 로 감싸 넘긴다
+// cancel: 참이 되면 기다리지 않고 끝낸다(호출 대기를 끌 때)
+inline std::string runWhisper(const fs::path& cli, const fs::path& model, const fs::path& wav, const std::string& hint, std::string& err, DWORD timeoutMs = 120000, unsigned maxThreads = 8, const std::wstring& extra = {}, const std::function<bool()>& cancel = {}) {
     const fs::path out = fs::path(wav).replace_extension();
-    const unsigned threads = (std::max)(1u, (std::min)(8u, std::thread::hardware_concurrency()));
-    std::wstring cmd = quoteArg(cli.wstring()) + L" -m " + quoteArg(modelArg(cli, model)) + L" -l ko -nt -np -otxt -t " + std::to_wstring(threads) + L" -of " + quoteArg(out.wstring()) + L" -f " + quoteArg(wav.wstring());
+    const unsigned threads = (std::max)(1u, (std::min)(maxThreads, std::thread::hardware_concurrency()));
+    std::wstring cmd = quoteArg(cli.wstring()) + L" -m " + quoteArg(modelArg(cli, model)) + L" -l ko -nt -np -otxt -t " + std::to_wstring(threads) + L" -of " + quoteArg(out.wstring()) + L" -f " + quoteArg(wav.wstring()) + extra;
     std::string h; for (char c : hint) if (c != '"' && c != '\\' && c != '\r' && c != '\n') h += c;
     if (!h.empty()) cmd += L" --prompt " + quoteArg(wide(h.substr(0, 200)));
     STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
     const std::wstring dir = cli.parent_path().wstring();
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) { err = "받아쓰기 프로그램을 실행하지 못했어."; return {}; }
-    const DWORD w = WaitForSingleObject(pi.hProcess, timeoutMs);
+    DWORD w = WAIT_TIMEOUT;
+    for (ULONGLONG until = GetTickCount64() + timeoutMs;;) {
+        const ULONGLONG t = GetTickCount64();
+        w = WaitForSingleObject(pi.hProcess, static_cast<DWORD>(t >= until ? 0 : cancel ? (std::min)(until - t, 100ULL) : until - t));
+        if (w != WAIT_TIMEOUT || GetTickCount64() >= until || (cancel && cancel())) break;
+    }
     DWORD code = 1;
     if (w != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1); else GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);

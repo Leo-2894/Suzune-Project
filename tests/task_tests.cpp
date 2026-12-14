@@ -144,6 +144,15 @@ int main() {
         ChatResult mic = handleInput(mock, ctx, "/mic");
         CHECK(mic.ok && mic.system && mic.mic && ctx.turns.size() == turns);
         CHECK(handleInput(mock, ctx, "/말하기").mic);
+        // VO-16(#126 범위 2): /listen 은 /cm 에 보이고 모델을 부르지 않는다. 켜기·끄기는 앱이 넣은 함수로 간다
+        CHECK(has(cmText(), "/listen") && has(cmText(), "/호출"));
+        CHECK(has(handleInput(mock, ctx, "/listen on").text, "쓸 수 없어"));  // 앱이 함수를 넣지 않은 실행
+        std::vector<std::string> asked;
+        ctx.listen = [&](const std::string& want) { asked.push_back(want); return std::string("호출 대기: ") + (want.empty() ? "상태" : want); };
+        for (const char* in : {"/listen on", "/호출 끄기", "/listen", "/listen OFF"}) { ChatResult r = handleInput(mock, ctx, in); CHECK(r.ok && r.system); }
+        CHECK((asked == std::vector<std::string>{"on", "off", "", "off"}) && ctx.turns.size() == turns);
+        CHECK(has(handleInput(mock, ctx, "/listen maybe").text, "사용법") && asked.size() == 4);
+        ctx.listen = nullptr;
         // 권고 2: 말로 한 "확인"은 맥락 초기화·기억 삭제 확인으로 받지 않는다(타이핑한 "확인"만)
         handleInput(mock, ctx, "/reset");
         ChatResult spoken = handleInput(mock, ctx, "확인", VoiceNote{true, 600, 300});
