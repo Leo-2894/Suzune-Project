@@ -53,6 +53,9 @@ inline std::string whisper(const fs::path& cli, const fs::path& model, const fs:
     return text;
 }
 
+// 다시 시작할 때 동의했는가(VO-06). listen 은 마지막 켜기·끄기, consent 는 켤 때 남기는 listenConsent. 동의 전에 끄기만 한 listen=off 는 동의가 아니다
+inline bool consentedAtStart(const std::string& listen, const std::string& consent) { return consent == "yes" || listen == "on"; }
+
 // 말 구간 하나의 결과. 받아쓴 글은 없다: 호출이면 이름과 이름 뒤의 부탁만 있다
 struct Segment { namecall::Match match; long long atMs = 0, lenMs = 0, endWaitMs = 0, transcribeMs = -1; std::string error; };
 // stop: 참이 되면 받아쓰기를 곧바로 그만둔다(호출 대기를 없앨 때)
@@ -85,7 +88,8 @@ inline void transcribe(const Hooks& h, const stt::SpeechGate& gate, long long of
     if (!stt::writeWav(wav, speech)) { fs::remove(wav, ec); s.error = "임시 폴더에 녹음을 쓰지 못했어."; h.heard(s); return; }
     const auto t0 = std::chrono::steady_clock::now();
     std::string err;
-    const std::string text = h.transcribe(wav, names, err, h.stopped);
+    // 끄기·말하기 시작·앱 종료 어느 것이든 받아쓰기를 끊는다: 끝까지 기다리면 그동안 마이크가 열려 있다
+    const std::string text = h.transcribe(wav, names, err, [&h] { return h.stopped() || h.paused(); });
     s.transcribeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     fs::remove(wav, ec);  // 받아쓴 직후 지운다(성공·실패 모두)
     s.error = err;

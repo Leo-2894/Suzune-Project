@@ -125,7 +125,7 @@ struct CharacterHost {
     struct Stt { std::mutex mu; std::shared_ptr<voiceinstall::Installer> installer; std::atomic<long long> speedMs{-1}; };
     std::shared_ptr<Stt> stt = std::make_shared<Stt>();  // 받아쓰기 모델 설치(사용자가 확인한 뒤에만)
     std::shared_ptr<voiceinput::MicHotkey> micKey = std::make_shared<voiceinput::MicHotkey>();  // 앱 창이 등록한 음성 입력 단축키(창이 없으면 빈 값)
-    // 호출 대기(Issue #126 범위 2). 동의·켜기는 settings.txt 의 listen=on|off(없으면 아직 동의 전), 전체 화면 앱 사용 중 쉬기는 listenFullscreen=listen 이면 끈다.
+    // 호출 대기(Issue #126 범위 2). 켜기는 settings.txt 의 listen=on|off, 동의는 켤 때 남기는 listenConsent=yes(listen=on 도 동의로 본다. listen=off 만 있으면 동의 전), 전체 화면 앱 사용 중 쉬기는 listenFullscreen=listen 이면 끈다.
     // 부르는 이름은 캐릭터 설정의 callnames=(없으면 한글 표시 이름). 사용자 폴더를 쓰지 않는 실행(모의 모드)은 메모리에만 둔다.
     struct Standby {
         std::shared_ptr<standby::Service> svc;  // 임시 폴더를 알 수 없으면 없다
@@ -299,7 +299,10 @@ std::string setListening(const CharacterHost& host, bool on) {
     if (on && sb.svc->names().empty()) return "부르는 이름을 먼저 정해 줘(한글 1~6글자, 쉼표로 최대 3개). 화면 위 '호출' 단추에서 정할 수 있어.";
     { std::lock_guard<std::mutex> lk(sb.m); if (on) sb.consented = true; }
     sb.svc->set(on);
-    if (!host.settings.empty()) characters::writeSetting(host.settings, "listen", on ? "on" : "off");
+    if (!host.settings.empty()) {
+        if (on) characters::writeSetting(host.settings, "listenConsent", "yes");  // 동의는 켤 때만 남긴다(끄기만 해서는 동의가 아니다)
+        characters::writeSetting(host.settings, "listen", on ? "on" : "off");
+    }
     std::printf("호출 대기: %s\n", on ? "켬" : "끔"); std::fflush(stdout);
     return {};
 }
@@ -1356,7 +1359,7 @@ static int run(int argc, char** argv) {
         std::vector<std::string> names = sb->charSettings.empty() ? std::vector<std::string>() : namecall::parseNames(characters::readSetting(sb->charSettings, "callnames"));
         if (names.empty() && !chosen.choose && namecall::validName(chosen.character.name)) names = {chosen.character.name};  // 한글 표시 이름이 기본
         const std::string saved = host->settings.empty() ? std::string() : characters::readSetting(host->settings, "listen");
-        sb->consented = !saved.empty();
+        sb->consented = !host->settings.empty() && standby::consentedAtStart(saved, characters::readSetting(host->settings, "listenConsent"));
         sb->fullscreenPause = host->settings.empty() || characters::readSetting(host->settings, "listenFullscreen") != "listen";
         const std::wstring file = voiceinput::envWide(L"SUZUNE_STANDBY_FILE");
         standby::Service::Deps d;

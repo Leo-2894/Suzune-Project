@@ -43,6 +43,12 @@ int main() {
     CHECK(standby::grammar({"스즈네", "레이"}) == "root ::= \" \"? (\"스즈네\" | \"레이\") [^\\x00]*\n");
     CHECK(standby::hint({"스즈네", "레이"}) == "스즈네, 레이.");
 
+    // 다시 시작할 때의 동의(VO-06): 켠 적(listenConsent=yes, 또는 켜 둔 listen=on)이 있어야 한다. 동의 전에 끄기만 하면(listen=off) 동의가 아니다
+    CHECK(!standby::consentedAtStart("", ""));
+    CHECK(!standby::consentedAtStart("off", ""));  // 동의 전 off → 다시 시작해도 /listen on·단축키는 설명을 먼저 보라고 거절
+    CHECK(standby::consentedAtStart("off", "yes"));  // 켠 뒤에 끈 것
+    CHECK(standby::consentedAtStart("on", ""));
+
     // ---- 말 구간마다 한 번 받아쓰고, 맨 앞이 이름일 때만 호출로 넘긴다. 받아쓴 글은 넘기지 않는다(VO-09) ----
     {
         Pcm p; quiet(p, 600); voice(p, 700); quiet(p, 900); voice(p, 700); quiet(p, 900);
@@ -146,6 +152,26 @@ int main() {
         s.reset();
         CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2) && alive == 0);
         CHECK(empty());
+    }
+    // 받아쓰는 중에 끄거나 캐릭터가 말하기 시작해도 받아쓰기를 끊고 곧바로 마이크를 닫는다(VO-06·VO-09)
+    for (int how = 0; how < 2; ++how) {
+        Pcm p; quiet(p, 600); voice(p, 700); quiet(p, 900);
+        std::atomic<bool> inside{false}; std::atomic<int> alive{0};
+        standby::Service::Deps d;
+        d.open = [&] { return std::make_unique<PcmSource>(p, &alive); };
+        d.transcribe = [&](const fs::path&, const std::vector<std::string>&, std::string&, const std::function<bool()>& stop) {
+            inside = true;
+            for (int i = 0; i < 2000 && !stop(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return std::string("스즈네, 불 꺼 줘.");
+        };
+        std::atomic<int> calls{0};
+        d.heard = [&](const standby::Segment& s) { if (s.match.called) ++calls; };
+        d.temp = tmp;
+        standby::Service s(d); s.names({"스즈네"}); s.set(true);
+        CHECK(within(5000, [&] { return inside.load(); }));
+        if (how == 0) s.set(false); else s.speaking(true);
+        CHECK(within(300, [&] { return alive == 0 && !s.micOpen(); }));
+        CHECK(calls == 0);
     }
 
     { std::error_code ec; fs::remove_all(tmp, ec); }

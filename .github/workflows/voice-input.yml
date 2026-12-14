@@ -238,6 +238,20 @@ jobs:
             }
             "앱 종료 $($sw.ElapsedMilliseconds)ms"
           }
+          # 0) 동의 전에 끄기만 한 상태(listen=off)로 다시 시작: 단축키로 켜지 않고 동의 창을 보라고 거절한다(VO-06)
+          [IO.File]::WriteAllText("$data\settings.txt", "listen=off`n", $utf8)
+          $env:SUZUNE_STANDBY_FILE = $env:STANDBY_CALL
+          $p = Start-Process -FilePath .\build\suzune.exe -ArgumentList '--mock', '--persona=garam', '--port=18767', "--data-dir=$data" -PassThru -RedirectStandardOutput 'off.log' -RedirectStandardError 'off.log.err'
+          for ($i = 0; $i -lt 60 -and (Get-Content -Raw -Encoding UTF8 'off.log' -ErrorAction SilentlyContinue) -notmatch '호출 대기 단축키 Ctrl\+Alt\+L 등록'; $i++) { Start-Sleep -Milliseconds 500 }
+          foreach ($k in 0x11, 0x12, 0x4C) { [W.U]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x4C, 0x12, 0x11) { [W.U]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+          for ($i = 0; $i -lt 20 -and (Get-Content -Raw -Encoding UTF8 'off.log') -notmatch '호출 대기: 처음 한 번은'; $i++) { Start-Sleep -Milliseconds 250 }
+          Start-Sleep -Seconds 2; Close-App $p
+          $off = Get-Content -Raw -Encoding UTF8 'off.log'
+          if ($off -notmatch '호출 대기: 처음 한 번은' -or $off -match '호출 대기: 켬') { $off; throw '동의 전에 끈 상태에서 단축키가 거절되지 않았어' }
+          if ((Get-Content -Raw -Encoding UTF8 "$data\settings.txt") -match 'listenConsent') { throw '동의하지 않았는데 동의가 저장됐어' }
+          '동의 전 off → 다시 시작 → 단축키 거절: 통과'
+          [IO.File]::WriteAllText("$data\settings.txt", "listen=on`n", $utf8)  # 동의하고 켠 상태로 되돌린다
+
           $files = { @(Get-ChildItem -Recurse -File $data | ForEach-Object { $_.FullName + ':' + $_.Length }) }
           $dataBefore = & $files
 
