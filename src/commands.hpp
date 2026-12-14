@@ -422,6 +422,8 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body) {
     for (const std::string head : {"검색", "찾아봐"})
         if (body.compare(0, head.size(), head) == 0 && (body.size() == head.size() || body[head.size()] == ' ')) return searchCommand(provider, ctx, "/search" + body.substr(head.size()));
+    // §3 보완(7702718701) 1: 끝의 시키는 말 바로 앞이 "안·못"이면 실행하지 않는다(승인 칸 없음, 모델 호출 0). 맥락에도 남기지 않는다
+    if (pc::endNegated(body)) return stopped(sys("부정 명령이라 실행하지 않았어."));
     dot::Plan plan = dot::quick(body);
     for (int tries = 0; plan.steps.empty() && tries < 2; ++tries) {  // 형식 오류는 한 번만 다시 묻는다
         ChatResult d;

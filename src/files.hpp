@@ -1,0 +1,626 @@
+#pragma once
+// 열기·찾기·파일 정리와 사용자 폴더 경계(Issue #131 §2·§4).
+// 경계: 경로는 열어 본 핸들의 최종 경로(GetFinalPathNameByHandleW: `..`·8.3·연결 지점·심볼릭 링크를 푼 값)로 판정한다.
+// 실행 직전에 같은 경로를 다시 열어 최종 경로가 찾을 때와 같은지 보고, 이동·이름 바꾸기·복사는 그 핸들로 한다(경로 바꿔치기 방지).
+// 바로 가기(.lnk)는 따라가지 않는다(허용 확장자가 아니라 열지도 않는다). 네트워크 경로는 열어 보지도 않고 거부한다.
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "tasks.hpp"
+
+namespace files {
+
+using pc::Action;
+using pc::Failure;
+
+inline std::wstring wide(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return w;
+}
+inline std::string utf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+inline std::wstring lower(std::wstring s) { if (!s.empty()) CharLowerBuffW(s.data(), static_cast<DWORD>(s.size())); return s; }
+inline std::wstring nfc(const std::wstring& s) {  // 찾기 규칙: 한글은 NFC 로 맞춘 뒤 비교한다
+    if (s.empty()) return s;
+    int n = NormalizeString(NormalizationC, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return s;
+    std::wstring o(static_cast<size_t>(n), L'\0');
+    n = NormalizeString(NormalizationC, s.c_str(), static_cast<int>(s.size()), o.data(), n);
+    if (n <= 0) return s;
+    o.resize(static_cast<size_t>(n));
+    return o;
+}
+inline std::wstring key(const std::wstring& s) { return lower(nfc(s)); }
+inline std::wstring trimW(const std::wstring& s) {
+    const size_t a = s.find_first_not_of(L" \t\r\n\"'"), b = s.find_last_not_of(L" \t\r\n\"'");
+    return a == std::wstring::npos ? std::wstring() : s.substr(a, b - a + 1);
+}
+inline std::wstring baseName(const std::wstring& p) { const size_t s = p.find_last_of(L"\\/"); return s == std::wstring::npos ? p : p.substr(s + 1); }
+inline std::wstring parentOf(const std::wstring& p) { const size_t s = p.find_last_of(L"\\/"); return s == std::wstring::npos ? std::wstring() : p.substr(0, s); }
+inline bool sameW(const std::wstring& a, const std::wstring& b) { return lower(a) == lower(b); }
+
+// §2 허용 확장자(파일 열기). 그 밖은 "지원 안 함"
+inline std::wstring extOf(const std::wstring& name) {
+    const std::wstring b = baseName(name);
+    const size_t d = b.rfind(L'.');
+    return d == std::wstring::npos || d == 0 ? std::wstring() : lower(b.substr(d + 1));
+}
+inline bool allowedExt(const std::wstring& name) {
+    const std::wstring e = extOf(name);
+    for (const wchar_t* k : {L"txt", L"md", L"pdf", L"docx", L"xlsx", L"pptx", L"hwp", L"hwpx", L"csv", L"png", L"jpg", L"jpeg", L"gif", L"bmp", L"webp",
+                             L"mp3", L"wav", L"m4a", L"flac", L"mp4", L"mkv", L"avi", L"mov", L"zip"})
+        if (e == k) return true;
+    return false;
+}
+
+// Windows 에서 쓸 수 없는 이름(파일 정리 규칙). 경로 구분자가 든 이름도 여기서 거부한다
+inline bool validName(const std::wstring& n) {
+    if (n.empty() || n.size() > 255 || n == L"." || n == L"..") return false;
+    for (wchar_t c : n) if (c < 32 || wcschr(L"<>:\"/\\|?*", c)) return false;
+    if (n.back() == L' ' || n.back() == L'.') return false;
+    std::wstring stem = n.substr(0, n.find(L'.'));
+    while (!stem.empty() && stem.back() == L' ') stem.pop_back();
+    stem = lower(stem);
+    for (const wchar_t* r : {L"con", L"prn", L"aux", L"nul", L"com1", L"com2", L"com3", L"com4", L"com5", L"com6", L"com7", L"com8", L"com9",
+                             L"lpt1", L"lpt2", L"lpt3", L"lpt4", L"lpt5", L"lpt6", L"lpt7", L"lpt8", L"lpt9", L"conin$", L"conout$"})
+        if (stem == r) return false;
+    return true;
+}
+
+// 로컬에 없는 OneDrive 파일(온라인 전용): 열기만 하고 복사·이동은 "지원 안 함"
+inline bool onlineOnly(DWORD a) { return (a & (0x00400000 /*RECALL_ON_DATA_ACCESS*/ | 0x00040000 /*RECALL_ON_OPEN*/ | FILE_ATTRIBUTE_OFFLINE)) != 0; }
+
+// §2 웹 주소: http·https 만. 해석한 뒤 다시 조립한 값만 쓴다(빈칸·따옴표·꺾쇠·역슬래시·사용자 정보·비ASCII 호스트는 거부). 실패면 빈 문자열
+inline std::string normalUrl(std::string s) {
+    const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    s = s.substr(a, b - a + 1);
+    std::string low = s;
+    for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    std::string scheme;
+    if (low.compare(0, 7, "http://") == 0) scheme = "http";
+    else if (low.compare(0, 8, "https://") == 0) scheme = "https";
+    else if (low.find("://") == std::string::npos && low.find(':') == std::string::npos && !low.empty() && std::isalnum(static_cast<unsigned char>(low[0])) && low.find('.') != std::string::npos) {
+        scheme = "https"; s = "https://" + s; low = "https://" + low;  // "youtube.com" 처럼 주소만 쓴 경우
+    } else return {};
+    const size_t start = scheme.size() + 3;
+    for (unsigned char c : s) if (c <= 0x20 || c == 0x7F || std::string("\"'<>\\`{}|^").find(static_cast<char>(c)) != std::string::npos) return {};
+    const size_t end = (std::min)(s.find_first_of("/?#", start), s.size());
+    std::string host = low.substr(start, end - start), port;
+    if (host.find('@') != std::string::npos) return {};
+    if (const size_t colon = host.find(':'); colon != std::string::npos) {
+        port = host.substr(colon + 1); host.resize(colon);
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos || std::stoi(port) > 65535) return {};
+    }
+    if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != std::string::npos || host.front() == '-' || host.front() == '.' || host.back() == '-') return {};
+    std::string rest;
+    static const char* hex = "0123456789ABCDEF";
+    for (size_t i = end; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        const bool pct = c == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) && std::isxdigit(static_cast<unsigned char>(s[i + 2]));
+        if (c >= 0x80 || (c == '%' && !pct)) { rest += '%'; rest += hex[c >> 4]; rest += hex[c & 15]; }
+        else rest += static_cast<char>(c);
+    }
+    return scheme + "://" + host + (port.empty() ? "" : ":" + port) + rest;
+}
+
+struct Handle {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    Handle() = default;
+    explicit Handle(HANDLE x) : h(x) {}
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+    Handle(Handle&& o) noexcept : h(o.h) { o.h = INVALID_HANDLE_VALUE; }
+    Handle& operator=(Handle&& o) noexcept { if (this != &o) { if (ok()) CloseHandle(h); h = o.h; o.h = INVALID_HANDLE_VALUE; } return *this; }
+    ~Handle() { if (ok()) CloseHandle(h); }
+    bool ok() const { return h != INVALID_HANDLE_VALUE; }
+};
+// 폴더 돌기에 넣고 들어갈 항목인가: 숨김·시스템은 빼고, 재분석 지점은 클라우드 파일 태그(IO_REPARSE_TAG_CLOUD 계열, OneDrive)만 넣는다.
+// 연결 지점·심볼릭 링크와 모르는 재분석 종류는 §4 밖으로 이어질 수 있어 뺀다. 태그는 목록 읽기 값(dwReserved0)이라 파일 내용을 읽지 않는다
+inline bool walkable(DWORD attrs, DWORD tag) {
+    if (attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) return false;
+    return !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) || (tag & ~0x0000F000u) == 0x9000001Au;
+}
+// 연결 지점·심볼릭 링크는 따라간다(최종 경로로 판정하려고). 폴더도 열린다
+inline Handle openPath(const std::wstring& p, DWORD access, DWORD share) {
+    return Handle(CreateFileW(p.c_str(), access, share, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+}
+inline std::wstring finalPath(HANDLE h) {
+    std::wstring b(1024, L'\0');
+    DWORD n = GetFinalPathNameByHandleW(h, b.data(), static_cast<DWORD>(b.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (n >= b.size()) { b.resize(n + 1); n = GetFinalPathNameByHandleW(h, b.data(), static_cast<DWORD>(b.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS); }
+    if (n == 0 || n >= b.size()) return {};
+    b.resize(n);
+    if (b.compare(0, 8, L"\\\\?\\UNC\\") == 0) return L"\\\\" + b.substr(8);  // 네트워크
+    if (b.compare(0, 4, L"\\\\?\\") == 0) b = b.substr(4);
+    while (b.size() > 3 && b.back() == L'\\') b.pop_back();
+    return b;
+}
+inline bool under(const std::wstring& p, const std::wstring& root) {
+    const std::wstring a = lower(p), r = lower(root);
+    if (a == r) return true;
+    if (a.size() <= r.size() || a.compare(0, r.size(), r) != 0) return false;
+    return r.back() == L'\\' || a[r.size()] == L'\\';
+}
+inline bool network(const std::wstring& p) { return p.size() >= 2 && (p[0] == L'\\' || p[0] == L'/') && (p[1] == L'\\' || p[1] == L'/'); }
+
+enum class Where { Inside, Root, Outside, Denied, Hidden, Missing };
+struct Spot { Where where = Where::Missing; std::wstring path; DWORD attrs = 0; FILETIME written{}; unsigned long long size = 0; size_t root = 0; };
+
+struct Root { std::vector<std::wstring> names; std::wstring path; };  // 허용 폴더와 그 이름(바탕화면·문서 …)
+
+inline pc::Found refuse(Where w, const char* what = "그 파일") {
+    switch (w) {
+        case Where::Outside: return {Failure::NoPermission, "허용 폴더(바탕화면·문서·다운로드·사진·음악·동영상·OneDrive) 밖이라 하지 않아.", {}};
+        case Where::Denied: return {Failure::NoPermission, "시스템·앱 데이터 폴더라 하지 않아.", {}};
+        case Where::Hidden: return {Failure::NoPermission, "숨김·시스템 파일이라 하지 않아.", {}};
+        case Where::Root: return {Failure::NoPermission, "허용 폴더 자체는 옮기거나 이름을 바꾸지 않아.", {}};
+        default: return {Failure::NoTarget, std::string(what) + "을 찾지 못했어.", {}};
+    }
+}
+
+// 실제 열기. exe 가 비면 기본 앱(폴더는 탐색기), 있으면 그 브라우저에 `-- "주소"` 로 넘긴다
+inline bool shellOpen(const std::wstring& target, const std::wstring& exe) {
+    SHELLEXECUTEINFOW s{sizeof s};
+    s.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    s.lpVerb = L"open";
+    s.nShow = SW_SHOWNORMAL;
+    const std::wstring args = L"-- \"" + target + L"\"";
+    if (exe.empty()) s.lpFile = target.c_str();
+    else { s.lpFile = exe.c_str(); s.lpParameters = args.c_str(); }
+    return ShellExecuteExW(&s) != FALSE;
+}
+// 설치된 브라우저(App Paths 등록). 없으면 빈 값
+inline std::wstring installedBrowser(const std::wstring& exeName) {
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t b[MAX_PATH * 2]; DWORD n = sizeof b;
+        const std::wstring k = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exeName;
+        if (RegGetValueW(hive, k.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, b, &n) == ERROR_SUCCESS && GetFileAttributesW(b) != INVALID_FILE_ATTRIBUTES) return b;
+    }
+    return {};
+}
+
+constexpr size_t kMaxFound = 10;  // 찾기 규칙: 최근 수정순 최대 10개
+constexpr const char* kShowOnly = "show";  // 결과가 하나인 찾기의 대상 표시: 실행하면 열지 않고 경로만 알린다
+
+struct FileExecutor : pc::Executor {
+    FileExecutor(std::shared_ptr<pc::Executor> b, std::vector<Root> roots, std::vector<std::wstring> deny) : base(b ? std::move(b) : std::make_shared<pc::Executor>()) {
+        for (Root& r : roots) {  // 옮겨진 알려진 폴더도 실제 위치로 쓴다. 없는 폴더는 뺀다
+            Handle h = openPath(r.path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+            if (!h.ok()) continue;
+            r.path = finalPath(h.h);
+            if (!r.path.empty() && !network(r.path)) roots_.push_back(r);
+        }
+        for (const std::wstring& d : deny) {
+            Handle h = openPath(d, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+            deny_.push_back(h.ok() ? finalPath(h.h) : d);
+        }
+    }
+    std::shared_ptr<pc::Executor> base;
+    std::function<bool(const std::wstring& target, const std::wstring& exe)> open = shellOpen;
+    std::function<std::wstring(const std::wstring& exeName)> browser = installedBrowser;
+    std::function<DWORD(const std::wstring& path, DWORD attrs)> attrsOf = [](const std::wstring&, DWORD a) { return a; };  // 시험용: 온라인 전용 흉내
+    size_t walkLimit = 50000;
+
+    static bool mine(Action a) {
+        return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir;
+    }
+    bool supports(Action a) const override { return mine(a) || base->supports(a); }
+    const std::vector<Root>& roots() const { return roots_; }
+
+    // 있는 대상의 최종 경로와 경계 판정
+    Spot spot(const std::wstring& p) const {
+        Spot s;
+        if (p.empty() || network(p)) { s.where = p.empty() ? Where::Missing : Where::Outside; return s; }
+        Handle h = openPath(p, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        if (!h.ok()) return s;
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(h.h, &info)) return s;
+        s.path = finalPath(h.h);
+        s.attrs = attrsOf(s.path, info.dwFileAttributes);
+        s.written = info.ftLastWriteTime;
+        s.size = (static_cast<unsigned long long>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        s.where = judge(s.path, &s.root);
+        return s;
+    }
+    Where judge(const std::wstring& p, size_t* rootAt = nullptr) const {
+        if (p.empty() || network(p)) return Where::Outside;
+        for (const std::wstring& d : deny_) if (under(p, d)) return Where::Denied;
+        size_t best = roots_.size();
+        for (size_t i = 0; i < roots_.size(); ++i) if (under(p, roots_[i].path) && (best == roots_.size() || roots_[i].path.size() > roots_[best].path.size())) best = i;
+        if (best == roots_.size()) return Where::Outside;
+        if (rootAt) *rootAt = best;
+        const std::wstring& r = roots_[best].path;
+        if (sameW(p, r)) return Where::Root;
+        for (size_t i = r.size() + 1; i <= p.size(); ++i) {  // 뿌리 아래의 모든 단계가 숨김·시스템이 아니어야 한다
+            if (i < p.size() && p[i] != L'\\') continue;
+            const DWORD a = GetFileAttributesW(p.substr(0, i).c_str());
+            if (a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) return Where::Hidden;
+        }
+        return Where::Inside;
+    }
+
+    // 사용자 글을 경로 후보로: 절대 경로, "문서\a.txt"처럼 허용 폴더 이름으로 시작하는 경로, 허용 폴더 이름 자체, 아니면 이름으로 찾기(정확히 같은 이름)
+    std::vector<std::wstring> paths(const std::wstring& raw, bool dirs, bool files) const {
+        const std::wstring w = trimW(raw);
+        if (w.empty()) return {};
+        if (network(w) || (w.size() >= 2 && w[1] == L':')) return {w};
+        const size_t sep = w.find_first_of(L"\\/");
+        const std::wstring head = key(trimW(w.substr(0, sep)));
+        for (const Root& r : roots_)
+            for (const std::wstring& n : r.names)
+                if (key(n) == head) return {sep == std::wstring::npos ? r.path : r.path + L"\\" + w.substr(sep + 1)};
+        if (sep != std::wstring::npos) return {};
+        std::vector<std::wstring> out;
+        walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) {
+            const bool dir = (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if ((dir ? dirs : files) && key(d.cFileName) == key(w)) out.push_back(p);
+        });
+        return out;
+    }
+    // 허용 폴더 안을 돈다. 숨김·시스템 항목과, 클라우드 파일이 아닌 재분석 지점(연결 지점·링크 등)은 넣지도 들어가지도 않는다
+    void walk(const std::function<void(const std::wstring&, const WIN32_FIND_DATAW&)>& f) const {
+        size_t seen = 0;
+        for (const Root& r : roots_) {
+            std::vector<std::pair<std::wstring, int>> todo{{r.path, 0}};
+            while (!todo.empty() && seen < walkLimit) {
+                const auto [dir, depth] = todo.back(); todo.pop_back();
+                WIN32_FIND_DATAW d;
+                HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &d, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+                if (h == INVALID_HANDLE_VALUE) continue;
+                do {
+                    if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
+                    if (!walkable(d.dwFileAttributes, d.dwReserved0)) continue;
+                    if (++seen > walkLimit) break;
+                    const std::wstring p = dir + L"\\" + d.cFileName;
+                    f(p, d);
+                    if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && depth < 16) todo.push_back({p, depth + 1});
+                } while (FindNextFileW(h, &d));
+                FindClose(h);
+            }
+        }
+    }
+    std::wstring shown(const Spot& s) const {  // "a.txt · 문서\폴더" (허용 폴더 이름으로 줄인 위치)
+        const Root& r = roots_[s.root];
+        std::wstring where = r.names.empty() ? r.path : r.names[0];
+        const std::wstring dir = parentOf(s.path);
+        if (dir.size() > r.path.size()) where += dir.substr(r.path.size());
+        return baseName(s.path) + L" · " + where;
+    }
+    static pc::Target target(const std::wstring& label, const std::wstring& path, const std::wstring& to = {}, bool overwrite = false) {
+        pc::Target t{utf8(label), utf8(path), "", 0, 0};
+        t.to = utf8(to); t.overwrite = overwrite;
+        return t;
+    }
+
+    pc::Found find(Action a, const std::string& words) override {
+        if (!mine(a)) return base->find(a, words);
+        const std::wstring w = wide(words);
+        switch (a) {
+            case Action::OpenUrl: return findUrl(w);
+            case Action::FindFile: case Action::FindRecent: return findList(a == Action::FindRecent ? std::wstring() : trimW(w));
+            case Action::OpenFile: case Action::OpenFolder: return findOpen(a == Action::OpenFolder, w);
+            case Action::FileMkdir: return findMkdir(w);
+            default: return findMove(a, w);
+        }
+    }
+
+    pc::Found findUrl(const std::wstring& w) const {
+        std::wstring exe, label, url = w;
+        if (const size_t gt = w.find(L'>'); gt != std::wstring::npos) {
+            const std::wstring who = key(trimW(w.substr(0, gt)));
+            url = w.substr(gt + 1);
+            const wchar_t* file = nullptr;
+            for (const auto& b : {std::pair<const wchar_t*, const wchar_t*>{L"크롬|chrome|구글크롬", L"chrome.exe"}, {L"엣지|edge|msedge|마이크로소프트엣지", L"msedge.exe"},
+                                  {L"파이어폭스|firefox", L"firefox.exe"}, {L"웨일|whale|네이버웨일", L"whale.exe"}}) {
+                std::wstring names = std::wstring(L"|") + b.first + L"|", w2 = who;
+                w2.erase(std::remove(w2.begin(), w2.end(), L' '), w2.end());
+                if (names.find(L"|" + w2 + L"|") != std::wstring::npos) file = b.second;
+            }
+            if (!file) return {Failure::Unsupported, "크롬·엣지·파이어폭스·웨일만 골라 열 수 있어.", {}};
+            exe = browser(file);
+            if (exe.empty()) return {Failure::NoTarget, "그 브라우저가 이 PC에 없어.", {}};
+            label = L" · " + trimW(w.substr(0, gt));
+        }
+        const std::string u = normalUrl(utf8(trimW(url)));
+        if (u.empty()) return {Failure::Unsupported, "http·https 주소만 열어.", {}};
+        pc::Target t{u + utf8(label), u, utf8(exe), 0, 0};
+        return {Failure::None, "", {t}};
+    }
+
+    pc::Found findList(const std::wstring& name) const {
+        struct Hit { std::wstring path; FILETIME t; };
+        std::vector<Hit> hits;
+        const std::wstring k = key(name);
+        walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) {
+            if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return;
+            if (k.empty() || key(d.cFileName).find(k) != std::wstring::npos) hits.push_back({p, d.ftLastWriteTime});  // 이름 부분 일치, 대소문자 무시. 내용은 찾지 않는다
+        });
+        if (hits.empty()) return {Failure::NoTarget, k.empty() ? "허용 폴더에 파일이 없어." : "그 이름의 파일을 찾지 못했어.", {}};
+        std::sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) { return CompareFileTime(&x.t, &y.t) > 0; });
+        pc::Found f;
+        for (const Hit& h : hits) {
+            if (f.items.size() == kMaxFound) break;
+            const Spot s = spot(h.path);
+            if (s.where == Where::Inside) f.items.push_back(target(shown(s), s.path));
+        }
+        if (f.items.empty()) return {Failure::NoTarget, "그 이름의 파일을 찾지 못했어.", {}};
+        if (hits.size() > kMaxFound) f.why = "더 있어(" + std::to_string(hits.size() - kMaxFound) + "개)";
+        if (f.items.size() == 1 && hits.size() == 1) f.items[0].to = kShowOnly;  // 하나면 열지 않고 경로만 보인다(#131 ③ 해석 (나), issuecomment-7703270084)
+        return f;
+    }
+
+    pc::Found findOpen(bool folder, const std::wstring& w) const {
+        pc::Found f;
+        Where worst = Where::Missing;
+        bool wrongExt = false;
+        for (const std::wstring& p : paths(w, folder, !folder)) {
+            const Spot s = spot(p);
+            if (s.where != Where::Inside && !(folder && s.where == Where::Root)) { if (s.where != Where::Missing) worst = s.where; continue; }
+            if (((s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) != folder) continue;
+            if (!folder && !allowedExt(s.path)) { wrongExt = true; continue; }
+            f.items.push_back(target(s.where == Where::Root ? roots_[s.root].names[0] : shown(s), s.path));
+        }
+        if (!f.items.empty()) return f;
+        if (worst != Where::Missing) return refuse(worst);
+        if (wrongExt) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖).", {}};
+        return refuse(Where::Missing, folder ? "그 폴더" : "그 파일");
+    }
+
+    pc::Found findMkdir(const std::wstring& w) const {
+        const size_t gt = w.find(L'>');
+        if (gt == std::wstring::npos) return {Failure::NoTarget, "어느 폴더 안에 만들지 같이 알려 줘. 예: 문서 > 새 폴더", {}};
+        const std::wstring name = trimW(w.substr(gt + 1));
+        if (!validName(name)) return {Failure::Unsupported, "Windows에서 쓸 수 없는 이름이야.", {}};
+        pc::Found f;
+        Where worst = Where::Missing;
+        for (const std::wstring& p : paths(w.substr(0, gt), true, false)) {
+            const Spot s = spot(p);
+            if (s.where != Where::Inside && s.where != Where::Root) { if (s.where != Where::Missing) worst = s.where; continue; }
+            if (!(s.attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            const std::wstring to = s.path + L"\\" + name;
+            if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) return {Failure::Unsupported, "같은 이름이 이미 있어.", {}};
+            f.items.push_back(target(name + L" · " + (s.where == Where::Root ? roots_[s.root].names[0] : shown(s)), s.path, to));
+        }
+        if (f.items.empty()) return worst != Where::Missing ? refuse(worst) : refuse(Where::Missing, "그 폴더");
+        return f;
+    }
+
+    // 복사·이동: "원본 > 대상 폴더", 이름 바꾸기: "원본 > 새 이름"
+    pc::Found findMove(Action a, const std::wstring& w) const {
+        const size_t gt = w.find(L'>');
+        if (gt == std::wstring::npos) return {Failure::NoTarget, a == Action::FileRename ? "새 이름을 같이 알려 줘. 예: a.txt > b.txt" : "어디로 옮길지 같이 알려 줘. 예: a.txt > 문서", {}};
+        const std::wstring from = w.substr(0, gt), to = trimW(w.substr(gt + 1));
+        if (a == Action::FileRename && !validName(to)) return {Failure::Unsupported, "Windows에서 쓸 수 없는 이름이야.", {}};
+        pc::Found f;
+        Where worst = Where::Missing;
+        std::string why;
+        for (const std::wstring& p : paths(from, a != Action::FileCopy, true)) {
+            const Spot s = spot(p);
+            if (s.where != Where::Inside) { if (s.where != Where::Missing) worst = s.where; continue; }
+            const bool dir = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (a == Action::FileCopy && dir) { why = "폴더 복사는 아직 못 해."; continue; }
+            if (a != Action::FileRename && onlineOnly(s.attrs)) { why = "온라인 전용 파일이라 복사·이동하지 않아. 열기만 할 수 있어."; continue; }
+            std::vector<std::wstring> dests;
+            if (a == Action::FileRename) dests.push_back(parentOf(s.path));
+            else dests = paths(to, true, false);
+            for (const std::wstring& dp : dests) {
+                const Spot d = spot(dp);
+                if (d.where != Where::Inside && d.where != Where::Root) { if (d.where != Where::Missing) worst = d.where; continue; }
+                if (!(d.attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (dir && under(d.path, s.path)) { why = "폴더를 그 안으로 옮길 수 없어."; continue; }
+                const std::wstring dest = d.path + L"\\" + (a == Action::FileRename ? to : baseName(s.path));
+                if (sameW(dest, s.path)) { why = "이미 그 자리에 있어."; continue; }
+                bool overwrite = false;
+                const DWORD da = GetFileAttributesW(dest.c_str());
+                if (da != INVALID_FILE_ATTRIBUTES) {
+                    if ((da & FILE_ATTRIBUTE_DIRECTORY) || dir) { why = "같은 이름 폴더가 있어 합치지 않아."; continue; }
+                    const Spot e = spot(dest);
+                    if (e.where != Where::Inside) { worst = e.where == Where::Missing ? Where::Denied : e.where; continue; }
+                    overwrite = true;  // 같은 이름 파일: 덮어쓰기 승인을 받는다
+                }
+                const std::wstring place = d.where == Where::Root ? roots_[d.root].names[0] : shown(d);
+                f.items.push_back(target(shown(s) + L" → " + (a == Action::FileRename ? to : place) + (overwrite ? L" (같은 이름 파일 덮어쓰기)" : L""), s.path, dest, overwrite));
+            }
+        }
+        if (!f.items.empty()) return f;
+        if (worst != Where::Missing) return refuse(worst);
+        if (!why.empty()) return {Failure::Unsupported, why, {}};
+        return refuse(Where::Missing);
+    }
+
+    // ---- 실행: 같은 경로를 다시 열어 최종 경로가 찾을 때와 같아야 한다 ----
+    pc::Done run(Action a, const pc::Target& t) override {
+        if (!mine(a)) return base->run(a, t);
+        if (a == Action::OpenUrl) {
+            const std::string u = normalUrl(t.path);
+            if (u.empty() || u != t.path) return {Failure::NoTarget, "주소를 다시 확인하지 못해 열지 않았어."};
+            if (!open(wide(u), wide(t.title))) return {Failure::ExecFailed, "주소를 열지 못했어."};
+            return {Failure::None, "열었어: " + u};
+        }
+        const std::wstring p = wide(t.path);
+        if (a == Action::FileMkdir) return mkdir(p, wide(t.to));
+        if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
+        if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
+        const Spot s = spot(p);
+        const bool folder = a == Action::OpenFolder;
+        if (!sameW(s.path, p) || !(s.where == Where::Inside || (folder && s.where == Where::Root))) return changed(s);
+        if (t.to == kShowOnly) return {Failure::None, "찾았어: " + utf8(s.path)};
+        if (!folder && !allowedExt(s.path)) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖): " + utf8(s.path)};
+        if (!open(s.path, L"")) return {Failure::ExecFailed, "열지 못했어."};
+        return {Failure::None, "열었어: " + utf8(s.path)};
+    }
+
+    pc::Done changed(const Spot& s) const {
+        if (s.where == Where::Missing) return {Failure::NoTarget, "대상을 다시 찾지 못해 하지 않았어."};
+        if (s.where != Where::Inside && s.where != Where::Root) return {Failure::NoPermission, refuse(s.where).why};
+        return {Failure::NoTarget, "대상 경로가 바뀌어 하지 않았어. 다시 시켜 줘."};
+    }
+    static pc::Done busy(DWORD e, const char* what) {
+        if (e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION || e == ERROR_ACCESS_DENIED) return {Failure::ExecFailed, "다른 앱이 쓰는 중이라 하지 못했어."};
+        return {Failure::ExecFailed, std::string(what) + " 못했어(오류 " + std::to_string(e) + ")."};
+    }
+    // 대상 폴더를 열어 잡아 둔다(지우거나 이름을 바꿀 수 없게). 최종 경로가 dir 과 같고 경계 안이어야 한다
+    Handle holdDir(const std::wstring& dir) const {
+        Handle h = openPath(dir, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        if (!h.ok()) return h;
+        const std::wstring f = finalPath(h.h);
+        const Where w = judge(f);
+        if (!sameW(f, dir) || (w != Where::Inside && w != Where::Root)) return Handle();
+        return h;
+    }
+    static bool renameTo(HANDLE h, const std::wstring& to, bool replace) {
+        std::vector<unsigned char> buf(sizeof(FILE_RENAME_INFO) + to.size() * sizeof(wchar_t));
+        auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
+        info->ReplaceIfExists = replace ? TRUE : FALSE;
+        info->RootDirectory = nullptr;
+        info->FileNameLength = static_cast<DWORD>(to.size() * sizeof(wchar_t));
+        memcpy(info->FileName, to.c_str(), to.size() * sizeof(wchar_t));
+        return SetFileInformationByHandle(h, FileRenameInfo, info, static_cast<DWORD>(buf.size())) != FALSE;
+    }
+    // 읽기 전용 파일도 지운다(복사본·다른 드라이브 이동의 원본은 원본 속성을 따른다). 오래된 Windows 는 보통 지우기로
+    static bool dropFile(HANDLE h) {
+        FILE_DISPOSITION_INFO_EX x{FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE};
+        if (SetFileInformationByHandle(h, FileDispositionInfoEx, &x, sizeof x)) return true;
+        FILE_DISPOSITION_INFO d{TRUE}; return SetFileInformationByHandle(h, FileDispositionInfo, &d, sizeof d) != FALSE;
+    }
+    // path 가 지금도 info 와 같은 파일인가(볼륨 일련번호·파일 번호)
+    static bool sameFile(const std::wstring& path, const BY_HANDLE_FILE_INFORMATION& info) {
+        Handle h = openPath(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        BY_HANDLE_FILE_INFORMATION n{};
+        return h.ok() && GetFileInformationByHandle(h.h, &n) && n.dwVolumeSerialNumber == info.dwVolumeSerialNumber &&
+               n.nFileIndexHigh == info.nFileIndexHigh && n.nFileIndexLow == info.nFileIndexLow;
+    }
+    // 실행 중에 같은 이름이 새로 생겼는가(승인받지 않은 덮어쓰기는 하지 않는다)
+    pc::Done destCheck(const std::wstring& to, bool overwrite) const {
+        const DWORD da = GetFileAttributesW(to.c_str());
+        if (da == INVALID_FILE_ATTRIBUTES) return {};
+        if (da & FILE_ATTRIBUTE_DIRECTORY) return {Failure::Unsupported, "같은 이름 폴더가 있어 합치지 않아."};
+        if (!overwrite) return {Failure::ExecFailed, "그사이 같은 이름 파일이 생겨서 하지 않았어. 다시 시켜 줘."};
+        if (spot(to).where != Where::Inside) return {Failure::NoPermission, "덮어쓸 파일이 허용 범위 밖이라 하지 않았어."};
+        return {};
+    }
+
+    pc::Done move(const std::wstring& from, const std::wstring& to, bool overwrite) {
+        Handle h = openPath(from, DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        if (!h.ok()) { const DWORD e = GetLastError(); return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? changed(Spot{}) : busy(e, "옮기지"); }
+        const std::wstring now = finalPath(h.h);
+        if (!sameW(now, from) || judge(now) != Where::Inside) return changed(spot(from));
+        BY_HANDLE_FILE_INFORMATION info{};
+        GetFileInformationByHandle(h.h, &info);
+        if (onlineOnly(attrsOf(now, info.dwFileAttributes)) && !sameW(parentOf(from), parentOf(to))) return {Failure::Unsupported, "온라인 전용 파일이라 옮기지 않아."};
+        Handle dir = holdDir(parentOf(to));
+        if (!dir.ok()) return {Failure::NoPermission, "옮길 폴더를 다시 확인하지 못해 하지 않았어."};
+        if (pc::Done d = destCheck(to, overwrite); d.fail != Failure::None) return d;
+        if (!renameTo(h.h, to, overwrite)) {
+            const DWORD e = GetLastError();
+            if (e != ERROR_NOT_SAME_DEVICE) return busy(e, "옮기지");
+            if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return {Failure::Unsupported, "다른 드라이브로 폴더를 옮기는 건 아직 못 해."};
+            h = Handle();  // 다른 드라이브: 복사한 뒤 원본을 지운다(원본은 다시 열어 같은 파일인지 본다)
+            pc::Done c = copy(from, to, overwrite);
+            if (c.fail != Failure::None) return c;
+            Handle again = openPath(from, DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ);
+            if (!again.ok() || !sameW(finalPath(again.h), from) || !dropFile(again.h)) return {Failure::VerifyFailed, "복사는 했지만 원본을 지우지 못했어. 원본: " + utf8(from) + "\n사본: " + utf8(to)};
+            return {Failure::None, "원래 경로: " + utf8(from) + "\n새 경로: " + utf8(to)};
+        }
+        const std::wstring after = finalPath(h.h);
+        if (!sameW(after, to) || judge(after) != Where::Inside) return {Failure::VerifyFailed, "옮긴 위치를 확인하지 못했어: " + utf8(after)};
+        return {Failure::None, "원래 경로: " + utf8(from) + "\n새 경로: " + utf8(after)};
+    }
+
+    pc::Done copy(const std::wstring& from, const std::wstring& to, bool overwrite) {
+        Handle src = openPath(from, GENERIC_READ, FILE_SHARE_READ);
+        if (!src.ok()) { const DWORD e = GetLastError(); return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? changed(Spot{}) : busy(e, "복사하지"); }
+        const std::wstring now = finalPath(src.h);
+        if (!sameW(now, from) || judge(now) != Where::Inside) return changed(spot(from));
+        BY_HANDLE_FILE_INFORMATION info{};
+        GetFileInformationByHandle(src.h, &info);
+        if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return {Failure::Unsupported, "폴더 복사는 아직 못 해."};
+        if (onlineOnly(attrsOf(now, info.dwFileAttributes))) return {Failure::Unsupported, "온라인 전용 파일이라 복사하지 않아."};
+        Handle dir = holdDir(parentOf(to));
+        if (!dir.ok()) return {Failure::NoPermission, "복사할 폴더를 다시 확인하지 못해 하지 않았어."};
+        if (pc::Done d = destCheck(to, overwrite); d.fail != Failure::None) return d;
+        // 임시 파일에 다 복사한 뒤 이름을 바꾼다(덮어쓰기면 그때 바꿔 넣는다). 중간에 실패하면 임시 파일만 지운다.
+        // CopyFile2 는 대체 스트림(인터넷에서 받은 파일 표시 Zone.Identifier)·속성·EFS 암호화를 함께 옮긴다(PR #135 R1 F3).
+        // 원본은 경로로 다시 열리지만, 위 핸들이 지우기·쓰기 공유 없이 잡혀 있어 그사이 바뀌거나 옮겨지지 않고, 복사 뒤 같은 파일인지 다시 본다
+        const std::wstring tmp = parentOf(to) + L"\\.~suzune-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".tmp";
+        COPYFILE2_EXTENDED_PARAMETERS cp{sizeof cp, COPY_FILE_FAIL_IF_EXISTS, nullptr, nullptr, nullptr};
+        if (const HRESULT hr = CopyFile2(now.c_str(), tmp.c_str(), &cp); FAILED(hr)) {
+            const DWORD e = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : static_cast<DWORD>(hr);
+            return e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::ExecFailed, "임시 파일 이름이 겹쳐 하지 않았어. 다시 시켜 줘."} : busy(e, "복사하지");
+        }
+        // 임시 파일은 연결을 따라가지 않고 연다: 그사이 링크로 바뀌었으면 밖의 파일을 옮기거나 지우지 않는다
+        Handle out(CreateFileW(tmp.c_str(), DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!out.ok()) return busy(GetLastError(), "복사하지");
+        BY_HANDLE_FILE_INFORMATION oi{};
+        if (!GetFileInformationByHandle(out.h, &oi) || (oi.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+            return {Failure::NoPermission, "복사한 임시 파일이 바뀌어 하지 않았어."};
+        if (!sameW(parentOf(finalPath(out.h)), parentOf(to))) { dropFile(out.h); return {Failure::NoPermission, "복사할 폴더가 바뀌어 하지 않았어."}; }
+        if (!sameFile(now, info)) { dropFile(out.h); return {Failure::NoTarget, "복사하는 사이 원본이 바뀌어 하지 않았어. 다시 시켜 줘."}; }
+        if (oi.nFileSizeHigh != info.nFileSizeHigh || oi.nFileSizeLow != info.nFileSizeLow) { dropFile(out.h); return {Failure::VerifyFailed, "복사한 크기가 원본과 달라 지웠어."}; }
+        if (!renameTo(out.h, to, overwrite)) { const DWORD e = GetLastError(); dropFile(out.h); return e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::ExecFailed, "그사이 같은 이름 파일이 생겨서 하지 않았어."} : busy(e, "복사하지"); }
+        const std::wstring after = finalPath(out.h);
+        if (!sameW(after, to)) return {Failure::VerifyFailed, "복사한 위치를 확인하지 못했어: " + utf8(after)};
+        return {Failure::None, "원래 경로: " + utf8(from) + "\n새 경로: " + utf8(after)};
+    }
+
+    pc::Done mkdir(const std::wstring& parent, const std::wstring& to) {
+        Handle dir = holdDir(parent);
+        if (!dir.ok() || !sameW(parentOf(to), parent)) return {Failure::NoPermission, "만들 폴더 위치를 다시 확인하지 못해 하지 않았어."};
+        if (!CreateDirectoryW(to.c_str(), nullptr)) {
+            const DWORD e = GetLastError();
+            return e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::Unsupported, "같은 이름이 이미 있어."} : busy(e, "폴더를 만들지");
+        }
+        const Spot s = spot(to);
+        if (!sameW(s.path, to) || s.where != Where::Inside || !(s.attrs & FILE_ATTRIBUTE_DIRECTORY)) return {Failure::VerifyFailed, "만든 폴더를 확인하지 못했어."};
+        return {Failure::None, "새 폴더: " + utf8(s.path)};
+    }
+
+private:
+    std::vector<Root> roots_;
+    std::vector<std::wstring> deny_;
+};
+
+inline std::wstring knownFolder(const KNOWNFOLDERID& id) {
+    PWSTR p = nullptr;
+    if (FAILED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &p))) return {};
+    std::wstring out(p);
+    CoTaskMemFree(p);
+    return out;
+}
+// §4 허용 위치: 현재 사용자의 알려진 폴더(옮겨져 있으면 실제 위치)와 OneDrive 루트. 막는 곳: 시스템 폴더, AppData, 스즈네 데이터 폴더
+inline std::shared_ptr<FileExecutor> userFiles(std::shared_ptr<pc::Executor> base, const std::wstring& dataDir) {
+    std::vector<Root> roots = {
+        {{L"바탕화면", L"바탕 화면", L"desktop"}, knownFolder(FOLDERID_Desktop)},
+        {{L"문서", L"내 문서", L"documents"}, knownFolder(FOLDERID_Documents)},
+        {{L"다운로드", L"downloads"}, knownFolder(FOLDERID_Downloads)},
+        {{L"사진", L"그림", L"pictures"}, knownFolder(FOLDERID_Pictures)},
+        {{L"음악", L"music"}, knownFolder(FOLDERID_Music)},
+        {{L"동영상", L"비디오", L"videos"}, knownFolder(FOLDERID_Videos)},
+        {{L"OneDrive", L"원드라이브"}, knownFolder(FOLDERID_SkyDrive)},
+    };
+    std::vector<std::wstring> deny;
+    for (const KNOWNFOLDERID* id : {&FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData, &FOLDERID_RoamingAppData, &FOLDERID_LocalAppData, &FOLDERID_LocalAppDataLow})
+        if (std::wstring p = knownFolder(*id); !p.empty()) deny.push_back(p);
+    if (std::wstring home = knownFolder(FOLDERID_Profile); !home.empty()) deny.push_back(home + L"\\AppData");
+    if (!dataDir.empty()) deny.push_back(dataDir);
+    return std::make_shared<FileExecutor>(std::move(base), std::move(roots), std::move(deny));
+}
+
+}  // namespace files
