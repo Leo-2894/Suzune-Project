@@ -131,6 +131,10 @@ struct CommandContext {
     bool restarting = false;  // 다시 시작하기로 했다(mu 로 보호). 더 입력을 받지 않는다
     pc::TaskBook tasks;       // PC 작업과 승인(Issue #121). 실행기(tasks.use)는 서버 시작 전에 한 번 넣는다. 기본은 아무 동작도 하지 않는다
     std::vector<std::string> sources;  // 이 실행의 웹 검색이 받은 출처 주소(mu 로 보호). 화면은 이 목록의 주소만 열 수 있다
+    // 먼저 말 걸기(Issue #126 범위 3). 알림 목록은 메모리에만 있다(앱을 끄면 사라진다)
+    proactive::Book reminders;        // mu 로 보호
+    std::function<proactive::Clock()> clock = proactive::wallClock;
+    long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
 };
 
 constexpr size_t kMaxKeptSources = 100;  // 열 수 있게 기억해 두는 출처 주소 상한(오래된 것부터 버린다)
@@ -335,9 +339,20 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (clearMemory) return stopped(sys(input == "확인" && voice.on ? std::string(kSpokenConfirm) : input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
+        const proactive::Clock clk = ctx.clock();
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.lastChat = clk.now; }
+        if (r.ok && !r.remind.empty()) {  // 알림 줄(Issue #126 범위 3): 이 대화 호출의 답에서만 만든다. 호출을 늘리지 않는다
+            const proactive::Line l = proactive::takeLine(r.remind, clk.now, clk.secOfDay);
+            unsigned id = 0;
+            if (l.valid) { std::lock_guard<std::mutex> lk(ctx.mu); id = ctx.reminders.add(l.due, l.text, l.ja); }
+            r.notice = id ? "알림을 " + proactive::hhmm(l.due, clk) + "에 맞췄어: " + l.text + " (앱을 끄면 사라져. 목록에서 지울 수 있어.)"
+                     : l.valid ? std::string("알림은 ") + std::to_string(proactive::kMaxReminders) + "개까지야. 목록에서 지운 뒤 다시 부탁해 줘."
+                               : std::string("알림을 맞추지 못했어. 하루 안의 한 번짜리 알림만 돼.");
+        }
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
-            r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
+            const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
+            r.notice = saved + (saved.empty() || r.notice.empty() ? "" : "\n") + r.notice;
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
                 const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
@@ -428,6 +443,36 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
     if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
+    ctx.turns.push_back(std::move(turn));
+    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
+    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
+    else ctx.tokens.add(r.meta);
+    return stopped(r);
+}
+
+// 먼저 말 걸기(Issue #126 범위 3) 호출 한 번: 사용자 말 없이 지시만 넣고, 화면·웹 자료는 붙이지 않는다.
+// 이 답의 작업 제안·기억·알림 줄은 버린다(말 걸기에서는 PC 작업도 자동 기억도 만들지 않는다). 사용자가 답하면 평소 대화로 이어진다.
+inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long long idleMinutes) {
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
+        ++ctx.waiting;
+    }
+    struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
+    if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
+    const unsigned ticket = ctx.dub.cancel();
+    ChatResult r;
+    try { r = provider.talk(proactive::talkPrompt(idleMinutes)); }
+    catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
+    r.mem.clear(); r.memNo = 0; r.taskName.clear(); r.taskWords.clear(); r.remind.clear();
+    if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
+    r.meta.time = ctx.now();
+    Turn turn{"[먼저 말 걸기: " + std::to_string(idleMinutes) + "분 조용함]", r.ok, r.text, r.meta, r.meta.time};
+    if (r.ok && r.scened) splitScene(r);
+    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
+    turn.dub = r.dub;
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    ctx.lastChat = ctx.clock().now;
     ctx.turns.push_back(std::move(turn));
     if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
     if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;

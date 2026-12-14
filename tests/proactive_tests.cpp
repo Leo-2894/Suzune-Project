@@ -2,9 +2,25 @@
 #include <cstdio>
 #include <string>
 #include "../src/proactive.hpp"
+#include "../src/memory.hpp"
+#include "../src/commands.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+
+// 어떤 호출을 몇 번 받았는지 센다. 답은 정한 글을 실제 공급자처럼 splitMemory 로 나눠 돌려준다
+struct Counting : ChatProvider {
+    std::string text, note, screen;
+    int replies = 0, talks = 0, screens = 0, webs = 0, searches = 0;
+    int others() const { return screens + webs + searches; }
+    ChatResult answer() { ChatResult r{true, text}; r.scened = true; splitMemory(r); return r; }
+    ChatResult reply(const std::string&) override { ++replies; return answer(); }
+    ChatResult talk(const std::string& n) override { ++talks; note = n; return answer(); }
+    ChatResult replyScreen(const std::string&, const std::string& s) override { ++screens; screen = s; return answer(); }
+    ChatResult replyWeb(const std::string&, const std::string& s) override { ++webs; screen = s; return answer(); }
+    ChatResult search(const std::string&) override { ++searches; return {false, "x"}; }
+};
 
 int main() {
     using namespace proactive;
@@ -100,6 +116,50 @@ int main() {
         const std::string p = talkPrompt(65);
         CHECK(p.find("65분") != std::string::npos && p.find("[task") == std::string::npos);
         CHECK(p.find("작업") != std::string::npos && p.find("기억") != std::string::npos);
+    }
+
+    // ---- 앱 경로(VO-11): 알림 줄은 같은 대화 호출의 답에서 만들고, 호출 수는 늘지 않는다 ----
+    {
+        CommandContext ctx; Counting p;
+        ctx.clock = [&] { return Clock{day0, at1430}; };
+        p.text = "알았어, 10분 뒤에 알려 줄게.\n[remind:+10] 물 마셔 | 水を飲んで";
+        const ChatResult r = handleInput(p, ctx, "10분 뒤에 물 마시라고 알려줘");
+        CHECK(r.ok && r.text == "알았어, 10분 뒤에 알려 줄게." && p.replies == 1 && p.others() == 0);
+        CHECK(has(r.notice, "14:40") && has(r.notice, "앱을 끄면"));  // 맞춘 시각과 사라진다는 안내
+        const auto list = ctx.reminders.list();
+        CHECK(list.size() == 1 && list[0].due == day0 + 600 && list[0].text == "물 마셔" && list[0].ja == "水を飲んで");
+        CHECK(!has(ctx.turns.back().text, "[remind"));
+        p.text = "응.\n[remind:+5000] 물 | 水";  // 하루를 넘는 알림은 맞추지 않고 알린다
+        const ChatResult bad = handleInput(p, ctx, "나중에 알려줘");
+        CHECK(bad.text == "응." && has(bad.notice, "맞추지 못했어") && ctx.reminders.list().size() == 1 && p.replies == 2);
+        // 모의 공급자로 앱을 돌릴 때의 알림 시험 경로
+        MockProvider mock(false);
+        const ChatResult m = handleInput(mock, ctx, "모의알림 +3 차 | お茶");
+        CHECK(m.ok && !has(m.text, "[remind") && ctx.reminders.list().size() == 2);
+        // 알림 시각: 꺼낼 뿐 모델을 부르지 않는다
+        CHECK(ctx.reminders.takeDue(day0 + 600).size() == 2 && p.replies == 2 && p.others() == 0);
+    }
+    // ---- 말 걸기 호출(VO-12): 화면·웹 자료 없음, 작업 제안·기억 저장 0, 사용자 말 자리를 쓰지 않음 ----
+    {
+        CommandContext ctx; Counting p;
+        ctx.clock = [&] { return Clock{day0, at1430}; };
+        p.text = "[scene:none] (모의 지문)\n오랜만이네. 뭐 하고 있어?\n[task:launch] 메모장\n[mem:new] 사용자는 말이 없다\n[remind:+5] 물 | 水";
+        const ChatResult r = talkReply(p, ctx, 61);
+        CHECK(r.ok && p.talks == 1 && p.replies == 0 && p.others() == 0);  // 대화·화면·웹·검색 호출 없음
+        CHECK(has(p.note, "61분") && has(p.note, "화면이나 웹은 보지 않았") && p.screen.empty());
+        CHECK(r.taskJson.empty() && r.taskName.empty() && ctx.tasks.list().empty());  // 작업 제안 없음
+        CHECK(ctx.memory.view().items.empty() && r.mem.empty());                       // 기억 저장 없음
+        CHECK(ctx.reminders.list().empty());                                           // 알림도 만들지 않음
+        CHECK(r.text == "오랜만이네. 뭐 하고 있어?" && r.scene == "(모의 지문)");
+        CHECK(ctx.lastChat == day0 && ctx.turns.size() == 1 && has(ctx.turns.back().user, "먼저 말 걸기"));
+        // 사용자가 답하면 평소 대화로 이어진다(대화 호출 1회)
+        p.text = "그렇구나.";
+        CHECK(handleInput(p, ctx, "그냥 일해").ok && p.replies == 1 && p.talks == 1);
+    }
+    {  // 모의 공급자도 말 걸기를 받는다(앱 경로 시험용)
+        CommandContext ctx; MockProvider mock(false);
+        const ChatResult r = talkReply(mock, ctx, 60);
+        CHECK(r.ok && has(r.text, "모의 말 걸기"));
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

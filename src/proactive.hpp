@@ -3,10 +3,25 @@
 // 알림은 대화 호출의 답 맨 끝 한 줄로 만들고(호출을 늘리지 않음), 그 시각에는 모델 없이 정해진 틀로 말한다. 앱을 끄면 사라진다(저장하지 않음).
 // 말 걸기는 기본 꺼짐. 켜면 정한 시간 동안 대화가 없고 사용자가 PC 를 쓰는 중일 때만, 하루 상한·방해 금지·전체 화면·잠금을 지킨다.
 #include <algorithm>
+#include <cstdio>
+#include <ctime>
 #include <string>
 #include <vector>
 
 namespace proactive {
+
+// 지금 시각(초)과 그날 0시부터의 초(지역 시각). 앱은 wallClock, 시험은 흉내 낸 값을 쓴다
+struct Clock { long long now = 0; int secOfDay = 0; };
+inline Clock wallClock() {
+    const std::time_t t = std::time(nullptr); std::tm tm{}; localtime_s(&tm, &t);
+    return {static_cast<long long>(t), tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec};
+}
+// 시:분 글(알림 목록·안내)
+inline std::string hhmm(long long due, const Clock& c) {
+    const long long s = ((c.secOfDay + (due - c.now)) % 86400 + 86400) % 86400;
+    char b[8]; std::snprintf(b, sizeof b, "%02d:%02d", static_cast<int>(s / 3600), static_cast<int>(s / 60 % 60));
+    return b;
+}
 
 // ---- 알림 줄: [remind:+분] 또는 [remind:시:분] 한국어 알림말 | 일본어(더빙용) ----
 // shortcut: 하루 안의 한 번짜리 알림만 받는다. 저장·놓친 알림·반복은 #131 §6 에서 Reminder 와 Book 을 넓힌다
@@ -21,15 +36,22 @@ inline std::string trim(const std::string& s) {
 inline bool digits(const std::string& s) { return !s.empty() && s.size() <= 4 && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }); }
 }  // namespace detail
 
-// 답에서 알림 줄을 찾아 빼고(잘못된 줄도 뺀다) 그 뜻을 돌려준다. now 는 지금(초), secOfDay 는 지금이 그날 0시부터 몇 초인지(지역 시각)
+// 답에서 줄 맨 앞의 알림 줄을 빼서(잘못된 줄도 뺀다) 그 줄을 돌려준다. 없으면 빈 문자열이고 답은 그대로다
+inline std::string cutLine(std::string& reply) {
+    const size_t at = reply.find("[remind:");
+    if (at == std::string::npos || (at > 0 && reply[at - 1] != '\n')) return {};
+    const size_t eol = reply.find('\n', at);
+    std::string line = reply.substr(at, eol == std::string::npos ? std::string::npos : eol - at);
+    reply = detail::trim(reply.substr(0, at) + (eol == std::string::npos ? std::string() : reply.substr(eol)));
+    return line;
+}
+
+// 답에서 알림 줄을 찾아 빼고 그 뜻을 돌려준다. now 는 지금(초), secOfDay 는 지금이 그날 0시부터 몇 초인지(지역 시각)
 inline Line takeLine(std::string& reply, long long now, int secOfDay) {
     Line l;
-    const size_t at = reply.find("[remind:");
-    if (at == std::string::npos || (at > 0 && reply[at - 1] != '\n')) return l;
+    const std::string line = cutLine(reply);
+    if (line.empty()) return l;
     l.found = true;
-    const size_t eol = reply.find('\n', at);
-    const std::string line = reply.substr(at, eol == std::string::npos ? std::string::npos : eol - at);
-    reply = detail::trim(reply.substr(0, at) + (eol == std::string::npos ? std::string() : reply.substr(eol)));
     const size_t close = line.find(']');
     if (close == std::string::npos) return l;
     const std::string when = line.substr(8, close - 8), body = line.substr(close + 1);

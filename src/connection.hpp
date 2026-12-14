@@ -82,6 +82,11 @@ public:
         if (!p) return {false, failure()};
         return p->replyWeb(input, web);
     }
+    ChatResult talk(const std::string& note) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->talk(note);
+    }
     ChatResult translate(const std::string& korean) override {
         ChatProvider* p = current();
         if (!p) return {false, failure()};

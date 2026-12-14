@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include "persona.hpp"
+#include "proactive.hpp"
 
 // 응답 메타정보(/debug 용). 메모리에만 있다. 응답에 없는 필드는 -1 또는 빈 문자열이고 /debug 에서 "없음"으로 적힌다.
 struct ResponseMeta {
@@ -38,7 +39,7 @@ struct TokenTally {
 // mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
 // taskName·taskWords 는 답에서 떼어 낸 작업 제안 줄(Issue #121)의 동작 이름과 대상이고, taskJson 은 화면의 승인 칸에 보낼 대기 작업이다(명령 처리 계층이 채운다).
 // sources·queries 는 웹 검색(Issue #121 ④)이 받은 출처 주소와 실제로 쓰인 검색어다(답 아래에 보인다).
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; bool mic = false; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; };  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; bool mic = false; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::string remind; };  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -107,6 +108,7 @@ inline void splitTask(ChatResult& r) {
 // 형식은 답의 끝에 한 줄 "[mem:new] 내용" 또는 "[mem:번호] 내용"이다(지시문은 memory.hpp). 형식이 틀려도 답에서는 떼어 낸다.
 // shortcut: 대괄호 등 아래에 적은 표시만 알아본다. 모델이 전혀 다른 표시를 쓰거나 요약을 여러 줄에 쓰면 그 글은 답에 남는다.
 inline void splitMemory(ChatResult& r) {
+    r.remind = proactive::cutLine(r.text);  // 알림 줄(Issue #126 범위 3)도 맥락·화면에 남기지 않는다. 뜻은 명령 처리 계층이 시계와 함께 읽는다
     splitTask(r);  // 모든 공급자가 답을 받자마자 이 함수를 부른다. 작업 제안 줄도 여기서 함께 뗀다(Issue #121)
     constexpr size_t npos = std::string::npos;
     const std::string& t = r.text;
@@ -191,6 +193,8 @@ struct ChatProvider {
     virtual ChatResult search(const std::string&) { return {false, kNoWebSearch}; }
     // 웹 결과가 든 대화 호출 한 번. replyScreen 과 같고 표시만 웹 자료다.
     virtual ChatResult replyWeb(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
+    // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 없이 note(개발자 지시)만 붙인 대화 호출 한 번. 화면·웹 자료와 도구는 붙이지 않는다.
+    virtual ChatResult talk(const std::string&) { return {false, "이 연결에서는 먼저 말 걸기를 쓸 수 없어."}; }
     virtual void clearContext() {}  // 메모리의 최근 맥락을 지운다(/reset). 맥락이 없는 공급자는 할 일이 없다
     // 한국어 답변의 일본어 번역(더빙용). 성공이면 text 는 모델이 낸 그대로이고 검사는 호출한 쪽(dub.hpp)이 한다. 대화 맥락에 넣지 않는다.
     virtual ChatResult translate(const std::string&) { return {false, "이 공급자는 번역을 지원하지 않아."}; }
@@ -221,6 +225,13 @@ struct MockProvider : ChatProvider {
             const size_t space = rest.find(' ');
             if (space != std::string::npos) memo += "\n[task:" + rest.substr(0, space) + "] " + rest.substr(space + 1);
         }
+        // 알림 시험 경로(Issue #126 범위 3): "모의알림 +분 알릴 말 | 일본어"이면 그 알림 줄을 붙인다.
+        const size_t ring = input.find("모의알림 ");
+        if (ring != std::string::npos) {
+            const std::string rest = input.substr(ring + std::string("모의알림 ").size());
+            const size_t space = rest.find(' ');
+            if (space != std::string::npos) memo += "\n[remind:" + rest.substr(0, space) + "] " + rest.substr(space + 1);
+        }
         const bool broken = input.find("모의기억깨짐") != std::string::npos;
         const std::string echo = broken || !memo.empty() ? std::string("(모의 응답) 기억 시험을 받았어.") : "(모의 응답) \"" + input + "\"을 받았어.";
         ChatResult r{true, scene + echo + memo + (broken ? "\n[mem] 깨진 요약" : "")}; r.scened = true; splitMemory(r); return r;
@@ -235,6 +246,13 @@ struct MockProvider : ChatProvider {
         return r;
     }
     ChatResult replyWeb(const std::string& input, const std::string& web) override { return replyScreen(input, web); }
+    // 모의 말 걸기: 지시에 든 분만 말한다. 실제 공급자처럼 작업·기억 줄을 붙여 호출한 쪽이 버리는지 본다.
+    ChatResult talk(const std::string& note) override {
+        if (fail_) return {false, "모의 실패: 응답을 만들지 못했어."};
+        const size_t m = note.find("분 동안"), a = note.rfind(' ', m);
+        ChatResult r{true, "(모의 말 걸기) " + (m == std::string::npos ? std::string("?") : note.substr(a + 1, m - a - 1)) + "분 동안 조용했네.\n[task:launch] 메모장\n[mem:new] 모의 말 걸기 기억"};
+        r.scened = true; splitMemory(r); return r;
+    }
     ChatResult replyScreen(const std::string&, const std::string& screen) override {
         if (fail_) return {false, "모의 실패: 응답을 만들지 못했어."};
         std::string tail;
@@ -711,6 +729,11 @@ struct OllamaProvider : ChatProvider {
         r.mem.clear(); r.memNo = 0;  // 화면 자료가 든 호출의 기억 후보는 버린다
         return r;
     }
+    ChatResult talk(const std::string& note) override {  // 먼저 말 걸기(Issue #126 범위 3): note 를 시스템 지시로 넣는다(chatgpt.hpp 와 같다)
+        ChatResult r = send(note, {}, std::string(), true);
+        r.mem.clear(); r.memNo = 0;
+        return r;
+    }
     // search·replyWeb 은 기본(지원 안 함)을 쓴다: Ollama 연결에서는 웹 검색을 하지 않는다(Issue #121 §4-4).
     void clearContext() override { std::lock_guard<std::mutex> lk(mu_); history_.clear(); }
     void setPersona(PersonaState p) { std::lock_guard<std::mutex> lk(mu_); persona_ = std::move(p); }  // 다음 요청부터. 대화 맥락은 그대로 둔다
@@ -742,7 +765,7 @@ private:
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
-    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string()) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool talk = false) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
@@ -768,7 +791,7 @@ private:
         if (!now.tailNote.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kScreenNote + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
-        const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
+        const std::string tail = std::string("{\"role\":\"") + (talk ? "system" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
             if (!one.ok) return one;
@@ -785,7 +808,7 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back("user", screen.empty() ? input : input + kScreenMark); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }
+            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "system" : "user", screen.empty() ? input : input + kScreenMark); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = scened;
