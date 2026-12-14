@@ -209,7 +209,19 @@ int main(int argc, char** argv) {
         CHECK(t.status == Status::Pending && t.choices.size() == 10 && has(t.why, "더 있어(3개)"));  // 결과가 여럿이면 고르기 칸
         const size_t before = opened.size();
         CHECK(b.approve(t.id, 3).status == Status::Succeeded && opened.size() == before + 1);   // 고르면 열기로 이어진다
-        CHECK(b.propose("find.file", "b.txt", ".b.txt 찾아", false, false, true).status == Status::Succeeded && opened.size() == before + 2);  // 하나면 바로 연다
+        // 결과가 하나면 열지 않고 경로만 보인다(#131 ③ 해석 (나), 사용자 확정 issuecomment-7703270084)
+        const Task one = b.propose("find.file", "b.txt", ".b.txt 찾아", false, false, true);
+        CHECK(one.status == Status::Succeeded && opened.size() == before + 1 && has(one.why, "찾았어: ") && has(one.why, "b.txt"));
+        // 이름으로 열기는 파일 열기다: 하나면 바로 열고, 여럿이면 고르기 칸(승인 칸 후보 상한 5)
+        CHECK(b.propose("open.file", "b.txt", ".b.txt 열어", false, false, true).status == Status::Succeeded && opened.size() == before + 2);
+        const Task pick = b.propose("open.file", "same.txt", ".same.txt 열어", false, false, true);
+        CHECK(pick.status == Status::Pending && pick.choices.size() == 2 && opened.size() == before + 2);
+        CHECK(b.approve(pick.id, 1).status == Status::Succeeded && opened.size() == before + 3);
+        // 허용 확장자 밖은 고른 찾기 결과여도 열지 않고 지원 안 함(경로는 보인다)
+        for (int i = 0; i < 2; ++i) put(home + L"\\many\\tool" + std::to_wstring(i) + L".exe", "x");
+        const Task exe = b.propose("find.file", "tool", ".tool 찾아", false, false, true);
+        const Task ex = b.approve(exe.id, 0);
+        CHECK(ex.status == Status::Failed && ex.fail == Failure::Unsupported && has(ex.why, "tool") && opened.size() == before + 3);
     }
 
     // ---- 파일 정리(AS-02·AS-05) ----

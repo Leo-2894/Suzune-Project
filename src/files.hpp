@@ -190,6 +190,7 @@ inline std::wstring installedBrowser(const std::wstring& exeName) {
 }
 
 constexpr size_t kMaxFound = 10;  // 찾기 규칙: 최근 수정순 최대 10개
+constexpr const char* kShowOnly = "show";  // 결과가 하나인 찾기의 대상 표시: 실행하면 열지 않고 경로만 알린다
 
 struct FileExecutor : pc::Executor {
     FileExecutor(std::shared_ptr<pc::Executor> b, std::vector<Root> roots, std::vector<std::wstring> deny) : base(b ? std::move(b) : std::make_shared<pc::Executor>()) {
@@ -355,6 +356,7 @@ struct FileExecutor : pc::Executor {
         }
         if (f.items.empty()) return {Failure::NoTarget, "그 이름의 파일을 찾지 못했어.", {}};
         if (hits.size() > kMaxFound) f.why = "더 있어(" + std::to_string(hits.size() - kMaxFound) + "개)";
+        if (f.items.size() == 1 && hits.size() == 1) f.items[0].to = kShowOnly;  // 하나면 열지 않고 경로만 보인다(#131 ③ 해석 (나), issuecomment-7703270084)
         return f;
     }
 
@@ -453,10 +455,8 @@ struct FileExecutor : pc::Executor {
         const Spot s = spot(p);
         const bool folder = a == Action::OpenFolder;
         if (!sameW(s.path, p) || !(s.where == Where::Inside || (folder && s.where == Where::Root))) return changed(s);
-        if (!folder && !allowedExt(s.path)) {
-            if (a != Action::OpenFile) return {Failure::None, "찾았어: " + utf8(s.path) + " (이 종류는 열지 않아)"};
-            return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖)."};
-        }
+        if (t.to == kShowOnly) return {Failure::None, "찾았어: " + utf8(s.path)};
+        if (!folder && !allowedExt(s.path)) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖): " + utf8(s.path)};
         if (!open(s.path, L"")) return {Failure::ExecFailed, "열지 못했어."};
         return {Failure::None, "열었어: " + utf8(s.path)};
     }
