@@ -17,6 +17,7 @@
 #include "commands.hpp"
 #include "pcwin.hpp"
 #include "syswin.hpp"
+#include "files.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
 #include "quiet.hpp"
@@ -999,7 +1000,7 @@ static int run(int argc, char** argv) {
                 const std::string kind = line.substr(0, t1), sentence = line.substr(t1 + 1, t2 - t1 - 1), want = generator::trim(line.substr(t2 + 1));
                 const bool voiceKind = kind == "받아쓰기";
                 const dot::Classified c = dot::classify(voiceKind ? dot::stripVoiceDot(sentence) : sentence);
-                const bool isDot = c.kind == dot::Kind::Command, free = isDot && !dot::quick(c.body).steps.empty();
+                const bool isDot = c.kind == dot::Kind::Command, free = isDot && (pc::endNegated(c.body) || !dot::quick(c.body).steps.empty());  // 부정 `.` 명령도 호출 0
                 if (!free && used() + 3 > budget) { ++skipped; continue; }  // 결정 + 다시 묻기 + 자료 답까지 남겨 둔다
                 auto ctx = std::make_unique<CommandContext>();
                 ctx->tasks.use(std::make_shared<Dry>());
@@ -1374,7 +1375,7 @@ static int run(int argc, char** argv) {
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
-    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()));  // 소리·밝기·미디어·시스템 정보(#131 ②)
+    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(files::userFiles(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), root.wstring()));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③)
     cmd->tasks.use(std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }));
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();

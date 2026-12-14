@@ -50,7 +50,7 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_SOU
 if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
   target_compile_definitions(suzune PRIVATE SUZUNE_BUILD_SHA="${SUZUNE_GIT_SHA}")
 endif()
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv winmm wbemuuid windowsapp)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv winmm wbemuuid windowsapp normaliz)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 # 스즈네 인격은 내장 목록에서 빠졌다(Issue #79, 수작업 기준본은 docs/reference/). 이전 빌드가 남긴 복사본을 지운다.
 add_custom_command(TARGET suzune POST_BUILD
@@ -108,6 +108,11 @@ set_tests_properties(pcwin_tests PROPERTIES TIMEOUT 60)
 add_executable(sysctl_tests tests/sysctl_tests.cpp src/smtc.cpp)
 target_link_libraries(sysctl_tests PRIVATE ole32 oleaut32 wbemuuid windowsapp)
 add_test(NAME sysctl_tests COMMAND sysctl_tests)
+# 열기·찾기·파일 정리와 사용자 폴더 경계(Issue #131 ③). 임시 폴더를 허용 폴더로 넣어 실제 파일로 시험한다(열기는 가짜 함수로 기록만 한다).
+add_executable(files_tests tests/files_tests.cpp)
+target_link_libraries(files_tests PRIVATE shell32 ole32 advapi32 normaliz)
+add_test(NAME files_tests COMMAND files_tests)
+set_tests_properties(files_tests PROPERTIES TIMEOUT 60)
 set_tests_properties(sysctl_tests PROPERTIES TIMEOUT 60)
 # 실제 앱 실행·창 전면화(Issue #121 PC-06). 시작 메뉴의 앱을 실제로 열고, 연 창만 닫는다. 시험 전부터 열려 있던 앱은 건드리지 않고 건너뛴다.
 add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
@@ -168,7 +173,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests)
+foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
