@@ -197,7 +197,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -Namespace W -Name U -MemberDefinition @'
-          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);  // 제목 자리에는 [NullString]::Value: pwsh 는 $null 을 빈 문자열로 넘겨 제목 "" 인 창을 찾는다
           [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
           [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
           [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
@@ -225,7 +225,7 @@ jobs:
           function Watch-Net($p) { $ids = @($p.Id) + @(Get-Process whisper-cli -ErrorAction SilentlyContinue | ForEach-Object Id); $script:remote += @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '0.0.0.0', '::', '127.0.0.1', '::1' }) }
           function Count-Calls($log) { ([regex]::Matches((Get-Content -Raw -Encoding UTF8 $log) + '', '호출 대기: 호출됨')).Count }
           function Close-App($p) {
-            $h = [W.U]::FindWindow('SuzuneShell', $null); if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+            $h = [W.U]::FindWindow('SuzuneShell', [NullString]::Value); if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
             $sw = [Diagnostics.Stopwatch]::StartNew(); $done = $p.WaitForExit(15000)
             if (-not $done) {
               "창 찾음: $($h -ne [IntPtr]::Zero), 남은 whisper-cli: $(@(Get-Process whisper-cli -ErrorAction SilentlyContinue).Count)"
@@ -252,7 +252,7 @@ jobs:
 
           # 2) 이름을 맨 앞에 부르는 녹음: 최소화한 창, 다른 창 뒤에 있던 창이 앞으로 나온다
           $p = Start-App $env:STANDBY_CALL 'call.log'
-          $main = [W.U]::FindWindow('SuzuneShell', $null)
+          $main = [W.U]::FindWindow('SuzuneShell', [NullString]::Value)
           if ($main -eq [IntPtr]::Zero) { Close-App $p; throw '앱 창을 찾지 못했어' }
           $cover = Start-Process notepad -PassThru
           for ($i = 0; $i -lt 40 -and $cover.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $cover.Refresh() }
