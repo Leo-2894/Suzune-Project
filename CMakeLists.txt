@@ -39,7 +39,9 @@ if(NOT EXISTS ${WEBVIEW2_DIR}/build/native/include/WebView2.h OR NOT EXISTS ${WE
   file(ARCHIVE_EXTRACT INPUT ${WEBVIEW2_PKG} DESTINATION ${WEBVIEW2_DIR} PATTERNS build/native/include/* build/native/x64/* LICENSE.txt NOTICE.txt)
 endif()
 
-add_executable(suzune WIN32 src/main.cpp)
+add_executable(suzune WIN32 src/main.cpp src/smtc.cpp)
+# C++/WinRT(미디어 재생 세션)는 C++20 코루틴 헤더가 필요해 이 파일만 C++20 으로 빌드한다(Issue #131 ②)
+set_source_files_properties(src/smtc.cpp PROPERTIES COMPILE_OPTIONS /std:c++20)
 target_compile_options(suzune PRIVATE /bigobj)  # 헤더 하나짜리 앱이라 디버그 빌드(CI)에서 구역 수 상한(C1128)을 넘는다
 target_include_directories(suzune PRIVATE ${WEBVIEW2_DIR}/build/native/include)
 # /debug 파일에 적는 버전과 빌드 SHA. git 이 없거나 SHA 를 못 얻으면 정의하지 않고 코드가 "unknown" 을 쓴다. SHA 는 구성(configure) 시점 값이다.
@@ -48,7 +50,7 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_SOU
 if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
   target_compile_definitions(suzune PRIVATE SUZUNE_BUILD_SHA="${SUZUNE_GIT_SHA}")
 endif()
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv winmm)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv winmm wbemuuid windowsapp)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 # 스즈네 인격은 내장 목록에서 빠졌다(Issue #79, 수작업 기준본은 docs/reference/). 이전 빌드가 남긴 복사본을 지운다.
 add_custom_command(TARGET suzune POST_BUILD
@@ -102,6 +104,11 @@ add_executable(pcwin_tests tests/pcwin_tests.cpp)
 target_link_libraries(pcwin_tests PRIVATE ole32 shell32 user32 dwmapi userenv)
 add_test(NAME pcwin_tests COMMAND pcwin_tests)
 set_tests_properties(pcwin_tests PROPERTIES TIMEOUT 60)
+# 소리·밝기·미디어·시스템 정보 실행기(Issue #131 ②). 가짜 장치와 장치 없음 경로만 쓴다(이 PC 의 소리·밝기·재생을 바꾸지 않는다).
+add_executable(sysctl_tests tests/sysctl_tests.cpp src/smtc.cpp)
+target_link_libraries(sysctl_tests PRIVATE ole32 oleaut32 wbemuuid windowsapp)
+add_test(NAME sysctl_tests COMMAND sysctl_tests)
+set_tests_properties(sysctl_tests PROPERTIES TIMEOUT 60)
 # 실제 앱 실행·창 전면화(Issue #121 PC-06). 시작 메뉴의 앱을 실제로 열고, 연 창만 닫는다. 시험 전부터 열려 있던 앱은 건드리지 않고 건너뛴다.
 add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
 target_link_libraries(pcwin_live_tests PRIVATE ole32 shell32 user32 dwmapi userenv advapi32 ws2_32)
@@ -161,7 +168,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests)
+foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

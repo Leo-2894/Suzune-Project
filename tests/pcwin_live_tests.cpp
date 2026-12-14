@@ -53,8 +53,10 @@ static HWND blocker() {
 // 창 읽기 시험 창(Issue #121 ③, 별도 프로세스: 스즈네 자신의 창은 읽기 대상이 아니므로). 알려진 글과 암호 칸을 두고, WM_CLOSE 까지 메시지를 돌린다.
 static const wchar_t kReadText[] = L"스즈네 창 읽기 시험 글 ABC123";
 static const wchar_t kSecret[] = L"pw-SECRET-4821";
-static int testWindow() {
-    WNDCLASSW c{}; c.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT { if (m == WM_DESTROY) PostQuitMessage(0); return DefWindowProcW(h, m, w, l); };
+static int testWindow(bool stubborn = false) {  // stubborn: 닫기 요청(WM_CLOSE)을 무시한다(저장할지 묻는 창처럼 남는다)
+    WNDCLASSW c{};
+    c.lpfnWndProc = stubborn ? static_cast<WNDPROC>([](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT { if (m == WM_CLOSE) return 0; if (m == WM_DESTROY) PostQuitMessage(0); return DefWindowProcW(h, m, w, l); })
+                             : static_cast<WNDPROC>([](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT { if (m == WM_DESTROY) PostQuitMessage(0); return DefWindowProcW(h, m, w, l); });
     c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"SuzunePcReadTest";
     RegisterClassW(&c);
     HWND h = CreateWindowExW(0, c.lpszClassName, L"Suzune read test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 420, 200, nullptr, nullptr, c.hInstance, nullptr);
@@ -200,6 +202,7 @@ struct Case { const char* kind; std::vector<std::string> names; };
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--test-window") return testWindow();
+    if (argc > 1 && std::string(argv[1]) == "--test-window-stubborn") return testWindow(true);
     const bool list = argc > 1 && std::string(argv[1]) == "--list";
     // --extra: 암호 칸·출처 열기 시험(환경 변수로 고른 것)만 한다. 개발 PC 에서 예고한 창만 열 때
     const bool extraOnly = argc > 1 && std::string(argv[1]) == "--extra";
@@ -254,6 +257,42 @@ int main(int argc, char** argv) {
             if (mine && exec.run(pc::Action::Read, gone).fail != pc::Failure::NoTarget) { std::printf("  [read] 닫힌 창을 읽음\n"); ++failures; }
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         }
+    }
+    // 창 최소화·최대화·원래 크기·닫기(#131 ②): 이 시험이 띄운 창에만 한다. 닫기는 닫기 요청만 보내고, 3초 안에 사라져야 성공이다.
+    // 닫기 요청을 무시하는 창은 확인 실패로 끝나야 하고(성공으로 세지 않는다), 그 창은 이 시험이 끝낸다.
+    for (const bool stubborn : {false, true}) {
+        wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring cmd = L"\"" + std::wstring(self) + (stubborn ? L"\" --test-window-stubborn" : L"\" --test-window");
+        STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(self, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { std::printf("[window] 시험 창을 띄우지 못함\n"); ++failures; continue; }
+        unsigned long long mine = 0;
+        for (int i = 0; i < 40 && !mine; ++i) { Sleep(100); for (const auto& w : openWindows()) if (w.w.pid == pi.dwProcessId) mine = w.w.handle; }
+        auto act = [&](pc::Action a) -> pc::Failure {  // 제품의 찾기로 시험 창을 고른 뒤 실행한다. 다른 창은 고르지 않는다
+            const pc::Found f = exec.find(a, "Suzune read test");
+            for (const auto& t : f.items) if (t.window == mine) return exec.run(a, t).fail;
+            return pc::Failure::NoTarget;
+        };
+        const HWND h = reinterpret_cast<HWND>(mine);
+        if (!stubborn) {
+            const bool mn = mine && act(pc::Action::WindowMin) == pc::Failure::None && IsIconic(h);
+            const bool mx = mine && act(pc::Action::WindowMax) == pc::Failure::None && IsZoomed(h);
+            const bool rs = mine && act(pc::Action::WindowRestore) == pc::Failure::None && !IsIconic(h) && !IsZoomed(h);
+            const bool cl = mine && act(pc::Action::WindowClose) == pc::Failure::None && WaitForSingleObject(pi.hProcess, 3000) == WAIT_OBJECT_0;
+            std::printf("  [window] 최소화 %s, 최대화 %s, 원래 크기 %s, 닫기 %s\n", mn ? "통과" : "실패", mx ? "통과" : "실패", rs ? "통과" : "실패", cl ? "통과" : "실패");
+            failures += !mn + !mx + !rs + !cl;
+        } else {
+            const pc::Failure f = mine ? act(pc::Action::WindowClose) : pc::Failure::NoTarget;
+            const bool ok = f == pc::Failure::VerifyFailed && IsWindow(h);
+            std::printf("  [window] 닫기 요청을 무시하는 창: %s(%s)\n", ok ? "통과" : "실패", pc::failureName(f));
+            failures += !ok;
+        }
+        if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);  // 이 시험이 띄운 프로세스만
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    {   // 없는 창은 대상 없음
+        const bool ok = exec.find(pc::Action::WindowMin, "스즈네시험에없는창이름").fail == pc::Failure::NoTarget;
+        std::printf("  [window] 없는 창: %s\n", ok ? "통과" : "실패");
+        failures += !ok;
     }
     for (const Case& c : cases) {
         bool done = false, tried = false;
