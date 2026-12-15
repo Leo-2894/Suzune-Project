@@ -595,6 +595,40 @@ int main() {
         CHECK(!has(handleInput(p, ctx, ".안내문.txt 열어 줘").text, "부정 명령") && fake->runs == 1);
     }
 
+    // ==== PR #136 R4 (B 판정 7720310976) ====
+    {   // F5: 높임 꼴·붙여 쓴 꼴·조사·말줄임도 부정 명령이다(모델 0, 실행 0, 승인 칸 없음)
+        for (const char* in : {".볼륨 올리지 마세요", ".a.txt 문서로 옮기지 마세요", ".메모장 닫지마세요", ".볼륨 올리지 말아줘", ".볼륨 올리지 마십시오", ".볼륨 올리지 말아라",
+                               ".볼륨 올리지 마시오", ".a.txt 옮기지 말아주세요", ".볼륨 올리지는 마", ".메모장 열지도 마", ".볼륨 올리지 마…"}) {
+            CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"volume.up|"};
+            const ChatResult r = handleInput(p, ctx, in);
+            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty() && p.decides == 0 && fake->runs == 0);
+            if (!has(r.text, "부정 명령")) std::printf("  case %s\n", in);
+        }
+        // 비고 3: 이름·명사 끝의 "지"나 "안해" 꼴 형용사는 부정으로 보지 않는다
+        for (const char* in : {"검색 코지마", "네이버 크롬으로 열어, 엣지 말고", "검색 강아지가 불안해", "안내문.txt 열어 줘", "마지막 파일 찾아 줘"}) {
+            CHECK(!endNegated(in));
+            if (endNegated(in)) std::printf("  case %s\n", in);
+        }
+    }
+    {   // F6·비고 1: 읽기 동작의 직접 시킴 낱말은 그 동작을 부탁하는 말이다(명사만 있으면 승인)
+        struct Case { const char* in; const char* plan; };
+        for (const Case& c : {Case{".바탕화면 폴더 열어 줘", "read|지금 창"}, Case{".회의 내용 파일 찾아 줘", "read|지금 창"}, Case{".번역 폴더 열어 줘", "read|지금 창"},
+                              Case{".요약.txt 열어 줘", "read|지금 창"}, Case{".어제 복사한 파일 열어 줘", "clip.summary|"}, Case{".카피한 글 번역해 줘", "read|지금 창"}}) {
+            CommandContext ctx; Counting p; p.plans = {c.plan};
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+            const ChatResult r = handleInput(p, ctx, c.in);
+            CHECK(!r.taskJson.empty() && p.screens == 0);
+            if (r.taskJson.empty()) std::printf("  case %s\n", c.in);
+        }
+        for (const Case& c : {Case{".지금 창 읽어 줘", "read|지금 창"}, Case{".복사한 글 번역해 줘", "clip.translate|"}, Case{".지금 창 요약해", "read|지금 창"}, Case{".화면 번역해 줘", "read|지금 창"}}) {
+            CommandContext ctx; Counting p; p.plans = {c.plan}; p.text = "답.";
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+            const ChatResult r = handleInput(p, ctx, c.in);
+            CHECK(r.taskJson.empty() && p.screens == 1);
+            if (!r.taskJson.empty()) std::printf("  case %s\n", c.in);
+        }
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("dot_tests ok\n");
     return 0;

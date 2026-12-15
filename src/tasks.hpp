@@ -40,7 +40,7 @@ inline const ActionRow (&actionTable())[37] {
     static const ActionRow rows[37] = {
         {Action::Launch, "launch", "앱 실행", false, false, false, ""},
         {Action::Focus, "focus", "창 앞으로 가져오기", false, false, false, ""},
-        {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 요약 번역 화면 내용"},
+        {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 읽을 읽은 요약해 요약하 요약좀 번역해 번역하 번역좀"},
         {Action::Search, "search", "웹 검색", false, false, false, ""},
         {Action::OpenFile, "open.file", "파일 열기", false, false, false, ""},
         {Action::OpenFolder, "open.folder", "폴더 열기", false, false, false, ""},
@@ -69,8 +69,8 @@ inline const ActionRow (&actionTable())[37] {
         {Action::SysTime, "sys.time", "날짜·시각", true, false, false, "몇시 시간 날짜 며칠 무슨요일 시각 요일"},
         {Action::SysBattery, "sys.battery", "배터리", true, false, false, "배터리 충전"},
         {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크 저장공간 공간"},
-        {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한 복사해둔"},
-        {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한 복사해둔"},
+        {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
+        {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알려줘 깨워"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", false, false, false, "알림"},
@@ -171,8 +171,11 @@ inline bool negated(const std::string& in) {
 // #131 §3 보완(Issue 댓글 7702718701): 끝의 시키는 말 바로 앞에 "안·못"이 있는가("볼륨 안 올려", "메모장 안 켜 줘", "크롬못열어").
 // 보완 2(7719823883): 끝이 "~지 마 / ~지 말아 / ~지 말고"여도 부정이다("옮기지 마", "닫지말아").
 // 문장 안 다른 곳의 "안·못"("미안해, 볼륨 좀 낮춰 줘", "공부 안 하니까 음악 틀어 줘", "잘못 열었어")은 보지 않는다. input 은 빈칸이 있는 원래 글이다.
-// shortcut: 끝 낱말이 "미안해"처럼 "안"+시키는 말 꼴이면 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
-inline bool endNegated(const std::string& input) {
+// PR #136 R4: 높임 꼴("마세요·마십시오·마시오·말아라"), 붙여 쓴 꼴("말아줘·닫지마세요"), 조사("올리지는 마·열지도 마"), 끝의 "…"도 본다.
+// shortcut: 끝 낱말이 "X안해"면 부정으로 본다. 다만 "불안해·미안해·편안해" 같은 형용사와 "엣지·코지·강아지·이미지" 같은 "지"로 끝나는 이름은 목록으로 뺀다(R4 비고 3). 목록 밖 이름은 안전한 쪽(실행하지 않음)으로 틀린다
+inline bool endNegated(const std::string& raw) {
+    std::string input = raw;  // 말줄임표(…)도 끊는 자리로 본다
+    for (size_t p; (p = input.find("\xE2\x80\xA6")) != std::string::npos;) input.replace(p, 3, " ");
     std::vector<std::string> w;
     std::string cur;
     for (char c : input) {
@@ -187,11 +190,20 @@ inline bool endNegated(const std::string& input) {
     const std::string& v = w.back();
     // §3 보완 2(Issue 댓글 7719823883): 끝의 "~지 마 / ~지 말아 / ~지 말고"도 안·못과 같다("옮기지 마", "닫지말아", "열지 말고")
     auto ends = [](const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; };
-    for (const std::string m : {"마", "마요", "마라", "말아", "말아요", "말라", "말고", "말구"}) {
-        if (v == m && w.size() > 1 && ends(w[w.size() - 2], "지")) return true;
-        if (v.size() > m.size() + 3 && ends(v, "지" + m)) return true;  // 붙여 쓴 꼴("닫지마"). "지"는 3바이트
+    auto verbJi = [&](std::string s) {  // "올리지·닫지·열지는·옮기지도"처럼 "지" 앞에 말이 있고 "지"로 끝나는 이름이 아닌가
+        for (const char* j : {"는", "도"}) if (s.size() > 6 && ends(s, std::string("지") + j)) { s.resize(s.size() - 3); break; }
+        if (s.size() <= 3 || !ends(s, "지")) return false;
+        for (const char* noun : {"엣지", "코지", "이미지", "페이지", "메시지", "메세지", "강아지", "송아지", "망아지", "바지", "편지", "브릿지", "브리지", "에지", "지지"}) if (ends(s, noun)) return false;
+        return true;
+    };
+    std::string u = v;  // 끝 낱말에 붙여 쓴 "줘·주세요" 등은 떼고 본다("말아줘")
+    for (const std::string tail : {"주십시오", "주세요", "줘요", "줘", "주라", "줄래요", "줄래"}) if (u.size() > tail.size() && ends(u, tail)) { u.resize(u.size() - tail.size()); break; }
+    for (const std::string m : {"마", "마요", "마라", "마세요", "마십시오", "마시오", "말아", "말아요", "말아라", "말라", "말고", "말구"}) {
+        if (u == m && w.size() > 1 && verbJi(w[w.size() - 2])) return true;
+        if (u.size() > m.size() && ends(u, m) && verbJi(u.substr(0, u.size() - m.size()))) return true;  // 붙여 쓴 꼴("닫지마세요")
     }
-    // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가
+    // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가. "불안해" 같은 형용사는 뺀다
+    for (const char* adj : {"불안", "미안", "편안", "평안", "무안"}) if (v.find(adj) != std::string::npos) return false;
     for (const char* no : {"안", "못"}) {
         const size_t p = v.rfind(no);
         if (p == std::string::npos) continue;
@@ -299,7 +311,15 @@ inline Origin dotOrigin(Action a, const std::string& words, const std::string& i
     if (a == Action::Search) return Origin::User;
     // #131 ④·PR #136 R3: 화면·클립보드를 읽는 동작은 대상 글(빈 대상·지어낸 글·`>`·`@N`)과 상관없이 그 동작을 부탁하는 말이 입력에 있어야 바로 한다.
     // 창 읽기는 클립보드 말이 없어야 한다(모델이 엉뚱하게 고른 읽기는 화면·클립보드 글을 보내므로 승인). 여러 단계의 시작 전 승인도 이 판정을 쓴다
-    if (readsLocal(a)) return hasActionWord(a, in) && (a != Action::Read || !hasActionWord(Action::ClipSummary, in)) ? Origin::User : Origin::Model;
+    // PR #136 R4 F6: 낱말은 그 동작을 부탁하는 말(읽어·요약해·번역해, 클립보드·복사한 글)이다. "화면·내용·요약·번역·복사한" 같은 명사만으로는 아니다.
+    // 다만 `.요약`·`.지금 창 번역`처럼 끝이 "요약·번역"이면 그 부탁이다. 창 읽기는 클립보드·복사·카피 말이 있으면 바로 하지 않는다(비고 1 ".카피한 글 번역해 줘")
+    if (readsLocal(a)) {
+        std::string tail = in;
+        while (!tail.empty() && (tail.back() == '.' || tail.back() == '?' || tail.back() == '!' || tail.back() == '~')) tail.pop_back();
+        const bool asked = hasActionWord(a, in) || (a == Action::Read && (endsWith(tail, "요약") || endsWith(tail, "번역")));
+        const bool clipish = hasActionWord(Action::ClipSummary, in) || in.find("복사") != std::string::npos || in.find("카피") != std::string::npos;
+        return asked && (a != Action::Read || !clipish) ? Origin::User : Origin::Model;
+    }
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }
