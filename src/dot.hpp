@@ -159,7 +159,7 @@ inline Plan parsePlan(const std::string& text) {
 inline std::string instruction(const std::string& today = {}) {
     std::string s =
         "You turn one short Korean PC command into an action plan. Answer ONLY with plan lines, nothing else.\n"
-        "Format: one step per line as `action|target`. At most 3 lines. Leave target empty only for actions marked `(no target)` or `or empty` (e.g. `mute|`). "
+        "Format: one step per line as `action|target`. At most 3 lines. Write only the steps the command asks for, with no extra preparation step. Leave target empty only for actions marked `(no target)` or `or empty` (e.g. `mute|`). "
         "Every other action needs its own target on its own line, even when another line already names it.\n"
         "If the command cannot be done with the actions below, answer exactly one line `none|<short reason in Korean>`. Never substitute a different action.\n"
         "To use the result of an earlier step as the target, write `@N` (N = that step's line number, e.g. `open.file|@1`).\n"

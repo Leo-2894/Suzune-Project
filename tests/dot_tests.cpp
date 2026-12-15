@@ -84,6 +84,7 @@ int main() {
         CHECK(has(dot::instruction(), "volume.set") && has(dot::instruction(), "none|") && has(dot::instruction(), "launch"));
         {   // 지시의 동작 줄마다 대상이 필요한지 적혀 있고, 앱의 검사(targetless)와 같다
             const std::string note = dot::instruction();
+            CHECK(has(note, "Write only the steps the command asks for") && has(note, "Every other action needs its own target"));
             for (const pc::ActionRow& r : pc::actionTable()) {
                 if (r.action == pc::Action::Unknown) continue;
                 const size_t at = note.find(std::string("- ") + r.code + " : ");
