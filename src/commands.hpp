@@ -155,6 +155,7 @@ struct CommandContext {
     alarms::Book reminders;           // 알림(Issue #131 §6). 파일 위치는 서버 시작 전에 정한다(기본은 메모리에만). 스스로 잠근다
     std::function<proactive::Clock()> clock = proactive::wallClock;
     long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
+    int windowWaitMs = 5000;          // 여러 단계에서 방금 연 파일·폴더의 창이 뜨기를 기다리는 시간
     std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
     // 결정 호출에 참고로 주는 앞 대화(mu 로 보호, #131 결정 7734443826 §1): 사용자가 타이핑한 글과 앱이 만든 작업 결과 문장만. 캐릭터·자료 답, 경로, 목록은 넣지 않는다
     struct Earlier { std::string user, result; };
@@ -493,7 +494,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 noteResult(provider, ctx, say::record(t));
             };
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
-                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
+                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on, false, false, {}, ctx.info.persona);
                 keep(t);
                 if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
             }
@@ -684,7 +685,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
             return (x.action == pc::Action::Read ? "읽을 창: " + x.target.label + "\n" : std::string()) + std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (x.why.empty() ? "" : " — " + x.why) + (x.action == pc::Action::MediaNow && !x.material.empty() ? "\n" + x.material : "");
         };
         add(line(t), line(say::redacted(t)));
-        run->found[i] = {t.target};
+        run->found[i] = {t.opened.window ? t.opened : t.target};
         run->material[i] = t.external;
         const std::string said = say::result(t, run->steps[i].words, run->body);
         if (!pc::materialAction(t.action)) { tellStep(said); return; }
@@ -721,6 +722,16 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
                 }
                 const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir || prev == pc::Action::FileNew;
                 value = !picked.empty() ? picked : moved && !f[0].to.empty() ? f[0].to : f[0].path;
+                if (pc::windowAction(action)) {  // 창은 경로로 찾지 못한다(U-1): 확인한 창이 있으면 그 창, 연 파일·폴더면 창 제목에 나오는 그 이름
+                    if (picked.empty() && f[0].window) value = pc::windowRef(f[0]);
+                    else if (prev == pc::Action::OpenUrl || value.rfind("site:", 0) == 0) return missed("브라우저로 연 페이지의 창은 이어서 다루지 못해. 브라우저 이름으로 시켜 줘.");
+                    else if (prev == pc::Action::Launch) value = f[0].label;
+                    else {
+                        value = value.substr(value.find_last_of("\\/") + 1);
+                        if (prev != pc::Action::OpenFolder) value = value.substr(0, value.rfind('.'));
+                        for (int ms = 0; ms < ctx.windowWaitMs && ctx.tasks.look(action, value).fail == pc::Failure::NoTarget; ms += 250) std::this_thread::sleep_for(std::chrono::milliseconds(250));  // 파일 열기는 창을 기다리지 않는다
+                    }
+                }
             }
             words.replace(s.words.find('@'), 2, value);
             picked.clear();

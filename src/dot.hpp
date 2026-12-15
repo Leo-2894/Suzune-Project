@@ -39,7 +39,7 @@ inline bool addressLine(const std::string& line) {
     return (low.compare(0, 7, "http://") == 0 || low.compare(0, 8, "https://") == 0) && line.find_first_of(" \t") == std::string::npos && line.size() > 8;
 }
 
-// 앞쪽 줄이 모두 주소이고 그다음 줄이 `.`으로 시작하면 명령이다(#131 결정 7734443826 §1). 주소는 명령 글 앞에 그대로 둬서 이번 입력의 대상이 된다.
+// 앞쪽 줄이 모두 주소이고 그다음 줄이 `.`으로 시작하면 명령이다(#131 결정 7734443826 §1). 주소는 명령 글 앞에 그대로 둬서 이번 입력의 대상이 된다. 같은 줄에 "주소 .명령"으로 써도 같다.
 // shortcut: 주소 앞뒤에 다른 말이 있는 줄은 주소 줄이 아니다(대화로 남는다)
 // §1-1 판별 표. 앞 빈칸과 `.` 뒤 빈칸은 무시한다. `..`·`...`·`…`로 시작하면 말줄임표라 대화다.
 inline Classified classify(const std::string& input) {
@@ -52,8 +52,12 @@ inline Classified classify(const std::string& input) {
             const size_t e = (std::min)(input.find('\n', p), input.size());
             const std::string line = trim(input.substr(p, e - p));
             if (!line.empty() && !addressLine(line)) {
-                if (urls.empty() || !dotAt(line, 0)) return {};
-                Classified c = classify(input.substr(p));
+                size_t q = input.find(line, p); std::string here;  // 같은 줄의 "주소 .명령"(U-2). `.` 바로 뒤에 글이 있어야 한다("주소 . 이거 봤어?"는 대화다)
+                for (size_t t; (t = input.find_first_of(" \t", q)) < e && addressLine(input.substr(q, t - q)); q = input.find_first_not_of(" \t", t)) here += input.substr(q, t - q) + "\n";
+                const size_t d = dotAt(input, q);
+                if (!d || (here.empty() ? urls.empty() : q + d >= e || std::string(" \t\r").find(input[q + d]) != std::string::npos)) return {};
+                urls += here;
+                Classified c = classify(input.substr(q));
                 if (c.kind == Kind::Command) c.body = urls + c.body;
                 return c;
             }

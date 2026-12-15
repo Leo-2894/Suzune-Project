@@ -283,6 +283,78 @@ int main() {
         CHECK(one("요즘 노래 제목이 다 길더라", "응.\n[task:media.now]") == Status::Pending);
     }
 
+    // ---- 순서 2의 1단계(사용자 확인 U-1~U-3, PR #141 B 판정의 한계) ----
+    {   // U-1: 켠 앱·연 파일·다룬 창을 다음 단계에서 다룬다. 앱은 실행을 확인한 바로 그 창이다(같은 앱의 창이 여럿이어도)
+        struct Wins : pc::Executor {  // 창 찾기는 제품의 규칙(pcwin::matchWindows, windowRef)으로 한다
+            std::vector<pcwin::Win> open = {{1, 10, "새 탭 - Google Chrome", "chrome"}, {2, 10, "다른 글 - Google Chrome", "chrome"}}; std::vector<std::string> did;
+            bool supports(Action) const override { return true; }
+            pc::Found find(Action a, const std::string& w) override {
+                if (a == Action::Launch) { if (w == "유튜브") return {pc::Failure::None, "", {{"유튜브", "site:https://www.youtube.com/", "", 0, 0}}}; return {pc::Failure::None, "", {{"Google Chrome", "C:\\P\\chrome.exe", "", 0, 0}}}; }
+                if (a == Action::OpenFile) return {pc::Failure::None, "", {{w, "C:\\비밀\\보고서.txt", "", 0, 0}}};
+                pc::Found f; for (const auto& x : pcwin::matchWindows(w, open)) f.items.push_back(pcwin::windowTarget(x));
+                if (f.items.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
+                return f;
+            }
+            pc::Done run(Action a, const pc::Target& t) override {
+                did.push_back(std::string(pc::actionCode(a)) + std::to_string(t.window)); pc::Done d;
+                if (a == Action::Launch && t.path.rfind("site:", 0) != 0) { open.push_back({3, 10, "새 탭 - Google Chrome", "chrome"}); d.opened = pcwin::windowTarget(open.back()); }
+                if (a == Action::OpenFile) open.push_back({4, 20, "보고서 - 메모장", "notepad"});
+                return d;
+            }
+        };
+        auto run = [](const char* in, const char* plan) {
+            App a; auto w = std::make_shared<Wins>(); a.ctx.tasks.use(w); a.ctx.windowWaitMs = 0; const ChatResult r = a.say(in, {plan}); std::string s;
+            for (const auto& d : w->did) s += d + " "; return s + (r.taskJson.empty() ? "" : "?") + (has(r.text + r.notice, "비밀") || has(r.notice, "window:") ? "샘" : "");
+        };
+        SAME(run(".크롬 켜서 맨 앞으로 가져와", "launch|크롬\nfocus|@1"), "launch0 focus3 ");
+        SAME(run(".크롬 켜서 크게 했다가 내려 줘", "launch|크롬\nwindow.max|@1\nwindow.min|@2"), "launch0 window.max3 window.min3 ");
+        SAME(run(".크롬 켜고 닫아 줘", "launch|크롬\nwindow.close|@1"), "launch0 window.close3 ");
+        SAME(run(".보고서 열고 크게 해 줘", "open.file|보고서\nwindow.max|@1"), "open.file0 window.max4 ");
+        SAME(run(".크롬 앞으로 가져와", "focus|크롬"), "?");  // 창이 여럿이면 전처럼 고르게 한다
+        App a; auto w = std::make_shared<Wins>(); a.ctx.tasks.use(w); a.ctx.windowWaitMs = 0;
+        CHECK(has(a.say(".유튜브 켜서 크게 해 줘", {"launch|유튜브\nwindow.max|@1"}).text, "브라우저로 연 페이지") && w->did.size() == 1);
+        CHECK(pcwin::matchWindows("window:9:10", w->open).empty() && pcwin::matchWindows("window:1:11", w->open).empty());  // 닫힌 창과 남이 다시 쓴 번호
+        CHECK(one("안녕", "응.\n[task:window.close] window:1:10") == Status::Pending);
+    }
+    {   // U-2: "브라우저"는 가리키는 말이다. 주소와 같은 줄에 이어 쓴 `.` 부탁도 명령이다
+        const std::string url = "https://a.example/v", open = "응.\n[task:open.url] " + url;
+        for (const char* go : {"브라우저에서 틀어 줘", "브라우저로 열어 줘", "기본 브라우저에서 이거 틀어 줘", "인터넷에서 열어 줘", "브라우저에서 보여 줘"}) if (one(url + " " + go, open) != Status::Succeeded) { std::printf("분명한 부탁인데 물음: %s\n", go); ++failures; }
+        for (const char* other : {"브라우저 기록 지워 줘", "브라우저에서 번역해서 보여 줘", "인터넷 속도 보여 줘"}) if (one(url + " " + other, open) == Status::Succeeded) { std::printf("다른 부탁인데 열림: %s\n", other); ++failures; }
+        for (const std::string& in : {url + " .브라우저에서 틀어 줘", url + " .이거 좀 봐야겠어 틀어", url + "\n" + url + "2 .첫 번째 거 열어"}) CHECK(dot::classify(in).kind == dot::Kind::Command && one(in, "open.url|" + url) == Status::Succeeded);
+        SAME(dot::classify(url + " .틀어줘").body, url + "\n틀어줘");
+        for (const std::string& chat : std::vector<std::string>{url + " ...이거 뭐지", url + " . 이거 봤어?", url + " 이거 봤어? .틀어줘", "이거 .틀어줘", url + ".틀어줘", url + " .", url}) if (dot::classify(chat).kind != dot::Kind::Chat) { std::printf("대화인데 명령: %s\n", chat.c_str()); ++failures; }
+        App v; v.say(url + " .틀어줘", {"open.url|" + url}, true); CHECK(v.last().id == 0);  // 받아쓴 글은 명령이 되지 않는다
+    }
+    {   // U-3: PC를 바꾸지 않고 자료도 보내지 않는 읽기는 묻는 말이면 표현과 상관없이 바로 한다. 묻지 않은 말에는 그대로 승인을 묻는다
+        const char* asks[][2] = {{"지금 뭐 틀어져 있어?", "media.now"}, {"이 노래 알아?", "media.now"}, {"이거 누가 불렀는지 알려 줘", "media.now"}, {"이거 제목이 뭐더라?", "media.now"}, {"무슨 음악이야", "media.now"}, {"지금 몇 신지 알려 줘", "sys.time"},
+                                 {"노트북 얼마나 더 쓸 수 있어?", "sys.battery"}, {"C드라이브 얼마나 남았어?", "sys.disk"}, {"맞춰 둔 거 뭐 있어?", "remind.list"}};
+        for (const auto& q : asks) {
+            if (one(q[0], std::string("응.\n[task:") + q[1] + "]") == Status::Pending) { std::printf("읽기만 하는데 물음: %s\n", q[0]); ++failures; }
+            if (one(std::string(".") + q[0] + " 얼른", std::string(q[1]) + "|") == Status::Pending) { std::printf("`.` 명령인데 물음: %s\n", q[0]); ++failures; }
+        }
+        CHECK(one("지금 뭐 틀어져 있어?", "응.\n[task:media.now] 지금 노래") == Status::Succeeded);
+        for (const char* chat : {"요즘 노래 제목이 다 길더라", "노래 듣는 중이야", "제목은 안 알려 줘도 돼", "노래 알려 주지 마"}) if (one(chat, "응.\n[task:media.now]") == Status::Succeeded) { std::printf("묻지 않았는데 읽음: %s\n", chat); ++failures; }
+        CHECK(one("이거 뭐야?", "응.\n[task:media.next]") == Status::Pending && one("이거 뭐야?", "응.\n[task:find.recent]") == Status::Pending);  // 읽기 전용만이다
+        pc::TaskBook b; b.use(std::make_shared<pc::FakeExecutor>()); CHECK(b.propose("media.now", "", "지금 무슨 노래야?", true).status == Status::Pending);  // 자료가 든 호출
+    }
+    {   // B 한계: 앱 실행도 주소 속 글자를 대상이나 여는 말로 보지 않는다
+        const char* urls[][2] = {{"https://blog.example/메모장-실행", "메모장"}, {"https://blog.example/메모장", "메모장"}, {"https://naver.example/open", "naver"}, {"naver.example/open", "naver"}, {"naver.example/?open", "naver"}};
+        for (const auto& u : urls) for (const char* code : {"launch", "focus"}) {
+            const std::string t = std::string("응.\n[task:") + code + "] " + u[1];
+            for (const std::string& in : {std::string(u[0]), std::string("이거 봤어? ") + u[0]}) if (one(in, t) == Status::Succeeded) { std::printf("주소만 쳤는데 실행: %s\n", in.c_str()); ++failures; }
+            CHECK(one(std::string(".") + u[0], std::string(code) + "|" + u[1]) == Status::Pending);
+            CHECK(one(std::string(u[0]) + " 보게 " + u[1] + " 열어 줘", t) == Status::Succeeded);
+        }
+    }
+    {   // 지금 캐릭터의 이름을 부르며 주소를 열어 달라는 말은 바로 연다. 다른 이름은 묻는다
+        const std::string url = "https://a.example/v", open = "응.\n[task:open.url] " + url;
+        auto called = [&](const std::string& in, const char* who) { App a; a.ctx.info.persona = who; a.say(in, {open}); return a.last().status == Status::Succeeded; };
+        for (const std::string& in : {"하늘아, " + url + " 열어 줘", url + " 하늘아 이거 틀어 줘", "하늘 " + url + " 열어 줘", url + " 열어 줘 하늘아", "하늘님 " + url + " 보여 줘"}) if (!called(in, "하늘")) { std::printf("이름을 불렀는데 물음: %s\n", in.c_str()); ++failures; }
+        CHECK(called("스즈네야 " + url + " 열어 줘", "호리키타 스즈네") && called("호리키타 스즈네, " + url + " 열어 줘", "호리키타 스즈네"));
+        for (const std::string& in : {"바다야, " + url + " 열어 줘", "하늘이가 보낸 건데 " + url + " 열어 줘", url + " 하늘 사진 보여 줘", "하늘아 " + url, "하늘아 " + url + " 요약해서 보여 줘"}) if (called(in, "하늘")) { std::printf("다른 말인데 열림: %s\n", in.c_str()); ++failures; }
+        CHECK(!called("하늘아 " + url + " 열어 줘", "") && !called("수 " + url + " 열어 줘", "수"));  // 한 글자 이름은 다른 말과 겹친다
+    }
+
     // ---- 7. 음소거 중 볼륨, 앱 하나의 소리 ----
     {
         App a; a.dev().mute = 1;

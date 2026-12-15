@@ -90,7 +90,12 @@ int main() {
     CHECK(titles(matchWindows("작업관리자", wins)) == "5" && matchWindows("작업관리자", wins)[0].elevated);
     CHECK(matchWindows("없는창", wins).empty());
     const pc::Target t = windowTarget(wins[1]);
-    CHECK(t.pid == 20 && t.window == 2 && t.title == "새 탭 - Google Chrome" && t.label == "새 탭 - Google Chrome (chrome)");
+    CHECK(t.pid == 20 && t.window == 2 && t.title == "새 탭 - Google Chrome" && t.label == "새 탭 - Google Chrome (크롬)");
+    // U-4: 승인 칸에는 사용자가 아는 이름. 시작 메뉴 이름이 먼저, 없으면 이름 표, 둘 다 없으면 실행 파일 이름
+    const std::vector<App> menu = {{"Chrome 앱 모음 (긴 이름)", L"", L"C:\\P\\chrome.exe", false}, {"Google Chrome", L"", L"C:\\P\\chrome.exe", false}, {"계산기", L"Calc_x!App", L"", true}, {"도구 (x64)", L"", L"C:\\P\\tool.exe", false}};
+    auto called = [&](const Win& w, const wchar_t* path, const wchar_t* family) { return appName({w, path, family}, menu); };
+    CHECK(called(wins[1], L"c:\\p\\CHROME.exe", L"") == "Google Chrome" && called({6, 60, "계산기", "applicationframehost"}, L"C:\\W\\ApplicationFrameHost.exe", L"") == "계산기");
+    CHECK(called(wins[0], L"C:\\W\\notepad.exe", L"") == "메모장" && called({7, 70, "x", "unknownapp"}, L"C:\\u.exe", L"") == "unknownapp" && called({8, 80, "x", "tool"}, L"C:\\P\\tool.exe", L"") == "도구");
     CHECK(clip(std::string(100, 'a') + "가나다", 101).size() == 100 + std::string("…").size());  // 글자 중간에서 자르지 않는다
 
     // 관리자 권한 판정: Windows 기본 실행 파일의 매니페스트로 본다(작업 관리자는 autoElevate, 레지스트리 편집기는 highestAvailable, 메모장은 asInvoker)
