@@ -309,6 +309,16 @@ int main(int argc, char** argv) {
         SetFileAttributesW((second + L"\\motw.docm").c_str(), FILE_ATTRIBUTE_NORMAL);
         t = b.propose("file.copy", "홈\\docs\\motw.docm > 둘째", ".복사", false, false, true);
         CHECK(t.status == Status::Pending && b.approve(t.id, 0).status == Status::Succeeded && get(second + L"\\motw.docm") == "M2" && get(second + L"\\motw.docm:Zone.Identifier") == mark);
+        // §3 보완 2-2: 승인된 덮어쓰기의 대상이 읽기 전용이면 "다른 앱이 쓰는 중"과 구분해 알리고, 속성은 풀지 않는다
+        put(home + L"\\docs\\ro.txt", "NEW"); put(second + L"\\ro.txt", "OLD");
+        SetFileAttributesW((second + L"\\ro.txt").c_str(), FILE_ATTRIBUTE_READONLY);
+        for (const char* act : {"file.copy", "file.move"}) {
+            t = b.propose(act, "홈\\docs\\ro.txt > 둘째", ".옮겨", false, false, true);
+            const Task d = t.status == Status::Pending ? b.approve(t.id, 0) : t;
+            CHECK(d.fail == Failure::ExecFailed && has(d.why, "읽기 전용 파일이라 덮어쓰지 못했어") && !has(d.why, "다른 앱"));
+            CHECK(get(second + L"\\ro.txt") == "OLD" && get(home + L"\\docs\\ro.txt") == "NEW" && (GetFileAttributesW((second + L"\\ro.txt").c_str()) & FILE_ATTRIBUTE_READONLY));
+        }
+        SetFileAttributesW((second + L"\\ro.txt").c_str(), FILE_ATTRIBUTE_NORMAL);
         // 복사가 남긴 임시 파일이 없다
         WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((second + L"\\.~suzune-*").c_str(), &fd);
         CHECK(fh == INVALID_HANDLE_VALUE); if (fh != INVALID_HANDLE_VALUE) FindClose(fh);

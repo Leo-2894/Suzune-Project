@@ -441,10 +441,11 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
 // 모델 호출: 모델 없이 알아들은 짧은 명령 0, 그 밖은 결정 1(형식 오류면 한 번 더), `.검색`은 /search 와 같다. 창 읽기 결과는 자료 답 경로로 캐릭터가 답한다.
 // 두 단계 이상이면 startPlan(여러 단계)으로 간다.
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body) {
+    // §3 보완(7702718701) 1·보완 2(7719823883) 1: 끝의 시키는 말이 "안·못", "~지 마·말아·말고"로 부정이면 실행하지 않는다(승인 칸 없음, 모델 호출 0).
+    // `.검색`보다 먼저 본다. 맥락에도 남기지 않는다
+    if (pc::endNegated(body)) return stopped(sys("부정 명령이라 실행하지 않았어."));
     for (const std::string head : {"검색", "찾아봐"})
         if (body.compare(0, head.size(), head) == 0 && (body.size() == head.size() || body[head.size()] == ' ')) return searchCommand(provider, ctx, "/search" + body.substr(head.size()));
-    // §3 보완(7702718701) 1: 끝의 시키는 말 바로 앞이 "안·못"이면 실행하지 않는다(승인 칸 없음, 모델 호출 0). 맥락에도 남기지 않는다
-    if (pc::endNegated(body)) return stopped(sys("부정 명령이라 실행하지 않았어."));
     dot::Plan plan = dot::quick(body);
     for (int tries = 0; plan.steps.empty() && tries < 2; ++tries) {  // 형식 오류는 한 번만 다시 묻는다
         ChatResult d;
@@ -601,7 +602,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
         std::string w = steps[i].words.substr(0, pc::kMaxWordsBytes);
         if (stepRef(w)) {
             w.erase(w.find('@'), 2);
-            if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
+            if (!pc::actionRow(a).targetless && !pc::readsLocal(a) && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
         if (pc::dotOrigin(a, w, body) == pc::Origin::Model) ask = true;
     }

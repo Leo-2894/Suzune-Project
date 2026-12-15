@@ -152,6 +152,8 @@ constexpr const char* kClipHead = "클립보드 글";
 inline bool clipAction(Action a) { return a == Action::ClipSummary || a == Action::ClipTranslate; }
 // 자료(글)를 돌려주는 동작: 창 읽기·웹 검색·클립보드
 inline bool materialAction(Action a) { return a == Action::Read || a == Action::Search || clipAction(a); }
+// 이 PC의 화면·클립보드 글을 읽어 공급자로 보내는 동작. 실행기는 대상 글을 보지 않으므로 직접 시킴은 동작 낱말로만 정한다(PR #136 R3)
+inline bool readsLocal(Action a) { return a == Action::Read || clipAction(a); }
 
 inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자, 공백 없앰
     std::string o;
@@ -167,6 +169,7 @@ inline bool negated(const std::string& in) {
 }
 
 // #131 §3 보완(Issue 댓글 7702718701): 끝의 시키는 말 바로 앞에 "안·못"이 있는가("볼륨 안 올려", "메모장 안 켜 줘", "크롬못열어").
+// 보완 2(7719823883): 끝이 "~지 마 / ~지 말아 / ~지 말고"여도 부정이다("옮기지 마", "닫지말아").
 // 문장 안 다른 곳의 "안·못"("미안해, 볼륨 좀 낮춰 줘", "공부 안 하니까 음악 틀어 줘", "잘못 열었어")은 보지 않는다. input 은 빈칸이 있는 원래 글이다.
 // shortcut: 끝 낱말이 "미안해"처럼 "안"+시키는 말 꼴이면 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
 inline bool endNegated(const std::string& input) {
@@ -181,7 +184,14 @@ inline bool endNegated(const std::string& input) {
     while (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "please"})) w.pop_back();
     if (w.empty()) return false;
     if (w.size() > 1 && isOne(w[w.size() - 2], {"안", "못"})) return true;
-    const std::string& v = w.back();  // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가
+    const std::string& v = w.back();
+    // §3 보완 2(Issue 댓글 7719823883): 끝의 "~지 마 / ~지 말아 / ~지 말고"도 안·못과 같다("옮기지 마", "닫지말아", "열지 말고")
+    auto ends = [](const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; };
+    for (const std::string m : {"마", "마요", "마라", "말아", "말아요", "말라", "말고", "말구"}) {
+        if (v == m && w.size() > 1 && ends(w[w.size() - 2], "지")) return true;
+        if (v.size() > m.size() + 3 && ends(v, "지" + m)) return true;  // 붙여 쓴 꼴("닫지마"). "지"는 3바이트
+    }
+    // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가
     for (const char* no : {"안", "못"}) {
         const size_t p = v.rfind(no);
         if (p == std::string::npos) continue;
@@ -229,13 +239,13 @@ inline bool hasActionWord(Action a, const std::string& in) {
 
 // 대상 조각(파일 정리의 "a > b"는 양쪽)마다 squash 한 입력에 있는가
 inline bool targetIn(const std::string& w, const std::string& in) {
-    if (w.empty()) return false;
+    bool any = false;  // `>`만 있는 대상은 입력에 있는 대상이 아니다(PR #136 R3 비고 2)
     for (size_t p = 0; p <= w.size();) {
         const size_t q = (std::min)(w.find('>', p), w.size());
-        if (q > p && in.find(w.substr(p, q - p)) == std::string::npos) return false;
+        if (q > p) { any = true; if (in.find(w.substr(p, q - p)) == std::string::npos) return false; }
         p = q + 1;
     }
-    return true;
+    return any;
 }
 
 // 웹 주소 열기의 대상("크롬 > https://naver.com")이 입력에 있는가: 모델이 붙인 http(s):// 와 끝 `/`는 빼고, 브라우저는 한국어·영어 이름 어느 쪽이든 본다. w·in 은 squash 한 글
@@ -287,8 +297,9 @@ inline bool requestForm(Action a, const std::string& input) {
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input) {
     const std::string w = squash(words), in = squash(input);
     if (a == Action::Search) return Origin::User;
-    // #131 ④: `.` 창 읽기는 바로 하지만, 읽는 말이 있고 클립보드 말이 없어야 한다(모델이 엉뚱하게 고른 창 읽기는 화면 글을 보내므로 승인)
-    if (a == Action::Read) return hasActionWord(a, in) && !hasActionWord(Action::ClipSummary, in) ? Origin::User : Origin::Model;
+    // #131 ④·PR #136 R3: 화면·클립보드를 읽는 동작은 대상 글(빈 대상·지어낸 글·`>`·`@N`)과 상관없이 그 동작을 부탁하는 말이 입력에 있어야 바로 한다.
+    // 창 읽기는 클립보드 말이 없어야 한다(모델이 엉뚱하게 고른 읽기는 화면·클립보드 글을 보내므로 승인). 여러 단계의 시작 전 승인도 이 판정을 쓴다
+    if (readsLocal(a)) return hasActionWord(a, in) && (a != Action::Read || !hasActionWord(Action::ClipSummary, in)) ? Origin::User : Origin::Model;
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }

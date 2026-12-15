@@ -554,6 +554,47 @@ int main() {
         CHECK(fake->runs == 2 && has(r.notice, "읽을 창: ") && r.notice.find("읽을 창: ") < r.notice.find("2. ✓"));
     }
 
+    // ==== PR #136 R3 (B 판정 7719965795, §3 보완 2 7719823883) ====
+    {   // F3·F4: 자료를 읽는 동작(창 읽기·클립보드 둘)은 대상 글의 꼴과 상관없이 입력에 그 동작을 부탁하는 말이 있어야 바로 한다
+        struct Case { const char* in; const char* plan; };
+        for (const Case& c : {Case{".보고서 찾아 줘", "find.file|보고서\nread|@1"},           // H6
+                              Case{".메모장 켜 줘", "launch|메모장\nread|@1"},                // H6b
+                              Case{".보고서 찾아 줘", "find.file|보고서\nclip.translate|@1"},  // H6d
+                              Case{".메모장 열어", "clip.summary|메모장"},                    // H14a
+                              Case{".안녕", "clip.summary|>"},                                // H14b
+                              Case{".메모장 열어", "launch|메모장\nclip.summary|@1 메모장"},  // H14c
+                              Case{".메모장 열어", "read|메모장"},
+                              Case{".메모장 열어", "clip.translate|메모장 > 영어"}}) {
+            CommandContext ctx; Counting p; p.plans = {c.plan};
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+            const ChatResult r = handleInput(p, ctx, c.in);
+            CHECK(!r.taskJson.empty() && fake->runs == 0 && p.screens == 0);
+            if (r.taskJson.empty() || p.screens) std::printf("  case %s / %s\n", c.in, c.plan);
+        }
+        // H6c: 읽는 말이 있으면 계획 안 `read|@1`도 바로 읽는다
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "읽었어.";
+        p.plans = {"find.file|보고서\nread|@1"};
+        const ChatResult r = handleInput(p, ctx, ".보고서 찾아서 읽어 줘");
+        CHECK(r.taskJson.empty() && p.screens == 1);
+    }
+    {   // 비고 2: `>`만 있는 대상은 입력에 있는 대상이 아니다
+        CHECK(!targetIn(">", "아무 글") && !targetIn(">>", "a") && targetIn("a>b", "a b") && targetIn("a>", "a"));
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"open.file|>"};
+        const ChatResult r = handleInput(p, ctx, ".안녕");
+        CHECK(!r.taskJson.empty() && fake->runs == 0);
+    }
+    {   // 보완 2-1: 끝의 "~지 마 / ~지 말아 / ~지 말고"도 부정 명령이다(`.검색` 포함, 모델 0, 승인 칸 없음)
+        for (const char* in : {".a.txt 문서로 옮기지 마", ".메모장 닫지 말아", ".검색 날씨 안 해", ".볼륨 올리지 마", ".크롬 열지 말고", ".메모장 닫지마", ".볼륨 올리지 말아 줘", ".검색 날씨 하지 마"}) {
+            CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"launch|메모장"};
+            const ChatResult r = handleInput(p, ctx, in);
+            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty() && p.decides == 0 && p.searches == 0 && fake->runs == 0);
+            if (!has(r.text, "부정 명령")) std::printf("  case %s\n", in);
+        }
+        for (const char* in : {"안내문.txt 열어 줘", "마지막 파일 찾아 줘", "마지막 곡 틀어 줘"}) CHECK(!endNegated(in));
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"open.file|안내문.txt"};
+        CHECK(!has(handleInput(p, ctx, ".안내문.txt 열어 줘").text, "부정 명령") && fake->runs == 1);
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("dot_tests ok\n");
     return 0;
