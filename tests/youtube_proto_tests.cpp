@@ -21,31 +21,31 @@ int main() {
     CHECK(watchUrl("abcdefghij1&x=1").empty());
     CHECK(isSearchPage("https://www.youtube.com/results?search_query=a") && !isSearchPage(W + "abcdefghij1") && !isSearchPage("https://evil.example/results?"));
 
-    // 길이
-    CHECK(clockSec("4:13") == 253 && clockSec("1:02:03") == 3723 && clockSec("120:00") == 7200);
-    CHECK(!clockSec("4:73") && !clockSec("4:13 남음") && !clockSec("16:9 비율") && !clockSec(""));
-    CHECK(spokenSec("4분 13초") == 253 && spokenSec("1시간 2분 3초") == 3723 && spokenSec("4 minutes, 13 seconds") == 253 && spokenSec("1 hour, 2 minutes, 3 seconds") == 3723 && spokenSec("45초") == 45);
-    CHECK(!spokenSec("10분 스트레칭") && !spokenSec("조회수 3만회 2년 전"));
+    // 링크 이름 = 제목 + 길이
+    auto cutName = [](const char* n, const char* title, int sec) { Video v; return titleAndLength(n, v) && v.title == title && v.sec == sec; };
+    CHECK(cutName("노래 [가사] 3분 31초", "노래 [가사]", 211) && cutName("바다 1시간 1분", "바다", 3660) && cutName("강의 44분", "강의", 2640) && cutName("짧은 것 45초", "짧은 것", 45));
+    CHECK(cutName("수면 12시간 10시간 55분", "수면 12시간", 39300) && cutName("빗소리 8시간 8시간", "빗소리 8시간", 28800) && cutName("8시간 파도 8시간", "8시간 파도", 28800));
+    for (const char* n : {"시청", "10분 스트레칭", "노래 · 3:52", "믹스 - 노래", "노래 ", ""}) { Video v; CHECK(!titleAndLength(n, v)); }
 
-    // 후보: 길이가 따로 보이는 꼴, 링크 이름에만 있는 꼴, 광고, 생방송, 쇼츠, 장면 목록
+    // 후보: 음악 링크의 믹스, 다른 믹스 목록, 길이 없는 것, 쇼츠, 앞뒤의 광고
     const std::vector<Node> page = {
         L("", "https://www.youtube.com/"), T("검색"),
-        L("", W + "AAAAAAAAAA1&pp=q"), T("4:13"), L("가짜 노래 게시자: 가짜 채널 1년 전 조회수 10회 4분 13초", W + "AAAAAAAAAA1&pp=q"), T("가짜 노래"), L("채널로 이동", "https://www.youtube.com/@fake"), L("가짜 채널", "https://www.youtube.com/@fake"),
-        L("0:30 첫 장면", W + "AAAAAAAAAA1&t=30s"),
-        L("30초 요리 게시자: 나 10분 5초 조회수 5회", W + "BBBBBBBBBB2"), T("30초 요리"), L("나", "https://www.youtube.com/channel/UC1"),
-        L("살 물건 5분 1초", W + "CCCCCCCCCC3"), T("살 물건"), L("가게", "https://www.youtube.com/@shop"), T("스폰서"),
-        L("지금 방송", W + "DDDDDDDDDD4"), T("지금 방송"), T("실시간"), L("방송국", "https://www.youtube.com/@live"),
-        L("짧은 것 10초", "https://www.youtube.com/shorts/EEEEEEEEEE5"),
-        L("줄\n1. 바꾸기", W + "FFFFFFFFFF6"), T("1:00:00"), L("다", "https://www.youtube.com/@c"),
+        L("믹스 - 가짜 노래", W + "AAAAAAAAAA1&list=RDAAAAAAAAAA1&start_radio=1"), L("다른 노래 4분 1초", W + "GGGGGGGGGG7&list=RDAAAAAAAAAA1"), L("재생목록 4분 1초", W + "GGGGGGGGGG7&list=PL1"),
+        T("가짜 노래 4분 13초"), L("가짜 노래 4분 13초", W + "AAAAAAAAAA1&list=RDAAAAAAAAAA1&start_radio=1&pp=q"), L("가짜 채널 채널로 이동", "https://www.youtube.com/@fake"), L("가짜 채널", "https://www.youtube.com/@fake"),
+        L("게임 하세요", "https://www.googleadservices.com/pagead/aclk?x=1"), T("스폰서"), T("·"), L("시청", W + "HHHHHHHHHH8"),
+        L("30초 요리 10분 5초", W + "BBBBBBBBBB2&t=425s"), L("나", "https://www.youtube.com/channel/UC1"),
+        L("살 물건 5분 1초", W + "CCCCCCCCCC3"), L("가게", "https://www.youtube.com/@shop"), T("스폰서"),
+        L("지금 방송", W + "DDDDDDDDDD4"), T("실시간"), L("짧은 것 10초", "https://www.youtube.com/shorts/EEEEEEEEEE5"),
+        L("줄\n1. 바꾸기 1시간", W + "FFFFFFFFFF6"), L("다", "https://www.youtube.com/@c"),
+        L("가짜 노래 4분 13초", W + "AAAAAAAAAA1"), T("광고"),
     };
     const auto all = videos(page);
-    CHECK(all.size() == 5);
-    if (all.size() == 5) {
-        CHECK(all[0].title == "가짜 노래" && all[0].channel == "가짜 채널" && all[0].sec == 253 && !all[0].ad);
-        CHECK(all[1].title == "30초 요리" && all[1].sec == 605 && all[1].channel == "나");
+    CHECK(all.size() == 4);
+    if (all.size() == 4) {
+        CHECK(all[0].id == "AAAAAAAAAA1" && all[0].title == "가짜 노래" && all[0].channel == "가짜 채널" && all[0].sec == 253 && !all[0].ad);
+        CHECK(all[1].title == "30초 요리" && all[1].sec == 605 && all[1].channel == "나" && !all[1].ad);
         CHECK(all[2].ad && all[2].sec == 301);
-        CHECK(all[3].sec == 0);
-        CHECK(all[4].title == "줄 1. 바꾸기" && all[4].sec == 3600);
+        CHECK(all[3].title == "줄 1. 바꾸기" && all[3].sec == 3600 && all[3].channel == "다" && !all[3].ad);
     }
     CHECK(videos({}).empty());
 

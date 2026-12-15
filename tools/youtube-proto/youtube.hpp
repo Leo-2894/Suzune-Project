@@ -70,53 +70,37 @@ inline bool isChannel(const std::string& url) {
     return false;
 }
 
-// ---- 길이 ----
-inline int clockSec(const std::string& s) {  // 글 전체가 "4:13"·"1:02:03" 일 때만. 아니면 0
-    static const std::regex re(R"(^(?:(\d{1,2}):)?(\d{1,3}):(\d{2})$)"); std::smatch m;
-    if (!std::regex_match(s, m, re)) return 0;
-    const int sec = std::stoi(m[3]); if (sec > 59) return 0;
-    return (m[1].matched ? std::stoi(m[1]) * 3600 : 0) + std::stoi(m[2]) * 60 + sec;
-}
-inline int spokenSec(const std::string& s) {  // "1시간 2분 3초", "4 minutes, 13 seconds" 의 마지막 것. 초가 없는 말("10분")은 제목일 수 있어 쓰지 않는다
-    static const std::regex re(R"((?:(\d{1,2}) ?(?:시간|hours?),? ?)?(?:(\d{1,2}) ?(?:분|minutes?),? ?)?(\d{1,2}) ?(?:초|seconds?))");
-    int out = 0;
-    for (std::sregex_iterator it(s.begin(), s.end(), re), end; it != end; ++it)
-        out = ((*it)[1].matched ? std::stoi((*it)[1]) * 3600 : 0) + ((*it)[2].matched ? std::stoi((*it)[2]) * 60 : 0) + std::stoi((*it)[3]);
-    return out;
-}
-
 // ---- 후보 만들기 ----
+// 검색 화면의 링크가 가리키는 영상 번호. 음악 영상의 링크에는 그 영상으로 시작하는 자동 믹스(list=RD+번호)가 붙어 있어서 그것만 받는다
+inline std::string itemId(const std::string& url) {
+    const std::string p = pathOf(url), id = param(p, "v"), mix = param(p, "list");
+    return p.rfind("/watch?", 0) == 0 && validId(id) && (mix.empty() || mix == "RD" + id) ? id : std::string();
+}
+// 링크 이름은 "제목 3분 31초" 꼴이다(1시간 1분, 44분, 8시간도 있다). 끝의 길이를 떼면 정확한 제목이다. 길이가 없으면 false
+// shortcut: 한국어 화면만 읽는다. 생방송 제목이 "8시간"으로 끝나면 길이로 잘못 읽지만 재생 확인에서 걸린다. 제품에 넣을 때 고친다
+inline bool titleAndLength(const std::string& name, Video& v) {
+    static const std::regex re(R"(^(.+?) (?=\d)(?:(\d{1,3})시간)?(?: ?(\d{1,2})분)?(?: ?(\d{1,2})초)?$)"); std::smatch m;
+    if (name.size() > 1000 || !std::regex_match(name, m, re)) return false;
+    v.title = m[1]; v.sec = (m[2].matched ? std::stoi(m[2]) * 3600 : 0) + (m[3].matched ? std::stoi(m[3]) * 60 : 0) + (m[4].matched ? std::stoi(m[4]) : 0);
+    return v.sec > 0;
+}
 inline bool adMark(const std::string& name) {
     const std::string n = lower(name);
     for (const char* s : {"스폰서", "광고", "sponsored", "ad"}) if (n == s || n.rfind(std::string(s) + " ·", 0) == 0) return true;
     return false;
 }
-// 한 영상의 구역은 그 번호가 처음 나온 링크부터 다음 번호가 처음 나오기 전까지다. 제목은 링크 안의 글, 없으면 링크 이름에서 얻는다.
+// 한 영상의 구역은 "제목 + 길이" 링크부터 다음 영상이나 광고 링크가 나오기 전까지다. 광고의 "시청"과 믹스 목록의 링크에는 길이가 없어 후보가 되지 않는다.
 inline std::vector<Video> videos(const std::vector<Node>& nodes) {
-    std::vector<size_t> starts; std::vector<std::string> ids; std::set<std::string> seen;
-    for (size_t i = 0; i < nodes.size(); ++i) {
-        const std::string id = nodes[i].kind == Kind::Link ? videoId(nodes[i].url) : std::string();
-        if (!id.empty() && seen.insert(id).second) { starts.push_back(i); ids.push_back(id); }
-    }
-    std::vector<Video> out;
-    for (size_t k = 0; k < starts.size(); ++k) {
-        const size_t end = k + 1 < starts.size() ? starts[k + 1] : nodes.size();
-        Video v; v.id = ids[k];
-        std::string label; int tail = 0;
-        for (size_t i = starts[k]; i < end; ++i) {
-            const Node& n = nodes[i]; const std::string name = clean(n.name);
-            if (adMark(name)) v.ad = true;
-            if (n.kind == Kind::Link && videoId(n.url) == v.id && param(pathOf(n.url), "t").empty() && !clockSec(name) && name.size() > label.size()) label = name;
-            if (n.kind == Kind::Link && isChannel(n.url) && v.channel.empty() && !has(name, "채널로 이동|go to channel")) v.channel = name;
-            if (!v.sec) v.sec = clockSec(name);
+    std::vector<Video> out; std::set<std::string> seen; bool open = false;
+    for (const Node& n : nodes) {
+        const std::string name = clean(n.name); Video v;
+        if (n.kind == Kind::Link) {
+            v.id = itemId(n.url);
+            if (!v.id.empty() && titleAndLength(name, v)) { open = seen.insert(v.id).second; if (open) out.push_back(v); continue; }
+            if (n.url.find("googleadservices.com/") != std::string::npos) open = false;
+            if (open && isChannel(n.url) && out.back().channel.empty() && !has(name, "채널로 이동")) out.back().channel = name;
         }
-        for (size_t i = starts[k]; i < end; ++i) {  // 링크 이름 = 제목 + "게시자·조회수·길이" 꼴이면 앞부분과 같은 글이 정확한 제목이다
-            const std::string name = clean(nodes[i].name);
-            if (nodes[i].kind != Kind::Link && name.size() > v.title.size() && label.rfind(name, 0) == 0) v.title = name;
-        }
-        if (v.title.empty()) v.title = label; else tail = spokenSec(label.substr(v.title.size()));
-        if (!v.sec) v.sec = tail;
-        out.push_back(v);
+        if (open && adMark(name)) out.back().ad = true;
     }
     return out;
 }

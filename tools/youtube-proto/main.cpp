@@ -273,6 +273,7 @@ int main(int argc, char** argv) {
                             if (std::any_of(before.begin(), before.end(), [&](const media::Session& o) { return o.app == s.app && o.title == s.title; })) continue;
                             if (x.title.empty() || (s.playing && !x.playing)) { x.title = s.title; x.playing = s.playing; x.endSec = s.endSec; }
                         }
+                        if (dump) std::ofstream(out / ("beats-" + a.id + ".tsv"), std::ios::binary | std::ios::app) << since(t2) << '\t' << x.playing << '\t' << x.endSec << '/' << v.sec << '\t' << x.sound << '\t' << yt::clean(x.title) << '\t' << v.title << '\n';
                         beats.push_back(x); if (beats.size() > 10) beats.erase(beats.begin());
                         fault = yt::playFault(beats, v);
                         if (!fault) { r.ok = yt::right(a, v); r.playMs = since(t2); if (!r.ok) fail("고르기", "부탁과 다른 영상"); return; }
