@@ -36,7 +36,7 @@ constexpr size_t kMaxAlarmWordsBytes = 1000;      // 알림 만들기의 대상 
 
 // 표의 한 줄. code 는 모델 답·제안 줄에 쓰는 이름이다. targetless: 대상 값 없이 하는 동작(빈 대상 허용).
 // voiceAsks·textAsks: §3 승인 열(음성·글). textAsks 는 `.` 명령이면 없음이다(클립보드·화면 읽기).
-// words: `.` 없는 부탁에서 "직접 시킴"으로 볼 동작 낱말(빈칸 없앤 꼴, 빈칸으로 나눔). 비어 있으면 asksToRun 으로 본다.
+// words: `.` 없는 부탁에서 "직접 시킴"으로 볼 동작 낱말(빈칸 없앤 꼴, 빈칸으로 나눔). 비어 있으면 asksToRun 으로 본다(웹 주소 열기는 asksToOpen).
 struct ActionRow { Action action; const char* code; const char* name; bool targetless, voiceAsks, textAsks; const char* words; };
 inline const ActionRow (&actionTable())[39] {
     static const ActionRow rows[39] = {
@@ -46,7 +46,7 @@ inline const ActionRow (&actionTable())[39] {
         {Action::Search, "search", "웹 검색", false, false, false, ""},
         {Action::OpenFile, "open.file", "파일 열기", false, false, false, ""},
         {Action::OpenFolder, "open.folder", "폴더 열기", false, false, false, ""},
-        {Action::OpenUrl, "open.url", "웹 주소 열기", false, false, false, "틀어 재생 들려 보여 접속 들어가"},
+        {Action::OpenUrl, "open.url", "웹 주소 열기", false, false, false, ""},
         {Action::FindFile, "find.file", "파일 찾기", false, false, false, "찾아 찾기 어딨 어디있"},
         {Action::FindRecent, "find.recent", "최근 파일", true, false, false, "최근파일 최근에 최근"},
         {Action::VolumeSet, "volume.set", "볼륨 정하기", false, false, false, "볼륨 소리 음량"},
@@ -322,9 +322,10 @@ inline bool addressIn(std::string url, const std::string& input) {
         for (const std::string s : {"https://", "http://"}) if (a >= s.size() && low.compare(a - s.size(), s.size(), s) == 0) { a -= s.size(); break; }
         if (a > 1 && addressByte(low[a - 1])) continue;
         if (a == 1 && low[0] != '.' && addressByte(low[0])) continue;  // 맨 앞의 `.`은 명령 표시다
-        size_t e = p + want.size(); bool slash = false;
-        while (e < low.size() && std::string("./?!~,").find(low[e]) != std::string::npos) slash = low[e++] == '/' || slash;
-        if (e < low.size() && (addressByte(low[e]) || (slash && static_cast<unsigned char>(low[e]) >= 0x80))) continue;
+        // 뒤에는 문장부호와 닫는 괄호만 있고 빈칸이나 따옴표로 끝나야 한다. 한글이나 다른 글자가 이어지면 더 긴 다른 주소다(R5-2)
+        size_t e = p + want.size();
+        while (e < low.size() && low[e] && std::string("./?!~,)]}'").find(low[e]) != std::string::npos && !(low[e] == ')' && url.find('(') != std::string::npos)) ++e;
+        if (e < low.size() && static_cast<unsigned char>(low[e]) > 0x20 && low[e] != '"' && low[e] != '<' && low[e] != '>') continue;
         return true;
     }
     return false;
@@ -412,6 +413,28 @@ inline bool requestForm(Action a, const std::string& input) {
     return false;
 }
 
+// 주소를 열어 달라는 말인가: 끝의 시키는 말이 여는 말일 때만이다(R5-3). "접속해도 안전한지 알려줘"처럼 낱말만 든 말은 아니다. said 는 주소를 뺀 입력이다
+// shortcut: 끝말 목록이라 "열어 줘 그리고 …"처럼 다른 말로 끝나면 승인을 묻는다. "안전하면 열어 줘"의 조건은 보지 않는다
+inline bool asksToOpen(const std::string& said) {
+    std::string in = squash(said); bool asked = false;
+    while (!in.empty() && std::string(".!?~").find(in.back()) != std::string::npos) { asked = asked || in.back() == '?'; in.pop_back(); }
+    if (in.empty() || negated(in) || endNegated(said)) return false;
+    std::string first = lowerAscii(said); first.erase(0, first.find_first_not_of(" \t\r\n"));
+    if (first.compare(0, 7, "please ") == 0) first.erase(0, 7);
+    if (!asked && (first.compare(0, 5, "open ") == 0 || first.compare(0, 7, "launch ") == 0) && std::all_of(first.begin(), first.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return true;  // "open youtube"
+    for (const char* k : {"부탁해요", "부탁해", "부탁", "좀", "제발", "please"}) if (in.size() > std::string(k).size() && endsWith(in, k)) { in.resize(in.size() - std::string(k).size()); break; }
+    if (!asked) for (const char* k : {"열어", "켜", "틀어", "띄워", "실행", "open"}) if (endsWith(in, k)) return true;  // "이거 열어?"는 묻는 말이다
+    for (const char* stem : {"열어", "켜", "틀어", "띄워", "실행해", "실행시켜", "재생해", "재생시켜", "들려", "보여", "접속해", "들어가"})
+        for (const char* tail : {"줘", "줘요", "주세요", "주라", "줄래", "줄래요", "주실래요", "봐줘", "봐", "봐요", "라"}) {
+            const std::string t(tail), whole = stem + t;
+            if (asked && (t == "봐" || t == "봐요" || t == "라")) continue;
+            if (!endsWith(in, whole)) continue;
+            const std::string before = in.substr(0, in.size() - whole.size());
+            if (std::string(stem) != "켜" || (!endsWith(before, "시") && !endsWith(before, "지") && !endsWith(before, "비"))) return true;  // "시켜 줘"·"지켜 줘"는 켜 달라는 말이 아니다
+        }
+    return false;
+}
+
 // 사용자 결정 7720793314·7721343737(PR #136 R5·R6): `.` 명령에서 모델이 고른 창 읽기·클립보드 읽기는 입력 **전체**가 고정 문장 꼴일 때만 바로 한다.
 // 입력 전체가 [대상][동작]과 같아야 한다(쉼표·"~고"로 나눈 조각으로는 보지 않는다). 여러 단계 계획의 읽기 단계는 이 판정과 상관없이 시작 전에 늘 묻는다(startPlan).
 // - 창 읽기: 대상 "지금 창·이 창·현재 창·화면·지금 화면·이 화면" 또는 없음, 동작 "읽어·요약·요약해·번역·번역해".
@@ -475,10 +498,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
     if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::OpenUrl ? urlIn(words, input) : targetIn(w, in))) return Origin::Model;
-    if (a == Action::OpenUrl) {  // 주소를 "틀어 줘·재생해 줘"도 여는 부탁이다(#131 결정 7734443826 §2). 낱말은 주소 밖에서만 본다
-        const std::string said = withoutUrls(input);
-        return asksToRun(said) || (hasActionWord(a, squash(said)) && requestForm(a, said)) ? Origin::User : Origin::Model;
-    }
+    if (a == Action::OpenUrl) return asksToOpen(withoutUrls(input)) ? Origin::User : Origin::Model;  // 주소를 "틀어 줘·재생해 줘"도 여는 부탁이다(#131 결정 7734443826 §2). 낱말은 주소 밖에서만 본다
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
     if (negated(in) || endNegated(input)) return Origin::Model;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;

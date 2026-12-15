@@ -91,6 +91,13 @@ int main() {
         for (const char* no : {"비밀", "시험 클립보드", "example.com/clip", "시험 창의 글", "suzune-apply", "C:\\\\", "원래 경로", "승인 대기", "기억"}) if (has(b.substr(b.find(head + "\\u000a")), no)) { std::printf("샘: %s\n", no); ++failures; }
         a.say("/reset"); a.say("확인"); a.say(".크롬 좀 열어 봐", {"launch|크롬"}); CHECK(!has(a.decided(), "회의록"));  // 대화 초기화와 함께 지운다
     }
+    // R5-1: 주소 글자 뒤의 드라이브 경로와 file:// 도 경로다. 경로가 아닌 글은 남는다
+    for (const char* path : {"file:///C:/Users/비밀이름/급여.xlsx 이거 봤어?", "path=C:\\비밀\\a.txt 봤어?", "경로=C:\\비밀\\a.txt 봤어?", "FILE://비밀서버/공유 봤어?", "(d:/비밀/a.txt) 봤어?", "보기:C:/비밀/a.txt"}) {
+        App a; a.say(path); a.say(".크롬 좀 열어 봐", {"launch|크롬"}); if (has(a.decided(), "비밀")) { std::printf("경로가 남음: %s\n", path); ++failures; }
+    }
+    for (const char* plain : {"https://a.com/x 봤어?", "http://a.com:8080/x 봤어?", "12:/ 이게 뭐지", "점수는 3:/4:", "profile://x 봤어?"}) {
+        App a; a.say(plain); a.say(".크롬 좀 열어 봐", {"launch|크롬"}); if (!has(a.decided(), plain)) { std::printf("경로가 아닌데 빠짐: %s\n", plain); ++failures; }
+    }
     {   // 상한: 최근 6턴, 글 하나 400바이트, 합계 1500바이트
         App a; for (int i = 0; i < 9; ++i) a.say("이야기" + std::to_string(i));
         std::string e = earlierLines(a.ctx); CHECK(!has(e, "이야기2") && has(e, "이야기3") && has(e, "이야기8"));
@@ -132,6 +139,29 @@ int main() {
         if (one("https://a.example/abc/d 열어 줘", std::string("응.\n[task:open.url] ") + part) == Status::Succeeded) { std::printf("주소의 일부가 승인 없이 열림: %s\n", part); ++failures; }
         if (one("https://a.example/abc/d\n.열어", std::string("open.url|") + part) == Status::Succeeded) { std::printf("주소의 일부가 승인 없이 열림(.): %s\n", part); ++failures; }
     }
+    // R5-2: 입력한 주소가 한글이나 주소에 쓰는 글자로 더 이어지면 앞부분은 다른 주소다. 두 길이 같다
+    auto opens = [](const std::string& url, const std::string& after, const std::string& proposed) {  // 열린 길의 수(0~3)
+        return (one(url + after, "응.\n[task:open.url] " + proposed) == Status::Succeeded) + (one("." + url + after, "open.url|" + proposed) == Status::Succeeded) + (one(url + "\n." + after, "open.url|" + proposed) == Status::Succeeded);
+    };
+    const struct { const char *url, *part; } cuts[] = {{"https://a.example/wiki/서울특별시", "https://a.example/wiki/서울"}, {"https://a.example/?q=서울", "https://a.example/?q="}, {"https://a.example/doc한글판", "https://a.example/doc"},
+        {"https://a.example/doc?서울", "https://a.example/doc"}, {"https://a.example/doc.서울", "https://a.example/doc"}, {"https://a.example/a_(b)", "https://a.example/a_"}, {"https://a.example/a_(b)", "https://a.example/a_(b"}, {"https://a.example/a;b", "https://a.example/a"}};
+    for (const auto& c : cuts) {
+        if (const int n = opens(c.url, " 열어 줘", c.part)) { std::printf("잘린 주소가 승인 없이 열림(%d): %s\n", n, c.part); ++failures; }
+        if (const int n = opens(c.url, " 열어 줘", c.url); n != 3) { std::printf("주소 전체인데 물음(%d): %s\n", n, c.url); ++failures; }
+    }
+    CHECK(opens("https://a.com/v", " 틀어줘", "https://a.com/v") == 3 && opens("https://a.com/v/", " 열어 줘", "https://a.com/v") == 3);
+    CHECK(one("\"https://a.com/v\"를 열어 줘", "응.\n[task:open.url] https://a.com/v") == Status::Succeeded && one("(https://a.com/v) 열어 줘", "응.\n[task:open.url] https://a.com/v") == Status::Succeeded);
+    CHECK(one("https://a.com/v열어 줘", "응.\n[task:open.url] https://a.com/v") == Status::Pending);  // 주소의 끝을 알 수 없다
+    // R5-3: 끝의 시키는 말이 여는 말일 때만 직접 시킴이다
+    const std::string link = "https://pay-check.example/login", openIt = "응.\n[task:open.url] " + link;
+    for (const char* ask : {"여기 접속해도 안전한지 알려줘", "들어가도 되는지 봐 줘", "이거 재생 시간 알려줘", "열어봐도 안전해?", "열어줘도 되는지 알려줘", "open 해도 되는지 봐 줘", "이거 열어?", "들어가 봐?", "보여", "이거 시켜 줘", "열지 말고 요약해 줘", "접속 안 해", "틀지 마", "안 열어", "못 틀어", "틀지 말고 열어 줘"})
+        if (one(link + " " + ask, openIt) == Status::Succeeded) { std::printf("묻는 말인데 열림: %s\n", ask); ++failures; }
+    for (const char* go : {"틀어줘", "재생해 줘", "들려 줘", "보여 줘", "접속해 줘", "들어가 줘", "열어 줘", "열어", "열어 주세요", "열어 줄래?", "열어 봐", "열어 줘 좀", "켜 줘", "실행해 줘", "띄워 줘", "실행 부탁해", "틀어 줘!!", "여기로 접속해 주실래요?"}) {
+        if (one(link + " " + go, openIt) != Status::Succeeded) { std::printf("분명한 부탁인데 물음: %s\n", go); ++failures; }
+        if (one(std::string(go) + " " + link, openIt) != Status::Succeeded) { std::printf("분명한 부탁인데 물음(주소가 뒤): %s\n", go); ++failures; }
+    }
+    CHECK(one("open " + link, openIt) == Status::Succeeded && one("please open youtube", "응.\n[task:open.url] https://www.youtube.com/") == Status::Succeeded && one("openai " + link, openIt) == Status::Pending);
+    for (const char* go : {"유튜브 켜 줘", "유튜브 실행", "유튜브 들어가 줘", "youtube 열어 줘"}) CHECK(one(go, "응.\n[task:open.url] https://www.youtube.com/") == Status::Succeeded);
     CHECK(one(".유튜브뮤직 켜", "open.url|https://www.youtube.com/") == Status::Pending);
     CHECK(one(".youtube.com.evil.example 열어", "open.url|https://www.youtube.com/") == Status::Pending);
 

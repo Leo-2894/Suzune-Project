@@ -165,9 +165,11 @@ constexpr size_t kMaxEarlierTurns = 6;     // 결정 호출에 주는 앞 대화
 constexpr size_t kMaxEarlierText = 400;    // 글 하나의 상한(바이트). 넘으면 낱말 경계에서 자른다
 constexpr size_t kMaxEarlierBytes = 1500;  // 모두 합친 상한(바이트). 넘으면 오래된 턴부터 뺀다
 
-inline bool hasPath(const std::string& s) {  // "C:\\..."·"C:/..."·"\\\\서버"
-    for (size_t i = 1; i + 1 < s.size(); ++i)
-        if (s[i] == ':' && (s[i + 1] == '\\' || s[i + 1] == '/') && ((s[i - 1] >= 'a' && s[i - 1] <= 'z') || (s[i - 1] >= 'A' && s[i - 1] <= 'Z')) && (i == 1 || !pc::addressByte(s[i - 2]))) return true;
+inline bool hasPath(const std::string& s) {  // "C:\\..."·"C:/..."·"\\\\서버"·"file://". 바로 앞이 영문자·숫자면 다른 낱말의 끝이다("https://")
+    const std::string low = pc::lowerAscii(s);
+    auto inWord = [&](size_t i) { return i && ((low[i - 1] >= 'a' && low[i - 1] <= 'z') || (low[i - 1] >= '0' && low[i - 1] <= '9')); };
+    for (size_t i = 0; i + 2 < low.size(); ++i)
+        if (!inWord(i) && ((low[i] >= 'a' && low[i] <= 'z' && low[i + 1] == ':' && (low[i + 2] == '\\' || low[i + 2] == '/')) || low.compare(i, 7, "file://") == 0)) return true;
     return s.find("\\\\") != std::string::npos;
 }
 // 앞 대화의 글 하나: 한 줄로 펴고 자른다. 경로가 든 글은 통째로 뺀다
