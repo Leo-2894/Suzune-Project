@@ -32,4 +32,16 @@ inline Layout around(const fs::path& exeDir, const fs::path& userRoot, const fs:
     return l;
 }
 
+// 처음 여는 창의 크기와 자리(#131 결정 7726925383 §3-2). 100% 기준 크기에 화면 배율을 곱하고 작업 영역을 넘지 않는다. 값은 모두 실제 픽셀이다
+struct Box { int x, y, w, h; };
+inline Box firstWindow(int x, int y, unsigned dpi, const Box& work) {
+    auto fit = [dpi](int v, int room) { const int s = static_cast<int>(static_cast<long long>(v) * (dpi ? dpi : 96) / 96); return s < room ? s : room; };
+    Box b{x, y, fit(1180, work.w), fit(800, work.h)};
+    if (b.x + b.w > work.x + work.w) b.x = work.x + work.w - b.w;
+    if (b.y + b.h > work.y + work.h) b.y = work.y + work.h - b.h;
+    if (b.x < work.x) b.x = work.x;
+    if (b.y < work.y) b.y = work.y;
+    return b;
+}
+
 }  // namespace layout

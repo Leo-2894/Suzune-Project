@@ -155,7 +155,7 @@ int main() {
         CHECK(r.text == "응, 알려 줄게." && has(r.notice, "12월 15일(화) 오후 3:00에 알려줄게") && a.model.calls == 1);
         a.model.plan = "remind.add|weekday am 8:00 > 약 먹기 > 薬を飲む";
         const ChatResult d = a.say(".평일 아침 8시에 약 먹으라고 알려줘");
-        CHECK(d.system && d.taskJson.empty() && has(d.text, "평일 오전 8:00에 알려줄게. 다음은 12월 16일(수) 오전 8:00이야") && !has(d.text, "薬") && a.model.calls == 2);
+        CHECK(!d.system && d.taskJson.empty() && has(d.text, "평일 오전 8:00에 알려줄게. 다음은 12월 16일(수) 오전 8:00이야") && !has(d.text, "薬") && a.model.calls == 2);
         a.model.plan = "remind.add|12/21 15:00 > 병원 > 病院";
         CHECK(has(a.say(".12/21 15:00에 병원 알려줘").text, "12월 21일(월) 오후 3:00에 알려줄게"));
         CHECK(a.ctx.reminders.list().size() == 3);
@@ -199,7 +199,7 @@ int main() {
         CHECK(a.ctx.reminders.list().size() == 3);
         // 말로 지우기: 하나면 바로, 여럿이면 고르기
         a.model.plan = "remind.delete|병원";
-        CHECK(has(a.say(".병원 알림 지워").text, "지웠어: 12월 21일(월) 오후 3:00 · 병원") && a.ctx.reminders.list().size() == 2);
+        CHECK(has(a.say(".병원 알림 지워").notice, "지웠어: 12월 21일(월) 오후 3:00 · 병원") && a.ctx.reminders.list().size() == 2);
         const ChatResult pick = a.say(".알림 지워");
         CHECK(has(pick.taskJson, "약 먹기") && has(pick.taskJson, "회의") && a.ctx.reminders.list().size() == 2);
         const pc::Task gone = a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0);

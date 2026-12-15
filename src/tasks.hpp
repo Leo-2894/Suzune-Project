@@ -117,7 +117,9 @@ inline bool same(const Target& a, const Target& b) { return a.path == b.path && 
 struct Found { Failure fail = Failure::None; std::string why; std::vector<Target> items; };  // 대상 찾기 결과
 // 실행과 확인의 결과. None 은 앱이 실제 상태를 확인했다는 뜻. material 은 창 읽기가 읽은 글(앱·제목·본문)이고 작업 기록에는 남기지 않는다.
 // sources·queries 는 웹 검색이 받은 출처 주소와 검색어다(material 과 같이 돌려주는 사본에만 있다).
-struct Done { Failure fail = Failure::None; std::string detail; std::string material; std::vector<std::string> sources, queries; };
+// say 는 성공을 캐릭터가 말할 문장이다(값이 있는 동작만. 비면 say.hpp 가 만든다). 실패의 detail 은 첫 줄이 이유이고 경로는 다음 줄부터 적는다.
+struct Done { Failure fail = Failure::None; std::string detail; std::string material; std::vector<std::string> sources, queries; std::string say; };
+inline Done told(const std::string& detail, const std::string& say) { Done d; d.detail = detail; d.say = say; return d; }
 
 // 실제 동작을 하는 쪽. 기본은 아무 동작도 지원하지 않는다(①: 실제 동작은 다음 단계에서 넣는다).
 struct Executor {
@@ -140,6 +142,7 @@ struct Task {
     Status status = Status::Proposed;
     Failure fail = Failure::None;
     std::string why;                 // 화면에 보일 이유·결과
+    std::string say;                 // 성공을 캐릭터가 말할 문장(Done::say)
     long long at = 0;                // 승인 대기를 시작한 시각(ms)
     std::string input;               // 이 작업을 낳은 사용자 입력(창 읽기 뒤 그 부탁에 답한다)
     std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
@@ -523,9 +526,11 @@ public:
     }
 
     // 다음 입력을 보내거나 캐릭터를 바꾸면 승인 대기 중인 작업은 모두 만료된다.
-    void expire() {
+    std::vector<Task> expire() {
         std::lock_guard<std::mutex> lk(mu_);
-        for (Task& t : tasks_) if (t.status == Status::Pending) deny(t, Status::Expired, Failure::None, "다음 입력이 와서 승인 대기를 끝냈어.");
+        std::vector<Task> out;
+        for (Task& t : tasks_) if (t.status == Status::Pending) out.push_back(deny(t, Status::Expired, Failure::None, "다음 입력이 와서 승인 대기를 끝냈어."));
+        return out;
     }
 
     std::vector<Task> list() { std::lock_guard<std::mutex> lk(mu_); return tasks_; }
@@ -550,7 +555,7 @@ private:
         lk.lock();
         Task* now = get(before.id);
         Task out = now ? *now : before;
-        out.status = d.fail == Failure::None ? Status::Succeeded : Status::Failed; out.fail = d.fail; out.why = d.detail;
+        out.status = d.fail == Failure::None ? Status::Succeeded : Status::Failed; out.fail = d.fail; out.why = d.detail; out.say = d.say;
         if (now) *now = out;
         out.material = d.material; out.sources = d.sources; out.queries = d.queries;  // 기록에는 넣지 않는다
         return out;

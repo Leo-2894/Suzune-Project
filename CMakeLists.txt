@@ -80,6 +80,8 @@ add_executable(namecall_tests tests/namecall_tests.cpp)  # 이름 호출 판정(
 add_test(NAME namecall_tests COMMAND namecall_tests)
 add_executable(dot_tests tests/dot_tests.cpp)  # `.` 명령·1차 동작 표·승인 규칙(Issue #131 ①). 가짜 실행기와 세는 공급자만 쓴다
 add_test(NAME dot_tests COMMAND dot_tests)
+add_executable(tell_tests tests/tell_tests.cpp)  # `.` 명령의 캐릭터 답과 기록·맥락(Issue #131 결정 7726925383). 가짜 전송·실행기만 쓴다
+add_test(NAME tell_tests COMMAND tell_tests)
 add_executable(standby_tests tests/standby_tests.cpp)  # 호출 대기(Issue #126 범위 2). 합성한 소리와 가짜 받아쓰기만 쓴다
 add_test(NAME standby_tests COMMAND standby_tests)
 add_executable(proactive_tests tests/proactive_tests.cpp)  # 먼저 말 걸기(Issue #126 범위 3). 시계를 흉내 낸 값만 쓴다

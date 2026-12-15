@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <set>
 #include <string>
 #include <thread>
@@ -137,6 +138,42 @@ inline std::vector<App> matchApps(const std::string& words, const std::vector<Ap
     for (const App& a : out)
         if (std::none_of(unique.begin(), unique.end(), [&](const App& u) { return appPath(u) == appPath(a); })) unique.push_back(a);
     return unique;
+}
+
+// 자주 쓰는 사이트(#131 결정 7726925383 §3-3). 시작 메뉴에 그 이름의 앱이 없을 때만 첫 화면을 기본 브라우저로 연다. 10개 안으로 두고 docs/operations/pc-control.md 에 적는다.
+struct Site { const char* name; std::vector<const char*> words; const char* url; };
+inline const std::vector<Site>& kSites() {
+    static const std::vector<Site> sites = {
+        {"유튜브", {"유튜브", "youtube"}, "https://www.youtube.com/"},
+        {"유튜브 뮤직", {"유튜브뮤직", "youtubemusic"}, "https://music.youtube.com/"},
+        {"네이버", {"네이버", "naver"}, "https://www.naver.com/"},
+        {"구글", {"구글", "google"}, "https://www.google.com/"},
+        {"지메일", {"지메일", "gmail"}, "https://mail.google.com/"},
+        {"넷플릭스", {"넷플릭스", "netflix"}, "https://www.netflix.com/"},
+        {"인스타그램", {"인스타그램", "인스타", "instagram"}, "https://www.instagram.com/"},
+        {"깃허브", {"깃허브", "github"}, "https://github.com/"},
+        {"치지직", {"치지직", "chzzk"}, "https://chzzk.naver.com/"},
+        {"나무위키", {"나무위키", "namuwiki"}, "https://namu.wiki/"},
+    };
+    return sites;
+}
+// 이름이 표와 정확히 같을 때만(빈칸·대소문자 무시). 아니면 nullptr
+inline const Site* siteFor(const std::string& words) {
+    const std::string w = pc::squash(words);
+    for (const Site& s : kSites()) for (const char* x : s.words) if (w == x) return &s;
+    return nullptr;
+}
+// 앱 실행의 대상: 시작 메뉴의 앱이 먼저, 없으면 사이트(경로 "site:주소"). 순수 함수, 시험 대상
+inline pc::Found launchTargets(const std::string& words, const std::vector<App>& apps, const std::function<bool(const std::wstring&)>& needsAdmin) {
+    const auto hits = matchApps(words, apps);
+    if (hits.empty()) {
+        if (const Site* s = siteFor(words)) return {pc::Failure::None, "", {pc::Target{s->name, std::string("site:") + s->url, "", 0, 0}}};
+        return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
+    }
+    pc::Found f;
+    for (const App& x : hits) if (x.packaged || !needsAdmin(x.exe)) f.items.push_back({x.name, appPath(x), "", 0, 0});
+    if (f.items.empty()) return {pc::Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아.", {}};
+    return f;
 }
 
 // 지금 열린 창 하나.
@@ -414,12 +451,7 @@ public:
             return f;
         }
         if (a != pc::Action::Launch) return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
-        const auto hits = matchApps(words, startApps());
-        if (hits.empty()) return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
-        pc::Found f;
-        for (const App& x : hits) if (x.packaged || !needsAdmin(x.exe)) f.items.push_back({x.name, appPath(x), "", 0, 0});
-        if (f.items.empty()) return {pc::Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아.", {}};
-        return f;
+        return launchTargets(words, startApps(), [](const std::wstring& exe) { return needsAdmin(exe); });
     }
 
     pc::Done run(pc::Action a, const pc::Target& t) override {
@@ -483,6 +515,7 @@ private:
     }
 
     pc::Done launch(const pc::Target& t) {
+        if (t.path.rfind("site:", 0) == 0) return openUrl(t.path.substr(5)) ? pc::Done{pc::Failure::None, "기본 브라우저로 첫 화면을 열었어."} : pc::Done{pc::Failure::ExecFailed, "브라우저를 열지 못했어."};
         std::set<unsigned long long> before;
         for (const auto& i : openWindows()) before.insert(i.w.handle);
         DWORD pid = 0;
@@ -516,7 +549,7 @@ private:
             for (const auto& i : openWindows()) {
                 if (!(belongs(i, t) || (pid && i.w.pid == pid))) continue;
                 if (!before.count(i.w.handle)) return {pc::Failure::None, "새 창이 열린 것을 확인했어."};
-                if (reinterpret_cast<HWND>(i.w.handle) == fg) return {pc::Failure::None, "이미 열려 있던 앱 창이 앞에 온 것을 확인했어."};
+                if (reinterpret_cast<HWND>(i.w.handle) == fg) return pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
             }
         } while (std::chrono::steady_clock::now() < end);
         return {pc::Failure::VerifyFailed, "실행을 요청했지만 앱 창이 뜨는 것을 확인하지 못했어."};

@@ -22,6 +22,19 @@ int main() {
                                  {"Calculator", L"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", L"", true}};
     auto names = [](const std::vector<App>& v) { std::string s; for (const auto& a : v) s += a.name + "|"; return s; };
     CHECK(names(matchApps("메모장", ko)) == "메모장|");
+    {   // 자주 쓰는 사이트(#131 결정 7726925383 §3-3): 같은 이름의 앱이 없고 표의 이름과 정확히 같을 때만
+        const auto never = [](const std::wstring&) { return false; };
+        auto first = [&](const char* w, const std::vector<App>& apps) { const pc::Found f = launchTargets(w, apps, never); return f.items.empty() ? std::string(pc::failureName(f.fail)) : f.items[0].label + "=" + f.items[0].path; };
+        CHECK(first("유튜브", ko) == "유튜브=site:https://www.youtube.com/" && first("YouTube", ko) == "유튜브=site:https://www.youtube.com/" && first("유튜브 뮤직", ko) == "유튜브 뮤직=site:https://music.youtube.com/");
+        CHECK(first("유튜브 노래", ko) == "대상 없음" && first("https://www.youtube.com", ko) == "대상 없음");
+        std::vector<App> withApp = ko; App own; own.name = "유튜브"; own.exe = L"C:\\yt\\yt.exe"; withApp.push_back(own);
+        CHECK(first("유튜브", withApp) == "유튜브=C:\\yt\\yt.exe");
+        CHECK(launchTargets("유튜브", withApp, [](const std::wstring&) { return true; }).fail == pc::Failure::NoPermission);  // 같은 이름의 앱을 못 열면 사이트로 바꾸지 않는다
+        CHECK(kSites().size() <= 10);
+        for (const Site& s : kSites()) { CHECK(std::string(s.url).rfind("https://", 0) == 0); for (const char* x : s.words) CHECK(pc::squash(x) == x && siteFor(x) == &s); }
+        // 승인 판정은 앱 실행과 같다: 부탁한 이름이면 바로, 모델이 먼저 고르면 묻는다
+        CHECK(pc::originOf(pc::Action::Launch, "유튜브", "유튜브 열어 줘") == pc::Origin::User && pc::originOf(pc::Action::Launch, "유튜브", "심심해") == pc::Origin::Model);
+    }
     CHECK(names(matchApps("메모장", en)) == "Notepad|");
     CHECK(names(matchApps("notepad", en)) == "Notepad|");
     CHECK(names(matchApps("계산기", en)) == "Calculator|");

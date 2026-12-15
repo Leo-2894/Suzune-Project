@@ -13,6 +13,7 @@
 #include "fm_window.hpp"
 #include "overlay_model.hpp"  // parseHotkey
 #include "voiceinput.hpp"     // 음성 입력 단축키 안내
+#include "layout.hpp"         // 처음 여는 창의 크기
 #include "zorder.hpp"         // 호출되면 창을 앞으로
 
 namespace shell {
@@ -150,6 +151,13 @@ inline bool run(const Options& opt, std::string& reason) {
     if (!RegisterClassExW(&wc)) { reason = "창 클래스 등록 실패"; return false; }
     st.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Suzune", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, wc.hInstance, &st);
     if (!st.hwnd) { reason = "창 만들기 실패"; return false; }
+    {   // 아직 보이지 않는 창이라 깜빡임 없이 그 화면의 배율에 맞춘다
+        RECT at{}; MONITORINFO m{}; m.cbSize = sizeof m;
+        if (GetWindowRect(st.hwnd, &at) && GetMonitorInfoW(MonitorFromWindow(st.hwnd, MONITOR_DEFAULTTONEAREST), &m)) {
+            const layout::Box b = layout::firstWindow(at.left, at.top, GetDpiForWindow(st.hwnd), {m.rcWork.left, m.rcWork.top, m.rcWork.right - m.rcWork.left, m.rcWork.bottom - m.rcWork.top});
+            SetWindowPos(st.hwnd, nullptr, b.x, b.y, b.w, b.h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     if (opt.created) opt.created(st.hwnd);
     SetTimer(st.hwnd, kTalkTimerId, kTalkPollMs, nullptr);  // 화면이 뜨기 전에는 tellPage 가 버린다
     // 음성 입력·호출 대기 단축키: 등록한 조합 또는 못 한 이유를 상태로 넘긴다(화면의 안내 줄과 단추 이름이 실제와 맞는다)

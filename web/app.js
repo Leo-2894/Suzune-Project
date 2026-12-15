@@ -25,7 +25,13 @@ function proactiveLines(j, who) {
   if (j.talk && j.talk.reply) out.push(["assistant", who, j.talk.reply, j.talk.scene]);
   return out;
 }
-if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines };
+// 새 줄이 왔을 때 아래로 내려갈지. 사용자가 직접 위로 올렸을 때만 멈춘다. 그림 칸이 열려 대화 칸이 줄어든 것은 올린 것이 아니다(#131 결정 7726925383 §3-2).
+function follower(log) {
+  let on = true;
+  log.addEventListener("scroll", () => { on = log.scrollHeight - log.scrollTop - log.clientHeight < 40; });
+  return () => on;
+}
+if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, follower };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -40,7 +46,7 @@ typeof document !== "undefined" && (() => {
   let choosing = false, restarting = false;  // 캐릭터를 아직 고르지 않음, 바꾸려고 다시 시작하는 중
 
   const bytes = (s) => enc.encode(s).length;
-  const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const atBottom = follower(log);
   const hhmm = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
 
   function updateCount() {
@@ -765,10 +771,10 @@ typeof document !== "undefined" && (() => {
     setThinking(false); setBusy(false);
     hideTask();
     if (!j.ok) return add("result failed", "실패", j.error || "알 수 없는 오류");
-    add(j.done ? "result" : "result failed", "시스템 안내", j.notice || "");
+    if (j.notice) add(j.done ? "result" : "result failed", "시스템 안내", j.notice);  // `.` 없는 부탁의 결과. `.` 명령은 캐릭터가 답한다
     if ("reply" in j || "error" in j) {  // 창 읽기 뒤의 답(Issue #121 ③)
       stopDub();
-      for (const l of chatLines({ ok: "reply" in j, reply: j.reply, scene: j.scene, error: j.error, notice: j.taskNotice }, name || "응답")) add(...l);
+      for (const l of chatLines({ ok: "reply" in j, reply: j.reply, first: j.first, scene: j.scene, error: j.error, notice: j.taskNotice }, name || "응답")) add(...l);
       addSources(j);
       if (j.reply) setEmotion(j.emotion || "");
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);

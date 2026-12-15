@@ -98,6 +98,7 @@ public:
         return p->decide(note, input);
     }
     void addContext(const std::string& user, const std::string& reply) override { if (ChatProvider* p = current()) p->addContext(user, reply); }
+    void noteContext(const std::string& note) override { if (ChatProvider* p = current()) p->noteContext(note); }
     void clearContext() override { if (ollama_) ollama_->clearContext(); if (gpt) gpt->clearContext(); }
 
     // 화면 요청 하나를 처리한다. 응답은 JSON 이다.

@@ -313,6 +313,12 @@ int main() {
             CHECK(a.ok && a.text.empty() && a.taskName == "focus" && a.taskWords == "크롬" && sent.size() == 1);
             say = {answercase::kPlain}; task->reply("다음");
             CHECK(sent.size() == 2 && has(sent[1], "크롬 창 앞으로") && has(sent[1], "작업 제안: focus · 크롬") && !has(sent[1], "[task:"));
+            // #131 결정 7726925383 §2: `.` 명령의 답과 앱이 확인한 결과는 다음 요청의 맥락에 남는다. 연결(conn)을 거쳐도 같고, 첫 요청에는 없다
+            auto told = fresh(); conn.gpt = told.get(); conn.reply("안녕");
+            CHECK(sent.size() == 1 && !has(sent[0], "앱 기록"));
+            conn.addContext(".다음 곡", "다음 곡으로 못 넘겼어."); conn.noteContext("창 닫기는 하지 않았어."); conn.reply("그래서?");
+            CHECK(sent.size() == 2 && has(sent[1], ".다음 곡\\u000a(앱 기록: 창 닫기는 하지 않았어.)") && has(sent[1], "다음 곡으로 못 넘겼어."));
+            conn.gpt = &gpt;
             say = {"[mem:new] 기억만"};
             auto empty = fresh(); CHECK(!empty->reply("a").ok);  // 작업도 대사도 없으면 전처럼 실패
             // Issue #121 ③ PC-08: 화면 자료는 그 요청에만 developer 메시지로 들어가고, 웹 검색 도구가 없고, 기억 후보는 버리고, 다음 요청에는 원문 대신 표시만 있다

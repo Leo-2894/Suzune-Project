@@ -203,7 +203,7 @@ struct Executor : pc::Executor {
         const long long t = now();
         if (a == pc::Action::RemindList) {
             const std::vector<Alarm> items = book.list();
-            return {Failure::None, std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices)};
+            return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "맞춘 알림은 " + std::to_string(items.size()) + "개야.");
         }
         std::string why;
         if (a == pc::Action::RemindDelete) {
@@ -219,7 +219,8 @@ struct Executor : pc::Executor {
         const long long at = now(), due = resolve(when, at);  // 승인을 기다렸으면 지금부터 다시 센다
         if (!due) return {Failure::ExecFailed, "이미 지난 시각이야."};
         if (!book.add(due, when.repeat, text, ja, why)) return {Failure::ExecFailed, why};
-        return {Failure::None, (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 알려줄게. 다음은 " + dueText(due, at) + "이야." : dueText(due, at) + "에 알려줄게.")};
+        const std::string said = (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 알려줄게. 다음은 " + dueText(due, at) + "이야." : dueText(due, at) + "에 알려줄게.");
+        return pc::told(said, said);
     }
 };
 

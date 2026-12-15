@@ -170,6 +170,17 @@ int main(int argc, char** argv) {
         CHECK(!none.supports(Action::Launch) && none.supports(Action::Mute));
     }
 
+    {   // 캐릭터가 말할 문장(#131 결정 7726925383 §1): 다시 읽은 값과 같다
+        auto dev = std::make_shared<FakeDev>(); sysctl::SysExecutor x(nullptr, dev);
+        auto talk = [&](pc::Action a, const char* v) { return x.run(a, pc::Target{"", v, "", 0, 0}).say; };
+        CHECK(talk(pc::Action::VolumeSet, "30") == "볼륨을 30으로 맞췄어." && talk(pc::Action::VolumeUp, "") == "볼륨을 40으로 올렸어." && talk(pc::Action::VolumeDown, "5") == "볼륨을 35로 내렸어.");
+        dev->vol = 100; CHECK(talk(pc::Action::VolumeUp, "") == "볼륨은 이미 100이야.");
+        CHECK(talk(pc::Action::BrightnessSet, "70") == "화면 밝기를 70으로 맞췄어." && talk(pc::Action::SysTime, "") == "지금은 2026년 12월 14일(월) 오후 10:05야.");
+        dev->bat = {true, false, true, 100}; CHECK(talk(pc::Action::SysBattery, "") == "지금 배터리는 100%야. 전원에 연결돼 있어.");
+        dev->bat = {true, false, false, 52}; CHECK(talk(pc::Action::SysBattery, "") == "지금 배터리는 52%야. 전원에는 연결돼 있지 않아.");
+        CHECK(talk(pc::Action::SysDisk, "") == "C 드라이브는 120.0GB 남았어. 전체는 476.0GB야.");
+        dev->stuck = true; CHECK(talk(pc::Action::VolumeSet, "10").empty() && talk(pc::Action::MediaNext, "").empty());  // 확인하지 못했으면 말할 성공이 없다
+    }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("sysctl_tests ok\n");
     return 0;

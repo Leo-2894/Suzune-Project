@@ -523,18 +523,16 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!approve && !cancel) respond(s, 400, json, R"({"ok":false,"error":"approve 번호 후보 또는 cancel 번호만 받아."})");
                 else {
                     const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
-                    std::string wait = pendingJson(t), answer, notice = pc::resultText(t);
-                    std::optional<ChatResult> plan = planAfter(provider, cmd, t);  // 여러 단계 계획의 승인 칸이면 이어서 한다(#131 §2)
-                    if (plan) { wait = plan->taskJson; notice = plan->system ? plan->text : plan->notice; plan->notice.clear(); }
-                    if (plan ? !plan->system : answersWithMaterial(t)) {  // 읽은 글·검색 결과로 그 부탁에 답한다(Issue #121 ③④). 이미 끝난 작업을 다시 누르면 부르지 않는다(#126). 자료 원문은 응답에 넣지 않는다
-                        const ChatResult a = plan ? *plan : materialReply(provider, cmd, t);
-                        if (!a.taskJson.empty()) wait = a.taskJson;
-                        answer = a.ok ? ",\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"")
-                                      : ",\"error\":\"" + jsonEscape(a.text) + "\"";
+                    const ChatResult a = afterApproval(provider, cmd, t);  // 승인 뒤의 답과 기록. 자료 원문은 응답에 넣지 않는다
+                    std::string answer = ",\"notice\":\"" + (a.system ? jsonEscape(a.text) : std::string()) + "\"";  // `.` 없는 부탁의 결과는 시스템 줄, 나머지는 캐릭터의 답(reply)
+                    if (!a.system) {
+                        answer += a.ok ? ",\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"")
+                                       : ",\"error\":\"" + jsonEscape(a.text) + "\"";
+                        if (!a.first.empty()) answer += ",\"first\":\"" + jsonEscape(a.first) + "\"";
                         if (!a.notice.empty()) answer += ",\"taskNotice\":\"" + jsonEscape(a.notice) + "\"";
                         answer += sourcesJson(a);
                     }
-                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(notice) + "\"" + answer + "}");
+                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (a.taskJson.empty() ? "" : ",\"task\":" + a.taskJson) + answer + "}");
                 }
             }
         } else if (r.method == "POST" && r.path == "/api/open") {  // 출처 주소 누르기(Issue #121 ④). 이 실행의 검색 결과로 받은 주소만 기본 브라우저로 연다
@@ -631,7 +629,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 const characters::Catalog catalog = characters::scan(host.builtinDir, host.userDir);  // 요청마다 다시 읽어 새로 넣은 폴더가 보인다
                 if (r.path == "/api/characters") respond(s, 200, json, withVoices(characters::listJson(catalog, host.pick), host.speech && host.speech->usesEngine()));
                 else {
-                    cmd.tasks.expire();  // 캐릭터를 바꾸면 승인 대기 작업은 만료된다(Issue #121)
+                    expireWaiting(provider, cmd);  // 캐릭터를 바꾸면 승인 대기 작업은 만료된다(Issue #121)
                     const characters::Switch sw = characters::change(cmd, catalog, host.pick, host.settings, r.body, host.restart);
                     restarting = sw.restart;
                     respond(s, sw.status, json, sw.error.empty() ? std::string("{\"ok\":true,\"restart\":") + (sw.restart ? "true}" : "false}")
