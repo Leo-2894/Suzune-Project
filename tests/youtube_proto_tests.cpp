@@ -75,6 +75,11 @@ int main() {
     CHECK(broken([](Beat& b) { b.endSec = 0; }));    // 길이를 모르면 성공이 아니다
     CHECK(broken([](Beat& b) { b.sound = 0; }, 2));  // 소리가 두 번만 잡힘
     CHECK(playFault(std::vector<Beat>(9, good), v));
+    // 화면이 초를 보여 주지 않은 길이: 표시된 길이부터 59초 더 긴 데까지(앞뒤 2초)
+    Video hour; CHECK(titleAndLength("가짜 노래 1시간 1분", hour) && hour.rough); hour.id = v.id; Video exact; CHECK(titleAndLength("가짜 노래 4분 13초", exact) && !exact.rough);
+    auto lasts = [&](int sec) { Beat b = good; b.endSec = sec; return !playFault(std::vector<Beat>(10, b), hour); };
+    CHECK(lasts(3658) && lasts(3719) && lasts(3721) && !lasts(3657) && !lasts(3722) && !lasts(60));
+    CHECK(broken([](Beat& b) { b.endSec = 256; }) && !broken([](Beat& b) { b.endSec = 255; }) && broken([](Beat& b) { b.endSec = 250; }));
 
     // 누를 수 있는 것은 재생 단추뿐이다
     for (const char* n : {"재생", "재생(k)", "재생 (k)", "Play", "Play (k)", "재생 키보드 단축키 k"}) CHECK(playButton(n));

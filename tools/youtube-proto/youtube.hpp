@@ -13,7 +13,7 @@ namespace yt {
 
 enum class Kind { Other, Link, Text, Button };
 struct Node { Kind kind = Kind::Other; std::string name, url; };  // 문서 순서. url 은 링크만
-struct Video { std::string id, title, channel; int sec = 0; bool ad = false; };
+struct Video { std::string id, title, channel; int sec = 0; bool ad = false, rough = false; };  // rough: 화면이 초를 보여 주지 않은 길이("44분", "8시간")
 struct Want { int minSec = 0, maxSec = 0; std::string channel; };  // 0·빈 값이면 조건 없음. channel 은 "가|나"
 
 inline std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32); return s; }
@@ -82,6 +82,7 @@ inline bool titleAndLength(const std::string& name, Video& v) {
     static const std::regex re(R"(^(.+?) (?=\d)(?:(\d{1,3})시간)?(?: ?(\d{1,2})분)?(?: ?(\d{1,2})초)?$)"); std::smatch m;
     if (name.size() > 1000 || !std::regex_match(name, m, re)) return false;
     v.title = m[1]; v.sec = (m[2].matched ? std::stoi(m[2]) * 3600 : 0) + (m[3].matched ? std::stoi(m[3]) * 60 : 0) + (m[4].matched ? std::stoi(m[4]) : 0);
+    v.rough = !m[4].matched;
     return v.sec > 0;
 }
 inline bool adMark(const std::string& name) {
@@ -169,7 +170,7 @@ inline const char* playFault(const std::vector<Beat>& b, const Video& v) {  // �
         if (!x.playing) return "재생 중이 아님";
         const std::string t = clean(x.title);
         if (t.empty() || clean(v.title).find(t) == std::string::npos) return "미디어 세션의 제목이 다름";
-        if (x.endSec <= 0 || std::abs(x.endSec - v.sec) > 2) return "미디어 세션의 길이가 다름(광고일 수 있음)";
+        if (x.endSec <= 0 || x.endSec < v.sec - 2 || x.endSec > v.sec + (v.rough ? 59 : 0) + 2) return "미디어 세션의 길이가 다름(광고일 수 있음)";
         loud += x.sound > 0.0001f;
     }
     return loud >= 3 ? nullptr : "브라우저에서 소리 신호가 없음";
