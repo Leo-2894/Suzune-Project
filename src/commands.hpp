@@ -19,6 +19,7 @@
 #include "fm.hpp"
 #include "tasks.hpp"
 #include "dot.hpp"
+#include "alarmstore.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -41,7 +42,7 @@ inline const std::vector<Command>& commandTable() {
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
         {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). MIC 단추나 음성 입력 단축키(기본 Ctrl+Alt+J)와 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
         {"/listen", {"/호출"}, "이름 불러 호출하기(호출 대기)를 켜고 꺼: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`. 켜 둔 동안 마이크를 듣지만 소리와 받아쓴 글은 이 PC 안에서 이름 비교에만 쓰고 바로 버려. 단축키 기본 Ctrl+Alt+L.", true, ""},
-        {"/remind", {"/알림"}, "맞춘 알림 목록을 보여 줘. 알림은 대화로 부탁해(예: \"10분 뒤에 알려줘\", 하루 안의 한 번짜리만). 지우기와 먼저 말 걸기(기본 꺼짐) 설정은 위의 '알림' 단추야. 앱을 끄면 알림은 사라져.", true, ""},
+        {"/alarm", {"/알림", "/remind"}, "맞춘 알림 목록을 열어(지우기 단추가 있어). 알림은 대화나 `.` 명령으로 부탁해(예: \"10분 뒤에 알려줘\", `.평일 아침 8시에 약 알려줘`). 이 PC에 저장돼서 앱을 껐다 켜도 남아. 먼저 말 걸기(기본 꺼짐) 설정도 같은 화면이야.", true, ""},
         {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -149,8 +150,7 @@ struct CommandContext {
     bool restarting = false;  // 다시 시작하기로 했다(mu 로 보호). 더 입력을 받지 않는다
     pc::TaskBook tasks;       // PC 작업과 승인(Issue #121). 실행기(tasks.use)는 서버 시작 전에 한 번 넣는다. 기본은 아무 동작도 하지 않는다
     std::vector<std::string> sources;  // 이 실행의 웹 검색이 받은 출처 주소(mu 로 보호). 화면은 이 목록의 주소만 열 수 있다
-    // 먼저 말 걸기(Issue #126 범위 3). 알림 목록은 메모리에만 있다(앱을 끄면 사라진다)
-    proactive::Book reminders;        // mu 로 보호
+    alarms::Book reminders;           // 알림(Issue #131 §6). 파일 위치는 서버 시작 전에 정한다(기본은 메모리에만). 스스로 잠근다
     std::function<proactive::Clock()> clock = proactive::wallClock;
     long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
     std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
@@ -194,7 +194,7 @@ inline std::string pendingJson(const pc::Task& t) {
                     "\",\"seconds\":" + std::to_string(pc::kApprovalMs / 1000) + ",\"choices\":[";
     for (size_t i = 0; i < t.choices.size(); ++i) {
         const pc::Target& c = t.choices[i];
-        const std::string where = !c.title.empty() ? c.title : c.path;
+        const std::string where = alarms::Executor::mine(t.action) ? std::string() : !c.title.empty() ? c.title : c.path;  // 알림의 경로는 앱 안의 번호·형식이다
         s += std::string(i ? "," : "") + "\"" + jsonEscape(c.label + (where.empty() || where == c.label ? "" : " — " + where)) + "\"";
     }
     return s + "]}";
@@ -374,24 +374,22 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (cmd.kind == dot::Kind::Command) return dotCommand(provider, ctx, cmd.body);
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
-        const proactive::Clock clk = ctx.clock();
-        if (r.ok && !r.remind.empty()) {  // 알림 줄(Issue #126 범위 3): 이 대화 호출의 답에서만 만든다. 호출을 늘리지 않는다
-            const proactive::Line l = proactive::takeLine(r.remind, clk.now, clk.secOfDay);
-            unsigned id = 0;
-            if (l.valid) { std::lock_guard<std::mutex> lk(ctx.mu); id = ctx.reminders.add(l.due, l.text, l.ja); }
-            r.notice = id ? "알림을 " + proactive::hhmm(l.due, clk) + "에 맞췄어: " + l.text + " (앱을 끄면 사라져. 목록에서 지울 수 있어.)"
-                     : l.valid ? std::string("알림은 ") + std::to_string(proactive::kMaxReminders) + "개까지야. 목록에서 지운 뒤 다시 부탁해 줘."
-                               : std::string("알림을 맞추지 못했어. 하루 안의 한 번짜리 알림만 돼.");
-        }
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
             const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
-            r.notice = saved + (saved.empty() || r.notice.empty() ? "" : "\n") + r.notice;
+            r.notice = saved;
+            if (!r.remind.empty() && pc::actionOf(r.taskName) == pc::Action::RemindAdd) r.taskName.clear();  // 같은 알림을 두 줄로 쓴 답
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
                 const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
                 r.taskJson = pendingJson(t);
                 if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
+            }
+            if (r.ok) for (const std::string& line : r.remind) {  // 알림 줄(#126 범위 3)도 동작 표의 알림 만들기로 간다(#131 §6). 대화 호출을 늘리지 않는다
+                if (!r.taskJson.empty()) { r.notice += "\n승인할 일이 남아 있어서 나머지 알림은 맞추지 않았어. 하나씩 부탁해 줘."; break; }  // 승인 칸은 하나다
+                const pc::Task t = ctx.tasks.propose("remind.add", proactive::lineWords(line), sent, false, voice.on);
+                r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
+                r.taskJson = pendingJson(t);
             }
             if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
             r.meta.time = ctx.now();
@@ -434,7 +432,7 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     return w;
 }
 
-inline std::string stepLine(const dot::Step& s) { return std::string(pc::actionName(pc::actionOf(s.action))) + (s.words.empty() ? "" : " · " + s.words); }
+inline std::string stepLine(const dot::Step& s) { const pc::Action a = pc::actionOf(s.action); return std::string(pc::actionName(a)) + (s.words.empty() ? "" : " · " + pc::shownWords(a, s.words)); }
 inline std::string failLine(const pc::Task& t, const dot::Step& s) {
     if (t.fail == pc::Failure::Unsupported) return "이건 아직 못 해: " + stepLine(s) + " — " + t.why;
     return "✗ " + (t.fail == pc::Failure::None ? std::string("거부") : pc::failureName(t.fail)) + ": " + stepLine(s) + (t.why.empty() ? "" : " — " + t.why);
@@ -452,7 +450,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     dot::Plan plan = dot::quick(body);
     for (int tries = 0; plan.steps.empty() && tries < 2; ++tries) {  // 형식 오류는 한 번만 다시 묻는다
         ChatResult d;
-        try { d = provider.decide(dot::instruction(), body); }
+        try { d = provider.decide(dot::instruction(alarms::todayText(ctx.clock().now)), body); }
         catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
         if (!d.ok) return stopped(sys(d.text, false));
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); }
@@ -680,7 +678,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     ChatResult r;
     try { r = web ? provider.replyWeb(ask, material) : provider.replyScreen(ask, material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
-    r.mem.clear(); r.memNo = 0;
+    r.mem.clear(); r.memNo = 0; r.remind.clear();  // 자료가 든 답의 알림 줄은 쓰지 않는다(숨은 지시가 알림을 만들지 못한다)
     // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)
     if (r.ok && !r.taskName.empty() && pc::actionOf(r.taskName) != read.action) {
         const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, read.input, true);
@@ -730,6 +728,33 @@ inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long lo
     return stopped(r);
 }
 
+// 알림 동작의 실행기(#131 §6)를 base 위에 얹는다. 더빙이 켜져 있고 모델이 일본어를 주지 않았을 때만 만들 때 한 번 번역해 함께 저장한다
+inline std::shared_ptr<pc::Executor> alarmExecutor(CommandContext& ctx, std::shared_ptr<pc::Executor> base, ChatProvider& provider) {
+    return std::make_shared<alarms::Executor>(std::move(base), ctx.reminders, [&ctx] { return ctx.clock().now; }, [&ctx, &provider](const std::string& korean) {
+        std::string ja;
+        if (!ctx.dub.on || !ctx.noVoice.empty() || !ctx.dub.synth || !ctx.dub.synth->unavailable().empty()) return ja;
+        ChatResult r{false, ""};
+        try { r = provider.translate(korean); } catch (const std::exception&) {}
+        if (!r.ok) return ja;
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(r.meta); }
+        if (r.meta.doneReason != "length") for (const auto& p : dubtext::tagged(r.text)) ja += p.text;  // 감정 표시는 뗀다
+        return ja;
+    });
+}
+
+// 때가 된 알림을 꺼내 화면 글과 말할 일본어를 만든다. 모델을 부르지 않는다(공급자를 받지 않는다). 방해 금지 시간에도 알리고, 전체 화면이면 글로만 알린다.
+struct Ringing { struct One { unsigned id; long long due; std::string text, speech; }; std::vector<One> ring; std::string missed; };
+inline Ringing ringAlarms(CommandContext& ctx, const proactive::Env& env, bool voiceReady) {
+    const alarms::Book::Due due = ctx.reminders.takeDue(env.now);
+    const bool speak = voiceReady && ctx.dub.on && ctx.noVoice.empty() && proactive::reminderVoice(env);
+    const std::string name = ctx.info.persona.empty() ? std::string("캐릭터") : ctx.info.persona;
+    Ringing out;
+    for (const alarms::Alarm& a : due.ring) out.ring.push_back({a.id, a.due, proactive::reminderText(name, a.text), speak && !a.ja.empty() ? proactive::reminderSpeech(a.ja) : std::string()});
+    if (!due.missed.empty()) out.missed = "놓친 알림 " + std::to_string(due.missed.size()) + "개";
+    for (const alarms::Alarm& a : due.missed) out.missed += "\n- " + alarms::dueText(a.due, env.now) + " · " + a.text;
+    return out;
+}
+
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
     std::string token = input.substr(0, input.find_first_of(" \t\r\n"));
     const Command* c = findCommand(token);
@@ -744,11 +769,12 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
     };
     if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine() + "\n- " + memoryNotice(ctx.memory.view().state)));
     if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine() + "\n" + memoryNotice(ctx.memory.view().state)));
-    if (n == "/remind") {
-        const proactive::Clock clk = ctx.clock();
-        std::string s = "맞춘 알림";
-        { std::lock_guard<std::mutex> lk(ctx.mu); for (const auto& r : ctx.reminders.list()) s += "\n- " + proactive::hhmm(r.due, clk) + " " + r.text; if (ctx.reminders.list().empty()) s += ": 없어"; }
-        return sys(s + "\n(앱을 끄면 사라져. 지우기와 먼저 말 걸기 설정은 '알림' 단추에서 해.)");
+    if (n == "/alarm") {  // 화면이 알림 목록(지우기 단추)을 연다. 모델을 부르지 않는다
+        const std::string bad = ctx.reminders.problem();
+        const std::vector<alarms::Alarm> items = ctx.reminders.list();
+        ChatResult r = sys(!bad.empty() ? bad : items.empty() ? std::string("맞춘 알림이 없어.") : "맞춘 알림 " + std::to_string(items.size()) + "개\n" + alarms::listText(items, ctx.clock().now, pc::kMaxFoundChoices) + "\n목록 화면에서 지울 수 있어.");
+        r.alarm = true;
+        return r;
     }
     if (n == "/mem") {
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);

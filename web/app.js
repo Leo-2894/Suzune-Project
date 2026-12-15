@@ -20,7 +20,8 @@ function sourceBlock(j) {
 // 먼저 말 걸기·알림(Issue #126 범위 3)의 poll 응답 한 건을 화면 줄로 바꾼다. 때가 된 알림과 말 걸기 답만 그린다.
 function proactiveLines(j, who) {
   if (!j || !j.ok) return [];
-  const out = (j.fired || []).map((f) => ["result reminder", "알림", f.text]);
+  const out = j.missed ? [["result reminder", "알림", j.missed]] : [];  // 앱이 꺼져 있던 동안 지난 알림(Issue #131 §6)
+  for (const f of j.fired || []) out.push(["result reminder", "알림", f.text]);
   if (j.talk && j.talk.reply) out.push(["assistant", who, j.talk.reply, j.talk.scene]);
   return out;
 }
@@ -921,8 +922,9 @@ typeof document !== "undefined" && (() => {
   // ---- 먼저 말 걸기·알림(Issue #126 범위 3) ----
   // 5초마다 서버에 묻는다. 때가 된 알림은 모델 없이 정해진 틀로 보이고(음성은 일본어 고정 틀), 말 걸기는 서버가 조건을 볼 때만 대화 호출을 한 번 한다.
   const talkDialog = $("talk-dialog"), talkStatus = $("talk-status");
-  let talkState = null, polling = false;
+  let talkState = null, polling = false, ringing = Promise.resolve();  // ringing: 알림 음성은 앞의 것이 끝난 뒤 차례로
   async function reminderVoice(id) {
+    while (listening) await new Promise((r) => setTimeout(r, 300));  // 듣는 동안은 글만 보이고, 말은 듣기가 끝난 뒤 한다
     const r = await fetch("/api/proactive", { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body: "audio " + id });
     if (!(r.headers.get("content-type") || "").startsWith("audio/")) return;
     stopDub(); showDub("알림 음성 재생 중", true); setSpeaking(true);
@@ -932,9 +934,9 @@ typeof document !== "undefined" && (() => {
   function showTalk(j) {
     talkState = j;
     const n = (j.reminders || []).length;
-    talkStatus.hidden = !n && !j.on;  // 투명 모드에서도 보인다. 스크린 리더는 바뀔 때 읽는다
-    talkStatus.textContent = [j.on ? "말 걸기 켜짐" : "", n ? "알림 " + n + "개" : ""].filter(Boolean).join(" · ");
-    talkStatus.title = (j.reminders || []).map((r) => r.at + " " + r.text).join("\n");
+    talkStatus.hidden = !n && !j.on && !j.problem;  // 투명 모드에서도 보인다. 스크린 리더는 바뀔 때 읽는다
+    talkStatus.textContent = [j.on ? "말 걸기 켜짐" : "", j.problem ? "알림 파일 오류" : n ? "알림 " + n + "개" : ""].filter(Boolean).join(" · ");
+    talkStatus.title = j.problem || (j.reminders || []).map((r) => r.at + " " + r.text).join("\n");
     if (talkDialog.open) fillTalk(j);
   }
   async function talkPost(body) {
@@ -945,14 +947,14 @@ typeof document !== "undefined" && (() => {
     return j;
   }
   async function pollTalk() {
-    if (polling || busy || restarting || choosing || listening) return;  // 답을 기다리거나 듣는 동안은 묻지 않는다(서버도 대화 중이면 말 걸지 않는다)
+    if (polling || restarting) return;
     polling = true;
-    const j = await talkPost("poll");
+    const j = await talkPost(busy || choosing || listening ? "ring" : "poll");  // 답을 기다리거나 듣는 동안은 알림만 받는다(알림 시각을 놓치지 않는다, Issue #131 §6)
     polling = false;
     if (!j || j.ok === false) return;
     for (const l of proactiveLines(j, name || "응답")) add(...l);
-    for (const f of j.fired || []) if (f.voice) await reminderVoice(f.id).catch(() => {});
-    if (j.talk) { setEmotion(j.talk.emotion || ""); if (j.talk.dub) playDub(j.talk.dub); else if (j.talk.dubNote) showDub(j.talk.dubNote, false); }
+    for (const f of j.fired || []) if (f.voice) ringing = ringing.then(() => reminderVoice(f.id)).catch(() => {});
+    if (j.talk) { await ringing; setEmotion(j.talk.emotion || ""); if (j.talk.dub) playDub(j.talk.dub); else if (j.talk.dubNote) showDub(j.talk.dubNote, false); }
   }
   function fillTalk(j) {
     if (!talkDialog.contains(document.activeElement) || document.activeElement.tagName === "BUTTON") {
@@ -961,12 +963,12 @@ typeof document !== "undefined" && (() => {
     const list = $("talk-reminders"); list.textContent = "";
     for (const r of j.reminders || []) {
       const li = document.createElement("li"), b = document.createElement("button");
-      li.textContent = r.at + " " + r.text + " ";
+      li.textContent = r.at + " · " + r.text + " ";
       b.type = "button"; b.textContent = "지우기"; b.setAttribute("aria-label", r.at + " 알림 지우기");
-      b.addEventListener("click", async () => { await talkPost("delete " + r.id); $("talk-note").textContent = "알림을 지웠어."; });
+      b.addEventListener("click", async () => { const d = await talkPost("delete " + r.id); if (d && d.ok) $("talk-note").textContent = "알림을 지웠어."; });
       li.appendChild(b); list.appendChild(li);
     }
-    $("talk-empty").hidden = (j.reminders || []).length > 0;
+    $("talk-empty").textContent = j.problem || "맞춘 알림이 없어."; $("talk-empty").hidden = (j.reminders || []).length > 0;
   }
   async function openTalk() {
     const j = await talkPost("state");
@@ -1008,6 +1010,7 @@ typeof document !== "undefined" && (() => {
       addSources(j);
       if (j.ok && !j.system && j.reply) setEmotion(j.emotion || "");
       if (j.task) showTask(j.task);
+      if (j.alarm) openTalk();  // /alarm(Issue #131 §6)
       if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
       if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
     } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }

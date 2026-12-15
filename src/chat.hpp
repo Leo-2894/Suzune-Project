@@ -40,7 +40,7 @@ struct TokenTally {
 // mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
 // taskName·taskWords 는 답에서 떼어 낸 작업 제안 줄(Issue #121)의 동작 이름과 대상이고, taskJson 은 화면의 승인 칸에 보낼 대기 작업이다(명령 처리 계층이 채운다).
 // sources·queries 는 웹 검색(Issue #121 ④)이 받은 출처 주소와 실제로 쓰인 검색어다(답 아래에 보인다).
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; bool mic = false; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::string remind; };  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; bool mic = false; bool alarm = false; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::vector<std::string> remind; };  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다  // alarm: /alarm 이 화면에 알림 목록을 열게 한다(Issue #131 §6)
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -109,7 +109,7 @@ inline void splitTask(ChatResult& r) {
 // 형식은 답의 끝에 한 줄 "[mem:new] 내용" 또는 "[mem:번호] 내용"이다(지시문은 memory.hpp). 형식이 틀려도 답에서는 떼어 낸다.
 // shortcut: 대괄호 등 아래에 적은 표시만 알아본다. 모델이 전혀 다른 표시를 쓰거나 요약을 여러 줄에 쓰면 그 글은 답에 남는다.
 inline void splitMemory(ChatResult& r) {
-    r.remind = proactive::cutLine(r.text);  // 알림 줄(Issue #126 범위 3)도 맥락·화면에 남기지 않는다. 뜻은 명령 처리 계층이 시계와 함께 읽는다
+    for (std::string line; r.remind.size() < 4 && !(line = proactive::cutLine(r.text)).empty();) r.remind.push_back(line);  // 알림 줄(Issue #126 범위 3)도 맥락·화면에 남기지 않는다. 뜻은 명령 처리 계층이 시계와 함께 읽는다
     splitTask(r);  // 모든 공급자가 답을 받자마자 이 함수를 부른다. 작업 제안 줄도 여기서 함께 뗀다(Issue #121)
     constexpr size_t npos = std::string::npos;
     const std::string& t = r.text;

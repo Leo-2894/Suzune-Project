@@ -108,7 +108,8 @@ inline Plan quick(const std::string& body) {
     if (is({"배터리", "배터리얼마", "배터리남은양", "충전상태", "배터리상태"})) return one("sys.battery");
     if (is({"남은공간", "디스크", "남은용량", "용량", "저장공간"})) return one("sys.disk");
     if (is({"최근파일", "최근에연파일", "최근문서"})) return one("find.recent");
-    if (is({"/alarm", "/알림", "알림목록", "알림"})) return one("remind.list");
+    if (is({"/alarm", "/알림", "알림목록", "알림", "알림보여", "알림목록보여"})) return one("remind.list");
+    if (is({"알림지워", "알림삭제", "알림지우기"})) return one("remind.delete");
     return {};
 }
 
@@ -140,6 +141,7 @@ inline Plan parsePlan(const std::string& text) {
         if (a == pc::Action::Unknown) { p.error = true; return p; }
         if (words.empty() && !pc::actionRow(a).targetless) { p.error = true; return p; }
         if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && !percent(words)) { p.error = true; return p; }
+        if (a == pc::Action::RemindAdd && !alarms::parseWhen(alarms::splitSpec(words).when).ok) { p.error = true; return p; }
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다
         if (const size_t at = words.find('@'); at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
             const int n = words[at + 1] - '0';
@@ -152,7 +154,8 @@ inline Plan parsePlan(const std::string& text) {
 }
 
 // 결정 호출의 지시. 동작 표와 답 형식만 준다(인격·기억·대화 맥락 없음). 사용자 글은 따로 user 메시지로 간다.
-inline std::string instruction() {
+// today("2026-12-15(화)")는 알림 날짜를 정하는 데 쓴다.
+inline std::string instruction(const std::string& today = {}) {
     std::string s =
         "You turn one short Korean PC command into an action plan. Answer ONLY with plan lines, nothing else.\n"
         "Format: one step per line as `action|target`. At most 3 lines. Leave target empty when the action needs none (e.g. `mute|`).\n"
@@ -168,11 +171,16 @@ inline std::string instruction() {
         else if (r.action == pc::Action::FileMkdir) s += " (target: `parent folder > new folder name`)";
         else if (r.action == pc::Action::OpenUrl) s += " (target: http(s) address, or `chrome|edge|firefox|whale > address`)";
         else if (r.action == pc::Action::OpenFile || r.action == pc::Action::OpenFolder || r.action == pc::Action::FindFile) s += " (target: name or path as the user wrote it)";
+        else if (r.action == pc::Action::RemindAdd)
+            s += " (target: `when > message in Korean > same message in Japanese`. when = `+minutes`, or `[date or repeat] [am|pm] H:MM`. date = `MM/DD`, `d+N` (N days later, 내일 = d+1) or one of 월화수목금토일; "
+                 "repeat = `daily`, `weekday` (평일) or `weekly 월수`. Write am/pm only if the user said 오전/오후/아침/저녁 etc. message = short, from the user's words, or `알림` if none. Monthly or yearly repeat is not possible)";
+        else if (r.action == pc::Action::RemindDelete) s += " (target: words of the alarm the user named, or empty)";
         else if (r.targetless) s += " (no target)";
         s += "\n";
     }
+    if (!today.empty()) s += "Today is " + today + ".\n";
     return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
-               "복사한 글 영어로 번역 =>\nclip.translate|\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해";
+               "복사한 글 영어로 번역 =>\nclip.translate|\n3시에 회의 알려줘 =>\nremind.add|3:00 > 회의 > 会議\n평일 아침 8시에 약 먹으라고 알려줘 =>\nremind.add|weekday am 8:00 > 약 먹기 > 薬を飲む\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해";
 }
 
 }  // namespace dot

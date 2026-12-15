@@ -1,33 +1,24 @@
 #pragma once
 // 먼저 말 걸기(Issue #126 범위 3): 알림과 말 걸기의 규칙. 시계·입력·화면 상태는 부르는 쪽이 넘긴다(시험은 흉내 낸 값).
-// 알림은 대화 호출의 답 맨 끝 한 줄로 만들고(호출을 늘리지 않음), 그 시각에는 모델 없이 정해진 틀로 말한다. 앱을 끄면 사라진다(저장하지 않음).
+// 알림은 대화 호출의 답 맨 끝 한 줄(또는 `.` 명령)로 만들고, 그 시각에는 모델 없이 정해진 틀로 말한다. 저장·반복·놓친 알림은 alarmstore.hpp(Issue #131 §6).
 // 말 걸기는 기본 꺼짐. 켜면 정한 시간 동안 대화가 없고 사용자가 PC 를 쓰는 중일 때만, 하루 상한·방해 금지·전체 화면·잠금을 지킨다.
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <string>
 #include <vector>
+#include "alarm.hpp"
 
 namespace proactive {
 
-// 지금 시각(초)과 그날 0시부터의 초(지역 시각). 앱은 wallClock, 시험은 흉내 낸 값을 쓴다
+// 지금 시각(PC 지역 시간의 벽시계 초, alarm.hpp 와 같은 값)과 그날 0시부터의 초. 앱은 wallClock, 시험은 흉내 낸 값을 쓴다
 struct Clock { long long now = 0; int secOfDay = 0; };
 inline Clock wallClock() {
     const std::time_t t = std::time(nullptr); std::tm tm{}; localtime_s(&tm, &t);
-    return {static_cast<long long>(t), tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec};
+    const int sec = tm.tm_hour * 3600 + tm.tm_min * 60 + (std::min)(tm.tm_sec, 59);
+    return {alarms::dayOf(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday) * alarms::kDay + sec, sec};
 }
-// 시:분 글(알림 목록·안내)
-inline std::string hhmm(long long due, const Clock& c) {
-    const long long s = ((c.secOfDay + (due - c.now)) % 86400 + 86400) % 86400;
-    char b[8]; std::snprintf(b, sizeof b, "%02d:%02d", static_cast<int>(s / 3600), static_cast<int>(s / 60 % 60));
-    return b;
-}
-
-// ---- 알림 줄: [remind:+분] 또는 [remind:시:분] 한국어 알림말 | 일본어(더빙용) ----
-// shortcut: 하루 안의 한 번짜리 알림만 받는다. 저장·놓친 알림·반복은 #131 §6 에서 Reminder 와 Book 을 넓힌다
-constexpr int kMaxMinutes = 1440;
-struct Line { bool found = false, valid = false; long long due = 0; std::string text, ja; };
-
+// ---- 알림 줄: [remind:때] 한국어 알림말 | 일본어(더빙용). 때의 형식과 시각 해석은 alarm.hpp, 저장·울리기는 alarmstore.hpp(Issue #131 §6) ----
 namespace detail {
 inline std::string trim(const std::string& s) {
     const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
@@ -46,70 +37,23 @@ inline std::string cutLine(std::string& reply) {
     return line;
 }
 
-// 답에서 알림 줄을 찾아 빼고 그 뜻을 돌려준다. now 는 지금(초), secOfDay 는 지금이 그날 0시부터 몇 초인지(지역 시각)
-inline Line takeLine(std::string& reply, long long now, int secOfDay) {
-    Line l;
-    const std::string line = cutLine(reply);
-    if (line.empty()) return l;
-    l.found = true;
+// 뗀 줄을 동작 표의 알림 만들기 대상 글("<때> > <알릴 말> > <일본어>")로 바꾼다. 형식이 틀리면 때가 비어 실행기가 거부한다
+inline std::string lineWords(const std::string& line) {
     const size_t close = line.find(']');
-    if (close == std::string::npos) return l;
-    const std::string when = line.substr(8, close - 8), body = line.substr(close + 1);
+    if (line.size() < 8 || close == std::string::npos) return "? > 알림";
+    std::string body = line.substr(close + 1);
+    for (char& c : body) if (c == '>') c = ' ';
     const size_t bar = body.find('|');
-    l.text = detail::trim(body.substr(0, bar));
-    l.ja = bar == std::string::npos ? std::string() : detail::trim(body.substr(bar + 1));
-    if (l.text.empty()) return l;
-    if (!when.empty() && when[0] == '+' && detail::digits(when.substr(1))) {
-        const int m = std::stoi(when.substr(1));
-        if (m < 1 || m > kMaxMinutes) return l;
-        l.due = now + m * 60LL;
-    } else {
-        const size_t colon = when.find(':');
-        if (colon == std::string::npos || !detail::digits(when.substr(0, colon)) || !detail::digits(when.substr(colon + 1))) return l;
-        const int h = std::stoi(when.substr(0, colon)), m = std::stoi(when.substr(colon + 1));
-        if (h > 23 || m > 59) return l;
-        l.due = now - secOfDay + h * 3600LL + m * 60LL;
-        if (l.due <= now) l.due += 86400;  // 이미 지난 시각이면 다음 날
-    }
-    l.valid = true;
-    return l;
+    return detail::trim(line.substr(8, close - 8)) + " > " + detail::trim(body.substr(0, bar)) + " > " + (bar == std::string::npos ? std::string() : detail::trim(body.substr(bar + 1)));
 }
 
-// 모델에게 주는 알림 형식(대화 호출의 지시에 붙인다)
-constexpr const char* kInstruction =
-    "[알림 형식] 사용자가 몇 분 뒤나 몇 시에 알려 달라고 하면 답의 맨 마지막에 `[remind:+분] 알릴 말 | 같은 뜻의 일본어` 또는 "
-    "`[remind:시:분] 알릴 말 | 같은 뜻의 일본어`(24시간제) 한 줄을 붙인다. 하루 안의 한 번짜리 알림만 된다. 반복·날짜 알림은 못 한다고 말한다. "
-    "알림을 부탁하지 않았으면 이 줄을 쓰지 않는다.";
-
-struct Reminder { unsigned id = 0; long long due = 0; std::string text, ja; };
-constexpr unsigned kMaxReminders = 20;
-
-// 앱이 켜져 있는 동안의 알림 목록(메모리에만)
-class Book {
-public:
-    unsigned add(long long due, std::string text, std::string ja) {
-        if (items_.size() >= kMaxReminders) return 0;
-        Reminder r{++next_, due, std::move(text), std::move(ja)};
-        items_.insert(std::upper_bound(items_.begin(), items_.end(), r, [](const Reminder& a, const Reminder& b) { return a.due < b.due; }), r);
-        return r.id;
-    }
-    bool remove(unsigned id) {
-        const auto it = std::find_if(items_.begin(), items_.end(), [&](const Reminder& r) { return r.id == id; });
-        if (it == items_.end()) return false;
-        items_.erase(it); return true;
-    }
-    const std::vector<Reminder>& list() const { return items_; }
-    // 때가 된 알림을 꺼낸다(목록에서 빠지므로 한 번만 나온다)
-    std::vector<Reminder> takeDue(long long now) {
-        const auto end = std::find_if(items_.begin(), items_.end(), [&](const Reminder& r) { return r.due > now; });
-        std::vector<Reminder> due(items_.begin(), end);
-        items_.erase(items_.begin(), end);
-        return due;
-    }
-private:
-    std::vector<Reminder> items_;
-    unsigned next_ = 0;
-};
+// 모델에게 주는 알림 형식(대화 호출의 지시에 붙인다). today 는 "2026-12-15(화)"
+inline std::string instruction(const std::string& today) {
+    return "[알림 형식] 사용자가 어느 때에 알려 달라고 하면 답의 맨 마지막에 `[remind:때] 알릴 말 | 같은 뜻의 일본어` 한 줄을 붙인다. 때는 `+분` 또는 `날짜나-반복 am나-pm 시:분`이다. "
+           "날짜는 `MM/DD`, `d+N`(N일 뒤, 내일은 d+1), `월`~`일`(다가오는 요일), 반복은 `daily`, `weekday`(평일), `weekly 월수`이고 없으면 비운다. "
+           "am·pm 은 사용자가 오전·오후(아침·저녁 등)를 말했을 때만 쓴다. 예: `+10`, `3:00`, `pm 3:00`, `12/21 15:00`, `daily am 9:00`, `weekday 8:00`, `weekly 월 10:00`. 오늘은 " + today + "이다. "
+           "알릴 말은 사용자의 말에서 짧게 뽑고, 없으면 `알림`이라고 쓴다. 매월·매년 반복은 못 한다고 말한다. 알림을 부탁하지 않았으면 이 줄을 쓰지 않는다. 맞췄는지는 앱이 알린다.";
+}
 
 // 알림 시각의 말: 모델을 부르지 않는 정해진 틀
 inline std::string reminderText(const std::string& name, const std::string& text) { return name + ": 알림이야. " + text; }

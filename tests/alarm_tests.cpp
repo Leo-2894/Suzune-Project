@@ -1,0 +1,246 @@
+// 저장되는 알림(Issue #131 §6, AS-07). 흉내 낸 시계와 임시 폴더만 쓴다. 모델·네트워크·소리·창 없음, 실제 사용자 폴더의 알림 파일을 건드리지 않는다.
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include "../src/commands.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+namespace fs = std::filesystem;
+using namespace alarms;
+
+// 모든 모델 호출을 센다. 답은 정한 글을 실제 공급자처럼 splitMemory 로 나눠 돌려준다
+struct Counting : ChatProvider {
+    std::string text, plan, ja = "[happy]会議です"; int calls = 0, translates = 0;
+    ChatResult answer(const std::string& t) { ++calls; ChatResult r{true, t}; splitMemory(r); return r; }
+    ChatResult reply(const std::string&) override { return answer(text); }
+    ChatResult replyScreen(const std::string&, const std::string&) override { return answer(text); }
+    ChatResult replyWeb(const std::string&, const std::string&) override { return answer(text); }
+    ChatResult search(const std::string&) override { return answer("x"); }
+    ChatResult talk(const std::string&) override { return answer(text); }
+    ChatResult translate(const std::string&) override { ++translates; return answer(ja); }
+    ChatResult decide(const std::string&, const std::string&) override { ++calls; return {true, plan}; }
+};
+struct SilentSynth : Synth {
+    std::string unavailable() override { return {}; }
+    SynthResult synthesize(const std::string&, const std::function<bool()>&) override { return {}; }
+};
+static long long at(int y, int m, int d, int h, int mi = 0, int s = 0) { return dayOf(y, m, d) * kDay + h * 3600LL + mi * 60 + s; }
+static std::string bytes(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+static void put(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
+
+// 앱 한 번의 실행. 같은 파일로 다시 만들면 다시 시작한 것과 같다
+struct App {
+    long long now; CommandContext ctx; Counting model;
+    App(const fs::path& file, long long t, bool dub = false) : now(t) {
+        if (!file.empty()) ctx.reminders.useFile(file);
+        ctx.clock = [this] { return proactive::Clock{now, static_cast<int>(now % kDay)}; };
+        ctx.info.persona = "스즈네"; ctx.dub.on = dub; ctx.dub.synth = std::make_shared<SilentSynth>();
+        ctx.tasks.use(alarmExecutor(ctx, nullptr, model));
+    }
+    ChatResult say(const std::string& in) { return handleInput(model, ctx, in); }
+    Ringing ring(bool fullscreen = false) { proactive::Env e; e.now = now; e.secOfDay = static_cast<int>(now % kDay); e.fullscreen = fullscreen; return ringAlarms(ctx, e, true); }  // 화면의 5초 물음
+};
+
+int main() {
+    const fs::path dir = fs::temp_directory_path() / L"suzune_alarm_test" / L"한글 폴더"; std::error_code ec;
+    fs::remove_all(dir.parent_path(), ec); fs::create_directories(dir, ec);
+    const fs::path file = dir / L"alarms.dat";
+    const long long now = at(2026, 12, 15, 14, 30);  // 화요일
+
+    // ---- 달력 ----
+    CHECK(dayOf(1970, 1, 1) == 0 && dayOf(2000, 3, 1) == 11017 && weekdayOf(dayOf(2026, 12, 15)) == 1 && weekdayOf(dayOf(2026, 12, 21)) == 0);
+    for (long long d = dayOf(1999, 1, 1); d < dayOf(2101, 1, 1); ++d) { const Date x = dateOf(d); if (dayOf(x.y, x.m, x.d) != d) { CHECK(false); break; } }
+    CHECK(validDate(2028, 2, 29) && !validDate(2026, 2, 29) && !validDate(2026, 4, 31) && !validDate(2026, 13, 1));
+
+    // ---- 시각 해석 규칙 ----
+    auto when = [&](const char* s, long long t) { return resolve(parseWhen(s), t); };
+    CHECK(when("+10", now) == now + 600 && when("+2880", now) == now + 2 * kDay);
+    CHECK(when("3:00", now) == at(2026, 12, 15, 15));                          // 오전·오후 없음: 가까운 3시
+    CHECK(when("3:00", at(2026, 12, 15, 16)) == at(2026, 12, 16, 3));
+    CHECK(when("12:00", at(2026, 12, 15, 9)) == at(2026, 12, 15, 12) && when("12:30", at(2026, 12, 15, 13)) == at(2026, 12, 16, 0, 30));
+    CHECK(when("pm 3:00", now) == at(2026, 12, 15, 15) && when("am 9:00", now) == at(2026, 12, 16, 9));  // 오늘 지난 시각은 내일
+    CHECK(when("15:00", at(2026, 12, 15, 15)) == at(2026, 12, 16, 15));        // 바로 지금도 지난 것이다
+    CHECK(when("am 12:00", now) == at(2026, 12, 16, 0) && when("pm 12:00", now) == at(2026, 12, 16, 12) && when("0:30", now) == at(2026, 12, 16, 0, 30));
+    CHECK(when("12/21 15:00", now) == at(2026, 12, 21, 15));
+    CHECK(when("3/1 pm 2:00", now) == at(2027, 3, 1, 14) && when("12/14 pm 2:00", now) == at(2027, 12, 14, 14));  // 연도 없는 지난 날짜는 내년
+    CHECK(when("2/29 9:00", now) == at(2028, 2, 29, 9));
+    CHECK(when("2026-12-20 am 8:00", now) == at(2026, 12, 20, 8) && when("2026-12-01 am 8:00", now) == 0 && when("2026-12-15 am 8:00", now) == 0);
+    CHECK(when("d+1 am 9:00", now) == at(2026, 12, 16, 9) && when("d+0 am 9:00", now) == at(2026, 12, 16, 9) && when("내일 am 9:00", now) == at(2026, 12, 16, 9));
+    CHECK(when("월 10:00", now) == at(2026, 12, 21, 10) && when("화 pm 1:00", now) == at(2026, 12, 22, 13) && when("화 pm 8:00", now) == at(2026, 12, 15, 20));
+    CHECK(when("daily 9:00", now) == at(2026, 12, 16, 9) && when("daily pm 9:00", now) == at(2026, 12, 15, 21));  // 반복은 말하지 않으면 오전
+    CHECK(when("weekday 8:00", at(2026, 12, 18, 9)) == at(2026, 12, 21, 8));   // 금요일 9시 뒤의 평일 8시는 월요일
+    CHECK(when("weekly 월 10:00", now) == at(2026, 12, 21, 10) && when("weekly 월수금 10:00", now) == at(2026, 12, 16, 10));
+    for (const char* bad : {"", "?", "+0", "+x", "+999999", "25:00", "3:60", "3", "13/1 9:00", "2/30 9:00", "monthly 9:00", "weekly 9:00", "12/21", "daily 12/21 9:00", "월수 9:00", "3:00 4:00", "d+999 9:00"})
+        CHECK(!parseWhen(bad).ok);
+    for (const char* ok : {"+10", "3:00", "pm 3:00", "12/21 15:00", "2026-12-20 am 8:00", "d+1 am 9:00", "월 10:00", "daily 9:00", "weekday 8:00", "weekly 월수 pm 1:05"}) CHECK(whenText(parseWhen(ok)) == ok);
+
+    // ---- 다음 회차: 매일·평일·매주 ----
+    CHECK(nextAfter(at(2026, 12, 15, 9), kDaily, at(2026, 12, 15, 9)) == at(2026, 12, 16, 9) && nextAfter(at(2026, 12, 15, 9), kDaily, at(2026, 12, 20, 10)) == at(2026, 12, 21, 9));
+    CHECK(nextAfter(at(2026, 12, 18, 8), kWeekdays, at(2026, 12, 18, 8)) == at(2026, 12, 21, 8));
+    CHECK(nextAfter(at(2026, 12, 21, 10), 1, at(2026, 12, 21, 10)) == at(2026, 12, 28, 10));
+
+    // ---- 보이는 글 ----
+    CHECK(dueText(at(2026, 12, 21, 15), now) == "12월 21일(월) 오후 3:00" && dueText(at(2027, 3, 1, 0, 5), now) == "2027년 3월 1일(월) 오전 12:05");
+    CHECK(atText(at(2026, 12, 16, 9), kDaily, now) == "매일 오전 9:00, 다음 12월 16일(수)" && repeatText(kWeekdays) == "평일" && repeatText(5) == "매주 월·수요일");
+
+    // ---- 입력과의 대조: 모델이 짐작한 오전·오후를 지우고, 사용자가 말한 때·알릴 말만 직접 시킴으로 본다 ----
+    auto fixed = [](const char* w, const char* in) { return fixWords(w, in); };
+    CHECK(fixed("pm 3:00 > 회의 > 会議", "3시에 회의 알려줘") == "3:00 > 회의 > 会議");
+    CHECK(fixed("15:00 > 회의", "3시에 회의 알려줘") == "3:00 > 회의" && fixed("15:00 > 회의", "15시에 회의 알려줘") == "15:00 > 회의");
+    CHECK(fixed("9:00 > 약", "저녁 9시에 약 알려줘") == "pm 9:00 > 약" && fixed("daily 7:00 > 약", "매일 아침 7시에 약 알려줘") == "daily am 7:00 > 약");
+    CHECK(fixed("11:00 > 잠", "밤 11시에 자라고 알려줘") == "pm 11:00 > 잠" && fixed("1:00 > 잠", "밤 1시에 자라고 알려줘") == "am 1:00 > 잠");
+    auto ok = [](const char* w, const char* in) { return said(w, in); };
+    CHECK(ok("+10 > 물 마시기", "10분 뒤에 물 마시라고 알려줘") && ok("+90 > 빨래", "한 시간 반 뒤에 빨래 알려줘") && ok("+30 > 알림", "30분 뒤에 알려줘"));
+    CHECK(ok("3:30 > 회의", "세 시 반에 회의 알려줘") && ok("12/21 15:00 > 병원", "12월 21일 15시에 병원 알려줘") && ok("d+1 am 9:00 > 약", "내일 오전 9시에 약 알려줘"));
+    CHECK(ok("12/21 15:00 > 병원", "12/21 15:00에 병원 알려줘") && !ok("11:05 > 병원", "12/1 1:05에 병원 알려줘"));
+    CHECK(ok("weekday am 8:00 > 약 먹기", "평일 아침 8시에 약 먹으라고 알려줘") && ok("weekly 월 10:00 > 회의", "매주 월요일 10시에 회의 알려줘"));
+    CHECK(!ok("+20 > 물", "10분 뒤에 물 알려줘") && !ok("4:00 > 회의", "3시에 회의 알려줘") && !ok("daily 3:00 > 회의", "3시에 회의 알려줘"));  // 입력에 없는 때
+    CHECK(!ok("3:00 > 송금", "3시에 회의 알려줘") && !ok("12/21 10:00 > 회의", "다음 주 월요일 10시에 회의 알려줘") && !ok("3:00 > 회의", "3시간 뒤에 회의 알려줘"));
+
+    // ---- 만들기: 대화 한 번, `.` 명령은 결정 한 번. 저장하고 절대 시각을 말한다 ----
+    {
+        App a(file, now);
+        a.model.text = "응, 알려 줄게.\n[remind:pm 3:00] 회의 | 会議";
+        const ChatResult r = a.say("3시에 회의 알려줘");
+        CHECK(r.text == "응, 알려 줄게." && has(r.notice, "12월 15일(화) 오후 3:00에 알려줄게") && a.model.calls == 1);
+        a.model.plan = "remind.add|weekday am 8:00 > 약 먹기 > 薬を飲む";
+        const ChatResult d = a.say(".평일 아침 8시에 약 먹으라고 알려줘");
+        CHECK(d.system && d.taskJson.empty() && has(d.text, "평일 오전 8:00에 알려줄게. 다음은 12월 16일(수) 오전 8:00이야") && !has(d.text, "薬") && a.model.calls == 2);
+        a.model.plan = "remind.add|12/21 15:00 > 병원 > 病院";
+        CHECK(has(a.say(".12/21 15:00에 병원 알려줘").text, "12월 21일(월) 오후 3:00에 알려줄게"));
+        CHECK(a.ctx.reminders.list().size() == 3);
+        // 입력에 없는 때를 모델이 고르면 승인 칸에 절대 시각을 보이고, 승인해야 맞춘다
+        a.model.plan = "remind.add|5:00 > 회의 > 会議";
+        const ChatResult w = a.say(".이따 회의 알려줘");
+        CHECK(has(w.taskJson, "오후 5:00 · 회의") && !has(w.taskJson, "会議") && a.ctx.reminders.list().size() == 3);
+        a.now += 60;
+        const pc::Task t = a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0);
+        CHECK(t.status == pc::Status::Succeeded && a.ctx.reminders.list().size() == 4);
+        // 입력에 없는 지난 날짜·없는 날짜는 거부한다
+        a.model.plan = "remind.add|2026-12-01 9:00 > 회의";
+        CHECK(has(a.say(".2026-12-01 9시에 회의 알려줘").text, "이미 지났거나") && a.ctx.reminders.list().size() == 4);
+        a.model.text = "응.\n[remind:3:00] 송금 | 送金";  // 화면 자료가 든 답의 알림 줄은 쓰지 않는다(숨은 지시)
+        pc::Task read; read.action = pc::Action::Read; read.status = pc::Status::Succeeded; read.input = "창 요약해 줘"; read.material = "앱: 모의.exe\n글";
+        CHECK(materialReply(a.model, a.ctx, read).text == "응." && a.ctx.reminders.list().size() == 4);
+        // 부정은 맞추지 않는다
+        a.model.text = "알았어.\n[remind:3:00] 회의 | 会議";
+        a.say("3시에 회의 알려주지 마"); CHECK(a.ctx.reminders.list().size() == 4);
+    }
+    // 파일에 평문이 없다
+    {
+        const std::string raw = bytes(file);
+        CHECK(!raw.empty());
+        for (const char* k : {"suzune", "회의", "会議", "약", "薬", "병원", "next"}) CHECK(!has(raw, k));
+        CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator()) == 1);  // 임시 파일이 남지 않는다
+    }
+    // ---- 다시 시작해도 남고, 5초 물음으로 ±30초 안에 한 번만 울린다. 목록·지우기 ----
+    {
+        App a(file, now + 120, true);  // 더빙 켬
+        CHECK(a.ctx.reminders.list().size() == 4);
+        const ChatResult l = a.say("/alarm");
+        CHECK(l.alarm && has(l.text, "맞춘 알림 4개") && has(l.text, "평일 오전 8:00, 다음 12월 16일(수) · 약 먹기") && has(a.say(".알림 목록").text, "4개"));
+        int rings = 0; long long late = -1;
+        for (a.now = at(2026, 12, 15, 14, 58, 2); a.now < at(2026, 12, 15, 15, 5); a.now += 5) {
+            const Ringing r = a.ring();
+            CHECK(r.missed.empty());
+            for (const auto& x : r.ring) { ++rings; late = a.now - x.due; CHECK(x.text == "스즈네: 알림이야. 회의" && x.speech == "お知らせです。会議"); }
+        }
+        CHECK(rings == 1 && late >= 0 && late <= 30 && a.model.calls == 0);  // 더빙을 켠 채 다시 시작한 뒤의 울림: 모델 호출 0
+        CHECK(a.ctx.reminders.list().size() == 3);
+        // 말로 지우기: 하나면 바로, 여럿이면 고르기
+        a.model.plan = "remind.delete|병원";
+        CHECK(has(a.say(".병원 알림 지워").text, "지웠어: 12월 21일(월) 오후 3:00 · 병원") && a.ctx.reminders.list().size() == 2);
+        const ChatResult pick = a.say(".알림 지워");
+        CHECK(has(pick.taskJson, "약 먹기") && has(pick.taskJson, "회의") && a.ctx.reminders.list().size() == 2);
+        const pc::Task gone = a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0);
+        CHECK(gone.status == pc::Status::Succeeded && a.ctx.reminders.list().size() == 1);
+    }
+    // ---- 놓친 알림: 10분까지는 울리고, 더 늦으면 켰을 때 모아서 한 번 ----
+    {
+        fs::remove(file, ec);
+        std::string why;
+        { App a(file, now); CHECK(a.ctx.reminders.add(now + 60, 0, "물", "水", why) && a.ctx.reminders.add(now + 120, 0, "차", "お茶", why) && a.ctx.reminders.add(at(2026, 12, 16, 9), kDaily, "약", "薬", why)); }
+        App late(file, now + 60 + kLateSec, true);
+        const Ringing r = late.ring();
+        CHECK(r.ring.size() == 2 && r.missed.empty() && r.ring[0].text == "스즈네: 알림이야. 물" && r.ring[1].speech == "お知らせです。お茶");  // 정확히 10분은 울린다. 여럿은 시각 순서로
+        fs::remove(file, ec);
+        { App a(file, now); CHECK(a.ctx.reminders.add(now + 60, 0, "물", "水", why) && a.ctx.reminders.add(now + 120, 0, "차", "お茶", why) && a.ctx.reminders.add(at(2026, 12, 16, 9), kDaily, "약", "薬", why)); }
+        App b(file, at(2026, 12, 19, 12), true);  // 나흘 꺼져 있었다. 매일 알림은 네 번 놓쳤다
+        const Ringing m = b.ring();
+        CHECK(m.ring.empty() && has(m.missed, "놓친 알림 3개") && has(m.missed, "12월 15일(화) 오후 2:31 · 물") && has(m.missed, "12월 19일(토) 오전 9:00 · 약"));
+        CHECK(b.ctx.reminders.list().size() == 1 && b.ctx.reminders.list()[0].due == at(2026, 12, 20, 9));  // 다음 회차로
+        CHECK(b.ring().missed.empty());
+        { App c(file, b.now + 5); CHECK(c.ring().missed.empty()); }  // 다시 켜도 또 알리지 않는다
+        b.now = at(2026, 12, 20, 9, 0, 3);  // 반복의 다음 회차
+        const Ringing n = b.ring();
+        CHECK(n.ring.size() == 1 && n.ring[0].due == at(2026, 12, 20, 9) && n.ring[0].speech == "お知らせです。薬" && b.ctx.reminders.list()[0].due == at(2026, 12, 21, 9));
+        CHECK(late.model.calls == 0 && b.model.calls == 0);  // 놓친 알림·반복 다음 회차에서도 모델 호출 0
+        // 평일·매주도 울린 뒤 다음 회차로
+        b.now = at(2026, 12, 18, 7);
+        App d({}, at(2026, 12, 18, 7));
+        CHECK(d.ctx.reminders.add(at(2026, 12, 18, 8), kWeekdays, "출근", "", why) && d.ctx.reminders.add(at(2026, 12, 21, 10), 1, "회의", "", why));
+        d.now = at(2026, 12, 18, 8, 0, 4); CHECK(d.ring().ring.size() == 1 && d.ctx.reminders.list()[0].due == at(2026, 12, 21, 8));
+        d.now = at(2026, 12, 21, 10, 0, 1);
+        const Ringing e = d.ring();
+        CHECK(e.ring.size() == 1 && e.ring[0].text == "스즈네: 알림이야. 회의" && has(e.missed, "놓친 알림 1개") && has(e.missed, "출근"));
+        CHECK(d.ctx.reminders.list().size() == 2 && d.ctx.reminders.list()[0].due == at(2026, 12, 22, 8) && d.ctx.reminders.list()[1].due == at(2026, 12, 28, 10));
+    }
+    // ---- 같은 시각 둘은 함께 나와 차례로 말한다(화면이 순서대로 재생). 전체 화면·더빙 끔·일본어 없음이면 글로만 ----
+    {
+        std::string why; App a({}, now, true);
+        for (const char* t : {"하나", "둘"}) CHECK(a.ctx.reminders.add(now + 60, 0, t, "ja", why));
+        a.now = now + 62; const Ringing r = a.ring();
+        CHECK(r.ring.size() == 2 && has(r.ring[0].text, "하나") && has(r.ring[1].text, "둘") && !r.ring[0].speech.empty() && !r.ring[1].speech.empty());
+        CHECK(a.ctx.reminders.add(a.now, 0, "셋", "ja", why)); CHECK(a.ring(true).ring.at(0).speech.empty());
+        CHECK(a.ctx.reminders.add(a.now, 0, "넷", "", why)); CHECK(a.ring().ring.at(0).speech.empty());
+        a.ctx.dub.on = false; CHECK(a.ctx.reminders.add(a.now, 0, "다섯", "ja", why)); CHECK(a.ring().ring.at(0).speech.empty());
+        CHECK(a.model.calls == 0);
+    }
+    // ---- 번역은 만들 때만: 더빙이 켜져 있고 모델이 일본어를 주지 않았을 때 한 번 ----
+    {
+        App a({}, now, true);
+        a.model.plan = "remind.add|+10 > 회의";
+        CHECK(a.say(".10분 뒤에 회의 알려줘").ok && a.model.calls == 2 && a.model.translates == 1 && a.ctx.reminders.list()[0].ja == "会議です");
+        a.model.plan = "remind.add|+10 > 회의 > 会議";
+        CHECK(a.say(".10분 뒤에 회의 알려줘").ok && a.model.calls == 3 && a.model.translates == 1);  // 이미 받았다
+        a.model.plan = "remind.add|+10 > 회의"; a.model.ja = "회의です";  // 쓸 수 없는 번역이면 글로만 알린다
+        CHECK(a.say(".10분 뒤에 회의 알려줘").ok && a.model.translates == 2 && a.ctx.reminders.list()[2].ja.empty());
+        a.ctx.dub.on = false;
+        CHECK(a.say(".10분 뒤에 회의 알려줘").ok && a.model.translates == 2);  // 더빙 끔: 번역 호출 없음
+        const int before = a.model.calls; a.now = now + 601; CHECK(a.ring().ring.size() == 4 && a.model.calls == before);
+    }
+    // ---- 100개 상한, 망가진 파일, 저장 실패 ----
+    {
+        fs::remove(file, ec);
+        App a(file, now); std::string why;
+        for (size_t i = 0; i < kMaxAlarms; ++i) CHECK(a.ctx.reminders.add(now + 3600 + static_cast<long long>(i), 0, "x", "", why));
+        CHECK(!a.ctx.reminders.add(now + 60, 0, "넘침", "", why) && has(why, "알림은 100개까지야"));
+        a.model.plan = "remind.add|+10 > 회의";
+        CHECK(has(a.say(".10분 뒤에 회의 알려줘").text, "알림은 100개까지야") && a.ctx.reminders.list().size() == kMaxAlarms);
+
+        put(file, "망가진 파일");
+        App b(file, now);
+        CHECK(has(b.say("/alarm").text, "읽지 못했어") && !b.ctx.reminders.add(now + 60, 0, "x", "", why) && b.ring().ring.empty() && bytes(file) == "망가진 파일");  // 덮어쓰지 않는다
+
+        // 저장하지 못하면 맞췄다고 하지 않고, 울린 알림을 되풀이하지 않는다
+        const fs::path blocked = dir / L"폴더가아님"; put(blocked, "x");
+        App c(blocked / L"alarms.dat", now);
+        CHECK(!c.ctx.reminders.add(now + 60, 0, "x", "", why) && !why.empty());
+        fs::remove(file, ec);
+        App d(file, now); CHECK(d.ctx.reminders.add(now + 60, 0, "한 번", "", why));
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY);
+        d.now = now + 61; const size_t first = d.ring().ring.size(), second = d.ring().ring.size();
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+        CHECK(first == 1 && second == 0);
+        App e({}, now); e.ctx.reminders.disable(); CHECK(has(e.say("/alarm").text, "저장 위치"));
+        CHECK(!parseAlarms("suzune-alarms 1\nnext 2\n1\t5\t0\tx\n", *std::make_unique<std::vector<Alarm>>(), *std::make_unique<unsigned>()));  // 칸이 모자란 줄
+    }
+    fs::remove_all(dir.parent_path(), ec);
+    if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
+    std::printf("alarm_tests ok\n");
+    return 0;
+}

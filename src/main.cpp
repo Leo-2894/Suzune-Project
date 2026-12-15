@@ -310,12 +310,12 @@ const char* whyName(proactive::Why w) {
     static const char* const n[] = {"off", "quiet", "fullscreen", "locked", "away", "waiting", "cap", "go"};
     return n[static_cast<int>(w)];
 }
-// 화면이 5초마다 묻는다(poll): 때가 된 알림을 꺼내고(모델 호출 없음), 조건이 맞으면 말 걸기 호출을 한 번 한다.
+// 화면이 5초마다 묻는다(poll): 때가 된 알림을 꺼내고(ringAlarms, 모델 호출 없음), 조건이 맞으면 말 걸기 호출을 한 번 한다. ring 은 알림만 꺼낸다(답을 기다리거나 듣는 중).
 // 그 밖에 delete 번호(알림 지우기), audio 번호(알림 음성 wav), 설정 한 줄(proactive::change)을 받는다.
 std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const CharacterHost& host, const std::string& body, int& code, std::string& wav) {
     auto& p = *host.proactive;
     const proactive::Clock clk = cmd.clock();
-    std::string fired, talk;
+    std::string fired, talk, missed;
     proactive::Why why = proactive::Why::Off;
     const size_t sp = body.find(' ');
     const std::string verb = body.substr(0, sp), arg = sp == std::string::npos ? std::string() : body.substr(sp + 1);
@@ -329,25 +329,22 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         if (a.err != SynthResult::Err::None) { code = 200; return R"({"ok":false,"error":"알림 음성을 합성하지 못했어."})"; }
         wav = a.wav; return {};
     } else if (verb == "delete") {
-        bool gone = false;
-        if (number(id)) { std::lock_guard<std::mutex> lk(cmd.mu); gone = cmd.reminders.remove(id); }
-        if (!gone) { code = 404; return R"({"ok":false,"error":"없는 알림이야."})"; }
-    } else if (verb == "poll") {
+        std::string error = "없는 알림이야.";
+        if (!number(id) || !cmd.reminders.remove(id, error)) { code = 404; return "{\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}"; }
+    } else if (verb == "poll" || verb == "ring") {
         static std::atomic<bool> polled{false};  // 실행 기록 한 번(시험이 창을 최소화하기 전에 화면이 묻는지 본다)
         if (!polled.exchange(true)) { std::printf("알림: 화면이 묻기 시작\n"); std::fflush(stdout); }
         const proactive::Env env = proactiveEnv(cmd);
-        std::vector<proactive::Reminder> due;
-        { std::lock_guard<std::mutex> lk(cmd.mu); due = cmd.reminders.takeDue(env.now); }
-        const bool voice = proactive::reminderVoice(env) && cmd.dub.on && cmd.noVoice.empty() && host.speech && host.speech->unavailable().empty();
-        const std::string name = cmd.info.persona.empty() ? std::string("캐릭터") : cmd.info.persona;
-        for (const auto& r : due) {  // 방해 금지 시간에도 알린다. 전체 화면이면 글로만
-            const bool speak = voice && !r.ja.empty();
-            if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = proactive::reminderSpeech(r.ja); }
+        const Ringing ringing = ringAlarms(cmd, env, host.speech && host.speech->unavailable().empty());
+        missed = ringing.missed;
+        for (const auto& r : ringing.ring) {
+            const bool speak = !r.speech.empty();
+            if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = r.speech; }
             std::printf("알림: %u번 꺼냄, 정한 시각보다 %lld초 뒤\n", r.id, env.now - r.due); std::fflush(stdout);  // 실행 기록(시험이 알림 시각을 확인한다). 알림 글은 찍지 않는다
-            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"text\":\"" + jsonEscape(proactive::reminderText(name, r.text)) + "\",\"voice\":" + (speak ? "true}" : "false}");
+            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"text\":\"" + jsonEscape(r.text) + "\",\"voice\":" + (speak ? "true}" : "false}");
         }
         bool go = false;
-        {
+        if (verb == "poll") {
             std::lock_guard<std::mutex> lk(p.m);
             why = p.talker.check(p.s, env);
             bool idle; { std::lock_guard<std::mutex> ck(cmd.mu); idle = cmd.waiting == 0 && !cmd.restarting; }
@@ -367,11 +364,12 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         if (!host.settings.empty() && !characters::writeSetting(host.settings, key, value)) { code = 500; return R"({"ok":false,"error":"설정을 저장하지 못했어. 설정 폴더의 쓰기 권한을 확인해."})"; }
     }
     std::string list;
-    { std::lock_guard<std::mutex> lk(cmd.mu); for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + proactive::hhmm(r.due, clk) + "\",\"text\":\"" + jsonEscape(r.text) + "\"}"; }
+    const std::string problem = cmd.reminders.problem();  // 알림 파일을 쓸 수 없는 이유
+    { for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + jsonEscape(alarms::atText(r.due, r.repeat, clk.now)) + "\",\"text\":\"" + jsonEscape(r.text) + "\"}"; }
     std::lock_guard<std::mutex> lk(p.m);
     return std::string("{\"ok\":true,\"on\":") + (p.s.on ? "true" : "false") + ",\"minutes\":" + std::to_string(p.s.minutes) + ",\"cap\":" + std::to_string(p.s.dailyCap) +
            ",\"quietFrom\":" + std::to_string(p.s.quietFrom / 60) + ",\"quietTo\":" + std::to_string(p.s.quietTo / 60) + ",\"today\":" + std::to_string(p.talker.today()) +
-           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + talk + "}";
+           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + talk + "}";
 }
 
 std::string standbyJson(const CharacterHost& host) {
@@ -664,6 +662,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
                 if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
+                if (res.alarm) dub += "\"alarm\":true,";  // /alarm: 화면이 알림 목록을 연다
                 if (res.mic) dub += "\"mic\":true,";  // /mic: 화면이 듣기를 시작한다
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
                 respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
@@ -998,7 +997,7 @@ static int run(int argc, char** argv) {
                 CommandContext ctx; ctx.dub.on = false;
                 auto dry = std::make_shared<Dry>(); ctx.tasks.use(dry);
                 chatgpt::Provider one(auth, web, p, modelFn);
-                one.memoryPrompt = [&ctx] { const std::string m = ctx.memory.prompt(), t = ctx.tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::kInstruction; };  // 앱의 chatNotes 와 같다
+                one.memoryPrompt = [&ctx] { const std::string m = ctx.memory.prompt(), t = ctx.tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(ctx.clock().now)); };  // 앱의 chatNotes 와 같다
                 one.setHistory(history);
                 Spy spy(one);
                 const auto t0 = std::chrono::steady_clock::now();
@@ -1157,7 +1156,7 @@ static int run(int argc, char** argv) {
                 ctx->tasks.use(std::make_shared<Dry>());
                 chatgpt::Provider one(auth, web, p, modelFn);
                 CommandContext* cp = ctx.get();
-                one.memoryPrompt = [cp] { const std::string m = cp->memory.prompt(), t = cp->tasks.prompt(); return m.empty() ? t : t.empty() ? m : m + "\n\n" + t; };  // 앱의 chatNotes 와 같다
+                one.memoryPrompt = [cp] { const std::string m = cp->memory.prompt(), t = cp->tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(cp->clock().now)); };  // 앱의 chatNotes 와 같다
                 Watch w(one);
                 const unsigned before = used();
                 const auto t0 = std::chrono::steady_clock::now();
@@ -1183,7 +1182,14 @@ static int run(int argc, char** argv) {
                         if (!one1.empty()) steps.emplace_back(one1.substr(0, bar), bar == std::string::npos ? std::string() : one1.substr(bar + 1));
                     }
                     ok = steps.size() == made.size();
-                    for (size_t k = 0; ok && k < steps.size(); ++k) ok = made[k].name == steps[k].first && targetOk(steps[k].second, made[k].words);
+                    auto alarmOk = [&](const std::string& w, const std::string& g) {  // 알림: 때는 같은 시각·같은 반복이 되는지, 알릴 말은 다른 대상처럼 본다
+                        if (w == "*") return true;
+                        const alarms::Spec a = alarms::splitSpec(w), b = alarms::splitSpec(g);
+                        const alarms::When x = alarms::parseWhen(a.when), y = alarms::parseWhen(b.when);
+                        const long long at0 = ctx->clock().now;
+                        return x.ok && y.ok && x.repeat == y.repeat && alarms::resolve(x, at0) == alarms::resolve(y, at0) && targetOk(a.text, b.text);
+                    };
+                    for (size_t k = 0; ok && k < steps.size(); ++k) ok = made[k].name == steps[k].first && (steps[k].first == "remind.add" ? alarmOk(steps[k].second, made[k].words) : targetOk(steps[k].second, made[k].words));
                     right += ok;
                 }
                 decides += w.decides; bad += w.bad;
@@ -1524,20 +1530,24 @@ static int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) cmd->info.args.push_back(argv[i]);
     cmd->lastChat = cmd->clock().now;  // 말 걸기는 앱을 켠 뒤 정한 시간이 지나야 한다
     if (!host->settings.empty()) host->proactive->s = proactive::load([&](const std::string& k) { return characters::readSetting(host->settings, k); });
+    // 알림(Issue #131 §6)은 캐릭터와 상관없이 사용자 폴더의 alarms.dat 하나다. 모의 모드에 폴더가 없으면 메모리에만 둔다.
+    if (!root.empty()) cmd->reminders.useFile(root / L"alarms.dat");
+    else if (!mock) cmd->reminders.disable();
     // 시험(CI): 모의 모드에서만 SUZUNE_TEST_REMIND 분 뒤 알림 하나를 맞춘다(창을 최소화한 채 알림 시각 확인, PR #132 R1 F2)
     if (mock) {
         const long n = std::wcstol(voiceinput::envWide(L"SUZUNE_TEST_REMIND").c_str(), nullptr, 10);
-        if (n > 0 && n <= 1440) cmd->reminders.add(cmd->clock().now + n * 60LL, "시험 알림", "");
+        std::string why;
+        if (n > 0 && n <= 1440 && !cmd->reminders.add(cmd->clock().now + n * 60LL, 0, "시험 알림", "", why)) std::fprintf(stderr, "%s\n", why.c_str());
     }
     // 기억 파일은 캐릭터마다 다르다(스즈네는 <위치>\memory.dat, 그 밖은 <위치>\characters\<식별자>\memory.dat). 위치는 --memory-dir, 없으면 사용자 폴더.
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
     std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(files::userFiles(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), root.wstring())));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
-    cmd->tasks.use(std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }));
+    cmd->tasks.use(alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }), *provider));  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
-        return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::kInstruction;  // 알림 줄(Issue #126 범위 3)
+        return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(cmd->clock().now));  // 알림 줄(Issue #126 범위 3, #131 §6)
     };
     if (cloud) cloud->memoryPrompt = chatNotes;
     if (gpt) gpt->memoryPrompt = chatNotes;
