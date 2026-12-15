@@ -40,7 +40,7 @@ body.fm .listen-button{display:none}
 .quick-commands button:not(:disabled):hover{border-color:#6e8177;color:var(--accent);background:#b2d4c207}
 
 /* 일본어 더빙 상태줄과 중단 단추(Issue #56). 투명 모드에서도 보인다. */
-.dub{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 20px 10px;color:#88958f;font-size:10px;line-height:1.5}.dub span{overflow-wrap:anywhere;min-width:0}.dub.failed{color:var(--danger)}.dub button{flex-shrink:0;border:1px solid #536a5d;background:transparent;color:var(--accent);border-radius:3px;padding:3px 9px;font-size:10px}
+.dub{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 20px 10px;color:#88958f;font-size:10px;line-height:1.5}.dub span{overflow-wrap:anywhere;min-width:0}.dub.failed{color:var(--danger)}.dub button,.working button{flex-shrink:0;border:1px solid #536a5d;background:transparent;color:var(--accent);border-radius:3px;padding:3px 9px;font-size:10px}
 
 /* 캐릭터 단추, 목록과 경고창(Issue #64) */
 .name-row{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0}.name-row h1{overflow-wrap:anywhere;min-width:0}.window-title,.window-title>span:last-child{min-width:0;white-space:nowrap}.window-title>span:last-child{overflow:hidden;text-overflow:ellipsis}.character-toggle{background:transparent;cursor:pointer;margin-top:5px;flex-shrink:0}

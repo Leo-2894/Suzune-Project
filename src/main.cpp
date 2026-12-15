@@ -17,6 +17,7 @@
 #include "connection.hpp"
 #include "commands.hpp"
 #include "evaldesk.hpp"
+#include "ytwin.hpp"
 #include "pcwin.hpp"
 #include "syswin.hpp"
 #include "files.hpp"
@@ -525,6 +526,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 const bool cancel = !approve && (again >> verb2 >> id2) && verb2 == "cancel" && !(again >> extra);
                 if (!approve && !cancel) respond(s, 400, json, R"({"ok":false,"error":"approve 번호 후보 또는 cancel 번호만 받아."})");
                 else {
+                    const Working working(cmd.work());  // 승인을 기다린 시간은 일의 60초에서 빠진다
                     const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
                     const ChatResult a = afterApproval(provider, cmd, t);  // 승인 뒤의 답과 기록. 자료 원문은 응답에 넣지 않는다
                     std::string answer = ",\"notice\":\"" + (a.system ? jsonEscape(a.text) : std::string()) + "\"";  // 이미 끝난 칸은 시스템 줄, 나머지는 캐릭터의 답(reply)
@@ -538,6 +540,10 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                     respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (a.taskJson.empty() ? "" : ",\"task\":" + a.taskJson) + answer + "}");
                 }
             }
+        } else if (r.method == "POST" && r.path == "/api/job") {  // 지금 하는 일의 진행 한 줄(빈 본문)과 멈춤("stop"). Issue #139 §3
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!r.body.empty() && r.body != "stop") respond(s, 400, json, R"({"ok":false,"error":"stop 만 받아."})");
+            else { const auto job = cmd.work(); if (r.body == "stop") job->stop(); respond(s, 200, json, "{\"ok\":true,\"line\":\"" + jsonEscape(job->line()) + "\"}"); }
         } else if (r.method == "POST" && r.path == "/api/open") {  // 출처 주소 누르기(Issue #121 ④). 이 실행의 검색 결과로 받은 주소만 기본 브라우저로 연다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (openSource(cmd, r.body, [](const std::string& u) { pcwin::openUrl(u); }))
@@ -1560,7 +1566,8 @@ static int run(int argc, char** argv) {
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
     std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(files::userFiles(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), root.wstring())));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
-    cmd->tasks.use(alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }), *provider));  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
+    if (!mock) pcBase = youtubeExecutor(*cmd, pcBase, *provider, std::make_shared<ytwin::WinEyes>());  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
+    cmd->tasks.use(alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider));  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
         return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(cmd->clock().now));  // 알림 줄(Issue #126 범위 3, #131 §6)

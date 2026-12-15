@@ -31,7 +31,19 @@ function follower(log) {
   log.addEventListener("scroll", () => { on = log.scrollHeight - log.scrollTop - log.clientHeight < 40; });
   return () => on;
 }
-if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, follower };
+// 하는 일의 진행 한 줄과 멈춤(Issue #139 §3). ask(본문) 는 /api/job, view(줄) 는 그리기다. 줄이 비면 평소 문구로 돌아가고 멈춤 단추를 숨긴다.
+function jobWatcher(ask, view, every = 700) {
+  let timer = null, run = 0;
+  const look = async (body, mine) => {
+    try { const j = await ask(body); if (mine === run && timer) view((j && j.ok && j.line) || ""); } catch (_) { /* 다음 번에 다시 묻는다 */ }
+  };
+  return {
+    start() { if (timer) return; const mine = ++run; timer = setInterval(() => look("", mine), every); },
+    end() { clearInterval(timer); timer = null; ++run; view(""); },
+    stop() { return look("stop", run); },
+  };
+}
+if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -201,7 +213,12 @@ typeof document !== "undefined" && (() => {
     document.querySelector(".terminal-window").setAttribute("aria-label", (n || "Suzune") + " 채팅");
     $("avatar-img").alt = (n ? n + " " : "") + "아바타 (정지 그림)";
   }
-  function setBusy(b) { busy = b; working.hidden = !b; $("character-open").disabled = b; updateCount(); }
+  function setBusy(b) { busy = b; working.hidden = !b; $("character-open").disabled = b; updateCount(); if (b) job.start(); else job.end(); }
+  const job = jobWatcher((body) => post("/api/job", body), (line) => {
+    $("working-text").textContent = line || (name ? name + "의 " : "") + "답을 정리하고 있어요";
+    $("job-stop").hidden = !line; if (!line) $("job-stop").disabled = false;
+  });
+  $("job-stop").addEventListener("click", () => { $("job-stop").disabled = true; job.stop(); });  // 다음 단계 앞에서 멈춘다
   function showError(msg) { errorBar.hidden = !msg; errorBar.textContent = msg || ""; }
 
   async function post(path, body, extra) {

@@ -1,0 +1,21 @@
+# 번호	브라우저	부탁(⇒ 는 이어서 하는 말)	최소 초	최대 초(0=없음)	채널	맞는 영상의 제목·채널에 들어 있어야 할 말(&=모두, |=하나)	들어 있으면 틀린 말
+1	chrome	.유튜브에서 태연 그대라는 시 틀어 줘	120	600	-	그대라는 시|all about you	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+2	chrome	.유튜브로 20분짜리 명상 음악 하나 찾아서 재생해	1000	1400	-	명상|meditation	-
+3	chrome	.유튜브에서 된장찌개 끓이는 법 영상 좀 틀어줘	0	0	-	된장	-
+4	chrome	.유튜브에서 세바시 채널에 있는 강연 하나 틀어 줘	0	0	세바시	세바시	-
+5	chrome	.유튜브에서 이무진 신호등 뮤비 좀 찾아서 틀어 줘	120	600	-	신호등|traffic light&이무진|lee mu jin|lee mujin	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+6	chrome	.유튜브에서 7분 안 넘는 계란찜 만드는 법 틀어 줘	0	420	-	계란찜|달걀찜	-
+7	chrome	.유튜브에서 두 시간 넘는 장작 타는 소리 틀어	7200	0	-	장작|모닥불|벽난로|fire	-
+8	chrome	.유튜브에서 비발디 사계 겨울 연주 영상 틀어 줘	120	0	-	비발디|vivaldi&겨울|winter	배우기|강좌|레슨|lesson|tutorial|튜토리얼
+9	chrome	.크롬으로 유튜브에서 엑셀 피벗 테이블 강의 틀어 줘	0	0	-	피벗|피봇|pivot	-
+10	chrome	.유튜브에서 로파이 음악 틀어 줘 ⇒ .다른 거 틀어 줘	0	0	-	lofi|lo-fi|로파이|로우파이|lo fi	-
+11	edge	.유튜브에서 잔나비 주저하는 연인들을 위해 틀어 줘	120	600	-	주저하는 연인들|for lovers who hesitate	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+12	edge	.유튜브에서 목 스트레칭 5분짜리로 틀어 줘	200	440	-	목|neck	-
+13	edge	.유튜브 켜서 초보 기타 코드 잡는 법 영상 틀어 줘	0	0	-	기타|guitar&코드|chord	-
+14	edge	.유튜브에서 EBS 다큐 채널 바다 거북 영상 틀어 줘	0	0	EBS	거북	-
+15	edge	.유튜브에서 오마이걸 돌핀 노래 틀어 줘	120	600	-	dolphin|돌핀&오마이걸|oh my girl	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+16	edge	.유튜브에서 10분 이내로 끝나는 방 정리 영상 틀어 줘	0	600	-	정리|청소|수납	-
+17	edge	.유튜브에서 1시간 넘는 공부할 때 듣는 피아노 틀어 줘	3600	0	-	피아노|piano	-
+18	edge	.유튜브에서 TED 채널의 잠에 대한 강연 틀어 줘	0	0	TED	sleep|잠|수면	-
+19	edge	.엣지로 유튜브 들어가서 라면 맛있게 끓이는 법 틀어 줘	0	0	-	라면	-
+20	edge	.유튜브에서 파헬벨의 캐논 오케스트라 연주 찾아 틀어 줘	60	0	-	canon|캐논	배우기|강좌|레슨|lesson|tutorial|튜토리얼

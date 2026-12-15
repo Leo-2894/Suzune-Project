@@ -85,6 +85,8 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::RemindAdd: return {"알림을 ", "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
         case Action::RemindList: return {"알림 목록을 ", "확인했어", "못 봤어", "볼까?", "보는"};
         case Action::RemindDelete: return {"알림을 ", "지웠어", "못 지웠어", "지울까?", "지우는"};
+        case Action::YoutubePlay: { const pc::Tube t = pc::tubeOf(words); const std::string q = typed(t.query, input); return {"유튜브에서 " + (q.empty() ? std::string("찾은 영상을") : eul(q)) + " ", "틀었어", "못 틀었어", "찾아서 틀까?", "찾아 트는"}; }
+        case Action::YoutubeNext: return {"다른 영상을 ", "틀었어", "못 틀었어", "틀까?", "트는"};
         default: return {"그 일은 ", "했어", "못 해", "할까?", "하는"};
     }
 }
@@ -124,7 +126,7 @@ inline std::string result(const Task& t, const std::string& words, const std::st
             return f.head + f.ask + (t.choices.size() > 1 ? " 후보가 여럿이라 골라 줘야 해." : "") + (pc::overwrites(t) ? " 같은 이름 파일을 덮어쓰게 돼." : "") + " 아래 단추를 누르면 할게.";
         case Status::Cancelled: return "알겠어, 취소했어. " + eun(title(t)) + " 하지 않았어.";
         case Status::Expired: return "승인을 받지 못해서 " + eun(title(t)) + " 하지 않았어.";
-        default: return f.head + f.cannot + "." + reason(whyOf(t));
+        default: return t.say.empty() ? f.head + f.cannot + "." + reason(whyOf(t)) : t.say;  // 어디까지 했는지 실행기가 확인해 쓴 문장
     }
 }
 inline std::string result(const Task& t) { return result(t, t.words, t.input); }
@@ -137,7 +139,7 @@ inline std::string detail(const Task& t) {
     if (t.status != Status::Succeeded) return t.why.find('\n') == std::string::npos ? std::string() : t.why;
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
-        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::RemindList: case Action::RemindDelete: return t.why;
+        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
@@ -152,6 +154,7 @@ inline std::string windowName(const pc::Target& t) {
 }
 inline Task redacted(Task t) {
     if (t.action == Action::MediaNow) t.material.clear();  // 곡 제목은 밖에서 온 글이다
+    if ((t.action == Action::YoutubePlay || t.action == Action::YoutubeNext) && t.status == Status::Succeeded) t.why.clear();  // 영상 제목·채널도 밖에서 온 글이다
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
     if (t.external) { t.why = whyOf(t); t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
     return t;
