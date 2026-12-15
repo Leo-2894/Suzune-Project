@@ -197,15 +197,20 @@ int main() {
         p.plans = {"모르겠어", "여전히 자유 글"}; p.decides = 0;
         const ChatResult lost = handleInput(p, ctx, ".알쏭달쏭");
         CHECK(lost.system && has(lost.text, "이해하지 못했어") && p.decides == 2 && fake->runs == 2);
+        // 첫 줄은 맞고 뒤 줄이 틀린 답도 형식 오류라 다시 묻는다. 맞은 앞 줄만 실행하지 않는다(§1-4)
+        p.plans = {"focus|크롬\nwindow.restore|", "window.restore|크롬"}; p.decides = 0;
+        CHECK(has(handleInput(p, ctx, ".크롬 창 되돌려 봐").text, "✓") && p.decides == 2 && fake->runs == 3);
+        p.plans = {"focus|크롬\nwindow.restore|", "focus|크롬\nwindow.restore|"}; p.decides = 0;
+        CHECK(has(handleInput(p, ctx, ".크롬 창 되돌려 봐").text, "이해하지 못했어") && p.decides == 2 && fake->runs == 3);
         p.plans = {"none|창 안에 글을 쓰는 일"}; p.decides = 0;
         const ChatResult cannot = handleInput(p, ctx, ".메모장에 받아 적어");
-        CHECK(has(cannot.text, "이건 아직 못 해: 창 안에 글을 쓰는 일") && fake->runs == 2);
+        CHECK(has(cannot.text, "이건 아직 못 해: 창 안에 글을 쓰는 일") && fake->runs == 3);
         p.plans = {"launch|a\nlaunch|b\nlaunch|c\nlaunch|d"}; p.decides = 0;
         const ChatResult many = handleInput(p, ctx, ".네 개 다 해");
-        CHECK(has(many.text, "3단계까지만") && fake->runs == 2);
+        CHECK(has(many.text, "3단계까지만") && fake->runs == 3);
         p.plans = {"volume.set|30\nmedia.next|"}; p.decides = 0;
         const ChatResult two = handleInput(p, ctx, ".볼륨 30에 다음 곡");
-        CHECK(p.decides == 1 && fake->runs == 4 && has(two.text, "1.") && has(two.text, "2."));
+        CHECK(p.decides == 1 && fake->runs == 5 && has(two.text, "1.") && has(two.text, "2."));
     }
     {   // §3 보완(7702718701) 1: `.` 명령 끝의 시키는 말 바로 앞 "안·못"은 실행하지 않는다. 승인 칸 없음, 모델 호출 0, `.` 판별은 그대로
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
