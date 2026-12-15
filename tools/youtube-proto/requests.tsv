@@ -1,0 +1,11 @@
+# 번호	브라우저	부탁	검색어	최소 초	최대 초(0=없음)	채널	맞는 영상의 제목·채널에 들어 있어야 할 말(&=모두, |=하나)	들어 있으면 틀린 말
+1	chrome	유튜브에서 아이유 밤편지 틀어 줘	아이유 밤편지	120	600	-	밤편지|through the night&아이유|IU	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+2	chrome	유튜브에서 10분짜리 스트레칭 찾아서 틀어	10분 스트레칭	480	720	-	스트레칭|stretch	-
+3	chrome	유튜브에서 방탄소년단 다이너마이트 뮤직비디오 틀어 줘	방탄소년단 다이너마이트 뮤직비디오	120	600	-	dynamite|다이너마이트&BTS|방탄&MV|M/V|뮤직비디오|music video	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+4	chrome	유튜브에서 30분 넘는 빗소리 틀어 줘	빗소리	1800	0	-	빗소리|비 소리|비오는|비 오는|rain	-
+5	chrome	유튜브에서 백종원 김치찌개 만드는 법 틀어 줘	백종원 김치찌개	0	0	-	김치찌개|kimchi stew|kimchi jjigae&백종원|paik	-
+6	edge	유튜브에서 뉴진스 하입보이 틀어 줘	뉴진스 하입보이	120	600	-	hype boy|하입보이|하입 보이&뉴진스|newjeans	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+7	edge	유튜브에서 5분 안 넘는 종이비행기 접는 법 틀어 줘	종이비행기 접는 법	0	300	-	종이비행기|종이 비행기|paper airplane|paper plane	-
+8	edge	유튜브에서 핑크퐁 채널의 상어 가족 틀어 줘	핑크퐁 상어 가족	0	0	핑크퐁|pinkfong	상어|shark	-
+9	edge	유튜브에서 BBC Earth 채널의 펭귄 영상 틀어 줘	BBC Earth penguin	0	0	BBC Earth	펭귄|penguin	-
+10	edge	유튜브에서 쇼팽 녹턴 2번 피아노 연주 틀어 줘	쇼팽 녹턴 2번	120	600	-	쇼팽|chopin&녹턴|nocturne&2번|no.2|no. 2|no 2|9-2	배우기|강좌|레슨|lesson|tutorial|튜토리얼|악보 보는

@@ -186,6 +186,14 @@ set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_windo
 foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
+# 시제품(Issue #139 순서 0, 머지 안 함). 제품과 따로 있는 실행 파일이다. 시험은 지어낸 자료만 쓰고 브라우저를 열지 않는다.
+add_executable(youtube_proto tools/youtube-proto/main.cpp tools/youtube-proto/media.cpp src/smtc.cpp)
+set_source_files_properties(tools/youtube-proto/media.cpp PROPERTIES COMPILE_OPTIONS /std:c++20)
+target_compile_options(youtube_proto PRIVATE /bigobj)
+target_link_libraries(youtube_proto PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 user32 dwmapi userenv wbemuuid windowsapp crypt32)
+add_executable(youtube_proto_tests tests/youtube_proto_tests.cpp tests/quiet.cpp)
+target_compile_definitions(youtube_proto_tests PRIVATE PROTO_DIR="${CMAKE_SOURCE_DIR}/tools/youtube-proto")
+add_test(NAME youtube_proto_tests COMMAND youtube_proto_tests)
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
 if(CMAKE_GENERATOR STREQUAL "Ninja")
   add_test(NAME header_deps COMMAND ${CMAKE_COMMAND} -DNINJA=${CMAKE_MAKE_PROGRAM} -DBUILD_DIR=${CMAKE_BINARY_DIR} -P ${CMAKE_SOURCE_DIR}/tests/header_deps.cmake)
