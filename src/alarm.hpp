@@ -262,7 +262,8 @@ inline When fixHalf(When w, const std::string& in) {
     auto ends = [&](const char* k) { const std::string t(k); return before.size() >= t.size() && before.compare(before.size() - t.size(), t.size(), t) == 0; };
     if (ends("에")) before.resize(before.size() - 3);
     for (const char* k : {"오전", "아침", "새벽"}) if (ends(k)) { w.hour = h; w.half = 1; return w; }
-    for (const char* k : {"오후", "저녁", "낮"}) if (ends(k)) { w.hour = h; w.half = 2; return w; }
+    for (const char* k : {"오후", "저녁"}) if (ends(k)) { w.hour = h; w.half = 2; return w; }
+    if (ends("낮")) { w.hour = h; w.half = h >= 7 && h <= 11 ? 1 : 2; return w; }  // "낮 11시"는 오전, "낮 12시"·"낮 1시"는 오후
     if (ends("밤")) { w.hour = h; w.half = h >= 6 && h <= 11 ? 2 : 1; return w; }
     if (!hasAny(in, {"오전", "오후", "아침", "새벽", "저녁", "낮", "밤", "점심", "정오", "자정", "am", "pm"})) { w.hour = h; w.half = 0; }
     return w;
@@ -368,11 +369,15 @@ inline std::vector<std::string> alarmWords(const std::string& s) {
     }
     return out;
 }
-// 지워 달라는 글에서 어느 알림인지 가리키는 낱말만 남긴다. 지우는 말은 마지막 하나만 뺀다(이름이 "취소"인 알림)
-inline std::vector<std::string> namedWords(const std::string& input) {
+// 지워 달라는 글에서 어느 알림인지 가리키는 낱말만 남긴다. 지우는 말은 마지막 하나만 뺀다(이름이 "취소"인 알림).
+// 마지막 "알림" 뒤에 있고 그 뒤에 맞추라는 말이 없을 때만 지우는 말이다("취소 알림 맞춰 줘"는 아니다). 있었는지를 asked 에 둔다
+inline std::vector<std::string> namedWords(const std::string& input, bool& asked) {
     auto in = [](const std::string& w, std::initializer_list<const char*> ks) { return std::any_of(ks.begin(), ks.end(), [&](const char* k) { return w == k; }); };
-    std::vector<std::string> out; bool verb = false;
+    std::vector<std::string> out; asked = false; bool setting = false;
     const std::vector<std::string> all = alarmWords(input);
+    size_t last = std::string::npos;
+    for (const char* k : {"알림", "알람"}) if (const size_t p = input.rfind(k); p != std::string::npos && (last == std::string::npos || p > last)) last = p;
+    const size_t head = last == std::string::npos ? all.size() : all.size() - alarmWords(input.substr(last)).size();  // 마지막 "알림"보다 앞의 낱말 수
     for (size_t i = all.size(); i-- > 0;) {
         std::string w = all[i];
         for (bool cut = true; cut;) {
@@ -380,17 +385,20 @@ inline std::vector<std::string> namedWords(const std::string& input) {
             for (const std::string t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"})
                 if (w.size() >= t.size() && w.compare(w.size() - t.size(), t.size(), t) == 0) { w.resize(w.size() - t.size()); cut = !w.empty(); break; }
         }
-        if (w.empty() || in(w, {"좀", "해", "이제", "전부", "모두", "모든", "다", "맞춘", "맞춰", "둔", "맞춰둔"})) continue;
-        if (!verb && in(w, {"지워", "지우기", "지워라", "지워봐", "삭제", "삭제해", "취소", "취소해", "없애", "해제", "해제해", "꺼"})) { verb = true; continue; }
+        if (in(w, {"맞춘", "맞춰", "둔", "맞춰둔"})) { setting = true; continue; }
+        if (w.empty() || in(w, {"좀", "해", "이제", "전부", "모두", "모든", "다"})) continue;
+        if (!asked && !setting && i >= head && in(w, {"지워", "지우기", "지워라", "지워봐", "삭제", "삭제해", "취소", "취소해", "없애", "해제", "해제해", "꺼"})) { asked = true; continue; }
         out.push_back(all[i]);
     }
     return out;
 }
-// 찾은 알림 하나(label: 보이는 때와 알릴 말)를 묻지 않고 지워도 되는가. 가리키는 말이 없으면 된다.
+// 찾은 알림 하나(label: 보이는 때와 알릴 말)를 묻지 않고 지워도 되는가. 지우라는 말이 있어야 하고, 가리키는 말이 없으면 된다.
 // 가리켰으면 모델도 대상을 적었고(words), 사용자가 쓴 낱말이 모두 그 알림에 낱말 그대로 있어야 한다.
 // shortcut: 때를 셈하거나("내일", "3시") 말끝을 맞춰 보지 않아("물 마시라는" ↔ "물 마시기") 그런 말은 묻는다. 자주 묻게 되면 때 비교를 더한다
 inline bool pointsAt(const std::string& label, const std::string& words, const std::string& input) {
-    const std::vector<std::string> said = namedWords(input), have = alarmWords(label);
+    bool asked = false;
+    const std::vector<std::string> said = namedWords(input, asked), have = alarmWords(label);
+    if (!asked) return false;
     if (said.empty()) return true;
     if (alarmWords(words).empty()) return false;
     return std::all_of(said.begin(), said.end(), [&](const std::string& w) { return w != "다음" && std::find(have.begin(), have.end(), w) != have.end(); });  // "다음"은 반복 알림의 때에 붙는 안내 말이다

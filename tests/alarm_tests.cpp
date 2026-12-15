@@ -112,6 +112,16 @@ int main() {
         CHECK(due("화 3:00", "화요일 3시에 회의 알려줘", at(2026, 12, 15, 16)) == at(2026, 12, 22, 15) && due("daily 9:00", "매일 9시에 회의 알려줘", one) == at(2026, 12, 16, 9));
         // 오전·오후를 말했으면 표를 쓰지 않는다
         CHECK(due("d+1 am 3:00", "내일 새벽 3시에 회의 알려줘", one) == at(2026, 12, 16, 3) && due("d+1 pm 6:00", "내일 저녁 6시에 깨워 줘", one) == at(2026, 12, 16, 18) && due("daily am 12:00", "매일 밤 12시에 회의 알려줘", one) == at(2026, 12, 16, 0));
+        // "낮": 7~11시는 오전, 12시와 1~6시는 오후. 모델이 오전·오후를 어떻게 적었든 같다
+        for (int h = 1; h <= 12; ++h) {
+            const std::string s = std::to_string(h), in = "낮 " + s + "시에 회의 알려줘"; const int want = h <= 6 ? h + 12 : h;
+            for (const std::string half : {"am ", "pm ", ""}) {
+                const std::string t = half + s + ":00";
+                CHECK(due(("d+1 " + t).c_str(), ("내일 " + in).c_str(), one) == at(2026, 12, 16, want) && due(("daily " + t).c_str(), ("매일 " + in).c_str(), at(2026, 12, 15, 0)) == at(2026, 12, 15, want));
+                CHECK(due(t.c_str(), in.c_str(), at(2026, 12, 15, 6)) == at(2026, 12, 15, want));
+            }
+        }
+        CHECK(due("d+1 23:00", "내일 낮 11시에 회의 알려줘", one) == at(2026, 12, 16, 11) && due("d+1 pm 11:00", "내일 낮에 열한 시 회의 알려줘", one) == at(2026, 12, 16, 11));
         // 한 부탁에 시각이 둘이면 깨우는 말은 그 앞의 시각에만
         const char* two = "내일 6시에 깨워 주고 3시에 회의 알려줘";
         CHECK(due("d+1 6:00", two, one) == at(2026, 12, 16, 6) && due("d+1 3:00", two, one) == at(2026, 12, 16, 15));
@@ -231,6 +241,14 @@ int main() {
             // 여럿이면 이름이 있든 없든 빈 대상으로는 지우지 않는다
             CHECK(del(way, "회의 알림 삭제해 줘", "", {"약", "물"}) == Asks && del(way, "회의 알림 삭제해 줘", "", {"약", "회의"}) == Asks && del(way, "회의 알림 삭제해 줘", "회의", {"약", "물"}) == None);
         }
+        for (int way : {Dot, Chat, Voice}) {  // 지우라는 말이 없으면 모델이 지우기를 골랐어도 묻는다
+            for (const char* in : {"알림 맞춰 줘", "약 알림 맞춰 줘", "약 알림", "약 알림 해 줘", "약 알림 좀", "알림 전부"})
+                for (const char* target : {"", "약"}) CHECK(del(way, in, target, {"약"}) == Asks);
+            // 지우는 말과 같은 글자가 이름 자리에 있는 것은 지우라는 말이 아니다
+            for (const char* in : {"취소 알림", "취소 알림 맞춰 줘", "삭제 알림 해 줘", "알림 취소 맞춰 줘"})
+                for (const char* target : {"", "취소"}) CHECK(del(way, in, target, {"취소"}) == Asks);
+            for (const char* in : {"알림 지워 줘", "알림 삭제해 줘", "알림 취소해 줘", "알림 없애 줘", "알림 해제해 주세요", "알림 꺼 줘"}) CHECK(del(way, in, "", {"약"}) == Gone);
+        }
         CHECK(del(Dot, "알림 지워", "", {"약"}) == Gone && del(Dot, "알림 삭제", "", {"약", "회의"}) == Asks);  // 모델 없이 알아듣는 말
         CHECK(del(Dot, "취소 알림 지워", "", {"약"}) == Asks && del(Dot, "취소 알림 지워", "취소", {"취소"}) == Gone);  // 지우는 말과 같은 이름
         {  // 여러 단계: 시작 전에 다른 이유로 승인했어도 지우기 앞에서 묻는다
@@ -238,6 +256,11 @@ int main() {
             a.model.plan = "remind.delete|\nremind.list|";
             CHECK(has(a.say(".회의 알림 지우고 알림 목록 보여 줘").taskJson, "약") && a.ctx.reminders.list().size() == 1);
             CHECK(a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0).status == pc::Status::Succeeded && a.ctx.reminders.list().empty());
+        }
+        for (const char* in : {".알림 맞춰 줘", ".약 알림", ".취소 알림 맞춰 줘"}) {  // 여러 단계에서도 지우라는 말이 없으면 묻는다
+            App a({}, now); std::string why; CHECK(a.ctx.reminders.add(now + 600, 0, "약", "x", why));
+            a.model.plan = "remind.delete|\nremind.list|";
+            CHECK(has(a.say(in).taskJson, "약") && a.ctx.reminders.list().size() == 1);
         }
     }
     // ---- 놓친 알림: 10분까지는 울리고, 더 늦으면 켰을 때 모아서 한 번 ----
