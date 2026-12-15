@@ -115,9 +115,10 @@ struct PlanRun {
     std::vector<dot::Step> steps;
     std::vector<std::vector<pc::Target>> found;     // 끝난 단계의 대상(찾기는 찾은 목록)
     std::vector<std::string> from;                  // 뒤 단계가 쓸 자료 단계의 대상 글(가린 자료의 첫 줄). 자료 원문은 두지 않는다
+    std::vector<bool> material;                     // 그 단계의 결과가 화면·클립보드 자료에서 왔다(찾기·파일 정리·고르기를 거쳐도 이어진다, R2 F2)
     std::string text;                               // 지금까지 보인 줄
     size_t at = 0;                                  // 다음에 할 단계
-    long long wait = 0;                             // 기다리는 승인 칸(계획 전체·단계·고르기)
+    std::atomic<long long> wait{0};                 // 기다리는 승인 칸(계획 전체·단계·고르기). 승인이 두 번 와도 한 번만 이어지게 바꿔 잡는다(R2 비고 3)
 };
 
 struct CommandContext {
@@ -514,10 +515,12 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
     };
     auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words) == static_cast<int>(i + 1)) return true; return false; };
     auto done = [&](const pc::Task& t, size_t i) {  // 끝난 단계를 적고, 자료면 뒤 단계의 대상 글로 두거나 그 자료로 답한다
+        if (t.action == pc::Action::Read) add("읽을 창: " + t.target.label);  // §5 창 이름 한 줄은 여러 단계 안에서도(R2 비고 4)
         add(std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (t.why.empty() ? "" : " — " + t.why));
         run->found[i] = {t.target};
+        run->material[i] = t.external;
         if (!pc::materialAction(t.action)) return;
-        if (referenced(i)) run->from[i] = materialFirstLine(t.material);
+        if (referenced(i)) { run->from[i] = materialFirstLine(t.material); run->material[i] = true; }
         else { answer = materialReply(provider, ctx, t); answered = true; }
     };
     if (approved) done(*approved, run->at++);
@@ -530,6 +533,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         if (const int k = stepRef(s.words)) {
             std::string value;
             const pc::Action prev = pc::actionOf(run->steps[k - 1].action);
+            external = run->material[k - 1];  // 자료에서 온 결과를 쓰면 이 단계도 자료 규칙(§3 경우 3)
             if (pc::materialAction(prev)) {  // 자료에서 나온 대상: 승인(§3 경우 3). 자료에서 대상 글을 못 뽑으면 멈춘다
                 if (run->from[k - 1].empty()) { add(no + "✗ 대상 없음: " + stepLine(s) + " — 읽은 자료에서 대상을 찾지 못했어.\n" + std::to_string(i) + "단계까지 하고 멈췄어."); return finish({}); }
                 value = run->from[k - 1]; external = true;
@@ -555,6 +559,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
             if (f.items.size() > pc::kMaxFoundChoices) f.items.resize(pc::kMaxFoundChoices);
             add(no + "✓ " + stepLine(s) + " — " + std::to_string(f.items.size()) + "개 찾았어" + (f.why.empty() ? "" : " (" + f.why + ")"));
             run->found[i] = std::move(f.items);
+            run->material[i] = external;
             continue;
         }
         const pc::Task t = ctx.tasks.propose(s.action, words, run->body, external, false, true, true);
@@ -568,9 +573,11 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
 // 승인 칸(/api/task)의 결과가 기다리던 계획의 것이면 이어서 하거나 멈춘다. 아니면 비어 있다
 inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
     std::shared_ptr<PlanRun> run;
-    { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.plan || ctx.plan->wait != t.id) return std::nullopt; run = ctx.plan; }
+    { std::lock_guard<std::mutex> lk(ctx.mu); run = ctx.plan; }
+    if (!run || t.already) return std::nullopt;  // 이미 끝난 칸을 다시 누른 것은 잇지 않는다
     if (t.status == pc::Status::Pending) return std::nullopt;  // 대상이 바뀌어 다시 묻는 중: 같은 칸을 계속 기다린다
-    run->wait = 0;
+    long long id = t.id;
+    if (!run->wait.compare_exchange_strong(id, 0)) return std::nullopt;  // 기다리던 칸이 아니거나, 같은 승인이 거의 동시에 와서 다른 쪽이 먼저 잡았다
     run->text.clear();
     if (t.status != pc::Status::Succeeded) {
         endPlan(ctx, run);
@@ -584,12 +591,19 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
 inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps) {
     auto run = std::make_shared<PlanRun>();
     run->body = body; run->steps = steps;
-    run->found.resize(steps.size()); run->from.resize(steps.size());
+    run->found.resize(steps.size()); run->from.resize(steps.size()); run->material.resize(steps.size());
     std::string head = "계획(" + std::to_string(steps.size()) + "단계):";
     bool ask = false;
     for (size_t i = 0; i < steps.size(); ++i) {
         head += "\n" + std::to_string(i + 1) + ". " + stepLine(steps[i]);
-        if (!stepRef(steps[i].words) && pc::dotOrigin(pc::actionOf(steps[i].action), steps[i].words.substr(0, pc::kMaxWordsBytes), body) == pc::Origin::Model) ask = true;
+        // R2 F1: `@N`(앞 단계 결과) 부분만 직접 시킴의 예외다. 나머지 조각과 대상 없는 동작은 N5 대로 본다
+        const pc::Action a = pc::actionOf(steps[i].action);
+        std::string w = steps[i].words.substr(0, pc::kMaxWordsBytes);
+        if (stepRef(w)) {
+            w.erase(w.find('@'), 2);
+            if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
+        }
+        if (pc::dotOrigin(a, w, body) == pc::Origin::Model) ask = true;
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.plan = run; }
     if (ask) {

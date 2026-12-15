@@ -490,6 +490,70 @@ int main() {
         CHECK(!r.system && r.text == "요약이야." && p.screens == 1 && fake->runs == 1 && has(r.notice, "2. ✓ 클립보드 요약") && has(r.notice, "계획(2단계)"));
     }
 
+    // ==== PR #136 R2 (B 판정 7719589134) ====
+    {   // F1: `@N`만 직접 시킴의 예외다. `@N` 밖 조각을 모델이 지어내면 시작 전에 묻는다(G1~G3), 대상 없는 동작에 붙은 `@N`도(G17)
+        const char* cases[][2] = {{".보고서 찾아서 열어", "find.file|보고서\nfile.move|@1 > 바탕화면"},
+                                  {".보고서 찾아서 열어", "find.file|보고서\nfile.rename|@1 > 아무이름"},
+                                  {".보고서 찾아 줘", "find.file|보고서\nfile.copy|@1 > 다운로드"}};
+        for (const auto& c : cases) {
+            CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {c[1]};
+            const ChatResult r = handleInput(p, ctx, c[0]);
+            CHECK(!r.taskJson.empty() && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && ctx.plan);
+        }
+        CommandContext ctx; Counting p;
+        auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+        p.plans = {"find.file|보고서\nclip.summary|@1"};
+        const ChatResult r = handleInput(p, ctx, ".보고서 찾아 줘");  // G17
+        CHECK(!r.taskJson.empty() && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && p.screens == 0);
+        // G5: 목적지가 입력에 있으면 바로 한다
+        CommandContext c5; auto f5 = ctxWith(c5); Counting p5; p5.plans = {"find.file|보고서\nfile.move|@1 > 바탕화면"};
+        const ChatResult r5 = handleInput(p5, c5, ".보고서 찾아서 바탕화면으로 옮겨");
+        CHECK(r5.taskJson.empty() && f5->runs == 1 && has(r5.text, "2. ✓ 파일 이동"));
+    }
+    {   // F2: 자료에서 나온 대상은 찾기·파일 정리·고르기 칸을 거쳐도 자료 표시가 이어져, 쓰는 단계마다 승인받는다
+        CommandContext ctx; Counting p;
+        auto fake = clipCtx(ctx, [] { return Read{State::Text, "보고서\n둘째 줄"}; });
+        p.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};  // G14
+        const ChatResult r = handleInput(p, ctx, ".클립보드에 적힌 파일 찾아서 열어");
+        CHECK(!r.taskJson.empty() && has(r.text, "3. 승인 대기") && fake->runs == 0 && p.screens == 0 && ctx.plan);
+        CHECK(ctx.tasks.list().back().external && ctx.tasks.list().back().action == Action::OpenFile);
+        const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
+        CHECK(next && fake->runs == 1 && has(next->text, "3. ✓ 파일 열기") && !ctx.plan);
+        // G15: 화면 자료도 같다
+        CommandContext c2; auto f2 = ctxWith(c2); Counting q; q.plans = {"read|지금 창\nfind.file|@1\nopen.file|@2"};
+        const ChatResult s = handleInput(q, c2, ".지금 창 읽고 거기 적힌 파일 찾아서 열어");
+        CHECK(!s.taskJson.empty() && has(s.text, "3. 승인 대기") && f2->runs == 1 && q.screens == 0);
+        // G16: 승인받아 복사한 뒤에도 그 결과를 여는 단계는 다시 묻는다
+        CommandContext c3; Counting q3;
+        auto f3 = clipCtx(c3, [] { return Read{State::Text, "보고서"}; });
+        q3.plans = {"clip.summary|\nfile.copy|@1 > 문서\nopen.file|@2"};
+        handleInput(q3, c3, ".클립보드 파일 문서로 복사하고 열어");
+        const auto copied = planAfter(q3, c3, c3.tasks.approve(lastId(c3), 0));
+        CHECK(copied && f3->runs == 1 && !copied->taskJson.empty() && has(copied->text, "3. 승인 대기") && c3.plan);
+        // 자료에서 나온 찾기 결과가 여럿이면 고르기 칸을 거쳐도 연 단계 앞에서 묻는다
+        CommandContext c4; Counting q4;
+        auto f4 = clipCtx(c4, [] { return Read{State::Text, "둘보고서"}; });
+        q4.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};
+        handleInput(q4, c4, ".클립보드에 적힌 파일 찾아서 열어");
+        const auto picked = planAfter(q4, c4, c4.tasks.approve(lastId(c4), 1));
+        CHECK(picked && f4->runs == 0 && has(picked->text, "3. 승인 대기") && c4.tasks.list().back().external);
+    }
+    {   // 비고 3: 같은 승인 칸에 두 번 와도 남은 단계는 한 번만 돈다
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
+        p.plans = {"launch|크롬\nwindow.min|메모장"};
+        handleInput(p, ctx, ".크롬 열고 최소화");
+        const long long id = lastId(ctx);
+        const Task first = ctx.tasks.approve(id, 0), again = ctx.tasks.approve(id, 0);
+        CHECK(again.already && !planAfter(p, ctx, again) && fake->runs == 0);
+        CHECK(planAfter(p, ctx, first) && fake->runs == 2 && !planAfter(p, ctx, first) && fake->runs == 2);
+    }
+    {   // 비고 4: 여러 단계 안의 창 읽기도 읽을 창 이름을 한 줄 보인다
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "읽었어.";
+        p.plans = {"mute|\nread|지금 창"};
+        const ChatResult r = handleInput(p, ctx, ".음소거하고 지금 창 읽어");
+        CHECK(fake->runs == 2 && has(r.notice, "읽을 창: ") && r.notice.find("읽을 창: ") < r.notice.find("2. ✓"));
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("dot_tests ok\n");
     return 0;
