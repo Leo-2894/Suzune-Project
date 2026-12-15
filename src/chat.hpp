@@ -296,7 +296,7 @@ struct MockProvider : ChatProvider {
     // 모의 결정: "모의계획 줄1/줄2"가 있으면 그 줄들을(`/`는 줄바꿈), 없으면 할 수 없다고 답한다.
     ChatResult decide(const std::string&, const std::string& input) override {
         if (fail_) return {false, "모의 실패: 결정하지 못했어."};
-        const size_t at = input.find("모의계획 ");
+        const size_t at = input.rfind("모의계획 ");  // 앞 대화가 앞에 붙어 올 수 있다
         if (at == std::string::npos) return {true, "none|모의 모드에서는 정해 둔 계획만 해"};
         std::string plan = input.substr(at + std::string("모의계획 ").size());
         for (char& c : plan) if (c == '/') c = '\n';

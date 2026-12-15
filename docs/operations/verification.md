@@ -37,7 +37,7 @@
 - 도구 검사(`tools/**/*.test.js`, `check-links.js`)에는 Node.js. git이 없으면 빌드 SHA가 `unknown`이 될 뿐이다.
 - **빌드는 `build.cmd`로 한다.** 컴파일러의 `/showIncludes` 줄은 콘솔 코드 페이지로 나오고 Ninja는 바이트로 비교해서, 구성과 빌드의 코드 페이지가 다르면 오류 없이 헤더 의존성이 비고 증분 빌드가 헤더 변경을 놓친다. `build.cmd`는 둘을 UTF-8(65001)로 고정하고, `header_deps` 검사는 의존성이 비면 실패한다. 직접 명령을 쓸 때는 `chcp 65001`을 먼저 실행한다.
 - 실제 창을 만드는 검사(`fm_window_tests`, `zorder_tests`, `fm_overlay_tests`, `overlay_window_tests`)는 `window` 라벨이다. 창 없이 돌리려면 `ctest --test-dir build -LE window`이고, 이때 이 넷은 **돌리지 않은 것**으로 적는다.
-- **GitHub Actions** (`.github/workflows/windows-build.yml`, `windows-2022`): `develop` 대상 PR이 코드 경로를 바꿀 때와 수동 실행에서 새로 받아 `build.cmd -LE window` 뒤 `window` 라벨 시험을 따로 돌린다. 권한은 읽기만, 키·실호출 없음, 제한 25분. 비공개 저장소라 실행 시간이 무료 분량에서 빠지므로 push를 잘게 나누지 않는다.
+- **GitHub Actions** (`.github/workflows/windows-build.yml`, `windows-2022`): `develop` 대상 PR이 코드 경로를 바꿀 때와 수동 실행에서 새로 받아 `build.cmd -LE window` 뒤 `window` 라벨 시험을 따로 돌린다. 권한은 읽기만, 키·실호출 없음, 제한 25분. 공개 저장소라 표준 실행기의 실행 시간은 무료 분량에서 빠지지 않는다. 대신 실행 로그와 올린 파일을 누구나 볼 수 있으므로 키, 개인 정보, 대화 원문이 나오지 않게 한다.
 - 내장 설치 프로그램과 Kokoro 음성 런타임은 이 검사 범위 밖이다.
 
 `cmake`가 PATH에 없으므로 개발자 환경을 거친다. `build.cmd`는 아래를 한 번에 한다.

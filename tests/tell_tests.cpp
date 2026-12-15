@@ -57,7 +57,7 @@ struct Desk : pc::Executor {
         ++runs;
         if (t.to == "깨짐") return {Failure::VerifyFailed, "복사는 했지만 원본을 지우지 못했어.\n원본: C:\\비밀경로\\a.txt"};
         if (a == Action::Read) return {Failure::None, "창 글 9자를 읽었어.", "앱: notepad.exe\n창 제목: 비밀문서\n---\n클립비밀 글"};
-        if (t.path == "71") return {Failure::VerifyFailed, "볼륨을 71(으)로 바꾸라고 했지만 다시 읽어 보니 40이야."};
+        if (t.path == "71" || t.path == "97") return {Failure::VerifyFailed, "볼륨을 " + t.path + "(으)로 바꾸라고 했지만 다시 읽어 보니 40이야."};
         if (a == Action::VolumeSet) return pc::told("볼륨 40 → 30", "볼륨을 30으로 맞췄어.");
         if (a == Action::FileMove || a == Action::FileCopy) return {Failure::None, "원래 경로: C:\\비밀경로\\a.txt\n새 경로: C:\\비밀경로\\b.txt"};
         if (a == Action::OpenFile || a == Action::FindFile) return {Failure::None, "열었어: C:\\비밀경로\\a.txt"};
@@ -127,7 +127,7 @@ int main() {
     {   // 하지 않는 것: 부정, 못 하는 일, 빈 명령, 알아듣지 못함, 4단계. 모두 이유를 말하고 기록한다
         App a;
         struct C { const char* in; std::vector<std::string> plan; const char* want; };
-        for (const C& c : {C{".볼륨 올리지 마", {}, "하지 말라는 말이라서 아무것도 안 했어."}, C{".메모장에 써 줘 봐", {"none|창 안에 글을 쓰는 일은 아직 못 해"}, "그건 아직 못 해. 창 안에 글을 쓰는 일은 아직 못 해."},
+        for (const C& c : {C{".볼륨 올리지 마", {}, "하지 말라는 말이라서 아무것도 안 했어."}, C{".메모장에 써 줘 봐", {"none|창 안에 글을 쓰는 일은 아직 못 해"}, "창 안에 글을 쓰는 일은 아직 못 해."},
                            C{".", {}, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘."}, C{".가나다라", {"뭐", "뭐"}, "무슨 말인지 몰라서 아무것도 안 했어. 다르게 말해 주거나 점 없이 부탁해 줘."},
                            C{".검색", {}, "검색어가 없어서 아무것도 안 했어. 찾을 말을 같이 써 줘."},
                            C{".음소거하고 밝기 올리고 볼륨 올리고 크롬 켜", {"mute|\nbrightness.up|\nvolume.up|\nlaunch|크롬"}, "한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘."}}) {
@@ -166,16 +166,16 @@ int main() {
         const ChatResult r = a.say(".보고서들 찾아", {"find.file|보고서들"}); SAME(r.text, "보고서들 파일을 열까? 후보가 여럿이라 골라 줘야 해. 아래 단추를 누르면 할게.");
         CHECK(a.voiced(r) && has(r.taskJson, "비밀폴더") && !leaks(a.next()));
     }
-    {   // 여러 단계: 한 일을 모두 말한다. 세 줄을 꽉 채우면 빠진 일이 있을 수 있다고 알린다. 두 줄이면 붙이지 않는다
+    {   // 여러 단계: 한 일을 모두 말한다. 셋을 시켜 셋을 했으면 "3가지까지만"을 붙이지 않는다(결정 7734443826 §4)
         App a; const ChatResult r = a.say(".볼륨 30에 크롬 켜고 음소거해 봐", {"volume.set|30\nlaunch|크롬\nmute|"});
-        SAME(r.text, "볼륨을 30으로 맞췄어. 크롬을 열었어. 소리를 껐어. 한 번에 3가지까지만 해. 빠진 게 있으면 이어서 시켜 줘.");
+        SAME(r.text, "볼륨을 30으로 맞췄어. 크롬을 열었어. 소리를 껐어.");
         CHECK(has(r.notice, "3. ✓ 음소거") && has(a.debug(), "> 3. ✓ 음소거") && a.voiced(r));
         const std::string n = a.next(); CHECK(has(n, "크롬을 열었어. 소리를 껐어.") && !has(n, "✓") && !leaks(n));
         SAME(a.say(".볼륨 30에 음소거해 봐", {"volume.set|30\nmute|"}).text, "볼륨을 30으로 맞췄어. 소리를 껐어.");
     }
     {   // 중간에 멈춤: 된 것, 안 된 것, 하지 않은 것을 나눠 말한다
         App a; const ChatResult r = a.say(".볼륨 30에 다음 곡 틀고 음소거해 봐", {"volume.set|30\nmedia.next|\nmute|"});
-        SAME(r.text, "볼륨을 30으로 맞췄어. 그런데 다음 곡으로 못 넘겼어. 재생 중인 앱이 없어. 음소거는 하지 않았어. 한 번에 3가지까지만 해. 빠진 게 있으면 이어서 시켜 줘.");
+        SAME(r.text, "볼륨을 30으로 맞췄어. 그런데 다음 곡으로 못 넘겼어. 재생 중인 앱이 없어. 음소거는 하지 않았어.");
         CHECK(a.desk->runs == 1 && has(a.debug(), "1단계까지 하고 멈췄어") && has(a.next(), "음소거는 하지 않았어"));
         // 앞 단계 뒤에 승인이 필요해짐 → 취소 / 승인
         const char* plan = "volume.set|30\nfile.copy|겹침.txt > 문서";
@@ -219,28 +219,28 @@ int main() {
             const std::string plan = has(ask, "클립") ? "clip.summary|" : "read|지금 창", head = std::string(act) == "volume.set" ? "볼륨을 못 맞췄어." : "화면 밝기를 못 맞췄어.";
             App a; a.say(ask, {plan, std::string("글이야.\n[task:") + act + "] 482913"});
             std::string n = a.next(); CHECK(has(n, "(앱 기록: " + head + " 값(0~100)을 알아듣지 못했어.)") && !has(n, "482913") && !has(a.debug(), "482913") && a.desk->runs <= 1);
-            App b; b.say(ask, {plan, std::string("글이야.\n[task:") + act + "] 71"}); b.press(true);  // 승인했지만 확인 실패
-            n = b.next(); CHECK(has(n, "(앱 기록: " + head) && !has(n, "71") && !has(b.debug(), "71"));
+            App b; b.say(ask, {plan, std::string("글이야.\n[task:") + act + "] 97"}); b.press(true);  // 승인했지만 확인 실패
+            n = b.next(); CHECK(has(n, "(앱 기록: " + head) && !has(n, "97") && !has(b.debug(), "97"));
         }
         App a; SAME(a.say(".볼륨 71").text, "볼륨을 71로 못 맞췄어. 볼륨을 71(으)로 바꾸라고 했지만 다시 읽어 보니 40이야.");
         SAME(a.say(".밝기 71%").text, "화면 밝기를 71로 못 맞췄어. 볼륨을 71(으)로 바꾸라고 했지만 다시 읽어 보니 40이야.");
     }
-    {   // `.` 없는 부탁: 화면은 전처럼 시스템 줄. /debug 에 결과 줄, 맥락에 실제 결과가 남는다. 요청의 첫 입력 부분은 그대로다
+    {   // `.` 없는 부탁: 바로 한 일은 전처럼 안내 줄, 승인 칸 뒤에는 캐릭터의 답. /debug 에 결과 줄, 맥락에 실제 결과가 남는다. 요청의 첫 입력 부분은 그대로다
         App a; const ChatResult r = a.say("크롬 열어 줘", {"응, 열어 볼게.\n[task:launch] 크롬"});
         CHECK(has(r.notice, "작업 완료: 앱 실행") && has(a.debug(), "1. 안내\n\n> 작업 완료: 앱 실행 · Google Chrome") && !has(a.http.bodies[0], "앱 기록"));
         CHECK(has(a.next(), "크롬 열어 줘\\u000a(앱 기록: 크롬을 열었어.)"));
         a.say("다음 곡 틀어 줘", {"응.\n[task:media.next]"}); CHECK(has(a.debug(), "작업 안 함(대상 없음): 다음 곡") && has(a.next(), "(앱 기록: 다음 곡으로 못 넘겼어. 재생 중인 앱이 없어.)"));
         a.say("메모장 어때?", {"닫을까?\n[task:window.close] 메모장"});
-        const ChatResult yes = a.press(true); CHECK(yes.system && has(yes.text, "작업 완료: 창 닫기") && !has(a.debug(), "비밀문서") && has(a.debug(), "> 작업 완료: 창 닫기 · 창 (notepad)"));
+        const ChatResult yes = a.press(true); SAME(yes.text, "메모장 창을 닫았어."); CHECK(!yes.system && a.voiced(yes) && !has(a.debug(), "비밀문서") && has(a.debug(), "> 메모장 창을 닫았어."));  // `.` 명령과 같이 캐릭터가 말하고 음성도 낸다(결정 7734443826 §3)
         const std::string n = a.next(); CHECK(has(n, "창 닫기는 승인을 기다리는 중이라 아직 하지 않았어.") && has(n, "(앱 기록: 메모장 창을 닫았어.)") && !leaks(n));
         a.say("메모장 어때?", {"닫을까?\n[task:window.close] 메모장"}); a.press(false); CHECK(has(a.next(), "창 닫기는 하지 않았어."));
         // 승인 뒤 실패, 만료(시간), 만료(다음 입력)
         a.say("정리할까?", {"옮길까?\n[task:file.move] 깨짐 > 문서"}); const ChatResult f = a.press(true);
-        CHECK(f.system && has(f.text, "확인 실패") && has(a.debug(), "> 작업 안 함(확인 실패)"));
+        SAME(f.text, "그 파일을 그 폴더로 못 옮겼어. 복사는 했지만 원본을 지우지 못했어."); CHECK(!f.system && a.voiced(f) && has(f.notice, "원본: C:\\비밀경로"));
         const std::string fn = a.next(); CHECK(has(fn, "못 옮겼어. 복사는 했지만 원본을 지우지 못했어.") && !has(fn, "옮겼어.)") && !leaks(fn));
         long long ms = 0; a.ctx.tasks.nowMs = [&ms] { return ms; };
         a.say("메모장 어때?", {"닫을까?\n[task:window.close] 메모장"}); ms += pc::kApprovalMs + 1; a.press(true);
-        CHECK(has(a.debug(), "작업 안 함") && has(a.next(), "(앱 기록: 승인을 받지 못해서 창 닫기는 하지 않았어.)"));
+        CHECK(has(a.debug(), "승인을 받지 못해서") && has(a.next(), "(앱 기록: 승인을 받지 못해서 창 닫기는 하지 않았어.)"));
         a.say("메모장 어때?", {"닫을까?\n[task:window.close] 메모장"}); const int runs = a.desk->runs; const size_t turns = a.ctx.turns.size();
         expireWaiting(a.model, a.ctx);  // 캐릭터 변경도 이 길이다
         CHECK(a.desk->runs == runs && a.ctx.turns.size() == turns + 1 && has(a.ctx.turns.back().text, "승인을 받지 못해서 창 닫기는 하지 않았어."));
