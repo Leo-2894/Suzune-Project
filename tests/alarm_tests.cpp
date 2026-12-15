@@ -195,6 +195,51 @@ int main() {
         const pc::Task gone = a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0);
         CHECK(gone.status == pc::Status::Succeeded && a.ctx.reminders.list().size() == 1);
     }
+    // ---- 말로 지우기: 사용자가 말한 알림과 맞을 때만 바로 지운다(N5). 아니면 하나뿐이어도 지울 알림을 보이고 묻는다 ----
+    {
+        enum { Dot, Chat, Voice };
+        enum { Gone, Asks, None };  // 바로 지움 · 지울 알림을 보이고 물음 · 찾지 못함
+        auto del = [&](int way, const char* in, const char* target, std::vector<const char*> names, unsigned repeat = 0) {  // 알림은 12/16 오후 3시부터 한 시간 간격
+            App a({}, now); std::string why; int h = 15;
+            for (const char* n : names) CHECK(a.ctx.reminders.add(at(2026, 12, 16, h++), repeat, n, "x", why));
+            a.model.plan = std::string("remind.delete|") + target; a.model.text = std::string("응.\n[task:remind.delete] ") + target;
+            const ChatResult r = handleInput(a.model, a.ctx, (way == Dot ? "." : "") + std::string(in), way == Voice ? VoiceNote{true, 0, 0} : VoiceNote{});
+            const size_t left = a.ctx.reminders.list().size();
+            if (left + 1 == names.size()) return static_cast<int>(Gone);
+            CHECK(left == names.size());
+            if (r.taskJson.empty()) return static_cast<int>(None);
+            for (const char* n : names) CHECK(names.size() > 1 || has(r.taskJson, n));  // 묻는 칸에 지울 알림이 보인다
+            const pc::Task t = a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0);
+            CHECK(t.status == pc::Status::Succeeded && a.ctx.reminders.list().size() + 1 == names.size());  // 승인하면 지운다
+            return static_cast<int>(Asks);
+        };
+        for (int way : {Dot, Chat, Voice}) {
+            CHECK(del(way, "회의 알림 삭제해 줘", "", {"약"}) == Asks);         // 하나뿐인데 다른 이름을 말했고 모델이 대상을 비움
+            CHECK(del(way, "회의 알림 삭제해 줘", "알림", {"약"}) == Asks);     // "알림"뿐인 대상은 빈 것과 같다
+            CHECK(del(way, "회의 알림 좀 지워 줘", "약", {"약"}) == Asks);      // 모델이 말하지 않은 알림을 고름
+            CHECK(del(way, "회의 알림 좀 지워 줘", "회의", {"약"}) == None);
+            CHECK(del(way, "약 알림 지워 줘", "", {"약"}) == Asks);              // 이름은 맞아도 모델이 대상을 비웠으면 묻는다
+            CHECK(del(way, "3시 알림 지워 줘", "", {"약"}) == Asks && del(way, "내일 알림 지워 줘", "", {"약"}) == Asks);  // 시각·날짜로 말함
+            CHECK(del(way, "모레 회의 알림 지워 줘", "회의", {"회의"}) == Asks);  // 이름은 맞지만 날이 다를 수 있다
+            CHECK(del(way, "약 알림 지워 줘", "약", {"약속"}) == Asks);          // 글자만 겹치는 다른 알림
+            CHECK(del(way, "회의 말고 약 알림 지워 줘", "회의", {"회의"}) == Asks && del(way, "다음 알림 지워 줘", "다음", {"약"}, kDaily) == Asks);
+            // 이름이 맞으면 지금처럼 바로
+            for (const char* in : {"약 알림 지워 줘", "약 알림 좀 지워 줘", "약 알람을 삭제해 주세요", "약 알림 취소해 줄래"}) CHECK(del(way, in, "약", {"약"}) == Gone && del(way, in, "약", {"회의", "약"}) == Gone);
+            CHECK(del(way, "PT 알림 지워 줘", "pt", {"PT 예약"}) == Gone && del(way, "오후 3:00 알림 지워 줘", "오후 3:00", {"회의", "약"}) == Gone);
+            // 가리키는 말이 없으면 지금과 같다: 하나면 바로, 여럿이면 고르기
+            for (const char* in : {"알림 지워 줘", "알림 좀 지워 줘", "알림지워줘", "맞춘 알림 전부 삭제해 줘"}) CHECK(del(way, in, "", {"약"}) == Gone && del(way, in, "", {"약", "회의"}) == Asks);
+            // 여럿이면 이름이 있든 없든 빈 대상으로는 지우지 않는다
+            CHECK(del(way, "회의 알림 삭제해 줘", "", {"약", "물"}) == Asks && del(way, "회의 알림 삭제해 줘", "", {"약", "회의"}) == Asks && del(way, "회의 알림 삭제해 줘", "회의", {"약", "물"}) == None);
+        }
+        CHECK(del(Dot, "알림 지워", "", {"약"}) == Gone && del(Dot, "알림 삭제", "", {"약", "회의"}) == Asks);  // 모델 없이 알아듣는 말
+        CHECK(del(Dot, "취소 알림 지워", "", {"약"}) == Asks && del(Dot, "취소 알림 지워", "취소", {"취소"}) == Gone);  // 지우는 말과 같은 이름
+        {  // 여러 단계: 시작 전에 다른 이유로 승인했어도 지우기 앞에서 묻는다
+            App a({}, now); std::string why; CHECK(a.ctx.reminders.add(now + 600, 0, "약", "x", why));
+            a.model.plan = "remind.delete|\nremind.list|";
+            CHECK(has(a.say(".회의 알림 지우고 알림 목록 보여 줘").taskJson, "약") && a.ctx.reminders.list().size() == 1);
+            CHECK(a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0).status == pc::Status::Succeeded && a.ctx.reminders.list().empty());
+        }
+    }
     // ---- 놓친 알림: 10분까지는 울리고, 더 늦으면 켰을 때 모아서 한 번 ----
     {
         fs::remove(file, ec);

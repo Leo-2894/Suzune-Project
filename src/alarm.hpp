@@ -347,6 +347,55 @@ inline std::string fixWords(const std::string& words, const std::string& input) 
 }
 inline bool said(const std::string& words, const std::string& input) { const Spec s = splitSpec(words); const std::string in = flat(input); return whenSaid(parseWhen(s.when), in) && textSaid(s.text, in); }
 
+// ---- 말로 지우기: 사용자가 말한 알림인가 ----
+// 빈칸·쉼표로 나눈 낱말. "알림·알람"은 조사까지 떼어 버린다("회의알림을" → "회의")
+inline std::vector<std::string> alarmWords(const std::string& s) {
+    std::string t;
+    for (char c : s) t += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c == '\t' || c == '\r' || c == '\n' || c == ',' || c == '!' || c == '?' || c == '~' ? ' ' : c;
+    for (const char* k : {"알림", "알람"})
+        for (size_t p; (p = t.find(k)) != std::string::npos;) {
+            size_t n = std::string(k).size();
+            for (const char* j : {"들을 ", "들 ", "을 ", "은 ", "도 "}) if (t.compare(p + n, std::string(j).size(), j) == 0) { n += std::string(j).size() - 1; break; }
+            t.replace(p, n, " ");
+        }
+    std::vector<std::string> out;
+    for (size_t p = 0; p < t.size();) {
+        const size_t e = (std::min)(t.find(' ', p), t.size());
+        std::string w = t.substr(p, e - p); p = e + 1;
+        while (!w.empty() && w.back() == '.') w.pop_back();
+        w.erase(0, w.find_first_not_of('.'));
+        if (!w.empty() && w != "·") out.push_back(w);
+    }
+    return out;
+}
+// 지워 달라는 글에서 어느 알림인지 가리키는 낱말만 남긴다. 지우는 말은 마지막 하나만 뺀다(이름이 "취소"인 알림)
+inline std::vector<std::string> namedWords(const std::string& input) {
+    auto in = [](const std::string& w, std::initializer_list<const char*> ks) { return std::any_of(ks.begin(), ks.end(), [&](const char* k) { return w == k; }); };
+    std::vector<std::string> out; bool verb = false;
+    const std::vector<std::string> all = alarmWords(input);
+    for (size_t i = all.size(); i-- > 0;) {
+        std::string w = all[i];
+        for (bool cut = true; cut;) {
+            cut = false;
+            for (const std::string t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"})
+                if (w.size() >= t.size() && w.compare(w.size() - t.size(), t.size(), t) == 0) { w.resize(w.size() - t.size()); cut = !w.empty(); break; }
+        }
+        if (w.empty() || in(w, {"좀", "해", "이제", "전부", "모두", "모든", "다", "맞춘", "맞춰", "둔", "맞춰둔"})) continue;
+        if (!verb && in(w, {"지워", "지우기", "지워라", "지워봐", "삭제", "삭제해", "취소", "취소해", "없애", "해제", "해제해", "꺼"})) { verb = true; continue; }
+        out.push_back(all[i]);
+    }
+    return out;
+}
+// 찾은 알림 하나(label: 보이는 때와 알릴 말)를 묻지 않고 지워도 되는가. 가리키는 말이 없으면 된다.
+// 가리켰으면 모델도 대상을 적었고(words), 사용자가 쓴 낱말이 모두 그 알림에 낱말 그대로 있어야 한다.
+// shortcut: 때를 셈하거나("내일", "3시") 말끝을 맞춰 보지 않아("물 마시라는" ↔ "물 마시기") 그런 말은 묻는다. 자주 묻게 되면 때 비교를 더한다
+inline bool pointsAt(const std::string& label, const std::string& words, const std::string& input) {
+    const std::vector<std::string> said = namedWords(input), have = alarmWords(label);
+    if (said.empty()) return true;
+    if (alarmWords(words).empty()) return false;
+    return std::all_of(said.begin(), said.end(), [&](const std::string& w) { return w != "다음" && std::find(have.begin(), have.end(), w) != have.end(); });  // "다음"은 반복 알림의 때에 붙는 안내 말이다
+}
+
 // ---- 모델에게 주는 때 형식(대화 지시와 `.` 결정 지시가 함께 쓴다) ----
 inline std::string todayText(long long now) {
     const Date d = dateOf(now / kDay); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", d.y, d.m, d.d);
