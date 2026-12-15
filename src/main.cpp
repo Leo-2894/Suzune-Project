@@ -19,6 +19,7 @@
 #include "pcwin.hpp"
 #include "syswin.hpp"
 #include "files.hpp"
+#include "clipboard.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
 #include "quiet.hpp"
@@ -524,16 +525,18 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!approve && !cancel) respond(s, 400, json, R"({"ok":false,"error":"approve 번호 후보 또는 cancel 번호만 받아."})");
                 else {
                     const pc::Task t = approve ? cmd.tasks.approve(id, static_cast<size_t>(pick)) : cmd.tasks.cancel(id2);
-                    std::string wait = pendingJson(t), answer;
-                    if (answersWithMaterial(t)) {  // 읽은 글·검색 결과로 그 부탁에 답한다(Issue #121 ③④). 이미 끝난 작업을 다시 누르면 부르지 않는다(#126). 자료 원문은 응답에 넣지 않는다
-                        const ChatResult a = materialReply(provider, cmd, t);
+                    std::string wait = pendingJson(t), answer, notice = pc::resultText(t);
+                    std::optional<ChatResult> plan = planAfter(provider, cmd, t);  // 여러 단계 계획의 승인 칸이면 이어서 한다(#131 §2)
+                    if (plan) { wait = plan->taskJson; notice = plan->system ? plan->text : plan->notice; plan->notice.clear(); }
+                    if (plan ? !plan->system : answersWithMaterial(t)) {  // 읽은 글·검색 결과로 그 부탁에 답한다(Issue #121 ③④). 이미 끝난 작업을 다시 누르면 부르지 않는다(#126). 자료 원문은 응답에 넣지 않는다
+                        const ChatResult a = plan ? *plan : materialReply(provider, cmd, t);
                         if (!a.taskJson.empty()) wait = a.taskJson;
                         answer = a.ok ? ",\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"")
                                       : ",\"error\":\"" + jsonEscape(a.text) + "\"";
                         if (!a.notice.empty()) answer += ",\"taskNotice\":\"" + jsonEscape(a.notice) + "\"";
                         answer += sourcesJson(a);
                     }
-                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(pc::resultText(t)) + "\"" + answer + "}");
+                    respond(s, 200, json, "{\"ok\":true,\"done\":" + std::string(t.status == pc::Status::Succeeded ? "true" : "false") + (wait.empty() ? "" : ",\"task\":" + wait) + ",\"notice\":\"" + jsonEscape(notice) + "\"" + answer + "}");
                 }
             }
         } else if (r.method == "POST" && r.path == "/api/open") {  // 출처 주소 누르기(Issue #121 ④). 이 실행의 검색 결과로 받은 주소만 기본 브라우저로 연다
@@ -1113,6 +1116,7 @@ static int run(int argc, char** argv) {
                 pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}}; }
                 pc::Done run(pc::Action a, const pc::Target&) override {
                     if (a == pc::Action::Read) return {pc::Failure::None, "", "앱: 시험\n창 제목: 시험 창\n---\n시험 창의 글이야."};
+                    if (pc::clipAction(a)) return {pc::Failure::None, "", std::string(pc::kClipHead) + " (시험)\n---\nhttps://example.com/clip\n시험 클립보드 글이야."};  // #131 ④
                     return {pc::Failure::None, ""};
                 }
             };
@@ -1529,7 +1533,7 @@ static int run(int argc, char** argv) {
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
-    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(files::userFiles(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), root.wstring()));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③)
+    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(files::userFiles(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), root.wstring())));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
     cmd->tasks.use(std::make_shared<pc::SearchExecutor>(pcBase, [provider](const std::string& q) { return webSearch(*provider, q); }));
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();

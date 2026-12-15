@@ -514,6 +514,8 @@ struct FileExecutor : pc::Executor {
         if (da & FILE_ATTRIBUTE_DIRECTORY) return {Failure::Unsupported, "같은 이름 폴더가 있어 합치지 않아."};
         if (!overwrite) return {Failure::ExecFailed, "그사이 같은 이름 파일이 생겨서 하지 않았어. 다시 시켜 줘."};
         if (spot(to).where != Where::Inside) return {Failure::NoPermission, "덮어쓸 파일이 허용 범위 밖이라 하지 않았어."};
+        // §3 보완 2(7719823883) 2: 읽기 전용은 "다른 앱이 쓰는 중"과 구분해 알리고, 속성을 풀지 않는다
+        if (da & FILE_ATTRIBUTE_READONLY) return {Failure::ExecFailed, "읽기 전용 파일이라 덮어쓰지 못했어."};
         return {};
     }
 

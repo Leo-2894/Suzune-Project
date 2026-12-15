@@ -40,7 +40,7 @@ inline const ActionRow (&actionTable())[37] {
     static const ActionRow rows[37] = {
         {Action::Launch, "launch", "앱 실행", false, false, false, ""},
         {Action::Focus, "focus", "창 앞으로 가져오기", false, false, false, ""},
-        {Action::Read, "read", "지금 창 읽기", false, true, true, ""},
+        {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 요약해 요약하 요약좀 번역해 번역하 번역좀"},
         {Action::Search, "search", "웹 검색", false, false, false, ""},
         {Action::OpenFile, "open.file", "파일 열기", false, false, false, ""},
         {Action::OpenFolder, "open.folder", "폴더 열기", false, false, false, ""},
@@ -69,8 +69,8 @@ inline const ActionRow (&actionTable())[37] {
         {Action::SysTime, "sys.time", "날짜·시각", true, false, false, "몇시 시간 날짜 며칠 무슨요일 시각 요일"},
         {Action::SysBattery, "sys.battery", "배터리", true, false, false, "배터리 충전"},
         {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크 저장공간 공간"},
-        {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한 복사해둔"},
-        {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한 복사해둔"},
+        {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
+        {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알려줘 깨워"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", false, false, false, "알림"},
@@ -143,7 +143,17 @@ struct Task {
     std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
     std::vector<std::string> sources, queries;  // 웹 검색의 출처와 검색어(사본에만)
     bool already = false;            // 이미 끝난 작업을 다시 승인·취소했다(사본에만, #126 범위 0-3)
+    bool gate = false;               // 실행 없이 승인만 받는 칸(여러 단계 계획 전체 승인·앞 단계 결과 고르기, #131 §2). name 이 칸 제목이다
 };
+inline std::string taskTitle(const Task& t) { return t.gate ? t.name : std::string(actionName(t.action)); }
+
+// 클립보드 자료의 머리(#131 §5). 실행기가 "클립보드 글 (N자)\n---\n<글>" 꼴로 돌려주고, 공급자는 이 머리로 화면 자료와 구분한다
+constexpr const char* kClipHead = "클립보드 글";
+inline bool clipAction(Action a) { return a == Action::ClipSummary || a == Action::ClipTranslate; }
+// 자료(글)를 돌려주는 동작: 창 읽기·웹 검색·클립보드
+inline bool materialAction(Action a) { return a == Action::Read || a == Action::Search || clipAction(a); }
+// 이 PC의 화면·클립보드 글을 읽어 공급자로 보내는 동작. 실행기는 대상 글을 보지 않으므로 직접 시킴은 동작 낱말로만 정한다(PR #136 R3)
+inline bool readsLocal(Action a) { return a == Action::Read || clipAction(a); }
 
 inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자, 공백 없앰
     std::string o;
@@ -159,9 +169,13 @@ inline bool negated(const std::string& in) {
 }
 
 // #131 §3 보완(Issue 댓글 7702718701): 끝의 시키는 말 바로 앞에 "안·못"이 있는가("볼륨 안 올려", "메모장 안 켜 줘", "크롬못열어").
+// 보완 2(7719823883): 끝이 "~지 마 / ~지 말아 / ~지 말고"여도 부정이다("옮기지 마", "닫지말아").
 // 문장 안 다른 곳의 "안·못"("미안해, 볼륨 좀 낮춰 줘", "공부 안 하니까 음악 틀어 줘", "잘못 열었어")은 보지 않는다. input 은 빈칸이 있는 원래 글이다.
-// shortcut: 끝 낱말이 "미안해"처럼 "안"+시키는 말 꼴이면 부정으로 보아 승인을 묻는다. 안전한 쪽으로 틀린다
-inline bool endNegated(const std::string& input) {
+// PR #136 R4: 높임 꼴("마세요·마십시오·마시오·말아라"), 붙여 쓴 꼴("말아줘·닫지마세요"), 조사("올리지는 마·열지도 마"), 끝의 "…"도 본다.
+// shortcut: 끝 낱말이 "X안해"면 부정으로 본다. 다만 "불안해·미안해·편안해" 같은 형용사와 "엣지·코지·강아지·이미지" 같은 "지"로 끝나는 이름은 목록으로 뺀다(R4 비고 3. R5: 이름은 낱말 전체가 같을 때만, 형용사는 뒤가 "해·하"일 때만). 목록 밖 이름은 안전한 쪽(실행하지 않음)으로 틀린다
+inline bool endNegated(const std::string& raw) {
+    std::string input = raw;  // 말줄임표(…)도 끊는 자리로 본다
+    for (size_t p; (p = input.find("\xE2\x80\xA6")) != std::string::npos;) input.replace(p, 3, " ");
     std::vector<std::string> w;
     std::string cur;
     for (char c : input) {
@@ -170,10 +184,43 @@ inline bool endNegated(const std::string& input) {
     }
     if (!cur.empty()) w.push_back(cur);
     auto isOne = [](const std::string& s, std::initializer_list<const char*> ks) { for (const char* k : ks) if (s == k) return true; return false; };
-    while (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "please"})) w.pop_back();
+    auto cry = [](std::string& s) {  // 끝의 "ㅠ·ㅜ"를 뗀다(R5 "~지 마 ㅠㅠ")
+        while (s.size() >= 3 && (s.compare(s.size() - 3, 3, "\xE3\x85\xA0") == 0 || s.compare(s.size() - 3, 3, "\xE3\x85\x9C") == 0)) s.resize(s.size() - 3);
+    };
+    for (;;) {
+        if (!w.empty()) cry(w.back());
+        if (!w.empty() && w.back().empty()) { w.pop_back(); continue; }
+        if (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "제발", "제발요", "please"})) { w.pop_back(); continue; }
+        break;
+    }
     if (w.empty()) return false;
     if (w.size() > 1 && isOne(w[w.size() - 2], {"안", "못"})) return true;
-    const std::string& v = w.back();  // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가
+    const std::string& v = w.back();
+    // §3 보완 2(Issue 댓글 7719823883): 끝의 "~지 마 / ~지 말아 / ~지 말고"도 안·못과 같다("옮기지 마", "닫지말아", "열지 말고")
+    auto ends = [](const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; };
+    auto verbJi = [&](std::string s) {  // "올리지·닫지·열지는·옮기지도·올리지좀"처럼 "지" 앞에 말이 있고 "지"로 끝나는 이름이 아닌가
+        if (s.size() > 6 && ends(s, "좀")) s.resize(s.size() - 3);
+        for (const char* j : {"는", "도"}) if (s.size() > 6 && ends(s, std::string("지") + j)) { s.resize(s.size() - 3); break; }
+        if (s.size() <= 3 || !ends(s, "지")) return false;
+        // 이름은 낱말 전체가 같을 때만 뺀다(R5 F7: 끝부분으로 보면 "만지지·뒤지지"를 놓친다)
+        for (const char* noun : {"엣지", "코지", "이미지", "페이지", "메시지", "메세지", "강아지", "송아지", "망아지", "바지", "편지", "브릿지", "브리지", "에지"}) if (s == noun) return false;
+        return true;
+    };
+    size_t pv = w.size() - 1;  // 끝 낱말 앞 낱말. "~지 좀 마"의 "좀"은 건너뛴다
+    while (pv > 0 && w[pv - 1] == "좀") --pv;
+    std::string u = v;  // 끝 낱말에 붙여 쓴 "줘·주세요" 등은 떼고 본다("말아줘")
+    for (const std::string tail : {"주십시오", "주실래요", "주실래", "주세요", "줘요", "줘", "주라", "줄래요", "줄래"}) if (u.size() > tail.size() && ends(u, tail)) { u.resize(u.size() - tail.size()); break; }
+    for (const std::string m : {"마", "마요", "마라", "마세요", "마십시오", "마시오", "마셈", "마셔요", "말아", "말아요", "말아라", "말라", "말자", "말고", "말구"}) {
+        if (u == m && pv > 0 && verbJi(w[pv - 1])) return true;
+        if (u.size() > m.size() && ends(u, m) && verbJi(u.substr(0, u.size() - m.size()))) return true;  // 붙여 쓴 꼴("닫지마세요")
+    }
+    // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가. "불안해·미안하다" 같은 형용사+해·하 꼴은 뺀다("불안꺼"는 부정, R5 F7)
+    for (const char* adj : {"불안", "미안", "편안", "평안", "무안"}) {
+        const size_t p = v.find(adj);
+        if (p == std::string::npos) continue;
+        const std::string rest = v.substr(p + std::string(adj).size());
+        if (rest.compare(0, 3, "해") == 0 || rest.compare(0, 3, "하") == 0) return false;
+    }
     for (const char* no : {"안", "못"}) {
         const size_t p = v.rfind(no);
         if (p == std::string::npos) continue;
@@ -221,13 +268,13 @@ inline bool hasActionWord(Action a, const std::string& in) {
 
 // 대상 조각(파일 정리의 "a > b"는 양쪽)마다 squash 한 입력에 있는가
 inline bool targetIn(const std::string& w, const std::string& in) {
-    if (w.empty()) return false;
+    bool any = false;  // `>`만 있는 대상은 입력에 있는 대상이 아니다(PR #136 R3 비고 2)
     for (size_t p = 0; p <= w.size();) {
         const size_t q = (std::min)(w.find('>', p), w.size());
-        if (q > p && in.find(w.substr(p, q - p)) == std::string::npos) return false;
+        if (q > p) { any = true; if (in.find(w.substr(p, q - p)) == std::string::npos) return false; }
         p = q + 1;
     }
-    return true;
+    return any;
 }
 
 // 웹 주소 열기의 대상("크롬 > https://naver.com")이 입력에 있는가: 모델이 붙인 http(s):// 와 끝 `/`는 빼고, 브라우저는 한국어·영어 이름 어느 쪽이든 본다. w·in 은 squash 한 글
@@ -274,11 +321,50 @@ inline bool requestForm(Action a, const std::string& input) {
     return false;
 }
 
+// 사용자 결정 7720793314·7721343737(PR #136 R5·R6): `.` 명령에서 모델이 고른 창 읽기·클립보드 읽기는 입력 **전체**가 고정 문장 꼴일 때만 바로 한다.
+// 입력 전체가 [대상][동작]과 같아야 한다(쉼표·"~고"로 나눈 조각으로는 보지 않는다). 여러 단계 계획의 읽기 단계는 이 판정과 상관없이 시작 전에 늘 묻는다(startPlan).
+// - 창 읽기: 대상 "지금 창·이 창·현재 창·화면·지금 화면·이 화면" 또는 없음, 동작 "읽어·요약·요약해·번역·번역해".
+// - 클립보드 요약·번역: 대상 "클립보드·클립보드 글·클립보드 내용·복사한(복사해 둔) 글·거·내용·문장", 동작 "요약·요약해"/"번역·번역해".
+// - 대상 뒤 "을·를", 번역 앞 "영어로·한국어로·한글로·일본어로·중국어로"는 넣을 수 있다. 빈칸, 낱말 "좀", 끝의 `.?!~`와 "줘·주세요·줄래·요"는 뗀다.
+// 꼴은 docs/operations/pc-control.md 에 적는다.
+// shortcut: 꼴 밖의 부탁(".이 글 좀 요약해 줄래")은 승인을 한 번 더 받는다(사용자가 받아들인 비용). 자주 쓰는 꼴이 보이면 여기와 문서에 함께 더한다
+inline bool fixedRead(Action a, const std::string& input) {
+    const bool read = a == Action::Read, sum = a == Action::ClipSummary, tr = a == Action::ClipTranslate;
+    if (!read && !sum && !tr) return false;
+    std::string s, cur;
+    auto word = [&] {
+        if (s.empty()) cur.erase(0, cur.find_first_not_of('.'));  // 맨 앞 `.`(부른 쪽이 떼지 않은 경우)
+        if (cur != "좀") s += squash(cur);
+        cur.clear();
+    };
+    for (char c : input) { if (c == ' ' || c == '\t' || c == '\r' || c == '\n') word(); else cur += c; }
+    word();
+    while (!s.empty() && (s.back() == '.' || s.back() == '?' || s.back() == '!' || s.back() == '~')) s.pop_back();
+    for (bool cut = true; cut;) {
+        cut = false;
+        for (const char* t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"}) if (s.size() > 3 && endsWith(s, t)) { s.resize(s.size() - std::string(t).size()); cut = true; break; }
+    }
+    const std::vector<std::string> who = read ? std::vector<std::string>{"", "지금창", "이창", "현재창", "화면", "지금화면", "이화면"}
+                                              : std::vector<std::string>{"클립보드", "클립보드글", "클립보드내용", "복사한글", "복사해둔글", "복사한거", "복사해둔거", "복사한내용", "복사해둔내용", "복사한문장", "복사해둔문장"};
+    const std::vector<std::string> verbs = read ? std::vector<std::string>{"읽어", "요약", "요약해", "번역", "번역해"} : sum ? std::vector<std::string>{"요약", "요약해"} : std::vector<std::string>{"번역", "번역해"};
+    for (const std::string& h : who)
+        for (const char* j : {"", "을", "를"}) {
+            if (h.empty() && *j) continue;
+            for (const std::string& v : verbs) {
+                if (s == h + j + v) return true;
+                if (v.compare(0, 6, "번역") == 0)
+                    for (const char* l : {"영어로", "한국어로", "한글로", "일본어로", "중국어로"}) if (s == h + j + l + v) return true;
+            }
+        }
+    return false;
+}
+
 // #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.
-// 웹 검색은 `.검색`과 같이 요청 글을 그대로 보내고, 창 읽기는 늘 승인을 묻는다.
+// 웹 검색은 `.검색`과 같이 요청 글을 그대로 보낸다. 화면·클립보드를 읽는 동작은 대상 글과 상관없이 입력이 고정 문장 꼴이어야 한다(fixedRead, R5)
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input) {
-    if (a == Action::Search || a == Action::Read) return Origin::User;
     const std::string w = squash(words), in = squash(input);
+    if (a == Action::Search) return Origin::User;
+    if (readsLocal(a)) return fixedRead(a, input) ? Origin::User : Origin::Model;
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }
@@ -301,18 +387,19 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
 // §3 의 표 승인 열(음성·글). 글 열의 "있음"은 `.` 명령이면 없음이다.
 inline bool tableAsks(const Task& t) {
     const ActionRow& r = actionRow(t.action);
-    // shortcut: 창 읽기는 `.` 명령이어도 승인, §5(읽기 직전 창 이름 줄·숫자 가리기)를 넣는 ④ PR에서 푼다
-    if (t.action == Action::Read) return true;
     if (t.voice) return r.voiceAsks;
     // 파일 정리의 글 열 "같은 이름 파일이 있을 때만": 실행기가 찾은 대상이 덮어쓰기면 승인을 받는다(`.` 명령이어도)
     if (std::any_of(t.choices.begin(), t.choices.end(), [](const Target& c) { return c.overwrite; })) return true;
     return r.textAsks && !t.dot;
 }
 
+inline bool overwrites(const Task& t) { return std::any_of(t.choices.begin(), t.choices.end(), [](const Target& c) { return c.overwrite; }); }
+
 // #131 §3 승인 받는 네 경우: 1 표 승인 열, 2 모델 제안, 3 화면·웹·클립보드 자료가 든 호출, 4 후보 여럿.
-inline bool needsApproval(const Task& t) {
-    if (t.external || t.origin == Origin::Model) return true;
-    if (tableAsks(t)) return true;
+// pre: 여러 단계 계획에서 앱이 이미 승인받았거나 직접 시킴으로 본 단계(#131 §2). 1·2 는 건너뛰지만 자료·덮어쓰기·후보 여럿은 그 단계 앞에서 다시 묻는다
+inline bool needsApproval(const Task& t, bool pre = false) {
+    if (t.external || overwrites(t)) return true;
+    if (!pre && (t.origin == Origin::Model || tableAsks(t))) return true;
     return t.choices.size() != 1;
 }
 
@@ -337,7 +424,8 @@ public:
 
     // 모델의 제안 한 줄을 작업으로 만든다. 승인이 필요 없으면 바로 실행한다. input 은 이번 사용자 입력, external 은 화면·웹 자료가 든 호출이다.
     // dot 은 `.` 명령에서 나온 작업이다: 자료가 든 호출이 아니면 직접 시킴으로 본다(#131 §3).
-    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false) {
+    // pre 는 여러 단계 계획의 단계다(needsApproval).
+    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false, bool pre = false) {
         std::unique_lock<std::mutex> lk(mu_);
         Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.voice = voice; t.dot = dot; t.input = input;
         t.origin = dot && !external ? dotOrigin(t.action, t.words, input) : originOf(t.action, t.words, input);
@@ -356,15 +444,32 @@ public:
         const size_t cap = t.action == Action::FindFile || t.action == Action::FindRecent ? kMaxFoundChoices : kMaxChoices;
         if (f.items.size() > cap) f.items.resize(cap);
         t.choices = std::move(f.items);
-        if (needsApproval(t)) {
+        if (needsApproval(t, pre)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
-            t.why = std::string(t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
-                                : t.voice ? "음성으로 들어온 부탁이라" : t.choices[0].overwrite ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
+            t.why = std::string(!pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
+                                : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (f.why.empty() ? "" : " " + f.why);
             return keep(t);
         }
         t.target = t.choices[0];
         return start(keep(t), std::move(lk), exec);
+    }
+
+    // 실행 없이 승인만 받는 칸(gate). 승인하면 고른 후보를 target 에 두고 성공으로 끝난다. 그다음 일은 부른 쪽이 한다(여러 단계 계획)
+    Task hold(const std::string& name, const std::string& why, std::vector<Target> choices, const std::string& input) {
+        std::lock_guard<std::mutex> lk(mu_);
+        Task t; t.id = next_++; t.gate = true; t.name = name; t.origin = Origin::User; t.input = input; t.choices = std::move(choices);
+        if (t.choices.size() > kMaxFoundChoices) t.choices.resize(kMaxFoundChoices);
+        t.status = Status::Pending; t.at = nowMs(); t.why = why; t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
+        return keep(t);
+    }
+    // 대상만 찾고 실행하지 않는다(여러 단계에서 뒤 단계가 쓸 찾기 결과)
+    Found look(Action a, const std::string& words) {
+        std::unique_lock<std::mutex> lk(mu_);
+        const auto exec = exec_;
+        lk.unlock();
+        if (a == Action::Unknown || !exec->supports(a)) return {Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
+        return exec->find(a, words);
     }
 
     // 승인 칸의 실행 단추. pick 은 후보 번호다. 대기 중이 아니거나, 만료됐거나, 실행 직전에 찾은 대상이 다르면 실행하지 않는다.
@@ -376,6 +481,7 @@ public:
         if (nowMs() - t->at > kApprovalMs) return deny(*t, Status::Expired, Failure::None, "승인 시간(2분)이 지나 실행하지 않았어.");
         if (pick >= t->choices.size()) return note(*t, "고른 대상이 없어.");
         const Target chosen = t->choices[pick];
+        if (t->gate) { t->target = chosen; t->status = Status::Succeeded; t->why = "승인했어."; return *t; }
         const Action action = t->action; const std::string words = t->words;
         t->status = Status::Approved;  // 재확인 중에 같은 작업을 두 번 승인하지 못한다
         const auto exec = exec_;
@@ -448,7 +554,7 @@ private:
 
 // 화면에 보일 한 줄(시스템 안내). 음성·모델 맥락에는 넣지 않는다.
 inline std::string resultText(const Task& t) {
-    const std::string what = std::string(actionName(t.action)) + (t.target.label.empty() ? (t.words.empty() ? "" : " · " + t.words) : " · " + t.target.label);
+    const std::string what = taskTitle(t) + (t.target.label.empty() ? (t.words.empty() ? "" : " · " + t.words) : " · " + t.target.label);
     if (t.already) return "이미 끝난 작업: " + what + "\n" + t.why;
     switch (t.status) {
         case Status::Succeeded: return "작업 완료: " + what + (t.why.empty() ? "" : "\n" + t.why);
@@ -485,7 +591,8 @@ struct FakeExecutor : Executor {
         if (has("없는")) return {Failure::NoTarget, "그런 대상을 찾지 못했어(모의).", {}};
         if (has("관리자")) return {Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아(모의).", {}};
         Target t{w + " (모의)", "모의:" + w, "", has("바뀜") ? 1000ul + static_cast<unsigned long>(finds) : 1000ul, 0};
-        if (!has("둘")) return {Failure::None, "", {t}};
+        t.overwrite = has("같은이름");  // 같은 이름 파일이 있는 파일 정리
+        if (!has("둘") || has("모의:")) return {Failure::None, "", {t}};  // 고른 후보의 경로("모의:…")로 다시 찾으면 하나다
         Target u = t; u.label = w + " 2 (모의)"; u.path += "#2";
         return {Failure::None, "", {t, u}};
     }
@@ -493,6 +600,7 @@ struct FakeExecutor : Executor {
         ++runs;
         if (t.path.find("확인실패") != std::string::npos) return {Failure::VerifyFailed, "실행했지만 결과를 확인하지 못했어(모의)."};
         if (t.path.find("실패") != std::string::npos) return {Failure::ExecFailed, "실행하지 못했어(모의)."};
+        if (clipAction(a)) return {Failure::None, "모의 클립보드 글을 읽었어.", std::string(kClipHead) + " (모의)\n---\n" + t.path.substr(t.path.find(':') + 1)};
         if (a == Action::Read) return {Failure::None, "모의 창 글을 읽었어.", "앱: 모의.exe\n창 제목: " + t.label + "\n---\n" + t.path.substr(t.path.find(':') + 1)};  // 대상 글이 곧 화면 글이다
         return {Failure::None, "모의 실행이라 실제로는 아무것도 하지 않았어."};
     }

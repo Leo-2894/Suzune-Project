@@ -321,6 +321,12 @@ int main() {
             CHECK(a.ok && a.mem.empty() && sent.size() == 1 && has(sent[0], "화면비밀77") && has(sent[0], "[화면 자료") && !has(sent[0], "\"tools\"") && !has(sent[0], "web_search"));
             say = {answercase::kPlain}; screen->reply("고마워");
             CHECK(sent.size() == 2 && !has(sent[1], "화면비밀77") && has(sent[1], "화면 자료를 읽고 답함"));
+            // Issue #131 ④ §5: 클립보드 글도 그 요청에만 클립보드 자료 지시와 함께 들어가고, 다음 요청에는 원문 대신 표시와 글자 수만 있다
+            say = {std::string(answercase::kPlain) + "\n[mem:new] 클립 기억"};
+            auto clipped = fresh(); a = clipped->replyScreen("클립보드 요약해 줘", std::string(pc::kClipHead) + " (6자)\n---\n클립비밀88");
+            CHECK(a.ok && a.mem.empty() && sent.size() == 1 && has(sent[0], "클립비밀88") && has(sent[0], "[클립보드 자료") && !has(sent[0], "[화면 자료") && !has(sent[0], "\"tools\""));
+            say = {answercase::kPlain}; clipped->reply("고마워");
+            CHECK(sent.size() == 2 && !has(sent[1], "클립비밀88") && has(sent[1], "클립보드 글 6자를 읽고 답함"));
             // Issue #121 ④ PC-09: 검색 요청은 웹 검색 도구와 짧은 지시, 이번 요청 글뿐이다. 인격·기억·이전 대화·화면 자료가 없다. 출처와 검색어를 뽑는다
             {
                 auto web = fresh();

@@ -835,7 +835,7 @@ private:
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
-        if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape((web ? kWebNote : kScreenNote) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
+        if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(materialNote(screen, web) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -853,7 +853,7 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "developer" : "user", screen.empty() ? input : input + (web ? kWebMark : kScreenMark)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }  // chat.hpp 와 같다
+            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "developer" : "user", screen.empty() ? input : input + materialMark(screen, web)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }  // chat.hpp 와 같다
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();
