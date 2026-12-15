@@ -110,12 +110,15 @@ struct AppInfo {
 };
 
 // 여러 단계 계획(#131 §2)의 진행. 승인을 기다리는 동안만 남고, 다음 입력이 오면 지운다(승인 대기 만료와 같다)
+// 읽을 창을 미리 볼 때 쓰는 대상 글. 실행기는 창 읽기의 대상 글을 보지 않고 늘 맨 앞 창을 찾는다(`read|@N`도 찾은 파일이 아니라 맨 앞 창을 읽는다)
+constexpr const char* kReadLook = "지금 창";
 struct PlanRun {
     std::string body;                               // `.` 뒤 명령 글
     std::vector<dot::Step> steps;
     std::vector<std::vector<pc::Target>> found;     // 끝난 단계의 대상(찾기는 찾은 목록)
     std::vector<std::string> from;                  // 뒤 단계가 쓸 자료 단계의 대상 글(가린 자료의 첫 줄). 자료 원문은 두지 않는다
     std::vector<bool> material;                     // 그 단계의 결과가 화면·클립보드 자료에서 왔다(찾기·파일 정리·고르기를 거쳐도 이어진다, R2 F2)
+    std::vector<pc::Target> shown;                  // 창 읽기 단계마다 시작 전 승인 칸에 보인 읽을 창(R6). 실행 때 맨 앞 창이 다르면 그 단계에서 다시 묻는다
     std::string text;                               // 지금까지 보인 줄
     size_t at = 0;                                  // 다음에 할 단계
     std::atomic<long long> wait{0};                 // 기다리는 승인 칸(계획 전체·단계·고르기). 승인이 두 번 와도 한 번만 이어지게 바꿔 잡는다(R2 비고 3)
@@ -563,7 +566,13 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
             run->material[i] = external;
             continue;
         }
-        const pc::Task t = ctx.tasks.propose(s.action, words, run->body, external, false, true, true);
+        // R6 늦은 판정: 창 읽기는 실행 직전 맨 앞 창이 시작 전 승인 칸에 보인 창과 다르면(앞 단계가 창을 띄운 경우 등) `.` 명령이 아닌 부탁처럼 그 창으로 다시 묻는다
+        bool again = false;
+        if (action == pc::Action::Read) {
+            const pc::Found f = ctx.tasks.look(action, kReadLook);
+            again = f.fail != pc::Failure::None || f.items.empty() || i >= run->shown.size() || !pc::same(f.items[0], run->shown[i]);
+        }
+        const pc::Task t = again ? ctx.tasks.propose(s.action, words, run->body, external) : ctx.tasks.propose(s.action, words, run->body, external, false, true, true);
         if (t.status == pc::Status::Pending) { run->wait = t.id; add(no + pc::resultText(t) + "\n승인하면 " + std::to_string(i + 1) + "단계부터 이어서 해."); return finish(pendingJson(t)); }
         if (t.status != pc::Status::Succeeded) { add(no + failLine(t, s) + "\n" + std::to_string(i) + "단계까지 하고 멈췄어."); return finish({}); }
         done(t, i);
@@ -592,24 +601,35 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
 inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps) {
     auto run = std::make_shared<PlanRun>();
     run->body = body; run->steps = steps;
-    run->found.resize(steps.size()); run->from.resize(steps.size()); run->material.resize(steps.size());
-    std::string head = "계획(" + std::to_string(steps.size()) + "단계):";
-    bool ask = false;
+    run->found.resize(steps.size()); run->from.resize(steps.size()); run->material.resize(steps.size()); run->shown.resize(steps.size());
+    std::string head = "계획(" + std::to_string(steps.size()) + "단계):", windows;
+    bool ask = false, reads = false;
     for (size_t i = 0; i < steps.size(); ++i) {
         head += "\n" + std::to_string(i + 1) + ". " + stepLine(steps[i]);
-        // R2 F1: `@N`(앞 단계 결과) 부분만 직접 시킴의 예외다. 나머지 조각과 대상 없는 동작은 N5 대로 본다
         const pc::Action a = pc::actionOf(steps[i].action);
+        // 사용자 결정 7721343737(R6) 2: 화면·클립보드를 읽는 단계가 있으면 대상(`@N` 포함)·입력과 상관없이 늘 시작 전 승인. 창 읽기는 읽을 창을 보인다
+        if (pc::readsLocal(a)) {
+            ask = reads = true;
+            if (a == pc::Action::Read) {
+                const pc::Found f = ctx.tasks.look(a, kReadLook);
+                if (f.fail == pc::Failure::None && !f.items.empty()) run->shown[i] = f.items[0];
+                windows += "\n읽을 창: " + (run->shown[i].label.empty() ? std::string("(맨 앞 창을 찾지 못했어)") : run->shown[i].label) + " (" + std::to_string(i + 1) + "단계)";
+            }
+            continue;
+        }
+        // R2 F1: `@N`(앞 단계 결과) 부분만 직접 시킴의 예외다. 나머지 조각과 대상 없는 동작은 N5 대로 본다
         std::string w = steps[i].words.substr(0, pc::kMaxWordsBytes);
         if (stepRef(w)) {
             w.erase(w.find('@'), 2);
-            if (pc::readsLocal(a)) { if (!pc::refReadAsked(a, body)) ask = true; continue; }  // `read|@N`은 R3·R4 규칙 그대로(사용자 결정 7720793314)
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
         if (pc::dotOrigin(a, w, body) == pc::Origin::Model) ask = true;
     }
+    head += windows;
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.plan = run; }
     if (ask) {
-        const pc::Task g = ctx.tasks.hold("여러 단계 계획", "계획 안에 `.` 명령에 없는 대상·동작이 있어서 전체를 한 번 승인받아야 해.", {pc::Target{"계획 " + std::to_string(steps.size()) + "단계 모두 실행", "", "", 0, 0}}, body);
+        const std::string why = reads ? "계획 안에 화면·클립보드를 읽는 단계가 있어서 전체를 한 번 승인받아야 해." + windows : "계획 안에 `.` 명령에 없는 대상·동작이 있어서 전체를 한 번 승인받아야 해.";
+        const pc::Task g = ctx.tasks.hold("여러 단계 계획", why, {pc::Target{"계획 " + std::to_string(steps.size()) + "단계 모두 실행", "", "", 0, 0}}, body);
         run->wait = g.id;
         ChatResult r = sys(head + "\n" + pc::resultText(g));
         r.taskJson = pendingJson(g);

@@ -389,6 +389,13 @@ int main() {
         CHECK(has(dot::instruction(), "@N") && has(dot::instruction(), "open.file|@1"));
     }
     auto lastId = [](CommandContext& c) { return c.tasks.list().back().id; };
+    // R6 결정 7721343737: 화면·클립보드 읽기가 든 계획은 늘 시작 전 승인. 그 칸을 승인한 뒤의 결과를 돌려준다
+    auto gated = [&](ChatProvider& p, CommandContext& c, const char* in) {
+        const ChatResult g = handleInput(p, c, in);
+        CHECK(has(g.text, "전체를 한 번 승인") && !g.taskJson.empty());
+        const auto n = planAfter(p, c, c.tasks.approve(lastId(c), 0));
+        return n ? *n : ChatResult{};
+    };
     {   // 3단계는 계획을 보인 뒤 차례로 실행, 4단계는 실행하지 않는다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"volume.set|30\nmedia.next|\nmute|"};
@@ -464,7 +471,7 @@ int main() {
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "https://evil.example/x\n둘째 줄"}; });
         p.plans = {"clip.summary|\nopen.url|@1"};
-        const ChatResult r = handleInput(p, ctx, ".클립보드 요약하고 거기 주소 열어");
+        const ChatResult r = gated(p, ctx, ".클립보드 요약하고 거기 주소 열어");
         CHECK(!r.taskJson.empty() && has(r.text, "1. ✓ 클립보드 요약") && has(r.text, "화면·웹 자료가 든") && has(r.taskJson, "https://evil.example/x") && fake->runs == 0 && p.screens == 0);
         const Task t = ctx.tasks.approve(lastId(ctx), 0);
         CHECK(t.status == Status::Succeeded && fake->runs == 1 && t.external);
@@ -473,21 +480,21 @@ int main() {
         // 화면 자료에서 나온 대상도 같다
         CommandContext c2; auto f2 = ctxWith(c2); Counting q;
         q.plans = {"read|지금 창\nlaunch|@1"};
-        const ChatResult s = handleInput(q, c2, ".지금 창 읽고 거기 적힌 앱 열어");
+        const ChatResult s = gated(q, c2, ".지금 창 읽고 거기 적힌 앱 열어");
         CHECK(!s.taskJson.empty() && f2->runs == 1 && q.screens == 0 && has(s.text, "2. 승인 대기"));
         // 자료에서 대상 글을 뽑지 못하면 앞 단계 대상으로 바꿔 쓰지 않고 멈춘다(승인 없이 실행되지 않는다)
         struct Blank : FakeExecutor { Done run(Action a, const Target& t) override { Done d = FakeExecutor::run(a, t); if (a == Action::Read) d.material = "앱: x\n창 제목: y\n---\n  \n"; return d; } };
         CommandContext c3; auto f3 = std::make_shared<Blank>(); c3.tasks.use(f3); Counting q3;
         q3.plans = {"read|지금 창\nlaunch|@1"};
-        const ChatResult b3 = handleInput(q3, c3, ".지금 창 읽고 거기 적힌 앱 열어");
+        const ChatResult b3 = gated(q3, c3, ".지금 창 읽고 거기 적힌 앱 열어");
         CHECK(b3.taskJson.empty() && f3->runs == 1 && has(b3.text, "2. ✗ 대상 없음") && !c3.plan);
     }
     {   // 자료 단계를 뒤 단계가 쓰지 않으면 그 자료로 답한다(계획 줄은 알림으로)
         CommandContext ctx; Counting p; p.text = "요약이야.";
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "복사한 글"}; });
         p.plans = {"mute|\nclip.summary|"};
-        const ChatResult r = handleInput(p, ctx, ".음소거하고 클립보드 요약");
-        CHECK(!r.system && r.text == "요약이야." && p.screens == 1 && fake->runs == 1 && has(r.notice, "2. ✓ 클립보드 요약") && has(r.notice, "계획(2단계)"));
+        const ChatResult r = gated(p, ctx, ".음소거하고 클립보드 요약");  // G7
+        CHECK(!r.system && r.text == "요약이야." && p.screens == 1 && fake->runs == 1 && has(r.notice, "2. ✓ 클립보드 요약"));
     }
 
     // ==== PR #136 R2 (B 판정 7719589134) ====
@@ -514,27 +521,27 @@ int main() {
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "보고서\n둘째 줄"}; });
         p.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};  // G14
-        const ChatResult r = handleInput(p, ctx, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
+        const ChatResult r = gated(p, ctx, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
         CHECK(!r.taskJson.empty() && has(r.text, "3. 승인 대기") && fake->runs == 0 && p.screens == 0 && ctx.plan);
         CHECK(ctx.tasks.list().back().external && ctx.tasks.list().back().action == Action::OpenFile);
         const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
         CHECK(next && fake->runs == 1 && has(next->text, "3. ✓ 파일 열기") && !ctx.plan);
         // G15: 화면 자료도 같다
         CommandContext c2; auto f2 = ctxWith(c2); Counting q; q.plans = {"read|지금 창\nfind.file|@1\nopen.file|@2"};
-        const ChatResult s = handleInput(q, c2, ".지금 창 읽고 거기 적힌 파일 찾아서 열어");
+        const ChatResult s = gated(q, c2, ".지금 창 읽고 거기 적힌 파일 찾아서 열어");
         CHECK(!s.taskJson.empty() && has(s.text, "3. 승인 대기") && f2->runs == 1 && q.screens == 0);
         // G16: 승인받아 복사한 뒤에도 그 결과를 여는 단계는 다시 묻는다
         CommandContext c3; Counting q3;
         auto f3 = clipCtx(c3, [] { return Read{State::Text, "보고서"}; });
         q3.plans = {"clip.summary|\nfile.copy|@1 > 문서\nopen.file|@2"};
-        handleInput(q3, c3, ".클립보드 요약하고 거기 파일 문서로 복사하고 열어");
+        gated(q3, c3, ".클립보드 요약하고 거기 파일 문서로 복사하고 열어");
         const auto copied = planAfter(q3, c3, c3.tasks.approve(lastId(c3), 0));
         CHECK(copied && f3->runs == 1 && !copied->taskJson.empty() && has(copied->text, "3. 승인 대기") && c3.plan);
         // 자료에서 나온 찾기 결과가 여럿이면 고르기 칸을 거쳐도 연 단계 앞에서 묻는다
         CommandContext c4; Counting q4;
         auto f4 = clipCtx(c4, [] { return Read{State::Text, "둘보고서"}; });
         q4.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};
-        handleInput(q4, c4, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
+        gated(q4, c4, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
         const auto picked = planAfter(q4, c4, c4.tasks.approve(lastId(c4), 1));
         CHECK(picked && f4->runs == 0 && has(picked->text, "3. 승인 대기") && c4.tasks.list().back().external);
     }
@@ -550,7 +557,7 @@ int main() {
     {   // 비고 4: 여러 단계 안의 창 읽기도 읽을 창 이름을 한 줄 보인다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "읽었어.";
         p.plans = {"mute|\nread|지금 창"};
-        const ChatResult r = handleInput(p, ctx, ".음소거하고 지금 창 읽어");
+        const ChatResult r = gated(p, ctx, ".음소거하고 지금 창 읽어");
         CHECK(fake->runs == 2 && has(r.notice, "읽을 창: ") && r.notice.find("읽을 창: ") < r.notice.find("2. ✓"));
     }
 
@@ -571,10 +578,10 @@ int main() {
             CHECK(!r.taskJson.empty() && fake->runs == 0 && p.screens == 0);
             if (r.taskJson.empty() || p.screens) std::printf("  case %s / %s\n", c.in, c.plan);
         }
-        // H6c: 읽는 말이 있으면 계획 안 `read|@1`도 바로 읽는다
+        // H6c: `read|@1`도 시작 전 승인(R6). 승인하면 읽는다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "읽었어.";
         p.plans = {"find.file|보고서\nread|@1"};
-        const ChatResult r = handleInput(p, ctx, ".보고서 찾아서 읽어 줘");
+        const ChatResult r = gated(p, ctx, ".보고서 찾아서 읽어 줘");
         CHECK(r.taskJson.empty() && p.screens == 1);
     }
     {   // 비고 2: `>`만 있는 대상은 입력에 있는 대상이 아니다
@@ -653,8 +660,6 @@ int main() {
                               Case{".지금 창 요약해", "read|지금 창"}, Case{".화면 번역해 줘", "read|지금 창"}, Case{".지금 창 요약 좀", "read|지금 창"}, Case{".요약해 줘", "read|지금 창"},  // D4·D5·D7·D13
                               Case{".클립보드 요약", "clip.summary|"}, Case{".클립보드 번역해 줘", "clip.translate|"},  // D8·D9
                               Case{".복사한 글 번역해 줘", "clip.translate|"}, Case{".복사해 둔 글 요약해 줘", "clip.summary|"},  // D10·D11
-                              Case{".지금 창 읽고 볼륨 줄여 줘", "read|지금 창\nvolume.down|"},  // D12
-                              Case{".지금 창 읽고 거기 파일 문서로 복사하고 새이름으로 바꿔", "read|지금 창\nfile.copy|거기 파일 > 문서"},  // H3(R4 비고 3)
                               Case{".클립보드 영어로 번역해 줘", "clip.translate|영어"}, Case{".지금 창을 읽어 줘", "read|지금 창"}}) {
             CommandContext ctx; Counting p; p.plans = {c.plan}; p.text = "답.";
             auto fake = clipCtx(ctx, [] { return Read{State::Text, "복사한 글"}; });
@@ -675,6 +680,75 @@ int main() {
             CHECK(!r.taskJson.empty() && p.screens == 0);
             if (r.taskJson.empty() || p.screens) std::printf("  ask case %s\n", c.in);
         }
+    }
+
+    // ==== PR #136 R6 (B 판정 7721250520, 사용자 결정 7721343737) ====
+    {   // 결정 1: 한 단계는 입력 전체가 고정 꼴일 때만 바로 한다(조각 판정 없음). F10·비고 1
+        for (const char* in : {".번역하고 저장한 문서 열어 줘", ".요약하고 정리한 파일 열어 줘", ".읽고 난 책 폴더 열어 줘", ".요약, 필요 없어", ".이 화면 읽고 울었어",
+                               ".요약, 복사한 글", ".요약, 번역 중에 뭐가 나아", ".화면 읽어, 라는 명령 있어?", ".지금 창 읽고 볼륨 줄여 줘", ".클립보드 요약하고 거기 주소 열어"}) {
+            CommandContext ctx; Counting p; p.plans = {"read|지금 창"};
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+            const ChatResult r = handleInput(p, ctx, in);
+            CHECK(!r.taskJson.empty() && p.screens == 0 && fake->runs == 0);
+            if (r.taskJson.empty() || p.screens) std::printf("  ask case %s\n", in);
+        }
+        for (const char* in : {"요약, 복사한 글", "지금 창 읽고 볼륨 줄여 줘", "요약하고 싶어"}) CHECK(!fixedRead(Action::Read, in));
+        for (const char* in : {"지금 창 읽어 줘", "요약", "화면 번역해 줘", "지금 창을 영어로 번역해 줘"}) CHECK(fixedRead(Action::Read, in));
+        CHECK(fixedRead(Action::ClipSummary, "복사해 둔 글 요약해 줘") && !fixedRead(Action::ClipSummary, "클립보드 요약하고 거기 주소 열어"));
+    }
+    {   // 결정 2: 여러 단계에 화면·클립보드 읽기가 있으면 늘 시작 전 승인(`@N`·`read|@N` 포함). 승인 칸에 읽을 창 줄, 승인 전 공급자 0
+        struct Case { const char* in; const char* plan; };
+        for (const Case& c : {Case{".지금 창 읽고 볼륨 줄여 줘", "read|지금 창\nvolume.down|"},                        // D12
+                              Case{".음소거하고 클립보드 요약", "mute|\nclip.summary|"},                               // G7
+                              Case{".보고서 찾아서 읽어 줘", "find.file|보고서\nread|@1"},                            // H6c
+                              Case{".지금 창 읽고 거기 파일 문서로 복사하고 새이름으로 바꿔", "read|지금 창\nfile.copy|거기 파일 > 문서"},  // H3
+                              Case{".클립보드 기록 열어 줘", "launch|클립보드 기록\nclip.summary|@1"},                  // F9
+                              Case{".번역해 둔 문서 열어 줘", "open.file|번역해 둔 문서\nread|@1"},
+                              Case{".읽기 자료 폴더 열어 줘", "open.folder|읽기 자료\nread|@1"},
+                              Case{".읽기 전용 파일 찾아 줘", "find.file|읽기 전용\nread|@1"},
+                              Case{".화면 요약하지 말고 보고서 찾아", "find.file|보고서\nread|@1"},
+                              Case{".메모장 켜고 요약해", "launch|메모장\nread|@1"},
+                              Case{".복사한거 어디 있는지 찾아 줘", "find.file|복사한거\nclip.summary|@1"},
+                              Case{".요약", "read|지금 창\nread|지금 창"}, Case{".클립보드 요약", "clip.summary|\nclip.summary|"}}) {  // 입력이 고정 꼴이어도 여러 단계면 묻는다
+            CommandContext ctx; Counting p; p.plans = {c.plan};
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+            const ChatResult r = handleInput(p, ctx, c.in);
+            const bool reads = has(c.plan, "read|");
+            CHECK(!r.taskJson.empty() && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && p.screens == 0 && ctx.plan);
+            CHECK(!reads || (has(r.text, "읽을 창: ") && has(r.taskJson, "읽을 창: ")));
+            if (r.taskJson.empty() || p.screens) std::printf("  gate case %s\n", c.in);
+        }
+        // D12: 승인하면 읽고 남은 단계를 한다
+        CommandContext ctx; Counting p; p.text = "답."; p.plans = {"read|지금 창\nvolume.down|"};
+        auto fake = ctxWith(ctx);
+        handleInput(p, ctx, ".지금 창 읽고 볼륨 줄여 줘");
+        CHECK(p.screens == 0 && fake->runs == 0);
+        const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
+        CHECK(next && next->taskJson.empty() && p.screens == 1 && fake->runs == 2 && !ctx.plan);
+    }
+    {   // 늦은 판정: 승인 칸에 보인 창과 실행 때 맨 앞 창이 다르면 그 단계 앞에서 다시 묻는다
+        struct Moving : FakeExecutor {
+            int reads = 0;
+            Found find(Action a, const std::string& w) override {
+                if (a != Action::Read) return FakeExecutor::find(a, w);
+                ++reads; Found f = FakeExecutor::find(a, "지금 창");
+                if (reads > 1) { f.items[0].title = "메모장"; f.items[0].label = "메모장 (모의)"; f.items[0].pid = 77; }
+                return f;
+            }
+        };
+        CommandContext ctx; auto fake = std::make_shared<Moving>(); ctx.tasks.use(fake); Counting p; p.text = "답.";
+        p.plans = {"launch|메모장\nread|지금 창"};
+        const ChatResult r = handleInput(p, ctx, ".메모장 켜고 지금 창 읽어");
+        CHECK(!r.taskJson.empty() && has(r.text, "읽을 창: 지금 창 (모의)") && fake->runs == 0);
+        const auto mid = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
+        CHECK(mid && !mid->taskJson.empty() && has(mid->text, "2. 승인 대기") && has(mid->taskJson, "메모장 (모의)") && fake->runs == 1 && p.screens == 0);
+        const auto done = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
+        CHECK(done && p.screens == 1 && fake->runs == 2 && !ctx.plan);
+    }
+    {   // 비고 3: "제발요"도 뗀다
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"volume.up|"};
+        const ChatResult r = handleInput(p, ctx, ".볼륨 올리지 마 제발요");
+        CHECK(has(r.text, "부정 명령이라 실행하지 않았어") && p.decides == 0 && fake->runs == 0);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

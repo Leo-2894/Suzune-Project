@@ -190,7 +190,7 @@ inline bool endNegated(const std::string& raw) {
     for (;;) {
         if (!w.empty()) cry(w.back());
         if (!w.empty() && w.back().empty()) { w.pop_back(); continue; }
-        if (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "제발", "please"})) { w.pop_back(); continue; }
+        if (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "제발", "제발요", "please"})) { w.pop_back(); continue; }
         break;
     }
     if (w.empty()) return false;
@@ -321,66 +321,41 @@ inline bool requestForm(Action a, const std::string& input) {
     return false;
 }
 
-// `read|@N`(앞 단계에서 찾은 파일 읽기)의 직접 시킴: 그 동작을 부탁하는 낱말이 입력에 있는가(PR #136 R3·R4 규칙 그대로, 여러 단계의 시작 전 승인에서만 쓴다).
-// 창 읽기는 클립보드·복사·카피 말이 있으면 아니다. `.요약`처럼 끝이 "요약·번역"이어도 부탁이다
-inline bool refReadAsked(Action a, const std::string& input) {
-    std::string in = squash(input);
-    while (!in.empty() && (in.back() == '.' || in.back() == '?' || in.back() == '!' || in.back() == '~')) in.pop_back();
-    const bool asked = hasActionWord(a, in) || (a == Action::Read && (endsWith(in, "요약") || endsWith(in, "번역")));
-    const bool clipish = hasActionWord(Action::ClipSummary, in) || in.find("복사") != std::string::npos || in.find("카피") != std::string::npos;
-    return asked && (a != Action::Read || !clipish);
-}
-
-// 사용자 결정 7720793314(PR #136 R5): `.` 명령에서 모델이 고른 창 읽기·클립보드 읽기는 입력이 고정 문장 꼴일 때만 바로 한다.
-// 입력을 조각으로 나눈다(",", 그리고 "~고"로 끝나는 낱말 뒤). 조각 하나가 통째로 [대상][말][동작]과 같아야 한다. 꼴은 docs/operations/pc-control.md 에 적는다.
-// - 창 읽기: 대상 "지금 창·이 창·현재 창·화면·지금 화면·이 화면"(+을·를), 동작 "읽어·요약·요약해·번역·번역해". 대상 없는 꼴(".요약")은 첫 조각만.
-// - 클립보드 요약·번역: 대상 "클립보드·클립보드 글·클립보드 내용·복사한(복사해 둔) 글·거·내용·문장"(+을·를), 동작 "요약·요약해"/"번역·번역해".
-// - 번역에는 "영어로·한국어로·한글로·일본어로·중국어로"를 넣을 수 있다. 조각 안의 "좀"과 끝의 "줘·주세요·줄래·요"는 뗀다.
-// - 여러 단계의 앞 조각은 "읽고·요약하고·번역하고"도 되지만, 뒤 조각이 "싶·있·계"로 시작하면("요약하고 싶어", "읽고 있어") 아니다.
+// 사용자 결정 7720793314·7721343737(PR #136 R5·R6): `.` 명령에서 모델이 고른 창 읽기·클립보드 읽기는 입력 **전체**가 고정 문장 꼴일 때만 바로 한다.
+// 입력 전체가 [대상][동작]과 같아야 한다(쉼표·"~고"로 나눈 조각으로는 보지 않는다). 여러 단계 계획의 읽기 단계는 이 판정과 상관없이 시작 전에 늘 묻는다(startPlan).
+// - 창 읽기: 대상 "지금 창·이 창·현재 창·화면·지금 화면·이 화면" 또는 없음, 동작 "읽어·요약·요약해·번역·번역해".
+// - 클립보드 요약·번역: 대상 "클립보드·클립보드 글·클립보드 내용·복사한(복사해 둔) 글·거·내용·문장", 동작 "요약·요약해"/"번역·번역해".
+// - 대상 뒤 "을·를", 번역 앞 "영어로·한국어로·한글로·일본어로·중국어로"는 넣을 수 있다. 빈칸, 낱말 "좀", 끝의 `.?!~`와 "줘·주세요·줄래·요"는 뗀다.
+// 꼴은 docs/operations/pc-control.md 에 적는다.
 // shortcut: 꼴 밖의 부탁(".이 글 좀 요약해 줄래")은 승인을 한 번 더 받는다(사용자가 받아들인 비용). 자주 쓰는 꼴이 보이면 여기와 문서에 함께 더한다
 inline bool fixedRead(Action a, const std::string& input) {
-    std::vector<std::vector<std::string>> parts(1);
-    std::string cur;
+    const bool read = a == Action::Read, sum = a == Action::ClipSummary, tr = a == Action::ClipTranslate;
+    if (!read && !sum && !tr) return false;
+    std::string s, cur;
     auto word = [&] {
-        if (!parts.back().size() && parts.size() == 1) cur.erase(0, cur.find_first_not_of('.'));  // 맨 앞 `.`(부른 쪽이 떼지 않은 경우)
-        if (cur.empty()) return;
-        const bool cut = cur.back() == ',';
-        while (!cur.empty() && (cur.back() == ',' || cur.back() == '.' || cur.back() == '?' || cur.back() == '!' || cur.back() == '~')) cur.pop_back();
-        if (!cur.empty() && cur != "좀" && cur != "그리고") parts.back().push_back(cur);
-        if ((cut || endsWith(cur, "고")) && !parts.back().empty()) parts.emplace_back();
+        if (s.empty()) cur.erase(0, cur.find_first_not_of('.'));  // 맨 앞 `.`(부른 쪽이 떼지 않은 경우)
+        if (cur != "좀") s += squash(cur);
         cur.clear();
     };
     for (char c : input) { if (c == ' ' || c == '\t' || c == '\r' || c == '\n') word(); else cur += c; }
     word();
-    if (parts.back().empty()) parts.pop_back();
-    const bool read = a == Action::Read;
-    const bool sum = a == Action::ClipSummary, tr = a == Action::ClipTranslate;
-    if (!read && !sum && !tr) return false;
-    std::vector<std::string> who = read ? std::vector<std::string>{"지금창", "이창", "현재창", "화면", "지금화면", "이화면"}
-                                        : std::vector<std::string>{"클립보드", "클립보드글", "클립보드내용", "복사한글", "복사해둔글", "복사한거", "복사해둔거", "복사한내용", "복사해둔내용", "복사한문장", "복사해둔문장"};
-    for (size_t i = 0; i < parts.size(); ++i) {
-        std::string s;
-        for (const std::string& x : parts[i]) s += squash(x);
-        const bool link = endsWith(s, "고");
-        if (link && (i + 1 == parts.size() || [&] { for (const char* k : {"싶", "있", "계"}) if (parts[i + 1][0].compare(0, 3, k) == 0) return true; return false; }())) continue;
-        for (bool cut = true; cut && !link;) {
-            cut = false;
-            for (const char* t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"}) if (s.size() > 3 && endsWith(s, t)) { s.resize(s.size() - std::string(t).size()); cut = true; break; }
-        }
-        std::vector<std::string> verbs;
-        if (read) verbs = link ? std::vector<std::string>{"읽고", "요약하고", "번역하고"} : std::vector<std::string>{"읽어", "요약", "요약해", "번역", "번역해"};
-        else if (sum) verbs = link ? std::vector<std::string>{"요약하고"} : std::vector<std::string>{"요약", "요약해"};
-        else verbs = link ? std::vector<std::string>{"번역하고"} : std::vector<std::string>{"번역", "번역해"};
-        std::vector<std::string> heads;
-        for (const std::string& h : who) for (const char* j : {"", "을", "를"}) heads.push_back(h + j);
-        if (read && i == 0) heads.push_back("");
-        for (const std::string& h : heads)
-            for (const std::string& v : verbs) {
-                if (s == h + v) return true;
-                if (v.compare(0, 6, "번역") == 0)
-                    for (const char* l : {"영어로", "한국어로", "한글로", "일본어로", "중국어로"}) if (s == h + l + v) return true;
-            }
+    while (!s.empty() && (s.back() == '.' || s.back() == '?' || s.back() == '!' || s.back() == '~')) s.pop_back();
+    for (bool cut = true; cut;) {
+        cut = false;
+        for (const char* t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"}) if (s.size() > 3 && endsWith(s, t)) { s.resize(s.size() - std::string(t).size()); cut = true; break; }
     }
+    const std::vector<std::string> who = read ? std::vector<std::string>{"", "지금창", "이창", "현재창", "화면", "지금화면", "이화면"}
+                                              : std::vector<std::string>{"클립보드", "클립보드글", "클립보드내용", "복사한글", "복사해둔글", "복사한거", "복사해둔거", "복사한내용", "복사해둔내용", "복사한문장", "복사해둔문장"};
+    const std::vector<std::string> verbs = read ? std::vector<std::string>{"읽어", "요약", "요약해", "번역", "번역해"} : sum ? std::vector<std::string>{"요약", "요약해"} : std::vector<std::string>{"번역", "번역해"};
+    for (const std::string& h : who)
+        for (const char* j : {"", "을", "를"}) {
+            if (h.empty() && *j) continue;
+            for (const std::string& v : verbs) {
+                if (s == h + j + v) return true;
+                if (v.compare(0, 6, "번역") == 0)
+                    for (const char* l : {"영어로", "한국어로", "한글로", "일본어로", "중국어로"}) if (s == h + j + l + v) return true;
+            }
+        }
     return false;
 }
 
