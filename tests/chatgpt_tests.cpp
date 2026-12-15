@@ -354,6 +354,19 @@ int main() {
                 web->reply("뭐 했어?");
                 CHECK(sent.size() == 2 && has(sent[1], "그거 열어 줘") && has(sent[1], "작업 제안: launch") && !has(sent[1], "웹비밀88"));
             }
+            {   // Issue #126 범위 3 VO-12: 말 걸기는 요청 1회, 도구·화면·웹 자료 없음, 마지막 항목이 사용자 말이 아니라 developer 지시다. 기억 후보는 버리고, 다음 대화에 (지시, 답)이 이어진다
+                auto talk = fresh();
+                sent.clear(); say = {std::string(answercase::kPlain) + "\n[mem:new] 말 걸기 기억\n[task:launch] 메모장", answercase::kPlain};
+                const unsigned c0 = chatgpt::requestCounter().load();
+                a = talk->talk(proactive::talkPrompt(61));
+                CHECK(a.ok && a.mem.empty() && a.taskName == "launch" && sent.size() == 1 && chatgpt::requestCounter().load() == c0 + 1);  // 작업 줄은 명령 처리 계층(talkReply)이 버린다
+                json::Value tb; CHECK(json::parse(sent[0], tb));
+                const auto& it = tb.get("input")->items;
+                CHECK(!tb.get("tools") && !has(sent[0], "[화면 자료") && !has(sent[0], "[웹 자료") && it.back().str("role") == "developer" && has(it.back().str("content"), "61분"));
+                for (const auto& m : it) CHECK(m.str("role") != "user");
+                talk->reply("응 그냥 일해");
+                CHECK(sent.size() == 2 && has(sent[1], "61분") && has(sent[1], jsonEscape(answercase::kPlain)) && !has(sent[1], "말 걸기 기억"));
+            }
             say = {answercase::kAdmit, answercase::kPlain, answercase::kPlain};
             auto two = fresh(); a = two->reply("너 AI지?");
             CHECK(a.ok && a.text == answercase::kPlain && sent.size() == 2 && a.meta.extraCalls == 1 && has(a.meta.guard, "answer_ai") && a.meta.promptEvalCount == 240 && a.meta.evalCount == 14);

@@ -714,6 +714,12 @@ public:
         SecureZeroMemory(raw.data(), raw.size());
         return r;
     }
+    // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 자리 없이 note 를 개발자 지시로 넣는다. 맥락에는 (지시, 답) 쌍으로 남아 사용자가 답하면 이어진다
+    ChatResult talk(const std::string& note) override {
+        ChatResult r = send(note, {}, std::string(), false, true);
+        r.mem.clear(); r.memNo = 0;
+        return r;
+    }
     ChatResult replyWeb(const std::string& input, const std::string& web) override {
         ChatResult r = send(input, detectPersonaStrip(input), web, true);
         r.mem.clear(); r.memNo = 0;
@@ -807,7 +813,7 @@ private:
         text = printable(text); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }
-    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool web = false) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool web = false, bool talk = false) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         const std::string lang = answerLanguage(language ? language() : std::string());
@@ -830,7 +836,7 @@ private:
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape((web ? kWebNote : kScreenNote) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
-        const std::string tail = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
+        const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
             if (!one.ok) return one;
@@ -847,7 +853,7 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back("user", screen.empty() ? input : input + (web ? kWebMark : kScreenMark)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }  // chat.hpp 와 같다
+            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "developer" : "user", screen.empty() ? input : input + (web ? kWebMark : kScreenMark)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }  // chat.hpp 와 같다
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();

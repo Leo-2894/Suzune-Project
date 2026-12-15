@@ -68,6 +68,9 @@ inline void tellPage(State* st, const std::string& message) { if (st->ready && s
 
 constexpr int kMicHotkeyId = 30;  // 누르고 말하기(Issue #126): 기본 Ctrl+Alt+J(--mic-hotkey). 투명 모드 단축키(Ctrl+Alt+K)·상태 오버레이(Ctrl+Alt+O)와 겹치지 않는다
 constexpr int kListenHotkeyId = 31;  // 호출 대기 켜기·끄기: 기본 Ctrl+Alt+L(--listen-hotkey)
+// 알림·먼저 말 걸기를 묻는 간격. 창을 최소화하거나 가리면 화면의 setInterval 이 1분까지 늦춰질 수 있어(PR #132 R1 F2), 창의 타이머가 화면을 깨운다
+constexpr UINT_PTR kTalkTimerId = 40;
+constexpr UINT kTalkPollMs = 5000;
 
 // 호출되면 창이 앞으로 나온다: 투명 모드면 아바타·입력창을 함께, 아니면 최소화를 풀고 다른 창 위로(VO-07).
 // 다른 앱을 쓰는 중에는 Windows 가 포커스 이동을 막을 수 있어, 포커스와 따로 창 순서를 올린다.
@@ -118,7 +121,10 @@ inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 tellPage(st, "listen:call:" + request);
             }
             return 0;
-        case WM_TIMER: if (st && w == fmwin::kTimerId) { st->fm.place(); return 0; } break;
+        case WM_TIMER:
+            if (st && w == fmwin::kTimerId) { st->fm.place(); return 0; }
+            if (st && w == kTalkTimerId) { tellPage(st, "talk:poll"); return 0; }
+            break;
         case WM_DPICHANGED: case WM_DISPLAYCHANGE: case WM_SETTINGCHANGE: if (st) st->fm.place(); break;
         // 투명 모드에서 입력창을 누르거나 작업 표시줄에서 고르면 나머지 두 창도 함께 앞으로 온다(활성화가 끝난 뒤에 올린다).
         case WM_ACTIVATE:
@@ -145,6 +151,7 @@ inline bool run(const Options& opt, std::string& reason) {
     st.hwnd = CreateWindowExW(0, wc.lpszClassName, L"Suzune", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 800, nullptr, nullptr, wc.hInstance, &st);
     if (!st.hwnd) { reason = "창 만들기 실패"; return false; }
     if (opt.created) opt.created(st.hwnd);
+    SetTimer(st.hwnd, kTalkTimerId, kTalkPollMs, nullptr);  // 화면이 뜨기 전에는 tellPage 가 버린다
     // 음성 입력·호출 대기 단축키: 등록한 조합 또는 못 한 이유를 상태로 넘긴다(화면의 안내 줄과 단추 이름이 실제와 맞는다)
     registerKey(st.hwnd, kMicHotkeyId, opt.micHotkey, opt.mic, "음성 입력", voiceinput::micHotkeyNote);
     registerKey(st.hwnd, kListenHotkeyId, opt.listenHotkey, opt.listenKey, "호출 대기", voiceinput::listenHotkeyNote);

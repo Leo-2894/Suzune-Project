@@ -40,6 +40,7 @@ inline const std::vector<Command>& commandTable() {
         {"/test", {"/테스트"}, "임시 대화·기억 모드.", false, "임시 대화·기억 모드는 아직 만들지 않았어. 별도 작업으로 예정이야."},
         {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). MIC 단추나 음성 입력 단축키(기본 Ctrl+Alt+J)와 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
         {"/listen", {"/호출"}, "이름 불러 호출하기(호출 대기)를 켜고 꺼: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`. 켜 둔 동안 마이크를 듣지만 소리와 받아쓴 글은 이 PC 안에서 이름 비교에만 쓰고 바로 버려. 단축키 기본 Ctrl+Alt+L.", true, ""},
+        {"/remind", {"/알림"}, "맞춘 알림 목록을 보여 줘. 알림은 대화로 부탁해(예: \"10분 뒤에 알려줘\", 하루 안의 한 번짜리만). 지우기와 먼저 말 걸기(기본 꺼짐) 설정은 위의 '알림' 단추야. 앱을 끄면 알림은 사라져.", true, ""},
         {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
@@ -132,6 +133,10 @@ struct CommandContext {
     bool restarting = false;  // 다시 시작하기로 했다(mu 로 보호). 더 입력을 받지 않는다
     pc::TaskBook tasks;       // PC 작업과 승인(Issue #121). 실행기(tasks.use)는 서버 시작 전에 한 번 넣는다. 기본은 아무 동작도 하지 않는다
     std::vector<std::string> sources;  // 이 실행의 웹 검색이 받은 출처 주소(mu 로 보호). 화면은 이 목록의 주소만 열 수 있다
+    // 먼저 말 걸기(Issue #126 범위 3). 알림 목록은 메모리에만 있다(앱을 끄면 사라진다)
+    proactive::Book reminders;        // mu 로 보호
+    std::function<proactive::Clock()> clock = proactive::wallClock;
+    long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
 };
 
 constexpr size_t kMaxKeptSources = 100;  // 열 수 있게 기억해 두는 출처 주소 상한(오래된 것부터 버린다)
@@ -303,6 +308,14 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body);
 inline bool answersWithMaterial(const pc::Task& t);
+// 모델 답이 나간 대화(일반 대화, 자료 답, 말 걸기)를 기록하는 공통 지점. 말 걸기 시간도 여기서 다시 센다(PR #132 R1 F3). ctx.mu 를 잡고 부른다
+inline void keepTurn(CommandContext& ctx, Turn&& turn, const ChatResult& r) {
+    ctx.lastChat = ctx.clock().now;
+    ctx.turns.push_back(std::move(turn));
+    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
+    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
+    else ctx.tokens.add(r.meta);
+}
 // 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
 constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
@@ -343,9 +356,19 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (cmd.kind == dot::Kind::Command) return dotCommand(provider, ctx, cmd.body);
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         ChatResult r = handleChat(provider, sent);
+        const proactive::Clock clk = ctx.clock();
+        if (r.ok && !r.remind.empty()) {  // 알림 줄(Issue #126 범위 3): 이 대화 호출의 답에서만 만든다. 호출을 늘리지 않는다
+            const proactive::Line l = proactive::takeLine(r.remind, clk.now, clk.secOfDay);
+            unsigned id = 0;
+            if (l.valid) { std::lock_guard<std::mutex> lk(ctx.mu); id = ctx.reminders.add(l.due, l.text, l.ja); }
+            r.notice = id ? "알림을 " + proactive::hhmm(l.due, clk) + "에 맞췄어: " + l.text + " (앱을 끄면 사라져. 목록에서 지울 수 있어.)"
+                     : l.valid ? std::string("알림은 ") + std::to_string(proactive::kMaxReminders) + "개까지야. 목록에서 지운 뒤 다시 부탁해 줘."
+                               : std::string("알림을 맞추지 못했어. 하루 안의 한 번짜리 알림만 돼.");
+        }
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
-            r.notice = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
+            const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
+            r.notice = saved + (saved.empty() || r.notice.empty() ? "" : "\n") + r.notice;
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
                 const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t);
@@ -360,10 +383,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
             std::lock_guard<std::mutex> lk(ctx.mu);
-            ctx.turns.push_back(std::move(turn));
-            if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
-            if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
-            else ctx.tokens.add(r.meta);
+            keepTurn(ctx, std::move(turn), r);
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
             ChatResult w = materialReply(provider, ctx, searched);
@@ -491,10 +511,33 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
     if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
-    ctx.turns.push_back(std::move(turn));
-    if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
-    if (!r.ok) ctx.lastError = r.meta.time + ": " + r.text;
-    else ctx.tokens.add(r.meta);
+    keepTurn(ctx, std::move(turn), r);
+    return stopped(r);
+}
+
+// 먼저 말 걸기(Issue #126 범위 3) 호출 한 번: 사용자 말 없이 지시만 넣고, 화면·웹 자료는 붙이지 않는다.
+// 이 답의 작업 제안·기억·알림 줄은 버린다(말 걸기에서는 PC 작업도 자동 기억도 만들지 않는다). 사용자가 답하면 평소 대화로 이어진다.
+inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long long idleMinutes) {
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
+        ++ctx.waiting;
+    }
+    struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
+    if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
+    const unsigned ticket = ctx.dub.cancel();
+    ChatResult r;
+    try { r = provider.talk(proactive::talkPrompt(idleMinutes)); }
+    catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
+    r.mem.clear(); r.memNo = 0; r.taskName.clear(); r.taskWords.clear(); r.remind.clear();
+    if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
+    r.meta.time = ctx.now();
+    Turn turn{"[먼저 말 걸기: " + std::to_string(idleMinutes) + "분 조용함]", r.ok, r.text, r.meta, r.meta.time};
+    if (r.ok && r.scened) splitScene(r);
+    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
+    turn.dub = r.dub;
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    keepTurn(ctx, std::move(turn), r);
     return stopped(r);
 }
 
@@ -512,6 +555,12 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
     };
     if (n == "/help") return sys(helpText(avatarLine() + "\n- " + dubLine() + "\n- " + memoryNotice(ctx.memory.view().state)));
     if (n == "/cm") return sys(cmText(avatarLine() + "\n" + dubLine() + "\n" + memoryNotice(ctx.memory.view().state)));
+    if (n == "/remind") {
+        const proactive::Clock clk = ctx.clock();
+        std::string s = "맞춘 알림";
+        { std::lock_guard<std::mutex> lk(ctx.mu); for (const auto& r : ctx.reminders.list()) s += "\n- " + proactive::hhmm(r.due, clk) + " " + r.text; if (ctx.reminders.list().empty()) s += ": 없어"; }
+        return sys(s + "\n(앱을 끄면 사라져. 지우기와 먼저 말 걸기 설정은 '알림' 단추에서 해.)");
+    }
     if (n == "/mem") {
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);
         std::istringstream in(input); std::string name, action, number, extra; in >> name >> action >> number >> extra;
