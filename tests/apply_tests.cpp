@@ -259,6 +259,10 @@ int main() {
         for (const char* k : {"사용자: .크롬 켜 봐\n결과: 크롬을 열었어.", "사용자: 오늘 바쁘네\n", "a.txt를 문서로 못 옮겼어.", "창 닫기는 하지 않았어.", "사용자: 메모장 닫아 줘\n결과: 메모장 창을 닫았어."}) if (!has(e, k)) { std::printf("앞 차례에 없음: %s\n%s\n", k, e.c_str()); ++failures; }
         const std::string n = a.next(); CHECK(has(n, "오늘 바쁘네") && has(n, "크롬을 열었어."));  // 대화 맥락에도 있다
         for (const char* bad : {"그냥 글", "말 → launch|크롬", ".말 → fly|크롬 → 성공", " → 대화", ".볼륨 30 → volume.set|30 → 취소", ".메모 → file.new|문서 > 메모.exe → 성공"}) { App x; CHECK(!evaldesk::feed(x.model, x.ctx, *x.desk, bad).empty()); }
+        for (const char* app : {"크롬", "엑셀", "디스코드", "스팀", "줌", "처음보는앱"}) {  // 기대 칸의 앱을 더해도 후보는 하나다
+            App x; x.desk->base->add(app); const pc::Found f = x.desk->find(Action::Launch, app);
+            if (f.fail != pc::Failure::None || f.items.size() != 1) { std::printf("후보 %zu: %s\n", f.items.size(), app); ++failures; }
+        }
         // 명세의 거절은 실제 실행기의 검사 함수가 한다
         auto fail = [](const char* act, const char* w) { App x; return x.desk->find(pc::actionOf(act), w).fail; };
         using pc::Failure;

@@ -28,7 +28,8 @@ struct Base : pc::Executor {  // 앱 시작·창·읽기·검색
         for (const char* n : {"Google Chrome", "Microsoft Edge", "네이버 웨일", "Firefox", "메모장", "계산기", "그림판", "탐색기", "설정", "작업 관리자", "Word", "Excel", "PowerPoint", "Outlook", "한글", "Visual Studio Code",
                               "Discord", "디스코드", "카카오톡", "Steam", "스팀", "Spotify", "스포티파이", "멜론", "Zoom", "줌", "Microsoft Teams", "팟플레이어", "캡처 도구", "사진", "시계"}) add(n);
     }
-    void add(const std::string& n) { apps.push_back({n, pcwin::wide("dry:" + n), L"", true}); }
+    void add(const std::string& n) { if (find(pc::Action::Launch, n).fail == pc::Failure::None) return;  // "크롬"과 "Google Chrome"처럼 같은 앱을 둘로 넣으면 후보 여럿으로 묻는다
+        apps.push_back({n, pcwin::wide("dry:" + n), L"", true}); }
     bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }
     pc::Found find(pc::Action a, const std::string& w) override {
         if (a == pc::Action::Launch) return pcwin::launchTargets(w, apps, [](const std::wstring&) { return false; });
