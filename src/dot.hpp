@@ -182,7 +182,7 @@ inline std::string instruction(const std::string& today = {}) {
     }
     if (!today.empty()) s += "Today is " + today + ".\n";
     return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
-               "복사한 글 영어로 번역 =>\nclip.translate|\n3시에 회의 알려줘 =>\nremind.add|3:00 > 회의 > 会議\n평일 아침 8시에 약 먹으라고 알려줘 =>\nremind.add|weekday am 8:00 > 약 먹기 > 薬を飲む\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해";
+               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해";
 }
 
 }  // namespace dot
