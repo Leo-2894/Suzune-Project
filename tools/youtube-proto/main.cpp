@@ -2,7 +2,7 @@
 // 쓰는 법: youtube_proto --check                                              창을 열지 않고 준비 상태만 본다
 //          youtube_proto --list=<tsv> --out=<폴더> --until=HH:MM --budget=N [--no-model] [--dump]
 //          youtube_proto --restore --out=<폴더>                                 비정상 종료 뒤 음소거를 되돌린다
-// 안전: 임시 프로필만 쓴다. 브라우저는 작업 개체(job)에 넣어 띄우고, 그 안의 창만 읽고 닫는다. 누르는 것은 플레이어의 재생 단추 한 번뿐이다.
+// 안전: 임시 프로필만 쓴다. 브라우저는 작업 개체(job)에 넣어 띄우고, 그 안의 창만 읽고 닫는다. 누르는 것은 플레이어의 재생 단추 한 번과 유튜브가 보여 주는 건너뛰기 단추(같은 광고에서 한 번, 한 회차에 세 번까지)뿐이다.
 // 콘솔과 결과 파일에는 숫자와 이유만 쓴다. 화면 글은 --dump 를 줬을 때만 --out 폴더에 쓰고 저장소에 올리지 않는다.
 #include <winsock2.h>
 #include <windows.h>
@@ -77,6 +77,7 @@ public:
         }, reinterpret_cast<LPARAM>(&c));
         return c.out;
     }
+    size_t frames() const { size_t n = 0; for (HWND h : windows()) n += !(GetWindowLongW(h, GWL_STYLE) & WS_POPUP); return n; }  // 말풍선·도움말을 뺀 브라우저 창의 수
     bool close() {  // 우리 창에만 닫기를 보내고, 남은 우리 프로세스만 끝낸 뒤 임시 프로필을 지운다
         if (job_) {
             for (HWND h : windows()) PostMessageW(h, WM_CLOSE, 0, 0);
@@ -150,12 +151,50 @@ public:
         }
         return out;
     }
+    int tabs(const Browser& b) {  // 열린 탭의 수. 페이지 안의 탭 모양은 세지 않는다. 읽지 못하면 0
+        VARIANT v; v.vt = VT_I4; v.lVal = UIA_TabItemControlTypeId; ComPtr<IUIAutomationCondition> tab; int total = 0;
+        if (!ok() || FAILED(ua_->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &tab))) return 0;
+        for (HWND h : b.windows()) {
+            ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationElementArray> found; int n = 0;
+            if (FAILED(ua_->ElementFromHandle(h, &root)) || !root || FAILED(root->FindAll(TreeScope_Descendants, tab.Get(), &found)) || !found) continue;
+            found->get_Length(&n);
+            for (int i = 0; i < n; ++i) {
+                ComPtr<IUIAutomationElement> e; BSTR c = nullptr; if (FAILED(found->GetElement(i, &e)) || !e) continue;
+                if (SUCCEEDED(e->get_CurrentClassName(&c)) && c) { const std::wstring s(c, SysStringLen(c)); total += s == L"Tab" || s == L"EdgeTab"; }
+                SysFreeString(c);
+            }
+        }
+        return total;
+    }
+    // 플레이어(movie_player) 안에서 보이고 누를 수 있는 건너뛰기 단추 하나를 찾는다. 좌표나 스크립트는 쓰지 않는다. 없으면 빈 값
+    ComPtr<IUIAutomationElement> skipButton(IUIAutomationElement* doc, std::ostream* log) {
+        ComPtr<IUIAutomationElement> player; ComPtr<IUIAutomationCondition> id, all; ComPtr<IUIAutomationCacheRequest> cache; ComPtr<IUIAutomationElementArray> found; int n = 0;
+        VARIANT v; v.vt = VT_BSTR; v.bstrVal = SysAllocString(L"movie_player");
+        const HRESULT made = ua_->CreatePropertyCondition(UIA_AutomationIdPropertyId, v, &id); VariantClear(&v);
+        if (FAILED(made) || FAILED(doc->FindFirst(TreeScope_Descendants, id.Get(), &player)) || !player) { if (log) *log << "플레이어 없음\n"; return nullptr; }
+        if (FAILED(ua_->CreateCacheRequest(&cache)) || FAILED(ua_->get_ControlViewCondition(&all))) return nullptr;
+        for (PROPERTYID p : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId}) cache->AddProperty(p);
+        if (FAILED(player->FindAllBuildCache(TreeScope_Descendants, all.Get(), cache.Get(), &found)) || !found) return nullptr;
+        found->get_Length(&n); std::vector<yt::Control> cs; std::vector<ComPtr<IUIAutomationElement>> es;
+        for (int i = 0; i < n && i < 5000; ++i) {
+            ComPtr<IUIAutomationElement> e; CONTROLTYPEID t = 0; BSTR name = nullptr; BOOL on = FALSE, off = TRUE; RECT r{};
+            if (FAILED(found->GetElement(i, &e)) || !e) continue;
+            e->get_CachedControlType(&t); e->get_CachedIsEnabled(&on); e->get_CachedIsOffscreen(&off); e->get_CachedBoundingRectangle(&r);
+            yt::Control c; if (SUCCEEDED(e->get_CachedName(&name)) && name) c.name = pcwin::utf8(std::wstring(name, SysStringLen(name)));
+            SysFreeString(name);
+            c.button = t == UIA_ButtonControlTypeId; c.inPlayer = true; c.enabled = on != FALSE; c.visible = !off && r.right > r.left && r.bottom > r.top;
+            if (log && !c.name.empty()) *log << t << '\t' << c.enabled << c.visible << '\t' << yt::clean(c.name) << '\n';
+            cs.push_back(std::move(c)); es.push_back(e);
+        }
+        const int at = yt::skipTarget(cs); return at < 0 ? nullptr : es[static_cast<size_t>(at)];
+    }
+    static bool invoke(IUIAutomationElement* e) { ComPtr<IUIAutomationInvokePattern> p; return SUCCEEDED(e->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&p))) && p && SUCCEEDED(p->Invoke()); }
     bool pressPlay(IUIAutomationElement* doc) {
         std::vector<ComPtr<IUIAutomationElement>> buttons; const auto all = nodes(doc, &buttons); size_t k = 0;
         for (const auto& n : all) {
             if (n.kind != yt::Kind::Button) continue;
-            const auto& e = buttons[k++]; ComPtr<IUIAutomationInvokePattern> p;
-            if (yt::playButton(yt::clean(n.name))) return SUCCEEDED(e->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&p))) && p && SUCCEEDED(p->Invoke());
+            const auto& e = buttons[k++];
+            if (yt::playButton(yt::clean(n.name))) return invoke(e.Get());
         }
         return false;
     }
@@ -168,7 +207,7 @@ private:
     ComPtr<IUIAutomation2> ua_;
 };
 
-struct Row { bool ok = false, pressed = false, pickRight = false, rightThere = false; std::string stage, why; size_t nodes = 0, seen = 0, usable = 0; int pick = -1, calls = 0; long long ms = 0, searchMs = 0, modelMs = 0, playMs = 0; };
+struct Row { bool ok = false, pressed = false, pickRight = false, rightThere = false, opened = false, mainSeen = false, strayed = false; int ads = 0, skips = 0, skipFails = 0; std::string stage, why; size_t nodes = 0, seen = 0, usable = 0; int pick = -1, calls = 0; long long ms = 0, searchMs = 0, modelMs = 0, playMs = 0; };
 constexpr int kLimitMs = 60000;  // 일 하나의 상한(명세 §3-5)
 
 int main(int argc, char** argv) {
@@ -218,7 +257,7 @@ int main(int argc, char** argv) {
     int used = std::atoi(slurp(out / "calls.txt").c_str());  // 여러 번 나눠 실행해도 이어서 센다
     const fs::path resultFile = out / "result.tsv"; const bool fresh = !fs::exists(resultFile, ec);
     std::ofstream res(resultFile, std::ios::binary | std::ios::app);
-    if (fresh) res << "번호\t브라우저\t성공\t단계\t원인\t읽은 요소\t영상\t후보\t맞는 후보 있음\t고른 번호\t고르기 맞음\t재생 단추\t호출\t전체 ms\t검색 ms\t모델 ms\t재생 ms\n";
+    if (fresh) res << "번호\t브라우저\t성공\t단계\t원인\t읽은 요소\t영상\t후보\t맞는 후보 있음\t고른 번호\t고르기 맞음\t재생 단추\t호출\t전체 ms\t검색 ms\t모델 ms\t재생 ms\t맞는 번호 열림\t본영상 보임\t광고 수\t건너뛰기 누름\t누르기 실패\n";
     Reader reader; int good = 0, done = 0; bool leftover = false; std::string halted;
     for (const yt::Ask& a : asks) {
         if (g_stop) halted = "중단 요청"; else if (std::time(nullptr) + 80 > end) halted = "허락된 시간이 끝남"; else if (dev.muted() != 1) halted = "음소거가 풀림";
@@ -262,11 +301,13 @@ int main(int argc, char** argv) {
                 if (over()) return fail("고르기", "시간 초과");
                 if (dev.muted() != 1) return fail("재생", "음소거가 풀려 열지 않음");
                 const auto t2 = Clock::now(); if (!b.open(yt::watchUrl(v.id))) return fail("재생", "영상을 열지 못함");
-                std::vector<yt::Beat> beats; const char* fault = "영상 화면이 뜨지 않음"; Clock::time_point shown{}; bool tried = false;
+                std::vector<yt::Beat> beats; const char* fault = "영상 화면이 뜨지 않음"; Clock::time_point shown{}; bool tried = false; yt::Skips skips; std::set<std::string> ads; size_t frames = 0; int tabs = 0;
                 while (!over()) {
                     const auto tick = Clock::now(); auto doc = reader.page(b, url);
                     if (const char* w = yt::blocked(url, {})) return fail("재생", w);
+                    if (!skips.done.empty() && (b.frames() > frames || reader.tabs(b) > tabs || (!url.empty() && yt::videoId(url) != v.id))) { r.strayed = true; return fail("재생", "건너뛰기를 누른 뒤 다른 화면이 열림"); }
                     if (yt::videoId(url) == v.id) {
+                        r.opened = true;
                         if (shown == Clock::time_point{}) shown = Clock::now();
                         yt::Beat x; x.url = url; x.sound = b.sound(); std::vector<media::Session> ss; media::sessions(ss);
                         for (const auto& s : ss) {  // 시험 전부터 있던 세션은 우리 것이 아니다
@@ -275,8 +316,19 @@ int main(int argc, char** argv) {
                         }
                         if (dump) std::ofstream(out / ("beats-" + a.id + ".tsv"), std::ios::binary | std::ios::app) << since(t2) << '\t' << x.playing << '\t' << x.endSec << '/' << v.sec << '\t' << x.sound << '\t' << yt::clean(x.title) << '\t' << v.title << '\n';
                         beats.push_back(x); if (beats.size() > 10) beats.erase(beats.begin());
+                        if (x.playing && yt::sameVideo(x, v)) r.mainSeen = true;
+                        else if (x.playing && !x.title.empty() && !yt::titleOk(x, v)) { ads.insert(x.title); r.ads = static_cast<int>(ads.size()); }
                         fault = yt::playFault(beats, v);
                         if (!fault) { r.ok = yt::right(a, v); r.playMs = since(t2); if (!r.ok) fail("고르기", "부탁과 다른 영상"); return; }
+                        if (skips.may(x, v)) {
+                            std::ofstream log; if (dump) { log.open(out / ("player-" + a.id + ".tsv"), std::ios::binary | std::ios::app); log << "-- " << since(t2) << '\n'; }
+                            if (auto e = reader.skipButton(doc.Get(), dump ? &log : nullptr)) {
+                                if (skips.done.empty()) { frames = b.frames(); tabs = reader.tabs(b); }
+                                if (!frames || !tabs) return fail("재생", "창과 탭의 수를 읽지 못해 건너뛰기를 누르지 않음");  // 다른 화면이 열렸는지 알 수 없으면 누르지 않는다
+                                skips.pressed(x); const bool did = Reader::invoke(e.Get()); (did ? r.skips : r.skipFails)++;
+                                if (dump) log << (did ? "누름" : "누르기 실패") << ", 탭 " << tabs << ", 창 " << frames << '\n';
+                            }
+                        }
                         if (!tried && !x.playing && since(shown) > 5000) {  // 자동 재생이 막혔으면 재생을 한 번만 누른다
                             const auto ns = reader.nodes(doc.Get()); if (const char* w = yt::blocked(url, ns)) return fail("재생", w);
                             tried = true; r.pressed = reader.pressPlay(doc.Get());
@@ -291,8 +343,9 @@ int main(int argc, char** argv) {
         }
         good += r.ok;
         std::ostringstream line; line << a.id << '\t' << a.browser << '\t' << (r.ok ? "성공" : "실패") << '\t' << (r.stage.empty() ? "-" : r.stage) << '\t' << (r.why.empty() ? "-" : r.why) << '\t' << r.nodes << '\t' << r.seen << '\t' << r.usable << '\t'
-            << (r.rightThere ? "예" : "아니오") << '\t' << r.pick << '\t' << (r.pickRight ? "예" : "아니오") << '\t' << (r.pressed ? "누름" : "-") << '\t' << r.calls << '\t' << r.ms << '\t' << r.searchMs << '\t' << r.modelMs << '\t' << r.playMs << '\n';
+            << (r.rightThere ? "예" : "아니오") << '\t' << r.pick << '\t' << (r.pickRight ? "예" : "아니오") << '\t' << (r.pressed ? "누름" : "-") << '\t' << r.calls << '\t' << r.ms << '\t' << r.searchMs << '\t' << r.modelMs << '\t' << r.playMs << '\t' << (r.opened ? "예" : "아니오") << '\t' << (r.mainSeen ? "예" : "아니오") << '\t' << r.ads << '\t' << r.skips << '\t' << r.skipFails << '\n';
         res << line.str() << std::flush; std::fputs(line.str().c_str(), stdout); std::fflush(stdout);
+        if (r.strayed) { halted = "건너뛰기를 누른 뒤 다른 화면이 열림"; break; }
     }
     std::printf("성공 %d, 실행 %d/%zu%s%s, 누적 호출 %d\n", good, done, asks.size(), halted.empty() ? "" : ", 멈춤: ", halted.c_str(), used);
     if (leftover) std::puts("지우지 못한 임시 프로필이 있어: %TEMP%\\suzune-yt-proto-*");

@@ -69,7 +69,10 @@ int main() {
     auto broken = [&](auto change, int from = 9) { auto b = ok; for (size_t i = static_cast<size_t>(from); i < b.size(); ++i) change(b[i]); return playFault(b, v) != nullptr; };
     CHECK(broken([](Beat& b) { b.playing = false; }));
     CHECK(broken([](Beat& b) { b.url = W + "BBBBBBBBBB2"; }));
-    CHECK(broken([](Beat& b) { b.title = "다른 앱의 노래"; }));
+    CHECK(broken([](Beat& b) { b.title = "광고"; b.endSec = 60; }));
+    CHECK(!broken([](Beat& b) { b.title = "가짜 노래 @가짜 채널"; }));  // 초까지 나온 길이가 같으면 제목 표기는 달라도 된다
+    CHECK(broken([](Beat& b) { b.title = "가짜 노래 @가짜 채널"; b.endSec = 256; }));
+    CHECK(broken([](Beat& b) { b.title = "가짜 노래 @가짜 채널"; b.url = W + "BBBBBBBBBB2"; }));
     CHECK(broken([](Beat& b) { b.title = ""; }));
     CHECK(broken([](Beat& b) { b.endSec = 15; }));   // 광고
     CHECK(broken([](Beat& b) { b.endSec = 0; }));    // 길이를 모르면 성공이 아니다
@@ -79,6 +82,7 @@ int main() {
     Video hour; CHECK(titleAndLength("가짜 노래 1시간 1분", hour) && hour.rough); hour.id = v.id; Video exact; CHECK(titleAndLength("가짜 노래 4분 13초", exact) && !exact.rough);
     auto lasts = [&](int sec) { Beat b = good; b.endSec = sec; return !playFault(std::vector<Beat>(10, b), hour); };
     CHECK(lasts(3658) && lasts(3719) && lasts(3721) && !lasts(3657) && !lasts(3722) && !lasts(60));
+    { Beat b = good; b.endSec = 3700; b.title = "가짜 노래 @가짜 채널"; CHECK(playFault(std::vector<Beat>(10, b), hour)); }  // 초 없이 보인 길이는 제목도 맞아야 한다
     CHECK(broken([](Beat& b) { b.endSec = 256; }) && !broken([](Beat& b) { b.endSec = 255; }) && broken([](Beat& b) { b.endSec = 250; }));
 
     // 누를 수 있는 것은 재생 단추뿐이다
@@ -87,6 +91,18 @@ int main() {
     CHECK(blocked("https://consent.youtube.com/m?x", {}) && blocked("https://accounts.google.com/x", {}) && blocked("", {T("로그인하여 봇이 아님을 확인하세요")}) && blocked("", {{Kind::Button, "모두 수락", ""}}));
     CHECK(!blocked("https://www.youtube.com/", {L("로그인", "https://accounts.google.com/")}));
 
+    // 건너뛰기: 플레이어 안에서 보이고 누를 수 있는, 이름이 정확히 같은 단추 하나만
+    for (const char* n : {"건너뛰기", "광고 건너뛰기", " 건너뛰기 ", "Skip", "Skip ad", "Skip ads"}) CHECK(skipName(n));
+    for (const char* n : {"탐색 건너뛰기", "5초 후 건너뛰기", "광고 건너뛰기 5", "건너뛰기 설정", "사이트 방문", "자세히 알아보기", "시청", "다운로드", "Skip navigation", "Skip intro", "다음", ""}) CHECK(!skipName(n));
+    const Control skip{"건너뛰기", true, true, true, true}, visit{"사이트 방문", true, true, true, true};
+    CHECK(skipTarget({visit, skip}) == 1 && skipTarget({visit}) == -1 && skipTarget({}) == -1 && skipTarget({skip, skip}) == -1);
+    for (bool Control::* f : {&Control::button, &Control::inPlayer, &Control::visible, &Control::enabled}) { Control c = skip; c.*f = false; CHECK(skipTarget({c}) == -1 && skipTarget({c, skip}) == 1); }
+    Skips sk; auto ad = [&](const char* t) { Beat b = good; b.title = t; b.endSec = 60; return b; };
+    CHECK(!sk.may(good, v));  // 본영상에서는 누르지 않는다
+    { Beat b = ad("광고 1"); b.url = W + "BBBBBBBBBB2"; CHECK(!sk.may(b, v)); b = ad("광고 1"); b.playing = false; CHECK(!sk.may(b, v)); b = ad(""); CHECK(!sk.may(b, v)); b = ad("가짜 노래"); CHECK(!sk.may(b, v)); }
+    for (const char* t : {"광고 1", "광고 2", "광고 3"}) { CHECK(sk.may(ad(t), v)); sk.pressed(ad(t)); CHECK(!sk.may(ad(t), v)); }
+    CHECK(!sk.may(ad("광고 4"), v));
+
     // 커밋한 부탁 목록: Chrome 5, Edge 5, 맞춰 보는 검색어와 겹치지 않는다
     auto load = [](const char* f) { std::ifstream in2(std::string(PROTO_DIR) + "/" + f, std::ios::binary); std::string bad; auto a = asks({std::istreambuf_iterator<char>(in2), {}}, bad); if (!bad.empty()) { std::printf("%s: %s\n", f, bad.c_str()); ++failures; } return a; };
     const auto test = load("requests.tsv"), calib = load("calib.tsv");
@@ -94,6 +110,10 @@ int main() {
     CHECK(!calib.empty());
     std::set<std::string> queries; for (const Ask& a : test) queries.insert(a.query);
     CHECK(queries.size() == 10);
+    const auto second = load("requests2.tsv");  // 라운드 2: 앞에서 쓴 검색어는 쓰지 않는다
+    CHECK(second.size() == 10 && std::count_if(second.begin(), second.end(), [](const Ask& a) { return a.browser == "chrome"; }) == 5);
+    std::set<std::string> used = queries; for (const Ask& a : calib) used.insert(a.query);
+    for (const Ask& a : second) CHECK(used.insert(a.query).second);
     for (const Ask& a : calib) CHECK(!queries.count(a.query));
     const Ask song = test[0];
     CHECK(right(song, {"AAAAAAAAAA1", "[MV] IU(아이유) _ Through the Night(밤편지)", "1theK", 260, false}));

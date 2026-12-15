@@ -162,19 +162,44 @@ inline bool right(const Ask& a, const Video& v) {  // 부탁에 맞는 영상인
 
 // ---- 재생 확인 ----
 struct Beat { std::string url, title; bool playing = false; int endSec = 0; float sound = 0; };  // 0.5초마다 한 번 본 상태. sound 는 시험이 연 브라우저 프로세스의 소리 크기
+inline bool lengthOk(const Beat& x, const Video& v) { return x.endSec > 0 && x.endSec >= v.sec - 2 && x.endSec <= v.sec + (v.rough ? 59 : 0) + 2; }
+inline bool titleOk(const Beat& x, const Video& v) { const std::string t = clean(x.title); return !t.empty() && clean(v.title).find(t) != std::string::npos; }
+inline bool sameVideo(const Beat& x, const Video& v) {  // 번호가 같고 초까지 나온 길이가 같으면 제목 표기는 달라도 된다. 초 없이 보인 길이는 제목도 맞아야 한다
+    return videoId(x.url) == v.id && !clean(x.title).empty() && lengthOk(x, v) && (!v.rough || titleOk(x, v));
+}
 inline const char* playFault(const std::vector<Beat>& b, const Video& v) {  // 맞으면 nullptr, 아니면 이유
     if (b.size() < 10) return "관찰 시간이 모자람";
     int loud = 0;
     for (const Beat& x : b) {
         if (videoId(x.url) != v.id) return "열린 영상 번호가 다름";
         if (!x.playing) return "재생 중이 아님";
-        const std::string t = clean(x.title);
-        if (t.empty() || clean(v.title).find(t) == std::string::npos) return "미디어 세션의 제목이 다름";
-        if (x.endSec <= 0 || x.endSec < v.sec - 2 || x.endSec > v.sec + (v.rough ? 59 : 0) + 2) return "미디어 세션의 길이가 다름(광고일 수 있음)";
+        if (!sameVideo(x, v)) return lengthOk(x, v) ? "미디어 세션의 제목이 다름" : "미디어 세션의 길이가 다름(광고일 수 있음)";
         loud += x.sound > 0.0001f;
     }
     return loud >= 3 ? nullptr : "브라우저에서 소리 신호가 없음";
 }
+
+// ---- 광고 건너뛰기(사용자 결정 7744568195) ----
+struct Control { std::string name; bool button = false, inPlayer = false, visible = false, enabled = false; };
+inline bool skipName(const std::string& name) {  // 글 전체가 정확히 같을 때만. "탐색 건너뛰기", "5초 후 건너뛰기", "사이트 방문"은 아니다
+    const std::string n = clean(name);
+    for (const char* s : {"건너뛰기", "광고 건너뛰기", "Skip", "Skip ad", "Skip ads"}) if (n == s) return true;
+    return false;
+}
+inline int skipTarget(const std::vector<Control>& c) {  // 누를 단추의 자리. 없거나 둘 이상이면 -1
+    int at = -1;
+    for (size_t i = 0; i < c.size(); ++i) {
+        if (!c[i].button || !c[i].inPlayer || !c[i].visible || !c[i].enabled || !skipName(c[i].name)) continue;
+        if (at >= 0) return -1;
+        at = static_cast<int>(i);
+    }
+    return at;
+}
+struct Skips {  // 같은 광고에서 한 번, 한 회차에 세 번까지. 광고는 미디어 세션의 제목으로 구분한다
+    std::set<std::string> done;
+    bool may(const Beat& x, const Video& v) const { const std::string t = clean(x.title); return done.size() < 3 && videoId(x.url) == v.id && x.playing && !t.empty() && x.endSec > 0 && !sameVideo(x, v) && !titleOk(x, v) && !done.count(t); }
+    void pressed(const Beat& x) { done.insert(clean(x.title)); }  // 누르기 전에 적는다. 실패해도 같은 광고에서 다시 누르지 않는다
+};
 inline bool playButton(const std::string& name) {  // 플레이어의 재생 단추만. "재생목록"·"다음"·"광고 건너뛰기"·"구독"은 아니다
     std::string n; for (char c : lower(name)) if (c != ' ') n += c;
     for (const char* s : {"재생", "play"}) if (n == s) return true;
