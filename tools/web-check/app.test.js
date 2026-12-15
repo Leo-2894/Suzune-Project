@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, sourceBlock, proactiveLines } = require("../../web/app.js");
+const { chatLines, sourceBlock, proactiveLines, follower } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -36,6 +36,27 @@ test("알림과 먼저 말 걸기는 대화 기록의 줄로 그린다(Issue #12
   assert.deepStrictEqual(proactiveLines({ ok: true, fired: [{ id: 1, text: "스즈: 알림이야. 물 마셔", voice: true }], talk: { reply: "뭐 해?", scene: "기지개" } }, "스즈"),
     [["result reminder", "알림", "스즈: 알림이야. 물 마셔"], ["assistant", "스즈", "뭐 해?", "기지개"]]);
   assert.deepStrictEqual(proactiveLines({ ok: true, fired: [], reminders: [] }, "스즈"), []);  // 할 일 없는 poll 은 아무것도 그리지 않는다
+  assert.deepStrictEqual(proactiveLines({ ok: true, missed: "놓친 알림 1개\n- 회의", fired: [{ id: 2, text: "스즈: 알림이야. 약" }] }, "스즈"),
+    [["result reminder", "알림", "놓친 알림 1개\n- 회의"], ["result reminder", "알림", "스즈: 알림이야. 약"]]);  // 놓친 알림은 모아서 먼저(Issue #131 §6)
   assert.deepStrictEqual(proactiveLines({ ok: false, error: "x" }, "스즈"), []);
   assert.deepStrictEqual(proactiveLines({ ok: true, talk: { reply: "" } }, "스즈"), []);
+});
+
+test("막 켠 앱과 대화 칸이 줄어든 뒤에는 새 줄을 따라가고, 사용자가 위로 올리면 멈춘다(#131 결정 7726925383 §3-2)", () => {
+  const log = { scrollHeight: 400, scrollTop: 0, clientHeight: 38, addEventListener(_, f) { this.scrolled = f; } };
+  const follow = follower(log);
+  assert.strictEqual(follow(), true);  // 한 번도 움직이지 않았다(안내 글이 이미 넘쳐 있어도)
+  log.scrollTop = 362; log.scrolled();
+  assert.strictEqual(follow(), true);
+  log.clientHeight = 20;  // 그림 칸이 열려 줄었다: 스크롤 이벤트는 없다
+  assert.strictEqual(follow(), true);
+  log.scrollTop = 100; log.scrolled();
+  assert.strictEqual(follow(), false);
+  log.scrollTop = 380; log.scrolled();
+  assert.strictEqual(follow(), true);
+});
+
+test("`.` 명령의 답은 캐릭터의 말이고, 안내 줄은 있을 때만 아래에 붙는다(#131 결정 7726925383 §1)", () => {
+  assert.deepStrictEqual(chatLines({ ok: true, reply: "볼륨을 30으로 맞췄어." }, "스즈"), [["assistant", "스즈", "볼륨을 30으로 맞췄어.", undefined]]);
+  assert.deepStrictEqual(kinds({ ok: true, reply: "a.txt를 문서로 옮겼어.", notice: "새 경로: …" }), ["assistant", "result"]);
 });

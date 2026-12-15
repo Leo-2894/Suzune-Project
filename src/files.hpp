@@ -461,10 +461,12 @@ struct FileExecutor : pc::Executor {
         const Spot s = spot(p);
         const bool folder = a == Action::OpenFolder;
         if (!sameW(s.path, p) || !(s.where == Where::Inside || (folder && s.where == Where::Root))) return changed(s);
-        if (t.to == kShowOnly) return {Failure::None, "찾았어: " + utf8(s.path)};
-        if (!folder && !allowedExt(s.path)) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖): " + utf8(s.path)};
+        if (t.to == kShowOnly) return {Failure::None, "찾았어: " + utf8(s.path)};  // 말할 문장은 say.hpp 의 "찾았어"
+        if (!folder && !allowedExt(s.path)) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖).\n" + utf8(s.path)};
         if (!open(s.path, L"")) return {Failure::ExecFailed, "열지 못했어."};
-        return {Failure::None, "열었어: " + utf8(s.path)};
+        pc::Done d; d.detail = "열었어: " + utf8(s.path);
+        if (a == Action::FindFile || a == Action::FindRecent) d.say = "고른 파일을 열었어.";
+        return d;
     }
 
     pc::Done changed(const Spot& s) const {
@@ -538,11 +540,11 @@ struct FileExecutor : pc::Executor {
             pc::Done c = copy(from, to, overwrite);
             if (c.fail != Failure::None) return c;
             Handle again = openPath(from, DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ);
-            if (!again.ok() || !sameW(finalPath(again.h), from) || !dropFile(again.h)) return {Failure::VerifyFailed, "복사는 했지만 원본을 지우지 못했어. 원본: " + utf8(from) + "\n사본: " + utf8(to)};
+            if (!again.ok() || !sameW(finalPath(again.h), from) || !dropFile(again.h)) return {Failure::VerifyFailed, "복사는 했지만 원본을 지우지 못했어.\n원본: " + utf8(from) + "\n사본: " + utf8(to)};
             return {Failure::None, "원래 경로: " + utf8(from) + "\n새 경로: " + utf8(to)};
         }
         const std::wstring after = finalPath(h.h);
-        if (!sameW(after, to) || judge(after) != Where::Inside) return {Failure::VerifyFailed, "옮긴 위치를 확인하지 못했어: " + utf8(after)};
+        if (!sameW(after, to) || judge(after) != Where::Inside) return {Failure::VerifyFailed, "옮긴 위치를 확인하지 못했어.\n" + utf8(after)};
         return {Failure::None, "원래 경로: " + utf8(from) + "\n새 경로: " + utf8(after)};
     }
 
@@ -578,7 +580,7 @@ struct FileExecutor : pc::Executor {
         if (oi.nFileSizeHigh != info.nFileSizeHigh || oi.nFileSizeLow != info.nFileSizeLow) { dropFile(out.h); return {Failure::VerifyFailed, "복사한 크기가 원본과 달라 지웠어."}; }
         if (!renameTo(out.h, to, overwrite)) { const DWORD e = GetLastError(); dropFile(out.h); return e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::ExecFailed, "그사이 같은 이름 파일이 생겨서 하지 않았어."} : busy(e, "복사하지"); }
         const std::wstring after = finalPath(out.h);
-        if (!sameW(after, to)) return {Failure::VerifyFailed, "복사한 위치를 확인하지 못했어: " + utf8(after)};
+        if (!sameW(after, to)) return {Failure::VerifyFailed, "복사한 위치를 확인하지 못했어.\n" + utf8(after)};
         return {Failure::None, "원래 경로: " + utf8(from) + "\n새 경로: " + utf8(after)};
     }
 

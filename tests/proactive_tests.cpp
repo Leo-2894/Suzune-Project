@@ -24,49 +24,18 @@ struct Counting : ChatProvider {
 
 int main() {
     using namespace proactive;
-    const long long day0 = 1'800'000'000;              // 어느 날의 어떤 시각(초). 그날 0시부터 secOfDay 만큼 지났다고 본다
     const int at1430 = 14 * 3600 + 30 * 60;
+    const long long day0 = alarms::dayOf(2026, 12, 15) * alarms::kDay + at1430;  // 2026-12-15(화) 14:30
 
-    // ---- 알림 줄: 답 맨 끝의 [remind:+분] 또는 [remind:시:분] 한국어 | 일본어 한 줄 ----
+    // ---- 알림 줄: 답에서 떼어 알림 만들기의 대상 글("때 > 알릴 말 > 일본어")로 바꾼다. 시각 해석·저장은 alarm_tests ----
     {
         std::string t = "알았어, 10분 뒤에 알려 줄게.\n[remind:+10] 물 마셔 | 水を飲んで";
-        const Line l = takeLine(t, day0, at1430);
-        CHECK(l.found && l.valid && l.due == day0 + 600 && l.text == "물 마셔" && l.ja == "水を飲んで");
-        CHECK(t == "알았어, 10분 뒤에 알려 줄게.");  // 줄은 대사에서 뺀다
-    }
-    {
-        std::string t = "그래.\n[remind:15:00] 회의 | 会議";  // 오늘 15시(지금 14:30)
-        const Line l = takeLine(t, day0, at1430);
-        CHECK(l.valid && l.due == day0 + 30 * 60);
-    }
-    {
-        std::string t = "응.\n[remind:3:00] 약 | 薬";  // 이미 지난 시각이면 다음 날
-        const Line l = takeLine(t, day0, at1430);
-        CHECK(l.valid && l.due == day0 - at1430 + 86400 + 3 * 3600);
-    }
-    {
-        std::string t = "응.\n[remind:+0] 물 | 水"; const Line l0 = takeLine(t, day0, at1430); CHECK(l0.found && !l0.valid);
-        std::string u = "응.\n[remind:+1441] 물 | 水"; CHECK(!takeLine(u, day0, at1430).valid);  // 하루를 넘는 알림은 받지 않는다(저장·캘린더 없음)
-        std::string v = "응.\n[remind:25:00] 물 | 水"; CHECK(!takeLine(v, day0, at1430).valid);
-        std::string w = "응.\n[remind:+5]  | 水"; CHECK(!takeLine(w, day0, at1430).valid);  // 알릴 말이 없다
-        CHECK(v == "응." && w == "응.");  // 잘못된 줄도 대사에서 뺀다
-        std::string x = "그냥 대답이야."; CHECK(!takeLine(x, day0, at1430).found && x == "그냥 대답이야.");
-        std::string y = "응.\n[remind:+5] 물 마셔"; const Line ly = takeLine(y, day0, at1430);
-        CHECK(ly.valid && ly.text == "물 마셔" && ly.ja.empty());  // 일본어가 없으면 더빙 없이 글로만 알린다
-    }
-
-    // ---- 알림 목록: 넣기, 지우기, 때가 된 것 꺼내기(한 번만) ----
-    {
-        Book b;
-        const unsigned a = b.add(day0 + 600, "물 마셔", "水を飲んで"), c = b.add(day0 + 60, "회의", "会議");
-        CHECK(a && c && a != c && b.list().size() == 2 && b.list()[0].id == c);  // 시각 순
-        CHECK(b.takeDue(day0 + 59).empty());
-        const auto due = b.takeDue(day0 + 61);
-        CHECK(due.size() == 1 && due[0].id == c && b.list().size() == 1);
-        CHECK(b.takeDue(day0 + 61).empty());
-        CHECK(b.remove(a) && !b.remove(a) && b.list().empty() && b.takeDue(day0 + 9999).empty());
-        for (unsigned i = 0; i < kMaxReminders; ++i) CHECK(b.add(day0 + 100 + i, "x", ""));
-        CHECK(b.add(day0, "넘침", "") == 0);  // 상한
+        CHECK(lineWords(cutLine(t)) == "+10 > 물 마셔 > 水を飲んで" && t == "알았어, 10분 뒤에 알려 줄게.");
+        std::string x = "그냥 대답이야."; CHECK(cutLine(x).empty() && x == "그냥 대답이야.");
+        std::string y = "응. [remind:+5] 물"; CHECK(cutLine(y).empty());  // 줄 맨 앞이 아니면 알림 줄이 아니다
+        CHECK(!alarms::parseWhen(alarms::splitSpec(lineWords("[remind:+10 물")).when).ok);  // 닫지 않은 줄
+        CHECK(lineWords("[remind:3:00] 가 > 나 | や") == "3:00 > 가   나 > や");  // 알릴 말의 `>`는 칸을 나누지 못한다
+        CHECK(has(instruction("2026-12-15(화)"), "2026-12-15(화)"));
     }
     // 알림 시각의 말: 모델 없이 정해진 틀 + 캐릭터 이름
     CHECK(reminderText("스즈네", "물 마셔") == "스즈네: 알림이야. 물 마셔");
@@ -143,26 +112,30 @@ int main() {
     {
         CommandContext ctx; Counting p;
         ctx.clock = [&] { return Clock{day0, at1430}; };
+        ctx.tasks.use(alarmExecutor(ctx, nullptr, p));
         p.text = "알았어, 10분 뒤에 알려 줄게.\n[remind:+10] 물 마셔 | 水を飲んで";
         const ChatResult r = handleInput(p, ctx, "10분 뒤에 물 마시라고 알려줘");
         CHECK(r.ok && r.text == "알았어, 10분 뒤에 알려 줄게." && p.replies == 1 && p.others() == 0);
-        CHECK(has(r.notice, "14:40") && has(r.notice, "앱을 끄면"));  // 맞춘 시각과 사라진다는 안내
+        CHECK(has(r.notice, "12월 15일(화) 오후 2:40에 알려줄게") && !has(r.notice, "水") && r.taskJson.empty());  // 절대 시각을 보인다
         const auto list = ctx.reminders.list();
         CHECK(list.size() == 1 && list[0].due == day0 + 600 && list[0].text == "물 마셔" && list[0].ja == "水を飲んで");
         CHECK(!has(ctx.turns.back().text, "[remind"));
-        p.text = "응.\n[remind:+5000] 물 | 水";  // 하루를 넘는 알림은 맞추지 않고 알린다
-        const ChatResult bad = handleInput(p, ctx, "나중에 알려줘");
-        CHECK(bad.text == "응." && has(bad.notice, "맞추지 못했어") && ctx.reminders.list().size() == 1 && p.replies == 2);
-        // 모의 공급자로 앱을 돌릴 때의 알림 시험 경로
+        p.text = "응.\n[remind:25:00] 물 | 水";  // 읽지 못하는 때는 맞추지 않고 알린다
+        const ChatResult bad = handleInput(p, ctx, "나중에 물 마시라고 알려줘");
+        CHECK(bad.text == "응." && has(bad.notice, "언제인지 알아듣지 못했어") && ctx.reminders.list().size() == 1 && p.replies == 2);
+        p.text = "알려줄게.\n[remind:+3] 차 | お茶\n[remind:+5] 물 | 水";  // 한 부탁에 알림 둘
+        CHECK(handleInput(p, ctx, "3분 뒤에 차, 5분 뒤에 물 알려줘").text == "알려줄게." && ctx.reminders.list().size() == 3);
+        // 모의 공급자로 앱을 돌릴 때의 알림 시험 경로: 부탁 꼴이 아니라 승인을 묻는다
         MockProvider mock(false);
         const ChatResult m = handleInput(mock, ctx, "모의알림 +3 차 | お茶");
-        CHECK(m.ok && !has(m.text, "[remind") && ctx.reminders.list().size() == 2);
-        // /remind(/알림): 목록을 보인다(모델 호출 없음). /cm 에 사용 가능으로 나온다
-        const ChatResult listed = handleInput(p, ctx, "/알림");
-        CHECK(listed.system && has(listed.text, "14:40 물 마셔") && has(listed.text, "14:33 차") && has(listed.text, "앱을 끄면") && p.replies == 2);
-        CHECK(has(handleInput(p, ctx, "/cm").text, "[사용 가능] /remind · /알림"));
-        // 알림 시각: 꺼낼 뿐 모델을 부르지 않는다
-        CHECK(ctx.reminders.takeDue(day0 + 600).size() == 2 && p.replies == 2 && p.others() == 0);
+        CHECK(m.ok && !has(m.text, "[remind") && !m.taskJson.empty() && !has(m.taskJson, "お茶") && ctx.reminders.list().size() == 3);
+        // /alarm(/알림, 예전 이름 /remind): 화면이 목록을 열고 글로도 보인다(모델 호출 없음). /cm 에 사용 가능으로 나온다
+        for (const char* name : {"/alarm", "/알림", "/remind"}) {
+            const ChatResult listed = handleInput(p, ctx, name);
+            CHECK(listed.system && listed.alarm && has(listed.text, "12월 15일(화) 오후 2:40 · 물 마셔") && !has(listed.text, "사라져") && p.replies == 3);
+        }
+        CHECK(has(handleInput(p, ctx, "/cm").text, "[사용 가능] /alarm · /알림 · /remind"));
+        CHECK(!has(handleInput(p, ctx, "/cm").text, "앱을 끄면 알림은 사라져"));
     }
     // ---- 말 걸기 호출(VO-12): 화면·웹 자료 없음, 작업 제안·기억 저장 0, 사용자 말 자리를 쓰지 않음 ----
     {

@@ -40,7 +40,7 @@ struct TokenTally {
 // mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
 // taskName·taskWords 는 답에서 떼어 낸 작업 제안 줄(Issue #121)의 동작 이름과 대상이고, taskJson 은 화면의 승인 칸에 보낼 대기 작업이다(명령 처리 계층이 채운다).
 // sources·queries 는 웹 검색(Issue #121 ④)이 받은 출처 주소와 실제로 쓰인 검색어다(답 아래에 보인다).
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; bool calibrate = false; bool mic = false; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::string remind; };  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; size_t turn = 0; bool calibrate = false; bool mic = false; bool alarm = false; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::vector<std::string> remind; };  // turn: 이 답의 /debug 턴 번호(0 은 없음)  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다  // alarm: /alarm 이 화면에 알림 목록을 열게 한다(Issue #131 §6)
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -109,7 +109,7 @@ inline void splitTask(ChatResult& r) {
 // 형식은 답의 끝에 한 줄 "[mem:new] 내용" 또는 "[mem:번호] 내용"이다(지시문은 memory.hpp). 형식이 틀려도 답에서는 떼어 낸다.
 // shortcut: 대괄호 등 아래에 적은 표시만 알아본다. 모델이 전혀 다른 표시를 쓰거나 요약을 여러 줄에 쓰면 그 글은 답에 남는다.
 inline void splitMemory(ChatResult& r) {
-    r.remind = proactive::cutLine(r.text);  // 알림 줄(Issue #126 범위 3)도 맥락·화면에 남기지 않는다. 뜻은 명령 처리 계층이 시계와 함께 읽는다
+    for (std::string line; r.remind.size() < 4 && !(line = proactive::cutLine(r.text)).empty();) r.remind.push_back(line);  // 알림 줄(Issue #126 범위 3)도 맥락·화면에 남기지 않는다. 뜻은 명령 처리 계층이 시계와 함께 읽는다
     splitTask(r);  // 모든 공급자가 답을 받자마자 이 함수를 부른다. 작업 제안 줄도 여기서 함께 뗀다(Issue #121)
     constexpr size_t npos = std::string::npos;
     const std::string& t = r.text;
@@ -192,6 +192,7 @@ inline std::string historyReply(const ChatResult& r, bool material) {
     if (!r.text.empty()) return r.text;
     return "작업 제안: " + r.taskName + (material || r.taskWords.empty() ? std::string() : " · " + r.taskWords);
 }
+inline std::string appNote(const std::string& note) { return "\n(앱 기록: " + note + ")"; }
 constexpr const char* kNoWebSearch = "이 연결에서는 웹 검색을 쓸 수 없어.";
 // 검색 요청의 지시. 인격·기억·대화 맥락·화면 자료는 넣지 않고 이 지시와 사용자의 이번 요청 글만 보낸다.
 constexpr const char* kSearchInstruction =
@@ -219,6 +220,8 @@ struct ChatProvider {
     virtual ChatResult decide(const std::string&, const std::string&) { return {false, "이 공급자는 명령 결정을 지원하지 않아."}; }
     // 다음 대화 맥락에 남길 한 쌍(`.` 명령의 "작업: 동작 · 대상" 요약, #131 §1-1). 맥락이 없는 공급자는 할 일이 없다.
     virtual void addContext(const std::string&, const std::string&) {}
+    // 마지막으로 주고받은 말에 앱이 확인한 작업 결과를 덧붙인다(#131 결정 7726925383 §2). 자료 표시(materialMark)처럼 사용자 말 쪽에 둬서 캐릭터가 그 꼴을 따라 하지 않는다
+    virtual void noteContext(const std::string&) {}
 };
 
 // 모의 공급자. fail=true 이면 항상 실패한다(--mock-fail).
@@ -781,6 +784,10 @@ struct OllamaProvider : ChatProvider {
         std::lock_guard<std::mutex> lk(mu_);
         history_.emplace_back("user", user); history_.emplace_back("assistant", reply);
         while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
+    }
+    void noteContext(const std::string& note) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (history_.size() >= 2) history_[history_.size() - 2].second += appNote(note);
     }
 private:
     // 모델 호출 한 번(채팅·번역 공통). messages 는 배열의 내용이다. 성공이면 content 원문(비어 있을 수 있다)과 메타를 돌려준다.

@@ -222,6 +222,13 @@ int main() {
     {
         const fs::path exeDir = root / L"설치 폴더" / L"app", user = root / L"user", appData = root / L"roaming";
         fs::create_directories(exeDir);
+        {   // 처음 여는 창(#131 결정 7726925383 §3-2): 배율을 곱하고 작업 영역을 넘지 않는다
+            auto is = [](const layout::Box& b, int x, int y, int w, int h) { return b.x == x && b.y == y && b.w == w && b.h == h; };
+            CHECK(is(layout::firstWindow(100, 50, 96, {0, 0, 1920, 1040}), 100, 50, 1180, 800));     // 100%: 전과 같다
+            CHECK(is(layout::firstWindow(100, 50, 144, {0, 0, 2560, 1540}), 100, 50, 1770, 1200));   // 150%
+            CHECK(is(layout::firstWindow(300, 200, 144, {0, 0, 1920, 1020}), 150, 0, 1770, 1020));   // 작업 영역에 맞춰 줄이고 안으로 옮긴다
+            CHECK(is(layout::firstWindow(-1500, 30, 192, {-1920, 40, 1920, 1000}), -1920, 40, 1920, 1000));  // 왼쪽 모니터
+        }
         auto l = layout::around(exeDir, user, appData);
         CHECK(!l.installed && l.debugDir == exeDir.parent_path() / L"debug" && l.repoRuntime == exeDir.parent_path() / L"runtime" / L"kokoro");
         CHECK(l.avatarDirs.size() == 2 && l.avatarDirs[0] == exeDir.parent_path() / L"avatars" && l.avatarDirs[1] == user / L"avatars");

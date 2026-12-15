@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "alarm.hpp"
 
 namespace pc {
 
@@ -31,6 +32,7 @@ constexpr size_t kMaxChoices = 5;                 // 승인 칸에 보이는 후
 constexpr size_t kMaxFoundChoices = 10;           // 찾기 결과는 최근 수정순 최대 10개(#131 찾기 규칙)
 constexpr size_t kMaxTasks = 50;                  // 메모리에 두는 작업 기록 상한
 constexpr size_t kMaxWordsBytes = 200;            // 제안 줄의 대상 글 상한
+constexpr size_t kMaxAlarmWordsBytes = 1000;      // 알림 만들기의 대상 글(때·알릴 말·일본어) 상한. 낱낱의 상한은 alarmstore.hpp
 
 // 표의 한 줄. code 는 모델 답·제안 줄에 쓰는 이름이다. targetless: 대상 값 없이 하는 동작(빈 대상 허용).
 // voiceAsks·textAsks: §3 승인 열(음성·글). textAsks 는 `.` 명령이면 없음이다(클립보드·화면 읽기).
@@ -71,9 +73,9 @@ inline const ActionRow (&actionTable())[37] {
         {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크 저장공간 공간"},
         {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
-        {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알려줘 깨워"},
-        {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림"},
-        {Action::RemindDelete, "remind.delete", "알림 지우기", false, false, false, "알림"},
+        {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드"},
+        {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림 알람"},
+        {Action::RemindDelete, "remind.delete", "알림 지우기", true, false, false, "알림 알람"},
         {Action::Unknown, "", "알 수 없는 동작", false, false, false, ""},
     };
     return rows;
@@ -115,7 +117,9 @@ inline bool same(const Target& a, const Target& b) { return a.path == b.path && 
 struct Found { Failure fail = Failure::None; std::string why; std::vector<Target> items; };  // 대상 찾기 결과
 // 실행과 확인의 결과. None 은 앱이 실제 상태를 확인했다는 뜻. material 은 창 읽기가 읽은 글(앱·제목·본문)이고 작업 기록에는 남기지 않는다.
 // sources·queries 는 웹 검색이 받은 출처 주소와 검색어다(material 과 같이 돌려주는 사본에만 있다).
-struct Done { Failure fail = Failure::None; std::string detail; std::string material; std::vector<std::string> sources, queries; };
+// say 는 성공을 캐릭터가 말할 문장이다(값이 있는 동작만. 비면 say.hpp 가 만든다). 실패의 detail 은 첫 줄이 이유이고 경로는 다음 줄부터 적는다.
+struct Done { Failure fail = Failure::None; std::string detail; std::string material; std::vector<std::string> sources, queries; std::string say; };
+inline Done told(const std::string& detail, const std::string& say) { Done d; d.detail = detail; d.say = say; return d; }
 
 // 실제 동작을 하는 쪽. 기본은 아무 동작도 지원하지 않는다(①: 실제 동작은 다음 단계에서 넣는다).
 struct Executor {
@@ -138,6 +142,7 @@ struct Task {
     Status status = Status::Proposed;
     Failure fail = Failure::None;
     std::string why;                 // 화면에 보일 이유·결과
+    std::string say;                 // 성공을 캐릭터가 말할 문장(Done::say)
     long long at = 0;                // 승인 대기를 시작한 시각(ms)
     std::string input;               // 이 작업을 낳은 사용자 입력(창 읽기 뒤 그 부탁에 답한다)
     std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
@@ -145,6 +150,8 @@ struct Task {
     bool already = false;            // 이미 끝난 작업을 다시 승인·취소했다(사본에만, #126 범위 0-3)
     bool gate = false;               // 실행 없이 승인만 받는 칸(여러 단계 계획 전체 승인·앞 단계 결과 고르기, #131 §2). name 이 칸 제목이다
 };
+// 화면에 보이는 대상 글. 알림 만들기는 앱이 쓰는 꼴("때 > 알릴 말 > 일본어") 대신 때와 알릴 말만 보인다
+inline std::string shownWords(Action a, const std::string& words) { if (a != Action::RemindAdd) return words; const alarms::Spec s = alarms::splitSpec(words); return s.when + " " + s.text; }
 inline std::string taskTitle(const Task& t) { return t.gate ? t.name : std::string(actionName(t.action)); }
 
 // 클립보드 자료의 머리(#131 §5). 실행기가 "클립보드 글 (N자)\n---\n<글>" 꼴로 돌려주고, 공급자는 이 머리로 화면 자료와 구분한다
@@ -365,6 +372,7 @@ inline Origin dotOrigin(Action a, const std::string& words, const std::string& i
     const std::string w = squash(words), in = squash(input);
     if (a == Action::Search) return Origin::User;
     if (readsLocal(a)) return fixedRead(a, input) ? Origin::User : Origin::Model;
+    if (a == Action::RemindAdd) return alarms::said(words, input) ? Origin::User : Origin::Model;  // 때와 알릴 말이 입력에 있는가
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }
@@ -378,7 +386,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
     }
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
-    if (w.empty() ? !row.targetless : !(a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in))) return Origin::Model;
+    if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in))) return Origin::Model;
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
     if (negated(in) || endNegated(input)) return Origin::Model;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
@@ -405,8 +413,8 @@ inline bool needsApproval(const Task& t, bool pre = false) {
 
 // 대화 요청에 붙이는 제안 형식 지시. 지원하는 동작만 적고, 지원하는 동작이 없으면 빈 문자열(요청이 전과 같다).
 inline std::string instruction(const Executor& e) {
-    std::string list;
-    for (const ActionRow& r : actionTable()) if (r.action != Action::Unknown && e.supports(r.action)) list += std::string(list.empty() ? "" : ", ") + r.code + "(" + r.name + ")";
+    std::string list;  // 알림 만들기는 [알림 형식] 줄(proactive::instruction)로만 받는다
+    for (const ActionRow& r : actionTable()) if (r.action != Action::Unknown && r.action != Action::RemindAdd && e.supports(r.action)) list += std::string(list.empty() ? "" : ", ") + r.code + "(" + r.name + ")";
     if (list.empty()) return {};
     return "[작업 형식] 사용자가 이번 말에서 이 PC의 작업을 부탁할 때만, 답의 맨 마지막에 `[task:동작] 대상` 한 줄을 덧붙인다. 동작은 " + list +
            " 중 하나다. 대상은 앱·창·파일 이름, 숫자 또는 검색어를 사용자가 쓴 말 그대로 쓰고, 대상이 필요 없는 동작은 비운다. 복사·이동은 `파일 > 대상 폴더`, 이름 바꾸기는 `파일 > 새 이름`, 새 폴더는 `넣을 폴더 > 새 이름`, 브라우저를 고른 주소 열기는 `크롬 > 주소`로 쓴다. 답당 최대 한 줄이고, 이 줄은 앱이 떼어 내 사용자에게 보이지 않는다.\n"
@@ -427,7 +435,9 @@ public:
     // pre 는 여러 단계 계획의 단계다(needsApproval).
     Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false, bool pre = false) {
         std::unique_lock<std::mutex> lk(mu_);
-        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.voice = voice; t.dot = dot; t.input = input;
+        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : kMaxWordsBytes);
+        if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
+        t.external = external; t.voice = voice; t.dot = dot; t.input = input;
         t.origin = dot && !external ? dotOrigin(t.action, t.words, input) : originOf(t.action, t.words, input);
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
         if (!exec_->supports(t.action)) return keep(deny(t, Status::Rejected, Failure::Unsupported, "이 동작은 아직 지원하지 않아."));
@@ -441,12 +451,14 @@ public:
         lk.lock();
         if (f.fail != Failure::None) return keep(deny(t, Status::Failed, f.fail, f.why));
         if (f.items.empty()) return keep(deny(t, Status::Failed, Failure::NoTarget, "대상을 찾지 못했어."));
-        const size_t cap = t.action == Action::FindFile || t.action == Action::FindRecent ? kMaxFoundChoices : kMaxChoices;
+        const size_t cap = choiceCap(t.action);
         if (f.items.size() > cap) f.items.resize(cap);
         t.choices = std::move(f.items);
-        if (needsApproval(t, pre)) {
+        // 지운 알림은 되돌릴 수 없다: 지우라는 말이 없거나 사용자가 말한 알림이 아닐 수 있으면 하나뿐이어도, 승인한 계획 안에서도 묻는다(N5)
+        const bool unsure = t.action == Action::RemindDelete && t.choices.size() == 1 && !alarms::pointsAt(t.choices[0].label, t.words, input);
+        if (unsure || needsApproval(t, pre)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
-            t.why = std::string(!pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (f.why.empty() ? "" : " " + f.why);
             return keep(t);
@@ -495,7 +507,7 @@ public:
         auto now = std::find_if(f.items.begin(), f.items.end(), [&](const Target& x) { return same(x, chosen); });
         if (now == f.items.end()) {  // 대상이 바뀌었다: 실행하지 않고 새 후보로 다시 묻는다
             if (f.items.empty()) return deny(*t, Status::Failed, Failure::NoTarget, "승인한 대상을 다시 찾지 못해 실행하지 않았어.");
-            const size_t cap = action == Action::FindFile || action == Action::FindRecent ? kMaxFoundChoices : kMaxChoices;
+            const size_t cap = choiceCap(action);
             if (f.items.size() > cap) f.items.resize(cap);
             t->choices = std::move(f.items); t->target = t->choices.size() == 1 ? t->choices[0] : Target{};
             t->status = Status::Pending; t->at = nowMs(); t->why = "승인한 대상이 바뀌어서 실행하지 않았어. 다시 확인해 줘.";
@@ -514,14 +526,17 @@ public:
     }
 
     // 다음 입력을 보내거나 캐릭터를 바꾸면 승인 대기 중인 작업은 모두 만료된다.
-    void expire() {
+    std::vector<Task> expire() {
         std::lock_guard<std::mutex> lk(mu_);
-        for (Task& t : tasks_) if (t.status == Status::Pending) deny(t, Status::Expired, Failure::None, "다음 입력이 와서 승인 대기를 끝냈어.");
+        std::vector<Task> out;
+        for (Task& t : tasks_) if (t.status == Status::Pending) out.push_back(deny(t, Status::Expired, Failure::None, "다음 입력이 와서 승인 대기를 끝냈어."));
+        return out;
     }
 
     std::vector<Task> list() { std::lock_guard<std::mutex> lk(mu_); return tasks_; }
 
 private:
+    static size_t choiceCap(Action a) { return a == Action::FindFile || a == Action::FindRecent || a == Action::RemindDelete ? kMaxFoundChoices : kMaxChoices; }
     static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; return t; }
     static Task note(const Task& t, const std::string& why) { Task c = t; c.why = why; return c; }
     static Task ended(const Task& t, const std::string& why) { Task c = note(t, why); c.already = true; return c; }
@@ -540,7 +555,7 @@ private:
         lk.lock();
         Task* now = get(before.id);
         Task out = now ? *now : before;
-        out.status = d.fail == Failure::None ? Status::Succeeded : Status::Failed; out.fail = d.fail; out.why = d.detail;
+        out.status = d.fail == Failure::None ? Status::Succeeded : Status::Failed; out.fail = d.fail; out.why = d.detail; out.say = d.say;
         if (now) *now = out;
         out.material = d.material; out.sources = d.sources; out.queries = d.queries;  // 기록에는 넣지 않는다
         return out;
@@ -554,7 +569,7 @@ private:
 
 // 화면에 보일 한 줄(시스템 안내). 음성·모델 맥락에는 넣지 않는다.
 inline std::string resultText(const Task& t) {
-    const std::string what = taskTitle(t) + (t.target.label.empty() ? (t.words.empty() ? "" : " · " + t.words) : " · " + t.target.label);
+    const std::string words = shownWords(t.action, t.words), what = taskTitle(t) + (t.target.label.empty() ? (words.empty() ? "" : " · " + words) : " · " + t.target.label);
     if (t.already) return "이미 끝난 작업: " + what + "\n" + t.why;
     switch (t.status) {
         case Status::Succeeded: return "작업 완료: " + what + (t.why.empty() ? "" : "\n" + t.why);

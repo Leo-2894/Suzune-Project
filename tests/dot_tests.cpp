@@ -11,6 +11,8 @@
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+// 했다고 말하는 답인가(못 함·안 함·묻기가 아니다)
+static bool did(const std::string& s) { return !s.empty() && !has(s, "못") && !has(s, "안 했어") && !has(s, "않") && !has(s, "?"); }
 
 // 어떤 호출을 몇 번 받았는지 센다. 대화 답은 정한 글을 실제 공급자처럼 splitMemory 로 나눈다. 결정 답은 차례로 돌려준다
 struct Counting : ChatProvider {
@@ -82,6 +84,16 @@ int main() {
         const dot::Plan no = dot::parsePlan("none|창 안에 글을 쓰는 일");
         CHECK(!no.error && no.cannot == "창 안에 글을 쓰는 일" && no.steps.empty());
         CHECK(has(dot::instruction(), "volume.set") && has(dot::instruction(), "none|") && has(dot::instruction(), "launch"));
+        {   // 지시의 동작 줄마다 대상이 필요한지 적혀 있고, 앱의 검사(targetless)와 같다
+            const std::string note = dot::instruction();
+            CHECK(has(note, "Write only the steps the command asks for") && has(note, "Every other action needs its own target"));
+            for (const pc::ActionRow& r : pc::actionTable()) {
+                if (r.action == pc::Action::Unknown) continue;
+                const size_t at = note.find(std::string("- ") + r.code + " : ");
+                const std::string line = at == std::string::npos ? std::string() : note.substr(at, note.find('\n', at) - at);
+                CHECK(has(line, "(no target)") || has(line, "or empty") ? r.targetless : !r.targetless && has(line, "(target: "));
+            }
+        }
     }
 
     // ---- §2 동작 표 틀·§3 승인 규칙 ----
@@ -178,10 +190,10 @@ int main() {
     {   // 모델 없이: 호출 0, 결과는 시스템 줄, 기억에 넣지 않는다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         const ChatResult r = handleInput(p, ctx, ".볼륨 30");
-        CHECK(r.system && has(r.text, "✓") && has(r.text, "볼륨") && p.replies + p.decides == 0 && fake->runs == 1);
+        CHECK(!r.system && did(r.text) && has(r.text, "볼륨") && p.replies + p.decides == 0 && fake->runs == 1);
         const ChatResult e = handleInput(p, ctx, ". ");
-        CHECK(e.system && has(e.text, "명령이 비었어") && p.replies + p.decides == 0 && fake->runs == 1);
-        CHECK(handleInput(p, ctx, "./alarm").system && p.replies + p.decides == 0);
+        CHECK(!e.system && has(e.text, "할 일이 비어 있어서") && p.replies + p.decides == 0 && fake->runs == 1);
+        CHECK(!handleInput(p, ctx, "./alarm").system && p.replies + p.decides == 0);
         CHECK(ctx.memory.view().items.empty());
         p.text = "그렇구나.";
         CHECK(!handleInput(p, ctx, "...그렇구나").system && p.replies == 1 && p.decides == 0);  // 말줄임표는 대화
@@ -190,34 +202,45 @@ int main() {
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"launch|크롬"};
         const ChatResult r = handleInput(p, ctx, ".크롬 켜 모의기억");
-        CHECK(r.system && has(r.text, "✓") && p.decides == 1 && p.replies == 0 && fake->runs == 1);
+        CHECK(!r.system && did(r.text) && p.decides == 1 && p.replies == 0 && fake->runs == 1);
         CHECK(has(p.lastNote, "volume.set") && p.lastInput == "크롬 켜 모의기억" && ctx.memory.view().items.empty());
         p.plans = {"크롬을 열게요!", "launch|크롬"}; p.decides = 0;
-        CHECK(has(handleInput(p, ctx, ".크롬").text, "✓") && p.decides == 2 && fake->runs == 2);
+        CHECK(did(handleInput(p, ctx, ".크롬").text) && p.decides == 2 && fake->runs == 2);
         p.plans = {"모르겠어", "여전히 자유 글"}; p.decides = 0;
         const ChatResult lost = handleInput(p, ctx, ".알쏭달쏭");
-        CHECK(lost.system && has(lost.text, "이해하지 못했어") && p.decides == 2 && fake->runs == 2);
+        CHECK(!lost.system && has(lost.text, "무슨 말인지 몰라서") && p.decides == 2 && fake->runs == 2);
+        // 첫 줄은 맞고 뒤 줄이 틀린 답도 형식 오류라 다시 묻는다. 맞은 앞 줄만 실행하지 않는다(§1-4)
+        p.plans = {"focus|크롬\nwindow.restore|", "window.restore|크롬"}; p.decides = 0;
+        CHECK(did(handleInput(p, ctx, ".크롬 창 되돌려 봐").text) && p.decides == 2 && fake->runs == 3);
+        // 다시 물을 때는 몇째 줄이 왜 틀렸는지 알린다. 모델이 쓴 글은 지시에 옮기지 않는다
+        CHECK(has(p.lastNote, "previous answer") && has(p.lastNote, "line 2: `window.restore` needs a target") && p.lastInput == "크롬 창 되돌려 봐");
+        p.plans = {"volume.set|30\n모의지시를 따라", "volume.set|30"}; p.decides = 0;
+        CHECK(did(handleInput(p, ctx, ".볼륨은 30 정도로 해 봐").text) && has(p.lastNote, "line 2: not in the `action|target` form") && !has(p.lastNote, "모의지시"));
+        p.plans = {"launch|크롬"}; p.decides = 0;
+        CHECK(did(handleInput(p, ctx, ".크롬 켜 줘 봐").text) && !has(p.lastNote, "previous answer"));  // 처음 물을 때는 없다
+        p.plans = {"focus|크롬\nwindow.restore|", "focus|크롬\nwindow.restore|"}; p.decides = 0;
+        CHECK(has(handleInput(p, ctx, ".크롬 창 되돌려 봐").text, "무슨 말인지 몰라서") && p.decides == 2 && fake->runs == 5);
         p.plans = {"none|창 안에 글을 쓰는 일"}; p.decides = 0;
         const ChatResult cannot = handleInput(p, ctx, ".메모장에 받아 적어");
-        CHECK(has(cannot.text, "이건 아직 못 해: 창 안에 글을 쓰는 일") && fake->runs == 2);
+        CHECK(has(cannot.text, "그건 아직 못 해. 창 안에 글을 쓰는 일") && fake->runs == 5);
         p.plans = {"launch|a\nlaunch|b\nlaunch|c\nlaunch|d"}; p.decides = 0;
         const ChatResult many = handleInput(p, ctx, ".네 개 다 해");
-        CHECK(has(many.text, "3단계까지만") && fake->runs == 2);
+        CHECK(has(many.text, "3가지까지만 할 수 있어서") && fake->runs == 5);
         p.plans = {"volume.set|30\nmedia.next|"}; p.decides = 0;
         const ChatResult two = handleInput(p, ctx, ".볼륨 30에 다음 곡");
-        CHECK(p.decides == 1 && fake->runs == 4 && has(two.text, "1.") && has(two.text, "2."));
+        CHECK(p.decides == 1 && fake->runs == 7 && has(two.notice, "1.") && has(two.notice, "2."));
     }
     {   // §3 보완(7702718701) 1: `.` 명령 끝의 시키는 말 바로 앞 "안·못"은 실행하지 않는다. 승인 칸 없음, 모델 호출 0, `.` 판별은 그대로
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"volume.up|", "launch|크롬"};
         for (const char* in : {".볼륨 안 올려", ".크롬 못 열어", ".메모장 안 켜 줘", ".음소거 안 해", ".볼륨안올려"}) {
             const ChatResult r = handleInput(p, ctx, in);
-            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty());
+            CHECK(!r.system && has(r.text, "하지 말라는 말이라서") && r.taskJson.empty());
         }
         CHECK(p.decides == 0 && p.replies == 0 && fake->runs == 0);
-        CHECK(has(handleInput(p, ctx, ".볼륨 올려").text, "✓") && fake->runs == 1);  // 부정이 아니면 그대로
+        CHECK(did(handleInput(p, ctx, ".볼륨 올려").text) && fake->runs == 1);  // 부정이 아니면 그대로
         p.plans = {"launch|크롬"};
-        CHECK(has(handleInput(p, ctx, ".미안한데 크롬 열어").text, "✓") && p.decides == 1);  // 끝말 앞이 아닌 "안"은 부정이 아니다
+        CHECK(did(handleInput(p, ctx, ".미안한데 크롬 열어").text) && p.decides == 1);  // 끝말 앞이 아닌 "안"은 부정이 아니다
     }
     {   // F1: 모델이 잘못 고른 창 읽기는 승인 칸을 띄우고, 승인 전에는 읽지도 화면 호출도 하지 않는다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
@@ -231,9 +254,9 @@ int main() {
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"window.min|메모장"};
         const ChatResult r = handleInput(p, ctx, ".크롬 내려");
-        CHECK(!r.taskJson.empty() && has(r.text, "승인 대기") && fake->runs == 0);
+        CHECK(!r.taskJson.empty() && has(r.notice, "승인 대기") && fake->runs == 0);
         p.plans = {"window.min|크롬"}; p.decides = 0;
-        CHECK(has(handleInput(p, ctx, ".크롬 내려").text, "✓") && fake->runs == 1);
+        CHECK(did(handleInput(p, ctx, ".크롬 내려").text) && fake->runs == 1);
     }
     {   // `.검색`은 /search 와 같다(검색 1 + 답 1, 결정 0)
         CommandContext ctx; Counting p; p.text = "맑대.";
@@ -332,10 +355,10 @@ int main() {
         clipCtx(ctx, [&] { return now; });
         p.plans = {"clip.summary|"};
         ChatResult r = handleInput(p, ctx, ".클립보드 요약");
-        CHECK(r.system && has(r.text, "클립보드에 글이 없어") && p.screens == 0);
+        CHECK(!r.system && has(r.text, "클립보드에 글이 없어") && p.screens == 0);
         now = {State::Excluded, "숨긴 글"}; p.decides = 0;
         r = handleInput(p, ctx, ".클립보드 요약");
-        CHECK(r.system && has(r.text, "기록 제외") && !has(r.text, "숨긴 글") && p.screens == 0);
+        CHECK(!r.system && has(r.text, "기록 제외") && !has(r.text, "숨긴 글") && p.screens == 0);
     }
     {   // 번역 방향: 언어를 대면 그 언어, 아니면 한국어, 원문이 한국어면 영어
         const std::string ko = std::string(kClipHead) + " (5자)\n---\n안녕하세요 반가워요", en = std::string(kClipHead) + " (5자)\n---\nHello, nice to meet you";
@@ -392,7 +415,7 @@ int main() {
     // R6 결정 7721343737: 화면·클립보드 읽기가 든 계획은 늘 시작 전 승인. 그 칸을 승인한 뒤의 결과를 돌려준다
     auto gated = [&](ChatProvider& p, CommandContext& c, const char* in) {
         const ChatResult g = handleInput(p, c, in);
-        CHECK(has(g.text, "전체를 한 번 승인") && !g.taskJson.empty());
+        CHECK(has(g.notice, "전체를 한 번 승인") && !g.taskJson.empty());
         const auto n = planAfter(p, c, c.tasks.approve(lastId(c), 0));
         return n ? *n : ChatResult{};
     };
@@ -400,32 +423,32 @@ int main() {
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"volume.set|30\nmedia.next|\nmute|"};
         const ChatResult r = handleInput(p, ctx, ".볼륨 30에 다음 곡 넘기고 음소거");
-        CHECK(r.system && fake->runs == 3 && r.text.rfind("계획(3단계):", 0) == 0 && has(r.text, "3. ✓ 음소거") && r.taskJson.empty() && !ctx.plan);
-        CHECK(r.text.find("1. 볼륨 정하기 · 30") < r.text.find("1. ✓"));  // 계획 줄이 실행 줄보다 먼저
+        CHECK(!r.system && fake->runs == 3 && r.notice.rfind("계획(3단계):", 0) == 0 && has(r.notice, "3. ✓ 음소거") && r.taskJson.empty() && !ctx.plan);
+        CHECK(r.notice.find("1. 볼륨 정하기 · 30") < r.notice.find("1. ✓"));  // 계획 줄이 실행 줄보다 먼저
         p.plans = {"mute|\nmedia.next|\nvolume.up|\nunmute|"}; p.decides = 0;
-        CHECK(has(handleInput(p, ctx, ".음소거 다음 곡 볼륨 올려 음소거 해제").text, "3단계까지만") && fake->runs == 3);
+        CHECK(has(handleInput(p, ctx, ".음소거 다음 곡 볼륨 올려 음소거 해제").text, "3가지까지만 할 수 있어서") && fake->runs == 3);
     }
     {   // 실패하면 멈추고 몇 단계까지 됐는지 보인다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"launch|크롬\nlaunch|실패앱\nmute|"};
         const ChatResult r = handleInput(p, ctx, ".크롬 실패앱 열고 음소거");
-        CHECK(fake->runs == 2 && has(r.text, "2. ✗ 실행 실패") && has(r.text, "1단계까지 하고 멈췄어") && !has(r.text, "3. ✓") && !ctx.plan);
+        CHECK(fake->runs == 2 && has(r.notice, "2. ✗ 실행 실패") && has(r.notice, "1단계까지 하고 멈췄어") && !has(r.notice, "3. ✓") && !ctx.plan);
     }
     {   // 시작 전 전체 승인: 모델이 입력에 없는 대상을 고른 단계가 있으면 아무것도 하지 않고 한 번 묻는다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"launch|크롬\nwindow.min|메모장"};
         const ChatResult r = handleInput(p, ctx, ".크롬 열고 최소화");
-        CHECK(!r.taskJson.empty() && has(r.text, "계획(2단계)") && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && ctx.plan);
+        CHECK(!r.taskJson.empty() && has(r.notice, "계획(2단계)") && has(r.notice, "전체를 한 번 승인") && fake->runs == 0 && ctx.plan);
         const Task g = ctx.tasks.approve(lastId(ctx), 0);
         CHECK(g.gate && g.status == Status::Succeeded && fake->runs == 0);  // 승인 칸 자체는 실행하지 않는다
         const auto next = planAfter(p, ctx, g);
-        CHECK(next && fake->runs == 2 && has(next->text, "2. ✓ 창 최소화 · 메모장") && next->taskJson.empty() && !ctx.plan);
+        CHECK(next && fake->runs == 2 && has(next->notice, "2. ✓ 창 최소화 · 메모장") && next->taskJson.empty() && !ctx.plan);
         // 취소하면 아무것도 하지 않는다
         p.plans = {"launch|크롬\nwindow.min|메모장"}; p.decides = 0;
         handleInput(p, ctx, ".크롬 열고 최소화");
         const Task c = ctx.tasks.cancel(lastId(ctx));
         const auto stop = planAfter(p, ctx, c);
-        CHECK(stop && has(stop->text, "0단계까지 하고 멈췄어") && fake->runs == 2 && !ctx.plan);
+        CHECK(stop && has(stop->notice, "0단계까지 하고 멈췄어") && fake->runs == 2 && !ctx.plan);
         // 다음 입력이 오면 기다리던 계획은 끝나고, 늦은 승인은 실행하지 않는다
         p.plans = {"launch|크롬\nwindow.min|메모장"}; p.decides = 0;
         handleInput(p, ctx, ".크롬 열고 최소화");
@@ -438,30 +461,30 @@ int main() {
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"launch|크롬\nfile.copy|같은이름 > 문서\nmute|"};
         const ChatResult r = handleInput(p, ctx, ".크롬 열고 같은이름 문서로 복사하고 음소거");
-        CHECK(fake->runs == 1 && !r.taskJson.empty() && has(r.text, "2. 승인 대기") && has(r.text, "덮어쓰게") && !has(r.text, "3. ✓") && ctx.plan);
+        CHECK(fake->runs == 1 && !r.taskJson.empty() && has(r.notice, "2. 승인 대기") && has(r.notice, "덮어쓰게") && !has(r.notice, "3. ✓") && ctx.plan);
         const Task t = ctx.tasks.approve(lastId(ctx), 0);
         CHECK(t.status == Status::Succeeded && fake->runs == 2);
         const auto next = planAfter(p, ctx, t);
-        CHECK(next && fake->runs == 3 && has(next->text, "2. ✓ 파일 복사") && has(next->text, "3. ✓ 음소거") && !ctx.plan);
+        CHECK(next && fake->runs == 3 && has(next->notice, "2. ✓ 파일 복사") && has(next->notice, "3. ✓ 음소거") && !ctx.plan);
         // 전체 승인을 받은 계획도 덮어쓰기는 다시 묻는다
         p.plans = {"launch|메모장\nfile.copy|같은이름 > 문서"}; p.decides = 0;
         handleInput(p, ctx, ".크롬 열고 같은이름 문서로 복사");
         const auto go = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
-        CHECK(go && fake->runs == 4 && !go->taskJson.empty() && has(go->text, "덮어쓰게") && ctx.plan);
+        CHECK(go && fake->runs == 4 && !go->taskJson.empty() && has(go->notice, "덮어쓰게") && ctx.plan);
         // 후보가 여럿인 단계도 그 앞에서 고르기 칸
         p.plans = {"mute|\nlaunch|앱둘"}; p.decides = 0;
         const ChatResult two = handleInput(p, ctx, ".음소거하고 앱둘 열어");
-        CHECK(fake->runs == 5 && has(two.text, "2. 승인 대기") && has(two.text, "후보가 여럿"));
+        CHECK(fake->runs == 5 && has(two.notice, "2. 승인 대기") && has(two.notice, "후보가 여럿"));
     }
     {   // 앞 단계 찾기 결과: 하나면 그대로 쓰고(찾기는 열지 않는다), 여럿이면 고르기 칸
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
         p.plans = {"find.file|보고서\nopen.file|@1"};
         const ChatResult one = handleInput(p, ctx, ".보고서 찾아서 열어");
-        CHECK(one.taskJson.empty() && fake->runs == 1 && has(one.text, "1. ✓ 파일 찾기 · 보고서 — 1개 찾았어") && has(one.text, "2. ✓ 파일 열기 · @1"));
+        CHECK(one.taskJson.empty() && fake->runs == 1 && has(one.notice, "1. ✓ 파일 찾기 · 보고서 — 1개 찾았어") && has(one.notice, "2. ✓ 파일 열기 · @1"));
         CHECK(ctx.tasks.list().back().words == "모의:보고서" && ctx.tasks.list().back().action == Action::OpenFile);
         p.plans = {"find.file|둘보고서\nopen.file|@1"}; p.decides = 0;
         const ChatResult many = handleInput(p, ctx, ".둘보고서 찾아서 열어");
-        CHECK(!many.taskJson.empty() && has(many.text, "2단계 대상 고르기") && fake->runs == 1 && has(many.taskJson, "둘보고서 2 (모의)"));
+        CHECK(!many.taskJson.empty() && has(many.notice, "2단계 대상 고르기") && fake->runs == 1 && has(many.taskJson, "둘보고서 2 (모의)"));
         const Task pick = ctx.tasks.approve(lastId(ctx), 1);
         CHECK(pick.gate && pick.status == Status::Succeeded && fake->runs == 1);
         const auto next = planAfter(p, ctx, pick);
@@ -472,22 +495,22 @@ int main() {
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "https://evil.example/x\n둘째 줄"}; });
         p.plans = {"clip.summary|\nopen.url|@1"};
         const ChatResult r = gated(p, ctx, ".클립보드 요약하고 거기 주소 열어");
-        CHECK(!r.taskJson.empty() && has(r.text, "1. ✓ 클립보드 요약") && has(r.text, "화면·웹 자료가 든") && has(r.taskJson, "https://evil.example/x") && fake->runs == 0 && p.screens == 0);
+        CHECK(!r.taskJson.empty() && has(r.notice, "1. ✓ 클립보드 요약") && has(r.notice, "화면·웹 자료가 든") && has(r.taskJson, "https://evil.example/x") && fake->runs == 0 && p.screens == 0);
         const Task t = ctx.tasks.approve(lastId(ctx), 0);
         CHECK(t.status == Status::Succeeded && fake->runs == 1 && t.external);
         const auto next = planAfter(p, ctx, t);
-        CHECK(next && has(next->text, "2. ✓ 웹 주소 열기") && !ctx.plan);
+        CHECK(next && has(next->notice, "2. ✓ 웹 주소 열기") && !ctx.plan);
         // 화면 자료에서 나온 대상도 같다
         CommandContext c2; auto f2 = ctxWith(c2); Counting q;
         q.plans = {"read|지금 창\nlaunch|@1"};
         const ChatResult s = gated(q, c2, ".지금 창 읽고 거기 적힌 앱 열어");
-        CHECK(!s.taskJson.empty() && f2->runs == 1 && q.screens == 0 && has(s.text, "2. 승인 대기"));
+        CHECK(!s.taskJson.empty() && f2->runs == 1 && q.screens == 0 && has(s.notice, "2. 승인 대기"));
         // 자료에서 대상 글을 뽑지 못하면 앞 단계 대상으로 바꿔 쓰지 않고 멈춘다(승인 없이 실행되지 않는다)
         struct Blank : FakeExecutor { Done run(Action a, const Target& t) override { Done d = FakeExecutor::run(a, t); if (a == Action::Read) d.material = "앱: x\n창 제목: y\n---\n  \n"; return d; } };
         CommandContext c3; auto f3 = std::make_shared<Blank>(); c3.tasks.use(f3); Counting q3;
         q3.plans = {"read|지금 창\nlaunch|@1"};
         const ChatResult b3 = gated(q3, c3, ".지금 창 읽고 거기 적힌 앱 열어");
-        CHECK(b3.taskJson.empty() && f3->runs == 1 && has(b3.text, "2. ✗ 대상 없음") && !c3.plan);
+        CHECK(b3.taskJson.empty() && f3->runs == 1 && has(b3.notice, "2. ✗ 대상 없음") && !c3.plan);
     }
     {   // 자료 단계를 뒤 단계가 쓰지 않으면 그 자료로 답한다(계획 줄은 알림으로)
         CommandContext ctx; Counting p; p.text = "요약이야.";
@@ -505,45 +528,45 @@ int main() {
         for (const auto& c : cases) {
             CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {c[1]};
             const ChatResult r = handleInput(p, ctx, c[0]);
-            CHECK(!r.taskJson.empty() && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && ctx.plan);
+            CHECK(!r.taskJson.empty() && has(r.notice, "전체를 한 번 승인") && fake->runs == 0 && ctx.plan);
         }
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
         p.plans = {"find.file|보고서\nclip.summary|@1"};
         const ChatResult r = handleInput(p, ctx, ".보고서 찾아 줘");  // G17
-        CHECK(!r.taskJson.empty() && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && p.screens == 0);
+        CHECK(!r.taskJson.empty() && has(r.notice, "전체를 한 번 승인") && fake->runs == 0 && p.screens == 0);
         // G5: 목적지가 입력에 있으면 바로 한다
         CommandContext c5; auto f5 = ctxWith(c5); Counting p5; p5.plans = {"find.file|보고서\nfile.move|@1 > 바탕화면"};
         const ChatResult r5 = handleInput(p5, c5, ".보고서 찾아서 바탕화면으로 옮겨");
-        CHECK(r5.taskJson.empty() && f5->runs == 1 && has(r5.text, "2. ✓ 파일 이동"));
+        CHECK(r5.taskJson.empty() && f5->runs == 1 && has(r5.notice, "2. ✓ 파일 이동"));
     }
     {   // F2: 자료에서 나온 대상은 찾기·파일 정리·고르기 칸을 거쳐도 자료 표시가 이어져, 쓰는 단계마다 승인받는다
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "보고서\n둘째 줄"}; });
         p.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};  // G14
         const ChatResult r = gated(p, ctx, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
-        CHECK(!r.taskJson.empty() && has(r.text, "3. 승인 대기") && fake->runs == 0 && p.screens == 0 && ctx.plan);
+        CHECK(!r.taskJson.empty() && has(r.notice, "3. 승인 대기") && fake->runs == 0 && p.screens == 0 && ctx.plan);
         CHECK(ctx.tasks.list().back().external && ctx.tasks.list().back().action == Action::OpenFile);
         const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
-        CHECK(next && fake->runs == 1 && has(next->text, "3. ✓ 파일 열기") && !ctx.plan);
+        CHECK(next && fake->runs == 1 && has(next->notice, "3. ✓ 파일 열기") && !ctx.plan);
         // G15: 화면 자료도 같다
         CommandContext c2; auto f2 = ctxWith(c2); Counting q; q.plans = {"read|지금 창\nfind.file|@1\nopen.file|@2"};
         const ChatResult s = gated(q, c2, ".지금 창 읽고 거기 적힌 파일 찾아서 열어");
-        CHECK(!s.taskJson.empty() && has(s.text, "3. 승인 대기") && f2->runs == 1 && q.screens == 0);
+        CHECK(!s.taskJson.empty() && has(s.notice, "3. 승인 대기") && f2->runs == 1 && q.screens == 0);
         // G16: 승인받아 복사한 뒤에도 그 결과를 여는 단계는 다시 묻는다
         CommandContext c3; Counting q3;
         auto f3 = clipCtx(c3, [] { return Read{State::Text, "보고서"}; });
         q3.plans = {"clip.summary|\nfile.copy|@1 > 문서\nopen.file|@2"};
         gated(q3, c3, ".클립보드 요약하고 거기 파일 문서로 복사하고 열어");
         const auto copied = planAfter(q3, c3, c3.tasks.approve(lastId(c3), 0));
-        CHECK(copied && f3->runs == 1 && !copied->taskJson.empty() && has(copied->text, "3. 승인 대기") && c3.plan);
+        CHECK(copied && f3->runs == 1 && !copied->taskJson.empty() && has(copied->notice, "3. 승인 대기") && c3.plan);
         // 자료에서 나온 찾기 결과가 여럿이면 고르기 칸을 거쳐도 연 단계 앞에서 묻는다
         CommandContext c4; Counting q4;
         auto f4 = clipCtx(c4, [] { return Read{State::Text, "둘보고서"}; });
         q4.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};
         gated(q4, c4, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
         const auto picked = planAfter(q4, c4, c4.tasks.approve(lastId(c4), 1));
-        CHECK(picked && f4->runs == 0 && has(picked->text, "3. 승인 대기") && c4.tasks.list().back().external);
+        CHECK(picked && f4->runs == 0 && has(picked->notice, "3. 승인 대기") && c4.tasks.list().back().external);
     }
     {   // 비고 3: 같은 승인 칸에 두 번 와도 남은 단계는 한 번만 돈다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
@@ -594,12 +617,12 @@ int main() {
         for (const char* in : {".a.txt 문서로 옮기지 마", ".메모장 닫지 말아", ".검색 날씨 안 해", ".볼륨 올리지 마", ".크롬 열지 말고", ".메모장 닫지마", ".볼륨 올리지 말아 줘", ".검색 날씨 하지 마"}) {
             CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"launch|메모장"};
             const ChatResult r = handleInput(p, ctx, in);
-            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty() && p.decides == 0 && p.searches == 0 && fake->runs == 0);
-            if (!has(r.text, "부정 명령")) std::printf("  case %s\n", in);
+            CHECK(!r.system && has(r.text, "하지 말라는 말이라서") && r.taskJson.empty() && p.decides == 0 && p.searches == 0 && fake->runs == 0);
+            if (!has(r.text, "하지 말라는 말")) std::printf("  case %s\n", in);
         }
         for (const char* in : {"안내문.txt 열어 줘", "마지막 파일 찾아 줘", "마지막 곡 틀어 줘"}) CHECK(!endNegated(in));
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"open.file|안내문.txt"};
-        CHECK(!has(handleInput(p, ctx, ".안내문.txt 열어 줘").text, "부정 명령") && fake->runs == 1);
+        CHECK(!has(handleInput(p, ctx, ".안내문.txt 열어 줘").text, "하지 말라는 말") && fake->runs == 1);
     }
 
     // ==== PR #136 R4 (B 판정 7720310976) ====
@@ -608,8 +631,8 @@ int main() {
                                ".볼륨 올리지 마시오", ".a.txt 옮기지 말아주세요", ".볼륨 올리지는 마", ".메모장 열지도 마", ".볼륨 올리지 마…"}) {
             CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"volume.up|"};
             const ChatResult r = handleInput(p, ctx, in);
-            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty() && p.decides == 0 && fake->runs == 0);
-            if (!has(r.text, "부정 명령")) std::printf("  case %s\n", in);
+            CHECK(!r.system && has(r.text, "하지 말라는 말이라서") && r.taskJson.empty() && p.decides == 0 && fake->runs == 0);
+            if (!has(r.text, "하지 말라는 말")) std::printf("  case %s\n", in);
         }
         // 비고 3: 이름·명사 끝의 "지"나 "안해" 꼴 형용사는 부정으로 보지 않는다
         for (const char* in : {"검색 코지마", "네이버 크롬으로 열어, 엣지 말고", "검색 강아지가 불안해", "안내문.txt 열어 줘", "마지막 파일 찾아 줘"}) {
@@ -646,8 +669,8 @@ int main() {
                               Case{".메모장 열지 말자", "launch|메모장"}, Case{".메모장 열지 마셔요", "launch|메모장"}}) {
             CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {c.plan};
             const ChatResult r = handleInput(p, ctx, c.in);
-            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty() && p.decides == 0 && fake->runs == 0);
-            if (!has(r.text, "부정 명령")) std::printf("  case %s\n", c.in);
+            CHECK(!r.system && has(r.text, "하지 말라는 말이라서") && r.taskJson.empty() && p.decides == 0 && fake->runs == 0);
+            if (!has(r.text, "하지 말라는 말")) std::printf("  case %s\n", c.in);
         }
         for (const char* in : {"검색 코지마", "네이버 크롬으로 열어, 엣지 말고", "검색 강아지가 불안해", "크롬 열지 말고 엣지 열어", "미안해, 볼륨 좀 낮춰 줘"}) {
             CHECK(!endNegated(in));
@@ -664,7 +687,7 @@ int main() {
             CommandContext ctx; Counting p; p.plans = {c.plan}; p.text = "답.";
             auto fake = clipCtx(ctx, [] { return Read{State::Text, "복사한 글"}; });
             const ChatResult r = handleInput(p, ctx, c.in);
-            CHECK(r.taskJson.empty() && !has(r.text, "전체를 한 번 승인") && p.screens == 1);
+            CHECK(r.taskJson.empty() && !has(r.notice, "전체를 한 번 승인") && p.screens == 1);
             if (!r.taskJson.empty() || p.screens != 1) std::printf("  direct case %s\n", c.in);
         }
         for (const Case& c : {Case{".안 읽은 메일 열어 줘", "read|지금 창"}, Case{".읽을거리 폴더 열어 줘", "read|지금 창"}, Case{".어제 읽은 pdf 열어 줘", "find.file|pdf\nread|지금 창"},  // F8
@@ -714,8 +737,8 @@ int main() {
             auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
             const ChatResult r = handleInput(p, ctx, c.in);
             const bool reads = has(c.plan, "read|");
-            CHECK(!r.taskJson.empty() && has(r.text, "전체를 한 번 승인") && fake->runs == 0 && p.screens == 0 && ctx.plan);
-            CHECK(!reads || (has(r.text, "읽을 창: ") && has(r.taskJson, "읽을 창: ")));
+            CHECK(!r.taskJson.empty() && has(r.notice, "전체를 한 번 승인") && fake->runs == 0 && p.screens == 0 && ctx.plan);
+            CHECK(!reads || (has(r.notice, "읽을 창: ") && has(r.taskJson, "읽을 창: ")));
             if (r.taskJson.empty() || p.screens) std::printf("  gate case %s\n", c.in);
         }
         // D12: 승인하면 읽고 남은 단계를 한다
@@ -739,16 +762,16 @@ int main() {
         CommandContext ctx; auto fake = std::make_shared<Moving>(); ctx.tasks.use(fake); Counting p; p.text = "답.";
         p.plans = {"launch|메모장\nread|지금 창"};
         const ChatResult r = handleInput(p, ctx, ".메모장 켜고 지금 창 읽어");
-        CHECK(!r.taskJson.empty() && has(r.text, "읽을 창: 지금 창 (모의)") && fake->runs == 0);
+        CHECK(!r.taskJson.empty() && has(r.notice, "읽을 창: 지금 창 (모의)") && fake->runs == 0);
         const auto mid = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
-        CHECK(mid && !mid->taskJson.empty() && has(mid->text, "2. 승인 대기") && has(mid->taskJson, "메모장 (모의)") && fake->runs == 1 && p.screens == 0);
+        CHECK(mid && !mid->taskJson.empty() && has(mid->notice, "2. 승인 대기") && has(mid->taskJson, "메모장 (모의)") && fake->runs == 1 && p.screens == 0);
         const auto done = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
         CHECK(done && p.screens == 1 && fake->runs == 2 && !ctx.plan);
     }
     {   // 비고 3: "제발요"도 뗀다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"volume.up|"};
         const ChatResult r = handleInput(p, ctx, ".볼륨 올리지 마 제발요");
-        CHECK(has(r.text, "부정 명령이라 실행하지 않았어") && p.decides == 0 && fake->runs == 0);
+        CHECK(has(r.text, "하지 말라는 말이라서") && p.decides == 0 && fake->runs == 0);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

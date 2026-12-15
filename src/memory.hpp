@@ -200,6 +200,37 @@ inline bool open(const std::string& sealed, std::string& out) {
     out.assign(reinterpret_cast<char*>(plain.pbData), plain.cbData); SecureZeroMemory(plain.pbData, plain.cbData); LocalFree(plain.pbData); return true;
 }
 
+// 암호화한 파일 하나 읽기·쓰기(기억과 알림이 함께 쓴다). cap 을 넘거나 풀지 못하면 Broken 이다
+enum class Read { Ok, None, Broken };
+inline Read readFile(const std::filesystem::path& file, size_t cap, std::string& plain) {
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { const DWORD e = GetLastError(); return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? Read::None : Read::Broken; }
+    std::string sealed(cap + 1, '\0'); size_t got = 0; bool read = true;
+    while (got < sealed.size()) {
+        DWORD n = 0;
+        if (!ReadFile(h, &sealed[got], static_cast<DWORD>(sealed.size() - got), &n, nullptr)) { read = false; break; }
+        if (!n) break;
+        got += n;
+    }
+    CloseHandle(h); sealed.resize(got);
+    return read && got <= cap && open(sealed, plain) ? Read::Ok : Read::Broken;
+}
+inline std::filesystem::path tempOf(std::filesystem::path file) { file += L".tmp"; return file; }
+// 임시 파일에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일은 그대로이고 임시 파일은 지운다
+inline bool writeFile(const std::filesystem::path& file, const std::string& plain) {
+    std::string sealed; std::error_code ec;
+    if (!seal(plain, sealed)) return false;
+    if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+    const std::filesystem::path t = tempOf(file);
+    HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    bool ok = WriteFile(h, sealed.data(), static_cast<DWORD>(sealed.size()), &n, nullptr) && n == sealed.size() && FlushFileBuffers(h);
+    ok = CloseHandle(h) && ok;
+    if (!ok || !MoveFileExW(t.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(t.c_str()); return false; }
+    return true;
+}
+
 inline std::string write(const std::vector<Memory>& items, long long next) {
     std::string s = "suzune-memory 1\nnext " + std::to_string(next) + "\n";
     for (const auto& m : items) s += std::to_string(m.id) + "\t" + m.date + "\t" + (m.ordered ? "i" : "a") + "\t" + m.text + "\n";
@@ -349,7 +380,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (disabled_) return "지우지 못했어: " + problem(State::Unavailable);
         if (!file_.empty()) {
-            for (const auto& p : {temp(), file_}) {
+            for (const auto& p : {memfile::tempOf(file_), file_}) {
                 if (DeleteFileW(p.c_str())) continue;
                 const DWORD e = GetLastError();
                 if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) return "지우지 못했어: 기억 파일을 지우지 못했어. 폴더 권한을 확인해.";
@@ -366,45 +397,21 @@ public:
     }
 
 private:
-    std::filesystem::path temp() const { std::filesystem::path p = file_; p += L".tmp"; return p; }
-
     // 파일 상태를 읽어 items_ 에 반영한다. mu_ 를 잡고 부른다.
     State load() {
         if (disabled_) { items_.clear(); return State::Unavailable; }
         if (file_.empty()) return State::Volatile;
-        HANDLE h = CreateFileW(file_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) {
-            const DWORD e = GetLastError(); items_.clear();
-            return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? State::NoFile : State::Broken;
-        }
-        std::string sealed(kMaxMemoryFileBytes + 1, '\0'); size_t got = 0; bool read = true;
-        while (got < sealed.size()) {
-            DWORD n = 0;
-            if (!ReadFile(h, &sealed[got], static_cast<DWORD>(sealed.size() - got), &n, nullptr)) { read = false; break; }
-            if (!n) break;
-            got += n;
-        }
-        CloseHandle(h); sealed.resize(got);
         std::string plain; std::vector<Memory> items; long long next = 1;
-        if (!read || got > kMaxMemoryFileBytes || !memfile::open(sealed, plain) || !memfile::parse(plain, items, next)) { items_.clear(); return State::Broken; }
+        const memfile::Read r = memfile::readFile(file_, kMaxMemoryFileBytes, plain);
+        if (r == memfile::Read::None) { items_.clear(); return State::NoFile; }
+        if (r == memfile::Read::Broken || !memfile::parse(plain, items, next)) { items_.clear(); return State::Broken; }
         items_ = std::move(items); if (next > next_) next_ = next;
         return State::File;
     }
 
-    // 임시 파일에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일은 그대로이고 임시 파일은 지운다. 성공해야 items_ 가 바뀐다. mu_ 를 잡고 부른다.
+    // 성공해야 items_ 가 바뀐다. mu_ 를 잡고 부른다.
     bool save(const std::vector<Memory>& items, long long next) {
-        if (!file_.empty()) {
-            std::string sealed; std::error_code ec;
-            if (!memfile::seal(memfile::write(items, next), sealed)) return false;
-            if (file_.has_parent_path()) std::filesystem::create_directories(file_.parent_path(), ec);
-            const std::filesystem::path t = temp();
-            HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (h == INVALID_HANDLE_VALUE) return false;
-            DWORD n = 0;
-            bool ok = WriteFile(h, sealed.data(), static_cast<DWORD>(sealed.size()), &n, nullptr) && n == sealed.size() && FlushFileBuffers(h);
-            ok = CloseHandle(h) && ok;
-            if (!ok || !MoveFileExW(t.c_str(), file_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { DeleteFileW(t.c_str()); return false; }
-        }
+        if (!file_.empty() && !memfile::writeFile(file_, memfile::write(items, next))) return false;
         items_ = items; next_ = next; return true;
     }
 

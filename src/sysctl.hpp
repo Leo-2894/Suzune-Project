@@ -7,7 +7,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "tasks.hpp"
+#include "say.hpp"
 
 namespace sysctl {
 
@@ -91,7 +91,7 @@ struct SysExecutor : pc::Executor {
             int got = -1;
             if (!settle([&] { got = dev->volume(); return got >= want - 1 && got <= want + 1; }, settleMs))
                 return {Failure::VerifyFailed, "볼륨을 " + std::to_string(want) + "(으)로 바꾸라고 했지만 다시 읽어 보니 " + std::to_string(got) + "이야."};
-            return {Failure::None, "볼륨 " + std::to_string(now) + " → " + std::to_string(got)};
+            return pc::told("볼륨 " + std::to_string(now) + " → " + std::to_string(got), changed("볼륨", a == Action::VolumeSet, now, got));
         }
         if (light(a)) {
             const int now = dev->brightness();
@@ -100,7 +100,7 @@ struct SysExecutor : pc::Executor {
             int got = -1;  // 화면마다 밝기 단계가 있어 ±5 안이면 바뀐 것으로 보고 실제 값을 알린다
             if (!settle([&] { got = dev->brightness(); return got >= want - 5 && got <= want + 5 && (got != now || want == now); }, settleMs))
                 return {Failure::VerifyFailed, "밝기를 " + std::to_string(want) + "(으)로 바꾸라고 했지만 다시 읽어 보니 " + std::to_string(got) + "이야."};
-            return {Failure::None, "밝기 " + std::to_string(now) + " → " + std::to_string(got)};
+            return pc::told("밝기 " + std::to_string(now) + " → " + std::to_string(got), changed("화면 밝기", a == Action::BrightnessSet, now, got));
         }
         if (mediaAct(a)) {
             const Media before = dev->media();
@@ -109,7 +109,8 @@ struct SysExecutor : pc::Executor {
             const bool ok = settle([&] { after = dev->media(); return a == Action::MediaToggle ? after.playing != before.playing : after.track != before.track; }, mediaMs);
             if (!ok) return {Failure::VerifyFailed, a == Action::MediaToggle ? "재생 상태가 바뀌지 않았어." : a == Action::MediaNext ? "곡이 바뀌지 않았어."
                                                                                                          : "곡이 바뀌지 않았어. 앱에 따라 같은 곡을 처음부터 다시 틀었을 수도 있어."};
-            return {Failure::None, a == Action::MediaToggle ? (after.playing ? "재생했어." : "멈췄어.") : a == Action::MediaNext ? "다음 곡으로 넘겼어." : "이전 곡으로 돌렸어."};
+            const char* s = a == Action::MediaToggle ? (after.playing ? "재생했어." : "멈췄어.") : a == Action::MediaNext ? "다음 곡으로 넘겼어." : "이전 곡으로 돌렸어.";
+            return pc::told(s, s);
         }
         if (a == Action::SysTime) {
             const std::tm m = dev->now();
@@ -117,22 +118,30 @@ struct SysExecutor : pc::Executor {
             static const char* days[] = {"일", "월", "화", "수", "목", "금", "토"};
             const int h = m.tm_hour % 12 == 0 ? 12 : m.tm_hour % 12;
             char s[96]; std::snprintf(s, sizeof s, "%d년 %d월 %d일(%s) %s %d:%02d", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, days[m.tm_wday % 7], m.tm_hour < 12 ? "오전" : "오후", h, m.tm_min);
-            return {Failure::None, s};
+            return pc::told(s, std::string("지금은 ") + s + (say::finalSound(s) ? "이야." : "야."));
         }
         if (a == Action::SysBattery) {
             const Battery b = dev->battery();
             if (!b.present) return {Failure::NoTarget, "배터리가 없는 PC야."};
             if (b.percent < 0 || b.percent > 100) return {Failure::VerifyFailed, "배터리 잔량을 읽지 못했어."};
-            return {Failure::None, "배터리 " + std::to_string(b.percent) + "%" + (b.charging ? ", 충전 중" : b.plugged ? ", 전원 연결됨(충전 안 함)" : ", 전원 연결 안 됨")};
+            return pc::told("배터리 " + std::to_string(b.percent) + "%" + (b.charging ? ", 충전 중" : b.plugged ? ", 전원 연결됨(충전 안 함)" : ", 전원 연결 안 됨"),
+                            "지금 배터리는 " + std::to_string(b.percent) + "%야. " + (b.charging ? "충전하고 있어." : b.plugged ? "전원에 연결돼 있어." : "전원에는 연결돼 있지 않아."));
         }
         const std::vector<Drive> ds = dev->drives();  // SysDisk
         if (ds.empty()) return {Failure::NoTarget, "남은 공간을 읽을 드라이브가 없어."};
-        std::string s;
+        std::string s, talk;
+        for (const Drive& d : ds) talk += (talk.empty() ? "" : " ") + d.name.substr(0, d.name.find(':')) + " 드라이브는 " + gb(d.freeBytes) + " 남았어. 전체는 " + gb(d.totalBytes) + "야.";
         for (const Drive& d : ds) s += (s.empty() ? "" : " · ") + d.name + " " + gb(d.freeBytes) + " 남음(전체 " + gb(d.totalBytes) + ")";
-        return {Failure::None, s};
+        return pc::told(s, talk);
     }
 
 private:
+    // 다시 읽은 값으로 말한다: "볼륨을 30으로 맞췄어.", "볼륨은 이미 100이야."
+    static std::string changed(const std::string& what, bool set, int from, int got) {
+        const std::string n = std::to_string(got);
+        if (!set && from == got) return say::eun(what) + " 이미 " + n + (say::finalSound(n) ? "이야." : "야.");
+        return say::eul(what) + " " + say::ro(n) + (set ? " 맞췄어." : got > from ? " 올렸어." : " 내렸어.");
+    }
     template <class F> bool settle(F ok, int ms) {  // 바로 맞으면 기다리지 않는다
         for (int waited = 0;; waited += 100) {
             if (ok()) return true;

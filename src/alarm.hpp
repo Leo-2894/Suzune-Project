@@ -1,0 +1,413 @@
+#pragma once
+// 알림의 시각(Issue #131 §6): 모델이 낸 고정 형식 읽기, 시각 해석 규칙, 반복의 다음 회차, 보이는 글, 사용자 입력과의 대조. 글과 숫자만 다룬다.
+// 시각은 PC 지역 시간의 벽시계 값이다: 1970-01-01 00:00 부터의 벽시계 초(시간대·서머타임 없음). 그래서 저장한 "오후 3시"는 시간대를 바꿔도 오후 3시다.
+// shortcut: 서머타임으로 건너뛴 시각의 알림은 건너뛴 만큼 늦게 본다(10분을 넘으면 놓친 알림). 서머타임이 있는 지역을 지원할 때 고친다.
+// 고정 형식(대상 글): "<때> > <알릴 말> > <일본어>". 때는 "+분" 또는 "[날짜·반복] [am|pm] 시:분"이다.
+//   날짜·반복: MM/DD, YYYY-MM-DD, d+N(N일 뒤), 월~일(다가오는 요일), daily, weekday, weekly 월수금.  am·pm 이 없는 1~12시는 "오전·오후를 말하지 않음"이다.
+//   wake 는 깨우는 부탁이라는 표시다. 모델이 아니라 앱이 사용자 글을 보고 붙인다(fixWords).
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace alarms {
+
+constexpr long long kDay = 86400;
+constexpr int kMaxPlusMinutes = 366 * 1440;
+constexpr unsigned kDaily = 127, kWeekdays = 31;  // 반복 요일 비트: 월=1, 화=2, … 일=64
+
+inline std::string trim(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+// ---- 달력 ----
+struct Date { int y = 1970, m = 1, d = 1; };
+inline long long dayOf(int y, int m, int d) {  // 1970-01-01 부터의 날 수(그레고리력)
+    y -= m <= 2;
+    const long long era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400), doy = (153u * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2) / 5 + static_cast<unsigned>(d) - 1;
+    return era * 146097 + static_cast<long long>(yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468;
+}
+inline Date dateOf(long long day) {
+    day += 719468;
+    const long long era = (day >= 0 ? day : day - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(day - era * 146097), yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153, m = mp < 10 ? mp + 3 : mp - 9;
+    return {static_cast<int>(static_cast<long long>(yoe) + era * 400) + (m <= 2), static_cast<int>(m), static_cast<int>(doy - (153 * mp + 2) / 5 + 1)};
+}
+inline bool validDate(int y, int m, int d) {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const Date x = dateOf(dayOf(y, m, d));
+    return x.m == m && x.d == d;
+}
+inline int weekdayOf(long long day) { return static_cast<int>(((day + 3) % 7 + 7) % 7); }  // 월=0 … 일=6
+inline const char* weekdayName(int w) { static const char* const n[] = {"월", "화", "수", "목", "금", "토", "일"}; return n[w]; }
+
+// ---- 고정 형식의 때 ----
+struct When {
+    bool ok = false;
+    int plus = 0;                     // +분
+    int year = 0, month = 0, day = 0; // 날짜(연도 0 이면 말하지 않음)
+    int ahead = -1;                   // N일 뒤
+    int weekday = -1;                 // 다가오는 요일(한 번)
+    unsigned repeat = 0;              // 반복 요일 비트
+    int hour = -1, minute = 0;
+    int half = 0;                     // 0 말하지 않음, 1 오전, 2 오후
+    bool wake = false;                // 깨우는 부탁
+};
+
+inline int smallNumber(const std::string& s) { return s.empty() || s.size() > 6 || s.find_first_not_of("0123456789") != std::string::npos ? -1 : std::stoi(s); }
+inline int weekdayAt(const std::string& s, size_t at) { for (int w = 0; w < 7; ++w) if (s.compare(at, 3, weekdayName(w)) == 0) return w; return -1; }
+// "월", "월요일", "월수금" 같은 요일 묶음. 아니면 0
+inline unsigned weekdayBits(const std::string& s) {
+    unsigned bits = 0;
+    for (size_t i = 0; i < s.size();) {
+        if (s[i] == ',' ) { ++i; continue; }
+        const int w = weekdayAt(s, i);
+        if (w < 0) return 0;
+        bits |= 1u << w; i += 3;
+        if (s.compare(i, 6, "요일") == 0) i += 6;
+    }
+    return bits;
+}
+
+inline When parseWhen(const std::string& text) {
+    When w; std::vector<std::string> t; std::string cur;
+    for (char c : text + " ") {
+        if (c == ' ' || c == '\t') { if (!cur.empty()) t.push_back(cur); cur.clear(); }
+        else cur += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    bool weekly = false, dated = false; unsigned days = 0;
+    for (const std::string& s : t) {
+        const size_t colon = s.find(':'), slash = s.find('/');
+        if (s[0] == '+') { w.plus = smallNumber(s.substr(1)); if (w.plus < 1 || w.plus > kMaxPlusMinutes || t.size() != 1) return {}; w.ok = true; return w; }
+        if (s == "am" || s == "오전") { w.half = 1; continue; }
+        if (s == "pm" || s == "오후") { w.half = 2; continue; }
+        if (s == "wake") { w.wake = true; continue; }
+        if (s == "daily" || s == "매일") { w.repeat = kDaily; continue; }
+        if (s == "weekday" || s == "weekdays" || s == "평일") { w.repeat = kWeekdays; continue; }
+        if (s == "weekly" || s == "매주") { weekly = true; continue; }
+        if (colon != std::string::npos) {
+            if (w.hour >= 0) return {};
+            w.hour = smallNumber(s.substr(0, colon)); w.minute = smallNumber(s.substr(colon + 1));
+            if (w.hour < 0 || w.hour > 23 || w.minute < 0 || w.minute > 59) return {};
+            continue;
+        }
+        if (const unsigned b = weekdayBits(s)) { days |= b; continue; }
+        if (dated) return {};
+        dated = true;
+        if (s == "today" || s == "오늘") w.ahead = 0;
+        else if (s == "tomorrow" || s == "내일") w.ahead = 1;
+        else if (s == "모레") w.ahead = 2;
+        else if (s.compare(0, 2, "d+") == 0) { w.ahead = smallNumber(s.substr(2)); if (w.ahead < 0 || w.ahead > 366) return {}; }
+        else if (slash != std::string::npos) { w.month = smallNumber(s.substr(0, slash)); w.day = smallNumber(s.substr(slash + 1)); if (!validDate(2000, w.month, w.day)) return {}; }
+        else if (s.size() == 10 && s[4] == '-' && s[7] == '-') {
+            w.year = smallNumber(s.substr(0, 4)); w.month = smallNumber(s.substr(5, 2)); w.day = smallNumber(s.substr(8));
+            if (w.year < 1970 || !validDate(w.year, w.month, w.day)) return {};
+        } else return {};
+    }
+    if (weekly) { if (!days || w.repeat) return {}; w.repeat = days; }
+    else if (days) {
+        if (w.repeat || dated || (days & (days - 1))) return {};
+        while (!(days & 1u << ++w.weekday)) {}
+    }
+    if (w.hour < 0 || (w.repeat && dated)) return {};
+    if (w.hour == 0 || w.hour > 12) w.half = 0;  // 24시간제로 분명한 시각
+    w.ok = true;
+    return w;
+}
+inline std::string whenText(const When& w) {  // parseWhen 이 다시 읽는 꼴
+    if (w.plus) return "+" + std::to_string(w.plus);
+    std::string s; char b[16];
+    if (w.repeat == kDaily) s = "daily ";
+    else if (w.repeat == kWeekdays) s = "weekday ";
+    else if (w.repeat) { s = "weekly "; for (int i = 0; i < 7; ++i) if (w.repeat & 1u << i) s += weekdayName(i); s += " "; }
+    else if (w.weekday >= 0) s = std::string(weekdayName(w.weekday)) + " ";
+    else if (w.ahead >= 0) s = "d+" + std::to_string(w.ahead) + " ";
+    else if (w.year) { std::snprintf(b, sizeof b, "%04d-%02d-%02d ", w.year, w.month, w.day); s = b; }
+    else if (w.month) s = std::to_string(w.month) + "/" + std::to_string(w.day) + " ";
+    std::snprintf(b, sizeof b, "%d:%02d", w.hour, w.minute);
+    return s + (w.wake ? "wake " : "") + (w.half == 1 ? "am " : w.half == 2 ? "pm " : "") + b;
+}
+
+// ---- 시각 해석 규칙(§6). 앞으로 올 벽시계 시각, 없으면(이미 지난 날짜, 없는 날짜) 0 ----
+inline long long resolve(const When& w, long long now) {
+    if (!w.ok) return 0;
+    if (w.plus) return now + w.plus * 60LL;
+    std::vector<long long> times;  // 그날 0시부터의 초. 앞의 것부터 보고, 이미 지났으면 다음 것
+    const long long m = w.minute * 60LL;
+    if (w.hour == 0 || w.hour > 12) times = {w.hour * 3600LL + m};
+    else if (w.half) times = {(w.hour % 12 + (w.half == 2 ? 12 : 0)) * 3600LL + m};
+    else {  // 오전·오후를 말하지 않았다(결정 7723523950)
+        const long long am = w.hour % 12 * 3600LL + m, pm = am + 12 * 3600LL;
+        const bool dated = w.repeat || w.weekday >= 0 || w.month || w.ahead > 0;  // 날짜·요일·반복을 말했다("오늘"은 아니다)
+        if (!dated) times = {am, pm};  // 가까운 것
+        else if (w.hour == 12 || (!w.wake && w.hour <= 6)) times = {pm, am};  // 12시는 낮, 1~6시는 오후
+        else times = {am, pm};         // 7~11시와 깨우는 부탁은 오전
+        if (w.repeat) times.resize(1);
+    }
+    const long long today = now / kDay;
+    auto on = [&](long long day) { for (long long t : times) if (day * kDay + t > now) return day * kDay + t; return 0LL; };
+    auto soon = [&](long long day) { const long long t = on(day); return t || day != today ? t : on(day + 1); };  // 오늘 이미 지난 시각은 내일
+    if (w.repeat || w.weekday >= 0) {
+        const unsigned bits = w.repeat ? w.repeat : 1u << w.weekday;
+        for (int d = 0; d <= 7; ++d) if (bits & 1u << weekdayOf(today + d)) if (const long long t = on(today + d)) return t;
+        return 0;
+    }
+    if (!w.month) return soon(today + (std::max)(0, w.ahead));
+    if (w.year) return on(dayOf(w.year, w.month, w.day));
+    const int y = dateOf(today).y;  // 연도 없는 날짜가 지났으면 내년(2월 29일은 다음 윤년)
+    for (int i = 0; i <= 8; ++i)
+        if (validDate(y + i, w.month, w.day)) { const long long day = dayOf(y + i, w.month, w.day); if (day >= today) return soon(day); }
+    return 0;
+}
+
+// 반복 알림: now 뒤의 첫 회차 / now 까지의 마지막 회차(due 보다 앞이면 0). due 의 시·분을 쓴다
+inline long long nextAfter(long long due, unsigned repeat, long long now) {
+    const long long today = now / kDay, sec = due % kDay;
+    for (int d = 0; d <= 7; ++d) if (repeat & 1u << weekdayOf(today + d) && (today + d) * kDay + sec > now) return (today + d) * kDay + sec;
+    return 0;
+}
+inline long long lastBefore(long long due, unsigned repeat, long long now) {
+    const long long today = now / kDay, sec = due % kDay;
+    for (int d = 0; d <= 7; ++d) if (repeat & 1u << weekdayOf(today - d) && (today - d) * kDay + sec <= now) return (today - d) * kDay + sec >= due ? (today - d) * kDay + sec : 0;
+    return 0;
+}
+
+// ---- 보이는 글 ----
+inline std::string timeText(long long due) {  // "오후 3:00"
+    const int h = static_cast<int>(due % kDay / 3600), m = static_cast<int>(due % 3600 / 60); char b[8];
+    std::snprintf(b, sizeof b, "%d:%02d", h % 12 ? h % 12 : 12, m);
+    return std::string(h < 12 ? "오전 " : "오후 ") + b;
+}
+inline std::string dueText(long long due, long long now) {  // "12월 21일(월) 오후 3:00". 올해가 아니면 연도를 붙인다
+    const Date d = dateOf(due / kDay);
+    return (d.y != dateOf(now / kDay).y ? std::to_string(d.y) + "년 " : std::string()) + std::to_string(d.m) + "월 " + std::to_string(d.d) + "일(" + weekdayName(weekdayOf(due / kDay)) + ") " + timeText(due);
+}
+inline std::string repeatText(unsigned r) {
+    if (!r) return {};
+    if (r == kDaily) return "매일";
+    if (r == kWeekdays) return "평일";
+    std::string s; for (int i = 0; i < 7; ++i) if (r & 1u << i) s += std::string(s.empty() ? "" : "·") + weekdayName(i);
+    return "매주 " + s + "요일";
+}
+inline std::string atText(long long due, unsigned repeat, long long now) {  // 목록·안내: 반복이면 "매일 오전 9:00, 다음 12월 16일(수)"
+    if (!repeat) return dueText(due, now);
+    const std::string full = dueText(due, now), time = timeText(due);
+    return repeatText(repeat) + " " + time + ", 다음 " + full.substr(0, full.size() - time.size() - 1);
+}
+
+// ---- 대상 글 ----
+struct Spec { std::string when, text, ja; };
+inline Spec splitSpec(const std::string& words) {
+    const size_t a = words.find('>'), b = a == std::string::npos ? a : words.find('>', a + 1);
+    Spec s{trim(words.substr(0, a)), a == std::string::npos ? std::string() : trim(words.substr(a + 1, b == std::string::npos ? b : b - a - 1)), b == std::string::npos ? std::string() : trim(words.substr(b + 1))};
+    if (s.text.empty()) s.text = "알림";
+    return s;
+}
+inline std::string joinSpec(const Spec& s) { return s.when + " > " + s.text + (s.ja.empty() ? "" : " > " + s.ja); }
+
+// ---- 사용자 입력과의 대조. in 은 flat 을 거친 글이다 ----
+// 빈칸을 없애고 ASCII 소문자로 바꾼다(pc::squash 와 같다). 숫자와 숫자 사이의 빈칸은 하나 남긴다("12/21 15:00" 이 "12/2115:00" 이 되지 않게)
+inline std::string flat(const std::string& s) {
+    std::string o; bool gap = false;
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    for (char c : s) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { gap = true; continue; }
+        if (gap && !o.empty() && digit(o.back()) && digit(c)) o += ' ';
+        gap = false; o += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return o;
+}
+inline const char* nativeHour(int n) { static const char* const k[] = {"", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한", "열두"}; return n >= 1 && n <= 12 ? k[n] : ""; }
+inline std::string sinoNumber(int n) {  // 1~99
+    static const char* const k[] = {"", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"};
+    if (n < 1 || n > 99) return {};
+    return (n >= 10 ? std::string(n >= 20 ? k[n / 10] : "") + "십" : std::string()) + k[n % 10];
+}
+inline bool saidDigits(const std::string& in, int n) {  // 다른 숫자의 일부가 아닌 n("09"도)
+    const std::string k = std::to_string(n);
+    auto digit = [&](size_t i) { return i < in.size() && in[i] >= '0' && in[i] <= '9'; };
+    for (size_t p = in.find(k); p != std::string::npos; p = in.find(k, p + 1)) {
+        size_t a = p; if (a > 0 && in[a - 1] == '0') --a;
+        if (!digit(p + k.size()) && (a == 0 || !digit(a - 1))) return true;
+    }
+    return false;
+}
+inline bool hasAny(const std::string& in, std::initializer_list<const char*> ks) { for (const char* k : ks) if (in.find(k) != std::string::npos) return true; return false; }
+
+// 입력에서 "h시"·"h:"가 처음 나오는 자리("3시간"은 아니다). 없으면 npos
+inline size_t hourAt(const std::string& in, int h) {
+    const std::string digits = std::to_string(h), native = nativeHour(h);
+    for (size_t p = 0; p < in.size(); ++p) {
+        size_t n = 0;
+        if (in.compare(p, digits.size(), digits) == 0 && (p == 0 || in[p - 1] < '0' || in[p - 1] > '9')) n = digits.size();
+        else if (!native.empty() && in.compare(p, native.size(), native) == 0 && (p < 3 || in.compare(p - 3, 3, "열") != 0)) n = native.size();
+        if (!n) continue;
+        if (in.compare(p + n, 3, "시") == 0 && in.compare(p + n, 6, "시간") != 0) return p;
+        if (n == digits.size() && in.compare(p, n, digits) == 0 && p + n + 1 < in.size() && in[p + n] == ':') return p;
+    }
+    return std::string::npos;
+}
+
+// 모델이 적은 오전·오후를 입력과 맞춘다: 입력의 그 시각 바로 앞에 오전·오후 말이 있으면 그것, 입력 어디에도 없으면 "말하지 않음"(모델이 짐작한 것을 지운다)
+inline When fixHalf(When w, const std::string& in) {
+    if (!w.ok || w.plus || w.hour == 0) return w;
+    if (w.hour > 12 && hourAt(in, w.hour) != std::string::npos) return w;  // "15시", "15:00"
+    const int h = w.hour % 12 ? w.hour % 12 : 12;
+    const size_t p = hourAt(in, h);
+    if (p == std::string::npos) return w;
+    std::string before = in.substr(0, p);
+    auto ends = [&](const char* k) { const std::string t(k); return before.size() >= t.size() && before.compare(before.size() - t.size(), t.size(), t) == 0; };
+    if (ends("에")) before.resize(before.size() - 3);
+    for (const char* k : {"오전", "아침", "새벽"}) if (ends(k)) { w.hour = h; w.half = 1; return w; }
+    for (const char* k : {"오후", "저녁"}) if (ends(k)) { w.hour = h; w.half = 2; return w; }
+    if (ends("낮")) { w.hour = h; w.half = h >= 7 && h <= 11 ? 1 : 2; return w; }  // "낮 11시"는 오전, "낮 12시"·"낮 1시"는 오후
+    if (ends("밤")) { w.hour = h; w.half = h >= 6 && h <= 11 ? 2 : 1; return w; }
+    if (!hasAny(in, {"오전", "오후", "아침", "새벽", "저녁", "낮", "밤", "점심", "정오", "자정", "am", "pm"})) { w.hour = h; w.half = 0; }
+    return w;
+}
+
+// 깨우는 부탁의 말이 이 시각의 것인가. 시각이 여럿이면 깨우는 말 바로 앞의 시각(앞에 없으면 첫 시각)의 것이다
+inline size_t wakeAt(const std::string& in, size_t from = 0) {
+    size_t at = std::string::npos;
+    for (const char* k : {"깨워", "일어나", "기상"})
+        for (size_t p = in.find(k, from); p != std::string::npos; p = in.find(k, p + 1))
+            if (in.compare(p, 9, "기상청") != 0) { at = (std::min)(at, p); break; }
+    return at;
+}
+inline bool wakes(const std::string& in, int hour) {
+    for (size_t q = wakeAt(in); q != std::string::npos; q = wakeAt(in, q + 1)) {
+        int before = 0, first = 0; size_t b = 0, f = std::string::npos;
+        for (int h = 1; h <= 12; ++h) {
+            const size_t p = hourAt(in, h);
+            if (p == std::string::npos) continue;
+            if (p < q && (!before || p > b)) { before = h; b = p; }
+            if (p < f) { first = h; f = p; }
+        }
+        const int owner = before ? before : first;
+        if (!owner || owner == hour) return true;
+    }
+    return false;
+}
+
+// 때가 입력에 있는 말인가. 앱이 검사한 수(시·분·날짜·N분 뒤)와 반복 말이 모두 입력에 있어야 한다. 모델이 셈한 날짜("다음 주 월요일" → 12/21)는 입력에 없어 승인을 묻는다
+inline bool whenSaid(const When& w, const std::string& in) {
+    if (!w.ok) return false;
+    auto minutes = [&](int m) { return !m || saidDigits(in, m) || in.find(sinoNumber(m) + "분") != std::string::npos || (m == 30 && hasAny(in, {"반"})); };
+    if (w.plus) {
+        if (saidDigits(in, w.plus)) return true;
+        const int d = w.plus / 1440, h = w.plus % 1440 / 60;
+        const bool days = !d || saidDigits(in, d) || (d == 1 && hasAny(in, {"하루"})) || (d == 2 && hasAny(in, {"이틀"})) || (d == 3 && hasAny(in, {"사흘"})) || (d == 7 && hasAny(in, {"일주일"}));
+        const bool hours = !h || saidDigits(in, h) || (h <= 12 && in.find(std::string(nativeHour(h)) + "시간") != std::string::npos);
+        return days && hours && minutes(w.plus % 60);
+    }
+    const int h = w.hour % 12 ? w.hour % 12 : 12;
+    if (hourAt(in, w.hour) == std::string::npos && hourAt(in, h) == std::string::npos && !(h == 12 && hasAny(in, {"정오", "자정"}))) return false;
+    if (!minutes(w.minute)) return false;
+    if (w.year && !saidDigits(in, w.year)) return false;
+    if (w.month && !((saidDigits(in, w.month) || in.find(sinoNumber(w.month) + "월") != std::string::npos) && (saidDigits(in, w.day) || in.find(sinoNumber(w.day) + "일") != std::string::npos))) return false;
+    if (w.ahead == 1 && !hasAny(in, {"내일", "하루"}) && !saidDigits(in, 1)) return false;
+    if (w.ahead == 2 && !hasAny(in, {"모레", "이틀"}) && !saidDigits(in, 2)) return false;
+    if (w.ahead > 2 && !saidDigits(in, w.ahead) && !(w.ahead == 3 && hasAny(in, {"글피", "사흘"})) && !(w.ahead == 7 && hasAny(in, {"일주일"}))) return false;
+    if (w.weekday >= 0 && in.find(std::string(weekdayName(w.weekday)) + "요일") == std::string::npos) return false;
+    if (w.weekday >= 0 && hasAny(in, {"다음주", "다다음주"})) return false;  // 다가오는 요일과 다를 수 있다
+    if (w.repeat == kDaily) return hasAny(in, {"매일", "날마다", "맨날"});
+    if (w.repeat == kWeekdays && hasAny(in, {"평일", "주중"})) return true;
+    if (w.repeat == 96 && hasAny(in, {"주말"})) return true;
+    if (w.repeat) {
+        if (!hasAny(in, {"매주", "마다"})) return false;
+        for (int i = 0; i < 7; ++i) if (w.repeat & 1u << i && in.find(weekdayName(i)) == std::string::npos) return false;
+    }
+    return true;
+}
+// 알릴 말이 입력에서 왔는가: 낱말 하나라도 앞 두 글자가 입력에 있다("물 마시기" ↔ "물 마시라고"). 할 말 없이 부탁한 "알림"은 언제나 된다
+inline bool textSaid(const std::string& text, const std::string& in) {
+    if (text == "알림" || (wakeAt(in) != std::string::npos && wakeAt(text) != std::string::npos)) return true;  // "깨워 줘" ↔ "일어나기"
+    for (size_t p = 0; p < text.size();) {
+        const size_t e = (std::min)(text.find(' ', p), text.size());
+        size_t n = 0, chars = 0;
+        for (; p + n < e; ++n) if ((static_cast<unsigned char>(text[p + n]) & 0xC0) != 0x80 && ++chars > 2) break;
+        std::string stem = text.substr(p, n);
+        for (char& c : stem) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (n && in.find(stem) != std::string::npos) return true;
+        p = e + 1;
+    }
+    return false;
+}
+
+// 알림 만들기의 대상 글을 입력과 맞춰 다시 쓴다(오전·오후, 깨우는 부탁). 읽지 못하는 때면 그대로 둔다
+inline std::string fixWords(const std::string& words, const std::string& input) {
+    Spec s = splitSpec(words);
+    const std::string in = flat(input);
+    When w = fixHalf(parseWhen(s.when), in);
+    w.wake = w.ok && !w.half && w.hour >= 1 && w.hour <= 12 && wakes(in, w.hour);
+    if (w.ok) s.when = whenText(w);
+    return joinSpec(s);
+}
+inline bool said(const std::string& words, const std::string& input) { const Spec s = splitSpec(words); const std::string in = flat(input); return whenSaid(parseWhen(s.when), in) && textSaid(s.text, in); }
+
+// ---- 말로 지우기: 사용자가 말한 알림인가 ----
+// 빈칸·쉼표로 나눈 낱말. "알림·알람"은 조사까지 떼어 버린다("회의알림을" → "회의")
+inline std::vector<std::string> alarmWords(const std::string& s) {
+    std::string t;
+    for (char c : s) t += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c == '\t' || c == '\r' || c == '\n' || c == ',' || c == '!' || c == '?' || c == '~' ? ' ' : c;
+    for (const char* k : {"알림", "알람"})
+        for (size_t p; (p = t.find(k)) != std::string::npos;) {
+            size_t n = std::string(k).size();
+            for (const char* j : {"들을 ", "들 ", "을 ", "은 ", "도 "}) if (t.compare(p + n, std::string(j).size(), j) == 0) { n += std::string(j).size() - 1; break; }
+            t.replace(p, n, " ");
+        }
+    std::vector<std::string> out;
+    for (size_t p = 0; p < t.size();) {
+        const size_t e = (std::min)(t.find(' ', p), t.size());
+        std::string w = t.substr(p, e - p); p = e + 1;
+        while (!w.empty() && w.back() == '.') w.pop_back();
+        w.erase(0, w.find_first_not_of('.'));
+        if (!w.empty() && w != "·") out.push_back(w);
+    }
+    return out;
+}
+// 지워 달라는 글에서 어느 알림인지 가리키는 낱말만 남긴다. 지우는 말은 마지막 하나만 뺀다(이름이 "취소"인 알림).
+// 마지막 "알림" 뒤에 있고 그 뒤에 맞추라는 말이 없을 때만 지우는 말이다("취소 알림 맞춰 줘"는 아니다). 있었는지를 asked 에 둔다
+inline std::vector<std::string> namedWords(const std::string& input, bool& asked) {
+    auto in = [](const std::string& w, std::initializer_list<const char*> ks) { return std::any_of(ks.begin(), ks.end(), [&](const char* k) { return w == k; }); };
+    std::vector<std::string> out; asked = false; bool setting = false;
+    const std::vector<std::string> all = alarmWords(input);
+    size_t last = std::string::npos;
+    for (const char* k : {"알림", "알람"}) if (const size_t p = input.rfind(k); p != std::string::npos && (last == std::string::npos || p > last)) last = p;
+    const size_t head = last == std::string::npos ? all.size() : all.size() - alarmWords(input.substr(last)).size();  // 마지막 "알림"보다 앞의 낱말 수
+    for (size_t i = all.size(); i-- > 0;) {
+        std::string w = all[i];
+        for (bool cut = true; cut;) {
+            cut = false;
+            for (const std::string t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"})
+                if (w.size() >= t.size() && w.compare(w.size() - t.size(), t.size(), t) == 0) { w.resize(w.size() - t.size()); cut = !w.empty(); break; }
+        }
+        if (in(w, {"맞춘", "맞춰", "둔", "맞춰둔"})) { setting = true; continue; }
+        if (w.empty() || in(w, {"좀", "해", "이제", "전부", "모두", "모든", "다"})) continue;
+        if (!asked && !setting && i >= head && in(w, {"지워", "지우기", "지워라", "지워봐", "삭제", "삭제해", "취소", "취소해", "없애", "해제", "해제해", "꺼"})) { asked = true; continue; }
+        out.push_back(all[i]);
+    }
+    return out;
+}
+// 찾은 알림 하나(label: 보이는 때와 알릴 말)를 묻지 않고 지워도 되는가. 지우라는 말이 있어야 하고, 가리키는 말이 없으면 된다.
+// 가리켰으면 모델도 대상을 적었고(words), 사용자가 쓴 낱말이 모두 그 알림에 낱말 그대로 있어야 한다.
+// shortcut: 때를 셈하거나("내일", "3시") 말끝을 맞춰 보지 않아("물 마시라는" ↔ "물 마시기") 그런 말은 묻는다. 자주 묻게 되면 때 비교를 더한다
+inline bool pointsAt(const std::string& label, const std::string& words, const std::string& input) {
+    bool asked = false;
+    const std::vector<std::string> said = namedWords(input, asked), have = alarmWords(label);
+    if (!asked) return false;
+    if (said.empty()) return true;
+    if (alarmWords(words).empty()) return false;
+    return std::all_of(said.begin(), said.end(), [&](const std::string& w) { return w != "다음" && std::find(have.begin(), have.end(), w) != have.end(); });  // "다음"은 반복 알림의 때에 붙는 안내 말이다
+}
+
+// ---- 모델에게 주는 때 형식(대화 지시와 `.` 결정 지시가 함께 쓴다) ----
+inline std::string todayText(long long now) {
+    const Date d = dateOf(now / kDay); char b[16]; std::snprintf(b, sizeof b, "%04d-%02d-%02d", d.y, d.m, d.d);
+    return std::string(b) + "(" + weekdayName(weekdayOf(now / kDay)) + ")";
+}
+
+}  // namespace alarms

@@ -1,0 +1,146 @@
+#pragma once
+// `.` 명령의 결과를 캐릭터의 말로 만든다(Issue #131 결정 7726925383 §1). 앱이 확인한 작업 상태로만 만들고 모델을 부르지 않는다.
+// 이 말은 번역 요청과 다음 대화 맥락으로도 간다. 그래서 이름은 사용자가 입력한 말이나 앱 이름만 넣고, 경로·찾은 목록·창 제목·자료 글은 넣지 않는다(그것은 안내 줄 몫).
+#include <string>
+#include <vector>
+#include "tasks.hpp"
+
+namespace say {
+
+using pc::Action; using pc::Status; using pc::Task;
+
+// 끝 글자의 받침: 0 없음, 8 ㄹ, 그 밖 있음. 한글이 아니면 읽는 소리로 어림한다.
+// shortcut: 영어 이름은 마지막 글자 하나로만 본다("chrome" → 를). 어색한 이름이 자주 보이면 표를 둔다
+inline int finalSound(const std::string& w) {
+    if (w.empty()) return 0;
+    if (w.size() >= 3) {
+        const unsigned a = static_cast<unsigned char>(w[w.size() - 3]), b = static_cast<unsigned char>(w[w.size() - 2]), c = static_cast<unsigned char>(w.back());
+        const unsigned u = (a & 0x0F) << 12 | (b & 0x3F) << 6 | (c & 0x3F);
+        if ((a & 0xF0) == 0xE0 && u >= 0xAC00 && u <= 0xD7A3) return static_cast<int>((u - 0xAC00) % 28);
+    }
+    switch (w.back()) {
+        case '1': case '7': case '8': case 'l': case 'L': case 'r': case 'R': return 8;
+        case '0': case '3': case '6': case 'm': case 'M': case 'n': case 'N': return 4;
+        default: return 0;
+    }
+}
+inline std::string eul(const std::string& w) { return w + (finalSound(w) ? "을" : "를"); }
+inline std::string eun(const std::string& w) { return w + (finalSound(w) ? "은" : "는"); }
+inline std::string ro(const std::string& w) { const int f = finalSound(w); return w + (f && f != 8 ? "으로" : "로"); }
+
+// 사용자가 입력한 말이면 그 말(경로를 입력했으면 마지막 이름만), 아니면 빈 글
+inline std::string typed(const std::string& words, const std::string& input) {
+    const std::string sq = pc::squash(words);
+    if (sq.empty() || pc::squash(input).find(sq) == std::string::npos) return {};
+    const size_t sep = words.find_last_of("\\/");
+    const std::string w = sep == std::string::npos ? words : words.substr(sep + 1);
+    const size_t a = w.find_first_not_of(" \t\r\n"), b = w.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? std::string() : w.substr(a, b - a + 1);
+}
+
+struct Form { std::string head; const char *done, *cannot, *ask; };  // "크롬 창을 " + "닫았어" / "못 닫았어" / "닫을까?"
+// words 는 동작의 대상 글(여러 단계면 계획에 적힌 그대로, `@N`은 "그 파일"이 된다), app 은 찾은 앱 이름(앱 실행에만)
+inline Form form(Action a, const std::string& words, const std::string& input, const std::string& app = {}) {
+    const size_t gt = words.find('>');
+    const std::string one = typed(words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
+    auto or_ = [](const std::string& s, const char* other) { return s.empty() ? std::string(other) : s; };
+    auto kind = [](const std::string& s, const std::string& k) { return s.empty() ? "그 " + k : pc::endsWith(s, k) ? s : s + " " + k; };  // "크롬" → "크롬 창"
+    const std::string win = eul(kind(one, "창")) + " ", level = one.empty() || one.find_first_not_of("0123456789%") != std::string::npos ? std::string() : ro(one) + " ";
+    switch (a) {
+        case Action::Launch: return {eul(or_(one, app.empty() ? "그 앱" : app.c_str())) + " ", "열었어", "못 열었어", "열까?"};
+        case Action::Focus: return {win + "앞으로 ", "가져왔어", "못 가져왔어", "가져올까?"};
+        case Action::WindowMin: return {win, "내렸어", "못 내렸어", "내릴까?"};
+        case Action::WindowMax: return {win + "크게 ", "키웠어", "못 키웠어", "키울까?"};
+        case Action::WindowRestore: return {win + "원래 크기로 ", "돌렸어", "못 돌렸어", "돌릴까?"};
+        case Action::WindowClose: return {win, "닫았어", "못 닫았어", "닫을까?"};
+        case Action::Read: return {"지금 창 글을 ", "읽었어", "못 읽었어", "읽을까?"};
+        case Action::Search: return {"웹에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?"};
+        case Action::OpenFile: return {eul(or_(one, "그 파일")) + " ", "열었어", "못 열었어", "열까?"};
+        case Action::OpenFolder: return {eul(kind(one, "폴더")) + " ", "열었어", "못 열었어", "열까?"};
+        case Action::OpenUrl: return {"그 주소를 ", "열었어", "못 열었어", "열까?"};
+        case Action::FindFile: return {eul(kind(one, "파일")) + " ", "찾았어", "못 찾았어", "열까?"};
+        case Action::FindRecent: return {"최근 파일을 ", "찾았어", "못 찾았어", "열까?"};
+        case Action::VolumeSet: return {"볼륨을 " + level, "맞췄어", "못 맞췄어", "맞출까?"};
+        case Action::VolumeUp: return {"볼륨을 ", "올렸어", "못 올렸어", "올릴까?"};
+        case Action::VolumeDown: return {"볼륨을 ", "내렸어", "못 내렸어", "내릴까?"};
+        case Action::Mute: return {"소리를 ", "껐어", "못 껐어", "끌까?"};
+        case Action::Unmute: return {"소리를 다시 ", "켰어", "못 켰어", "켤까?"};
+        case Action::BrightnessSet: return {"화면 밝기를 " + level, "맞췄어", "못 맞췄어", "맞출까?"};
+        case Action::BrightnessUp: return {"화면 밝기를 ", "올렸어", "못 올렸어", "올릴까?"};
+        case Action::BrightnessDown: return {"화면 밝기를 ", "내렸어", "못 내렸어", "내릴까?"};
+        case Action::MediaToggle: return {"재생 상태를 ", "바꿨어", "못 바꿨어", "바꿀까?"};
+        case Action::MediaNext: return {"다음 곡으로 ", "넘겼어", "못 넘겼어", "넘길까?"};
+        case Action::MediaPrev: return {"이전 곡으로 ", "돌렸어", "못 돌렸어", "돌릴까?"};
+        case Action::FileCopy: return {eul(or_(one, "그 파일")) + " " + ro(or_(two, "그 폴더")) + " ", "복사했어", "복사하지 못했어", "복사할까?"};
+        case Action::FileMove: return {eul(or_(one, "그 파일")) + " " + ro(or_(two, "그 폴더")) + " ", "옮겼어", "못 옮겼어", "옮길까?"};
+        case Action::FileRename: return {or_(one, "그 파일") + " 이름을 " + ro(or_(two, "새 이름")) + " ", "바꿨어", "못 바꿨어", "바꿀까?"};
+        case Action::FileMkdir: return {or_(one, "그 폴더") + "에 " + eul(two.empty() ? "새 폴더" : kind(two, "폴더")) + " ", "만들었어", "못 만들었어", "만들까?"};
+        case Action::SysTime: return {"시각을 ", "확인했어", "못 읽었어", "확인할까?"};
+        case Action::SysBattery: return {"배터리를 ", "확인했어", "못 읽었어", "확인할까?"};
+        case Action::SysDisk: return {"남은 공간을 ", "확인했어", "못 읽었어", "확인할까?"};
+        case Action::ClipSummary: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "요약할까?"};
+        case Action::ClipTranslate: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "번역할까?"};
+        case Action::RemindAdd: return {"알림을 ", "맞췄어", "못 맞췄어", "맞출까?"};
+        case Action::RemindList: return {"알림 목록을 ", "확인했어", "못 봤어", "볼까?"};
+        case Action::RemindDelete: return {"알림을 ", "지웠어", "못 지웠어", "지울까?"};
+        default: return {"그 일은 ", "했어", "못 해", "할까?"};
+    }
+}
+
+// 실패 이유의 첫 줄만 말한다. 경로는 실행기가 다음 줄에 적는다. 그래도 경로가 섞여 있으면 말하지 않는다
+inline std::string reason(const std::string& why) {
+    std::string s;
+    for (char c : why.substr(0, why.find('\n'))) if (c != '`') s += c;
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\r')) s.pop_back();
+    if (s.find(":\\") != std::string::npos || s.find("\\\\") != std::string::npos) return {};
+    if (!s.empty() && s.back() != '.' && s.back() != '?' && s.back() != '!') s += '.';
+    return s.empty() ? s : " " + s;
+}
+
+// 작업의 이유. 볼륨·밝기의 확인 실패 이유에는 바꾸려던 값이 들어 있어서, 자료에서 온 값이면 값 없이 말한다
+inline std::string whyOf(const Task& t) {
+    return t.external && t.fail == pc::Failure::VerifyFailed && (t.action == Action::VolumeSet || t.action == Action::BrightnessSet) ? "바꾼 뒤 다시 읽은 값이 달라." : t.why;
+}
+
+inline std::string title(const Task& t) { return t.gate ? t.name : std::string(pc::actionName(t.action)); }
+
+// 작업 하나의 끝을 한두 문장으로. 확인된 성공(Succeeded)만 한 것으로 말한다
+inline std::string result(const Task& t, const std::string& words, const std::string& input) {
+    const Form f = form(t.action, words, input, t.external ? std::string() : t.target.label);  // 자료에서 온 앱 이름은 말하지 않는다
+    switch (t.status) {
+        case Status::Succeeded: return t.say.empty() ? f.head + f.done + "." : t.say;
+        case Status::Pending:
+            return f.head + f.ask + (t.choices.size() > 1 ? " 후보가 여럿이라 골라 줘야 해." : "") + (pc::overwrites(t) ? " 같은 이름 파일을 덮어쓰게 돼." : "") + " 아래 단추를 누르면 할게.";
+        case Status::Cancelled: return "알겠어, 취소했어. " + eun(title(t)) + " 하지 않았어.";
+        case Status::Expired: return "승인을 받지 못해서 " + eun(title(t)) + " 하지 않았어.";
+        default: return f.head + f.cannot + "." + reason(whyOf(t));
+    }
+}
+inline std::string result(const Task& t) { return result(t, t.words, t.input); }
+// `.` 없는 부탁의 맥락에 남기는 실제 결과. 승인 대기는 아직 하지 않았다고 남긴다
+inline std::string record(const Task& t) { return t.status == Status::Pending ? eun(title(t)) + " 승인을 기다리는 중이라 아직 하지 않았어." : result(t); }
+
+// 답 아래 안내 줄: 파일 경로·찾은 목록·알릴 말처럼 말하지 않은 것만. 간단한 명령은 빈 글이다
+inline std::string detail(const Task& t) {
+    if (t.status == Status::Pending) return pc::resultText(t);
+    if (t.status != Status::Succeeded) return t.why.find('\n') == std::string::npos ? std::string() : t.why;
+    switch (t.action) {
+        case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
+        case Action::FileRename: case Action::FileMkdir: case Action::RemindList: case Action::RemindDelete: return t.why;
+        case Action::RemindAdd: return "알릴 말: " + alarms::splitSpec(t.words).text;
+        default: return {};
+    }
+}
+
+// /debug 에 남기는 작업: 창 제목(읽은 창 포함)은 실행 파일 이름만, 화면·클립보드·웹 자료에서 온 대상은 글을 남기지 않는다(§5, AS-08)
+inline std::string windowName(const pc::Target& t) {
+    const size_t at = t.label.rfind(" (");
+    return at == std::string::npos ? std::string("창") : "창" + t.label.substr(at);
+}
+inline Task redacted(Task t) {
+    if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
+    if (t.external) { t.why = whyOf(t); t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
+    return t;
+}
+
+}  // namespace say

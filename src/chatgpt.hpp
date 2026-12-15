@@ -745,6 +745,10 @@ public:
         history_.emplace_back("user", user); history_.emplace_back("assistant", reply);
         while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
     }
+    void noteContext(const std::string& note) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (history_.size() >= 2) history_[history_.size() - 2].second += appNote(note);
+    }
 
     // 모델 목록(API 요청 1회). visibility 가 list 이고 식별자 모양인 slug 만 돌려준다.
     bool listModels(std::vector<std::string>& out, Fail& fail) {
