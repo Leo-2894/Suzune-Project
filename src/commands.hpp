@@ -448,9 +448,11 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     for (const std::string head : {"검색", "찾아봐"})
         if (body.compare(0, head.size(), head) == 0 && (body.size() == head.size() || body[head.size()] == ' ')) return searchCommand(provider, ctx, "/search" + body.substr(head.size()));
     dot::Plan plan = dot::quick(body);
-    for (int tries = 0; (plan.error || plan.steps.empty()) && tries < 2; ++tries) {  // 형식 오류는 한 번만 다시 묻는다
+    for (int tries = 0; (plan.error || plan.steps.empty()) && tries < 2; ++tries) {  // 형식 오류는 무엇이 틀렸는지 알리고 한 번만 다시 묻는다
+        std::string note = dot::instruction(alarms::todayText(ctx.clock().now));
+        if (plan.error) note += "\nYour previous answer to this command was rejected (" + plan.why + "). Answer again with every line corrected.";
         ChatResult d;
-        try { d = provider.decide(dot::instruction(alarms::todayText(ctx.clock().now)), body); }
+        try { d = provider.decide(note, body); }
         catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
         if (!d.ok) return stopped(sys(d.text, false));
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); }

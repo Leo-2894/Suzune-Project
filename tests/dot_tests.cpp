@@ -82,6 +82,15 @@ int main() {
         const dot::Plan no = dot::parsePlan("none|창 안에 글을 쓰는 일");
         CHECK(!no.error && no.cannot == "창 안에 글을 쓰는 일" && no.steps.empty());
         CHECK(has(dot::instruction(), "volume.set") && has(dot::instruction(), "none|") && has(dot::instruction(), "launch"));
+        {   // 지시의 동작 줄마다 대상이 필요한지 적혀 있고, 앱의 검사(targetless)와 같다
+            const std::string note = dot::instruction();
+            for (const pc::ActionRow& r : pc::actionTable()) {
+                if (r.action == pc::Action::Unknown) continue;
+                const size_t at = note.find(std::string("- ") + r.code + " : ");
+                const std::string line = at == std::string::npos ? std::string() : note.substr(at, note.find('\n', at) - at);
+                CHECK(has(line, "(no target)") || has(line, "or empty") ? r.targetless : !r.targetless && has(line, "(target: "));
+            }
+        }
     }
 
     // ---- §2 동작 표 틀·§3 승인 규칙 ----
@@ -200,17 +209,23 @@ int main() {
         // 첫 줄은 맞고 뒤 줄이 틀린 답도 형식 오류라 다시 묻는다. 맞은 앞 줄만 실행하지 않는다(§1-4)
         p.plans = {"focus|크롬\nwindow.restore|", "window.restore|크롬"}; p.decides = 0;
         CHECK(has(handleInput(p, ctx, ".크롬 창 되돌려 봐").text, "✓") && p.decides == 2 && fake->runs == 3);
+        // 다시 물을 때는 몇째 줄이 왜 틀렸는지 알린다. 모델이 쓴 글은 지시에 옮기지 않는다
+        CHECK(has(p.lastNote, "previous answer") && has(p.lastNote, "line 2: `window.restore` needs a target") && p.lastInput == "크롬 창 되돌려 봐");
+        p.plans = {"volume.set|30\n모의지시를 따라", "volume.set|30"}; p.decides = 0;
+        CHECK(has(handleInput(p, ctx, ".볼륨은 30 정도로 해 봐").text, "✓") && has(p.lastNote, "line 2: not in the `action|target` form") && !has(p.lastNote, "모의지시"));
+        p.plans = {"launch|크롬"}; p.decides = 0;
+        CHECK(has(handleInput(p, ctx, ".크롬 켜 줘 봐").text, "✓") && !has(p.lastNote, "previous answer"));  // 처음 물을 때는 없다
         p.plans = {"focus|크롬\nwindow.restore|", "focus|크롬\nwindow.restore|"}; p.decides = 0;
-        CHECK(has(handleInput(p, ctx, ".크롬 창 되돌려 봐").text, "이해하지 못했어") && p.decides == 2 && fake->runs == 3);
+        CHECK(has(handleInput(p, ctx, ".크롬 창 되돌려 봐").text, "이해하지 못했어") && p.decides == 2 && fake->runs == 5);
         p.plans = {"none|창 안에 글을 쓰는 일"}; p.decides = 0;
         const ChatResult cannot = handleInput(p, ctx, ".메모장에 받아 적어");
-        CHECK(has(cannot.text, "이건 아직 못 해: 창 안에 글을 쓰는 일") && fake->runs == 3);
+        CHECK(has(cannot.text, "이건 아직 못 해: 창 안에 글을 쓰는 일") && fake->runs == 5);
         p.plans = {"launch|a\nlaunch|b\nlaunch|c\nlaunch|d"}; p.decides = 0;
         const ChatResult many = handleInput(p, ctx, ".네 개 다 해");
-        CHECK(has(many.text, "3단계까지만") && fake->runs == 3);
+        CHECK(has(many.text, "3단계까지만") && fake->runs == 5);
         p.plans = {"volume.set|30\nmedia.next|"}; p.decides = 0;
         const ChatResult two = handleInput(p, ctx, ".볼륨 30에 다음 곡");
-        CHECK(p.decides == 1 && fake->runs == 5 && has(two.text, "1.") && has(two.text, "2."));
+        CHECK(p.decides == 1 && fake->runs == 7 && has(two.text, "1.") && has(two.text, "2."));
     }
     {   // §3 보완(7702718701) 1: `.` 명령 끝의 시키는 말 바로 앞 "안·못"은 실행하지 않는다. 승인 칸 없음, 모델 호출 0, `.` 판별은 그대로
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p;
