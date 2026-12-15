@@ -45,6 +45,7 @@ struct Desk : pc::Executor {
         if (a == Action::MediaNext) return {Failure::NoTarget, "재생 중인 앱이 없어.", {}};
         if (a == Action::Launch) return {Failure::None, "", {pc::Target{"Google Chrome", "C:\\비밀경로\\chrome.exe", "", 0, 0}}};
         if (a == Action::Focus || a == Action::Read || a == Action::WindowMin || a == Action::WindowClose) return {Failure::None, "", {pc::Target{"비밀문서 - 메모장 (notepad)", "", "비밀문서 - 메모장", 7, 70}}};
+        if (a == Action::VolumeSet || a == Action::BrightnessSet) return w.size() > 3 ? pc::Found{Failure::NoTarget, "값(0~100)을 알아듣지 못했어.", {}} : pc::Found{Failure::None, "", {pc::Target{"기본 출력 장치", w, "", 0, 0}}};
         pc::Target t{"a.txt · 문서\\비밀폴더", "C:\\비밀경로\\a.txt", "", 0, 0};
         t.overwrite = has(w, "겹침"); t.to = has(w, "깨짐") ? "깨짐" : "C:\\비밀경로\\b.txt";
         pc::Found f{Failure::None, "", {t}};
@@ -56,6 +57,7 @@ struct Desk : pc::Executor {
         ++runs;
         if (t.to == "깨짐") return {Failure::VerifyFailed, "복사는 했지만 원본을 지우지 못했어.\n원본: C:\\비밀경로\\a.txt"};
         if (a == Action::Read) return {Failure::None, "창 글 9자를 읽었어.", "앱: notepad.exe\n창 제목: 비밀문서\n---\n클립비밀 글"};
+        if (t.path == "71") return {Failure::VerifyFailed, "볼륨을 71(으)로 바꾸라고 했지만 다시 읽어 보니 40이야."};
         if (a == Action::VolumeSet) return pc::told("볼륨 40 → 30", "볼륨을 30으로 맞췄어.");
         if (a == Action::FileMove || a == Action::FileCopy) return {Failure::None, "원래 경로: C:\\비밀경로\\a.txt\n새 경로: C:\\비밀경로\\b.txt"};
         if (a == Action::OpenFile || a == Action::FindFile) return {Failure::None, "열었어: C:\\비밀경로\\a.txt"};
@@ -211,6 +213,17 @@ int main() {
             void noteContext(const std::string& n) override { p.noteContext(n); }
         } cut(b.model);
         CHECK(!handleInput(cut, b.ctx, ".이 창 읽어").ok && has(b.next(), "자료는 읽었는데 답을 만들지 못했어."));
+    }
+    {   // 자료가 든 답에서 나온 볼륨·밝기 값(R3-2): 실패해도 그 숫자는 맥락과 /debug 에 없다. 사용자가 입력한 값은 말한다
+        for (const char* ask : {".클립보드 요약", ".이 창 읽어"}) for (const char* act : {"volume.set", "brightness.set"}) {
+            const std::string plan = has(ask, "클립") ? "clip.summary|" : "read|지금 창", head = std::string(act) == "volume.set" ? "볼륨을 못 맞췄어." : "화면 밝기를 못 맞췄어.";
+            App a; a.say(ask, {plan, std::string("글이야.\n[task:") + act + "] 482913"});
+            std::string n = a.next(); CHECK(has(n, "(앱 기록: " + head + " 값(0~100)을 알아듣지 못했어.)") && !has(n, "482913") && !has(a.debug(), "482913") && a.desk->runs <= 1);
+            App b; b.say(ask, {plan, std::string("글이야.\n[task:") + act + "] 71"}); b.press(true);  // 승인했지만 확인 실패
+            n = b.next(); CHECK(has(n, "(앱 기록: " + head) && !has(n, "71") && !has(b.debug(), "71"));
+        }
+        App a; SAME(a.say(".볼륨 71").text, "볼륨을 71로 못 맞췄어. 볼륨을 71(으)로 바꾸라고 했지만 다시 읽어 보니 40이야.");
+        SAME(a.say(".밝기 71%").text, "화면 밝기를 71로 못 맞췄어. 볼륨을 71(으)로 바꾸라고 했지만 다시 읽어 보니 40이야.");
     }
     {   // `.` 없는 부탁: 화면은 전처럼 시스템 줄. /debug 에 결과 줄, 맥락에 실제 결과가 남는다. 요청의 첫 입력 부분은 그대로다
         App a; const ChatResult r = a.say("크롬 열어 줘", {"응, 열어 볼게.\n[task:launch] 크롬"});

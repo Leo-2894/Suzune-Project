@@ -45,7 +45,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
     const std::string one = typed(words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
     auto or_ = [](const std::string& s, const char* other) { return s.empty() ? std::string(other) : s; };
     auto kind = [](const std::string& s, const std::string& k) { return s.empty() ? "그 " + k : pc::endsWith(s, k) ? s : s + " " + k; };  // "크롬" → "크롬 창"
-    const std::string win = eul(kind(one, "창")) + " ", level = words.empty() || words.find_first_not_of("0123456789%") != std::string::npos ? std::string() : ro(words) + " ";
+    const std::string win = eul(kind(one, "창")) + " ", level = one.empty() || one.find_first_not_of("0123456789%") != std::string::npos ? std::string() : ro(one) + " ";
     switch (a) {
         case Action::Launch: return {eul(or_(one, app.empty() ? "그 앱" : app.c_str())) + " ", "열었어", "못 열었어", "열까?"};
         case Action::Focus: return {win + "앞으로 ", "가져왔어", "못 가져왔어", "가져올까?"};
@@ -97,6 +97,11 @@ inline std::string reason(const std::string& why) {
     return s.empty() ? s : " " + s;
 }
 
+// 작업의 이유. 볼륨·밝기의 확인 실패 이유에는 바꾸려던 값이 들어 있어서, 자료에서 온 값이면 값 없이 말한다
+inline std::string whyOf(const Task& t) {
+    return t.external && t.fail == pc::Failure::VerifyFailed && (t.action == Action::VolumeSet || t.action == Action::BrightnessSet) ? "바꾼 뒤 다시 읽은 값이 달라." : t.why;
+}
+
 inline std::string title(const Task& t) { return t.gate ? t.name : std::string(pc::actionName(t.action)); }
 
 // 작업 하나의 끝을 한두 문장으로. 확인된 성공(Succeeded)만 한 것으로 말한다
@@ -108,7 +113,7 @@ inline std::string result(const Task& t, const std::string& words, const std::st
             return f.head + f.ask + (t.choices.size() > 1 ? " 후보가 여럿이라 골라 줘야 해." : "") + (pc::overwrites(t) ? " 같은 이름 파일을 덮어쓰게 돼." : "") + " 아래 단추를 누르면 할게.";
         case Status::Cancelled: return "알겠어, 취소했어. " + eun(title(t)) + " 하지 않았어.";
         case Status::Expired: return "승인을 받지 못해서 " + eun(title(t)) + " 하지 않았어.";
-        default: return f.head + f.cannot + "." + reason(t.why);
+        default: return f.head + f.cannot + "." + reason(whyOf(t));
     }
 }
 inline std::string result(const Task& t) { return result(t, t.words, t.input); }
@@ -134,7 +139,7 @@ inline std::string windowName(const pc::Target& t) {
 }
 inline Task redacted(Task t) {
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
-    if (t.external) { t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
+    if (t.external) { t.why = whyOf(t); t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
     return t;
 }
 

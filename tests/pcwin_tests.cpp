@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "../src/pcwin.hpp"
+#include "../src/say.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -34,6 +35,39 @@ int main() {
         for (const Site& s : kSites()) { CHECK(std::string(s.url).rfind("https://", 0) == 0); for (const char* x : s.words) CHECK(pc::squash(x) == x && siteFor(x) == &s); }
         // 승인 판정은 앱 실행과 같다: 부탁한 이름이면 바로, 모델이 먼저 고르면 묻는다
         CHECK(pc::originOf(pc::Action::Launch, "유튜브", "유튜브 열어 줘") == pc::Origin::User && pc::originOf(pc::Action::Launch, "유튜브", "심심해") == pc::Origin::Model);
+    }
+    {   // 표의 이름(R3-1): 같은 줄의 이름과 정확히 같은 앱만 앱으로 연다. 일부만 같은 앱은 그 사이트가 아니다. 실제로 연 것과 답이 같은가
+        struct Menu : pc::Executor {  // 시작 메뉴는 정한 앱들, 연 경로만 적는다
+            std::vector<App> apps; std::string opened;
+            bool supports(pc::Action a) const override { return a == pc::Action::Launch; }
+            pc::Found find(pc::Action, const std::string& w) override { return launchTargets(w, apps, [](const std::wstring& exe) { return exe == L"admin"; }); }
+            pc::Done run(pc::Action, const pc::Target& t) override { opened = t.path; return {pc::Failure::None, "열었어."}; }
+        };
+        auto open = [](const std::string& w, const std::vector<std::pair<const char*, const wchar_t*>>& menu) {  // "연 경로 / 답"
+            auto m = std::make_shared<Menu>();
+            for (const auto& x : menu) { App a; a.name = x.first; a.exe = x.second; m->apps.push_back(a); }
+            pc::TaskBook book; book.use(m);
+            const pc::Task t = book.propose("launch", w, w + " 열어 줘", false);
+            return m->opened + " / " + say::result(t);
+        };
+        struct Row { const char *called, *said, *other, *part, *url; };  // other: 표의 같은 줄에 있는 다른 이름의 앱, part: 일부만 같은 앱
+        for (const Row& r : {Row{"유튜브", "유튜브를 열었어.", "YouTube", "유튜브 뮤직", "https://www.youtube.com/"}, Row{"유튜브 뮤직", "유튜브 뮤직을 열었어.", "YouTube Music", "유튜브 뮤직 데스크톱", "https://music.youtube.com/"},
+                             Row{"네이버", "네이버를 열었어.", "NAVER", "네이버 웨일", "https://www.naver.com/"}, Row{"구글", "구글을 열었어.", "Google", "구글 크롬", "https://www.google.com/"},
+                             Row{"지메일", "지메일을 열었어.", "Gmail", "지메일 알리미", "https://mail.google.com/"}, Row{"넷플릭스", "넷플릭스를 열었어.", "Netflix", "넷플릭스 파티", "https://www.netflix.com/"},
+                             Row{"인스타", "인스타를 열었어.", "Instagram", "인스타그램 라이트", "https://www.instagram.com/"}, Row{"깃허브", "깃허브를 열었어.", "GitHub", "깃허브 데스크톱", "https://github.com/"},
+                             Row{"치지직", "치지직을 열었어.", "CHZZK", "치지직 스튜디오", "https://chzzk.naver.com/"}, Row{"나무위키", "나무위키를 열었어.", "NamuWiki", "나무위키 뷰어", "https://namu.wiki/"}}) {
+            const std::string said = std::string(" / ") + r.said, site = std::string("site:") + r.url + said;
+            CHECK(open(r.called, {}) == site);
+            CHECK(open(r.called, {{r.part, L"part"}}) == site);
+            CHECK(open(r.called, {{r.part, L"part"}, {r.called, L"own"}}) == "own" + said);
+            CHECK(open(r.called, {{r.part, L"part"}, {r.other, L"other"}}) == "other" + said);
+            CHECK(open(r.called, {{r.part, L"part"}, {r.other, L"admin"}}).rfind(" / ", 0) == 0);  // 같은 이름의 앱을 못 열면 사이트로 바꾸지 않는다
+        }
+        CHECK(open("google", {{"Google Chrome", L"chrome"}}) == "site:https://www.google.com/ / google를 열었어.");
+        CHECK(open("유튜브", {{"YouTube Music", L"music"}}) == "site:https://www.youtube.com/ / 유튜브를 열었어." && open("유튜브 뮤직", {{"유튜브", L"yt"}}) == "site:https://music.youtube.com/ / 유튜브 뮤직을 열었어.");
+        // 표 밖의 이름은 전처럼 일부만 같아도 찾는다
+        CHECK(open("크롬", {{"Google Chrome", L"chrome"}}) == "chrome / 크롬을 열었어." && open("메모장", {{"Notepad", L"note"}}) == "note / 메모장을 열었어." && open("웨일", {{"네이버 웨일", L"whale"}}) == "whale / 웨일을 열었어.");
+        CHECK(open("데스크톱", {{"깃허브 데스크톱", L"part"}}) == "part / 데스크톱을 열었어.");
     }
     CHECK(names(matchApps("메모장", en)) == "Notepad|");
     CHECK(names(matchApps("notepad", en)) == "Notepad|");

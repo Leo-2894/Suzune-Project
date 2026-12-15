@@ -119,16 +119,15 @@ struct App {
 };
 inline std::string appPath(const App& a) { return a.packaged ? "package:" + utf8(a.id) : utf8(a.exe); }
 
-// 이름으로 앱 후보를 고른다(순수 함수, 시험 대상). 표시 이름이 찾는 말과 같으면 그것만, 아니면 찾는 말이 이름에 들어 있는 앱들.
-inline std::vector<App> matchApps(const std::string& words, const std::vector<App>& apps) {
-    const auto keys = keysFor(words);
+// 앱 후보를 고른다. 표시 이름이 찾는 말과 같으면 그것만, 아니면 찾는 말이 이름에 들어 있는 앱들(sameOnly 면 없음).
+inline std::vector<App> matchKeys(const std::vector<std::string>& keys, const std::vector<App>& apps, bool sameOnly) {
     std::vector<App> exact, partial;
     for (const App& a : apps) {
         const std::string n = pc::squash(a.name);
         bool same = false, part = false;
         for (const auto& k : keys) {
             if (n == k) same = true;
-            else if (k.size() >= 3 && n.find(k) != std::string::npos) part = true;
+            else if (!sameOnly && k.size() >= 3 && n.find(k) != std::string::npos) part = true;
         }
         if (same) exact.push_back(a); else if (part) partial.push_back(a);
     }
@@ -139,8 +138,10 @@ inline std::vector<App> matchApps(const std::string& words, const std::vector<Ap
         if (std::none_of(unique.begin(), unique.end(), [&](const App& u) { return appPath(u) == appPath(a); })) unique.push_back(a);
     return unique;
 }
+// 이름으로 앱 후보를 고른다(순수 함수, 시험 대상).
+inline std::vector<App> matchApps(const std::string& words, const std::vector<App>& apps) { return matchKeys(keysFor(words), apps, false); }
 
-// 자주 쓰는 사이트(#131 결정 7726925383 §3-3). 시작 메뉴에 그 이름의 앱이 없을 때만 첫 화면을 기본 브라우저로 연다. 10개 안으로 두고 docs/operations/pc-control.md 에 적는다.
+// 자주 쓰는 사이트(#131 결정 7726925383 §3-3). 시작 메뉴에 같은 이름의 앱이 없을 때만 첫 화면을 기본 브라우저로 연다. 10개 안으로 두고 docs/operations/pc-control.md 에 적는다.
 struct Site { const char* name; std::vector<const char*> words; const char* url; };
 inline const std::vector<Site>& kSites() {
     static const std::vector<Site> sites = {
@@ -164,10 +165,12 @@ inline const Site* siteFor(const std::string& words) {
     return nullptr;
 }
 // 앱 실행의 대상: 시작 메뉴의 앱이 먼저, 없으면 사이트(경로 "site:주소"). 순수 함수, 시험 대상
+// 사이트 표의 이름이면 같은 줄의 이름과 정확히 같은 앱만 본다: "네이버 웨일"은 네이버가 아니고 "YouTube"는 유튜브다
 inline pc::Found launchTargets(const std::string& words, const std::vector<App>& apps, const std::function<bool(const std::wstring&)>& needsAdmin) {
-    const auto hits = matchApps(words, apps);
+    const Site* s = siteFor(words);
+    const auto hits = s ? matchKeys({s->words.begin(), s->words.end()}, apps, true) : matchApps(words, apps);
     if (hits.empty()) {
-        if (const Site* s = siteFor(words)) return {pc::Failure::None, "", {pc::Target{s->name, std::string("site:") + s->url, "", 0, 0}}};
+        if (s) return {pc::Failure::None, "", {pc::Target{s->name, std::string("site:") + s->url, "", 0, 0}}};
         return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
     }
     pc::Found f;
