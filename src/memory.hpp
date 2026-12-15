@@ -135,12 +135,25 @@ inline bool wantsMemory(const std::string& input) {
 
 // ---- 저장 거절 ----
 // shortcut: 형태와 낱말만 본다. 모든 민감한 값을 막지 못한다(docs/operations/memory.md 의 한계).
-inline std::string memoryRefusal(const std::string& text) {
-    int digits = 0;
-    for (char c : text) {
-        if (c >= '0' && c <= '9') { if (++digits >= 10) return "숫자가 10자리 이상이야(계좌·카드·주민번호·전화번호 형태)."; }
-        else if (c != ' ' && c != '-' && c != '\t' && c != '\r' && c != '\n') digits = 0;
+// 숫자가 10자리 이상이고 그 사이가 빈칸·하이픈뿐인 구간(계좌·카드·주민번호·전화번호 형태). [시작, 끝) 목록. 기억 거절과 자료 가리기가 같은 기준을 쓴다(#131 §5)
+inline std::vector<std::pair<size_t, size_t>> longNumbers(const std::string& text) {
+    std::vector<std::pair<size_t, size_t>> out;
+    int digits = 0; size_t from = 0, last = 0;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char c = i < text.size() ? text[i] : 'x';
+        if (c >= '0' && c <= '9') { if (!digits++) from = i; last = i; }
+        else if (c != ' ' && c != '-' && c != '\t' && c != '\r' && c != '\n') { if (digits >= 10) out.emplace_back(from, last + 1); digits = 0; }
     }
+    return out;
+}
+// #131 §5 숫자 가리기: 화면·클립보드 자료를 모델에 보내기 전에 그 구간의 숫자를 '*'로 바꾼다(빈칸·하이픈은 둔다)
+inline std::string maskNumbers(std::string text) {
+    for (const auto& [a, b] : longNumbers(text)) for (size_t i = a; i < b; ++i) if (text[i] >= '0' && text[i] <= '9') text[i] = '*';
+    return text;
+}
+
+inline std::string memoryRefusal(const std::string& text) {
+    if (!longNumbers(text).empty()) return "숫자가 10자리 이상이야(계좌·카드·주민번호·전화번호 형태).";
     std::string words = guardimpl::normalize(text);
     for (char& c : words) if (c == '_' || c == '-') c = ' ';
     for (const char* w : {"비밀번호", "비밀 번호", "비번", "패스워드", "password", "passwd", "인증번호", "인증 번호", "pin번호", "pin 번호",

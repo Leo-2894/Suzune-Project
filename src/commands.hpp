@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -108,6 +109,17 @@ struct AppInfo {
     std::vector<std::string> args;  // 실행 인자. 키·토큰·인증 관련 값은 기록 때 가린다
 };
 
+// 여러 단계 계획(#131 §2)의 진행. 승인을 기다리는 동안만 남고, 다음 입력이 오면 지운다(승인 대기 만료와 같다)
+struct PlanRun {
+    std::string body;                               // `.` 뒤 명령 글
+    std::vector<dot::Step> steps;
+    std::vector<std::vector<pc::Target>> found;     // 끝난 단계의 대상(찾기는 찾은 목록)
+    std::vector<std::string> from;                  // 뒤 단계가 쓸 자료 단계의 대상 글(가린 자료의 첫 줄). 자료 원문은 두지 않는다
+    std::string text;                               // 지금까지 보인 줄
+    size_t at = 0;                                  // 다음에 할 단계
+    long long wait = 0;                             // 기다리는 승인 칸(계획 전체·단계·고르기)
+};
+
 struct CommandContext {
     AppInfo info;
     std::mutex mu;
@@ -137,6 +149,7 @@ struct CommandContext {
     proactive::Book reminders;        // mu 로 보호
     std::function<proactive::Clock()> clock = proactive::wallClock;
     long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
+    std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
 };
 
 constexpr size_t kMaxKeptSources = 100;  // 열 수 있게 기억해 두는 출처 주소 상한(오래된 것부터 버린다)
@@ -173,7 +186,7 @@ inline pc::Done webSearch(ChatProvider& provider, const std::string& request) {
 // 화면 승인 칸에 보낼 대기 작업(JSON 객체). 대기 중이 아니면 빈 문자열.
 inline std::string pendingJson(const pc::Task& t) {
     if (t.status != pc::Status::Pending) return {};
-    std::string s = "{\"id\":" + std::to_string(t.id) + ",\"action\":\"" + jsonEscape(pc::actionName(t.action)) + "\",\"why\":\"" + jsonEscape(t.why) +
+    std::string s = "{\"id\":" + std::to_string(t.id) + ",\"action\":\"" + jsonEscape(pc::taskTitle(t)) + "\",\"why\":\"" + jsonEscape(t.why) +
                     "\",\"seconds\":" + std::to_string(pc::kApprovalMs / 1000) + ",\"choices\":[";
     for (size_t i = 0; i < t.choices.size(); ++i) {
         const pc::Target& c = t.choices[i];
@@ -329,6 +342,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     }
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     ctx.tasks.expire();  // 다음 입력은 승인 대기를 끝낸다. 대화로 쓴 "응", "승인"은 승인이 아니다(승인은 /api/task 단추로만)
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.plan.reset(); }  // 기다리던 여러 단계 계획도 끝낸다
     if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
     const bool escaped = input.compare(0, 2, "//") == 0;
     const bool isCmd = input[0] == '/' && !escaped;
@@ -416,9 +430,15 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     return w;
 }
 
+inline std::string stepLine(const dot::Step& s) { return std::string(pc::actionName(pc::actionOf(s.action))) + (s.words.empty() ? "" : " · " + s.words); }
+inline std::string failLine(const pc::Task& t, const dot::Step& s) {
+    if (t.fail == pc::Failure::Unsupported) return "이건 아직 못 해: " + stepLine(s) + " — " + t.why;
+    return "✗ " + (t.fail == pc::Failure::None ? std::string("거부") : pc::failureName(t.fail)) + ": " + stepLine(s) + (t.why.empty() ? "" : " — " + t.why);
+}
+inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps);
 // `.` 명령(Issue #131 §1). 결과는 시스템 줄이다. 입력은 자동 기억에 넣지 않고, 다음 대화 맥락에는 "작업: 동작 · 대상" 요약만 남긴다.
 // 모델 호출: 모델 없이 알아들은 짧은 명령 0, 그 밖은 결정 1(형식 오류면 한 번 더), `.검색`은 /search 와 같다. 창 읽기 결과는 자료 답 경로로 캐릭터가 답한다.
-// shortcut: 여러 단계 중 승인이 필요한 단계를 만나면 거기서 멈추고 그 단계만 묻는다. 계획 전체를 한 번에 승인받는 것(§2 여러 단계)은 AS-06 차수에서 넣는다.
+// 두 단계 이상이면 startPlan(여러 단계)으로 간다.
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body) {
     for (const std::string head : {"검색", "찾아봐"})
         if (body.compare(0, head.size(), head) == 0 && (body.size() == head.size() || body[head.size()] == ' ')) return searchCommand(provider, ctx, "/search" + body.substr(head.size()));
@@ -434,41 +454,153 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         plan = dot::parsePlan(d.text);
         if (!plan.error) break;
     }
-    auto line = [](const dot::Step& s) { return std::string(pc::actionName(pc::actionOf(s.action))) + (s.words.empty() ? "" : " · " + s.words); };
     if (plan.error) return stopped(sys("이해하지 못했어. 다르게 말해 주거나 `.` 없이 부탁해 줘."));
     if (!plan.cannot.empty()) return stopped(sys("이건 아직 못 해: " + plan.cannot));
     if (plan.tooMany) {
         std::string s = "3단계까지만 할 수 있어. 실행하지 않았어. 앞 3단계 계획:";
-        for (size_t i = 0; i < plan.steps.size(); ++i) s += "\n" + std::to_string(i + 1) + ". " + line(plan.steps[i]);
+        for (size_t i = 0; i < plan.steps.size(); ++i) s += "\n" + std::to_string(i + 1) + ". " + stepLine(plan.steps[i]);
         return stopped(sys(s));
     }
-    std::string text, summary, json;
-    const bool many = plan.steps.size() > 1;
-    for (size_t i = 0; i < plan.steps.size(); ++i) {
-        const pc::Task t = ctx.tasks.propose(plan.steps[i].action, plan.steps[i].words, body, false, false, true);
-        const std::string no = many ? std::to_string(i + 1) + ". " : "";
-        if (!text.empty()) text += "\n";
-        summary += (summary.empty() ? "" : ", ") + line(plan.steps[i]);
-        if (t.status == pc::Status::Succeeded) {
-            if (!many && answersWithMaterial(t)) {  // 창 읽기: 캐릭터가 그 자료로 답한다(결정 1 + 답 1)
-                provider.addContext("." + body, "작업: " + summary);
-                ChatResult w = materialReply(provider, ctx, t);
-                w.notice = "✓ " + line(plan.steps[i]) + (w.notice.empty() ? "" : "\n" + w.notice);
-                return w;
+    std::string summary;
+    for (const dot::Step& s : plan.steps) summary += (summary.empty() ? "" : ", ") + stepLine(s);
+    provider.addContext("." + body, "작업: " + summary);
+    if (plan.steps.size() > 1) return startPlan(provider, ctx, body, plan.steps);
+    const dot::Step& step = plan.steps[0];
+    const pc::Task t = ctx.tasks.propose(step.action, step.words, body, false, false, true);
+    if (t.status == pc::Status::Succeeded) {
+        if (answersWithMaterial(t)) {  // 창 읽기·클립보드: 캐릭터가 그 자료로 답한다(결정 1 + 답 1). 창 읽기는 읽은 창 이름을 답 앞에 한 줄 보인다(§5)
+            ChatResult w = materialReply(provider, ctx, t);
+            w.notice = (t.action == pc::Action::Read ? "읽을 창: " + t.target.label + "\n" : std::string()) + "✓ " + stepLine(step) + (t.why.empty() ? "" : " — " + t.why) + (w.notice.empty() ? "" : "\n" + w.notice);
+            return w;
+        }
+        return stopped(sys("✓ " + stepLine(step) + (t.why.empty() ? "" : " — " + t.why)));
+    }
+    ChatResult r = sys(t.status == pc::Status::Pending ? pc::resultText(t) : failLine(t, step));
+    r.taskJson = pendingJson(t);
+    return stopped(r);
+}
+
+// ---- 여러 단계(#131 §2) ----
+// 계획 줄을 한 줄씩 보인 뒤 차례로 실행한다. 승인이 필요한 단계(모델이 입력에 없는 대상을 고름)가 있으면 시작 전에 전체를 한 번 승인받는다.
+// 실행 중에 새로 승인이 필요해지면(같은 이름 파일, 후보 여럿, 자료에서 나온 대상) 그 단계 앞에서 멈추고 묻는다. 승인하면 planAfter 가 이어서 한다.
+// 앞 단계 결과는 대상의 `@N`으로 쓴다: 찾기 결과가 하나면 그대로, 여럿이면 고르기 칸. 화면·클립보드·웹 자료에서 정한 대상은 자료 규칙대로 승인받는다.
+// 찾기 결과를 뒤 단계가 쓰면 그 찾기는 열지 않고 목록만 본다(③ 결정 7703270084: 찾기는 하나여도 바로 열지 않는다).
+// shortcut: 자료 단계의 대상 글은 자료 본문의 첫 줄이다(모델을 다시 부르지 않는다). 승인 칸에 그 글이 그대로 보인다.
+inline int stepRef(const std::string& words) {  // 대상 안의 `@N`(앞 단계 번호), 없으면 0
+    const size_t at = words.find('@');
+    return at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '1' && words[at + 1] <= '3' ? words[at + 1] - '0' : 0;
+}
+inline std::string materialFirstLine(const std::string& material) {
+    const size_t body = material.find("\n---\n");
+    std::string s = maskNumbers(body == std::string::npos ? material : material.substr(body + 5));
+    const size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    s = s.substr(a, s.find_first_of("\r\n", a) - a);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+    return s.substr(0, pc::kMaxWordsBytes);
+}
+inline void endPlan(CommandContext& ctx, const std::shared_ptr<PlanRun>& run) { std::lock_guard<std::mutex> lk(ctx.mu); if (ctx.plan == run) ctx.plan.reset(); }
+
+// run->at 부터 실행한다. picked 는 고르기 칸에서 고른 앞 단계 결과(경로), approved 는 멈췄다가 승인받아 실행된 run->at 단계다. 결과 줄은 run->text 에 쌓는다
+inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std::shared_ptr<PlanRun>& run, std::string picked = {}, const pc::Task* approved = nullptr) {
+    ChatResult answer; bool answered = false;  // 자료 단계의 캐릭터 답(마지막 것)
+    auto add = [&](const std::string& s) { run->text += (run->text.empty() ? "" : "\n") + s; };
+    auto finish = [&](const std::string& json) {
+        ChatResult r = answered ? answer : sys(run->text);
+        if (answered) r.notice = run->text + (answer.notice.empty() ? "" : "\n" + answer.notice);
+        if (!json.empty() || !answered) r.taskJson = json;
+        if (json.empty()) endPlan(ctx, run);
+        return stopped(r);
+    };
+    auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words) == static_cast<int>(i + 1)) return true; return false; };
+    auto done = [&](const pc::Task& t, size_t i) {  // 끝난 단계를 적고, 자료면 뒤 단계의 대상 글로 두거나 그 자료로 답한다
+        add(std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (t.why.empty() ? "" : " — " + t.why));
+        run->found[i] = {t.target};
+        if (!pc::materialAction(t.action)) return;
+        if (referenced(i)) run->from[i] = materialFirstLine(t.material);
+        else { answer = materialReply(provider, ctx, t); answered = true; }
+    };
+    if (approved) done(*approved, run->at++);
+    for (; run->at < run->steps.size(); ++run->at) {
+        const size_t i = run->at;
+        const dot::Step& s = run->steps[i];
+        const pc::Action action = pc::actionOf(s.action);
+        const std::string no = std::to_string(i + 1) + ". ";
+        std::string words = s.words; bool external = false;
+        if (const int k = stepRef(s.words)) {
+            std::string value;
+            const pc::Action prev = pc::actionOf(run->steps[k - 1].action);
+            if (pc::materialAction(prev)) {  // 자료에서 나온 대상: 승인(§3 경우 3). 자료에서 대상 글을 못 뽑으면 멈춘다
+                if (run->from[k - 1].empty()) { add(no + "✗ 대상 없음: " + stepLine(s) + " — 읽은 자료에서 대상을 찾지 못했어.\n" + std::to_string(i) + "단계까지 하고 멈췄어."); return finish({}); }
+                value = run->from[k - 1]; external = true;
+            } else {
+                const std::vector<pc::Target>& f = run->found[k - 1];
+                if (f.empty()) { add(no + "✗ 대상 없음: " + stepLine(s) + " — 앞 단계 결과가 없어.\n" + std::to_string(i) + "단계까지 하고 멈췄어."); return finish({}); }
+                if (f.size() > 1 && picked.empty()) {  // 앞 찾기 결과가 여럿: 고르기 칸
+                    const pc::Task g = ctx.tasks.hold(std::to_string(i + 1) + "단계 대상 고르기", std::to_string(k) + "단계 결과가 여럿이라 고르면 " + std::to_string(i + 1) + "단계(" + pc::actionName(action) + ")를 이어서 해.", f, run->body);
+                    run->wait = g.id;
+                    add(no + pc::resultText(g));
+                    return finish(pendingJson(g));
+                }
+                const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir;
+                value = !picked.empty() ? picked : moved && !f[0].to.empty() ? f[0].to : f[0].path;
             }
-            text += no + "✓ " + line(plan.steps[i]) + (t.why.empty() ? "" : " — " + t.why);
+            words.replace(s.words.find('@'), 2, value);
+            picked.clear();
+        }
+        if ((action == pc::Action::FindFile || action == pc::Action::FindRecent) && referenced(i)) {  // 뒤 단계가 쓸 찾기: 목록만 본다
+            pc::Found f = ctx.tasks.look(action, words);
+            if (f.fail == pc::Failure::None && f.items.empty()) f = {pc::Failure::NoTarget, "대상을 찾지 못했어.", {}};
+            if (f.fail != pc::Failure::None) { add(no + "✗ " + pc::failureName(f.fail) + ": " + stepLine(s) + (f.why.empty() ? "" : " — " + f.why) + "\n" + std::to_string(i) + "단계까지 하고 멈췄어."); return finish({}); }
+            if (f.items.size() > pc::kMaxFoundChoices) f.items.resize(pc::kMaxFoundChoices);
+            add(no + "✓ " + stepLine(s) + " — " + std::to_string(f.items.size()) + "개 찾았어" + (f.why.empty() ? "" : " (" + f.why + ")"));
+            run->found[i] = std::move(f.items);
             continue;
         }
-        if (t.status == pc::Status::Pending) { text += no + pc::resultText(t); json = pendingJson(t); break; }
-        if (t.fail == pc::Failure::Unsupported) text += no + "이건 아직 못 해: " + line(plan.steps[i]) + " — " + t.why;
-        else text += no + "✗ " + (t.fail == pc::Failure::None ? std::string("거부") : pc::failureName(t.fail)) + ": " + line(plan.steps[i]) + (t.why.empty() ? "" : " — " + t.why);
-        if (many && i + 1 < plan.steps.size()) text += "\n" + std::to_string(i) + "단계까지 하고 멈췄어.";
-        break;
+        const pc::Task t = ctx.tasks.propose(s.action, words, run->body, external, false, true, true);
+        if (t.status == pc::Status::Pending) { run->wait = t.id; add(no + pc::resultText(t) + "\n승인하면 " + std::to_string(i + 1) + "단계부터 이어서 해."); return finish(pendingJson(t)); }
+        if (t.status != pc::Status::Succeeded) { add(no + failLine(t, s) + "\n" + std::to_string(i) + "단계까지 하고 멈췄어."); return finish({}); }
+        done(t, i);
     }
-    provider.addContext("." + body, "작업: " + summary);
-    ChatResult r = sys(text);
-    r.taskJson = json;
-    return stopped(r);
+    return finish({});
+}
+
+// 승인 칸(/api/task)의 결과가 기다리던 계획의 것이면 이어서 하거나 멈춘다. 아니면 비어 있다
+inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    std::shared_ptr<PlanRun> run;
+    { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.plan || ctx.plan->wait != t.id) return std::nullopt; run = ctx.plan; }
+    if (t.status == pc::Status::Pending) return std::nullopt;  // 대상이 바뀌어 다시 묻는 중: 같은 칸을 계속 기다린다
+    run->wait = 0;
+    run->text.clear();
+    if (t.status != pc::Status::Succeeded) {
+        endPlan(ctx, run);
+        return stopped(sys(pc::resultText(t) + "\n" + std::to_string(run->at) + "단계까지 하고 멈췄어."));
+    }
+    if (!t.gate) return runPlan(provider, ctx, run, {}, &t);  // 멈췄던 단계를 승인해 실행했다
+    const bool pick = run->at < run->steps.size() && stepRef(run->steps[run->at].words);
+    return runPlan(provider, ctx, run, pick ? t.target.path : std::string());  // 고르기 칸이거나 계획 전체 승인
+}
+
+inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps) {
+    auto run = std::make_shared<PlanRun>();
+    run->body = body; run->steps = steps;
+    run->found.resize(steps.size()); run->from.resize(steps.size());
+    std::string head = "계획(" + std::to_string(steps.size()) + "단계):";
+    bool ask = false;
+    for (size_t i = 0; i < steps.size(); ++i) {
+        head += "\n" + std::to_string(i + 1) + ". " + stepLine(steps[i]);
+        if (!stepRef(steps[i].words) && pc::dotOrigin(pc::actionOf(steps[i].action), steps[i].words.substr(0, pc::kMaxWordsBytes), body) == pc::Origin::Model) ask = true;
+    }
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.plan = run; }
+    if (ask) {
+        const pc::Task g = ctx.tasks.hold("여러 단계 계획", "계획 안에 `.` 명령에 없는 대상·동작이 있어서 전체를 한 번 승인받아야 해.", {pc::Target{"계획 " + std::to_string(steps.size()) + "단계 모두 실행", "", "", 0, 0}}, body);
+        run->wait = g.id;
+        ChatResult r = sys(head + "\n" + pc::resultText(g));
+        r.taskJson = pendingJson(g);
+        return stopped(r);
+    }
+    run->text = head;
+    return runPlan(provider, ctx, run);
 }
 
 // 창 읽기(Issue #121 ③)나 웹 검색(④)이 끝난 뒤: 그 부탁에 화면·웹 자료를 붙여 대화 호출을 한 번 한다.
@@ -476,11 +608,32 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
 // 이 호출의 작업 제안은 자료가 든 호출이라 external 이고 항상 승인을 묻는다(방금 끝낸 것과 같은 동작의 제안은 버린다). 웹 검색이면 답에 출처와 검색어를 붙이고, 그 주소만 열 수 있게 기억한다.
 // 승인 단추(/api/task) 뒤에 자료로 답하는 대화 호출을 하는가: 방금 끝낸 창 읽기·웹 검색만. 이미 끝난 작업을 다시 누른 것은 아니다(#126 범위 0-3).
 inline bool answersWithMaterial(const pc::Task& t) {
-    return (t.action == pc::Action::Read || t.action == pc::Action::Search) && t.status == pc::Status::Succeeded && !t.already;
+    return pc::materialAction(t.action) && t.status == pc::Status::Succeeded && !t.already;
+}
+
+// 클립보드 번역의 방향(#131 §5): 사용자가 언어를 대면 그 언어, 아니면 한국어. 원문이 한국어면 영어. 부탁 글에 붙여 보낸다
+inline std::string translateAsk(const std::string& input, const std::string& material) {
+    const std::string in = pc::squash(input);
+    for (const auto& [lang, keys] : std::initializer_list<std::pair<const char*, std::initializer_list<const char*>>>{
+             {"영어", {"영어", "영문", "english"}}, {"일본어", {"일본어", "일어", "japanese"}}, {"중국어", {"중국어", "chinese"}}, {"한국어", {"한국어", "한글로", "korean"}},
+             {"스페인어", {"스페인어", "spanish"}}, {"프랑스어", {"프랑스어", "french"}}, {"독일어", {"독일어", "german"}}, {"베트남어", {"베트남어", "vietnamese"}}})
+        for (const char* k : keys) if (in.find(k) != std::string::npos) return std::string("\n(앱 안내: 복사해 둔 글을 ") + lang + "로 번역해 줘.)";
+    size_t hangul = 0, letters = 0;  // 원문(자료 본문)의 한글 글자 비율
+    const size_t body = material.find("\n---\n");
+    const std::string text = body == std::string::npos ? material : material.substr(body + 5);
+    for (size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) ++letters;
+        else if (c == 0xEA || c == 0xEB || c == 0xEC || c == 0xED) { ++letters; if (!(c == 0xED && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) >= 0x9F)) ++hangul; }  // 가(EA B0 80)~힣(ED 9E A3)
+        else if (c >= 0xC0) ++letters;
+    }
+    return std::string("\n(앱 안내: 복사해 둔 글을 ") + (letters && hangul * 2 > letters ? "영어" : "한국어") + "로 번역해 줘.)";
 }
 
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
-    const bool web = read.action == pc::Action::Search;
+    const bool web = read.action == pc::Action::Search, clipped = pc::clipAction(read.action);
+    const std::string material = web ? read.material : maskNumbers(read.material);  // §5: 화면·클립보드 자료의 카드·계좌 번호 모양 숫자는 보내기 전에 가린다
+    const std::string ask = read.input + (read.action == pc::Action::ClipTranslate ? translateAsk(read.input, read.material) : std::string());
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
@@ -489,7 +642,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     const unsigned ticket = ctx.dub.cancel();
     ChatResult r;
-    try { r = web ? provider.replyWeb(read.input, read.material) : provider.replyScreen(read.input, read.material); }
+    try { r = web ? provider.replyWeb(ask, material) : provider.replyScreen(ask, material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
     r.mem.clear(); r.memNo = 0;
     // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)
@@ -502,7 +655,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     r.meta.time = ctx.now();
     const size_t app = read.material.find('\n');
     size_t chars = 0; for (unsigned char c : read.material) chars += (c & 0xC0) != 0x80;
-    Turn turn{read.input + (web ? " [웹 자료: 출처 " + std::to_string(read.sources.size()) + "곳"
+    Turn turn{read.input + (web ? " [웹 자료: 출처 " + std::to_string(read.sources.size()) + "곳" : clipped ? std::string(" [클립보드 자료")
                                 : " [화면 자료: " + read.material.substr(0, std::min<size_t>(app, 80))) + ", " + std::to_string(chars) + "자]", r.ok, r.text, r.meta, r.meta.time};
     if (r.ok && r.scened) splitScene(r);
     if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);

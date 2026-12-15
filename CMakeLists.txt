@@ -115,6 +115,10 @@ add_executable(files_tests tests/files_tests.cpp)
 target_link_libraries(files_tests PRIVATE shell32 ole32 advapi32 normaliz)
 add_test(NAME files_tests COMMAND files_tests)
 set_tests_properties(files_tests PROPERTIES TIMEOUT 60)
+# 실제 클립보드 읽기(Issue #131 ④ §5). 클립보드를 덮어써서 window 라벨로 CI 에서만 돈다(사용자 PC 에서는 ctest -LE window 로 빠진다).
+add_executable(clip_live_tests tests/clip_live_tests.cpp)
+add_test(NAME clip_live_tests COMMAND clip_live_tests)
+set_tests_properties(clip_live_tests PROPERTIES TIMEOUT 60)
 set_tests_properties(sysctl_tests PROPERTIES TIMEOUT 60)
 # 실제 앱 실행·창 전면화(Issue #121 PC-06). 시작 메뉴의 앱을 실제로 열고, 연 창만 닫는다. 시험 전부터 열려 있던 앱은 건드리지 않고 건너뛴다.
 add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
@@ -173,9 +177,9 @@ target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DI
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests PROPERTIES LABELS window)
+set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests)
+foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

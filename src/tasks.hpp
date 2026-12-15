@@ -40,7 +40,7 @@ inline const ActionRow (&actionTable())[37] {
     static const ActionRow rows[37] = {
         {Action::Launch, "launch", "앱 실행", false, false, false, ""},
         {Action::Focus, "focus", "창 앞으로 가져오기", false, false, false, ""},
-        {Action::Read, "read", "지금 창 읽기", false, true, true, ""},
+        {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 요약 번역 화면 내용"},
         {Action::Search, "search", "웹 검색", false, false, false, ""},
         {Action::OpenFile, "open.file", "파일 열기", false, false, false, ""},
         {Action::OpenFolder, "open.folder", "폴더 열기", false, false, false, ""},
@@ -143,7 +143,15 @@ struct Task {
     std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
     std::vector<std::string> sources, queries;  // 웹 검색의 출처와 검색어(사본에만)
     bool already = false;            // 이미 끝난 작업을 다시 승인·취소했다(사본에만, #126 범위 0-3)
+    bool gate = false;               // 실행 없이 승인만 받는 칸(여러 단계 계획 전체 승인·앞 단계 결과 고르기, #131 §2). name 이 칸 제목이다
 };
+inline std::string taskTitle(const Task& t) { return t.gate ? t.name : std::string(actionName(t.action)); }
+
+// 클립보드 자료의 머리(#131 §5). 실행기가 "클립보드 글 (N자)\n---\n<글>" 꼴로 돌려주고, 공급자는 이 머리로 화면 자료와 구분한다
+constexpr const char* kClipHead = "클립보드 글";
+inline bool clipAction(Action a) { return a == Action::ClipSummary || a == Action::ClipTranslate; }
+// 자료(글)를 돌려주는 동작: 창 읽기·웹 검색·클립보드
+inline bool materialAction(Action a) { return a == Action::Read || a == Action::Search || clipAction(a); }
 
 inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자, 공백 없앰
     std::string o;
@@ -277,8 +285,10 @@ inline bool requestForm(Action a, const std::string& input) {
 // #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.
 // 웹 검색은 `.검색`과 같이 요청 글을 그대로 보내고, 창 읽기는 늘 승인을 묻는다.
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input) {
-    if (a == Action::Search || a == Action::Read) return Origin::User;
     const std::string w = squash(words), in = squash(input);
+    if (a == Action::Search) return Origin::User;
+    // #131 ④: `.` 창 읽기는 바로 하지만, 읽는 말이 있고 클립보드 말이 없어야 한다(모델이 엉뚱하게 고른 창 읽기는 화면 글을 보내므로 승인)
+    if (a == Action::Read) return hasActionWord(a, in) && !hasActionWord(Action::ClipSummary, in) ? Origin::User : Origin::Model;
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }
@@ -301,18 +311,19 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
 // §3 의 표 승인 열(음성·글). 글 열의 "있음"은 `.` 명령이면 없음이다.
 inline bool tableAsks(const Task& t) {
     const ActionRow& r = actionRow(t.action);
-    // shortcut: 창 읽기는 `.` 명령이어도 승인, §5(읽기 직전 창 이름 줄·숫자 가리기)를 넣는 ④ PR에서 푼다
-    if (t.action == Action::Read) return true;
     if (t.voice) return r.voiceAsks;
     // 파일 정리의 글 열 "같은 이름 파일이 있을 때만": 실행기가 찾은 대상이 덮어쓰기면 승인을 받는다(`.` 명령이어도)
     if (std::any_of(t.choices.begin(), t.choices.end(), [](const Target& c) { return c.overwrite; })) return true;
     return r.textAsks && !t.dot;
 }
 
+inline bool overwrites(const Task& t) { return std::any_of(t.choices.begin(), t.choices.end(), [](const Target& c) { return c.overwrite; }); }
+
 // #131 §3 승인 받는 네 경우: 1 표 승인 열, 2 모델 제안, 3 화면·웹·클립보드 자료가 든 호출, 4 후보 여럿.
-inline bool needsApproval(const Task& t) {
-    if (t.external || t.origin == Origin::Model) return true;
-    if (tableAsks(t)) return true;
+// pre: 여러 단계 계획에서 앱이 이미 승인받았거나 직접 시킴으로 본 단계(#131 §2). 1·2 는 건너뛰지만 자료·덮어쓰기·후보 여럿은 그 단계 앞에서 다시 묻는다
+inline bool needsApproval(const Task& t, bool pre = false) {
+    if (t.external || overwrites(t)) return true;
+    if (!pre && (t.origin == Origin::Model || tableAsks(t))) return true;
     return t.choices.size() != 1;
 }
 
@@ -337,7 +348,8 @@ public:
 
     // 모델의 제안 한 줄을 작업으로 만든다. 승인이 필요 없으면 바로 실행한다. input 은 이번 사용자 입력, external 은 화면·웹 자료가 든 호출이다.
     // dot 은 `.` 명령에서 나온 작업이다: 자료가 든 호출이 아니면 직접 시킴으로 본다(#131 §3).
-    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false) {
+    // pre 는 여러 단계 계획의 단계다(needsApproval).
+    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false, bool pre = false) {
         std::unique_lock<std::mutex> lk(mu_);
         Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, kMaxWordsBytes); t.external = external; t.voice = voice; t.dot = dot; t.input = input;
         t.origin = dot && !external ? dotOrigin(t.action, t.words, input) : originOf(t.action, t.words, input);
@@ -356,15 +368,32 @@ public:
         const size_t cap = t.action == Action::FindFile || t.action == Action::FindRecent ? kMaxFoundChoices : kMaxChoices;
         if (f.items.size() > cap) f.items.resize(cap);
         t.choices = std::move(f.items);
-        if (needsApproval(t)) {
+        if (needsApproval(t, pre)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
-            t.why = std::string(t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
-                                : t.voice ? "음성으로 들어온 부탁이라" : t.choices[0].overwrite ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
+            t.why = std::string(!pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : !tableAsks(t) ? "후보가 여럿이라"
+                                : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (f.why.empty() ? "" : " " + f.why);
             return keep(t);
         }
         t.target = t.choices[0];
         return start(keep(t), std::move(lk), exec);
+    }
+
+    // 실행 없이 승인만 받는 칸(gate). 승인하면 고른 후보를 target 에 두고 성공으로 끝난다. 그다음 일은 부른 쪽이 한다(여러 단계 계획)
+    Task hold(const std::string& name, const std::string& why, std::vector<Target> choices, const std::string& input) {
+        std::lock_guard<std::mutex> lk(mu_);
+        Task t; t.id = next_++; t.gate = true; t.name = name; t.origin = Origin::User; t.input = input; t.choices = std::move(choices);
+        if (t.choices.size() > kMaxFoundChoices) t.choices.resize(kMaxFoundChoices);
+        t.status = Status::Pending; t.at = nowMs(); t.why = why; t.target = t.choices.size() == 1 ? t.choices[0] : Target{};
+        return keep(t);
+    }
+    // 대상만 찾고 실행하지 않는다(여러 단계에서 뒤 단계가 쓸 찾기 결과)
+    Found look(Action a, const std::string& words) {
+        std::unique_lock<std::mutex> lk(mu_);
+        const auto exec = exec_;
+        lk.unlock();
+        if (a == Action::Unknown || !exec->supports(a)) return {Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
+        return exec->find(a, words);
     }
 
     // 승인 칸의 실행 단추. pick 은 후보 번호다. 대기 중이 아니거나, 만료됐거나, 실행 직전에 찾은 대상이 다르면 실행하지 않는다.
@@ -376,6 +405,7 @@ public:
         if (nowMs() - t->at > kApprovalMs) return deny(*t, Status::Expired, Failure::None, "승인 시간(2분)이 지나 실행하지 않았어.");
         if (pick >= t->choices.size()) return note(*t, "고른 대상이 없어.");
         const Target chosen = t->choices[pick];
+        if (t->gate) { t->target = chosen; t->status = Status::Succeeded; t->why = "승인했어."; return *t; }
         const Action action = t->action; const std::string words = t->words;
         t->status = Status::Approved;  // 재확인 중에 같은 작업을 두 번 승인하지 못한다
         const auto exec = exec_;
@@ -448,7 +478,7 @@ private:
 
 // 화면에 보일 한 줄(시스템 안내). 음성·모델 맥락에는 넣지 않는다.
 inline std::string resultText(const Task& t) {
-    const std::string what = std::string(actionName(t.action)) + (t.target.label.empty() ? (t.words.empty() ? "" : " · " + t.words) : " · " + t.target.label);
+    const std::string what = taskTitle(t) + (t.target.label.empty() ? (t.words.empty() ? "" : " · " + t.words) : " · " + t.target.label);
     if (t.already) return "이미 끝난 작업: " + what + "\n" + t.why;
     switch (t.status) {
         case Status::Succeeded: return "작업 완료: " + what + (t.why.empty() ? "" : "\n" + t.why);
@@ -485,7 +515,8 @@ struct FakeExecutor : Executor {
         if (has("없는")) return {Failure::NoTarget, "그런 대상을 찾지 못했어(모의).", {}};
         if (has("관리자")) return {Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아(모의).", {}};
         Target t{w + " (모의)", "모의:" + w, "", has("바뀜") ? 1000ul + static_cast<unsigned long>(finds) : 1000ul, 0};
-        if (!has("둘")) return {Failure::None, "", {t}};
+        t.overwrite = has("같은이름");  // 같은 이름 파일이 있는 파일 정리
+        if (!has("둘") || has("모의:")) return {Failure::None, "", {t}};  // 고른 후보의 경로("모의:…")로 다시 찾으면 하나다
         Target u = t; u.label = w + " 2 (모의)"; u.path += "#2";
         return {Failure::None, "", {t, u}};
     }
@@ -493,6 +524,7 @@ struct FakeExecutor : Executor {
         ++runs;
         if (t.path.find("확인실패") != std::string::npos) return {Failure::VerifyFailed, "실행했지만 결과를 확인하지 못했어(모의)."};
         if (t.path.find("실패") != std::string::npos) return {Failure::ExecFailed, "실행하지 못했어(모의)."};
+        if (clipAction(a)) return {Failure::None, "모의 클립보드 글을 읽었어.", std::string(kClipHead) + " (모의)\n---\n" + t.path.substr(t.path.find(':') + 1)};
         if (a == Action::Read) return {Failure::None, "모의 창 글을 읽었어.", "앱: 모의.exe\n창 제목: " + t.label + "\n---\n" + t.path.substr(t.path.find(':') + 1)};  // 대상 글이 곧 화면 글이다
         return {Failure::None, "모의 실행이라 실제로는 아무것도 하지 않았어."};
     }
