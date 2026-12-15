@@ -34,7 +34,7 @@ struct Devices {
 
 inline bool sound(pc::Action a) { using pc::Action; return a == Action::VolumeSet || a == Action::VolumeUp || a == Action::VolumeDown || a == Action::Mute || a == Action::Unmute; }
 inline bool light(pc::Action a) { using pc::Action; return a == Action::BrightnessSet || a == Action::BrightnessUp || a == Action::BrightnessDown; }
-inline bool mediaAct(pc::Action a) { using pc::Action; return a == Action::MediaToggle || a == Action::MediaNext || a == Action::MediaPrev; }
+inline bool mediaAct(pc::Action a) { using pc::Action; return a == Action::MediaToggle || a == Action::MediaNext || a == Action::MediaPrev || a == Action::MediaNow; }
 inline bool info(pc::Action a) { using pc::Action; return a == Action::SysTime || a == Action::SysBattery || a == Action::SysDisk; }
 inline bool mine(pc::Action a) { return sound(a) || light(a) || mediaAct(a) || info(a); }
 
@@ -49,6 +49,22 @@ inline int percentOf(const std::string& w) {
 inline int clamp100(int v) { return v < 0 ? 0 : v > 100 ? 100 : v; }
 
 inline std::string gb(unsigned long long b) { char s[32]; std::snprintf(s, sizeof s, "%.1fGB", static_cast<double>(b) / (1ull << 30)); return s; }
+
+// 안내 줄에만 보일 곡 정보. track 은 "제목\n가수"이고 밖에서 온 글이라 한 줄로 만들고 길이를 자른다
+inline std::string songLines(const std::string& track) {
+    auto one = [](const std::string& s) {
+        std::string o; for (char c : s) o += static_cast<unsigned char>(c) < 0x20 || c == 0x7F ? ' ' : c;
+        const size_t a = o.find_first_not_of(' ');
+        if (a == std::string::npos) return std::string();
+        o = o.substr(a, o.find_last_not_of(' ') - a + 1);
+        size_t n = (std::min<size_t>)(o.size(), 200);
+        while (n < o.size() && n > 0 && (static_cast<unsigned char>(o[n]) & 0xC0) == 0x80) --n;
+        return o.substr(0, n) + (n < o.size() ? "…" : "");
+    };
+    const size_t nl = track.find('\n');
+    const std::string title = one(track.substr(0, nl)), artist = nl == std::string::npos ? std::string() : one(track.substr(nl + 1));
+    return title.empty() ? std::string() : "제목: " + title + (artist.empty() ? "" : "\n가수: " + artist);
+}
 
 struct SysExecutor : pc::Executor {
     SysExecutor(std::shared_ptr<pc::Executor> b, std::shared_ptr<Devices> d) : base(b ? std::move(b) : std::make_shared<pc::Executor>()), dev(d ? std::move(d) : std::make_shared<Devices>()) {}
@@ -91,7 +107,8 @@ struct SysExecutor : pc::Executor {
             int got = -1;
             if (!settle([&] { got = dev->volume(); return got >= want - 1 && got <= want + 1; }, settleMs))
                 return {Failure::VerifyFailed, "볼륨을 " + std::to_string(want) + "(으)로 바꾸라고 했지만 다시 읽어 보니 " + std::to_string(got) + "이야."};
-            return pc::told("볼륨 " + std::to_string(now) + " → " + std::to_string(got), changed("볼륨", a == Action::VolumeSet, now, got));
+            const bool off = dev->muted() == 1;  // 음소거는 저절로 풀지 않고 알리기만 한다(#131 결정 7734443826 §7)
+            return pc::told("볼륨 " + std::to_string(now) + " → " + std::to_string(got) + (off ? " (음소거 중)" : ""), changed("볼륨", a == Action::VolumeSet, now, got) + (off ? " 아직 음소거라 소리는 안 나." : ""));
         }
         if (light(a)) {
             const int now = dev->brightness();
@@ -104,6 +121,13 @@ struct SysExecutor : pc::Executor {
         }
         if (mediaAct(a)) {
             const Media before = dev->media();
+            if (a == Action::MediaNow) {  // 읽기만 한다. 제목·가수는 material(작업 기록에 남지 않는 사본)로만 돌려준다
+                if (!before.session) return {Failure::NoTarget, "재생 중인 앱이 없어."};
+                const std::string song = songLines(before.track);
+                pc::Done d = pc::told(before.playing ? "재생 중" : "멈춤", std::string(before.playing ? "지금 재생 중이야." : "지금은 멈춰 있어.") + (song.empty() ? " 곡 이름은 앱이 알려 주지 않았어." : " 곡 이름은 아래에 적어 뒀어."));
+                d.material = song;
+                return d;
+            }
             if (!dev->mediaSend(a)) return {Failure::ExecFailed, "재생 중인 앱이 명령을 받지 않았어."};
             Media after;
             const bool ok = settle([&] { after = dev->media(); return a == Action::MediaToggle ? after.playing != before.playing : after.track != before.track; }, mediaMs);

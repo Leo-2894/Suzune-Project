@@ -141,23 +141,7 @@ inline std::vector<App> matchKeys(const std::vector<std::string>& keys, const st
 // 이름으로 앱 후보를 고른다(순수 함수, 시험 대상).
 inline std::vector<App> matchApps(const std::string& words, const std::vector<App>& apps) { return matchKeys(keysFor(words), apps, false); }
 
-// 자주 쓰는 사이트(#131 결정 7726925383 §3-3). 시작 메뉴에 같은 이름의 앱이 없을 때만 첫 화면을 기본 브라우저로 연다. 10개 안으로 두고 docs/operations/pc-control.md 에 적는다.
-struct Site { const char* name; std::vector<const char*> words; const char* url; };
-inline const std::vector<Site>& kSites() {
-    static const std::vector<Site> sites = {
-        {"유튜브", {"유튜브", "youtube"}, "https://www.youtube.com/"},
-        {"유튜브 뮤직", {"유튜브뮤직", "youtubemusic"}, "https://music.youtube.com/"},
-        {"네이버", {"네이버", "naver"}, "https://www.naver.com/"},
-        {"구글", {"구글", "google"}, "https://www.google.com/"},
-        {"지메일", {"지메일", "gmail"}, "https://mail.google.com/"},
-        {"넷플릭스", {"넷플릭스", "netflix"}, "https://www.netflix.com/"},
-        {"인스타그램", {"인스타그램", "인스타", "instagram"}, "https://www.instagram.com/"},
-        {"깃허브", {"깃허브", "github"}, "https://github.com/"},
-        {"치지직", {"치지직", "chzzk"}, "https://chzzk.naver.com/"},
-        {"나무위키", {"나무위키", "namuwiki"}, "https://namu.wiki/"},
-    };
-    return sites;
-}
+using pc::Site; using pc::kSites;  // 사이트 표는 승인 판정도 써서 tasks.hpp 에 있다
 // 이름이 표와 정확히 같을 때만(빈칸·대소문자 무시). 아니면 nullptr
 inline const Site* siteFor(const std::string& words) {
     const std::string w = pc::squash(words);

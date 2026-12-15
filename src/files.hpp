@@ -219,7 +219,7 @@ struct FileExecutor : pc::Executor {
 
     static bool mine(Action a) {
         return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
-               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir;
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew;
     }
     bool supports(Action a) const override { return mine(a) || base->supports(a); }
     const std::vector<Root>& roots() const { return roots_; }
@@ -316,7 +316,7 @@ struct FileExecutor : pc::Executor {
             case Action::OpenUrl: return findUrl(w);
             case Action::FindFile: case Action::FindRecent: return findList(a == Action::FindRecent ? std::wstring() : trimW(w));
             case Action::OpenFile: case Action::OpenFolder: return findOpen(a == Action::OpenFolder, w);
-            case Action::FileMkdir: return findMkdir(w);
+            case Action::FileMkdir: case Action::FileNew: return findMkdir(w, a == Action::FileNew);
             default: return findMove(a, w);
         }
     }
@@ -383,10 +383,16 @@ struct FileExecutor : pc::Executor {
         return refuse(Where::Missing, folder ? "그 폴더" : "그 파일");
     }
 
-    pc::Found findMkdir(const std::wstring& w) const {
+    // 새 폴더와 새 텍스트 파일(#131 결정 7734443826 §6): "넣을 폴더 > 이름". 파일은 빈 .txt 만이고, 확장자가 없으면 붙인다
+    pc::Found findMkdir(const std::wstring& w, bool file = false) const {
         const size_t gt = w.find(L'>');
-        if (gt == std::wstring::npos) return {Failure::NoTarget, "어느 폴더 안에 만들지 같이 알려 줘. 예: 문서 > 새 폴더", {}};
-        const std::wstring name = trimW(w.substr(gt + 1));
+        if (gt == std::wstring::npos) return {Failure::NoTarget, std::string("어느 폴더 안에 만들지 같이 알려 줘. 예: 문서 > ") + (file ? "메모" : "새 폴더"), {}};
+        std::wstring name = trimW(w.substr(gt + 1));
+        if (file && validName(name)) {
+            const size_t dot = name.rfind(L'.');
+            if (dot == std::wstring::npos) name += L".txt";
+            else if (dot == 0 || lower(name.substr(dot)) != L".txt") return {Failure::Unsupported, "빈 텍스트 파일(.txt)만 만들 수 있어.", {}};
+        }
         if (!validName(name)) return {Failure::Unsupported, "Windows에서 쓸 수 없는 이름이야.", {}};
         pc::Found f;
         Where worst = Where::Missing;
@@ -456,6 +462,7 @@ struct FileExecutor : pc::Executor {
         }
         const std::wstring p = wide(t.path);
         if (a == Action::FileMkdir) return mkdir(p, wide(t.to));
+        if (a == Action::FileNew) return newFile(p, wide(t.to));
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
         if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
         const Spot s = spot(p);
@@ -594,6 +601,20 @@ struct FileExecutor : pc::Executor {
         const Spot s = spot(to);
         if (!sameW(s.path, to) || s.where != Where::Inside || !(s.attrs & FILE_ATTRIBUTE_DIRECTORY)) return {Failure::VerifyFailed, "만든 폴더를 확인하지 못했어."};
         return {Failure::None, "새 폴더: " + utf8(s.path)};
+    }
+
+    // 빈 텍스트 파일. CREATE_NEW 라 같은 이름이 있으면(그사이 생겨도) 건드리지 않는다
+    pc::Done newFile(const std::wstring& parent, const std::wstring& to) {
+        Handle dir = holdDir(parent);
+        if (!dir.ok() || !sameW(parentOf(to), parent) || extOf(to) != L"txt") return {Failure::NoPermission, "만들 폴더 위치를 다시 확인하지 못해 하지 않았어."};
+        Handle h(CreateFileW(to.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!h.ok()) {
+            const DWORD e = GetLastError();
+            return e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::Unsupported, "같은 이름이 이미 있어."} : e == ERROR_ACCESS_DENIED ? pc::Done{Failure::NoPermission, "그 폴더에 파일을 만들 권한이 없어."} : busy(e, "파일을 만들지");
+        }
+        const std::wstring at = finalPath(h.h); LARGE_INTEGER size{};
+        if (!sameW(at, to) || judge(at) != Where::Inside || !GetFileSizeEx(h.h, &size) || size.QuadPart) return {Failure::VerifyFailed, "만든 파일을 확인하지 못했어."};
+        return {Failure::None, "새 파일: " + utf8(at)};
     }
 
 private:

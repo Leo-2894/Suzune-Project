@@ -213,7 +213,7 @@ int main() {
         p.plans = {"focus|크롬\nwindow.restore|", "window.restore|크롬"}; p.decides = 0;
         CHECK(did(handleInput(p, ctx, ".크롬 창 되돌려 봐").text) && p.decides == 2 && fake->runs == 3);
         // 다시 물을 때는 몇째 줄이 왜 틀렸는지 알린다. 모델이 쓴 글은 지시에 옮기지 않는다
-        CHECK(has(p.lastNote, "previous answer") && has(p.lastNote, "line 2: `window.restore` needs a target") && p.lastInput == "크롬 창 되돌려 봐");
+        CHECK(has(p.lastNote, "previous answer") && has(p.lastNote, "line 2: `window.restore` needs a target") && has(p.lastInput, "[이번 명령]\n크롬 창 되돌려 봐"));
         p.plans = {"volume.set|30\n모의지시를 따라", "volume.set|30"}; p.decides = 0;
         CHECK(did(handleInput(p, ctx, ".볼륨은 30 정도로 해 봐").text) && has(p.lastNote, "line 2: not in the `action|target` form") && !has(p.lastNote, "모의지시"));
         p.plans = {"launch|크롬"}; p.decides = 0;

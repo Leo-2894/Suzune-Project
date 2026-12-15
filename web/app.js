@@ -771,7 +771,7 @@ typeof document !== "undefined" && (() => {
     setThinking(false); setBusy(false);
     hideTask();
     if (!j.ok) return add("result failed", "실패", j.error || "알 수 없는 오류");
-    if (j.notice) add(j.done ? "result" : "result failed", "시스템 안내", j.notice);  // `.` 없는 부탁의 결과. `.` 명령은 캐릭터가 답한다
+    if (j.notice) add(j.done ? "result" : "result failed", "시스템 안내", j.notice);  // 이미 끝난 칸. 나머지는 캐릭터가 답한다
     if ("reply" in j || "error" in j) {  // 창 읽기 뒤의 답(Issue #121 ③)
       stopDub();
       for (const l of chatLines({ ok: "reply" in j, reply: j.reply, first: j.first, scene: j.scene, error: j.error, notice: j.taskNotice }, name || "응답")) add(...l);

@@ -177,6 +177,7 @@ struct Executor : pc::Executor {
             const Spec s = splitSpec(w);
             const When when = parseWhen(s.when);
             if (!when.ok) return {Failure::NoTarget, "언제인지 알아듣지 못했어. 예: \"10분 뒤\", \"내일 오후 3시\", \"12/21 15:00\", \"매일 오전 9시\".", {}};
+            if (when.plus && when.plus < kMinPlusSeconds) return {Failure::NoTarget, "10초보다 짧게는 맞출 수 없어.", {}};
             const long long due = resolve(when, t);
             if (!due) return {Failure::NoTarget, "이미 지났거나 없는 날짜야.", {}};
             if (memoryLine(s.text).size() > kMaxTextBytes) return {Failure::NoTarget, "알릴 말이 너무 길어(한글 60자쯤까지).", {}};
@@ -219,7 +220,7 @@ struct Executor : pc::Executor {
         const long long at = now(), due = resolve(when, at);  // 승인을 기다렸으면 지금부터 다시 센다
         if (!due) return {Failure::ExecFailed, "이미 지난 시각이야."};
         if (!book.add(due, when.repeat, text, ja, why)) return {Failure::ExecFailed, why};
-        const std::string said = (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 알려줄게. 다음은 " + dueText(due, at) + "이야." : dueText(due, at) + "에 알려줄게.");
+        const std::string said = (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 알려줄게. 다음은 " + dueText(due, at) + "이야." : when.plus % 60 ? secondsText(when.plus, due) + "에 알려줄게." : dueText(due, at) + "에 알려줄게.");
         return pc::told(said, said);
     }
 };

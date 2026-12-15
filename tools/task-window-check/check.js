@@ -112,7 +112,7 @@ async function main() {
       check('PC-12 투명 모드에서도 스크린 리더 이름에 동작과 대상이 있음', fmNames.some((n) => n.startsWith('button:') && n.includes('앱 실행 실행') && n.includes('앱둘 2')));
       await shot('2-fm-box');
       await click('#task-choices button:nth-child(2)');
-      check('PC-12 투명 모드에서 고른 후보가 실행됨', await waitFor('document.querySelector("#task-box").hidden') && /작업 완료: 앱 실행 · 앱둘 2/.test(await ev('document.body.innerText')));
+      check('PC-12 투명 모드에서 고른 후보가 실행됨', await waitFor('document.querySelector("#task-box").hidden') && /앱둘을 열었어/.test(await ev('document.body.innerText')));
       await say('/n');
     }
 
