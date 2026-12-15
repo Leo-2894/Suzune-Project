@@ -320,8 +320,9 @@ inline bool addressIn(std::string url, const std::string& input) {
         if (input.compare(p + path, url.size() - path, url, path, std::string::npos) != 0) continue;
         size_t a = p;
         for (const std::string s : {"https://", "http://"}) if (a >= s.size() && low.compare(a - s.size(), s.size(), s) == 0) { a -= s.size(); break; }
-        if (a > 1 && addressByte(low[a - 1])) continue;
-        if (a == 1 && low[0] != '.' && addressByte(low[0])) continue;  // 맨 앞의 `.`은 명령 표시다
+        // 앞에는 여는 따옴표·괄호만 있어야 한다. 같은 덩어리에 다른 글자가 있으면 더 긴 다른 주소다(R1-3). 맨 앞의 `.`은 명령 표시다
+        while (a && std::string("\"'([{<").find(low[a - 1]) != std::string::npos) --a;
+        if (a && static_cast<unsigned char>(low[a - 1]) > 0x20 && !(a == 1 && low[0] == '.')) continue;
         // 뒤에는 문장부호와 닫는 괄호만 있고 빈칸이나 따옴표로 끝나야 한다. 한글이나 다른 글자가 이어지면 더 긴 다른 주소다(R5-2)
         size_t e = p + want.size();
         while (e < low.size() && low[e] && std::string("./?!~,)]}'").find(low[e]) != std::string::npos && !(low[e] == ')' && url.find('(') != std::string::npos)) ++e;
@@ -341,13 +342,26 @@ inline bool nameAt(const std::string& low, const std::string& name, size_t& from
     }
     return false;
 }
+// 주소 글을 뺀 입력. 빈칸이 나올 때까지 이어진 글자를 통째로 뺀다: 주소 속의 "open"이나 "-실행"은 시키는 말이 아니다(R1-1). http 없이 쓴 주소는 모델이 고른 주소(url)와 같을 때 뺀다
+inline std::string withoutUrls(const std::string& input, const std::string& url = {}) {
+    std::string out;
+    for (size_t i = 0; i < input.size();) {
+        if (static_cast<unsigned char>(input[i]) <= 0x20) { out += input[i++]; continue; }
+        size_t e = i;
+        while (e < input.size() && static_cast<unsigned char>(input[e]) > 0x20) ++e;
+        const std::string piece = input.substr(i, e - i), low = lowerAscii(piece);
+        out += addressIn(url, piece) ? " " : piece.substr(0, (std::min)(low.find("http://"), low.find("https://")));
+        i = e;
+    }
+    return out;
+}
 // #131 결정 7734443826 §2: 여는 주소가 사이트 표의 첫 화면과 정확히 같고 그 이름이 입력에 있는가. 주소가 조금이라도 다르면 아니다
 inline bool siteIn(const std::string& url, const std::string& input) {
     const std::string u = lowerAscii(url);
     for (const Site& s : kSites()) {
         const std::string full = s.url, bare = full.substr(8);
         if (u != full && u + "/" != full && u != bare && u + "/" != bare) continue;
-        std::string low = lowerAscii(input); size_t a = 0, b = 0;
+        std::string low = lowerAscii(withoutUrls(input)); size_t a = 0, b = 0;  // 다른 주소 속의 이름은 부른 것이 아니다
         std::vector<std::string> longer = {"구글크롬", "googlechrome", "네이버웨일", "naverwhale"};  // 이 이름을 품은 다른 이름("유튜브 뮤직"은 유튜브가 아니다)
         for (const Site& o : kSites()) for (const char* w : o.words) for (const char* x : s.words) if (&o != &s && std::string(w).find(x) != std::string::npos) longer.push_back(w);
         for (const std::string& w : longer) while (nameAt(low, w, a, b)) low.replace(a, b - a, "|");
@@ -355,30 +369,23 @@ inline bool siteIn(const std::string& url, const std::string& input) {
     }
     return false;
 }
-// 주소 글(http·https)을 뺀 입력. 주소 속의 "open"을 열어 달라는 말로 보지 않는다
-inline std::string withoutUrls(const std::string& input) {
-    const std::string low = lowerAscii(input); std::string out;
-    for (size_t i = 0; i < input.size();) {
-        if (low.compare(i, 7, "http://") != 0 && low.compare(i, 8, "https://") != 0) { out += input[i++]; continue; }
-        char last = 0;
-        while (i < input.size() && static_cast<unsigned char>(input[i]) > 0x20 && static_cast<unsigned char>(input[i]) < 0x80) last = input[i++];
-        if (last == '/' || last == '=' || last == '%') while (i < input.size() && static_cast<unsigned char>(input[i]) > 0x20) ++i;  // 한글이 이어지는 주소
-        out += ' ';
-    }
-    return out;
+inline std::string urlOf(const std::string& words) {  // "크롬 > https://naver.com"의 주소
+    const size_t gt = words.find('>'), a = words.find_first_not_of(" \t\r\n", gt == std::string::npos ? 0 : gt + 1);
+    return a == std::string::npos ? std::string() : words.substr(a, words.find_last_not_of(" \t\r\n") - a + 1);
 }
-
+inline const std::vector<std::vector<std::string>>& kBrowsers() {
+    static const std::vector<std::vector<std::string>> names = {{"chrome", "크롬"}, {"edge", "msedge", "엣지"}, {"firefox", "파이어폭스"}, {"whale", "웨일"}};
+    return names;
+}
 // 웹 주소 열기의 대상("크롬 > https://naver.com")이 입력에 있는가: 모델이 붙인 http(s):// 와 끝 `/`는 빼고, 브라우저는 한국어·영어 이름 어느 쪽이든 본다. 사이트 표의 이름과 첫 화면도 입력에 있는 대상이다(siteIn). 둘 다 사용자·모델이 쓴 그대로의 글이다
 inline bool urlIn(const std::string& words, const std::string& input) {
     const size_t gt = words.find('>');
-    std::string url = gt == std::string::npos ? words : words.substr(gt + 1);
-    const size_t a = url.find_first_not_of(" \t\r\n"), b = url.find_last_not_of(" \t\r\n");
-    if (a == std::string::npos) return false;
-    url = url.substr(a, b - a + 1);
+    const std::string url = urlOf(words);
+    if (url.empty()) return false;
     if (!addressIn(url, input) && !siteIn(url, input)) return false;
     if (gt == std::string::npos) return true;
     const std::string who = squash(words.substr(0, gt)), in = squash(input);
-    for (const auto& names : {std::vector<std::string>{"chrome", "크롬"}, {"edge", "msedge", "엣지"}, {"firefox", "파이어폭스"}, {"whale", "웨일"}}) {
+    for (const auto& names : kBrowsers()) {
         bool named = false, said = false;
         for (const std::string& n : names) { named = named || who == n; said = said || in.find(n) != std::string::npos; }
         if (named) return said;
@@ -413,25 +420,35 @@ inline bool requestForm(Action a, const std::string& input) {
     return false;
 }
 
-// 주소를 열어 달라는 말인가: 끝의 시키는 말이 여는 말일 때만이다(R5-3). "접속해도 안전한지 알려줘"처럼 낱말만 든 말은 아니다. said 는 주소를 뺀 입력이다
-// shortcut: 끝말 목록이라 "열어 줘 그리고 …"처럼 다른 말로 끝나면 승인을 묻는다. "안전하면 열어 줘"의 조건은 보지 않는다
-inline bool asksToOpen(const std::string& said) {
-    std::string in = squash(said); bool asked = false;
-    while (!in.empty() && std::string(".!?~").find(in.back()) != std::string::npos) { asked = asked || in.back() == '?'; in.pop_back(); }
-    if (in.empty() || negated(in) || endNegated(said)) return false;
-    std::string first = lowerAscii(said); first.erase(0, first.find_first_not_of(" \t\r\n"));
-    if (first.compare(0, 7, "please ") == 0) first.erase(0, 7);
-    if (!asked && (first.compare(0, 5, "open ") == 0 || first.compare(0, 7, "launch ") == 0) && std::all_of(first.begin(), first.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return true;  // "open youtube"
-    for (const char* k : {"부탁해요", "부탁해", "부탁", "좀", "제발", "please"}) if (in.size() > std::string(k).size() && endsWith(in, k)) { in.resize(in.size() - std::string(k).size()); break; }
-    if (!asked) for (const char* k : {"열어", "켜", "틀어", "띄워", "실행", "open"}) if (endsWith(in, k)) return true;  // "이거 열어?"는 묻는 말이다
-    for (const char* stem : {"열어", "켜", "틀어", "띄워", "실행해", "실행시켜", "재생해", "재생시켜", "들려", "보여", "접속해", "들어가"})
-        for (const char* tail : {"줘", "줘요", "주세요", "주라", "줄래", "줄래요", "주실래요", "봐줘", "봐", "봐요", "라"}) {
-            const std::string t(tail), whole = stem + t;
-            if (asked && (t == "봐" || t == "봐요" || t == "라")) continue;
-            if (!endsWith(in, whole)) continue;
-            const std::string before = in.substr(0, in.size() - whole.size());
-            if (std::string(stem) != "켜" || (!endsWith(before, "시") && !endsWith(before, "지") && !endsWith(before, "비"))) return true;  // "시켜 줘"·"지켜 줘"는 켜 달라는 말이 아니다
-        }
+// in(squash 한 글)이 words 만 이어 붙인 글인가. 빈 글도 그렇다
+inline bool madeOf(const std::string& in, const std::vector<std::string>& words) {
+    std::vector<char> ok(in.size() + 1, 0); ok[0] = 1;
+    for (size_t i = 0; i < in.size(); ++i) if (ok[i]) for (const std::string& w : words) if (in.compare(i, w.size(), w) == 0) ok[i + w.size()] = 1;
+    return ok.back() != 0;
+}
+// 주소를 열어 달라는 말인가(R5-3, R1-2): 주소를 빼면 "가리키는 말 + 여는 말"만 남아야 한다. 막을 낱말이 아니라 허용할 낱말을 정해, 다른 내용이 하나라도 있으면 승인을 묻는다.
+// "보여 줘·들려 줘"는 요약이나 가격을 보여 달라는 말로도 쓰여서 더 좁다(B 판정 R1-2). 사이트 이름은 여는 주소가 그 사이트일 때만 넣는다
+// shortcut: 목록에 없는 말이 든 분명한 부탁("스즈네, 이거 열어 줘", "열어 줘 고마워")도 묻는다. 자주 쓰는 말이 보이면 여기와 docs/operations/pc-control.md 에 함께 더한다
+inline bool asksToOpen(const std::string& input, const std::string& url) {
+    std::string in; bool asked = false;
+    for (char c : squash(withoutUrls(input, url))) { if (std::string(".,!?~\"'()[]{}<>").find(c) == std::string::npos) { in += c; asked = false; } else asked = asked || c == '?'; }
+    std::vector<std::string> show = {"이거", "이것", "이걸", "여기", "여길", "좀", "을", "를", "로", "으로", "에서", "구글크롬", "네이버웨일"};
+    for (const auto& names : kBrowsers()) show.insert(show.end(), names.begin(), names.end());
+    std::string u = lowerAscii(url); for (const std::string h : {"https://", "http://"}) if (u.compare(0, h.size(), h) == 0) { u.erase(0, h.size()); break; }
+    for (const Site& s : kSites()) if ((u + "/").compare(0, std::string(s.url).size() - 8, s.url + 8) == 0) show.insert(show.end(), s.words.begin(), s.words.end());
+    std::vector<std::string> open = show;
+    for (const char* w : {"이", "그", "저", "그거", "저거", "에", "링크", "주소", "사이트", "홈페이지", "페이지", "영상", "동영상", "이노래", "이음악", "이곡", "이글", "이기사", "이문서", "새탭", "새창", "지금", "바로", "빨리", "얼른", "다시", "한번", "그냥"}) open.push_back(w);
+    if (!asked) for (const std::string verb : {"pleaseopen", "pleaselaunch", "open", "launch"}) if (in.compare(0, verb.size(), verb) == 0) {  // "open youtube"
+        std::vector<std::string> en = show;
+        for (const char* w : {"this", "that", "it", "the", "link", "url", "page", "site", "website", "video", "in", "with", "on", "new", "tab", "window", "now", "please"}) en.push_back(w);
+        if (madeOf(in.substr(verb.size()), en)) return true;
+    }
+    for (const std::string k : {"부탁해요", "부탁해", "부탁", "좀", "제발", "please"}) if (endsWith(in, k)) { in.resize(in.size() - k.size()); break; }
+    auto ends = [&](const std::string& verb, const std::vector<std::string>& rest) { return endsWith(in, verb) && madeOf(in.substr(0, in.size() - verb.size()), rest); };
+    if (!asked) for (const char* k : {"열어", "켜", "틀어", "띄워", "실행", "open"}) if (ends(k, open)) return true;  // "이거 열어?"는 묻는 말이다
+    for (const std::string stem : {"열어", "켜", "틀어", "띄워", "실행해", "실행시켜", "재생해", "재생시켜", "들려", "보여", "접속해", "들어가"})
+        for (const std::string t : {"줘", "줘요", "주세요", "주라", "줄래", "줄래요", "주실래요", "봐줘", "봐", "봐요", "라"})
+            if (!(asked && (t == "봐" || t == "봐요" || t == "라")) && ends(stem + t, stem == "들려" || stem == "보여" ? show : open)) return true;
     return false;
 }
 
@@ -498,7 +515,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& in
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
     if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::OpenUrl ? urlIn(words, input) : targetIn(w, in))) return Origin::Model;
-    if (a == Action::OpenUrl) return asksToOpen(withoutUrls(input)) ? Origin::User : Origin::Model;  // 주소를 "틀어 줘·재생해 줘"도 여는 부탁이다(#131 결정 7734443826 §2). 낱말은 주소 밖에서만 본다
+    if (a == Action::OpenUrl) return asksToOpen(input, urlOf(words)) ? Origin::User : Origin::Model;  // 주소를 "틀어 줘·재생해 줘"도 여는 부탁이다(#131 결정 7734443826 §2). 낱말은 주소 밖에서만 본다
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
     if (negated(in) || endNegated(input)) return Origin::Model;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;

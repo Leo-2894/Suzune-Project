@@ -161,6 +161,24 @@ int main() {
         if (one(std::string(go) + " " + link, openIt) != Status::Succeeded) { std::printf("분명한 부탁인데 물음(주소가 뒤): %s\n", go); ++failures; }
     }
     CHECK(one("open " + link, openIt) == Status::Succeeded && one("please open youtube", "응.\n[task:open.url] https://www.youtube.com/") == Status::Succeeded && one("openai " + link, openIt) == Status::Pending);
+    // #139 순서 1 R1-1: 주소 속의 여는 말은 부탁이 아니다. 같은 주소 뒤에 띄어 쓴 "열어 줘"는 바로 연다
+    for (const char* u : {"https://blog.example/2024-윈도우-프로그램-실행", "https://blog.example/windows실행", "https://blog.example/문-열어", "https://blog.example/?a=1&문열어", "a.example/open", "https://a.example/open"}) {
+        const std::string url = u, open = "응.\n[task:open.url] " + url;
+        for (const std::string& in : {url, "이 글 봤어? " + url, url + " 이 글 봤어?"}) if (one(in, open) == Status::Succeeded) { std::printf("부탁 없이 주소만 쳤는데 열림: %s\n", in.c_str()); ++failures; }
+        if (one(url + " 열어 줘", open) != Status::Succeeded) { std::printf("분명한 부탁인데 물음: %s\n", u); ++failures; }
+    }
+    // R1-2: 주소와 가리키는 말 말고 다른 내용이 있으면 다른 일을 부탁한 말이다. 낱말을 늘어놓아 막지 않으므로 어떤 일이든 묻는다
+    for (const char* other : {"요약해서 보여 줘", "번역해서 보여 줘", "가격 보여 줘", "내용만 들려 줘", "이거 시켜", "규칙 좀 지켜", "옆으로 비켜", "안전한지 보여 줘", "이 글 보여 줘", "요약해서 열어 줘", "에어컨 켜 줘", "메모장 열어 줘", "노래 틀어 줘",
+                              "여기 나온 프로그램 실행해 줘", "안전하면 열어 줘", "나중에 열어 줘", "볼륨 줄이고 열어 줘", "유튜브 열어 줘", "로그인해서 들어가 줘", "광고 빼고 재생해 줘", "댓글 창 띄워 줘", "open the pod bay doors"})
+        for (const std::string& in : {link + " " + other, other + (" " + link)}) if (one(in, openIt) == Status::Succeeded) { std::printf("다른 부탁인데 열림: %s\n", in.c_str()); ++failures; }
+    for (const char* go : {"이거 들려 줘", "여기 좀 보여 줘", "크롬으로 보여 줘", "이거 좀 열어 줘", "이 링크 열어 줘", "이 영상 틀어 줘", "이 노래 좀 틀어 줘", "크롬에서 새 탭으로 열어 줘", "지금 바로 이 사이트로 들어가 줘", "open this link"})
+        if (one(link + " " + go, openIt) != Status::Succeeded) { std::printf("분명한 부탁인데 물음: %s\n", go); ++failures; }
+    CHECK(pc::dotOrigin(pc::Action::OpenUrl, "https://naver.com", ".naver.com 열어") == pc::Origin::User);  // 맨 앞의 `.`은 주소의 일부가 아니다
+    // R1-3: 앞을 자른 주소도 다른 주소다. 두 길이 같다
+    const struct { const char *url, *part; } heads[] = {{"https://가짜naver.com/", "https://naver.com/"}, {"https://a.example/go(https://b.example/x)", "https://b.example/x"}, {"https://a.example/문서b.example", "https://b.example"},
+        {"https://a.example/?u=https://b.example/x", "https://b.example/x"}, {"가짜(naver.com)", "https://naver.com"}, {"https://a.example/네이버", "https://www.naver.com/"}};
+    for (const auto& c : heads) if (const int n = opens(c.url, " 열어 줘", c.part)) { std::printf("앞을 자른 주소가 승인 없이 열림(%d): %s\n", n, c.part); ++failures; }
+    for (const char* q : {"\"https://a.com/v\"", "'https://a.com/v'", "(https://a.com/v)", "[https://a.com/v]", "<https://a.com/v>", "(\"https://a.com/v\")"}) if (one(q + std::string(" 열어 줘"), "응.\n[task:open.url] https://a.com/v") != Status::Succeeded || one(std::string(".열어 줘 ") + q, "open.url|https://a.com/v") != Status::Succeeded) { std::printf("따옴표·괄호로 감싼 주소인데 물음: %s\n", q); ++failures; }
     for (const char* go : {"유튜브 켜 줘", "유튜브 실행", "유튜브 들어가 줘", "youtube 열어 줘"}) CHECK(one(go, "응.\n[task:open.url] https://www.youtube.com/") == Status::Succeeded);
     CHECK(one(".유튜브뮤직 켜", "open.url|https://www.youtube.com/") == Status::Pending);
     CHECK(one(".youtube.com.evil.example 열어", "open.url|https://www.youtube.com/") == Status::Pending);
