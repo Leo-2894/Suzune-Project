@@ -40,7 +40,7 @@ inline const ActionRow (&actionTable())[37] {
     static const ActionRow rows[37] = {
         {Action::Launch, "launch", "앱 실행", false, false, false, ""},
         {Action::Focus, "focus", "창 앞으로 가져오기", false, false, false, ""},
-        {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 읽을 읽은 요약해 요약하 요약좀 번역해 번역하 번역좀"},
+        {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 요약해 요약하 요약좀 번역해 번역하 번역좀"},
         {Action::Search, "search", "웹 검색", false, false, false, ""},
         {Action::OpenFile, "open.file", "파일 열기", false, false, false, ""},
         {Action::OpenFolder, "open.folder", "폴더 열기", false, false, false, ""},
@@ -172,7 +172,7 @@ inline bool negated(const std::string& in) {
 // 보완 2(7719823883): 끝이 "~지 마 / ~지 말아 / ~지 말고"여도 부정이다("옮기지 마", "닫지말아").
 // 문장 안 다른 곳의 "안·못"("미안해, 볼륨 좀 낮춰 줘", "공부 안 하니까 음악 틀어 줘", "잘못 열었어")은 보지 않는다. input 은 빈칸이 있는 원래 글이다.
 // PR #136 R4: 높임 꼴("마세요·마십시오·마시오·말아라"), 붙여 쓴 꼴("말아줘·닫지마세요"), 조사("올리지는 마·열지도 마"), 끝의 "…"도 본다.
-// shortcut: 끝 낱말이 "X안해"면 부정으로 본다. 다만 "불안해·미안해·편안해" 같은 형용사와 "엣지·코지·강아지·이미지" 같은 "지"로 끝나는 이름은 목록으로 뺀다(R4 비고 3). 목록 밖 이름은 안전한 쪽(실행하지 않음)으로 틀린다
+// shortcut: 끝 낱말이 "X안해"면 부정으로 본다. 다만 "불안해·미안해·편안해" 같은 형용사와 "엣지·코지·강아지·이미지" 같은 "지"로 끝나는 이름은 목록으로 뺀다(R4 비고 3. R5: 이름은 낱말 전체가 같을 때만, 형용사는 뒤가 "해·하"일 때만). 목록 밖 이름은 안전한 쪽(실행하지 않음)으로 틀린다
 inline bool endNegated(const std::string& raw) {
     std::string input = raw;  // 말줄임표(…)도 끊는 자리로 본다
     for (size_t p; (p = input.find("\xE2\x80\xA6")) != std::string::npos;) input.replace(p, 3, " ");
@@ -184,26 +184,43 @@ inline bool endNegated(const std::string& raw) {
     }
     if (!cur.empty()) w.push_back(cur);
     auto isOne = [](const std::string& s, std::initializer_list<const char*> ks) { for (const char* k : ks) if (s == k) return true; return false; };
-    while (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "please"})) w.pop_back();
+    auto cry = [](std::string& s) {  // 끝의 "ㅠ·ㅜ"를 뗀다(R5 "~지 마 ㅠㅠ")
+        while (s.size() >= 3 && (s.compare(s.size() - 3, 3, "\xE3\x85\xA0") == 0 || s.compare(s.size() - 3, 3, "\xE3\x85\x9C") == 0)) s.resize(s.size() - 3);
+    };
+    for (;;) {
+        if (!w.empty()) cry(w.back());
+        if (!w.empty() && w.back().empty()) { w.pop_back(); continue; }
+        if (w.size() > 1 && isOne(w.back(), {"줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "주라", "봐", "봐요", "좀", "제발", "please"})) { w.pop_back(); continue; }
+        break;
+    }
     if (w.empty()) return false;
     if (w.size() > 1 && isOne(w[w.size() - 2], {"안", "못"})) return true;
     const std::string& v = w.back();
     // §3 보완 2(Issue 댓글 7719823883): 끝의 "~지 마 / ~지 말아 / ~지 말고"도 안·못과 같다("옮기지 마", "닫지말아", "열지 말고")
     auto ends = [](const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; };
-    auto verbJi = [&](std::string s) {  // "올리지·닫지·열지는·옮기지도"처럼 "지" 앞에 말이 있고 "지"로 끝나는 이름이 아닌가
+    auto verbJi = [&](std::string s) {  // "올리지·닫지·열지는·옮기지도·올리지좀"처럼 "지" 앞에 말이 있고 "지"로 끝나는 이름이 아닌가
+        if (s.size() > 6 && ends(s, "좀")) s.resize(s.size() - 3);
         for (const char* j : {"는", "도"}) if (s.size() > 6 && ends(s, std::string("지") + j)) { s.resize(s.size() - 3); break; }
         if (s.size() <= 3 || !ends(s, "지")) return false;
-        for (const char* noun : {"엣지", "코지", "이미지", "페이지", "메시지", "메세지", "강아지", "송아지", "망아지", "바지", "편지", "브릿지", "브리지", "에지", "지지"}) if (ends(s, noun)) return false;
+        // 이름은 낱말 전체가 같을 때만 뺀다(R5 F7: 끝부분으로 보면 "만지지·뒤지지"를 놓친다)
+        for (const char* noun : {"엣지", "코지", "이미지", "페이지", "메시지", "메세지", "강아지", "송아지", "망아지", "바지", "편지", "브릿지", "브리지", "에지"}) if (s == noun) return false;
         return true;
     };
+    size_t pv = w.size() - 1;  // 끝 낱말 앞 낱말. "~지 좀 마"의 "좀"은 건너뛴다
+    while (pv > 0 && w[pv - 1] == "좀") --pv;
     std::string u = v;  // 끝 낱말에 붙여 쓴 "줘·주세요" 등은 떼고 본다("말아줘")
-    for (const std::string tail : {"주십시오", "주세요", "줘요", "줘", "주라", "줄래요", "줄래"}) if (u.size() > tail.size() && ends(u, tail)) { u.resize(u.size() - tail.size()); break; }
-    for (const std::string m : {"마", "마요", "마라", "마세요", "마십시오", "마시오", "말아", "말아요", "말아라", "말라", "말고", "말구"}) {
-        if (u == m && w.size() > 1 && verbJi(w[w.size() - 2])) return true;
+    for (const std::string tail : {"주십시오", "주실래요", "주실래", "주세요", "줘요", "줘", "주라", "줄래요", "줄래"}) if (u.size() > tail.size() && ends(u, tail)) { u.resize(u.size() - tail.size()); break; }
+    for (const std::string m : {"마", "마요", "마라", "마세요", "마십시오", "마시오", "마셈", "마셔요", "말아", "말아요", "말아라", "말라", "말자", "말고", "말구"}) {
+        if (u == m && pv > 0 && verbJi(w[pv - 1])) return true;
         if (u.size() > m.size() && ends(u, m) && verbJi(u.substr(0, u.size() - m.size()))) return true;  // 붙여 쓴 꼴("닫지마세요")
     }
-    // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가. "불안해" 같은 형용사는 뺀다
-    for (const char* adj : {"불안", "미안", "편안", "평안", "무안"}) if (v.find(adj) != std::string::npos) return false;
+    // 붙여 쓴 꼴: 끝 낱말 안의 마지막 "안·못" 바로 뒤가 시키는 말인가. "불안해·미안하다" 같은 형용사+해·하 꼴은 뺀다("불안꺼"는 부정, R5 F7)
+    for (const char* adj : {"불안", "미안", "편안", "평안", "무안"}) {
+        const size_t p = v.find(adj);
+        if (p == std::string::npos) continue;
+        const std::string rest = v.substr(p + std::string(adj).size());
+        if (rest.compare(0, 3, "해") == 0 || rest.compare(0, 3, "하") == 0) return false;
+    }
     for (const char* no : {"안", "못"}) {
         const size_t p = v.rfind(no);
         if (p == std::string::npos) continue;
@@ -304,22 +321,75 @@ inline bool requestForm(Action a, const std::string& input) {
     return false;
 }
 
+// `read|@N`(앞 단계에서 찾은 파일 읽기)의 직접 시킴: 그 동작을 부탁하는 낱말이 입력에 있는가(PR #136 R3·R4 규칙 그대로, 여러 단계의 시작 전 승인에서만 쓴다).
+// 창 읽기는 클립보드·복사·카피 말이 있으면 아니다. `.요약`처럼 끝이 "요약·번역"이어도 부탁이다
+inline bool refReadAsked(Action a, const std::string& input) {
+    std::string in = squash(input);
+    while (!in.empty() && (in.back() == '.' || in.back() == '?' || in.back() == '!' || in.back() == '~')) in.pop_back();
+    const bool asked = hasActionWord(a, in) || (a == Action::Read && (endsWith(in, "요약") || endsWith(in, "번역")));
+    const bool clipish = hasActionWord(Action::ClipSummary, in) || in.find("복사") != std::string::npos || in.find("카피") != std::string::npos;
+    return asked && (a != Action::Read || !clipish);
+}
+
+// 사용자 결정 7720793314(PR #136 R5): `.` 명령에서 모델이 고른 창 읽기·클립보드 읽기는 입력이 고정 문장 꼴일 때만 바로 한다.
+// 입력을 조각으로 나눈다(",", 그리고 "~고"로 끝나는 낱말 뒤). 조각 하나가 통째로 [대상][말][동작]과 같아야 한다. 꼴은 docs/operations/pc-control.md 에 적는다.
+// - 창 읽기: 대상 "지금 창·이 창·현재 창·화면·지금 화면·이 화면"(+을·를), 동작 "읽어·요약·요약해·번역·번역해". 대상 없는 꼴(".요약")은 첫 조각만.
+// - 클립보드 요약·번역: 대상 "클립보드·클립보드 글·클립보드 내용·복사한(복사해 둔) 글·거·내용·문장"(+을·를), 동작 "요약·요약해"/"번역·번역해".
+// - 번역에는 "영어로·한국어로·한글로·일본어로·중국어로"를 넣을 수 있다. 조각 안의 "좀"과 끝의 "줘·주세요·줄래·요"는 뗀다.
+// - 여러 단계의 앞 조각은 "읽고·요약하고·번역하고"도 되지만, 뒤 조각이 "싶·있·계"로 시작하면("요약하고 싶어", "읽고 있어") 아니다.
+// shortcut: 꼴 밖의 부탁(".이 글 좀 요약해 줄래")은 승인을 한 번 더 받는다(사용자가 받아들인 비용). 자주 쓰는 꼴이 보이면 여기와 문서에 함께 더한다
+inline bool fixedRead(Action a, const std::string& input) {
+    std::vector<std::vector<std::string>> parts(1);
+    std::string cur;
+    auto word = [&] {
+        if (!parts.back().size() && parts.size() == 1) cur.erase(0, cur.find_first_not_of('.'));  // 맨 앞 `.`(부른 쪽이 떼지 않은 경우)
+        if (cur.empty()) return;
+        const bool cut = cur.back() == ',';
+        while (!cur.empty() && (cur.back() == ',' || cur.back() == '.' || cur.back() == '?' || cur.back() == '!' || cur.back() == '~')) cur.pop_back();
+        if (!cur.empty() && cur != "좀" && cur != "그리고") parts.back().push_back(cur);
+        if ((cut || endsWith(cur, "고")) && !parts.back().empty()) parts.emplace_back();
+        cur.clear();
+    };
+    for (char c : input) { if (c == ' ' || c == '\t' || c == '\r' || c == '\n') word(); else cur += c; }
+    word();
+    if (parts.back().empty()) parts.pop_back();
+    const bool read = a == Action::Read;
+    const bool sum = a == Action::ClipSummary, tr = a == Action::ClipTranslate;
+    if (!read && !sum && !tr) return false;
+    std::vector<std::string> who = read ? std::vector<std::string>{"지금창", "이창", "현재창", "화면", "지금화면", "이화면"}
+                                        : std::vector<std::string>{"클립보드", "클립보드글", "클립보드내용", "복사한글", "복사해둔글", "복사한거", "복사해둔거", "복사한내용", "복사해둔내용", "복사한문장", "복사해둔문장"};
+    for (size_t i = 0; i < parts.size(); ++i) {
+        std::string s;
+        for (const std::string& x : parts[i]) s += squash(x);
+        const bool link = endsWith(s, "고");
+        if (link && (i + 1 == parts.size() || [&] { for (const char* k : {"싶", "있", "계"}) if (parts[i + 1][0].compare(0, 3, k) == 0) return true; return false; }())) continue;
+        for (bool cut = true; cut && !link;) {
+            cut = false;
+            for (const char* t : {"주실래요", "주세요", "줄래요", "줄래", "줘요", "줘", "요"}) if (s.size() > 3 && endsWith(s, t)) { s.resize(s.size() - std::string(t).size()); cut = true; break; }
+        }
+        std::vector<std::string> verbs;
+        if (read) verbs = link ? std::vector<std::string>{"읽고", "요약하고", "번역하고"} : std::vector<std::string>{"읽어", "요약", "요약해", "번역", "번역해"};
+        else if (sum) verbs = link ? std::vector<std::string>{"요약하고"} : std::vector<std::string>{"요약", "요약해"};
+        else verbs = link ? std::vector<std::string>{"번역하고"} : std::vector<std::string>{"번역", "번역해"};
+        std::vector<std::string> heads;
+        for (const std::string& h : who) for (const char* j : {"", "을", "를"}) heads.push_back(h + j);
+        if (read && i == 0) heads.push_back("");
+        for (const std::string& h : heads)
+            for (const std::string& v : verbs) {
+                if (s == h + v) return true;
+                if (v.compare(0, 6, "번역") == 0)
+                    for (const char* l : {"영어로", "한국어로", "한글로", "일본어로", "중국어로"}) if (s == h + l + v) return true;
+            }
+    }
+    return false;
+}
+
 // #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.
-// 웹 검색은 `.검색`과 같이 요청 글을 그대로 보내고, 창 읽기는 늘 승인을 묻는다.
+// 웹 검색은 `.검색`과 같이 요청 글을 그대로 보낸다. 화면·클립보드를 읽는 동작은 대상 글과 상관없이 입력이 고정 문장 꼴이어야 한다(fixedRead, R5)
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input) {
     const std::string w = squash(words), in = squash(input);
     if (a == Action::Search) return Origin::User;
-    // #131 ④·PR #136 R3: 화면·클립보드를 읽는 동작은 대상 글(빈 대상·지어낸 글·`>`·`@N`)과 상관없이 그 동작을 부탁하는 말이 입력에 있어야 바로 한다.
-    // 창 읽기는 클립보드 말이 없어야 한다(모델이 엉뚱하게 고른 읽기는 화면·클립보드 글을 보내므로 승인). 여러 단계의 시작 전 승인도 이 판정을 쓴다
-    // PR #136 R4 F6: 낱말은 그 동작을 부탁하는 말(읽어·요약해·번역해, 클립보드·복사한 글)이다. "화면·내용·요약·번역·복사한" 같은 명사만으로는 아니다.
-    // 다만 `.요약`·`.지금 창 번역`처럼 끝이 "요약·번역"이면 그 부탁이다. 창 읽기는 클립보드·복사·카피 말이 있으면 바로 하지 않는다(비고 1 ".카피한 글 번역해 줘")
-    if (readsLocal(a)) {
-        std::string tail = in;
-        while (!tail.empty() && (tail.back() == '.' || tail.back() == '?' || tail.back() == '!' || tail.back() == '~')) tail.pop_back();
-        const bool asked = hasActionWord(a, in) || (a == Action::Read && (endsWith(tail, "요약") || endsWith(tail, "번역")));
-        const bool clipish = hasActionWord(Action::ClipSummary, in) || in.find("복사") != std::string::npos || in.find("카피") != std::string::npos;
-        return asked && (a != Action::Read || !clipish) ? Origin::User : Origin::Model;
-    }
+    if (readsLocal(a)) return fixedRead(a, input) ? Origin::User : Origin::Model;
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     return (a == Action::OpenUrl ? urlIn(w, in) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }

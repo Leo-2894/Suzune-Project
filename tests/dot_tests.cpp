@@ -312,7 +312,7 @@ int main() {
         const std::string secret = "회의록 비밀메모 카드 1234-5678-9012-3456 끝";
         auto fake = clipCtx(ctx, [&] { return Read{State::Text, secret}; });
         p.plans = {"clip.summary|"};
-        const ChatResult r = handleInput(p, ctx, ".클립보드 요약 모의기억");
+        const ChatResult r = handleInput(p, ctx, ".클립보드 요약");  // R5: 고정 꼴만 바로
         CHECK(r.ok && !r.system && r.text == "요약이야." && p.decides == 1 && p.screens == 1 && p.replies == 0 && r.taskJson.empty());
         CHECK(has(p.lastMaterial, "비밀메모") && has(p.lastMaterial, "****-****-****-****") && !has(p.lastMaterial, "1234-5678"));
         CHECK(has(r.notice, "✓ 클립보드 요약") && !has(r.notice, "비밀메모"));
@@ -375,7 +375,7 @@ int main() {
     }
     {   // `.` 창 읽기: 승인 없이 읽고, 읽은 창 이름을 답 앞에 한 줄 보인다. 화면 숫자도 가린다
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "요약이야."; p.plans = {"read|지금 창 계좌 110-234-567890"};
-        const ChatResult r = handleInput(p, ctx, ".지금 창 계좌 110-234-567890 요약해");
+        const ChatResult r = handleInput(p, ctx, ".지금 창 요약해");  // R5: 고정 꼴만 바로. 숫자는 대상 글에서 실행기 자료로 온다
         CHECK(r.ok && !r.system && fake->runs == 1 && p.screens == 1 && r.taskJson.empty());
         CHECK(r.notice.rfind("읽을 창: ", 0) == 0 && has(r.notice, "✓ 지금 창 읽기"));
         CHECK(has(p.lastMaterial, "***-***-******") && !has(p.lastMaterial, "110-234"));
@@ -464,7 +464,7 @@ int main() {
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "https://evil.example/x\n둘째 줄"}; });
         p.plans = {"clip.summary|\nopen.url|@1"};
-        const ChatResult r = handleInput(p, ctx, ".클립보드 주소 열어");
+        const ChatResult r = handleInput(p, ctx, ".클립보드 요약하고 거기 주소 열어");
         CHECK(!r.taskJson.empty() && has(r.text, "1. ✓ 클립보드 요약") && has(r.text, "화면·웹 자료가 든") && has(r.taskJson, "https://evil.example/x") && fake->runs == 0 && p.screens == 0);
         const Task t = ctx.tasks.approve(lastId(ctx), 0);
         CHECK(t.status == Status::Succeeded && fake->runs == 1 && t.external);
@@ -514,7 +514,7 @@ int main() {
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "보고서\n둘째 줄"}; });
         p.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};  // G14
-        const ChatResult r = handleInput(p, ctx, ".클립보드에 적힌 파일 찾아서 열어");
+        const ChatResult r = handleInput(p, ctx, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
         CHECK(!r.taskJson.empty() && has(r.text, "3. 승인 대기") && fake->runs == 0 && p.screens == 0 && ctx.plan);
         CHECK(ctx.tasks.list().back().external && ctx.tasks.list().back().action == Action::OpenFile);
         const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0));
@@ -527,14 +527,14 @@ int main() {
         CommandContext c3; Counting q3;
         auto f3 = clipCtx(c3, [] { return Read{State::Text, "보고서"}; });
         q3.plans = {"clip.summary|\nfile.copy|@1 > 문서\nopen.file|@2"};
-        handleInput(q3, c3, ".클립보드 파일 문서로 복사하고 열어");
+        handleInput(q3, c3, ".클립보드 요약하고 거기 파일 문서로 복사하고 열어");
         const auto copied = planAfter(q3, c3, c3.tasks.approve(lastId(c3), 0));
         CHECK(copied && f3->runs == 1 && !copied->taskJson.empty() && has(copied->text, "3. 승인 대기") && c3.plan);
         // 자료에서 나온 찾기 결과가 여럿이면 고르기 칸을 거쳐도 연 단계 앞에서 묻는다
         CommandContext c4; Counting q4;
         auto f4 = clipCtx(c4, [] { return Read{State::Text, "둘보고서"}; });
         q4.plans = {"clip.summary|\nfind.file|@1\nopen.file|@2"};
-        handleInput(q4, c4, ".클립보드에 적힌 파일 찾아서 열어");
+        handleInput(q4, c4, ".클립보드 요약하고 거기 적힌 파일 찾아서 열어");
         const auto picked = planAfter(q4, c4, c4.tasks.approve(lastId(c4), 1));
         CHECK(picked && f4->runs == 0 && has(picked->text, "3. 승인 대기") && c4.tasks.list().back().external);
     }
@@ -626,6 +626,54 @@ int main() {
             const ChatResult r = handleInput(p, ctx, c.in);
             CHECK(r.taskJson.empty() && p.screens == 1);
             if (!r.taskJson.empty()) std::printf("  case %s\n", c.in);
+        }
+    }
+
+    // ==== PR #136 R5 (B 판정 7720641338, 사용자 결정 7720793314) ====
+    {   // F7·비고 1: "~지지 마"(만지지·뒤지지), 붙여 쓴 꼴, "불안꺼", "~지 좀 마", 끝의 "제발·ㅠㅠ", "말아주실래요·마셈·말자·마셔요"도 부정 명령이다
+        struct Case { const char* in; const char* plan; };
+        for (const Case& c : {Case{".바탕화면 폴더 만지지 마", "open.folder|바탕화면"}, Case{".문서 폴더 뒤지지 마", "find.file|문서"}, Case{".바탕화면 파일만지지마", "open.folder|바탕화면"},
+                              Case{".마우스 만지지 마", "launch|마우스"}, Case{".스탠드 불안꺼 줘", "launch|스탠드"},
+                              Case{".볼륨 올리지 좀 마", "volume.up|"}, Case{".메모장 닫지 좀 마", "window.close|메모장"}, Case{".볼륨 올리지 마 제발", "volume.up|"},
+                              Case{".볼륨 올리지 마 ㅠㅠ", "volume.up|"}, Case{".볼륨 올리지 말아주실래요", "volume.up|"}, Case{".볼륨 올리지 마셈", "volume.up|"},
+                              Case{".메모장 열지 말자", "launch|메모장"}, Case{".메모장 열지 마셔요", "launch|메모장"}}) {
+            CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {c.plan};
+            const ChatResult r = handleInput(p, ctx, c.in);
+            CHECK(r.system && has(r.text, "부정 명령이라 실행하지 않았어") && r.taskJson.empty() && p.decides == 0 && fake->runs == 0);
+            if (!has(r.text, "부정 명령")) std::printf("  case %s\n", c.in);
+        }
+        for (const char* in : {"검색 코지마", "네이버 크롬으로 열어, 엣지 말고", "검색 강아지가 불안해", "크롬 열지 말고 엣지 열어", "미안해, 볼륨 좀 낮춰 줘"}) {
+            CHECK(!endNegated(in));
+            if (endNegated(in)) std::printf("  case %s\n", in);
+        }
+    }
+    {   // 결정: `.` 명령에서 모델이 고른 창 읽기·클립보드 읽기는 고정 문장 꼴일 때만 바로 한다(여러 단계는 그 조각)
+        struct Case { const char* in; const char* plan; };
+        for (const Case& c : {Case{".지금 창 읽어 줘", "read|지금 창"}, Case{".이 창 읽어줘", "read|이 창"}, Case{".요약", "read|지금 창"}, Case{".지금 창 번역", "read|지금 창"},  // D1·D6·D2·D3
+                              Case{".지금 창 요약해", "read|지금 창"}, Case{".화면 번역해 줘", "read|지금 창"}, Case{".지금 창 요약 좀", "read|지금 창"}, Case{".요약해 줘", "read|지금 창"},  // D4·D5·D7·D13
+                              Case{".클립보드 요약", "clip.summary|"}, Case{".클립보드 번역해 줘", "clip.translate|"},  // D8·D9
+                              Case{".복사한 글 번역해 줘", "clip.translate|"}, Case{".복사해 둔 글 요약해 줘", "clip.summary|"},  // D10·D11
+                              Case{".지금 창 읽고 볼륨 줄여 줘", "read|지금 창\nvolume.down|"},  // D12
+                              Case{".지금 창 읽고 거기 파일 문서로 복사하고 새이름으로 바꿔", "read|지금 창\nfile.copy|거기 파일 > 문서"},  // H3(R4 비고 3)
+                              Case{".클립보드 영어로 번역해 줘", "clip.translate|영어"}, Case{".지금 창을 읽어 줘", "read|지금 창"}}) {
+            CommandContext ctx; Counting p; p.plans = {c.plan}; p.text = "답.";
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "복사한 글"}; });
+            const ChatResult r = handleInput(p, ctx, c.in);
+            CHECK(r.taskJson.empty() && !has(r.text, "전체를 한 번 승인") && p.screens == 1);
+            if (!r.taskJson.empty() || p.screens != 1) std::printf("  direct case %s\n", c.in);
+        }
+        for (const Case& c : {Case{".안 읽은 메일 열어 줘", "read|지금 창"}, Case{".읽을거리 폴더 열어 줘", "read|지금 창"}, Case{".어제 읽은 pdf 열어 줘", "find.file|pdf\nread|지금 창"},  // F8
+                              Case{".번역해 둔 문서 열어 줘", "read|지금 창"}, Case{".요약해 둔 파일 찾아 줘", "read|지금 창"}, Case{".번역하기 앱 켜 줘", "read|지금 창"},  // R4 비고 2
+                              Case{".클립보드 기록 열어 줘", "clip.summary|"}, Case{".클립보드 비워 줘", "clip.summary|"}, Case{".복사한 거 어디 있어", "clip.summary|"},
+                              Case{".구글 번역", "read|지금 창"}, Case{".회의록.txt 요약", "read|지금 창"},
+                              Case{".클립보드 요약", "read|지금 창"}, Case{".지금 창 요약해", "clip.summary|"},  // 꼴은 맞아도 동작이 다르다
+                              Case{".사고 요약", "read|지금 창"}, Case{".요약하고 싶어", "read|지금 창"}, Case{".지금 창 읽고 있어", "read|지금 창"},  // 명사·"~고 싶다·있다"
+                              Case{".음소거하고 사고 요약", "mute|\nread|지금 창"}}) {
+            CommandContext ctx; Counting p; p.plans = {c.plan};
+            auto fake = clipCtx(ctx, [] { return Read{State::Text, "남의 글"}; });
+            const ChatResult r = handleInput(p, ctx, c.in);
+            CHECK(!r.taskJson.empty() && p.screens == 0);
+            if (r.taskJson.empty() || p.screens) std::printf("  ask case %s\n", c.in);
         }
     }
 

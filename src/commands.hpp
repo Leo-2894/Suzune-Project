@@ -602,7 +602,8 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
         std::string w = steps[i].words.substr(0, pc::kMaxWordsBytes);
         if (stepRef(w)) {
             w.erase(w.find('@'), 2);
-            if (!pc::actionRow(a).targetless && !pc::readsLocal(a) && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
+            if (pc::readsLocal(a)) { if (!pc::refReadAsked(a, body)) ask = true; continue; }  // `read|@N`은 R3·R4 규칙 그대로(사용자 결정 7720793314)
+            if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
         if (pc::dotOrigin(a, w, body) == pc::Origin::Model) ask = true;
     }
