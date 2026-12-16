@@ -9,7 +9,7 @@
 // 5. 읽을 때마다 그 번호의 탭이 골라져 있는지 먼저 본다. 아니면 문서를 건드리지 않는다.
 // 6. 탭 줄을 본 때와 문서를 잡은 때 사이에 탭이 두 번 바뀌면 남의 문서를 잡을 수 있다(CI 의 크롬에서 0.035초마다 바꿔 실제로 생겼다). 그래서 읽기 전에 "우리 탭이 골라짐 → 지금 문서가 잡은 그 문서 → 우리 탭이 골라짐"을
 //    0.02초 간격으로 세 번 맞춰 본 뒤에만 읽는다. 잡은 문서는 바뀌지 않으므로, 그 뒤에 탭을 바꿔도 우리 것만 읽힌다.
-// 7. 크롬은 뒤로 간 탭의 문서를 창 바로 아래에 잠시 남긴다. 그래서 처음 확인한 본문 자리에 있는 문서만 본다. 번역 풍선 같은 것에도 탭이 있어, 본문과 같은 가지의 탭만 탭 줄로 본다.
+// 7. 크롬은 뒤로 간 탭의 문서를 창 바로 아래에 잠시 남긴다. 그래서 처음 확인한 본문 자리에 있는 문서만 본다. 번역 풍선 같은 것에도 탭이 있어, 본문과 가장 가까운 묶음의 탭만 탭 줄로 본다.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -179,7 +179,7 @@ protected:
         }
         return false;
     }
-    struct Tab { std::string id; int branch = -1; bool on = false; ComPtr<IUIAutomationElement> el; };
+    struct Tab { std::string id; size_t in = 0; bool on = false; ComPtr<IUIAutomationElement> el; };
     struct Doc { std::string pane; ComPtr<IUIAutomationElement> el, in; };
     struct Shape { std::vector<Tab> tabs; std::vector<Doc> docs; };
 
@@ -207,19 +207,22 @@ protected:
         Shape out; ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationCacheRequest> c; ComPtr<IUIAutomationCondition> any; const long long from = ms(); ++looks;
         if (!ready() || FAILED(ua_->ElementFromHandle(h, &root)) || !root || FAILED(ua_->CreateCacheRequest(&c)) || FAILED(ua_->get_ControlViewCondition(&any))) return out;
         c->AddProperty(UIA_ControlTypePropertyId); c->AddProperty(UIA_RuntimeIdPropertyId); c->AddProperty(UIA_SelectionItemIsSelectedPropertyId);
-        std::vector<ComPtr<IUIAutomationElement>> todo{root}; std::vector<int> branch{-1}; int body = -1;  // branch: 창 바로 아래 몇째 가지인가
+        std::vector<ComPtr<IUIAutomationElement>> todo{root}; std::vector<size_t> up{0}; size_t body = 0;  // up: 부모의 자리
         for (size_t at = 0; at < todo.size() && at < 1500; ++at) {
             ComPtr<IUIAutomationElementArray> kids; int n = 0; if (FAILED(todo[at]->FindAllBuildCache(TreeScope_Children, any.Get(), c.Get(), &kids)) || !kids) continue;
             kids->get_Length(&n);
             for (int i = 0; i < n; ++i) {
                 ComPtr<IUIAutomationElement> e; if (FAILED(kids->GetElement(i, &e)) || !e) continue;
-                const long t = number(e.Get(), UIA_ControlTypePropertyId); const int b = at ? branch[at] : i;
-                if (t == UIA_DocumentControlTypeId) { if (!at) continue; body = b; out.docs.push_back({idOf(todo[at].Get()), e, todo[at]}); }
-                else if (t == UIA_TabItemControlTypeId) out.tabs.push_back({idOf(e.Get()), b, number(e.Get(), UIA_SelectionItemIsSelectedPropertyId) != 0, e});
-                else { todo.push_back(e); branch.push_back(b); }
+                const long t = number(e.Get(), UIA_ControlTypePropertyId);
+                if (t == UIA_DocumentControlTypeId) { if (!at) continue; body = at; out.docs.push_back({idOf(todo[at].Get()), e, todo[at]}); }
+                else if (t == UIA_TabItemControlTypeId) out.tabs.push_back({idOf(e.Get()), at, number(e.Get(), UIA_SelectionItemIsSelectedPropertyId) != 0, e});
+                else { todo.push_back(e); up.push_back(at); }
             }
         }
-        out.tabs.erase(std::remove_if(out.tabs.begin(), out.tabs.end(), [&](const Tab& t) { return t.branch != body; }), out.tabs.end());
+        // 본문에서 위로 올라가며 처음으로 탭을 품은 자리를 찾는다. 자리 번호는 위에 있을수록 작으므로 함께 품은 자리는 번호를 견주며 오르면 나온다
+        auto meet = [&](size_t a) { size_t b = body; while (a != b) (a > b ? a : b) = up[(std::max)(a, b)]; return a; };
+        size_t best = 0; for (const Tab& t : out.tabs) best = (std::max)(best, meet(t.in));
+        out.tabs.erase(std::remove_if(out.tabs.begin(), out.tabs.end(), [&](const Tab& t) { return !body || meet(t.in) != best; }), out.tabs.end());
         lookMs += ms() - from; return out;
     }
     ComPtr<IUIAutomationElement> exact(HWND h, const std::string& url) {  // 주소가 정확히 같은 문서. 다른 문서의 주소는 돌려받지 않는다
