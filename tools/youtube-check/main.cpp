@@ -4,6 +4,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <audiopolicy.h>
+#include <powrprof.h>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -27,6 +28,21 @@ static void restoreMute() {  // 우리가 음소거했을 때만 푼다
     if (ok) { std::error_code ec; fs::remove(g_muteNote, ec); }
 }
 static BOOL WINAPI onCtrl(DWORD e) { g_stop = true; if (e != CTRL_C_EVENT && e != CTRL_BREAK_EVENT) restoreMute(); return TRUE; }
+// 화면이 켜져 있는가. 등록하면 지금 상태부터 알려 온다. 꺼지면 브라우저가 그리기를 멈출 수 있어 조건 어김으로 다룬다
+static std::atomic<int> g_display{-1};  // 0 꺼짐, 1 켜짐, 2 어두움, -1 모름
+static ULONG CALLBACK onPower(PVOID, ULONG type, PVOID p) {
+    const auto* s = static_cast<const POWERBROADCAST_SETTING*>(p);
+    if (type == PBT_POWERSETTINGCHANGE && s && IsEqualGUID(s->PowerSetting, GUID_CONSOLE_DISPLAY_STATE)) g_display = static_cast<int>(*reinterpret_cast<const DWORD*>(s->Data));
+    return 0;
+}
+static bool watchDisplay() {
+    static DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS p{onPower, nullptr}; static HPOWERNOTIFY h = nullptr;
+    if (PowerSettingRegisterNotification(&GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_CALLBACK, &p, &h) != ERROR_SUCCESS) return false;
+    for (int i = 0; i < 20 && g_display < 0; ++i) Sleep(50);
+    return g_display >= 0;
+}
+static bool plugged() { SYSTEM_POWER_STATUS s{}; return GetSystemPowerStatus(&s) && s.ACLineStatus == 1; }
+static long long idleMs() { LASTINPUTINFO l{sizeof l, 0}; return GetLastInputInfo(&l) ? static_cast<long long>(GetTickCount() - l.dwTime) : 0; }
 static long long since(Clock::time_point t) { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t).count(); }
 static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 static std::string slurp(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
@@ -123,7 +139,7 @@ public:
     ~Watch() { end(); }
     void end() { if (th_.joinable()) { quit_ = true; th_.join(); } }
     void opened(const std::string& url) { (url.find("/watch") != std::string::npos ? video_ : list_) = ms(); }
-    std::atomic<bool> broken{false}, asked{false};  // asked: 창을 보여 달라는 줄이 나왔다
+    std::atomic<bool> broken{false}, dark{false}, asked{false};  // dark: 화면이 꺼졌다. asked: 창을 보여 달라는 줄이 나왔다
     std::atomic<long long> coveredMs{0};
 private:
     static long long ms() { return frame::Job().nowMs(); }
@@ -136,7 +152,8 @@ private:
             if (hid && (shown || now - began > 5000)) { run += now - last; coveredMs += now - last; } else run = 0;  // 처음 뜨는 동안 아직 그려지지 않은 창은 세지 않는다
             last = now;
             const auto job = ctx_.work(); if (job && job->line() == yt::kHiddenNow) asked = true;
-            if (!cover_.on && run > 1000) broken = true;
+            if (g_display == 0) dark = true;
+            if ((!cover_.on && run > 1000) || dark) broken = true;
             if (broken && job) job->stop();
             const long long at = cover_.watch ? video_ : list_;
             if (cover_.on && at && !ws.empty() && (!cover_.sec || now - at < cover_.sec * 1000LL)) {
@@ -225,6 +242,7 @@ int main(int argc, char** argv) {
     const bool linked = auth.state() == chatgpt::Auth::State::Stored;
     const int muted = dev.muted(); std::vector<smtc::Session> now; const bool mediaOk = smtc::sessions(now);
     const bool playing = std::any_of(now.begin(), now.end(), [](const smtc::Session& s) { return s.playing; });
+    const bool power = plugged(), display = watchDisplay() && g_display == 1;
     std::string bad; const std::vector<Ask> rows = list.empty() ? std::vector<Ask>{} : asks(slurp(fs::u8path(list)), bad);
     if (!bad.empty() || (!list.empty() && rows.empty())) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
     if (check) {  // 창을 열지 않고 모델도 부르지 않는다
@@ -233,8 +251,8 @@ int main(int argc, char** argv) {
         const std::vector<Ask> t = {{"1", "chrome"}, {"2", "chrome"}, {"3", "edge"}, {"예비1", "chrome"}, {"예비2", "edge"}, {"예비3", "chrome"}};
         auto ids = [&](const std::map<std::string, std::string>& past) { std::string s; for (const Ask& a : todo(t, past)) s += a.id + " "; return s; };
         if (ids({}) != "1 2 3 " || ids({{"1", "실패"}, {"2", "조건 어김"}}) != "3 예비1 " || ids({{"1", "성공"}, {"2", "조건 어김"}, {"예비1", "조건 어김"}, {"3", "조건 어김"}}) != "예비2 예비3 " || ids({{"1", "성공"}, {"2", "성공"}, {"3", "실패"}}) != "") { std::puts("이어서 할 부탁을 고르는 계산이 틀렸어."); return 2; }
-        std::printf("Chrome %s, Edge %s\n음소거 %s, 미디어 세션 읽기 %s, 재생 중 %s\nChatGPT 연결 %s\n부탁 %zu개\n", browserExe("chrome").empty() ? "없음" : "있음", browserExe("edge").empty() ? "없음" : "있음",
-            muted < 0 ? "읽지 못함" : muted ? "켜짐" : "꺼짐", mediaOk ? "됨" : "안 됨", playing ? "있음" : "없음", linked ? "저장됨" : "없음", rows.size());
+        std::printf("Chrome %s, Edge %s\n음소거 %s, 미디어 세션 읽기 %s, 재생 중 %s\nChatGPT 연결 %s\n전원 %s, 화면 %s, 마지막 입력 %lld초 전\n부탁 %zu개\n", browserExe("chrome").empty() ? "없음" : "있음", browserExe("edge").empty() ? "없음" : "있음",
+            muted < 0 ? "읽지 못함" : muted ? "켜짐" : "꺼짐", mediaOk ? "됨" : "안 됨", playing ? "있음" : "없음", linked ? "저장됨" : "없음", power ? "연결됨" : "배터리", display ? "켜짐" : "꺼짐", idleMs() / 1000, rows.size());
         return 0;
     }
     int hh = -1, mm = -1; std::time_t end = 0;
@@ -242,6 +260,7 @@ int main(int argc, char** argv) {
     if (!end || rows.empty() || outDir.empty() || budget <= 0 || budget > 100) { std::puts("--until(3시간 안), --list, --out, --budget(1~100)을 확인해."); return 2; }
     std::error_code ec; fs::create_directories(out, ec);
     if (!linked || !mediaOk || playing || muted < 0) { std::puts(!linked ? "ChatGPT 연결이 없어." : playing ? "다른 앱이 재생 중이라 구분할 수 없어." : muted < 0 ? "음소거 상태를 읽지 못해." : "미디어 세션을 읽지 못해."); std::puts("시작하지 않았어."); return 3; }
+    if (!power || !display || idleMs() < 60000) { std::puts(!power ? "전원이 연결되지 않았어. 시작하지 않았어." : !display ? "화면이 꺼져 있어. 시작하지 않았어." : "1분 안에 PC 입력이 있었어. 시작하지 않았어."); return 3; }
     const std::string used0 = slurp(out / "list.tsv"), list0 = slurp(fs::u8path(list));  // 나눠서 할 때 목록이 바뀌면 이어서 하지 않는다
     if (used0.empty()) std::ofstream(out / "list.tsv", std::ios::binary) << list0; else if (used0 != list0) { std::puts("이 폴더에서 시작한 목록과 달라. 시작하지 않았어."); return 3; }
     std::printf("시작 전 음소거: %s\n", muted ? "켜짐" : "꺼짐");
@@ -265,7 +284,7 @@ int main(int argc, char** argv) {
     const std::vector<Ask> left = todo(rows, past);
     std::ofstream log; if (cover.on) { log.open(out / "cover.tsv", std::ios::binary | std::ios::app); log << "번호\tms\t앱이 본 창\t그때 읽히는 영상\n"; }
     for (const Ask& a : left) {
-        if (g_stop) halted = "중단 요청"; else if (std::time(nullptr) + 90 * static_cast<long long>(a.turns.size()) > end) halted = "허락된 시간이 끝남"; else if (dev.muted() != 1) halted = "음소거가 풀림";
+        if (g_stop) halted = "중단 요청"; else if (!plugged()) halted = "전원 연결이 끊김"; else if (g_display != 1) halted = "화면이 꺼지거나 어두워짐"; else if (std::time(nullptr) + 90 * static_cast<long long>(a.turns.size()) > end) halted = "허락된 시간이 끝남"; else if (dev.muted() != 1) halted = "음소거가 풀림";
         else if (used() + 4 * static_cast<int>(a.turns.size()) > budget) halted = "호출 상한";
         if (!halted.empty()) break;
         const std::wstring exe = browserExe(a.browser);
@@ -295,7 +314,7 @@ int main(int argc, char** argv) {
                 << (ok ? "-" : yt::clean(r.text)) << '\t' << calls << '\t' << ms << '\t' << x.searchMs << '\t' << x.pickMs << '\t' << x.openMs << '\t' << x.playMs << '\t' << x.adMs << '\t' << x.ads << '\t' << x.skips << '\t' << (x.pressed ? "누름" : "-") << '\t' << x.seen << '\t' << x.usable << '\t' << x.picked << '\t' << x.hiddenMs << '\t' << watch.coveredMs << '\t' << (watch.asked ? "예" : "-") << '\n';
             res << line.str() << std::flush; std::fputs(line.str().c_str(), stdout); std::fflush(stdout);
             if (!b.close()) leftover = true;
-            if (watch.broken) { halted = "시험 창이 완전히 가려짐(조건 어김)"; break; }
+            if (watch.broken) { halted = watch.dark ? "화면이 꺼짐(조건 어김)" : "시험 창이 완전히 가려짐(조건 어김)"; break; }
         }
     }
     res.close(); std::vector<long long> total, ads, rest, asked; int good = 0, broken = 0;  // 나눠서 한 것까지 모두. 실패도 넣고, 조건을 어긴 것만 뺀다

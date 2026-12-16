@@ -91,7 +91,7 @@ add_test(NAME youtube_tests COMMAND youtube_tests)
 set_tests_properties(youtube_tests PROPERTIES TIMEOUT 90)
 add_executable(youtube_check EXCLUDE_FROM_ALL tools/youtube-check/main.cpp src/smtc.cpp)  # 실제 브라우저로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/youtube-check/README.md
 target_compile_options(youtube_check PRIVATE /bigobj)
-target_link_libraries(youtube_check PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz)
+target_link_libraries(youtube_check PRIVATE powrprof ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz)
 add_executable(standby_tests tests/standby_tests.cpp)  # 호출 대기(Issue #126 범위 2). 합성한 소리와 가짜 받아쓰기만 쓴다
 add_test(NAME standby_tests COMMAND standby_tests)
 add_executable(proactive_tests tests/proactive_tests.cpp)  # 먼저 말 걸기(Issue #126 범위 3). 시계를 흉내 낸 값만 쓴다
