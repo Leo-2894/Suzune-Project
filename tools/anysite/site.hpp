@@ -287,6 +287,7 @@ inline std::set<std::string> grams(const std::string& s) {  // 영문·숫자는
     return o;
 }
 inline bool canPress(Kind k) { return k == Kind::Link || k == Kind::Button || k == Kind::Edit || k == Kind::Combo || k == Kind::Check || k == Kind::Radio || k == Kind::Tab; }
+inline bool readable(const std::string& s) { for (unsigned char c : s) if (std::isalnum(c) || (c >= 0xC3 && c <= 0xED && c != 0xE2)) return true; return false; }
 inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // batch: "더 보기"로 넘긴 묶음
     static const std::regex number("싼|비싼|얼마|가격|많은|적은|순으로|최저|이하|이상|안에"), digits("[0-9]");
     View v; const size_t n = p.nodes.size(); const std::set<std::string> want = grams(ask); const bool numbers = hit(ask, number);
@@ -302,7 +303,8 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
     struct Row { std::string text; size_t at; }; std::vector<Row> rows; std::map<int, size_t> of; int lastY = 0; bool join = false;
     for (size_t i = 0; i < n; ++i) {
         const Node& x = p.nodes[i]; const std::string t = clean(x.name);
-        if (drop[i] || !x.shown || t.empty() || x.kind != Kind::Text) continue;  // 제목과 링크의 글도 Text 로 따로 온다
+        if (drop[i] || !x.shown || t.empty() || !readable(t) || x.kind != Kind::Text) continue;  // 점이나 줄표뿐인 글은 뺀다
+         // 제목과 링크의 글도 Text 로 따로 온다
         const int b = block[i]; const bool same = join && b < 0 && std::abs(x.y - lastY) < 6; join = b < 0; lastY = x.y;
         if (b >= 0 && of.count(b)) { std::string& l = rows[of[b]].text; if (l.find(t) == std::string::npos || t.size() < 4) l += " | " + t; }
         else if (same && rows.back().text.size() < 200) rows.back().text += " " + t;

@@ -81,6 +81,7 @@ static void narrowing() {
     check(!has("물건 0") && v.ads == 2 && v.hidden == 1 && v.repeats == 59 && !has("그림"), "광고, 숨은 것, 같은 곳으로 가는 것은 뺀다");
     check(std::find(v.lines.begin(), v.lines.end(), "하얀 책장 59 | 60000원") != v.lines.end(), "한 칸의 글은 한 줄로");
     check(v.left == 40 + 2 + 59 - 25 && reduce(p, "책장", 4).press.size() == 1, "더 보기로 모두 볼 수 있다");
+    { Page q; q.url = U; q.nodes = {node(Kind::Item, ""), node(Kind::Text, "•", "", 0), node(Kind::Text, "책장", "", 0), node(Kind::Text, "31,000원", "", 0)}; const View w = reduce(q, "책장"); check(w.lines.size() == 1 && w.lines[0] == "책장 | 31,000원", "글머리 점은 뺀다"); }
     const std::string s = prompt("부탁", p, v, {"1. 누르기 → 됨"}); check(s.find("http") == std::string::npos && s.find("101 ") != std::string::npos, "주소는 모델에 보내지 않는다");
 }
 

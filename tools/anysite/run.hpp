@@ -31,8 +31,8 @@ struct Result { bool ok = false; std::string fail, say; int steps = 0, calls = 0
 // 정해 둔 답: "누르기 {책장}" 의 {…} 를 보낸 글에서 그 말이 든 줄의 번호로 바꾼다. 시험에서 모델 자리에 넣는다
 inline std::string fill(const std::string& s, const std::string& sent) {
     const size_t a = s.find('{'), b = s.find('}'); if (a == std::string::npos || b == std::string::npos) return s;
-    const std::string word = s.substr(a + 1, b - a - 1); std::stringstream ss(sent);
-    for (std::string l; std::getline(ss, l);) if (l.find(word) != std::string::npos && l[0] >= '0' && l[0] <= '9' && l.find(". ") == std::string::npos) return s.substr(0, a) + l.substr(0, l.find(' ')) + s.substr(b + 1);
+    const std::string word = s.substr(a + 1, b - a - 1); const bool line = s.rfind("끝", 0) == 0; std::stringstream ss(sent);  // 끝은 읽을 줄에서, 나머지는 누를 것에서
+    for (std::string l; std::getline(ss, l);) if (l.find(word) != std::string::npos && l[0] >= '0' && l[0] <= '9' && (std::atoi(l.c_str()) >= kLineFrom) == line && l.find(". ") == std::string::npos) return s.substr(0, a) + l.substr(0, l.find(' ')) + s.substr(b + 1);
     return s.substr(0, a) + "0" + s.substr(b + 1);
 }
 

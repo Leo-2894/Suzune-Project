@@ -92,6 +92,7 @@ public:
     std::function<bool(const std::string& url)> openWith;                  // 새 탭으로 연다
     std::function<bool(HWND)> mine = [](HWND) { return true; };            // 시험 도구는 자기가 띄운 브라우저만 보게 한 겹 더 막는다
     struct Act { bool done = false, same = false, frontBefore = false, frontAfter = false, input = false; long long ms = 0; } last;  // 마지막 누르기: 시험 브라우저가 맨 앞이었나, 누른 뒤 앞으로 나왔나, 그사이 입력이 생겼나
+    int confirm = 3, caught = 0;                                           // 읽기 전에 맞춰 보는 횟수(0 은 시험에서 견줄 때만), 거기서 걸러 낸 수
     int freshTabs = 0; bool freshInput = false;                             // 우리 탭이 안 골라졌을 때: 누른 뒤 새로 생긴 탭의 수, 그사이 입력
     int frames = 0, looks = 0; long long lookMs = 0;                       // 뺀 다른 사이트의 끼워 넣은 칸, 탭 줄을 본 횟수와 시간
 
@@ -254,7 +255,7 @@ protected:
         if (n != 1) return See::Wait;                                // 나눠 보기나 옆 칸 때문에 어느 것인지 모르면 읽지 않는다
         BOOL off = TRUE; if (FAILED(hit->el->get_CurrentIsOffscreen(&off)) || off || !selected()) return See::Wait;  // 지금 보이는 문서이고, 그때도 우리 탭이 골라져 있어야 한다
         const std::string id = idOf(hit->el.Get()); if (id.empty()) return See::Wait;
-        for (int k = 0; k < 3; ++k) { if (k) nap(20); if (!selected() || docIn(hit->in.Get()) != id || !selected()) return See::Wait; }
+        for (int k = 0; k < confirm; ++k) { if (k) nap(20); if (!selected() || docIn(hit->in.Get()) != id || !selected()) { ++caught; return See::Wait; } }
         d = hit->el; return See::Ok;
     }
     std::string docIn(IUIAutomationElement* pane) {  // 그 자리에 지금 있는 문서의 번호
