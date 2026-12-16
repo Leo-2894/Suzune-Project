@@ -326,6 +326,7 @@ struct FileExecutor : pc::Executor {
         if (const size_t gt = w.find(L'>'); gt != std::wstring::npos) {
             const std::wstring who = key(trimW(w.substr(0, gt)));
             url = w.substr(gt + 1);
+            if (pc::anyBrowser(pc::squash(utf8(who)))) return findUrl(url);
             const wchar_t* file = nullptr;
             for (const auto& b : {std::pair<const wchar_t*, const wchar_t*>{L"크롬|chrome|구글크롬", L"chrome.exe"}, {L"엣지|edge|msedge|마이크로소프트엣지", L"msedge.exe"},
                                   {L"파이어폭스|firefox", L"firefox.exe"}, {L"웨일|whale|네이버웨일", L"whale.exe"}}) {

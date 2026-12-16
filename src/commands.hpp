@@ -21,6 +21,7 @@
 #include "dot.hpp"
 #include "say.hpp"
 #include "alarmstore.hpp"
+#include "youtube.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -155,11 +156,17 @@ struct CommandContext {
     alarms::Book reminders;           // 알림(Issue #131 §6). 파일 위치는 서버 시작 전에 정한다(기본은 메모리에만). 스스로 잠근다
     std::function<proactive::Clock()> clock = proactive::wallClock;
     long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
+    int windowWaitMs = 5000;          // 여러 단계에서 방금 연 파일·폴더의 창이 뜨기를 기다리는 시간
     std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
+    std::shared_ptr<frame::Job> job = std::make_shared<frame::Job>();  // 마지막 입력이 시킨 일의 한도와 진행(mu 로 보호, Issue #139 §3). 승인 뒤에는 같은 일을 이어서 한다
+    std::shared_ptr<frame::Job> work() { std::lock_guard<std::mutex> lk(mu); return job; }
     // 결정 호출에 참고로 주는 앞 대화(mu 로 보호, #131 결정 7734443826 §1): 사용자가 타이핑한 글과 앱이 만든 작업 결과 문장만. 캐릭터·자료 답, 경로, 목록은 넣지 않는다
     struct Earlier { std::string user, result; };
     std::vector<Earlier> earlier;
 };
+
+// 입력 하나나 승인 단추 하나를 처리하는 동안만 일의 시간이 간다
+struct Working { std::shared_ptr<frame::Job> job; explicit Working(std::shared_ptr<frame::Job> j) : job(std::move(j)) { job->run(); } ~Working() { job->rest(); } };
 
 constexpr size_t kMaxEarlierTurns = 6;     // 결정 호출에 주는 앞 대화: 최근 6턴
 constexpr size_t kMaxEarlierText = 400;    // 글 하나의 상한(바이트). 넘으면 낱말 경계에서 자른다
@@ -448,6 +455,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         ++ctx.waiting;
     }
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
+    auto job = std::make_shared<frame::Job>(input);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.job = job; }
+    const Working working(job);
     expireWaiting(provider, ctx);  // 대화로 쓴 "응", "승인"은 승인이 아니다(승인은 /api/task 단추로만)
     if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
     const bool escaped = input.compare(0, 2, "//") == 0;
@@ -476,6 +486,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (cmd.kind == dot::Kind::Empty) return tell(provider, ctx, ticket, input, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘.", "예: `.볼륨 30`", "예: `.볼륨 30`");
         if (cmd.kind == dot::Kind::Command) return dotCommand(provider, ctx, cmd.body, ticket);
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
+        job->count();
         ChatResult r = handleChat(provider, sent);
         rememberUser(ctx, voice.on ? std::string() : sent);  // 타이핑한 글만. 받아쓴 글은 주변 소리가 섞일 수 있어 넣지 않는다
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
@@ -493,7 +504,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 noteResult(provider, ctx, say::record(t));
             };
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
-                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on);
+                const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on, false, false, {}, ctx.info.persona);
                 keep(t);
                 if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
             }
@@ -570,6 +581,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     // §3 보완(7702718701) 1·보완 2(7719823883) 1: 끝의 시키는 말이 "안·못", "~지 마·말아·말고"로 부정이면 실행하지 않는다(승인 칸 없음, 모델 호출 0). `.검색`보다 먼저 본다
     if (pc::endNegated(body)) return end("하지 말라는 말이라서 아무것도 안 했어.");
     const std::string earlier = earlierLines(ctx);
+    const std::shared_ptr<frame::Job> job = ctx.work();
     dot::Plan plan;
     std::string query;  // `.검색 검색어`: /search 와 같이 검색어만 보낸다
     for (const std::string head : {"검색", "찾아봐"})
@@ -584,8 +596,12 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         std::string note = dot::instruction(alarms::todayText(ctx.clock().now));
         if (plan.error) note += "\nYour previous answer to this command was rejected (" + plan.why + "). Answer again with every line corrected.";
         ChatResult d;
-        try { d = provider.decide(note, earlier.empty() ? body : std::string(dot::kEarlierHead) + "\n" + earlier + dot::kNowHead + "\n" + body); }
-        catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
+        job->show("할 일을 정하는 중이야");
+        try {
+            const auto got = job->call([&provider, note, ask = earlier.empty() ? body : std::string(dot::kEarlierHead) + "\n" + earlier + dot::kNowHead + "\n" + body] { return provider.decide(note, ask); });
+            if (!got) return end(job->over() + " 아무것도 안 했어.");
+            d = *got;
+        } catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
         if (!d.ok) {  // 연결 실패는 일반 대화의 실패와 같이 이유를 실패 줄로 보인다
             ChatResult f = stopped(sys(d.text, false));
             f.meta.time = ctx.now();
@@ -615,6 +631,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     if (plan.steps.size() > 1) return startPlan(provider, ctx, body, plan.steps, ticket, earlier);
     const dot::Step& step = plan.steps[0];
     const std::string asked = query.empty() ? body : query;
+    job->show(std::string(pc::actionName(pc::actionOf(step.action))) + " 하는 중이야");
     const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier);
     if (answersWithMaterial(t)) {  // 창 읽기·클립보드·검색: 캐릭터가 그 자료로 답한다(결정 1 + 답 1)
         ChatResult w = materialReply(provider, ctx, t);
@@ -678,13 +695,15 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         add(line + stop, line + stop);
         return finish({});
     };
+    const std::shared_ptr<frame::Job> job = ctx.work();
     auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words) == static_cast<int>(i + 1)) return true; return false; };
     auto done = [&](const pc::Task& t, size_t i) {  // 끝난 단계를 적고, 자료면 뒤 단계의 대상 글로 두거나 그 자료로 답한다
         auto line = [&](const pc::Task& x) {  // §5 창 이름 한 줄은 여러 단계 안에서도(R2 비고 4)
             return (x.action == pc::Action::Read ? "읽을 창: " + x.target.label + "\n" : std::string()) + std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (x.why.empty() ? "" : " — " + x.why) + (x.action == pc::Action::MediaNow && !x.material.empty() ? "\n" + x.material : "");
         };
         add(line(t), line(say::redacted(t)));
-        run->found[i] = {t.target};
+        run->found[i] = {t.opened.window ? t.opened : t.target};
+        if (t.action == pc::Action::Launch) run->from[i] = t.target.label;
         run->material[i] = t.external;
         const std::string said = say::result(t, run->steps[i].words, run->body);
         if (!pc::materialAction(t.action)) { tellStep(said); return; }
@@ -699,6 +718,8 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         const dot::Step& s = run->steps[i];
         const pc::Action action = pc::actionOf(s.action);
         const std::string no = std::to_string(i + 1) + ". ";
+        if (const std::string why = job->over(); !why.empty()) return halt(i, why + " " + say::eun(pc::actionName(action)) + " 하지 않았어.", no + "✗ 하지 않음: " + stepLine(s));
+        job->show(std::to_string(i + 1) + "/" + std::to_string(run->steps.size()) + " " + pc::actionName(action) + " 하는 중이야");
         const say::Form form = say::form(action, s.words, run->body);
         auto missed = [&](const std::string& why) { return halt(i, form.head + form.cannot + "." + say::reason(why), no + "✗ 대상 없음: " + stepLine(s) + " — " + why); };
         std::string words = s.words; bool external = false;
@@ -721,6 +742,23 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
                 }
                 const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir || prev == pc::Action::FileNew;
                 value = !picked.empty() ? picked : moved && !f[0].to.empty() ? f[0].to : f[0].path;
+                if (pc::windowAction(action)) {  // 창은 경로로 찾지 못한다(U-1): 확인한 창이 있으면 그 창, 연 파일·폴더면 창 제목에 나오는 그 이름
+                    if (picked.empty() && f[0].window) {
+                        value = pc::windowRef(f[0]);
+                        // 잠깐 뜨고 사라지는 안내 창을 잡았으면 켠 앱의 이름으로 다시 찾는다(순서 2 1단계에서 남긴 한계)
+                        if (prev == pc::Action::Launch && ctx.tasks.look(action, value).fail == pc::Failure::NoTarget) {
+                            value = run->from[k - 1];
+                            for (int ms = 0; ms < ctx.windowWaitMs && ctx.tasks.look(action, value).fail == pc::Failure::NoTarget; ms += 250) if (!job->nap(250)) break;
+                        }
+                    }
+                    else if (prev == pc::Action::OpenUrl || yt::Executor::mine(prev) || value.rfind("site:", 0) == 0) return missed("브라우저로 연 페이지의 창은 이어서 다루지 못해. 브라우저 이름으로 시켜 줘.");
+                    else if (prev == pc::Action::Launch) value = f[0].label;
+                    else {
+                        value = value.substr(value.find_last_of("\\/") + 1);
+                        if (prev != pc::Action::OpenFolder) value = value.substr(0, value.rfind('.'));
+                        for (int ms = 0; ms < ctx.windowWaitMs && ctx.tasks.look(action, value).fail == pc::Failure::NoTarget; ms += 250) if (!job->nap(250)) break;  // 파일 열기는 창을 기다리지 않는다
+                    }
+                }
             }
             words.replace(s.words.find('@'), 2, value);
             picked.clear();
@@ -882,8 +920,15 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     const unsigned ticket = ctx.dub.cancel();
     ChatResult r;
     std::string log;  // 이 답이 낸 제안의 결과 줄
+    const std::shared_ptr<frame::Job> job = ctx.work();
+    if (!job->over().empty() || !job->count()) return stopped(sys(job->over().empty() ? frame::kCallLimit : job->over(), false));
+    job->show("읽은 것으로 답하는 중이야");
     try { r = web ? provider.replyWeb(ask, material) : provider.replyScreen(ask, material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
+    if (r.ok && job->stopped()) {  // 기다리는 동안 멈춤을 눌렀다: 온 답을 버린다. 공급자 맥락에는 이미 들어가 있어 보이지 않았다고 적는다
+        provider.noteContext("사용자가 멈춰서 이 답은 보여 주지 않았어.");
+        r = {false, job->over()};
+    }
     r.mem.clear(); r.memNo = 0; r.remind.clear();  // 자료가 든 답의 알림 줄은 쓰지 않는다(숨은 지시가 알림을 만들지 못한다)
     // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)
     if (r.ok && !r.taskName.empty() && pc::actionOf(r.taskName) != read.action) {
@@ -935,11 +980,21 @@ inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long lo
     return stopped(r);
 }
 
+// 유튜브에서 찾아 틀기(#139 §4-1)를 base 위에 얹는다. 번호 고르기는 공급자의 결정 호출을 쓴다(인격·기억·맥락 없음)
+inline std::shared_ptr<yt::Executor> youtubeExecutor(CommandContext& ctx, std::shared_ptr<pc::Executor> base, ChatProvider& provider, std::shared_ptr<yt::Eyes> eyes) {
+    return std::make_shared<yt::Executor>(std::move(base), std::move(eyes), [&ctx] { return ctx.work(); }, [&ctx, &provider](const std::string& note, const std::string& input) {
+        const ChatResult r = provider.decide(note, input);
+        if (r.ok) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(r.meta); }
+        return std::make_pair(r.ok, r.ok ? r.text : std::string());
+    });
+}
+
 // 알림 동작의 실행기(#131 §6)를 base 위에 얹는다. 더빙이 켜져 있고 모델이 일본어를 주지 않았을 때만 만들 때 한 번 번역해 함께 저장한다
 inline std::shared_ptr<pc::Executor> alarmExecutor(CommandContext& ctx, std::shared_ptr<pc::Executor> base, ChatProvider& provider) {
     return std::make_shared<alarms::Executor>(std::move(base), ctx.reminders, [&ctx] { return ctx.clock().now; }, [&ctx, &provider](const std::string& korean) {
         std::string ja;
         if (!ctx.dub.on || !ctx.noVoice.empty() || !ctx.dub.synth || !ctx.dub.synth->unavailable().empty()) return ja;
+        if (!ctx.work()->count()) return ja;
         ChatResult r{false, ""};
         try { r = provider.translate(korean); } catch (const std::exception&) {}
         if (!r.ok) return ja;

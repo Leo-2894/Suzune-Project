@@ -5,8 +5,10 @@
 #endif
 #include <windows.h>
 #undef GetCurrentTime  // winrt 의 같은 이름 함수와 겹친다
+#include <chrono>
 #include <string>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Media.Control.h>
 #include "smtc.hpp"
 
@@ -36,6 +38,35 @@ bool send(int which) {  // 0 재생/멈춤, 1 다음, 2 이전
         const auto s = current();
         if (!s) return false;
         return which == 0 ? s.TryTogglePlayPauseAsync().get() : which == 1 ? s.TrySkipNextAsync().get() : s.TrySkipPreviousAsync().get();
+    } catch (...) { return false; }
+}
+
+bool sessions(std::vector<Session>& out) {
+    out.clear();
+    try {
+        const auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        if (!mgr) return false;
+        for (const auto& s : mgr.GetSessions()) {
+            Session x; x.app = winrt::to_string(s.SourceAppUserModelId());
+            x.playing = s.GetPlaybackInfo().PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+            const auto t = s.GetTimelineProperties();
+            x.endSec = static_cast<int>((std::chrono::duration_cast<std::chrono::milliseconds>(t.EndTime() - t.StartTime()).count() + 500) / 1000);
+            if (const auto p = s.TryGetMediaPropertiesAsync().get()) x.title = winrt::to_string(p.Title());
+            out.push_back(x);
+        }
+        return true;
+    } catch (...) { out.clear(); return false; }
+}
+
+bool pause(const std::string& app, const std::string& title) {
+    try {
+        const auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        if (mgr) for (const auto& s : mgr.GetSessions()) {
+            if (winrt::to_string(s.SourceAppUserModelId()) != app) continue;
+            const auto p = s.TryGetMediaPropertiesAsync().get();
+            if (p && winrt::to_string(p.Title()) == title) return s.TryPauseAsync().get();
+        }
+        return false;
     } catch (...) { return false; }
 }
 

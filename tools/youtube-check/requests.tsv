@@ -1,0 +1,27 @@
+# 번호	브라우저	부탁(⇒ 는 이어서 하는 말)	최소 초	최대 초(0=없음)	채널	맞는 영상의 제목·채널에 들어 있어야 할 말(&=모두, |=하나)	들어 있으면 틀린 말
+1	chrome	.유튜브에서 윤하 사건의 지평선 틀어 줘	120	600	-	사건의 지평선|event horizon&윤하|younha	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+2	chrome	.유튜브로 40분짜리 보사노바 음악 하나 찾아서 재생해	1780	3400	-	보사노바|bossa	-
+3	chrome	.유튜브에서 떡볶이 만드는 법 영상 좀 틀어줘	0	0	-	떡볶이|tteokbokki|topokki	-
+4	chrome	.유튜브에서 피식대학 채널에 있는 영상 하나 틀어 줘	0	0	피식대학|psick	피식대학|psick	-
+5	chrome	.유튜브에서 데이식스 한 페이지가 될 수 있게 뮤비 좀 찾아서 틀어 줘	120	600	-	한 페이지|time of our life&데이식스|day6	커버|cover|노래방|karaoke|반응|reaction|inst|MR|1시간|1 hour|챌린지
+6	chrome	.유튜브에서 6분 안 넘는 감자전 만드는 법 틀어 줘	0	360	-	감자전|감자 부침|감자채전|potato pancake	-
+7	chrome	.유튜브에서 세 시간 넘는 선풍기 소리 틀어	10740	0	-	선풍기|fan noise|fan sound|electric fan|box fan	-
+8	chrome	.유튜브에서 리스트 라 캄파넬라 연주 영상 틀어 줘	120	900	-	캄파넬라|campanella	배우기|강좌|레슨|lesson|tutorial
+9	chrome	.크롬으로 유튜브에서 파워포인트 애니메이션 넣는 법 강의 틀어 줘	0	0	-	파워포인트|powerpoint|ppt|피피티&애니메이션|animation	-
+10	chrome	.유튜브에서 낚시 브이로그 틀어 줘 ⇒ .다른 거 틀어 줘	0	0	-	낚시|fishing|조행	-
+11	edge	.유튜브에서 성시경 거리에서 틀어 줘	120	600	-	거리에서|on the street&성시경|sung si kyung|sung sikyung	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+12	edge	.유튜브에서 알파벳 노래 3분짜리로 틀어 줘	130	260	-	알파벳|alphabet|abc	-
+13	edge	.유튜브 켜서 초보 탁구 포핸드 배우는 영상 틀어 줘	0	0	-	탁구|table tennis|ping pong&포핸드|화쪽|forehand	-
+14	edge	.유튜브에서 YTN 사이언스 채널 화산 영상 틀어 줘	0	0	YTN 사이언스|YTN science	화산|volcano	-
+15	edge	.유튜브에서 르세라핌 안티프래자일 노래 틀어 줘	120	600	-	antifragile|안티프래자일|안티프레자일	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+16	edge	.유튜브에서 4분 이내로 끝나는 셔츠 다리는 법 영상 틀어 줘	0	240	-	셔츠|shirt&다리|다림|iron	-
+17	edge	.유튜브에서 2시간 넘는 크리스마스 캐럴 틀어 줘	7140	0	-	캐럴|캐롤|carol|크리스마스|christmas	-
+18	edge	.유튜브에서 SmarterEveryDay 채널의 헬리콥터 영상 틀어 줘	0	0	smartereveryday|smarter every day	헬리콥터|helicopter	-
+19	edge	.엣지로 유튜브 들어가서 막힌 변기 뚫는 법 틀어 줘	0	0	-	변기|toilet&뚫|막힌|막혔|막힘|clog	-
+20	edge	.유튜브에서 드보르자크 유모레스크 연주 찾아 틀어 줘	120	2400	-	유모레스크|유머레스크|humoresque|humoreske&드보르|dvorak	배우기|강좌|레슨|lesson|tutorial
+예비1	chrome	.유튜브에서 비오 카운팅 스타 틀어 줘	120	600	-	counting stars|카운팅 스타&비오|be'o|beo	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+예비2	chrome	.유튜브에서 콩나물국 끓이는 법 영상 좀 틀어줘	0	0	-	콩나물국|콩나물 해장국|bean sprout soup	-
+예비3	chrome	.유튜브에서 한 시간 넘는 고양이 골골송 틀어	3540	0	-	고양이|cat|골골|purr	-
+예비4	edge	.유튜브에서 헤이즈 비도 오고 그래서 틀어 줘	120	600	-	비도 오고|you, clouds, rain&헤이즈|heize	커버|cover|노래방|karaoke|반응|reaction|inst|MR|피아노|piano|1시간|1 hour|챌린지
+예비5	edge	.유튜브 켜서 초보 스케이트보드 타는 영상 틀어 줘	0	0	-	스케이트보드|skateboard|크루저보드|롱보드	-
+예비6	edge	.유튜브에서 5분 안 넘는 사과 깎는 법 틀어 줘	0	300	-	사과|apple	-

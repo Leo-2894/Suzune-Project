@@ -176,6 +176,10 @@ struct Win {
 inline std::vector<Win> matchWindows(const std::string& words, const std::vector<Win>& wins) {
     const auto keys = keysFor(words);
     std::vector<Win> out;
+    if (words.rfind("window:", 0) == 0) {  // 앞 단계가 확인한 바로 그 창(pc::windowRef)
+        for (const Win& w : wins) if (words == pc::windowRef({"", "", "", w.pid, w.handle})) out.push_back(w);
+        return out;
+    }
     for (const Win& w : wins) {
         const std::string t = pc::squash(w.title);
         for (const auto& k : keys)
@@ -183,8 +187,13 @@ inline std::vector<Win> matchWindows(const std::string& words, const std::vector
     }
     return out;
 }
-inline pc::Target windowTarget(const Win& w) {
-    return {clip(w.title, 80) + " (" + w.exe + ")", "", clip(w.title, 200), w.pid, w.handle};
+inline std::string knownName(const std::string& exe) {  // 이름 표의 첫 이름, 없으면 실행 파일 이름
+    for (const Name& n : kNames()) for (const char* x : n.words) if (exe == x) return n.words[0];
+    return exe;
+}
+// 승인 칸에 보이는 이름은 "창 제목 (앱 이름)"이다(U-4). app 은 시작 메뉴의 이름(appName)
+inline pc::Target windowTarget(const Win& w, const std::string& app = {}) {
+    return {clip(w.title, 80) + " (" + (app.empty() ? knownName(w.exe) : app) + ")", "", clip(w.title, 200), w.pid, w.handle};
 }
 
 // ---- 창 읽기(Issue #121 ③) ----
@@ -309,11 +318,43 @@ inline bool elevated(HANDLE p) {
 }
 inline bool selfElevated() { return elevated(GetCurrentProcess()); }
 
+inline bool cloaked(HWND h) { DWORD c = 0; return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof(c))) && c; }  // 다른 가상 데스크톱에 있거나 그려지지 않는 창
 inline bool normalWindow(HWND h) {
     if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return false;
-    BOOL cloaked = FALSE;
-    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
-    return GetWindowTextLengthW(h) > 0;
+    return !cloaked(h) && GetWindowTextLengthW(h) > 0;
+}
+
+// 창이 완전히 가려졌는가(최소화와 다른 가상 데스크톱 포함). 크롬·엣지가 그리기를 멈추는 기준을 그대로 따른다(Chromium native_window_occlusion_tracker_win.cc, hwnd_util.cc):
+// 위에 있는 불투명한 창들이 화면 안의 자리를 다 덮어야 가려진 것이고, 조금이라도 남으면 아니다. 비치는 창, 클릭이 지나가는 창, 도구 창, 다른 데스크톱의 창은 세지 않는다.
+// 스즈네 창도 똑같이 센다: 대화 창은 정말로 덮고, 캐릭터 창은 비치는 도구 창이라 빠진다
+inline bool uncovered(const RECT& me, const std::vector<RECT>& above) {
+    HRGN left = CreateRectRgnIndirect(&me); int kind = IsRectEmpty(&me) ? NULLREGION : SIMPLEREGION;
+    for (const RECT& r : above) { HRGN x = CreateRectRgnIndirect(&r); kind = CombineRgn(left, left, x, RGN_DIFF); DeleteObject(x); if (kind == NULLREGION) break; }
+    DeleteObject(left);
+    return kind != NULLREGION;
+}
+inline bool opaque(HWND h) {
+    if (!IsWindowVisible(h) || IsIconic(h)) return false;
+    const LONG ex = GetWindowLongW(h, GWL_EXSTYLE); wchar_t cls[64] = L""; BYTE alpha = 255; DWORD flags = 0; RECT box;
+    if (ex & WS_EX_TRANSPARENT) return false;
+    if ((ex & WS_EX_TOOLWINDOW) && (GetClassNameW(h, cls, 64), std::wstring(cls) != L"Shell_TrayWnd")) return false;
+    if ((ex & WS_EX_LAYERED) && (!GetLayeredWindowAttributes(h, nullptr, &alpha, &flags) || (flags & LWA_COLORKEY) || ((flags & LWA_ALPHA) && alpha < 255))) return false;
+    return GetWindowRgnBox(h, &box) != COMPLEXREGION && !cloaked(h);
+}
+inline bool buried(HWND h) {
+    if (!IsWindow(h)) return false;
+    if (IsIconic(h) || cloaked(h)) return true;
+    struct Ctx { HWND me; bool found; std::vector<RECT> above; } c{h, false, {}};
+    EnumWindows([](HWND x, LPARAM l) -> BOOL {  // 위에 있는 창부터 온다
+        Ctx& o = *reinterpret_cast<Ctx*>(l); RECT r;
+        if (x == o.me) { o.found = true; return FALSE; }
+        if (opaque(x) && GetWindowRect(x, &r)) o.above.push_back(r);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&c));
+    const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const RECT screen{x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN)}; RECT me, in;
+    if (!c.found || !GetWindowRect(h, &me)) return false;
+    return !IntersectRect(&in, &me, &screen) || !uncovered(in, c.above);
 }
 
 struct WinInfo { Win w; std::wstring path, family; };
@@ -351,6 +392,14 @@ inline bool belongs(const WinInfo& i, const pc::Target& t) {
         return i.w.exe == "applicationframehost" && pc::squash(i.w.title).find(pc::squash(t.label)) != std::string::npos;
     }
     return !i.path.empty() && lowerW(i.path) == lowerW(wide(t.path));
+}
+
+// 사용자가 아는 앱 이름: 그 창의 시작 메뉴 이름(여럿이면 짧은 것), 없으면 이름 표. 이름 안의 괄호는 뗀다(say::windowName 이 마지막 괄호를 앱 이름으로 본다)
+inline std::string appName(const WinInfo& i, const std::vector<App>& apps) {
+    std::string best;
+    for (const App& x : apps) if ((best.empty() || x.name.size() < best.size()) && belongs(i, {x.name, appPath(x), "", 0, 0})) best = x.name;
+    best = best.substr(0, best.find(" ("));
+    return best.empty() ? knownName(i.w.exe) : best;
 }
 
 // 출처 주소를 기본 브라우저로 연다(/api/open, Issue #121 ④). 주소 검사(검색 결과로 받은 http(s) 주소만)는 부르는 쪽(openSource)이 한다.
@@ -418,7 +467,7 @@ public:
             if (!top && !infos.empty()) top = &infos[0];
             if (!top) return {pc::Failure::NoTarget, a == pc::Action::Read ? "읽을 창이 없어." : "다룰 창이 없어.", {}};
             if (top->w.elevated) return {pc::Failure::NoPermission, a == pc::Action::Read ? "관리자 권한으로 실행 중인 창이라 읽을 수 없어." : "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
-            return {pc::Failure::None, "", {windowTarget(top->w)}};
+            return {pc::Failure::None, "", {windowTarget(top->w, knownName(top->w.exe) == top->w.exe ? appName(*top, startApps()) : std::string())}};  // 시작 메뉴 읽기는 0.3초쯤 걸려서 이름 표에 없을 때만 한다
         }
         if (a == pc::Action::Focus || sizing(a)) {
             const auto infos = openWindows();
@@ -426,14 +475,15 @@ public:
             for (const auto& i : infos) wins.push_back(i.w);
             auto hits = matchWindows(words, wins);
             // 창 제목에 앱 이름이 없는 앱(예: 제목이 문서 이름뿐인 Electron 앱)도 찾게, 그 이름의 시작 메뉴 앱과 같은 실행 파일·패키지의 창을 더한다
-            const auto apps = matchApps(words, startApps());
+            const auto menu = startApps();
+            const auto apps = matchApps(words, menu);
             for (const auto& i : infos) {
                 if (std::any_of(hits.begin(), hits.end(), [&](const Win& h) { return h.handle == i.w.handle; })) continue;
                 if (std::any_of(apps.begin(), apps.end(), [&](const App& x) { return belongs(i, {x.name, appPath(x), "", 0, 0}); })) hits.push_back(i.w);
             }
             if (hits.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
             pc::Found f;
-            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w));
+            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w, appName(*std::find_if(infos.begin(), infos.end(), [&](const WinInfo& i) { return i.w.handle == w.handle; }), menu)));
             if (f.items.empty()) return {pc::Failure::NoPermission, a == pc::Action::Focus ? "관리자 권한으로 실행 중인 창이라 앞으로 가져올 수 없어." : "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
             return f;
         }
@@ -535,8 +585,11 @@ private:
             const HWND fg = GetForegroundWindow();
             for (const auto& i : openWindows()) {
                 if (!(belongs(i, t) || (pid && i.w.pid == pid))) continue;
-                if (!before.count(i.w.handle)) return {pc::Failure::None, "새 창이 열린 것을 확인했어."};
-                if (reinterpret_cast<HWND>(i.w.handle) == fg) return pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
+                const bool fresh = !before.count(i.w.handle);
+                if (!fresh && reinterpret_cast<HWND>(i.w.handle) != fg) continue;
+                pc::Done d = fresh ? pc::told("새 창이 열린 것을 확인했어.", "") : pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
+                d.opened = windowTarget(i.w, t.label);
+                return d;
             }
         } while (std::chrono::steady_clock::now() < end);
         return {pc::Failure::VerifyFailed, "실행을 요청했지만 앱 창이 뜨는 것을 확인하지 못했어."};

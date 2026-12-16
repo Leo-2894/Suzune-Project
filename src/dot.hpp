@@ -1,6 +1,8 @@
 #pragma once
 // `.` 명령(Issue #131 §1). 판별(§1-1), 음성 앞 `.` 지우기(§1-3), 모델 없이 알아듣는 짧은 명령과 결정 호출의 고정 답 형식 검사(§1-4).
 // 실행 여부와 승인은 tasks.hpp(TaskBook::propose)가 정한다. 이 파일은 글만 다룬다.
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "tasks.hpp"
@@ -39,7 +41,7 @@ inline bool addressLine(const std::string& line) {
     return (low.compare(0, 7, "http://") == 0 || low.compare(0, 8, "https://") == 0) && line.find_first_of(" \t") == std::string::npos && line.size() > 8;
 }
 
-// 앞쪽 줄이 모두 주소이고 그다음 줄이 `.`으로 시작하면 명령이다(#131 결정 7734443826 §1). 주소는 명령 글 앞에 그대로 둬서 이번 입력의 대상이 된다.
+// 앞쪽 줄이 모두 주소이고 그다음 줄이 `.`으로 시작하면 명령이다(#131 결정 7734443826 §1). 주소는 명령 글 앞에 그대로 둬서 이번 입력의 대상이 된다. 같은 줄에 "주소 .명령"으로 써도 같다.
 // shortcut: 주소 앞뒤에 다른 말이 있는 줄은 주소 줄이 아니다(대화로 남는다)
 // §1-1 판별 표. 앞 빈칸과 `.` 뒤 빈칸은 무시한다. `..`·`...`·`…`로 시작하면 말줄임표라 대화다.
 inline Classified classify(const std::string& input) {
@@ -52,8 +54,12 @@ inline Classified classify(const std::string& input) {
             const size_t e = (std::min)(input.find('\n', p), input.size());
             const std::string line = trim(input.substr(p, e - p));
             if (!line.empty() && !addressLine(line)) {
-                if (urls.empty() || !dotAt(line, 0)) return {};
-                Classified c = classify(input.substr(p));
+                size_t q = input.find(line, p); std::string here;  // 같은 줄의 "주소 .명령"(U-2). `.` 바로 뒤에 글이 있어야 한다("주소 . 이거 봤어?"는 대화다)
+                for (size_t t; (t = input.find_first_of(" \t", q)) < e && addressLine(input.substr(q, t - q)); q = input.find_first_not_of(" \t", t)) here += input.substr(q, t - q) + "\n";
+                const size_t d = dotAt(input, q);
+                if (!d || (here.empty() ? urls.empty() : q + d >= e || std::string(" \t\r").find(input[q + d]) != std::string::npos)) return {};
+                urls += here;
+                Classified c = classify(input.substr(q));
                 if (c.kind == Kind::Command) c.body = urls + c.body;
                 return c;
             }
@@ -106,9 +112,70 @@ inline bool percent(const std::string& s) { return digits(s) && std::stoi(s) <= 
 
 inline bool endsWith(const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; }
 
+// "○○ 채널", "○○ 채널에 있는 영상", "○○ 채널 거 아무거나": 채널만 말하고 무엇이든 좋다는 꼴이면 채널 이름. 채널을 꾸미기만 한 말("재밌는 채널")이나 더 고르는 말("최신 영상")이 있으면 빈 글
+inline std::string onlyChannel(const std::string& s) {
+    const std::string mark = " 채널"; const size_t at = s.find(mark);
+    if (at == std::string::npos || !at || s.find(mark, at + 1) != std::string::npos) return {};
+    const std::string name = trim(s.substr(0, at)); std::string rest = s.substr(at + mark.size());
+    for (const char* t : {"는", "은", "한", "인", "던", "된", "할"}) if (endsWith(name, t)) return {};
+    for (const std::string t : {"아무", "무슨", "어떤", "내", "그", "이", "저"}) if (name == t || endsWith(name, " " + t)) return {};
+    for (const std::string t : {"에 올라온", "에 있는", "에서", "에", "의"}) if (rest.compare(0, t.size(), t) == 0) { rest.erase(0, t.size()); break; }
+    std::stringstream ss(rest); std::string w;
+    while (ss >> w) if (w != "영상" && w != "동영상" && w != "영상을" && w != "거" && w != "것" && w != "아무" && w != "아무거나" && w != "영상이나" && w != "하나" && w != "하나만" && w != "중에" && w != "중에서") return {};
+    return name;
+}
+
+// 찾을 말 말고 틀기를 꾸미는 말(때, 기기, 소리, 화면, 횟수, 빠르기, 어디부터)이 섞였는가. 어디에 있든 조사·어미와 때의 꼴로 넓게 보고, 애매하면 그렇다고 본다.
+// 바로 뒤에 "듣는"처럼 이름을 꾸미는 말이 오는 "~로"만 찾을 말로 본다("영어로 듣는 동화").
+// shortcut: 찾을 말이 우연히 걸리면 결정 호출이 한 번 더 들 뿐이다("라면 끓이는 법"). 조사 없이 끝나는 처음 보는 말은 모른다. 그런 말이 새면 꼴을 보탠다
+inline bool tuned(const std::string& s) {
+    // 영상 길이를 말한 꼴("10분짜리로", "1시간 넘는", "5분 안에 끝나는")은 지우고 본다. 남은 수와 단위는 때나 양이다
+    static const std::regex length(R"((?:^| )(?:(?:\d{1,2}|한|두|세) ?시간(?: ?\d{1,3} ?분)?|\d{1,3} ?분) ?(?:(?:넘는|넘은|안 ?넘는|안 ?되는|보다 긴|보다 짧은|짜리|길이)(?:으로|로|의)?(?= |$)|(?:이상|초과|이하|이내|미만)(?:(?:으로|로)$|(?= |$))|(?:이상|이내|이하|미만|안|안쪽|정도|쯤|넘게)(?:에|으로|로)?(?= [^ ]*는(?: |$))))");
+    static const std::regex amount(R"((?:^| )(?:[\d.]+ ?(?:시|분|초|일|주|달|개월|월|곡|번|배|개|편|회|절|%|퍼센트|프로)|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열[^ ]*|스물[^ ]*|스무|서른[^ ]*|마흔[^ ]*|쉰[^ ]*|몇|여러|반) ?(?:시|분|초|번|배|곡|달|주일|바퀴|차례)))");
+    static const std::regex when(R"((?:^| )(?:오늘|내일|모레|글피|이따|나중|새벽|아침|점심|저녁|한밤|밤(?: |$|에|엔|늦)|주말|평일|휴일|[^ ]*요일|자정|정오|정각|오전|오후|출근|퇴근|등교|하교|매일|매주|잠시|잠깐|조만간|즉시|곧 |곧$|(?:다음|이번|전|후|뒤|때|쯤|직전|직후|중|무렵|즈음|시간|있다|있다가)(?: |$)))");
+    static const std::regex how(R"(볼륨|음량|음소거|무음|소리 ?(?:크|작|키|줄|높|낮|켜|끄|꺼|없)|소리(?:를|는) |(?:큰|작은) 소리|화면|풀스크린|배속|천천히|반복|랜덤|셔플|자동(?!차)|자막|화질|모드|브라우저|시크릿|없이|빼고|(?:^| )(?:계속|연속|연달아|쭉|내내|종일)(?: |$))");
+    static const std::regex device(R"((?:사파리|오페라|브레이브|tv|티비|텔레비전|폰|셋|스피커|모니터|패드|태블릿|거실|침실|방|부엌|주방|차|집|회사|사무실)(?:에서|으로|로)$)");
+    const std::string low = std::regex_replace(pc::lowerAscii(s), length, " ");
+    if (std::regex_search(low, amount) || std::regex_search(low, when) || std::regex_search(low, how)) return true;
+    std::vector<std::string> w; { std::stringstream ss(low); for (std::string x; ss >> x;) w.push_back(x); }
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i]; const bool content = i + 1 < w.size() && endsWith(w[i + 1], "는");
+        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"에서", "으로", "로", "에"}) if (x == n + j) return true;
+        if (std::regex_search(x, device) || (endsWith(x, "날") && !content)) return true;                  // "쉬는 날". "비 오는 날 듣는"은 찾을 말이다
+        if (endsWith(x, "로") && (!content || digits(x.substr(0, 1)))) return true;                // "폰으로", "1080p로"
+        if (endsWith(x, "에서") && !i && w.size() > 1 && !content) return true;                     // 맨 앞의 "어디에서"는 트는 곳이다. 끝의 것은 제목일 수 있다("거리에서")
+        if (endsWith(x, "게") && !(x == "있게" && i && w[i - 1] == "수")) return true;             // "크게". "될 수 있게"는 제목이나 내용이다
+        for (const char* t : {"에", "에는", "엔", "히", "면", "만", "마다", "씩", "동안", "까지", "부터", "해서", "어서", "나서", "면서", "대로", "처럼", "쯤", "자마자", "거든", "다가", "도록", "듯", "듯이", "려고", "느라", "니까"}) if (endsWith(x, t)) return true;
+    }
+    return false;
+}
+
+// "유튜브에서 ○○ 틀어 줘", "크롬으로 유튜브에서 ○○ 틀어 줘", "유튜브에서 ○○ 크롬으로 틀어 줘": 찾을 말이 글에 그대로 있는 꼴이면 모델 없이 정한다(#139 §4-1). 아니면 빈 글.
+// 앞 대화를 가리키거나, 채널·목록처럼 나눠 적어야 하거나, 여러 일을 시켰거나, 틀기를 꾸미는 말이 있으면 결정 호출에 맡긴다
+inline std::string quickTube(const std::string& body) {
+    std::string s = trim(body), low = pc::lowerAscii(s), who;
+    while (!s.empty() && std::string(".!~").find(s.back()) != std::string::npos) s.pop_back();
+    for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"으로 ", "로 ", "에서 "}) if (who.empty() && low.compare(0, n.size() + std::string(j).size(), n + j) == 0) { who = n; s = trim(s.substr(n.size() + std::string(j).size())); }
+    low = pc::lowerAscii(s); size_t at = 0;
+    for (const std::string h : {"유튜브에서 ", "유튜브로 ", "youtube에서 ", "youtube로 "}) if (low.compare(0, h.size(), h) == 0) at = h.size();
+    if (!at || s.find_first_of("\n>?|@") != std::string::npos || pieces(s) > 1 || low.find("://") != std::string::npos) return {};
+    s = trim(s.substr(at)); bool play = false;
+    for (const std::string t : {"틀어 주세요", "틀어주세요", "틀어 줄래", "틀어줄래", "틀어 줘", "틀어줘", "재생해 줘", "재생해줘", "재생해", "재생", "들려 줘", "들려줘", "틀어 봐", "틀어봐", "틀어"}) if (!play && s.size() > t.size() && endsWith(s, " " + t)) { s = trim(s.substr(0, s.size() - t.size())); play = true; }
+    if (!play) return {};
+    for (bool cut = true; cut;) { cut = false; for (const std::string t : {" 좀", " 하나", " 하나만", " 찾아서", " 검색해서", " 골라서"}) if (endsWith(s, t)) { s = trim(s.substr(0, s.size() - t.size())); cut = true; }
+        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"으로", "로", "에서"}) if (const std::string t = " " + n + j; who.empty() && endsWith(pc::lowerAscii(s), t)) { who = n; s = trim(s.substr(0, s.size() - t.size())); cut = true;
+            for (const char* k : {"는", "은", "던", " 새", " 내", " 제", " 기본", " 계정", " 프로필", " 구글", " google", " 마이크로소프트", " microsoft", " ms", " 네이버", " naver", " 모질라", " mozilla"}) if (endsWith(pc::lowerAscii(" " + s), k)) return {};  // "구글 크롬으로", "새 크롬으로": 앞말이 브라우저를 꾸민다
+        } }
+    const std::string channel = onlyChannel(s); if (!channel.empty()) s = channel;
+    if (tuned(s)) return {};
+    for (const char* k : {"그거", "그걸", "그 ", "이거", "이걸", "저거", "아까", "방금", "위에", "다른", "딴", "채널", "목록", "구독", "쇼츠", "라이브", "실시간", "생방송", "말고", "번째", "거기", "창", "탭"}) if (s.find(k) != std::string::npos) return {};
+    return s.empty() ? s : (who.empty() ? "" : who + " > ") + s + (channel.empty() ? "" : " > " + channel);
+}
+
 // §1-4 모델 없이 알아듣는 짧은 명령. 낱말이 정확히 맞을 때만이고, 아니면 빈 계획(결정 호출로 간다).
 // shortcut: 정해 둔 꼴만 안다. 기준선(AS-10)의 모델 없이 처리한 비율을 보고 늘린다.
 inline Plan quick(const std::string& body) {
+    if (const std::string tube = quickTube(body); !tube.empty()) { Plan p; p.steps.push_back({"youtube.play", tube}); return p; }
     std::string s = pc::squash(body);
     while (!s.empty() && (s.back() == '?' || s.back() == '!' || s.back() == '.' || s.back() == '~')) s.pop_back();
     for (bool cut = true; cut;) {  // 끝의 높임·부탁 꼬리
@@ -233,12 +300,14 @@ inline std::string instruction(const std::string& today = {}) {
             s += " (target: `when > message in Korean > same message in Japanese`. when = `+minutes`, `+Ns` for seconds (30초 뒤 = `+30s`), or `[date or repeat] [am|pm] H:MM`. date = `MM/DD`, `d+N` (N days later, 내일 = d+1) or one of 월화수목금토일; "
                  "repeat = `daily`, `weekday` (평일) or `weekly 월수`. Write am/pm only if the user said 오전/오후/아침/저녁 etc. message = short, from the user's words, or `알림` if none. Monthly or yearly repeat is not possible)";
         else if (r.action == pc::Action::RemindDelete) s += " (target: words of the alarm the user named, or empty)";
+        else if (r.action == pc::Action::YoutubePlay) s += " (target: `search words`, `search words > channel name` if the user named a channel, `channel name > channel name` if the user named only a channel and any video of it will do, or `chrome|edge > search words` if the user named a browser. Copy the user's words, without 유튜브, 채널 or the verb. Finds one video by name on YouTube and plays it. Only when the user said YouTube, or asked to find and play a video or song by its name)";
+        else if (r.action == pc::Action::YoutubeNext) s += " (no target) plays another result of the last youtube.play, e.g. 다른 거 틀어 줘, 이거 말고 딴 영상";
         else s += r.targetless ? " (no target)" : " (target: required)";
         s += "\n";
     }
     if (!today.empty()) s += "Today is " + today + ".\n";
     return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
-               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
+               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n유튜브에서 요리왕 채널 김치찌개 영상 틀고 볼륨 20 =>\nyoutube.play|김치찌개 > 요리왕\nvolume.set|20\n유튜브에 산들바람 채널 거 아무거나 틀어 =>\nyoutube.play|산들바람 > 산들바람\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
 }
 
 }  // namespace dot

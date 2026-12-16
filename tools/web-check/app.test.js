@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, sourceBlock, proactiveLines, follower } = require("../../web/app.js");
+const { chatLines, sourceBlock, proactiveLines, follower, jobWatcher } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -59,4 +59,22 @@ test("막 켠 앱과 대화 칸이 줄어든 뒤에는 새 줄을 따라가고, 
 test("`.` 명령의 답은 캐릭터의 말이고, 안내 줄은 있을 때만 아래에 붙는다(#131 결정 7726925383 §1)", () => {
   assert.deepStrictEqual(chatLines({ ok: true, reply: "볼륨을 30으로 맞췄어." }, "스즈"), [["assistant", "스즈", "볼륨을 30으로 맞췄어.", undefined]]);
   assert.deepStrictEqual(kinds({ ok: true, reply: "a.txt를 문서로 옮겼어.", notice: "새 경로: …" }), ["assistant", "result"]);
+});
+
+test("하는 일의 진행 한 줄을 보이고, 멈춤을 보내고, 끝나면 늦게 온 답은 그리지 않는다(Issue #139 §3)", async () => {
+  const sent = [], seen = []; let late;
+  const w = jobWatcher((body) => { sent.push(body); return late || Promise.resolve({ ok: true, line: body ? "멈추는 중이야" : "유튜브에서 찾는 중이야" }); }, (line) => seen.push(line), 5);
+  w.start(); w.start();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.strictEqual(seen.at(-1), "유튜브에서 찾는 중이야");
+  await w.stop();
+  assert.ok(sent.includes("stop"));
+  assert.ok(seen.includes("멈추는 중이야"));
+  let done; late = new Promise((r) => { done = r; });
+  await new Promise((r) => setTimeout(r, 20));
+  w.end(); done({ ok: true, line: "늦은 줄" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(seen.at(-1), "");
+  const n = sent.length; await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(sent.length, n);  // 끝난 뒤에는 묻지 않는다
 });

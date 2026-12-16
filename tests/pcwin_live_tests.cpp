@@ -50,6 +50,21 @@ static HWND blocker() {
     return h;
 }
 
+// 창이 완전히 가려졌는지(Issue #139 순서 2): 이 시험이 만든 창끼리만 덮어 본다.
+static int buriedWindows() {
+    WNDCLASSW c{}; c.lpfnWndProc = DefWindowProcW; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"SuzuneBuriedTest"; RegisterClassW(&c);
+    auto make = [&](DWORD ex, int x, int w) { HWND h = CreateWindowExW(ex | WS_EX_TOPMOST | WS_EX_NOACTIVATE, c.lpszClassName, L"", WS_POPUP, x, 60, w, 120, nullptr, nullptr, c.hInstance, nullptr); ShowWindow(h, SW_SHOWNOACTIVATE); return h; };
+    int bad = 0; auto see = [&](const char* what, bool ok) { std::printf("  [buried] %s: %s\n", what, ok ? "통과" : "실패"); bad += !ok; };
+    HWND me = make(0, 60, 200); see("맨 위", !buried(me));
+    auto under = [&](const char* what, DWORD ex, int x, int w, bool want, int alpha = -1) { HWND h = make(ex, x, w); if (alpha >= 0) SetLayeredWindowAttributes(h, 0, static_cast<BYTE>(alpha), LWA_ALPHA); see(what, buried(me) == want); DestroyWindow(h); };
+    under("똑같이 덮음", 0, 60, 200, true); under("1픽셀 남음", 0, 61, 200, false); under("비치는 창", WS_EX_LAYERED, 60, 200, false, 128); under("불투명한 겹 창", WS_EX_LAYERED, 60, 200, true, 255);
+    under("클릭이 지나가는 창", WS_EX_LAYERED | WS_EX_TRANSPARENT, 60, 200, false, 255); under("도구 창", WS_EX_TOOLWINDOW, 60, 200, false);
+    HWND a = make(0, 60, 100), b = make(0, 160, 100); see("둘이 나눠 덮음", buried(me)); ShowWindow(b, SW_HIDE); see("하나를 숨김", !buried(me)); DestroyWindow(a); DestroyWindow(b);
+    SetWindowPos(me, nullptr, -4000, -4000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); see("화면 밖", buried(me));
+    ShowWindow(me, SW_SHOWMINNOACTIVE); see("최소화", buried(me)); DestroyWindow(me); see("없는 창", !buried(me));
+    return bad;
+}
+
 // 창 읽기 시험 창(Issue #121 ③, 별도 프로세스: 스즈네 자신의 창은 읽기 대상이 아니므로). 알려진 글과 암호 칸을 두고, WM_CLOSE 까지 메시지를 돌린다.
 static const wchar_t kReadText[] = L"스즈네 창 읽기 시험 글 ABC123";
 static const wchar_t kSecret[] = L"pw-SECRET-4821";
@@ -289,6 +304,7 @@ int main(int argc, char** argv) {
         if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);  // 이 시험이 띄운 프로세스만
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
+    failures += buriedWindows();
     {   // 없는 창은 대상 없음
         const bool ok = exec.find(pc::Action::WindowMin, "스즈네시험에없는창이름").fail == pc::Failure::NoTarget;
         std::printf("  [window] 없는 창: %s\n", ok ? "통과" : "실패");
