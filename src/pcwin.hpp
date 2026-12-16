@@ -318,11 +318,43 @@ inline bool elevated(HANDLE p) {
 }
 inline bool selfElevated() { return elevated(GetCurrentProcess()); }
 
+inline bool cloaked(HWND h) { DWORD c = 0; return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof(c))) && c; }  // 다른 가상 데스크톱에 있거나 그려지지 않는 창
 inline bool normalWindow(HWND h) {
     if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return false;
-    BOOL cloaked = FALSE;
-    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
-    return GetWindowTextLengthW(h) > 0;
+    return !cloaked(h) && GetWindowTextLengthW(h) > 0;
+}
+
+// 창이 완전히 가려졌는가(최소화와 다른 가상 데스크톱 포함). 크롬·엣지가 그리기를 멈추는 기준을 그대로 따른다(Chromium native_window_occlusion_tracker_win.cc, hwnd_util.cc):
+// 위에 있는 불투명한 창들이 화면 안의 자리를 다 덮어야 가려진 것이고, 조금이라도 남으면 아니다. 비치는 창, 클릭이 지나가는 창, 도구 창, 다른 데스크톱의 창은 세지 않는다.
+// 스즈네 창도 똑같이 센다: 대화 창은 정말로 덮고, 캐릭터 창은 비치는 도구 창이라 빠진다
+inline bool uncovered(const RECT& me, const std::vector<RECT>& above) {
+    HRGN left = CreateRectRgnIndirect(&me); int kind = IsRectEmpty(&me) ? NULLREGION : SIMPLEREGION;
+    for (const RECT& r : above) { HRGN x = CreateRectRgnIndirect(&r); kind = CombineRgn(left, left, x, RGN_DIFF); DeleteObject(x); if (kind == NULLREGION) break; }
+    DeleteObject(left);
+    return kind != NULLREGION;
+}
+inline bool opaque(HWND h) {
+    if (!IsWindowVisible(h) || IsIconic(h)) return false;
+    const LONG ex = GetWindowLongW(h, GWL_EXSTYLE); wchar_t cls[64] = L""; BYTE alpha = 255; DWORD flags = 0; RECT box;
+    if (ex & WS_EX_TRANSPARENT) return false;
+    if ((ex & WS_EX_TOOLWINDOW) && (GetClassNameW(h, cls, 64), std::wstring(cls) != L"Shell_TrayWnd")) return false;
+    if ((ex & WS_EX_LAYERED) && (!GetLayeredWindowAttributes(h, nullptr, &alpha, &flags) || (flags & LWA_COLORKEY) || ((flags & LWA_ALPHA) && alpha < 255))) return false;
+    return GetWindowRgnBox(h, &box) != COMPLEXREGION && !cloaked(h);
+}
+inline bool buried(HWND h) {
+    if (!IsWindow(h)) return false;
+    if (IsIconic(h) || cloaked(h)) return true;
+    struct Ctx { HWND me; bool found; std::vector<RECT> above; } c{h, false, {}};
+    EnumWindows([](HWND x, LPARAM l) -> BOOL {  // 위에 있는 창부터 온다
+        Ctx& o = *reinterpret_cast<Ctx*>(l); RECT r;
+        if (x == o.me) { o.found = true; return FALSE; }
+        if (opaque(x) && GetWindowRect(x, &r)) o.above.push_back(r);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&c));
+    const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const RECT screen{x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN)}; RECT me, in;
+    if (!c.found || !GetWindowRect(h, &me)) return false;
+    return !IntersectRect(&in, &me, &screen) || !uncovered(in, c.above);
 }
 
 struct WinInfo { Win w; std::wstring path, family; };

@@ -217,6 +217,7 @@ struct Eyes {
     virtual std::vector<Doc> docs() { return {}; }
     virtual std::string url(const std::string& /*doc*/) { return {}; }  // 그 문서의 지금 주소. 없어졌으면 빈 글
     virtual std::vector<Node> nodes(const std::string& /*doc*/) { return {}; }
+    virtual bool hidden(const std::string& /*doc*/) { return false; }  // 그 문서의 창이 완전히 가려졌거나 최소화됐는가. 문서를 아직 모르면(빈 글) 유튜브 창이 모두 그런가
     virtual Press skip(const std::string& /*doc*/) { return Press::None; }
     virtual bool play(const std::string& /*doc*/) { return false; }
     virtual bool media(std::vector<Session>&) { return false; }
@@ -230,8 +231,12 @@ inline std::string browserKey(const std::string& who) {  // "크롬" → "chrome
 inline bool readable(const std::string& browser) { return browser == "chrome" || browser == "edge"; }  // 화면을 읽어 고를 수 있는 브라우저
 
 constexpr const char* kNotPicked = "결과는 띄웠는데 고르지는 못했어.";
-constexpr const char* kAdNow = "영상은 틀었는데 지금 광고가 나오고 있어.";
+constexpr const char* kHiddenNow = "유튜브 창이 가려져서 결과를 읽지 못하고 있어. 창이 보이면 이어서 할게";  // 진행 한 줄
+constexpr const char* kHidden = "유튜브 창이 계속 가려져 있어서 결과를 읽지 못했어. 검색 화면은 그대로 뒀어.";
+constexpr const char* kAdNow = "영상은 열었는데 지금 광고가 나오고 있어.";
 constexpr const char* kNotSeen = "영상은 열었는데 재생되는 건 확인하지 못했어.";
+constexpr const char* kFinding = "유튜브에서 찾는 중이야";
+constexpr long long kStuckMs = 2000;           // 가려진 채로 이만큼 새로 읽은 것이 없으면 알리고 기다린다
 constexpr long long kQuietMs = 2000;           // 이만큼 이어서 아무것도 나오지 않아야 멈춘 것으로 본다
 constexpr long long kKeepMs = 10 * 60 * 1000;  // "다른 거 틀어 줘"에 쓸 후보를 두는 시간(메모리에만)
 
@@ -243,7 +248,7 @@ struct Executor : pc::Executor {
     std::shared_ptr<Eyes> eyes;                          // 없으면 지원하지 않는다
     std::function<std::shared_ptr<frame::Job>()> job;    // 지금 하는 일
     Pick pick;                                           // 모델에게 번호를 묻는다(공급자의 결정 호출). 다른 스레드에서 불린다
-    struct Trace { int seen = 0, usable = 0, picked = -1, ads = 0, skips = 0; bool pressed = false; long long searchMs = 0, pickMs = 0, openMs = 0, playMs = 0, adMs = 0; Video video; };
+    struct Trace { int seen = 0, usable = 0, picked = -1, ads = 0, skips = 0; bool pressed = false; long long searchMs = 0, pickMs = 0, openMs = 0, playMs = 0, adMs = 0, hiddenMs = 0; Video video; };
     Trace trace;  // 마지막 실행의 수와 시간. 시험 도구만 읽는다
 
     static bool mine(pc::Action a) { return a == pc::Action::YoutubePlay || a == pc::Action::YoutubeNext; }
@@ -285,7 +290,7 @@ struct Executor : pc::Executor {
             pc::Done d = bad("검색 결과는 띄웠는데, 이 브라우저에서는 골라서 틀지 못해. 크롬이나 엣지면 할 수 있어."); d.fail = pc::Failure::Unsupported; return d;
         }
         r.keep.browser = with;
-        return frame::run(*now, {{"유튜브에서 찾는 중이야", [&] { return search(r); }}, {"영상을 고르는 중이야", [&] { return choose(r); }},
+        return frame::run(*now, {{kFinding, [&] { return search(r); }}, {"영상을 고르는 중이야", [&] { return choose(r); }},
                                  {"영상을 여는 중이야", [&] { return open(r); }}, {"재생을 확인하는 중이야", [&] { return confirm(r); }}});
     }
 
@@ -301,25 +306,35 @@ private:
     long long since(Run& r, long long t) { return r.job.nowMs() - t; }
 
     pc::Done search(Run& r) {
-        const long long t0 = r.job.nowMs();
+        long long t0 = r.job.nowMs();  // 창이 보이기를 기다린 만큼 뒤로 민다
         const std::string url = searchUrl(r.keep.query);
         const std::set<std::string> old = marks();
         if (!r.job.may("open", url) || !eyes->open(url, r.keep.browser)) return bad("브라우저를 열지 못했어.");
-        std::vector<Video> all; size_t last = 0; long long grew = t0;
+        std::vector<Video> all; size_t last = 0; long long grew = t0; bool dark = false;
         while (r.job.nap(300) && since(r, t0) < 20000) {
+            const bool was = dark; dark = eyes->hidden(r.doc);  // 가려지면 브라우저가 그리기를 멈춰 목록이 덜 뜬 채로 선다
+            if (was && !dark) grew = r.job.nowMs();
             if (r.doc.empty()) for (const Doc& d : eyes->docs()) {
                 if (old.count(d.id + "\n" + d.url)) continue;
                 if (const char* why = blocked(d.url)) return bad(std::string(kNotPicked) + " " + why);
                 if (isSearch(d.url, r.keep.query)) { r.doc = d.id; break; }
             }
-            if (r.doc.empty()) continue;
-            if (!isSearch(eyes->url(r.doc), r.keep.query)) { r.doc.clear(); continue; }  // 사용자가 다른 곳으로 옮겼거나 문서가 새로 그려졌다
-            const std::vector<Node> nodes = eyes->nodes(r.doc);
-            if (const char* why = blocked({}, nodes)) return bad(std::string(kNotPicked) + " " + why);
-            all = videos(nodes);
-            if (all.size() != last) grew = r.job.nowMs();
-            if (listed(all.size(), since(r, grew)) || (!all.empty() && since(r, t0) > 10000)) break;
-            last = all.size();
+            if (!r.doc.empty() && !isSearch(eyes->url(r.doc), r.keep.query)) r.doc.clear();  // 사용자가 다른 곳으로 옮겼거나 문서가 새로 그려졌다
+            if (!r.doc.empty()) {
+                const std::vector<Node> nodes = eyes->nodes(r.doc);
+                if (const char* why = blocked({}, nodes)) return bad(std::string(kNotPicked) + " " + why);
+                all = videos(nodes);
+                if (all.size() != last) grew = r.job.nowMs();
+                if (dark ? all.size() >= 12 && since(r, grew) > 0 : listed(all.size(), since(r, grew)) || (!all.empty() && since(r, t0) > 10000)) break;
+                last = all.size();
+            }
+            if (dark && since(r, grew) >= kStuckMs) {  // 창을 앞으로 가져오지 않는다. 알리고, 보이면 같은 화면을 이어서 읽는다
+                r.job.show(kHiddenNow);
+                const long long from = r.job.nowMs(); const bool seen = r.job.hold([&] { return !eyes->hidden(r.doc); });
+                const long long waited = since(r, from); t0 += waited; trace.hiddenMs += waited;
+                if (!seen) { trace.searchMs = since(r, t0); trace.seen = static_cast<int>(all.size()); return halted(r, kHidden); }
+                r.job.show(kFinding); dark = false; grew = r.job.nowMs();
+            }
         }
         trace.searchMs = since(r, t0); trace.seen = static_cast<int>(all.size());
         if (!r.job.over().empty() || all.empty()) return halted(r, kNotPicked);
@@ -377,7 +392,7 @@ private:
             prev = now; trace.playMs = now - t0;
             if (skipped) {  // 단추를 누른 뒤 우리 화면이 앞에 없으면 더 누르지 않는다
                 skipped = false; const std::vector<Doc> docs = eyes->docs();
-                if (std::none_of(docs.begin(), docs.end(), [&](const Doc& d) { return d.id == r.doc; })) return bad("영상은 틀었는데, 광고를 넘긴 뒤 다른 화면이 떠서 확인을 멈췄어.");
+                if (std::none_of(docs.begin(), docs.end(), [&](const Doc& d) { return d.id == r.doc; })) return bad("영상은 열었는데, 광고를 넘긴 뒤 다른 화면이 떠서 확인을 멈췄어.");
             }
             if (videoId(eyes->url(r.doc)) != r.v.id) { good = 0; ad = false; if (++gone >= 8) return bad("영상은 열었는데, 그 화면이 닫히거나 바뀌어서 재생을 확인하지 못했어."); continue; }
             gone = 0;

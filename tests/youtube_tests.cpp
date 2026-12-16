@@ -32,6 +32,8 @@ struct FakeEyes : yt::Eyes {
     bool play(const std::string&) override { if (button && !button(now - openedAt)) return false; ++plays; return true; }
     std::function<bool(long long)> button;  // 재생 단추가 있어 눌렀는가. 없으면 늘 있다
     std::function<size_t(long long)> loaded;  // 그때까지 뜬 검색 결과의 수
+    std::function<bool(long long)> covered;   // 창이 완전히 가려졌는가. 검색을 연 뒤의 시간으로 정한다
+    bool hidden(const std::string&) override { return covered && covered(now - openedAt); }
     std::string defaultBrowser() override { return def; }
     bool installed(const std::string& b) override { return b != "whale"; }
     bool open(const std::string& u, const std::string&) override { opened.push_back(u); openedAt = now; tabs = {{"new" + std::to_string(opened.size()), redirect.empty() ? u : redirect}}; return true; }
@@ -143,6 +145,16 @@ static void frames() {
         j.run(); t += 50000; CHECK(j.over().empty()); j.rest(); t += 500000; CHECK(j.over().empty()); j.run(); t += 9900; CHECK(j.over().empty()); t += 200; CHECK(has(j.over(), "1분")); CHECK(!j.nap(100));
         CHECK(!j.call([] { return 1; }));
     }
+    {   // 창이 보이기를 기다린 시간은 60초에서 빼고, 일 하나에서 모두 60초까지다
+        long long t = 0; frame::Job j; j.nowMs = [&] { return t; }; j.sleep = [&](int ms) { t += ms; }; j.run();
+        t += 30000; CHECK(j.hold([&] { return t >= 70000; })); CHECK(t < 70200); t += 29000; CHECK(j.over().empty());
+        const long long from = t; CHECK(!j.hold([] { return false; })); CHECK(t - from >= 19900 && t - from <= 20200); CHECK(j.over().empty()); CHECK(!j.hold([] { return true; }));
+        t += 1500; CHECK(has(j.over(), "1분"));
+    }
+    {   // 기다리는 중의 멈춤은 바로 듣는다
+        long long t = 0; frame::Job j; j.nowMs = [&] { return t; }; j.sleep = [&](int ms) { t += ms; if (t >= 5000) j.stop(); }; j.run();
+        CHECK(!j.hold([] { return false; })); CHECK(t <= 5100); CHECK(has(j.over(), "멈추라고"));
+    }
     {   // 쉬는 일은 멈추지 않는다(끝난 일의 멈춤이 승인 뒤의 일을 막지 않는다)
         frame::Job j; CHECK(!j.stop()); j.run(); CHECK(j.over().empty()); CHECK(j.stop()); CHECK(!j.over().empty());
     }
@@ -252,6 +264,35 @@ static void executor() {
         r.eyes->loaded = [](long long t) { return static_cast<size_t>(t < 700 ? 0 : t < 1600 ? 6 : 16); };
         CHECK(r.go("노래").fail == Failure::None); CHECK(r.exec.trace.seen == 16);
         Rig q; q.eyes->loaded = [](long long) { return size_t{2}; }; CHECK(q.go("노래").fail == Failure::None); CHECK(q.exec.trace.seen == 2 && q.exec.trace.searchMs < 11000);  // 정말 적으면 10초에서 그대로 쓴다
+    }
+    auto many = [](Rig& r) { for (int i = 7; i <= 16; ++i) for (const Node& n : item(i, "노래 " + std::to_string(i) + " 3분 " + std::to_string(10 + i) + "초", "가수" + std::to_string(i))) r.eyes->results.push_back(n); };
+    for (const size_t early : {size_t{0}, size_t{1}, size_t{7}}) {  // 가려져 목록이 서면 알리고, 보이면 같은 화면을 이어서 읽는다. 검색을 다시 열지 않는다
+        Rig r; many(r); std::set<std::string> lines; auto e = r.eyes;
+        e->covered = [&](long long t) { lines.insert(r.job->line()); return e->opened.size() == 1 && t < 40000; }; e->loaded = [early](long long t) { return t < 41000 ? early : size_t{16}; };
+        const pc::Done d = r.go("노래"); CHECK(d.fail == Failure::None); CHECK(e->opened.size() == 2); CHECK(r.exec.trace.seen == 16); CHECK(lines.count(yt::kHiddenNow) == 1);
+        CHECK(r.exec.trace.hiddenMs > 36000 && r.exec.trace.hiddenMs < 40000); CHECK(r.exec.trace.searchMs < 6000); CHECK(r.job->calls() == 1);
+    }
+    {   // 기다린 시간은 60초에서 뺀다: 50초 가려졌어도 광고 20초를 기다려 확인한다
+        Rig r; many(r); auto e = r.eyes; e->covered = [e](long long t) { return e->opened.size() == 1 && t < 50000; }; e->loaded = [](long long t) { return static_cast<size_t>(t < 50000 ? 0 : 16); };
+        e->sound = [](long long t) { return std::vector<yt::Session>{t < 20000 ? yt::Session{"Chrome", "물건 광고", true, 30} : yt::Session{"Chrome", "노래 1", true, 191}}; };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(e->now > 70000);
+    }
+    {   // 60초가 지나도 가려져 있으면 이유를 말하고 끝낸다. 고르거나 열지 않는다
+        Rig r; r.eyes->covered = [](long long) { return true; }; r.eyes->loaded = [](long long) { return size_t{3}; };
+        const pc::Done d = r.go("노래"); CHECK(d.fail == Failure::VerifyFailed); SAME(d.say, yt::kHidden); CHECK(r.sent.empty() && r.eyes->opened.size() == 1); CHECK(r.eyes->now >= 60000 && r.eyes->now < 65000);
+    }
+    {   // 기다리는 중에 멈추면 바로 끝낸다
+        Rig r; r.eyes->covered = [&](long long t) { if (t >= 10000) r.job->stop(); return true; }; r.eyes->loaded = [](long long) { return size_t{0}; };
+        const pc::Done d = r.go("노래"); CHECK(has(d.say, "멈추라고")); CHECK(r.eyes->now < 10500);
+    }
+    {   // 가려졌어도 목록을 다 읽었으면 기다리라고 하지 않는다
+        Rig r; many(r); std::set<std::string> lines; r.eyes->covered = [&](long long) { lines.insert(r.job->line()); return true; };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(!lines.count(yt::kHiddenNow) && r.exec.trace.hiddenMs == 0);
+    }
+    {   // 영상을 연 뒤 광고 중에 가려지면 창을 보여 달라고 하지 않고, 틀었다고도 하지 않는다
+        Rig r; std::set<std::string> lines; auto e = r.eyes; e->covered = [e](long long) { return e->opened.size() > 1; };
+        e->sound = [&](long long) { lines.insert(r.job->line()); return std::vector<yt::Session>{{"Chrome", "긴 광고", true, 90}}; };
+        const pc::Done d = r.go("노래"); SAME(d.say, yt::kAdNow); CHECK(has(d.say, "열었는데") && !has(d.say, "틀었")); CHECK(!lines.count(yt::kHiddenNow)); CHECK(e->now < 62000);
     }
     {   // 채널만 말한 부탁: 채널 이름으로 찾고 그 채널 것만 후보다
         Rig r; const pc::Done d = r.go("가수3 > 가수3", "유튜브에서 가수3 채널에 있는 영상 하나 틀어 줘"); CHECK(has(r.eyes->opened[0], "=" + yt::encode("가수3"))); CHECK(!has(r.eyes->opened[0], "%20")); CHECK(r.eyes->opened.size() == 2 && r.eyes->opened[1] == yt::watchUrl(vid(3)));

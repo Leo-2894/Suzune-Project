@@ -39,7 +39,7 @@ public:
         VARIANT v; v.vt = VT_I4; v.lVal = UIA_DocumentControlTypeId;
         if (!ok() || FAILED(ua_->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &doc)) || FAILED(ua_->CreateCacheRequest(&cache))) return out;
         cache->AddProperty(UIA_ValueValuePropertyId); cache->AddProperty(UIA_RuntimeIdPropertyId);
-        std::map<std::string, ComPtr<IUIAutomationElement>> now;
+        std::map<std::string, Seen> now;
         for (HWND h : windows()) {
             ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationElementArray> all; int n = 0;
             if (FAILED(ua_->ElementFromHandle(h, &root)) || !root || FAILED(root->FindAllBuildCache(TreeScope_Descendants, doc.Get(), cache.Get(), &all)) || !all) continue;
@@ -48,7 +48,7 @@ public:
                 ComPtr<IUIAutomationElement> e; if (FAILED(all->GetElement(i, &e)) || !e) continue;
                 const std::string u = value(e.Get(), true), id = idOf(e.Get());
                 if (u.empty() || id.empty()) continue;
-                now[id] = e; out.push_back({id, u});
+                now[id] = {e, h}; out.push_back({id, u});
             }
         }
         found_.swap(now);
@@ -56,6 +56,12 @@ public:
     }
     std::string url(const std::string& id) override { IUIAutomationElement* e = get(id); return e ? value(e, false) : std::string(); }
     std::vector<yt::Node> nodes(const std::string& id) override { std::vector<yt::Node> out; IUIAutomationElement* e = get(id); if (e) scan(e, [&](const yt::Node& n, const yt::Control&, IUIAutomationElement*) { out.push_back(n); }); return out; }
+
+    bool hidden(const std::string& id) override {
+        if (!id.empty()) { const auto it = found_.find(id); return it != found_.end() && pcwin::buried(it->second.window); }
+        const std::vector<HWND> all = windows();
+        return !all.empty() && std::all_of(all.begin(), all.end(), pcwin::buried);
+    }
 
     yt::Press skip(const std::string& id) override {
         ComPtr<IUIAutomationElement> p = player(id); if (!p) return yt::Press::None;
@@ -106,7 +112,7 @@ private:
         const std::string exe = got ? pc::lowerAscii(pcwin::utf8(b)) : std::string(), name = exe.substr(exe.find_last_of("\\/") + 1);
         return name == "chrome.exe" || name == "msedge.exe";
     }
-    IUIAutomationElement* get(const std::string& id) { const auto it = found_.find(id); return it == found_.end() ? nullptr : it->second.Get(); }
+    IUIAutomationElement* get(const std::string& id) { const auto it = found_.find(id); return it == found_.end() ? nullptr : it->second.doc.Get(); }
     static std::string text(BSTR b) { std::string s = b ? pcwin::utf8(std::wstring(b, SysStringLen(b))) : std::string(); SysFreeString(b); return s; }
     static std::string value(IUIAutomationElement* e, bool cached) {
         VARIANT v; VariantInit(&v); std::string s;
@@ -145,7 +151,8 @@ private:
     }
     HRESULT com_ = E_FAIL;
     ComPtr<IUIAutomation2> ua_;
-    std::map<std::string, ComPtr<IUIAutomationElement>> found_;  // 마지막 docs() 가 본 문서
+    struct Seen { ComPtr<IUIAutomationElement> doc; HWND window = nullptr; };
+    std::map<std::string, Seen> found_;  // 마지막 docs() 가 본 문서
 };
 
 }  // namespace ytwin

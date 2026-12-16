@@ -103,9 +103,55 @@ private:
 };
 
 struct Eyes : ytwin::WinEyes {  // 제품과 같은 화면 읽기. 기본 브라우저만 목록의 것이다
-    std::string def;
+    std::string def; std::ofstream* log = nullptr; std::string id;  // log: 덮기 시험에서만. 가려진 동안 실제로 몇 개가 읽히는지 1초마다 적는다
+    Clock::time_point from = Clock::now(), wrote{};
     std::string defaultBrowser() override { return def; }
     bool installed(const std::string& b) override { return b == def; }
+    bool hidden(const std::string& doc) override {
+        const bool h = WinEyes::hidden(doc);
+        if (log && since(wrote) >= 1000) { wrote = Clock::now(); *log << id << '\t' << since(from) << '\t' << (h ? "가려짐" : "보임") << '\t' << (doc.empty() ? std::string("-") : std::to_string(yt::videos(nodes(doc)).size())) << '\n' << std::flush; }
+        return h;
+    }
+};
+
+// 시험 창을 지켜본다. 1초 넘게 이어서 완전히 가려지면 조건을 어긴 것이다: 하던 일을 멈추게 한다.
+// 덮기 시험(--cover)에서는 거꾸로 이 도구의 창으로 시험 창을 덮었다 치운다. 그 창은 자리를 따라가고 입력을 가져가지 않는다.
+struct Cover { bool on = false, watch = false; int sec = 0; };  // watch: 영상을 연 뒤부터. 아니면 검색을 연 뒤부터. sec 0 이면 끝까지
+class Watch {
+public:
+    Watch(const Browser& b, CommandContext& c, Cover v) : b_(b), ctx_(c), cover_(v), th_([this] { loop(); }) {}
+    ~Watch() { end(); }
+    void end() { if (th_.joinable()) { quit_ = true; th_.join(); } }
+    void opened(const std::string& url) { (url.find("/watch") != std::string::npos ? video_ : list_) = ms(); }
+    std::atomic<bool> broken{false}, asked{false};  // asked: 창을 보여 달라는 줄이 나왔다
+    std::atomic<long long> coveredMs{0};
+private:
+    static long long ms() { return frame::Job().nowMs(); }
+    void loop() {
+        HWND top = nullptr; bool shown = false; long long run = 0, last = ms(); const long long began = last;
+        while (!quit_) {
+            std::vector<HWND> ws; for (HWND h : b_.windows()) if (!(GetWindowLongW(h, GWL_STYLE) & WS_POPUP)) ws.push_back(h);
+            const bool hid = !ws.empty() && std::all_of(ws.begin(), ws.end(), pcwin::buried);
+            const long long now = ms(); shown = shown || (!ws.empty() && !hid);
+            if (hid && (shown || now - began > 5000)) { run += now - last; coveredMs += now - last; } else run = 0;  // 처음 뜨는 동안 아직 그려지지 않은 창은 세지 않는다
+            last = now;
+            const auto job = ctx_.work(); if (job && job->line() == yt::kHiddenNow) asked = true;
+            if (!cover_.on && run > 1000) broken = true;
+            if (broken && job) job->stop();
+            const long long at = cover_.watch ? video_ : list_;
+            if (cover_.on && at && !ws.empty() && (!cover_.sec || now - at < cover_.sec * 1000LL)) {
+                RECT r; if (!top) { WNDCLASSW c{}; c.lpfnWndProc = DefWindowProcW; c.hInstance = GetModuleHandleW(nullptr); c.hbrBackground = static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH)); c.lpszClassName = L"SuzuneYtCover"; RegisterClassW(&c);
+                    top = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, c.lpszClassName, L"Suzune 유튜브 덮기 시험", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, c.hInstance, nullptr); }
+                if (GetWindowRect(ws[0], &r)) SetWindowPos(top, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            } else if (top) { DestroyWindow(top); top = nullptr; }
+            MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            nap(100);
+        }
+        if (top) DestroyWindow(top);
+    }
+    const Browser& b_; CommandContext& ctx_; const Cover cover_;
+    std::atomic<bool> quit_{false}; std::atomic<long long> list_{0}, video_{0};
+    std::thread th_;
 };
 
 // 부탁 하나: 번호, 브라우저, 부탁("앞 부탁 ⇒ 부탁"이면 이어서), 최소 초, 최대 초, 채널, 있어야 할 말, 있으면 안 되는 말. 없으면 "-"
@@ -138,18 +184,36 @@ static std::vector<Ask> asks(const std::string& tsv, std::string& bad) {
     return out;
 }
 
+// 이어서 할 부탁: 이미 한 것은 다시 하지 않고, 조건을 어긴 것은 같은 브라우저의 예비("예비…")로 채운다. past 는 번호 → 판정
+static std::vector<Ask> todo(const std::vector<Ask>& rows, const std::map<std::string, std::string>& past) {
+    auto spare = [](const Ask& a) { return a.id.rfind("예비", 0) == 0; };
+    std::map<std::string, int> need; std::vector<Ask> out;
+    for (const Ask& a : rows) { need[a.browser] += !spare(a); const auto p = past.find(a.id); if (p != past.end() && p->second != "조건 어김") --need[a.browser]; }
+    for (const bool s : {false, true}) for (const Ask& a : rows) if (spare(a) == s && !past.count(a.id) && need[a.browser] > 0) { --need[a.browser]; out.push_back(a); }
+    return out;
+}
+struct Row { std::string id, verdict; long long ms = 0, ad = 0, calls = 0; };
+static std::vector<Row> results(const std::string& tsv) {
+    std::vector<Row> out; std::stringstream ss(tsv); std::string line; std::getline(ss, line);
+    while (std::getline(ss, line)) { const auto f = split(line, "\t"); if (f.size() >= 14) out.push_back({f[0], f[2], std::atoll(f[8].c_str()), std::atoll(f[13].c_str()), std::atoll(f[7].c_str())}); }
+    return out;
+}
+
 static double middle(std::vector<long long> v) { if (v.empty()) return 0; std::sort(v.begin(), v.end()); const size_t n = v.size(); return n % 2 ? static_cast<double>(v[n / 2]) : (v[n / 2 - 1] + v[n / 2]) / 2.0; }
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
-    bool check = false, restore = false, dump = false; std::string list, outDir, until; int budget = 0;
+    bool check = false, restore = false, dump = false; std::string list, outDir, until, coverArg; int budget = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i]; std::string b;
         auto val = [&](const char* k, std::string& v) { const std::string p = std::string(k) + "="; if (a.rfind(p, 0)) return false; v = a.substr(p.size()); return true; };
         if (a == "--check") check = true; else if (a == "--restore") restore = true; else if (a == "--dump") dump = true;
-        else if (val("--list", list) || val("--out", outDir) || val("--until", until)) {} else if (val("--budget", b)) budget = std::atoi(b.c_str());
+        else if (val("--list", list) || val("--out", outDir) || val("--until", until) || val("--cover", coverArg)) {} else if (val("--budget", b)) budget = std::atoi(b.c_str());
         else { std::printf("모르는 인자: %s\n", a.c_str()); return 2; }
     }
+    Cover cover; cover.on = !coverArg.empty(); cover.watch = coverArg.rfind("watch:", 0) == 0;  // list:20 = 검색을 연 뒤 20초 동안, watch:0 = 영상을 연 뒤 끝까지
+    if (cover.on && !cover.watch && coverArg.rfind("list:", 0)) { std::puts("--cover 는 list:초 나 watch:초 다."); return 2; }
+    if (cover.on) cover.sec = std::atoi(coverArg.c_str() + coverArg.find(':') + 1);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 2;
     syswin::WinDevices dev; const fs::path out = fs::u8path(outDir); g_muteNote = out / "muted-by-check.txt";
     if (restore) { std::error_code ec; if (!fs::exists(g_muteNote, ec)) { std::puts("되돌릴 것이 없어."); return 0; } g_unmute = true; restoreMute(); return g_unmute ? 1 : 0; }
@@ -166,6 +230,9 @@ int main(int argc, char** argv) {
     if (check) {  // 창을 열지 않고 모델도 부르지 않는다
         if (middle({3, 1, 2}) != 2 || middle({4, 1, 3, 2}) != 2.5) { std::puts("중앙값 계산이 틀렸어."); return 2; }
         if (!any("DOLPHİN 노래", "dolphin") || !any("ＡＢＣ 카페́", "abc&|카페") || any("책상 정리", "방정리|방청소")) { std::puts("채점의 글자 맞추기가 틀렸어."); return 2; }
+        const std::vector<Ask> t = {{"1", "chrome"}, {"2", "chrome"}, {"3", "edge"}, {"예비1", "chrome"}, {"예비2", "edge"}, {"예비3", "chrome"}};
+        auto ids = [&](const std::map<std::string, std::string>& past) { std::string s; for (const Ask& a : todo(t, past)) s += a.id + " "; return s; };
+        if (ids({}) != "1 2 3 " || ids({{"1", "실패"}, {"2", "조건 어김"}}) != "3 예비1 " || ids({{"1", "성공"}, {"2", "조건 어김"}, {"예비1", "조건 어김"}, {"3", "조건 어김"}}) != "예비2 예비3 " || ids({{"1", "성공"}, {"2", "성공"}, {"3", "실패"}}) != "") { std::puts("이어서 할 부탁을 고르는 계산이 틀렸어."); return 2; }
         std::printf("Chrome %s, Edge %s\n음소거 %s, 미디어 세션 읽기 %s, 재생 중 %s\nChatGPT 연결 %s\n부탁 %zu개\n", browserExe("chrome").empty() ? "없음" : "있음", browserExe("edge").empty() ? "없음" : "있음",
             muted < 0 ? "읽지 못함" : muted ? "켜짐" : "꺼짐", mediaOk ? "됨" : "안 됨", playing ? "있음" : "없음", linked ? "저장됨" : "없음", rows.size());
         return 0;
@@ -175,6 +242,8 @@ int main(int argc, char** argv) {
     if (!end || rows.empty() || outDir.empty() || budget <= 0 || budget > 100) { std::puts("--until(3시간 안), --list, --out, --budget(1~100)을 확인해."); return 2; }
     std::error_code ec; fs::create_directories(out, ec);
     if (!linked || !mediaOk || playing || muted < 0) { std::puts(!linked ? "ChatGPT 연결이 없어." : playing ? "다른 앱이 재생 중이라 구분할 수 없어." : muted < 0 ? "음소거 상태를 읽지 못해." : "미디어 세션을 읽지 못해."); std::puts("시작하지 않았어."); return 3; }
+    const std::string used0 = slurp(out / "list.tsv"), list0 = slurp(fs::u8path(list));  // 나눠서 할 때 목록이 바뀌면 이어서 하지 않는다
+    if (used0.empty()) std::ofstream(out / "list.tsv", std::ios::binary) << list0; else if (used0 != list0) { std::puts("이 폴더에서 시작한 목록과 달라. 시작하지 않았어."); return 3; }
     std::printf("시작 전 음소거: %s\n", muted ? "켜짐" : "꺼짐");
     SetConsoleCtrlHandler(onCtrl, TRUE);
     if (!muted) {
@@ -188,12 +257,14 @@ int main(int argc, char** argv) {
     auto used = [&] { return spent + static_cast<int>(chatgpt::requestCounter().load()); };
     const fs::path resultFile = out / "result.tsv"; const bool fresh = !fs::exists(resultFile, ec);
     std::ofstream res(resultFile, std::ios::binary | std::ios::app);
-    if (fresh) res << "번호\t브라우저\t성공\t앱의 결과\t맞는 영상\t소리 신호\t이유\t호출\t전체 ms\t검색 ms\t고르기 ms\t열기 ms\t재생 확인 ms\t광고 ms\t광고 수\t건너뛰기\t재생 단추\t읽은 영상\t후보\t고른 번호\n";
-    std::vector<long long> total, ads, rest, asked;  // 실패한 것까지 모두
-    int good = 0, done = 0; bool leftover = false; std::string halted;
+    if (fresh) res << "번호\t브라우저\t성공\t앱의 결과\t맞는 영상\t소리 신호\t이유\t호출\t전체 ms\t검색 ms\t고르기 ms\t열기 ms\t재생 확인 ms\t광고 ms\t광고 수\t건너뛰기\t재생 단추\t읽은 영상\t후보\t고른 번호\t앱이 기다린 ms\t덮인 ms\t보여 달라고 함\n";
+    int done = 0; bool leftover = false; std::string halted;
     std::vector<std::unique_ptr<CommandContext>> keep;  // 버린 모델 요청이 늦게 돌아와도 살아 있게 끝까지 둔다
     std::vector<std::unique_ptr<chatgpt::Provider>> gpts;
-    for (const Ask& a : rows) {
+    std::map<std::string, std::string> past; for (const Row& r : results(slurp(resultFile))) past[r.id] = r.verdict;
+    const std::vector<Ask> left = todo(rows, past);
+    std::ofstream log; if (cover.on) { log.open(out / "cover.tsv", std::ios::binary | std::ios::app); log << "번호\tms\t앱이 본 창\t그때 읽히는 영상\n"; }
+    for (const Ask& a : left) {
         if (g_stop) halted = "중단 요청"; else if (std::time(nullptr) + 90 * static_cast<long long>(a.turns.size()) > end) halted = "허락된 시간이 끝남"; else if (dev.muted() != 1) halted = "음소거가 풀림";
         else if (used() + 4 * static_cast<int>(a.turns.size()) > budget) halted = "호출 상한";
         if (!halted.empty()) break;
@@ -204,11 +275,13 @@ int main(int argc, char** argv) {
             keep.push_back(std::make_unique<CommandContext>()); CommandContext& ctx = *keep.back(); ctx.dub.on = false;
             gpts.push_back(std::make_unique<chatgpt::Provider>(auth, web, PersonaState(), [] { return std::string("gpt-6-luna"); })); chatgpt::Provider& gpt = *gpts.back();
             auto eyes = std::make_shared<Eyes>(); eyes->def = a.browser;
-            eyes->openWith = [&](const std::wstring& u, const std::wstring&) { return dev.muted() == 1 && b.open(pcwin::utf8(u)); };  // 음소거가 풀렸으면 열지 않는다
+            Watch watch(b, ctx, cover); if (cover.on) { eyes->log = &log; eyes->id = a.id; }
+            eyes->openWith = [&](const std::wstring& u, const std::wstring&) { if (dev.muted() != 1 || !b.open(pcwin::utf8(u))) return false; watch.opened(pcwin::utf8(u)); return true; };  // 음소거가 풀렸으면 열지 않는다
             eyes->mine = [&](HWND h) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); return b.mine(pid); };
             const auto exec = youtubeExecutor(ctx, std::make_shared<evaldesk::Base>(), gpt, eyes); ctx.tasks.use(exec);  // 유튜브가 아닌 동작은 세기만 하는 가짜가 받는다
             ChatResult r; long long ms = 0; int calls = 0; bool ok = true;
             for (const std::string& t : a.turns) {
+                if (watch.broken) break;
                 const int before = used(); const auto t0 = Clock::now();
                 r = handleInput(gpt, ctx, t); ms = since(t0); calls = used() - before;
                 std::ofstream(out / "calls.txt", std::ios::trunc) << used();
@@ -216,17 +289,19 @@ int main(int argc, char** argv) {
             }
             const yt::Executor::Trace& x = exec->trace;
             int loud = 0; if (ok) for (int i = 0; i < 6; ++i) { loud += b.sound() > 0.0001f; nap(300); }  // 앱의 판정과 따로 확인한다: 시험이 연 브라우저가 실제로 소리를 내는가
-            const bool fit = right(a, x.video), yes = ok && fit && loud >= 2; good += yes;
-            total.push_back(ms); ads.push_back(x.adMs); rest.push_back(ms - x.adMs); asked.push_back(calls);
+            watch.end(); const bool fit = right(a, x.video), yes = ok && fit && loud >= 2;
             if (dump) std::ofstream(out / "dump.tsv", std::ios::binary | std::ios::app) << a.id << '\t' << yt::clean(x.video.title) << '\t' << yt::clean(x.video.channel) << '\t' << x.video.sec << '\n';
-            std::ostringstream line; line << a.id << '\t' << a.browser << '\t' << (yes ? "성공" : "실패") << '\t' << (ok ? "틀었다고 함" : "못 틀었다고 함") << '\t' << (x.video.id.empty() ? "-" : fit ? "예" : "아니오") << '\t' << (ok ? loud >= 2 ? "있음" : "없음" : "-") << '\t'
-                << (ok ? "-" : yt::clean(r.text)) << '\t' << calls << '\t' << ms << '\t' << x.searchMs << '\t' << x.pickMs << '\t' << x.openMs << '\t' << x.playMs << '\t' << x.adMs << '\t' << x.ads << '\t' << x.skips << '\t' << (x.pressed ? "누름" : "-") << '\t' << x.seen << '\t' << x.usable << '\t' << x.picked << '\n';
+            std::ostringstream line; line << a.id << '\t' << a.browser << '\t' << (watch.broken ? "조건 어김" : yes ? "성공" : "실패") << '\t' << (ok ? "틀었다고 함" : "못 틀었다고 함") << '\t' << (x.video.id.empty() ? "-" : fit ? "예" : "아니오") << '\t' << (ok ? loud >= 2 ? "있음" : "없음" : "-") << '\t'
+                << (ok ? "-" : yt::clean(r.text)) << '\t' << calls << '\t' << ms << '\t' << x.searchMs << '\t' << x.pickMs << '\t' << x.openMs << '\t' << x.playMs << '\t' << x.adMs << '\t' << x.ads << '\t' << x.skips << '\t' << (x.pressed ? "누름" : "-") << '\t' << x.seen << '\t' << x.usable << '\t' << x.picked << '\t' << x.hiddenMs << '\t' << watch.coveredMs << '\t' << (watch.asked ? "예" : "-") << '\n';
             res << line.str() << std::flush; std::fputs(line.str().c_str(), stdout); std::fflush(stdout);
             if (!b.close()) leftover = true;
+            if (watch.broken) { halted = "시험 창이 완전히 가려짐(조건 어김)"; break; }
         }
     }
-    std::printf("성공 %d, 실행 %d/%zu%s%s, 누적 호출 %d\n", good, done, rows.size(), halted.empty() ? "" : ", 멈춤: ", halted.c_str(), used());
-    std::printf("중앙값(%d개): 광고 뺀 시간 %.0f ms, 전체 %.0f ms, 광고 %.0f ms, 호출 %.1f회\n", done, middle(rest), middle(total), middle(ads), middle(asked));
+    res.close(); std::vector<long long> total, ads, rest, asked; int good = 0, broken = 0;  // 나눠서 한 것까지 모두. 실패도 넣고, 조건을 어긴 것만 뺀다
+    for (const Row& r : results(slurp(resultFile))) { if (r.verdict == "조건 어김") { ++broken; continue; } good += r.verdict == "성공"; total.push_back(r.ms); ads.push_back(r.ad); rest.push_back(r.ms - r.ad); asked.push_back(r.calls); }
+    std::printf("이번에 %d/%zu%s%s\n모두: 성공 %d/%zu, 조건 어김 %d, 누적 호출 %d\n", done, left.size(), halted.empty() ? "" : ", 멈춤: ", halted.c_str(), good, total.size(), broken, used());
+    std::printf("중앙값(%zu개): 광고 뺀 시간 %.0f ms, 전체 %.0f ms, 광고 %.0f ms, 호출 %.1f회\n", total.size(), middle(rest), middle(total), middle(ads), middle(asked));
     if (leftover) std::puts("지우지 못한 임시 프로필이 있어: %TEMP%\\suzune-yt-check-*");
     return 0;
 }

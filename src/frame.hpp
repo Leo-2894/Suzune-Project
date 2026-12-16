@@ -16,6 +16,7 @@
 namespace frame {
 
 constexpr long long kLimitMs = 60 * 1000;  // 일 하나의 상한. 사용자를 기다린 시간(승인·고르기)은 뺀다
+constexpr long long kHoldMs = 60 * 1000;   // 가려진 창이 보이기를 기다리는 상한(일 하나에서 모두 더해서). 위의 60초에 넣지 않는다
 constexpr int kMaxCalls = 6;               // 일 하나의 모델 호출 상한
 constexpr int kMaxSame = 2;                // 같은 상태에서 같은 행동의 상한
 
@@ -42,6 +43,14 @@ public:
 
     // 다음 확인까지 쉰다. 멈추거나 시간이 다 되면 false
     bool nap(int ms) { for (; ms > 0 && over().empty(); ms -= 100) sleep((std::min)(ms, 100)); return over().empty(); }
+
+    // 사용자가 화면을 보이게 해 줄 때까지 기다린다. 이 시간은 60초에서 뺀다. 보이면 true, 멈추거나 kHoldMs 를 다 쓰면 false
+    bool hold(const std::function<bool()>& ready) {
+        const long long t0 = nowMs(); bool ok = false;
+        while (!stopped() && held_ + nowMs() - t0 < kHoldMs && !(ok = ready())) sleep(100);
+        std::lock_guard<std::mutex> lk(mu_); const long long w = nowMs() - t0; held_ += w; from_ += w;
+        return ok && !stop_;
+    }
 
     // 모델 요청을 다른 스레드에서 하고 기다린다. 멈추거나 시간이 다 되면 기다리지 않고, 늦게 온 답은 버린다. 빈 값이면 over() 나 호출 상한이 이유다.
     // fn 은 값으로 잡은 것과 앱이 끝날 때까지 남는 공급자만 써야 한다
@@ -70,7 +79,7 @@ private:
         return {};
     }
     std::mutex mu_;
-    bool on_ = false, stop_ = false; long long from_ = 0, used_ = 0; int calls_ = 0;
+    bool on_ = false, stop_ = false; long long from_ = 0, used_ = 0, held_ = 0; int calls_ = 0;
     std::string line_; std::map<std::string, int> did_;
 };
 constexpr const char* kCallLimit = "모델을 부를 수 있는 횟수를 다 써서 여기서 멈췄어.";

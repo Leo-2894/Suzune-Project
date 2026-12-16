@@ -10,6 +10,12 @@ static int failures = 0;
 
 int main() {
     using namespace pcwin;
+    {   // 가려짐: 위의 창들이 다 덮어야 가려진 것이다. 조금이라도 남으면 아니다
+        const RECT me{0, 0, 100, 100};
+        CHECK(uncovered(me, {}) && !uncovered(me, {{0, 0, 100, 100}}) && !uncovered(me, {{-8, -8, 200, 200}}));
+        CHECK(uncovered(me, {{0, 0, 100, 99}}) && uncovered(me, {{1, 0, 100, 100}}) && uncovered(me, {{200, 0, 300, 100}}));
+        CHECK(!uncovered(me, {{0, 0, 50, 100}, {50, 0, 100, 100}}) && uncovered(me, {{0, 0, 50, 100}, {51, 0, 100, 100}}));
+    }
     // 줄임말 표: 한국어 이름·줄임말이 영어 표시 이름으로도 이어진다
     const auto k = keysFor("크롬 창");
     CHECK(k.size() > 1 && k[0] == "크롬" && std::find(k.begin(), k.end(), std::string("googlechrome")) != k.end());
