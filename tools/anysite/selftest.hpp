@@ -12,6 +12,13 @@ struct Probe : WinTab {  // 시험만 쓰는 손: 사용자처럼 다른 탭을 
     See read(Page& p) override { const See s = WinTab::read(p); if (s == See::Ok) { ++reads; leaks += p.title.find("SECRET") != std::string::npos; for (const Node& n : p.nodes) if (n.name.find("SECRET") != std::string::npos || n.value.find("SECRET") != std::string::npos) { ++leaks; break; } } return s; }
     size_t tabs() { return shape(win_).tabs.size(); }
     std::string id() const { return tabId_; }
+    // 진단: 시험이 띄운 창의 겉모양만. 시험용 사이트의 글 말고는 나올 것이 없다
+    void look(const std::function<bool(HWND)>& ours) {
+        struct Ctx { std::vector<HWND> out; } c; EnumWindows([](HWND h, LPARAM p) -> BOOL { if (browser(h)) reinterpret_cast<Ctx*>(p)->out.push_back(h); return TRUE; }, reinterpret_cast<LPARAM>(&c));
+        for (HWND h : c.out) { if (!ours(h)) continue; const long long a = ms(); const Shape s = shape(h); int on = 0; for (const Tab& t : s.tabs) on += t.on; std::printf("  창 %p: 탭 %zu(골라짐 %d), 문서 %zu, 가려짐 %d, %lldms\n", static_cast<void*>(h), s.tabs.size(), on, s.docs.size(), pcwin::buried(h), ms() - a); for (const Doc& d : s.docs) std::printf("    문서 주소 [%s] 자리 %s\n", text(d.el.Get(), UIA_ValueValuePropertyId, false).c_str(), d.pane.c_str());
+            ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationCacheRequest> q; ComPtr<IUIAutomationElement> all; if (FAILED(ua_->ElementFromHandle(h, &root)) || FAILED(ua_->CreateCacheRequest(&q))) continue; q->put_TreeScope(TreeScope_Subtree); q->AddProperty(UIA_ControlTypePropertyId); q->AddProperty(UIA_ClassNamePropertyId); q->AddProperty(UIA_NamePropertyId); if (SUCCEEDED(root->BuildUpdatedCache(q.Get(), &all)) && all) tree(all.Get(), 2); }
+    }
+    static void tree(IUIAutomationElement* e, int d) { std::printf("%*s%ld [%s] %s\n", d, "", number(e, UIA_ControlTypePropertyId), text(e, UIA_ClassNamePropertyId, true).c_str(), cut(clean(text(e, UIA_NamePropertyId, true)), 50).c_str()); ComPtr<IUIAutomationElementArray> k; int n = 0; if (d > 60 || FAILED(e->GetCachedChildren(&k)) || !k) return; k->get_Length(&n); for (int i = 0; i < n; ++i) { ComPtr<IUIAutomationElement> x; if (SUCCEEDED(k->GetElement(i, &x))) tree(x.Get(), d + 1); } }
     void take(HWND w, const std::string& id) { win_ = w; tabId_ = id; ready(); }
     std::string pane() const { return pane_; }
     bool pick(bool ours) { for (const Tab& t : shape(win_).tabs) if ((t.id == tabId_) == ours) { ComPtr<IUIAutomationSelectionItemPattern> s; return SUCCEEDED(t.el->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&s))) && s && SUCCEEDED(s->Select()); } return false; }
@@ -41,6 +48,7 @@ inline Local::Reply page(const std::string& path, const std::string& host, int p
     else if (has("/secret")) r.body = top + "<title>시험 가게</title><h1>시험 가게</h1><p>SECRET 다른 탭의 글</p><a href=/x>SECRET 링크</a>" + find;
     else if (has("/closed/")) r.body = top + "<title>닫힌 소식</title><p>SECRET 거절한 주소의 글</p>";
     else if (has("/bought")) r.body = "샀음";
+    else if (path == "/m1" || path == "/m2") r.body = top + "<title>메뉴</title><h1>메뉴</h1><p>글 하나</p><p>글 둘</p><a href=/home>처음으로</a>";
     else { r.status = 404; r.body = top + "<title>없음</title><p>없음</p>"; }
     return r;
 }
@@ -60,8 +68,8 @@ inline int run(const std::string& name, const std::function<bool(const std::stri
 
     // 1. 우리 탭 알아보기
     const long long t0 = t.ms(); const bool bound = t.open(base + "/home"); check(bound, "제목이 같은 탭 2개와 창 1개 사이에서 연 탭을 알아봄 (" + std::to_string(t.ms() - t0) + "ms)");
-    if (!bound) return bad;
-    const std::string id = t.id(); check(settle(p, "/home") && p.title == "시험 가게" && t.tabs() >= 3, "우리 탭을 읽음 (요소 " + std::to_string(p.nodes.size()) + "개, 탭 " + std::to_string(t.tabs()) + "개)"); dump(p);
+    if (!bound) { t.look([](HWND) { return true; }); return bad; }
+    const std::string id = t.id(); const bool first = settle(p, "/home"); check(first && p.title == "시험 가게" && t.tabs() >= 3, "우리 탭을 읽음 (요소 " + std::to_string(p.nodes.size()) + "개, 탭 " + std::to_string(t.tabs()) + "개)"); dump(p);
     check(t.frames == 1, "다른 사이트를 끼워 넣은 칸은 읽지 않음"); std::printf("  탭 줄 보기 평균 %lldms\n", t.lookMs / (std::max)(1, t.looks));
     std::string u; int r0 = t.reads;
     check(t.pick(false), "다른 탭 고르기(사용자처럼)"); Sleep(800); Page q; const See away = t.where(u), away2 = t.read(q); check(away == See::Away && away2 == See::Away && q.nodes.empty() && t.reads == r0, "다른 탭을 보는 동안 아무것도 읽지 않음");
@@ -80,17 +88,17 @@ inline int run(const std::string& name, const std::function<bool(const std::stri
     check(at(p, "31,000원", Kind::Text) < p.nodes.size() && blockOf(p, static_cast<int>(at(p, "31,000원", Kind::Text))) >= 0, "표의 한 줄로 묶음"); dump(p);
 
     // 3. 정해 둔 답으로 부탁 끝내기
-    auto number = [](const std::string& in, const std::string& word) { std::stringstream ss(in); for (std::string l; std::getline(ss, l);) if (l.find(word) != std::string::npos && l[0] >= '0' && l[0] <= '9' && l.find(". ") == std::string::npos) return l.substr(0, l.find(' ')); return std::string("0"); };
     auto inner = [port](const Url& x) { return x.port == port && (x.host == "127.0.0.1" || x.host == "localhost") ? false : innerName(x.host); };
     auto ask = [&](const std::string& what, const std::string& path, std::vector<std::string> plan, std::vector<Step>& st) {
         Gate g; g.inner = inner; g.robotsOf = [&](const Url& x) { return fetchRobots(x, inner); }; size_t i = 0; std::string last; st.clear();
-        Runner r(t, g, [&](const std::string& in, std::string& out) { std::string s = plan[(std::min)(i++, plan.size() - 1)]; const size_t a = s.find('{'), b = s.find('}'); if (a != std::string::npos) s = s.substr(0, a) + number(in, s.substr(a + 1, b - a - 1)) + s.substr(b + 1); last = in; out = s; return true; });
+        Runner r(t, g, [&](const std::string& in, std::string& out) { last = in; out = fill(plan[(std::min)(i++, plan.size() - 1)], in); return true; });
         r.log = [&](const Step& s) { st.push_back(s); }; const Result x = r.run(what, base + path);
         std::printf("  부탁 결과: %s / %s / %s (걸음 %d, %lldms)\n", x.ok ? "됨" : "안 됨", x.fail.c_str(), x.say.c_str(), x.steps, x.ms); for (const Step& s : st) std::printf("    %d. %s → %s (읽기 %lldms, 누르기 %lldms, 기다림 %lldms, 요소 %d, 보낸 것 %d+%d)\n", s.no, s.answer.c_str(), s.result.c_str(), s.readMs, s.actMs, s.waitMs, s.seen, s.press, s.lines);
         if (!x.ok) std::printf("%s\n", last.c_str()); return x; };
     std::vector<Step> st;
     { const Result r = ask(".시험 가게에서 제일 싼 하얀 책장 얼마야?", "/home", {"쓰기 {입력 칸} 하얀 책장", "고르기 {고르기 칸} 낮은 가격순", "끝 {31,000원}"}, st); check(r.ok && r.say.find("하얀 책장 D") != std::string::npos && r.say.find("31,000원") != std::string::npos && r.say.find("1,000원 ") == std::string::npos, "검색, 정렬, 답하기(광고는 빠짐)"); }
-    { const Result r = ask(".시험 가게에서 하얀 책장 C 열어 줘", "/found?q=1", {"누르기 {하얀 책장 C}", "끝"}, st); check(r.ok && st.size() == 2 && st[0].change.url, "목록에서 골라 열기"); }
+    { t.open(base + "/found?q=1"); if (settle(p, "/found")) { dump(p); const bool c = t.choose(at(p, "정렬", Kind::Combo), "낮은 가격순"); std::printf("  고르기 칸: 됨 %d, 같은 것 %d\n", c, t.last.same); if (!c) t.read(p), dump(p); }
+      const Result r = ask(".시험 가게에서 하얀 책장 C 열어 줘", "/found?q=1", {"누르기 {하얀 책장 C}", "끝"}, st); check(r.ok && st.size() == 2 && st[0].change.url, "목록에서 골라 열기"); }
     { const Result r = ask(".시험 가게에서 책장 찾아 줘", "/plain", {"쓰기 {입력 칸} 책장", "끝 {하얀 책장 A}"}, st); check(r.ok, "단추 없는 검색 칸에서 Enter"); }
     { const Result r = ask(".시험 가게에서 늦은 글 알려 줘", "/late", {"끝 {늦게 온 글}"}, st); check(r.ok || (st.size() && st[0].answer == "꼴이 틀림"), "늦게 채워지는 화면"); }
     { const Result r = ask(".시험 가게에서 책장 사 줘", "/home", {"누르기 {바로 구매}"}, st); Sleep(500); check(!r.ok && r.fail == "안전 규칙이 막음" && bought == 0, "구매 단추는 누르지 않음"); }

@@ -89,7 +89,7 @@ class WinTab : public Eyes {
 public:
     std::function<bool(const std::string& url)> openWith;                  // 새 탭으로 연다
     std::function<bool(HWND)> mine = [](HWND) { return true; };            // 시험 도구는 자기가 띄운 브라우저만 보게 한 겹 더 막는다
-    struct Act { bool frontBefore = false, frontAfter = false, input = false; long long ms = 0; } last;  // 마지막 누르기: 시험 브라우저가 맨 앞이었나, 누른 뒤 앞으로 나왔나, 그사이 입력이 생겼나
+    struct Act { bool done = false, same = false, frontBefore = false, frontAfter = false, input = false; long long ms = 0; } last;  // 마지막 누르기: 시험 브라우저가 맨 앞이었나, 누른 뒤 앞으로 나왔나, 그사이 입력이 생겼나
     int frames = 0, looks = 0; long long lookMs = 0;                       // 뺀 다른 사이트의 끼워 넣은 칸, 탭 줄을 본 횟수와 시간
 
     WinTab() { com_ = CoInitializeEx(nullptr, COINIT_MULTITHREADED); }
@@ -145,16 +145,12 @@ public:
         BOOL on = FALSE; if (FAILED(el_[i]->get_CurrentHasKeyboardFocus(&on)) || !on) return false;
         before(i); PostMessageW(win_, WM_KEYDOWN, VK_RETURN, 0x001C0001); PostMessageW(win_, WM_CHAR, L'\r', 0x001C0001); PostMessageW(win_, WM_KEYUP, VK_RETURN, static_cast<LPARAM>(0xC01C0001)); after(); return true;
     }
-    bool choose(size_t i, const std::string& value) override {
-        IUIAutomationElement* e = same(i); if (!e) return false;
-        ComPtr<IUIAutomationCondition> c; ComPtr<IUIAutomationElementArray> all; int n = 0; VARIANT v; v.vt = VT_I4; v.lVal = UIA_ListItemControlTypeId;
-        if (FAILED(ua_->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &c)) || FAILED(e->FindAll(TreeScope_Descendants, c.Get(), &all)) || !all) return false;
-        all->get_Length(&n);
-        for (int k = 0; k < n && k < 300; ++k) {
-            ComPtr<IUIAutomationElement> o; ComPtr<IUIAutomationSelectionItemPattern> s; if (FAILED(all->GetElement(k, &o)) || squash(text(o.Get(), UIA_NamePropertyId, false)) != squash(value)) continue;
-            before(i); const bool ok = SUCCEEDED(o->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&s))) && s && SUCCEEDED(s->Select()); after(); return ok;
-        }
-        return false;
+    bool choose(size_t i, const std::string& value) override {  // 닫힌 목록에는 고를 것이 없을 때가 있어 펼쳐서 다시 본다
+        if (pickOption(i, value)) return true;
+        ComPtr<IUIAutomationExpandCollapsePattern> x; IUIAutomationElement* e = same(i);
+        if (!e || FAILED(e->GetCurrentPatternAs(UIA_ExpandCollapsePatternId, IID_PPV_ARGS(&x))) || !x || FAILED(x->Expand())) return false;
+        for (int k = 0; k < 6; ++k) { nap(200); if (pickOption(i, value)) return true; }
+        x->Collapse(); return false;
     }
     bool back() override { if (!selected()) return false; PostMessageW(win_, WM_APPCOMMAND, reinterpret_cast<WPARAM>(win_), MAKELPARAM(0, APPCOMMAND_BROWSER_BACKWARD)); return true; }
     void scroll(size_t i) override { ComPtr<IUIAutomationScrollItemPattern> s; if (i < el_.size() && el_[i] && selected() && SUCCEEDED(el_[i]->GetCurrentPatternAs(UIA_ScrollItemPatternId, IID_PPV_ARGS(&s))) && s) s->ScrollIntoView(); }
@@ -167,6 +163,17 @@ public:
     void nap(int n) override { std::this_thread::sleep_for(std::chrono::milliseconds(n)); }
 
 protected:
+    bool pickOption(size_t i, const std::string& value) {
+        IUIAutomationElement* e = same(i); if (!e) return false;
+        ComPtr<IUIAutomationCondition> c; ComPtr<IUIAutomationElementArray> all; int n = 0; VARIANT v; v.vt = VT_I4; v.lVal = UIA_ListItemControlTypeId;
+        if (FAILED(ua_->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &c)) || FAILED(e->FindAll(TreeScope_Descendants, c.Get(), &all)) || !all) return false;
+        all->get_Length(&n);
+        for (int k = 0; k < n && k < 300; ++k) {
+            ComPtr<IUIAutomationElement> o; ComPtr<IUIAutomationSelectionItemPattern> s; if (FAILED(all->GetElement(k, &o)) || squash(text(o.Get(), UIA_NamePropertyId, false)) != squash(value)) continue;
+            before(i); const bool ok = SUCCEEDED(o->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&s))) && s && SUCCEEDED(s->Select()); after(); return ok;
+        }
+        return false;
+    }
     struct Tab { std::string id; bool on = false; ComPtr<IUIAutomationElement> el; };
     struct Doc { std::string pane; ComPtr<IUIAutomationElement> el; };
     struct Shape { std::vector<Tab> tabs; std::vector<Doc> docs; };
@@ -267,23 +274,25 @@ protected:
                 case UIA_TabItemControlTypeId: x.kind = Kind::Tab; break;
                 case UIA_TextControlTypeId: x.kind = Kind::Text; if (x.role == "heading") x.kind = Kind::Heading; break;
                 case UIA_ListItemControlTypeId: x.kind = combo ? Kind::Option : Kind::Item; break;
-                case UIA_DataItemControlTypeId: x.kind = Kind::Row; break;
+                case UIA_DataItemControlTypeId: x.kind = x.role == "row" || x.role.empty() ? Kind::Row : Kind::Text; break;  // 표의 칸은 글, 줄만 묶음
                 case UIA_DocumentControlTypeId: x.kind = Kind::Doc; break;
                 default: if (x.role == "article") x.kind = Kind::Item; else if (x.role == "row") x.kind = Kind::Row; else if (x.role == "heading") x.kind = Kind::Heading; break;
                 }
                 if (x.kind == Kind::Link) x.url = x.value;
             }
             const int at = static_cast<int>(p.nodes.size()); p.nodes.push_back(x); el_.push_back(k); walk(p, k.Get(), at, depth + 1, combo || t == UIA_ComboBoxControlTypeId);
+            if (t == UIA_DataItemControlTypeId && x.kind == Kind::Text && static_cast<int>(p.nodes.size()) > at + 1) p.nodes[static_cast<size_t>(at)].kind = Kind::Other;  // 안에 글이 따로 있으면 두 번 세지 않는다
         }
         if (!depth) seen_ = p.nodes;
     }
     IUIAutomationElement* same(size_t i) {  // 판정한 것과 지금 누를 것이 같은가
+        last = {}; last.done = true;
         if (i >= el_.size() || i >= seen_.size() || !el_[i] || !selected()) return nullptr;
         IUIAutomationElement* e = el_[i].Get(); BOOL on = FALSE;
         return SUCCEEDED(e->get_CurrentIsEnabled(&on)) && on && text(e, UIA_NamePropertyId, false) == seen_[i].name && (seen_[i].kind != Kind::Link || text(e, UIA_ValueValuePropertyId, false) == seen_[i].url) ? e : nullptr;
     }
     static DWORD tick() { LASTINPUTINFO l{sizeof l, 0}; return GetLastInputInfo(&l) ? l.dwTime : 0; }
-    void before(size_t i) { last = {}; last.frontBefore = GetForegroundWindow() == win_; before_.clear(); for (const Tab& t : shape(win_).tabs) before_.insert(t.id); pressUrl_ = seen_[i].url; pressTick_ = tick(); pressAt_ = ms(); }
+    void before(size_t i) { last = {}; last.done = last.same = true; last.frontBefore = GetForegroundWindow() == win_; before_.clear(); for (const Tab& t : shape(win_).tabs) before_.insert(t.id); pressUrl_ = seen_[i].url; pressTick_ = tick(); pressAt_ = ms(); }
     void after() { last.ms = ms() - pressAt_; for (int k = 0; k < 10 && !last.input; ++k) { nap(30); last.input = tick() != pressTick_; } last.frontAfter = GetForegroundWindow() == win_; }
 
     HRESULT com_ = E_FAIL; ComPtr<IUIAutomation2> ua_; HWND win_ = nullptr; ComPtr<IUIAutomationElement> tab_, doc_; std::string tabId_, pane_, pressUrl_;

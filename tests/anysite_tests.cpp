@@ -109,9 +109,8 @@ static void whole_() {
         Page play; play.title = "노래"; play.nodes = {node(Kind::Text, "노래"), node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c")};
         f.site = {{U, home}, {U + "found", found}, {U + "p/2", item}, {U + "play/1", play}}; return f;
     };
-    auto numberOf = [](const std::string& in, const std::string& word) { std::stringstream ss(in); for (std::string l; std::getline(ss, l);) if (l.find(word) != std::string::npos && l[0] >= '0' && l[0] <= '9' && l.find(". ") == std::string::npos) return l.substr(0, l.find(' ')); return std::string("0"); };
     auto go = [&](Fake& f, const std::string& ask, std::vector<std::string> plan, std::vector<Step>* steps = nullptr) {  // plan: "누르기 {책장}" 처럼 줄의 글로 적으면 번호로 바꾼다
-        Gate g; size_t i = 0; Runner r(f, g, [&](const std::string& in, std::string& out) { std::string s = plan[(std::min)(i++, plan.size() - 1)]; const size_t a = s.find('{'), b = s.find('}'); if (a != std::string::npos) s = s.substr(0, a) + numberOf(in, s.substr(a + 1, b - a - 1)) + s.substr(b + 1); out = s; return true; });
+        Gate g; size_t i = 0; Runner r(f, g, [&](const std::string& in, std::string& out) { out = fill(plan[(std::min)(i++, plan.size() - 1)], in); return true; });
         if (steps) r.log = [=](const Step& s) { steps->push_back(s); };
         return r.run(ask, U);
     };

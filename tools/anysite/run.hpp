@@ -28,6 +28,14 @@ struct Step {
 };
 struct Result { bool ok = false; std::string fail, say; int steps = 0, calls = 0; long long ms = 0; };
 
+// 정해 둔 답: "누르기 {책장}" 의 {…} 를 보낸 글에서 그 말이 든 줄의 번호로 바꾼다. 시험에서 모델 자리에 넣는다
+inline std::string fill(const std::string& s, const std::string& sent) {
+    const size_t a = s.find('{'), b = s.find('}'); if (a == std::string::npos || b == std::string::npos) return s;
+    const std::string word = s.substr(a + 1, b - a - 1); std::stringstream ss(sent);
+    for (std::string l; std::getline(ss, l);) if (l.find(word) != std::string::npos && l[0] >= '0' && l[0] <= '9' && l.find(". ") == std::string::npos) return s.substr(0, a) + l.substr(0, l.find(' ')) + s.substr(b + 1);
+    return s.substr(0, a) + "0" + s.substr(b + 1);
+}
+
 class Runner {
 public:
     Runner(Eyes& e, Gate& g, std::function<bool(const std::string& input, std::string& out)> m) : eyes(e), gate(g), model(std::move(m)) {}
@@ -35,10 +43,10 @@ public:
     std::function<void(const Step&)> log = [](const Step&) {};
     std::function<void(const Page&, const std::string& sent, const std::string& got)> keep = [](const Page&, const std::string&, const std::string&) {};  // 로컬에만 두는 원문
     std::function<std::string()> stop = [] { return std::string(); };  // 시험 조건이 깨졌으면 그 이유
-    int maxCalls = 12; long long maxMs = 180000, holdMs = 60000; int settleMs = 10000, changeMs = 6000;
+    int maxCalls = 12; long long maxMs = 180000, holdMs = 60000; int settleMs = 10000, changeMs = 6000, gapMs = 1000;  // gapMs: 누르기 사이에 두는 시간
 
     Result run(const std::string& ask, const std::string& url) {
-        ask_ = ask; t0_ = eyes.ms(); held_ = 0; r_ = {}; past_.clear(); did_.clear(); batch_ = 0; moved_ = false;
+        ask_ = ask; t0_ = eyes.ms(); held_ = 0; r_ = {}; past_.clear(); did_.clear(); batch_ = 0; moved_ = false; acted_ = -1000000;
         was_ = eyes.playing();
         const std::string why = allowed(url); if (!why.empty()) return finish(false, why, "주소 규칙");
         if (!eyes.open(url)) return finish(false, "탭을 알아보지 못함", "연 탭을 확인하지 못했어.");
@@ -147,7 +155,8 @@ private:
         if (g != Safe::Free) { end = true; s.result = "누르지 않음"; return fail("안전 규칙이 막음", g == Safe::Ask ? "네 승인이 필요한 단추라 누르지 않았어." : "네가 직접 해야 하는 단추라 누르지 않았어."); }
         if (realLink(n, p.url)) if (const std::string why = allowed(n.url); !why.empty()) { end = true; s.result = "누르지 않음"; return fail(why, "그 링크가 가는 곳은 열어 주기까지만 하거나 물어봐야 해."); }
         if (++did_[s.answer + n.name + n.url + a.text + std::to_string(before.nodes) + before.url] > 2) { note(what, "이미 두 번 해서 하지 않음", s); return false; }
-        const long long t = eyes.ms();
+        if (const long long w = acted_ + gapMs - eyes.ms(); w > 0) eyes.nap(static_cast<int>(w));
+        const long long t = acted_ = eyes.ms();
         bool done = a.what == Do::Press ? eyes.press(at, false) : a.what == Do::Write ? eyes.write(at, a.text) : eyes.choose(at, a.text);
         s.actMs = eyes.ms() - t;
         if (!done) { note(what, "하지 못함", s); return false; }
@@ -163,7 +172,7 @@ private:
         while (eyes.ms() - from < 15000) { const std::string t = eyes.playing(); run = t.empty() || t == was_ ? 0 : t == last ? run + 1 : 1; last = t; if (run >= 4) return true; eyes.nap(500); }
         return false;
     }
-    std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false;
+    std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false; long long acted_ = -1000000;
 };
 
 }  // namespace site
