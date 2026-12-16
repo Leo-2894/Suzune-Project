@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <deque>
 #include "../tools/anysite/run.hpp"
+#include "../tools/anysite/guard.hpp"
 
 using namespace site;
 static int bad = 0, all = 0;
@@ -135,7 +136,19 @@ static void whole_() {
     { Fake f; Page w; w.title = "Just a moment..."; w.nodes = {node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c"), node(Kind::Text, "d")}; f.site = {{U, w}}; const Result r = go(f, ".가게 열어 줘", {"끝"}); check(!r.ok && r.fail == "사이트가 막음" && r.calls == 0, "로봇 확인 화면이면 멈춘다"); }
 }
 
+static void input() {  // PR #143 댓글 7771448782 의 표
+    using guard::Src; auto run = [](std::vector<std::pair<Src, long long>> e) { guard::InputRule r; std::string s; for (const auto& x : e) if (s.empty()) s = r.feed(x.first, x.second); return s; };
+    check(!run({{Src::Device, 5}}).empty() && !run({{Src::Unknown, 5}}).empty(), "실제 장치와 모르는 것은 한 번에 멈춤");
+    check(run({{Src::None, 0}}).empty() && run({{Src::None, 0}, {Src::None, 1000}}).empty(), "장치 없는 것은 1초 안이면 한 번");
+    check(!run({{Src::None, 0}, {Src::None, 1001}}).empty() && !run({{Src::None, 0}, {Src::None, 5000}}).empty() && !run({{Src::None, 0}, {Src::None, 900}, {Src::None, 1800}}).empty(), "1초 넘게 벌어져 5초 안에 또 오면 멈춤");
+    check(run({{Src::None, 0}, {Src::None, 5001}, {Src::None, 5900}}).empty() && !run({{Src::None, 0}, {Src::None, 5001}, {Src::None, 7000}}).empty(), "5초가 지나면 다시 센다");
+    Fake f; Page w; w.nodes = {node(Kind::Link, "글", U + "a"), node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c")}; f.site = {{U, w}, {U + "a", w}}; Gate g; bool back = false;
+    Runner r(f, g, [&](const std::string&, std::string& o) { o = "누르기 1"; back = true; return true; }); r.stop = [&] { return std::string(back ? "실제 장치의 입력" : ""); };
+    const Result x = r.run(".가게에서 글 열어 줘", U); check(!x.ok && x.fail == "시험 조건이 깨짐" && f.did.empty() && x.calls == 1, "모델이 답하는 사이 입력이 생기면 누르지 않는다");
+}
+
 int main() {
+    input();
     safety(); addresses(); answers(); narrowing(); whole_();
     std::printf("%d개 중 실패 %d\n", all, bad); return bad ? 1 : 0;
 }

@@ -114,7 +114,7 @@ private:
     void note(const std::string& what, const std::string& result, Step& s) { s.result = result; past_.push_back(std::to_string(s.no) + ". " + what + " → " + result); if (past_.size() > 8) past_.erase(past_.begin()); }
     bool waitChange(const Mark& before, Step& s) {
         const long long from = eyes.ms();
-        do { eyes.nap(300); std::string url; if (eyes.where(url) != See::Ok) continue; if (url != before.url) { s.change.url = true; return true; } if (!allowed(url).empty()) return true; Page q; if (eyes.read(q) != See::Ok) continue; s.change = diff(before, markOf(q)); if (s.change.any()) return true; } while (eyes.ms() - from < changeMs);
+        do { eyes.nap(300); std::string url; if (eyes.where(url) != See::Ok) continue; if (url != before.url) { s.change.url = true; return true; } if (!allowed(url).empty()) return true; Page q; if (eyes.read(q) != See::Ok) continue; s.change = diff(before, markOf(q)); if (s.change.any()) return true; } while (eyes.ms() - from < changeMs && stop().empty());
         return false;
     }
     bool act(const Answer& a, const Page& p, const View& v, Step& s, bool& end) {  // 돌려주는 값: 나아갔는가. end 면 끝
@@ -156,6 +156,7 @@ private:
         if (realLink(n, p.url)) if (const std::string why = allowed(n.url); !why.empty()) { end = true; s.result = "누르지 않음"; return fail(why, "그 링크가 가는 곳은 열어 주기까지만 하거나 물어봐야 해."); }
         if (++did_[s.answer + n.name + n.url + a.text + std::to_string(before.nodes) + before.url] > 2) { note(what, "이미 두 번 해서 하지 않음", s); return false; }
         if (const long long w = acted_ + gapMs - eyes.ms(); w > 0) eyes.nap(static_cast<int>(w));
+        if (const std::string w = stop(); !w.empty()) { end = true; s.result = "누르지 않음"; return fail("시험 조건이 깨짐", w); }
         const long long t = acted_ = eyes.ms();
         bool done = a.what == Do::Press ? eyes.press(at, false) : a.what == Do::Write ? eyes.write(at, a.text) : eyes.choose(at, a.text);
         s.actMs = eyes.ms() - t;
@@ -169,7 +170,7 @@ private:
     }
     bool plays() {  // 시작할 때 없던 재생이 4번 이어서 같은 제목으로 잡히는가
         const long long from = eyes.ms(); std::string last; int run = 0;
-        while (eyes.ms() - from < 15000) { const std::string t = eyes.playing(); run = t.empty() || t == was_ ? 0 : t == last ? run + 1 : 1; last = t; if (run >= 4) return true; eyes.nap(500); }
+        while (eyes.ms() - from < 15000 && stop().empty()) { const std::string t = eyes.playing(); run = t.empty() || t == was_ ? 0 : t == last ? run + 1 : 1; last = t; if (run >= 4) return true; eyes.nap(500); }
         return false;
     }
     std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false; long long acted_ = -1000000;

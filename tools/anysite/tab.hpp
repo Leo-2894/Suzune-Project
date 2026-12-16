@@ -93,6 +93,7 @@ public:
     std::function<bool(const std::string& url)> openWith;                  // 새 탭으로 연다
     std::function<bool(HWND)> mine = [](HWND) { return true; };            // 시험 도구는 자기가 띄운 브라우저만 보게 한 겹 더 막는다
     struct Act { bool done = false, same = false, frontBefore = false, frontAfter = false, input = false; long long ms = 0; } last;  // 마지막 누르기: 시험 브라우저가 맨 앞이었나, 누른 뒤 앞으로 나왔나, 그사이 입력이 생겼나
+    std::function<bool()> halt = [] { return false; };                     // 여는 동안에도 멈출 수 있게
     int confirm = 3, caught = 0;                                           // 읽기 전에 맞춰 보는 횟수(0 은 시험에서 견줄 때만), 거기서 걸러 낸 수
     int freshTabs = 0; bool freshInput = false;                             // 우리 탭이 안 골라졌을 때: 누른 뒤 새로 생긴 탭의 수, 그사이 입력
     int frames = 0, looks = 0; long long lookMs = 0;                       // 뺀 다른 사이트의 끼워 넣은 칸, 탭 줄을 본 횟수와 시간
@@ -112,10 +113,10 @@ public:
             a.status = 404; a.type = "text/plain"; if (path != "/go/" + key) return a;
             std::unique_lock<std::mutex> lk(go->m); go->cv.wait_for(lk, std::chrono::seconds(25), [&] { return go->ok || go->over; }); if (go->ok) { a.status = 200; a.body = url; } return a; })) return false;
         const std::string mark = "http://127.0.0.1:" + std::to_string(door.port) + "/open/" + key; bool found = false;
-        if (openWith(mark)) for (const long long from = ms(); !found && ms() - from < 20000; nap(200)) found = bind(mark);
+        if (openWith(mark)) for (const long long from = ms(); !found && !halt() && ms() - from < 20000; nap(200)) found = bind(mark);
         { std::lock_guard<std::mutex> lk(go->m); go->ok = found; go->over = true; } go->cv.notify_all();
         if (!found) return false;
-        for (const long long from = ms(); ms() - from < 20000; nap(200)) { std::string u; const See s = where(u); if (s == See::Lost) return false; if (s == See::Ok && !u.empty() && u != mark) return true; }
+        for (const long long from = ms(); !halt() && ms() - from < 20000; nap(200)) { std::string u; const See s = where(u); if (s == See::Lost) return false; if (s == See::Ok && !u.empty() && u != mark) return true; }
         return false;
     }
     See where(std::string& url) override { ComPtr<IUIAutomationElement> d; const See s = pick(d); if (s == See::Ok) { url = text(d.Get(), UIA_ValueValuePropertyId, false); if (url.empty()) return See::Wait; } return s; }
