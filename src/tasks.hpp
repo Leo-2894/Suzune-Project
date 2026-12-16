@@ -403,7 +403,7 @@ inline bool urlIn(const std::string& words, const std::string& input) {
     return browserIn(squash(words.substr(0, gt)), squash(input));
 }
 
-// 유튜브에서 찾아 틀기의 대상 "[브라우저 >] 찾을 말 [> 채널]"
+// 유튜브에서 찾아 틀기의 대상 "[브라우저 >] 찾을 말 [> 채널]". 채널만 말했으면 두 자리에 채널을 쓴다
 struct Tube { std::string browser, query, channel; };  // browser 는 사용자·모델이 쓴 그대로. 비면 기본 브라우저
 inline Tube tubeOf(const std::string& words) {
     std::vector<std::string> p;
@@ -420,9 +420,11 @@ inline Tube tubeOf(const std::string& words) {
     for (const auto& names : kBrowsers()) for (const std::string& n : names) named = named || who == n;
     if (named && p.size() > 1) { t.browser = p[0]; p.erase(p.begin()); }
     t.query = p[0]; if (p.size() > 1) t.channel = p[1];
+    if (t.query.empty()) t.query = t.channel;  // 채널만 말했다
     if (p.size() > 2) t.query.clear();  // 모르는 꼴이다
     return t;
 }
+inline bool anyOf(const Tube& t) { return !t.channel.empty() && squash(t.query) == squash(t.channel); }  // 그 채널의 아무 영상이나
 // 유튜브에서 찾아 틀기를 사용자가 직접 시켰는가: 유튜브라고 했고, 틀어 달라고 했고, 찾을 말과 채널의 낱말이 모두 입력에 있다.
 // 유튜브라고 하지 않은 "○○ 틀어 줘"는 다른 앱 이야기일 수 있어 묻는다
 inline bool tubeIn(const std::string& words, const std::string& input) {

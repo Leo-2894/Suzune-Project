@@ -111,7 +111,13 @@ struct Eyes : ytwin::WinEyes {  // 제품과 같은 화면 읽기. 기본 브라
 // 부탁 하나: 번호, 브라우저, 부탁("앞 부탁 ⇒ 부탁"이면 이어서), 최소 초, 최대 초, 채널, 있어야 할 말, 있으면 안 되는 말. 없으면 "-"
 struct Ask { std::string id, browser; std::vector<std::string> turns; int minSec = 0, maxSec = 0; std::string channel, expect, forbid; };
 static std::vector<std::string> split(const std::string& s, const std::string& by) { std::vector<std::string> o; for (size_t a = 0;;) { const size_t e = s.find(by, a); o.push_back(yt::clean(s.substr(a, e == std::string::npos ? e : e - a))); if (e == std::string::npos) return o; a = e + by.size(); } }
-static bool any(const std::string& text, const std::string& words) { const std::string t = pc::squash(text); for (const auto& w : split(words, "|")) if (!w.empty() && t.find(pc::squash(w)) != std::string::npos) return true; return false; }
+static std::wstring norm(NORM_FORM f, const std::wstring& s) { const int n = NormalizeString(f, s.c_str(), static_cast<int>(s.size()), nullptr, 0); if (n <= 0) return s; std::wstring o(n, L'\0'); const int m = NormalizeString(f, s.c_str(), static_cast<int>(s.size()), o.data(), n); if (m <= 0) return s; o.resize(m); return o; }
+static std::string fold(const std::string& s) {  // 표기만 다른 글자를 같게: 전각·꾸밈 글자("ＤＯＬ", "𝐃𝐨𝐥")는 보통 글자로, 글자 위아래의 점("İ", "é")은 뗀다
+    std::wstring w = norm(NormalizationKD, pcwin::wide(s));
+    w.erase(std::remove_if(w.begin(), w.end(), [](wchar_t c) { return c >= 0x300 && c <= 0x36F; }), w.end());
+    return pc::squash(pcwin::utf8(norm(NormalizationC, w)));
+}
+static bool any(const std::string& text, const std::string& words) { const std::string t = fold(text); for (const auto& w : split(words, "|")) if (!w.empty() && t.find(fold(w)) != std::string::npos) return true; return false; }
 static bool right(const Ask& a, const yt::Video& v) {  // 시험 전에 정한 기준. 모델의 답과 상관없다. 빈칸과 영문 대소문자는 보지 않는다
     const std::string t = v.title + " " + v.channel;
     if (v.id.empty() || v.out || (a.minSec && v.sec + (v.rough ? 59 : 0) < a.minSec) || (a.maxSec && v.sec > a.maxSec) || (a.channel != "-" && !any(v.channel, a.channel)) || (a.forbid != "-" && any(t, a.forbid))) return false;
@@ -156,6 +162,7 @@ int main(int argc, char** argv) {
     std::string bad; const std::vector<Ask> rows = list.empty() ? std::vector<Ask>{} : asks(slurp(fs::u8path(list)), bad);
     if (!bad.empty() || (!list.empty() && rows.empty())) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
     if (check) {  // 창을 열지 않고 모델도 부르지 않는다
+        if (!any("DOLPHİN 노래", "dolphin") || !any("ＡＢＣ 카페́", "abc&|카페") || any("책상 정리", "방정리|방청소")) { std::puts("채점의 글자 맞추기가 틀렸어."); return 2; }
         std::printf("Chrome %s, Edge %s\n음소거 %s, 미디어 세션 읽기 %s, 재생 중 %s\nChatGPT 연결 %s\n부탁 %zu개\n", browserExe("chrome").empty() ? "없음" : "있음", browserExe("edge").empty() ? "없음" : "있음",
             muted < 0 ? "읽지 못함" : muted ? "켜짐" : "꺼짐", mediaOk ? "됨" : "안 됨", playing ? "있음" : "없음", linked ? "저장됨" : "없음", rows.size());
         return 0;

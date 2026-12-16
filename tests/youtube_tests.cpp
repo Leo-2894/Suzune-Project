@@ -29,14 +29,15 @@ struct FakeEyes : yt::Eyes {
     std::function<yt::Press(long long)> skipper; bool leaveOnSkip = false;
     int skips = 0, plays = 0, pauses = 0; bool loudBefore = false;
     FakeEyes() { for (int i = 1; i <= 6; ++i) for (const Node& n : item(i, "노래 " + std::to_string(i) + " 3분 " + std::to_string(10 + i) + "초", "가수" + std::to_string(i))) results.push_back(n); sound = [](long long) { return std::vector<yt::Session>{{"Chrome", "노래 1", true, 191}}; }; }
-    bool play(const std::string&) override { ++plays; return now - openedAt >= playAfter; }
-    long long playAfter = 0;  // playAfter: 재생 단추가 나타나는 때
+    bool play(const std::string&) override { if (button && !button(now - openedAt)) return false; ++plays; return true; }
+    std::function<bool(long long)> button;  // 재생 단추가 있어 눌렀는가. 없으면 늘 있다
+    std::function<size_t(long long)> loaded;  // 그때까지 뜬 검색 결과의 수
     std::string defaultBrowser() override { return def; }
     bool installed(const std::string& b) override { return b != "whale"; }
     bool open(const std::string& u, const std::string&) override { opened.push_back(u); openedAt = now; tabs = {{"new" + std::to_string(opened.size()), redirect.empty() ? u : redirect}}; return true; }
     std::vector<yt::Doc> docs() override { auto d = old; if (now - openedAt >= 400) d.insert(d.end(), tabs.begin(), tabs.end()); return d; }
     std::string url(const std::string& id) override { for (const auto& d : docs()) if (d.id == id) return d.url; return {}; }
-    std::vector<Node> nodes(const std::string&) override { return results; }
+    std::vector<Node> nodes(const std::string&) override { return loaded ? std::vector<Node>(results.begin(), results.begin() + std::min(results.size(), 3 * loaded(now - openedAt))) : results; }
     yt::Press skip(const std::string&) override { const yt::Press p = skipper ? skipper(now - openedAt) : yt::Press::None; if (p != yt::Press::None) { ++skips; if (leaveOnSkip) tabs = {{"ad", "https://www.youtube.com/@ad"}}; } return p; }
     bool media(std::vector<yt::Session>& s) override { s = opened.size() < 2 && !loudBefore ? std::vector<yt::Session>{} : sound(now - openedAt); return true; }
     bool pause(const yt::Session&) override { ++pauses; return true; }
@@ -221,14 +222,40 @@ static void executor() {
         Rig r; r.eyes->sound = [](long long) { return std::vector<yt::Session>{{"Spotify", "노래 1", true, 191}}; }; SAME(r.go("노래").say, yt::kNotSeen);
         Rig q; q.eyes->loudBefore = true; SAME(q.go("노래").say, yt::kNotSeen);  // 열기 전부터 같은 제목이 나오고 있었다
     }
-    {   // 재생이 멈춰 있으면 재생 단추를 한 번만 누른다. 그래도 안 되면 확인하지 못했다고 한다
+    {   // 계속 멈춰 있으면 재생 단추를 누른다. 두 번까지만이고, 그래도 안 되면 확인하지 못했다고 한다
         Rig r; auto e = r.eyes; e->sound = [](long long) { return std::vector<yt::Session>{{"Chrome", "노래 1", false, 191}}; };
-        SAME(r.go("노래").say, yt::kNotSeen); CHECK(e->plays == 1);
+        SAME(r.go("노래").say, yt::kNotSeen); CHECK(e->plays == 2);
         e->now = 0; e->openedAt = 0; e->opened.clear(); e->plays = 0; e->sound = [p = e.get()](long long) { return std::vector<yt::Session>{{"Chrome", "노래 1", p->plays > 0, 191}}; };
         CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays == 1);
-        e->now = 0; e->openedAt = 0; e->opened.clear(); e->plays = 0; e->playAfter = 4000;  // 단추가 늦게 나타나면 다시 본다
-        e->sound = [p = e.get()](long long t) { return std::vector<yt::Session>{{"Chrome", "노래 1", p->plays > 0 && t >= p->playAfter, 191}}; };
-        CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays > 1);
+        e->now = 0; e->openedAt = 0; e->opened.clear(); e->plays = 0; e->button = [](long long t) { return t >= 4000; };  // 단추가 늦게 나타나면 다시 본다
+        CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays == 1);
+    }
+    for (const bool slip : {false, true}) {  // 광고가 바뀌는 1.8초 틈에는 재생 단추가 보여도 누르지 않는다. 이때 누르면 나오던 것이 멈춘다(본시험 2번·11번의 꼴)
+        Rig r; auto e = r.eyes; bool paused = false; int wrong = 0;
+        auto gap = [](long long t) { return t >= 1600 && t < 3400; };
+        e->sound = [&](long long t) { if (slip && t >= 3400 && !wrong) { paused = true; wrong = 1; } return std::vector<yt::Session>{t < 1600 ? yt::Session{"Chrome", "물건 광고", true, 30} : yt::Session{"Chrome", "노래 1", !paused && !gap(t), 191}}; };
+        e->button = [&](long long t) { if (!paused && !gap(t)) return false; if (gap(t)) { paused = true; return true; } paused = false; return true; };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays == (slip ? 1 : 0));  // slip: 그래도 멈춘 채로 남으면 다시 눌러 살린다
+    }
+    {   // 첫 누름이 도리어 멈췄으면 한 번 더 눌러 되돌린다
+        Rig r; auto e = r.eyes; bool paused = true; e->sound = [&](long long) { return std::vector<yt::Session>{{"Chrome", "노래 1", !paused, 191}}; };
+        e->button = [&](long long) { paused = e->plays < 1; return true; };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays == 2);
+    }
+    {   // 화면을 읽는 사이에 시작했으면 누르지 않는다
+        Rig r; auto e = r.eyes; int looks = 0; e->sound = [&](long long t) { if (t >= 2000) ++looks; return std::vector<yt::Session>{{"Chrome", "노래 1", t >= 2000 && looks > 1 && looks % 2 == 0 ? true : t >= 3200, 191}}; };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays == 0);
+    }
+    {   // 덜 뜬 목록에서 고르지 않는다: 6개에서 0.9초 쉬었다가 다 뜬다
+        CHECK(!yt::listed(6, 350) && yt::listed(6, 1500) && !yt::listed(4, 5000) && yt::listed(12, 300) && !yt::listed(20, 0));
+        Rig r; for (int i = 7; i <= 16; ++i) for (const Node& n : item(i, "노래 " + std::to_string(i) + " 3분 " + std::to_string(10 + i) + "초", "가수" + std::to_string(i))) r.eyes->results.push_back(n);
+        r.eyes->loaded = [](long long t) { return static_cast<size_t>(t < 700 ? 0 : t < 1600 ? 6 : 16); };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(r.exec.trace.seen == 16);
+        Rig q; q.eyes->loaded = [](long long) { return size_t{2}; }; CHECK(q.go("노래").fail == Failure::None); CHECK(q.exec.trace.seen == 2 && q.exec.trace.searchMs < 11000);  // 정말 적으면 10초에서 그대로 쓴다
+    }
+    {   // 채널만 말한 부탁: 채널 이름으로 찾고 그 채널 것만 후보다
+        Rig r; const pc::Done d = r.go("가수3 > 가수3", "유튜브에서 가수3 채널에 있는 영상 하나 틀어 줘"); CHECK(has(r.eyes->opened[0], "=" + yt::encode("가수3"))); CHECK(!has(r.eyes->opened[0], "%20")); CHECK(r.eyes->opened.size() == 2 && r.eyes->opened[1] == yt::watchUrl(vid(3)));
+        SAME(r.exec.find(Action::YoutubePlay, "가수3 > 가수3").items.at(0).label, "가수3 채널");
     }
     {   // 앱이 앞에서 튼 영상이 나오고 있으면 다음 것을 열기 전에 멈춘다. 남의 재생은 그대로 둔다
         Rig r; r.go("노래"); CHECK(r.eyes->pauses == 0); r.answer = "2"; r.go("노래"); CHECK(r.eyes->pauses == 1);
@@ -246,10 +273,14 @@ static void executor() {
 
 static void words() {
     auto tube = [](const std::string& s) { const pc::Tube t = pc::tubeOf(s); return t.browser + "/" + t.query + "/" + t.channel; };
-    SAME(tube("여름 노래"), "/여름 노래/"); SAME(tube("크롬 > 여름 노래 > 바다 방송"), "크롬/여름 노래/바다 방송"); SAME(tube("여름 노래 > 바다 방송"), "/여름 노래/바다 방송"); SAME(tube("유튜브 > 여름 노래"), "/여름 노래/"); SAME(tube("a > b > c"), "//b");
+    SAME(tube("여름 노래"), "/여름 노래/"); SAME(tube("크롬 > 여름 노래 > 바다 방송"), "크롬/여름 노래/바다 방송"); SAME(tube("여름 노래 > 바다 방송"), "/여름 노래/바다 방송"); SAME(tube("유튜브 > 여름 노래"), "/여름 노래/"); SAME(tube("a > b > c"), "//b"); SAME(tube(" > 바다 방송"), "/바다 방송/바다 방송"); CHECK(pc::anyOf(pc::tubeOf("크롬 > 바다 방송 > 바다방송")) && !pc::anyOf(pc::tubeOf("바다 방송")));
     // 모델 없이 알아듣는 꼴
     SAME(dot::quickTube("유튜브에서 여름 노래 틀어 줘"), "여름 노래"); SAME(dot::quickTube("크롬으로 유튜브에서 여름 노래 좀 틀어줘!"), "크롬 > 여름 노래"); SAME(dot::quickTube("YouTube에서 summer song 재생해 줘"), "summer song"); SAME(dot::quickTube("유튜브에서 10분짜리 요가 찾아서 틀어줘"), "10분짜리 요가");
     for (const char* s : {"유튜브 틀어 줘", "유튜브 뮤직에서 노래 틀어 줘", "유튜브에서 아까 그거 틀어 줘", "유튜브에서 바다 방송 채널 노래 틀어 줘", "유튜브에서 노래 틀고 볼륨 줄여 줘", "유튜브에서 볼륨 줄이고 여름 노래 틀어 줘", "노래 틀어 줘", "유튜브에서 노래 찾아 줘", "유튜브에서 다른 거 틀어 줘", "유튜브에서 노래 틀어 줄래?", "유튜브에서 틀어 줘"}) SAME(dot::quickTube(s), "");
+    // 채널만 말했다
+    for (const char* s : {"유튜브에서 바다 방송 채널에 있는 영상 하나 틀어 줘", "유튜브에서 바다 방송 채널 영상 틀어줘", "유튜브에서 바다 방송 채널에서 아무거나 하나 틀어 줘", "유튜브에서 바다 방송 채널 거 아무거나 틀어", "유튜브에서 바다 방송 채널의 아무 영상이나 재생해 줘", "유튜브에서 바다 방송 채널 좀 틀어 줘"}) SAME(dot::quickTube(s), "바다 방송 > 바다 방송");
+    SAME(dot::quickTube("엣지로 유튜브에서 바다 방송 채널 영상 하나 틀어 줘"), "엣지 > 바다 방송 > 바다 방송");
+    for (const char* s : {"유튜브에서 바다 방송 채널 최신 영상 틀어 줘", "유튜브에서 재밌는 채널 영상 틀어 줘", "유튜브에서 아무 채널 영상 틀어 줘", "유튜브에서 그 채널 영상 틀어 줘", "유튜브에서 채널 하나 틀어 줘", "유튜브에서 바다 채널 말고 산 채널 영상 틀어 줘", "유튜브에서 내가 구독한 바다 채널 영상 틀어 줘"}) SAME(dot::quickTube(s), "");
     // 직접 시켰는가
     using pc::Origin;
     auto dot = [](const char* w, const char* in) { return pc::dotOrigin(Action::YoutubePlay, w, in) == Origin::User; };
@@ -268,6 +299,13 @@ static void app() {
         // 이어서 "다른 거"
         a.eyes->sound = [e = a.eyes.get()](long long) { return std::vector<yt::Session>{e->opened.size() < 3 ? yt::Session{"Chrome", "노래 1", true, 191} : yt::Session{"Chrome", "노래 2", true, 192}}; };
         const ChatResult n = a.say(".다른 거 틀어 줘", {"youtube.next|", "1"}); SAME(n.text, "다른 영상을 틀었어."); SAME(n.notice, "노래 2 · 가수2 · 3:12"); CHECK(a.model.notes.size() == 3);
+    }
+    {   // 채널만 말한 부탁: 빠른 길도, 모델이 정한 길도 바로 한다
+        for (const bool quick : {true, false}) {
+            App a; const ChatResult r = quick ? a.say(".유튜브에서 가수3 채널에 있는 영상 하나 틀어 줘", {"1"}) : a.say(".가수3 채널 있잖아 유튜브에서 거기 영상 아무거나 틀어 줘", {"youtube.play|가수3 > 가수3", "1"});
+            (void)r; CHECK(a.eyes->opened.size() == 2); CHECK(a.model.notes.size() == (quick ? 1u : 2u)); CHECK(a.last().why.find("승인") == std::string::npos);
+        }
+        App b; b.eyes->sound = [](long long) { return std::vector<yt::Session>{{"Chrome", "노래 3", true, 193}}; }; SAME(b.say(".유튜브에서 가수3 채널 영상 하나 틀어 줘", {"1"}).text, "유튜브에서 가수3 채널 영상을 틀었어.");
     }
     {   // 안 됐을 때는 어디까지 했는지 한 번만 말한다
         App a; const ChatResult r = a.say(".유튜브에서 여름 노래 틀어 줘", {"0"}); SAME(r.text, yt::kNotPicked); CHECK(a.last().status == pc::Status::Failed);
