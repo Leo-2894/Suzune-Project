@@ -22,7 +22,7 @@ static std::vector<Node> item(int n, const std::string& nameWithLength, const st
 // 시간에 따라 바뀌는 가짜 브라우저
 struct FakeEyes : yt::Eyes {
     long long now = 0;
-    std::vector<Node> results; std::vector<std::string> opened;
+    std::vector<Node> results; std::vector<std::string> opened, with;  // with: 그때 대라고 한 브라우저
     std::vector<yt::Doc> old, tabs; long long openedAt = 0;
     std::string def = "chrome", redirect;  // redirect: 연 뒤 대신 뜨는 주소
     std::function<std::vector<yt::Session>(long long sinceOpen)> sound;
@@ -36,7 +36,7 @@ struct FakeEyes : yt::Eyes {
     bool hidden(const std::string&) override { return covered && covered(now - openedAt); }
     std::string defaultBrowser() override { return def; }
     bool installed(const std::string& b) override { return b != "whale"; }
-    bool open(const std::string& u, const std::string&) override { opened.push_back(u); openedAt = now; tabs = {{"new" + std::to_string(opened.size()), redirect.empty() ? u : redirect}}; return true; }
+    bool open(const std::string& u, const std::string& b) override { opened.push_back(u); with.push_back(b); openedAt = now; tabs = {{"new" + std::to_string(opened.size()), redirect.empty() ? u : redirect}}; return true; }
     std::vector<yt::Doc> docs() override { auto d = old; if (now - openedAt >= 400) d.insert(d.end(), tabs.begin(), tabs.end()); return d; }
     std::string url(const std::string& id) override { for (const auto& d : docs()) if (d.id == id) return d.url; return {}; }
     std::vector<Node> nodes(const std::string&) override { return loaded ? std::vector<Node>(results.begin(), results.begin() + std::min(results.size(), 3 * loaded(now - openedAt))) : results; }
@@ -112,6 +112,10 @@ static void pure() {
     auto w = [](const std::string& s) { const yt::Want x = yt::want(s); return std::to_string(x.minSec) + "~" + std::to_string(x.maxSec); };
     SAME(w("10분짜리 요가 틀어 줘"), "450~840"); SAME(w("30분 넘는 빗소리"), "1800~0"); SAME(w("5분 안에 끝나는 체조"), "0~300"); SAME(w("한 시간 이상 피아노"), "3600~0");
     SAME(w("1시간 30분 이내 강의"), "0~5400"); SAME(w("3분 카레 만드는 영상"), "0~0"); SAME(w("10분 안마 영상"), "0~0"); SAME(w("30분 안 넘는 요리"), "0~1800"); SAME(w("노래 틀어 줘"), "0~0");
+    // 시간 뒤에 내용을 꾸미는 말이 오면 영상 길이가 아니다
+    for (const char* s : {"5분 안에 잠드는 음악", "10분 안에 만드는 반찬", "15분 안에 이해하는 경제", "10분 정도 걸리는 산책길", "8시간 이상 자는 법", "8시간 이상 푹 자는 법", "5분 안에 방 정리하는 법", "20분 이내로 다녀오는 여행", "5분 안에 영어 회화", "30분 정도 쉬면서 듣는 음악", "1시간 넘게 걷는 사람들"}) { SAME(w(std::string("유튜브에서 ") + s + " 틀어 줘"), "0~0"); SAME(yt::withoutLength(s), s); }
+    SAME(w("유튜브에서 요가 10분 이내로 틀어 줘"), "0~600"); SAME(w("유튜브에서 빵 만드는 법 10분 정도로 찾아 줘"), "450~840"); SAME(w("유튜브에서 30분 이상 빗소리 틀고 소리는 줄여 줘"), "1800~0"); SAME(w("10분 정도 되는 요가"), "450~840"); SAME(w("6분 안 넘는 빵 만드는 법"), "0~360"); SAME(w("10분짜리 잠드는 음악"), "450~840"); SAME(w("5분 안에 잠드는 10분짜리 음악"), "450~840");
+    SAME(yt::withoutLength("5분 안에 잠드는 10분짜리 음악"), "5분 안에 잠드는 음악"); SAME(yt::withoutLength("요가 10분 이내로"), "요가"); SAME(yt::withoutLength("10분 정도 되는 요가"), "요가"); SAME(yt::withoutLength("30분 이상 빗소리"), "빗소리"); SAME(yt::withoutLength("6분 안 넘는 빵 만드는 법"), "빵 만드는 법");
     // 길이를 말했으면 유튜브의 길이 거르개를 쓰고, 찾을 말에서 길이를 뺀다
     auto f = [](const std::string& s) { const std::string x = yt::lengthFilter(yt::want(s)); return x.empty() ? std::string("-") : x.substr(8, 2); };
     SAME(f("10분 이내 정리"), "Aw"); SAME(f("5분 안에 끝나는 체조"), "AQ"); SAME(f("3분짜리 노래"), "AQ"); SAME(f("10분짜리 요가"), "Aw"); SAME(f("30분 넘는 빗소리"), "Ag"); SAME(f("40분짜리 음악"), "Ag"); SAME(f("15분 넘는 강의"), "-"); SAME(f("3분 카레 만들기"), "-"); SAME(f("노래"), "-");
@@ -272,6 +276,9 @@ static void executor() {
     {   // 길이를 말한 부탁: 거르개를 붙이고 길이를 뺀 말로 찾는다
         Rig r; CHECK(r.go("5분 안에 끝나는 노래", "유튜브에서 5분 안에 끝나는 노래 틀어 줘").fail == Failure::None); SAME(r.eyes->opened[0], yt::searchUrl("노래") + "&sp=EgIYAQ%253D%253D"); CHECK(has(r.sent[0], "부탁: 유튜브에서 5분 안에 끝나는 노래"));
     }
+    {   // 길이가 아닌 시간: 찾을 말을 그대로 두고, 제목이 같은 긴 영상을 후보에서 빼지 않는다
+        Rig r; r.eyes->results = item(1, "5분 안에 잠드는 음악 3시간 0분 0초", "가"); r.go("5분 안에 잠드는 음악", "유튜브에서 5분 안에 잠드는 음악 틀어 줘"); SAME(r.eyes->opened[0], yt::searchUrl("5분 안에 잠드는 음악")); CHECK(r.sent.size() == 1 && has(r.sent[0], "1. 5분 안에 잠드는 음악"));
+    }
     auto many = [](Rig& r) { for (int i = 7; i <= 16; ++i) for (const Node& n : item(i, "노래 " + std::to_string(i) + " 3분 " + std::to_string(10 + i) + "초", "가수" + std::to_string(i))) r.eyes->results.push_back(n); };
     for (const size_t early : {size_t{0}, size_t{1}, size_t{7}}) {  // 가려져 목록이 서면 알리고, 보이면 같은 화면을 이어서 읽는다. 검색을 다시 열지 않는다
         Rig r; many(r); std::set<std::string> lines; auto e = r.eyes;
@@ -325,6 +332,15 @@ static void words() {
     // 모델 없이 알아듣는 꼴
     SAME(dot::quickTube("유튜브에서 여름 노래 틀어 줘"), "여름 노래"); SAME(dot::quickTube("크롬으로 유튜브에서 여름 노래 좀 틀어줘!"), "크롬 > 여름 노래"); SAME(dot::quickTube("YouTube에서 summer song 재생해 줘"), "summer song"); SAME(dot::quickTube("유튜브에서 10분짜리 요가 찾아서 틀어줘"), "10분짜리 요가");
     for (const char* s : {"유튜브 틀어 줘", "유튜브 뮤직에서 노래 틀어 줘", "유튜브에서 아까 그거 틀어 줘", "유튜브에서 바다 방송 채널 노래 틀어 줘", "유튜브에서 노래 틀고 볼륨 줄여 줘", "유튜브에서 볼륨 줄이고 여름 노래 틀어 줘", "노래 틀어 줘", "유튜브에서 노래 찾아 줘", "유튜브에서 다른 거 틀어 줘", "유튜브에서 노래 틀어 줄래?", "유튜브에서 틀어 줘"}) SAME(dot::quickTube(s), "");
+    // 브라우저는 끝에 붙여도 나눈다
+    for (const char* s : {"유튜브에서 여름 노래 엣지로 틀어 줘", "유튜브에서 여름 노래 좀 엣지에서 틀어 줘", "유튜브에서 여름 노래 edge로 하나 틀어 줘"}) CHECK(yt::browserKey(pc::tubeOf(dot::quickTube(s)).browser) == "edge" && pc::tubeOf(dot::quickTube(s)).query == "여름 노래");
+    SAME(dot::quickTube("유튜브에서 여름 노래 크롬으로 틀어 줘"), "크롬 > 여름 노래"); SAME(dot::quickTube("유튜브에서 바다 방송 채널 영상 엣지로 틀어 줘"), "엣지 > 바다 방송 > 바다 방송"); SAME(dot::quickTube("유튜브에서 크롬 단축키 강의 틀어 줘"), "크롬 단축키 강의");
+    // 틀기를 꾸미는 말(때, 소리, 화면, 횟수, 빠르기, 브라우저)이 있으면 결정 호출에 맡긴다
+    for (const char* k : {"30분 뒤에", "한 시간 후에", "7시에", "일곱 시 반에", "내일 아침에", "나중에", "이따가", "자기 전에", "밥 다 되면", "5분 안에", "볼륨 20으로", "소리 작게", "조용히", "음소거로", "전체 화면으로", "화면 꽉 차게", "두 번", "3번", "반복해서", "계속", "30분 동안", "10분만", "1.5배속으로", "두 배로", "천천히", "자막 켜서", "광고 없이", "처음부터", "거실 TV에서", "거실 스피커로", "크롬 브라우저로"}) for (const std::string& s : {"유튜브에서 여름 노래 " + std::string(k) + " 틀어 줘", "유튜브에서 여름 노래 " + std::string(k) + " 좀 틀어줘", "유튜브에서 바다 방송 채널 영상 " + std::string(k) + " 틀어 줘"}) SAME(dot::quickTube(s), "");
+    for (const char* k : {"30분 뒤에", "7시에", "내일 아침에", "나중에", "볼륨 20으로", "음소거로", "전체 화면으로", "두 번", "반복해서", "2배속으로", "30분 동안", "엣지로", "크롬에서", "1080p로", "시크릿 모드로", "엣지 브라우저로"}) SAME(dot::quickTube("유튜브에서 " + std::string(k) + " 여름 노래 틀어 줘"), "");
+    SAME(dot::quickTube("크롬으로 유튜브에서 여름 노래 엣지로 틀어 줘"), "");
+    // 찾을 말뿐이면 그대로 모델 없이 한다
+    for (const char* s : {"빵 굽는 법 영상", "비 오는 날 듣는 피아노", "세 시간 넘는 빗소리", "10분짜리 요가", "요가 10분짜리로", "10분 이내로 끝나는 방 정리", "다시 만난 바다", "바다의 시작", "거리에서", "유모레스크 연주", "눈 피로 푸는 운동 5분짜리로", "영어로 듣는 동화", "자동차 세차", "흔한 시 낭송", "summer song 2", "5분 안에 잠드는 음악"}) SAME(dot::quickTube("유튜브에서 " + std::string(s) + " 틀어 줘"), s);
     // 채널만 말했다
     for (const char* s : {"유튜브에서 바다 방송 채널에 있는 영상 하나 틀어 줘", "유튜브에서 바다 방송 채널 영상 틀어줘", "유튜브에서 바다 방송 채널에서 아무거나 하나 틀어 줘", "유튜브에서 바다 방송 채널 거 아무거나 틀어", "유튜브에서 바다 방송 채널의 아무 영상이나 재생해 줘", "유튜브에서 바다 방송 채널 좀 틀어 줘"}) SAME(dot::quickTube(s), "바다 방송 > 바다 방송");
     SAME(dot::quickTube("엣지로 유튜브에서 바다 방송 채널 영상 하나 틀어 줘"), "엣지 > 바다 방송 > 바다 방송");
@@ -354,6 +370,16 @@ static void app() {
             (void)r; CHECK(a.eyes->opened.size() == 2); CHECK(a.model.notes.size() == (quick ? 1u : 2u)); CHECK(a.last().why.find("승인") == std::string::npos);
         }
         App b; b.eyes->sound = [](long long) { return std::vector<yt::Session>{{"Chrome", "노래 3", true, 193}}; }; SAME(b.say(".유튜브에서 가수3 채널 영상 하나 틀어 줘", {"1"}).text, "유튜브에서 가수3 채널 영상을 틀었어.");
+    }
+    {   // 브라우저를 어디에 말해도 그 브라우저로 열고, 찾을 말에는 넣지 않는다
+        struct Case { const char *say, *plan, *want; };
+        for (const Case& c : std::initializer_list<Case>{{".엣지로 유튜브에서 여름 노래 틀어 줘", "", "edge"}, {".유튜브에서 여름 노래 엣지로 틀어 줘", "", "edge"}, {".유튜브에서 엣지로 여름 노래 틀어 줘", "youtube.play|edge > 여름 노래", "edge"}, {".유튜브에서 여름 노래 크롬에서 틀어 줘", "", "chrome"}}) {
+            App a; a.eyes->def = std::string(c.want) == "edge" ? "chrome" : "edge"; const std::string plan = c.plan; a.say(c.say, plan.empty() ? std::vector<std::string>{"0"} : std::vector<std::string>{plan, "0"});
+            CHECK(a.eyes->with == std::vector<std::string>{c.want}); CHECK(a.eyes->opened == std::vector<std::string>{yt::searchUrl("여름 노래")});
+        }
+    }
+    for (const char* k : {"30분 뒤에", "7시에", "내일 아침에", "나중에"}) {  // 때를 말하면 바로 열지 않는다
+        App a; const ChatResult r = a.say(".유튜브에서 여름 노래 " + std::string(k) + " 틀어 줘", {"none|때를 정해서 트는 건 아직 못 해|"}); CHECK(a.eyes->opened.empty() && a.ctx.tasks.list().empty()); CHECK(!has(r.text, "틀었어"));
     }
     {   // 안 됐을 때는 어디까지 했는지 한 번만 말한다
         App a; const ChatResult r = a.say(".유튜브에서 여름 노래 틀어 줘", {"0"}); SAME(r.text, yt::kNotPicked); CHECK(a.last().status == pc::Status::Failed);

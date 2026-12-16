@@ -1,6 +1,8 @@
 #pragma once
 // `.` 명령(Issue #131 §1). 판별(§1-1), 음성 앞 `.` 지우기(§1-3), 모델 없이 알아듣는 짧은 명령과 결정 호출의 고정 답 형식 검사(§1-4).
 // 실행 여부와 승인은 tasks.hpp(TaskBook::propose)가 정한다. 이 파일은 글만 다룬다.
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "tasks.hpp"
@@ -123,8 +125,28 @@ inline std::string onlyChannel(const std::string& s) {
     return name;
 }
 
-// "유튜브에서 ○○ 틀어 줘", "크롬으로 유튜브에서 ○○ 틀어 줘": 찾을 말이 글에 그대로 있는 꼴이면 모델 없이 정한다(#139 §4-1). 아니면 빈 글.
-// 앞 대화를 가리키거나, 채널·목록처럼 나눠 적어야 하거나, 여러 일을 시킨 말은 결정 호출에 맡긴다
+inline bool lengthBy(const std::string& w) { for (const char* t : {"짜리로", "이내로", "이하로", "이상으로", "미만으로", "안으로", "길이로", "정도로"}) if (endsWith(w, t)) return true; return false; }  // "10분짜리로"
+// 찾을 말 말고 틀기를 꾸미는 말(때, 소리, 화면, 횟수, 빠르기, 어디서)이 섞였는가. 낱말 부류와, 동사 바로 앞에서 꾸미는 말의 어미·조사로 본다.
+// shortcut: 노래 제목에 우연히 걸리면 결정 호출이 한 번 더 들 뿐이다. 잦으면 부류를 줄인다
+inline bool tuned(const std::string& s) {
+    static const std::regex amount(R"((?:^| )(?:[\d.]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두) ?(?:시(?!간)|번|배|(?:초|분|시간|일|주일?|달|곡) ?(?:뒤|후|있다|동안|만(?: |$))))");
+    static const std::regex how(R"((?:^| )(?:나중|이따|내일|모레|글피|오전|오후|자정|정오|크게|작게|계속|연속|연달아|자동(?!차))|(?:새벽|아침|점심|저녁|밤|주말|요일)에|끝나면|볼륨|음량|음소거|무음|조용히|소리 ?(?:크|작|키|줄|높|낮|켜|끄|꺼|없)|소리(?:를|는) |전체 ?화면|화면 ?꽉|배속|빠르게|느리게|천천히|반복|랜덤|셔플|순서대로|처음부터|끝까지|자막|화질|없이|빼고)");
+    static const std::regex device(R"((?:tv|티비|텔레비전|폰|스피커|모니터|패드|태블릿)에서$)");
+    const std::string low = pc::lowerAscii(s);
+    if (std::regex_search(low, amount) || std::regex_search(low, how) || std::regex_search(low, device)) return true;
+    std::stringstream ss(low); std::string w, last;
+    while (ss >> w) {
+        last = w;
+        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) if (w == n + "에서" || w == n + "로" || w == n + "으로") return true;
+        if (endsWith(w, "로") && (digits(w.substr(0, 1)) || endsWith(w, "모드로") || endsWith(w, "브라우저로")) && !lengthBy(w)) return true;  // "1080p로"
+    }
+    if (endsWith(last, "로") && !lengthBy(last)) return true;
+    for (const char* t : {"에", "게", "히", "면", "만", "번", "씩", "뒤", "후", "때", "동안", "까지", "부터", "해서", "어서"}) if (endsWith(last, t)) return true;
+    return false;
+}
+
+// "유튜브에서 ○○ 틀어 줘", "크롬으로 유튜브에서 ○○ 틀어 줘", "유튜브에서 ○○ 크롬으로 틀어 줘": 찾을 말이 글에 그대로 있는 꼴이면 모델 없이 정한다(#139 §4-1). 아니면 빈 글.
+// 앞 대화를 가리키거나, 채널·목록처럼 나눠 적어야 하거나, 여러 일을 시켰거나, 틀기를 꾸미는 말이 있으면 결정 호출에 맡긴다
 inline std::string quickTube(const std::string& body) {
     std::string s = trim(body), low = pc::lowerAscii(s), who;
     while (!s.empty() && std::string(".!~").find(s.back()) != std::string::npos) s.pop_back();
@@ -135,7 +157,9 @@ inline std::string quickTube(const std::string& body) {
     s = trim(s.substr(at)); bool play = false;
     for (const std::string t : {"틀어 주세요", "틀어주세요", "틀어 줄래", "틀어줄래", "틀어 줘", "틀어줘", "재생해 줘", "재생해줘", "재생해", "재생", "들려 줘", "들려줘", "틀어 봐", "틀어봐", "틀어"}) if (!play && s.size() > t.size() && endsWith(s, " " + t)) { s = trim(s.substr(0, s.size() - t.size())); play = true; }
     if (!play) return {};
-    for (bool cut = true; cut;) { cut = false; for (const std::string t : {" 좀", " 하나", " 하나만", " 찾아서", " 검색해서", " 골라서"}) if (endsWith(s, t)) { s = trim(s.substr(0, s.size() - t.size())); cut = true; } }
+    for (bool cut = true; cut;) { cut = false; for (const std::string t : {" 좀", " 하나", " 하나만", " 찾아서", " 검색해서", " 골라서"}) if (endsWith(s, t)) { s = trim(s.substr(0, s.size() - t.size())); cut = true; }
+        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"으로", "로", "에서"}) if (const std::string t = " " + n + j; who.empty() && endsWith(pc::lowerAscii(s), t)) { who = n; s = trim(s.substr(0, s.size() - t.size())); cut = true; } }
+    if (tuned(s)) return {};
     const std::string channel = onlyChannel(s); if (!channel.empty()) s = channel;
     for (const char* k : {"그거", "그걸", "그 ", "이거", "이걸", "저거", "아까", "방금", "위에", "다른", "딴", "채널", "목록", "구독", "쇼츠", "라이브", "실시간", "생방송", "말고", "번째", "거기", "창", "탭"}) if (s.find(k) != std::string::npos) return {};
     return s.empty() ? s : (who.empty() ? "" : who + " > ") + s + (channel.empty() ? "" : " > " + channel);

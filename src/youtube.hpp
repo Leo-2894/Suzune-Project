@@ -110,16 +110,33 @@ inline std::vector<Video> videos(const std::vector<Node>& nodes) {
 }
 
 // ---- 거르기 ----
-// 사용자가 말한 길이 조건. 분명한 꼴만 코드로 거른다: "30분 이상·넘는", "5분 이내·이하·안에", "10분짜리·정도"(3/4 ~ 1.4배). 그 밖의 말은 모델이 부탁 글을 보고 고른다
+// 사용자가 말한 길이 조건. 분명한 꼴만 코드로 거른다: "30분 이상·넘는", "5분 이내·이하·안에 끝나는", "10분짜리·정도"(3/4 ~ 1.4배). 그 밖의 말은 모델이 부탁 글을 보고 고른다
 inline const std::regex& lengthWords() {
     static const std::regex re(R"((?:(\d{1,2}|한|두|세) ?시간)? ?(?:(\d{1,3}) ?분)? ?(이상|넘는|넘게|넘은|초과|이하|이내|미만|안쪽|안에|안으로|안 ?넘는|안 ?되는|보다 짧|보다 긴|짜리|정도|쯤|길이))");
     return re;
+}
+// 그 시간이 영상 길이인가. after 는 바로 뒤의 글이다. "넘는·짜리"는 뒤의 이름을 꾸미니 길이다. "안에·정도·이상"은 "5분 안에 잠드는"처럼 내용의 시간일 수 있어서, 길이를 뜻하는 말이 잇거나 부탁이 거기서 끝날 때만 길이로 본다
+// shortcut: "10분 이내 빵 만드는 법"처럼 어느 쪽인지 모르는 말은 길이로 보지 않는다. 찾을 말에 그대로 남고 모델이 부탁 글을 보고 고른다
+inline bool isLength(const std::string& kind, const std::string& after) {
+    auto any = [](const std::string& s, std::initializer_list<const char*> ks, bool whole) { return std::any_of(ks.begin(), ks.end(), [&](const char* k) { return whole ? s == k : s.rfind(k, 0) == 0; }); };
+    if (!any(kind, {"이상", "초과", "이하", "이내", "미만", "안쪽", "정도", "쯤", "넘게", "안에", "안으로", "보다 짧"}, true) || any(after, {"의 ", "인 ", "은 "}, false)) return true;
+    const bool adverb = any(kind, {"넘게", "안에", "안으로", "보다 짧"}, true) || any(after, {"로", "으로", "에"}, false);
+    std::stringstream ss(after); std::string w;
+    if (!after.empty() && after[0] != ' ') ss >> w;  // 붙은 조사
+    for (bool first = true; ss >> w; first = false) {
+        if (first && any(w, {"끝나는", "되는", "이어지는", "계속되는", "재생되는"}, true)) return true;
+        if (any(w, {"틀어", "틀고", "재생", "들려", "찾아", "골라", "보여"}, false)) return true;
+        if (any(w, {"영상", "동영상", "영상을", "영상으로", "하나", "하나만", "좀", "거", "걸로"}, true)) continue;
+        if (adverb) return false;
+        for (const std::string t : {"는", "하기", "들기"}) if (w.size() >= t.size() && w.compare(w.size() - t.size(), t.size(), t) == 0) return false;
+    }
+    return true;
 }
 inline Want want(const std::string& ask) {
     Want w;
     for (std::sregex_iterator it(ask.begin(), ask.end(), lengthWords()), end; it != end; ++it) {
         const std::smatch& m = *it;
-        if (!m[1].matched && !m[2].matched) continue;
+        if ((!m[1].matched && !m[2].matched) || !isLength(m[3], m.suffix())) continue;
         const std::string h = m[1], k = m[3];
         const int sec = (h.empty() ? 0 : h == "한" ? 1 : h == "두" ? 2 : h == "세" ? 3 : std::stoi(h)) * 3600 + (m[2].matched ? std::stoi(m[2]) * 60 : 0);
         if (!sec) continue;
@@ -138,11 +155,11 @@ inline std::string lengthFilter(const Want& w) {
 }
 // 거르개를 쓸 때는 찾을 말에서 길이를 뺀다. "10분 이내로 끝나는 방 정리"로 찾으면 "10분"만 맞는 영상이 온다
 inline std::string withoutLength(const std::string& query) {
-    static const std::regex tail(R"(^(?:으로|로)?(?: ?끝나는)? ?)");
+    static const std::regex tail(R"(^(?:으로|로|의|인|은)?(?: ?(?:끝나는|되는|이어지는|계속되는|재생되는)(?= |$))? ?)");
     std::string out, rest = query; std::smatch m;
     while (std::regex_search(rest, m, lengthWords())) {
         const std::string after = m.suffix();
-        if (m[1].matched || m[2].matched) { out += m.prefix().str() + " "; rest = std::regex_replace(after, tail, "", std::regex_constants::format_first_only); }
+        if ((m[1].matched || m[2].matched) && isLength(m[3], after)) { out += m.prefix().str() + " "; rest = std::regex_replace(after, tail, "", std::regex_constants::format_first_only); }
         else { out += m.prefix().str() + m.str(); rest = after; }
     }
     out = clean(out + rest);
