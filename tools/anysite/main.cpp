@@ -23,10 +23,11 @@ static int guardTest() {
     for (const std::string name : {"chrome", "edge"}) for (const int gap : {30, 120}) {  // 실제 사람처럼 이어서 치는 동안 몇 글자가 사이트에 닿는가. CI 에는 장치가 없어 만든 입력을 장치로 본다
         const std::wstring exe = browserExe(name); if (exe.empty()) continue;
         std::atomic<int> got{0}; site::Local shop; shop.start([&](const std::string& p, const std::string&) { site::Local::Reply r; if (p.rfind("/key", 0) == 0) ++got; else r.body = "<!doctype html><title>t</title><input id=q autofocus><script>q.focus();q.oninput=()=>fetch('/key')</script>"; return r; });
-        Browser b(exe, 900 + gap + (name == "edge")); b.open("http://127.0.0.1:" + std::to_string(shop.port) + "/"); Sleep(5000); HWND h = nullptr; for (HWND x : b.windows()) if (!(GetWindowLongW(x, GWL_STYLE) & WS_POPUP)) h = x;
-        if (h) { ShowWindow(h, SW_MINIMIZE); ShowWindow(h, SW_RESTORE); SetForegroundWindow(h); } Sleep(1000); tap(); Sleep(700); const int before = got;  // 감시 전 한 글자: 글자가 정말 닿는 자리인지
-        guard::InputWatch w(true); w.cut([&b] { killWindows(b); }); const long long t0 = GetTickCount64(); long long gone = -1; int sent = 0;
-        for (int i = 0; i < 40; ++i) { if (gone < 0 || i < 3) { tap(); ++sent; } const long long until = GetTickCount64() + gap; while (static_cast<long long>(GetTickCount64()) < until) { if (gone < 0 && b.windows().empty()) gone = GetTickCount64() - t0; Sleep(2); } }
+        Browser b(exe, 900 + gap + (name == "edge")); site::WinTab tab; tab.openWith = [&](const std::string& u) { return b.open(u); }; site::Page p; const bool opened = tab.open("http://127.0.0.1:" + std::to_string(shop.port) + "/"); bool typed = false;
+        for (int i = 0; opened && !typed && i < 20; ++i) { Sleep(300); if (tab.read(p) != site::See::Ok) continue; for (size_t k = 0; k < p.nodes.size() && !typed; ++k) if (p.nodes[k].kind == site::Kind::Edit) typed = tab.write(k, "x"); }  // 실제 시험처럼 칸에 쓰면 브라우저가 앞으로 나오고 초점이 그 칸에 남는다
+        Sleep(700); got = 0; tap(); Sleep(700); const int before = got;  // 감시 전 한 글자: 글자가 정말 닿는 자리인지
+        guard::InputWatch w(true); w.cut([&b] { killWindows(b); }); const auto t0 = Clock::now(); long long gone = -1; int sent = 0;
+        for (int i = 0; i < 40; ++i) { if (gone < 0 || i < 3) { tap(); ++sent; } const long long until = GetTickCount64() + gap; while (static_cast<long long>(GetTickCount64()) < until) { if (gone < 0 && b.windows().empty()) gone = since(t0); Sleep(2); } }
         Sleep(500); const int after = got - before; w.cut({});
         check(before == 1 && w.tripped() && gone >= 0 && gone < 1000, name + ", 글쇠 사이 " + std::to_string(gap) + "ms: 첫 글쇠부터 창이 없어질 때까지 " + std::to_string(gone) + "ms, 그동안 친 것 " + std::to_string(sent) + ", 사이트에 닿은 글자 " + std::to_string(after) + " (감시 전 확인 " + std::to_string(before) + ")");
         check(b.close(), name + " 프로세스와 프로필이 남지 않음");
