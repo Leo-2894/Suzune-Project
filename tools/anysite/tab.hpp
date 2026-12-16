@@ -9,6 +9,7 @@
 // 5. 읽을 때마다 그 번호의 탭이 골라져 있는지 먼저 본다. 아니면 문서를 건드리지 않는다.
 // 6. 탭 줄을 본 때와 문서를 잡은 때 사이에 탭이 두 번 바뀌면 남의 문서를 잡을 수 있다(CI 의 크롬에서 0.035초마다 바꿔 실제로 생겼다). 그래서 읽기 전에 "우리 탭이 골라짐 → 지금 문서가 잡은 그 문서 → 우리 탭이 골라짐"을
 //    0.02초 간격으로 세 번 맞춰 본 뒤에만 읽는다. 잡은 문서는 바뀌지 않으므로, 그 뒤에 탭을 바꿔도 우리 것만 읽힌다.
+// 7. 크롬은 뒤로 간 탭의 문서를 창 바로 아래에 잠시 남긴다. 그래서 처음 확인한 본문 자리에 있는 문서만 본다. 번역 풍선 같은 것에도 탭이 있어, 본문과 같은 가지의 탭만 탭 줄로 본다.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -178,7 +179,7 @@ protected:
         }
         return false;
     }
-    struct Tab { std::string id; bool on = false; ComPtr<IUIAutomationElement> el; };
+    struct Tab { std::string id; int branch = -1; bool on = false; ComPtr<IUIAutomationElement> el; };
     struct Doc { std::string pane; ComPtr<IUIAutomationElement> el, in; };
     struct Shape { std::vector<Tab> tabs; std::vector<Doc> docs; };
 
@@ -206,18 +207,19 @@ protected:
         Shape out; ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationCacheRequest> c; ComPtr<IUIAutomationCondition> any; const long long from = ms(); ++looks;
         if (!ready() || FAILED(ua_->ElementFromHandle(h, &root)) || !root || FAILED(ua_->CreateCacheRequest(&c)) || FAILED(ua_->get_ControlViewCondition(&any))) return out;
         c->AddProperty(UIA_ControlTypePropertyId); c->AddProperty(UIA_RuntimeIdPropertyId); c->AddProperty(UIA_SelectionItemIsSelectedPropertyId);
-        std::vector<ComPtr<IUIAutomationElement>> todo{root};
+        std::vector<ComPtr<IUIAutomationElement>> todo{root}; std::vector<int> branch{-1}; int body = -1;  // branch: 창 바로 아래 몇째 가지인가
         for (size_t at = 0; at < todo.size() && at < 1500; ++at) {
             ComPtr<IUIAutomationElementArray> kids; int n = 0; if (FAILED(todo[at]->FindAllBuildCache(TreeScope_Children, any.Get(), c.Get(), &kids)) || !kids) continue;
             kids->get_Length(&n);
             for (int i = 0; i < n; ++i) {
                 ComPtr<IUIAutomationElement> e; if (FAILED(kids->GetElement(i, &e)) || !e) continue;
-                const long t = number(e.Get(), UIA_ControlTypePropertyId);
-                if (t == UIA_DocumentControlTypeId) out.docs.push_back({idOf(todo[at].Get()), e, todo[at]});
-                else if (t == UIA_TabItemControlTypeId) out.tabs.push_back({idOf(e.Get()), number(e.Get(), UIA_SelectionItemIsSelectedPropertyId) != 0, e});
-                else todo.push_back(e);
+                const long t = number(e.Get(), UIA_ControlTypePropertyId); const int b = at ? branch[at] : i;
+                if (t == UIA_DocumentControlTypeId) { if (!at) continue; body = b; out.docs.push_back({idOf(todo[at].Get()), e, todo[at]}); }
+                else if (t == UIA_TabItemControlTypeId) out.tabs.push_back({idOf(e.Get()), b, number(e.Get(), UIA_SelectionItemIsSelectedPropertyId) != 0, e});
+                else { todo.push_back(e); branch.push_back(b); }
             }
         }
+        out.tabs.erase(std::remove_if(out.tabs.begin(), out.tabs.end(), [&](const Tab& t) { return t.branch != body; }), out.tabs.end());
         lookMs += ms() - from; return out;
     }
     ComPtr<IUIAutomationElement> exact(HWND h, const std::string& url) {  // 주소가 정확히 같은 문서. 다른 문서의 주소는 돌려받지 않는다
@@ -251,8 +253,7 @@ protected:
         }
         tab_ = us->el; const Doc* hit = nullptr; int n = 0;
         for (const Doc& x : s.docs) if (x.pane == pane_) { hit = &x; ++n; }
-        if (!n && s.docs.size() == 1) { hit = &s.docs[0]; n = 1; }  // 본문 자리의 번호가 바뀌었어도 문서가 하나뿐이면 골라진 탭의 것이다
-        if (n != 1) return See::Wait;                                // 나눠 보기나 옆 칸 때문에 어느 것인지 모르면 읽지 않는다
+        if (n != 1) return See::Wait;                                // 본문 자리에 문서가 없거나 어느 것인지 모르면 읽지 않는다
         BOOL off = TRUE; if (FAILED(hit->el->get_CurrentIsOffscreen(&off)) || off || !selected()) return See::Wait;  // 지금 보이는 문서이고, 그때도 우리 탭이 골라져 있어야 한다
         const std::string id = idOf(hit->el.Get()); if (id.empty()) return See::Wait;
         for (int k = 0; k < confirm; ++k) { if (k) nap(20); if (!selected() || docIn(hit->in.Get()) != id || !selected()) { ++caught; return See::Wait; } }
