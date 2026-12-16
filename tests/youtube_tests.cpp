@@ -29,7 +29,8 @@ struct FakeEyes : yt::Eyes {
     std::function<yt::Press(long long)> skipper; bool leaveOnSkip = false;
     int skips = 0, plays = 0, pauses = 0; bool loudBefore = false;
     FakeEyes() { for (int i = 1; i <= 6; ++i) for (const Node& n : item(i, "노래 " + std::to_string(i) + " 3분 " + std::to_string(10 + i) + "초", "가수" + std::to_string(i))) results.push_back(n); sound = [](long long) { return std::vector<yt::Session>{{"Chrome", "노래 1", true, 191}}; }; }
-    bool play(const std::string&) override { ++plays; return true; }
+    bool play(const std::string&) override { ++plays; return now - openedAt >= playAfter; }
+    long long playAfter = 0;  // playAfter: 재생 단추가 나타나는 때
     std::string defaultBrowser() override { return def; }
     bool installed(const std::string& b) override { return b != "whale"; }
     bool open(const std::string& u, const std::string&) override { opened.push_back(u); openedAt = now; tabs = {{"new" + std::to_string(opened.size()), redirect.empty() ? u : redirect}}; return true; }
@@ -225,6 +226,9 @@ static void executor() {
         SAME(r.go("노래").say, yt::kNotSeen); CHECK(e->plays == 1);
         e->now = 0; e->openedAt = 0; e->opened.clear(); e->plays = 0; e->sound = [p = e.get()](long long) { return std::vector<yt::Session>{{"Chrome", "노래 1", p->plays > 0, 191}}; };
         CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays == 1);
+        e->now = 0; e->openedAt = 0; e->opened.clear(); e->plays = 0; e->playAfter = 4000;  // 단추가 늦게 나타나면 다시 본다
+        e->sound = [p = e.get()](long long t) { return std::vector<yt::Session>{{"Chrome", "노래 1", p->plays > 0 && t >= p->playAfter, 191}}; };
+        CHECK(r.go("노래").fail == Failure::None); CHECK(e->plays > 1);
     }
     {   // 앱이 앞에서 튼 영상이 나오고 있으면 다음 것을 열기 전에 멈춘다. 남의 재생은 그대로 둔다
         Rig r; r.go("노래"); CHECK(r.eyes->pauses == 0); r.answer = "2"; r.go("노래"); CHECK(r.eyes->pauses == 1);

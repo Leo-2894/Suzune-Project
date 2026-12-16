@@ -388,9 +388,9 @@ private:
                 if (done.size() < 3 && !done.count(name)) if (const Press p = eyes->skip(r.doc); p != Press::None) { done.insert(name); trace.skips += p == Press::Done; skipped = true; }  // 같은 광고에서 한 번, 모두 세 번까지
             } else {
                 r.job.show("재생을 확인하는 중이야");
-                if (!x.playing && !tried && now - t0 > 5000) {  // 자동 재생이 막혔으면 재생 단추를 한 번만 누른다
+                if (!x.playing && !tried && now - t0 > 2000) {  // 자동 재생이 막혔으면 재생 단추를 한 번만 누른다
                     if (const char* why = blocked({}, eyes->nodes(r.doc))) return bad(std::string("영상은 열었는데 틀지 못했어. ") + why);
-                    tried = true; trace.pressed = eyes->play(r.doc);
+                    tried = trace.pressed = eyes->play(r.doc);  // 단추가 아직 없으면 다음에 다시 본다
                 }
             }
         } while (r.job.nap(500));
