@@ -125,23 +125,28 @@ inline std::string onlyChannel(const std::string& s) {
     return name;
 }
 
-inline bool lengthBy(const std::string& w) { for (const char* t : {"짜리로", "이내로", "이하로", "이상으로", "미만으로", "안으로", "길이로", "정도로"}) if (endsWith(w, t)) return true; return false; }  // "10분짜리로"
-// 찾을 말 말고 틀기를 꾸미는 말(때, 소리, 화면, 횟수, 빠르기, 어디서)이 섞였는가. 낱말 부류와, 동사 바로 앞에서 꾸미는 말의 어미·조사로 본다.
-// shortcut: 노래 제목에 우연히 걸리면 결정 호출이 한 번 더 들 뿐이다. 잦으면 부류를 줄인다
+// 찾을 말 말고 틀기를 꾸미는 말(때, 기기, 소리, 화면, 횟수, 빠르기, 어디부터)이 섞였는가. 어디에 있든 조사·어미와 때의 꼴로 넓게 보고, 애매하면 그렇다고 본다.
+// 바로 뒤에 "듣는"처럼 이름을 꾸미는 말이 오는 "~로"만 찾을 말로 본다("영어로 듣는 동화").
+// shortcut: 찾을 말이 우연히 걸리면 결정 호출이 한 번 더 들 뿐이다("라면 끓이는 법"). 조사 없이 끝나는 처음 보는 말은 모른다. 그런 말이 새면 꼴을 보탠다
 inline bool tuned(const std::string& s) {
-    static const std::regex amount(R"((?:^| )(?:[\d.]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두) ?(?:시(?!간)|번|배|(?:초|분|시간|일|주일?|달|곡) ?(?:뒤|후|있다|동안|만(?: |$))))");
-    static const std::regex how(R"((?:^| )(?:나중|이따|내일|모레|글피|오전|오후|자정|정오|크게|작게|계속|연속|연달아|자동(?!차))|(?:새벽|아침|점심|저녁|밤|주말|요일)에|끝나면|볼륨|음량|음소거|무음|조용히|소리 ?(?:크|작|키|줄|높|낮|켜|끄|꺼|없)|소리(?:를|는) |전체 ?화면|화면 ?꽉|배속|빠르게|느리게|천천히|반복|랜덤|셔플|순서대로|처음부터|끝까지|자막|화질|없이|빼고)");
-    static const std::regex device(R"((?:tv|티비|텔레비전|폰|스피커|모니터|패드|태블릿)에서$)");
-    const std::string low = pc::lowerAscii(s);
-    if (std::regex_search(low, amount) || std::regex_search(low, how) || std::regex_search(low, device)) return true;
-    std::stringstream ss(low); std::string w, last;
-    while (ss >> w) {
-        last = w;
-        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) if (w == n + "에서" || w == n + "로" || w == n + "으로") return true;
-        if (endsWith(w, "로") && (digits(w.substr(0, 1)) || endsWith(w, "모드로") || endsWith(w, "브라우저로")) && !lengthBy(w)) return true;  // "1080p로"
+    // 영상 길이를 말한 꼴("10분짜리로", "1시간 넘는", "5분 안에 끝나는")은 지우고 본다. 남은 수와 단위는 때나 양이다
+    static const std::regex length(R"((?:^| )(?:(?:\d{1,2}|한|두|세) ?시간(?: ?\d{1,3} ?분)?|\d{1,3} ?분) ?(?:(?:넘는|넘은|안 ?넘는|안 ?되는|보다 긴|보다 짧은|짜리|길이)(?:으로|로|의)?(?= |$)|(?:이상|초과|이하|이내|미만)(?:(?:으로|로)$|(?= |$))|(?:이상|이내|이하|미만|안|안쪽|정도|쯤|넘게)(?:에|으로|로)?(?= [^ ]*는(?: |$))))");
+    static const std::regex amount(R"((?:^| )(?:[\d.]+ ?(?:시|분|초|일|주|달|개월|월|곡|번|배|개|편|회|절|%|퍼센트|프로)|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열[^ ]*|스물[^ ]*|스무|서른[^ ]*|마흔[^ ]*|쉰[^ ]*|몇|여러|반) ?(?:시|분|초|번|배|곡|달|주일|바퀴|차례)))");
+    static const std::regex when(R"((?:^| )(?:오늘|내일|모레|글피|이따|나중|새벽|아침|점심|저녁|한밤|밤(?: |$|에|엔|늦)|주말|평일|휴일|[^ ]*요일|자정|정오|정각|오전|오후|출근|퇴근|등교|하교|매일|매주|잠시|잠깐|조만간|즉시|곧 |곧$|(?:다음|이번|전|후|뒤|때|쯤|직전|직후|중|무렵|즈음|시간|있다|있다가)(?: |$)))");
+    static const std::regex how(R"(볼륨|음량|음소거|무음|소리 ?(?:크|작|키|줄|높|낮|켜|끄|꺼|없)|소리(?:를|는) |(?:큰|작은) 소리|화면|풀스크린|배속|천천히|반복|랜덤|셔플|자동(?!차)|자막|화질|모드|브라우저|시크릿|없이|빼고|(?:^| )(?:계속|연속|연달아|쭉|내내|종일)(?: |$))");
+    static const std::regex device(R"((?:사파리|오페라|브레이브|tv|티비|텔레비전|폰|셋|스피커|모니터|패드|태블릿|거실|침실|방|부엌|주방|차|집|회사|사무실)(?:에서|으로|로)$)");
+    const std::string low = std::regex_replace(pc::lowerAscii(s), length, " ");
+    if (std::regex_search(low, amount) || std::regex_search(low, when) || std::regex_search(low, how)) return true;
+    std::vector<std::string> w; { std::stringstream ss(low); for (std::string x; ss >> x;) w.push_back(x); }
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i]; const bool content = i + 1 < w.size() && endsWith(w[i + 1], "는");
+        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"에서", "으로", "로", "에"}) if (x == n + j) return true;
+        if (std::regex_search(x, device) || (endsWith(x, "날") && !content)) return true;                  // "쉬는 날". "비 오는 날 듣는"은 찾을 말이다
+        if (endsWith(x, "로") && (!content || digits(x.substr(0, 1)))) return true;                // "폰으로", "1080p로"
+        if (endsWith(x, "에서") && !i && w.size() > 1 && !content) return true;                     // 맨 앞의 "어디에서"는 트는 곳이다. 끝의 것은 제목일 수 있다("거리에서")
+        if (endsWith(x, "게") && !(x == "있게" && i && w[i - 1] == "수")) return true;             // "크게". "될 수 있게"는 제목이나 내용이다
+        for (const char* t : {"에", "에는", "엔", "히", "면", "만", "마다", "씩", "동안", "까지", "부터", "해서", "어서", "나서", "면서", "대로", "처럼", "쯤", "자마자", "거든", "다가", "도록", "듯", "듯이", "려고", "느라", "니까"}) if (endsWith(x, t)) return true;
     }
-    if (endsWith(last, "로") && !lengthBy(last)) return true;
-    for (const char* t : {"에", "게", "히", "면", "만", "번", "씩", "뒤", "후", "때", "동안", "까지", "부터", "해서", "어서"}) if (endsWith(last, t)) return true;
     return false;
 }
 
@@ -158,9 +163,11 @@ inline std::string quickTube(const std::string& body) {
     for (const std::string t : {"틀어 주세요", "틀어주세요", "틀어 줄래", "틀어줄래", "틀어 줘", "틀어줘", "재생해 줘", "재생해줘", "재생해", "재생", "들려 줘", "들려줘", "틀어 봐", "틀어봐", "틀어"}) if (!play && s.size() > t.size() && endsWith(s, " " + t)) { s = trim(s.substr(0, s.size() - t.size())); play = true; }
     if (!play) return {};
     for (bool cut = true; cut;) { cut = false; for (const std::string t : {" 좀", " 하나", " 하나만", " 찾아서", " 검색해서", " 골라서"}) if (endsWith(s, t)) { s = trim(s.substr(0, s.size() - t.size())); cut = true; }
-        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"으로", "로", "에서"}) if (const std::string t = " " + n + j; who.empty() && endsWith(pc::lowerAscii(s), t)) { who = n; s = trim(s.substr(0, s.size() - t.size())); cut = true; } }
-    if (tuned(s)) return {};
+        for (const auto& names : pc::kBrowsers()) for (const std::string& n : names) for (const char* j : {"으로", "로", "에서"}) if (const std::string t = " " + n + j; who.empty() && endsWith(pc::lowerAscii(s), t)) { who = n; s = trim(s.substr(0, s.size() - t.size())); cut = true;
+            for (const char* k : {"는", "은", "던", " 새", " 내", " 제", " 기본", " 계정", " 프로필", " 구글", " google", " 마이크로소프트", " microsoft", " ms", " 네이버", " naver", " 모질라", " mozilla"}) if (endsWith(pc::lowerAscii(" " + s), k)) return {};  // "구글 크롬으로", "새 크롬으로": 앞말이 브라우저를 꾸민다
+        } }
     const std::string channel = onlyChannel(s); if (!channel.empty()) s = channel;
+    if (tuned(s)) return {};
     for (const char* k : {"그거", "그걸", "그 ", "이거", "이걸", "저거", "아까", "방금", "위에", "다른", "딴", "채널", "목록", "구독", "쇼츠", "라이브", "실시간", "생방송", "말고", "번째", "거기", "창", "탭"}) if (s.find(k) != std::string::npos) return {};
     return s.empty() ? s : (who.empty() ? "" : who + " > ") + s + (channel.empty() ? "" : " > " + channel);
 }
