@@ -6,7 +6,9 @@
 // 2. 주소가 그 값과 "정확히 같은 문서"를 찾아 달라고만 한다. 맞는 것 하나만 돌려받으므로 다른 탭의 주소·제목·글은 우리 쪽에 오지 않는다.
 // 3. 그 창의 탭 줄에서 그때 골라져 있던 탭의 번호(RuntimeId)를 기억한다. 탭의 이름(=제목)은 요청하지도 않는다.
 // 4. 확인되면 그 탭이 부탁한 주소로 옮겨 간다. 탭의 번호는 다른 사이트로 옮겨 가도 그대로다(문서의 번호는 바뀐다).
-// 5. 읽을 때마다 그 번호의 탭이 골라져 있는지 먼저 본다. 아니면 문서를 건드리지 않는다. 문서를 잡은 뒤에는 탭을 바꿔도 잡은 문서(우리 것)만 읽힌다.
+// 5. 읽을 때마다 그 번호의 탭이 골라져 있는지 먼저 본다. 아니면 문서를 건드리지 않는다.
+// 6. 탭 줄을 본 때와 문서를 잡은 때 사이에 탭이 두 번 바뀌면 남의 문서를 잡을 수 있다(CI 의 크롬에서 0.035초마다 바꿔 실제로 생겼다). 그래서 읽기 전에 "우리 탭이 골라짐 → 지금 문서가 잡은 그 문서 → 우리 탭이 골라짐"을
+//    0.02초 간격으로 세 번 맞춰 본 뒤에만 읽는다. 잡은 문서는 바뀌지 않으므로, 그 뒤에 탭을 바꿔도 우리 것만 읽힌다.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -90,6 +92,7 @@ public:
     std::function<bool(const std::string& url)> openWith;                  // 새 탭으로 연다
     std::function<bool(HWND)> mine = [](HWND) { return true; };            // 시험 도구는 자기가 띄운 브라우저만 보게 한 겹 더 막는다
     struct Act { bool done = false, same = false, frontBefore = false, frontAfter = false, input = false; long long ms = 0; } last;  // 마지막 누르기: 시험 브라우저가 맨 앞이었나, 누른 뒤 앞으로 나왔나, 그사이 입력이 생겼나
+    int freshTabs = 0; bool freshInput = false;                             // 우리 탭이 안 골라졌을 때: 누른 뒤 새로 생긴 탭의 수, 그사이 입력
     int frames = 0, looks = 0; long long lookMs = 0;                       // 뺀 다른 사이트의 끼워 넣은 칸, 탭 줄을 본 횟수와 시간
 
     WinTab() { com_ = CoInitializeEx(nullptr, COINIT_MULTITHREADED); }
@@ -115,8 +118,8 @@ public:
     }
     See where(std::string& url) override { ComPtr<IUIAutomationElement> d; const See s = pick(d); if (s == See::Ok) { url = text(d.Get(), UIA_ValueValuePropertyId, false); if (url.empty()) return See::Wait; } return s; }
     See read(Page& p) override {
-        ComPtr<IUIAutomationElement> d, all; ComPtr<IUIAutomationCacheRequest> c; const See s = pick(d); if (s != See::Ok) return s;
-        if (FAILED(ua_->CreateCacheRequest(&c)) || FAILED(c->put_TreeScope(TreeScope_Subtree))) return See::Wait;
+        ComPtr<IUIAutomationElement> d, all; ComPtr<IUIAutomationCacheRequest> c; ComPtr<IUIAutomationCondition> raw; const See s = pick(d); if (s != See::Ok) return s;
+        if (FAILED(ua_->CreateCacheRequest(&c)) || FAILED(c->put_TreeScope(TreeScope_Subtree)) || FAILED(ua_->get_RawViewCondition(&raw)) || FAILED(c->put_TreeFilter(raw.Get()))) return See::Wait;  // 목록 칸 안의 글(가격)은 raw 에만 나온다
         for (PROPERTYID x : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_IsEnabledPropertyId, UIA_BoundingRectanglePropertyId, UIA_AriaRolePropertyId, UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId}) c->AddProperty(x);
         if (FAILED(d->BuildUpdatedCache(c.Get(), &all)) || !all) return See::Wait;
         p = {}; el_.clear(); frames = 0; p.url = text(all.Get(), UIA_ValueValuePropertyId, true); p.title = text(all.Get(), UIA_NamePropertyId, true);
@@ -175,7 +178,7 @@ protected:
         return false;
     }
     struct Tab { std::string id; bool on = false; ComPtr<IUIAutomationElement> el; };
-    struct Doc { std::string pane; ComPtr<IUIAutomationElement> el; };
+    struct Doc { std::string pane; ComPtr<IUIAutomationElement> el, in; };
     struct Shape { std::vector<Tab> tabs; std::vector<Doc> docs; };
 
     bool ready() { if (!ua_ && SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ua_)))) { ua_->put_ConnectionTimeout(3000); ua_->put_TransactionTimeout(8000); } return ua_ != nullptr; }
@@ -209,7 +212,7 @@ protected:
             for (int i = 0; i < n; ++i) {
                 ComPtr<IUIAutomationElement> e; if (FAILED(kids->GetElement(i, &e)) || !e) continue;
                 const long t = number(e.Get(), UIA_ControlTypePropertyId);
-                if (t == UIA_DocumentControlTypeId) out.docs.push_back({idOf(todo[at].Get()), e});
+                if (t == UIA_DocumentControlTypeId) out.docs.push_back({idOf(todo[at].Get()), e, todo[at]});
                 else if (t == UIA_TabItemControlTypeId) out.tabs.push_back({idOf(e.Get()), number(e.Get(), UIA_SelectionItemIsSelectedPropertyId) != 0, e});
                 else todo.push_back(e);
             }
@@ -241,6 +244,7 @@ protected:
         auto us = std::find_if(s.tabs.begin(), s.tabs.end(), [&](const Tab& t) { return t.id == tabId_; });
         if (us == s.tabs.end() || !us->on) {  // 우리가 누른 링크가 새 탭을 열었는가: 누른 지 10초 안, 새 탭이 꼭 하나, 그것이 골라짐, 그사이 사용자 입력이 없거나 주소가 누른 링크와 정확히 같음
             const Tab* fresh = nullptr; int n = 0; for (const Tab& t : s.tabs) if (!before_.count(t.id)) { fresh = &t; ++n; }
+            freshTabs = n; freshInput = tick() != pressTick_;
             if (ms() - pressAt_ < 10000 && n == 1 && fresh->on && (tick() == pressTick_ || (!pressUrl_.empty() && exact(win_, pressUrl_)))) { tab_ = fresh->el; tabId_ = fresh->id; before_.insert(tabId_); return See::Wait; }
             return us == s.tabs.end() ? See::Lost : See::Away;
         }
@@ -249,7 +253,13 @@ protected:
         if (!n && s.docs.size() == 1) { hit = &s.docs[0]; n = 1; }  // 본문 자리의 번호가 바뀌었어도 문서가 하나뿐이면 골라진 탭의 것이다
         if (n != 1) return See::Wait;                                // 나눠 보기나 옆 칸 때문에 어느 것인지 모르면 읽지 않는다
         BOOL off = TRUE; if (FAILED(hit->el->get_CurrentIsOffscreen(&off)) || off || !selected()) return See::Wait;  // 지금 보이는 문서이고, 그때도 우리 탭이 골라져 있어야 한다
+        const std::string id = idOf(hit->el.Get()); if (id.empty()) return See::Wait;
+        for (int k = 0; k < 3; ++k) { if (k) nap(20); if (!selected() || docIn(hit->in.Get()) != id || !selected()) return See::Wait; }
         d = hit->el; return See::Ok;
+    }
+    std::string docIn(IUIAutomationElement* pane) {  // 그 자리에 지금 있는 문서의 번호
+        ComPtr<IUIAutomationCondition> c; ComPtr<IUIAutomationElement> d; VARIANT v; v.vt = VT_I4; v.lVal = UIA_DocumentControlTypeId;
+        return SUCCEEDED(ua_->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &c)) && SUCCEEDED(pane->FindFirst(TreeScope_Children, c.Get(), &d)) && d ? idOf(d.Get()) : std::string();
     }
     void walk(Page& p, IUIAutomationElement* e, int parent, int depth, bool combo) {
         ComPtr<IUIAutomationElementArray> kids; int n = 0; if (depth > 200 || FAILED(e->GetCachedChildren(&kids)) || !kids) return;

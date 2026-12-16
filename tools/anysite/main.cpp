@@ -12,7 +12,7 @@ static int selfTest() {
     for (const std::string name : {"chrome", "edge"}) {
         const std::wstring exe = browserExe(name); if (exe.empty()) { std::printf("[%s] 실패: 브라우저가 없어\n", name.c_str()); ++bad; continue; }
         Browser b(exe, 10 * ++ran), w(exe, 10 * ran + 1); Desk desk;
-        bad += selftest::run(name, [&](const std::string& u) { return b.open(u); }, [&](const std::string& u) { return w.open(u); }, [&] { desk.front(); return GetForegroundWindow(); });
+        bad += selftest::run(name, [&](const std::string& u) { return b.open(u); }, [&](const std::string& u) { return w.open(u); }, [&] { const HWND h = FindWindowW(L"SuzuneYtDesk", nullptr); if (!desk.front()) { ShowWindow(h, SW_MINIMIZE); ShowWindow(h, SW_RESTORE); desk.front(); } return h; });
         if (!b.close() || !w.close()) { std::printf("[%s] 실패: 임시 프로필이나 프로세스가 남았어\n", name.c_str()); ++bad; }
     }
     std::printf("실패 %d\n", bad); return bad ? 1 : 0;

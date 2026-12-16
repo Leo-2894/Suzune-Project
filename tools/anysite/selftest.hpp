@@ -76,15 +76,15 @@ inline int run(const std::string& name, const std::function<bool(const std::stri
     check(!t.press(0, false) && !t.back() && !t.enter(0), "다른 탭을 보는 동안 누르지 않음"); check(t.pick(true) && settle(p, "/home"), "돌아오면 이어서 읽음");
     { RECT r; GetWindowRect(t.window(), &r); SetWindowPos(t.window(), nullptr, r.left + 60, r.top + 40, r.right - r.left - 80, r.bottom - r.top - 60, SWP_NOZORDER | SWP_NOACTIVATE); Sleep(700); check(settle(p, "/home") && t.id() == id, "창을 옮기고 크기를 바꿔도 같은 탭"); }
     { std::atomic<bool> end{false}; std::atomic<int> flips{0}; r0 = t.reads; const int l0 = t.leaks;
-      const HWND w = t.window(); std::thread th([&, w] { Probe f; f.take(w, id); bool ours = false; while (!end) { flips += f.pick(ours); ours = !ours; Sleep(35); } f.pick(true); });
-      const long long from = t.ms(); int n = 0; while (t.ms() - from < 15000) { Page x; ++n; t.read(x); } end = true; th.join(); check(flips > 20 && t.leaks == l0, "탭을 빠르게 바꾸는 동안 다른 탭이 읽히지 않음 (바꿈 " + std::to_string(flips) + "번, 시도 " + std::to_string(n) + "번, 읽힘 " + std::to_string(t.reads - r0) + "번)"); Sleep(500); t.pick(true); Sleep(500); }
+      const HWND w = t.window(); std::thread th([&, w] { Probe f; f.take(w, id); bool ours = false; for (int k = 0; !end; ++k) { flips += f.pick(ours); ours = !ours; Sleep(static_cast<DWORD>(k * 7 % 60)); } f.pick(true); });
+      const long long from = t.ms(); int n = 0; while (t.ms() - from < 60000) { Page x; ++n; t.read(x); } end = true; th.join(); check(flips > 20 && t.leaks == l0 && t.reads > r0, "탭을 빠르게 바꾸는 동안 다른 탭이 읽히지 않음 (바꿈 " + std::to_string(flips) + "번, 시도 " + std::to_string(n) + "번, 읽힘 " + std::to_string(t.reads - r0) + "번, 다른 탭의 글 " + std::to_string(t.leaks - l0) + "번)"); Sleep(500); t.pick(true); Sleep(500); }
 
     // 2. 누르기
     check(settle(p, "/home") && t.press(at(p, "메뉴 하나", Kind::Link), false) && settle(p, "/m1"), "링크를 누름");
     check(t.back() && settle(p, "/home"), "뒤로");
     { const size_t b = at(p, "펼치기", Kind::Button); const Mark m = markOf(p); check(t.press(b, false) && (Sleep(600), settle(p, "/home")) && diff(m, markOf(p)).nodes && !diff(m, markOf(p)).url, "주소가 그대로인 바뀜을 알아봄"); }
     check(t.press(at(p, "옆 가게 물건", Kind::Link), false) && settle(p, "/item/8") && t.id() == id, "다른 호스트로 옮겨 가도 같은 탭 (본문 자리 번호 " + t.pane() + ")"); t.back(); settle(p, "/home");
-    { const size_t before = t.tabs(); check(t.press(at(p, "새 탭으로 보기", Kind::Link), false) && settle(p, "/item/7") && t.id() != id && t.tabs() == before + 1, "우리가 누른 링크가 연 새 탭을 따라감"); }
+    { const size_t before = t.tabs(); const bool ok = t.press(at(p, "새 탭으로 보기", Kind::Link), false) && settle(p, "/item/7"); std::printf("  탭 %zu → %zu, 새 탭 %d, 입력 %d\n", before, t.tabs(), t.freshTabs, t.freshInput); check(ok && t.id() != id && t.tabs() == before + 1, "우리가 누른 링크가 연 새 탭을 따라감"); if (!ok) t.pick(true); }
     check(at(p, "31,000원", Kind::Text) < p.nodes.size() && blockOf(p, static_cast<int>(at(p, "31,000원", Kind::Text))) >= 0, "표의 한 줄로 묶음"); dump(p);
 
     // 3. 정해 둔 답으로 부탁 끝내기
