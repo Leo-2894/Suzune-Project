@@ -1,0 +1,31 @@
+# 어느 사이트든 다루기 시제품(Issue #144 순서 0, 머지하지 않는다): 직접 만든 시험용 사이트를 실제 크롬·엣지로 열어 본다. 바깥 사이트, 모델 호출, 키·계정 정보를 쓰지 않는다.
+name: anysite
+on:
+  push:
+    branches: [feat/pc-control/144-anysite-proto]
+    paths: ['tools/anysite/**', 'tests/anysite_tests.cpp', '.github/workflows/anysite.yml']
+permissions:
+  contents: read
+concurrency:
+  group: anysite-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  selftest:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: 빌드와 판단 시험
+        shell: cmd
+        run: .\build.cmd -R anysite_tests
+      - name: 도구 빌드
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul
+          cmake --build build --target anysite_check
+      - name: 시험용 사이트로 창 시험
+        shell: cmd
+        timeout-minutes: 12
+        run: .\build\anysite_check.exe --selftest
