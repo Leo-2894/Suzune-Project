@@ -112,6 +112,10 @@ static void pure() {
     auto w = [](const std::string& s) { const yt::Want x = yt::want(s); return std::to_string(x.minSec) + "~" + std::to_string(x.maxSec); };
     SAME(w("10분짜리 요가 틀어 줘"), "450~840"); SAME(w("30분 넘는 빗소리"), "1800~0"); SAME(w("5분 안에 끝나는 체조"), "0~300"); SAME(w("한 시간 이상 피아노"), "3600~0");
     SAME(w("1시간 30분 이내 강의"), "0~5400"); SAME(w("3분 카레 만드는 영상"), "0~0"); SAME(w("10분 안마 영상"), "0~0"); SAME(w("30분 안 넘는 요리"), "0~1800"); SAME(w("노래 틀어 줘"), "0~0");
+    // 길이를 말했으면 유튜브의 길이 거르개를 쓰고, 찾을 말에서 길이를 뺀다
+    auto f = [](const std::string& s) { const std::string x = yt::lengthFilter(yt::want(s)); return x.empty() ? std::string("-") : x.substr(8, 2); };
+    SAME(f("10분 이내 정리"), "Aw"); SAME(f("5분 안에 끝나는 체조"), "AQ"); SAME(f("3분짜리 노래"), "AQ"); SAME(f("10분짜리 요가"), "Aw"); SAME(f("30분 넘는 빗소리"), "Ag"); SAME(f("40분짜리 음악"), "Ag"); SAME(f("15분 넘는 강의"), "-"); SAME(f("3분 카레 만들기"), "-"); SAME(f("노래"), "-");
+    SAME(yt::withoutLength("10분 이내로 끝나는 방 정리"), "방 정리"); SAME(yt::withoutLength("1시간 넘는 공부할 때 듣는 피아노"), "공부할 때 듣는 피아노"); SAME(yt::withoutLength("체조 5분짜리로"), "체조"); SAME(yt::withoutLength("3분 카레 길이"), "3분 카레 길이"); SAME(yt::withoutLength("30분짜리"), "30분짜리"); SAME(yt::withoutLength("집 안에 있는 꽃"), "집 안에 있는 꽃"); SAME(yt::withoutLength("노래"), "노래");
     // 번호 답: 한 글자만
     CHECK(yt::choice("3", 5) == 3); CHECK(yt::choice(" 2\n", 5) == 2); CHECK(yt::choice("0", 5) == 0);
     for (const char* bad : {"6", "12", "", "3번", "1. 노래", "https://x", "-1", "1 2"}) CHECK(yt::choice(bad, 5) == -1);
@@ -264,6 +268,9 @@ static void executor() {
         r.eyes->loaded = [](long long t) { return static_cast<size_t>(t < 700 ? 0 : t < 1600 ? 6 : 16); };
         CHECK(r.go("노래").fail == Failure::None); CHECK(r.exec.trace.seen == 16);
         Rig q; q.eyes->loaded = [](long long) { return size_t{2}; }; CHECK(q.go("노래").fail == Failure::None); CHECK(q.exec.trace.seen == 2 && q.exec.trace.searchMs < 11000);  // 정말 적으면 10초에서 그대로 쓴다
+    }
+    {   // 길이를 말한 부탁: 거르개를 붙이고 길이를 뺀 말로 찾는다
+        Rig r; CHECK(r.go("5분 안에 끝나는 노래", "유튜브에서 5분 안에 끝나는 노래 틀어 줘").fail == Failure::None); SAME(r.eyes->opened[0], yt::searchUrl("노래") + "&sp=EgIYAQ%253D%253D"); CHECK(has(r.sent[0], "부탁: 유튜브에서 5분 안에 끝나는 노래"));
     }
     auto many = [](Rig& r) { for (int i = 7; i <= 16; ++i) for (const Node& n : item(i, "노래 " + std::to_string(i) + " 3분 " + std::to_string(10 + i) + "초", "가수" + std::to_string(i))) r.eyes->results.push_back(n); };
     for (const size_t early : {size_t{0}, size_t{1}, size_t{7}}) {  // 가려져 목록이 서면 알리고, 보이면 같은 화면을 이어서 읽는다. 검색을 다시 열지 않는다

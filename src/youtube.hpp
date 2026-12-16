@@ -111,10 +111,13 @@ inline std::vector<Video> videos(const std::vector<Node>& nodes) {
 
 // ---- 거르기 ----
 // 사용자가 말한 길이 조건. 분명한 꼴만 코드로 거른다: "30분 이상·넘는", "5분 이내·이하·안에", "10분짜리·정도"(3/4 ~ 1.4배). 그 밖의 말은 모델이 부탁 글을 보고 고른다
-inline Want want(const std::string& ask) {
+inline const std::regex& lengthWords() {
     static const std::regex re(R"((?:(\d{1,2}|한|두|세) ?시간)? ?(?:(\d{1,3}) ?분)? ?(이상|넘는|넘게|넘은|초과|이하|이내|미만|안쪽|안에|안으로|안 ?넘는|안 ?되는|보다 짧|보다 긴|짜리|정도|쯤|길이))");
+    return re;
+}
+inline Want want(const std::string& ask) {
     Want w;
-    for (std::sregex_iterator it(ask.begin(), ask.end(), re), end; it != end; ++it) {
+    for (std::sregex_iterator it(ask.begin(), ask.end(), lengthWords()), end; it != end; ++it) {
         const std::smatch& m = *it;
         if (!m[1].matched && !m[2].matched) continue;
         const std::string h = m[1], k = m[3];
@@ -126,6 +129,24 @@ inline Want want(const std::string& ask) {
         else w.maxSec = sec;
     }
     return w;
+}
+// 유튜브의 길이 거르개(검색 주소의 sp). 화면은 처음에 5~20개만 보여 줘서, 길이를 말한 부탁은 거르지 않으면 맞는 것이 하나도 없을 수 있다. 경계는 대강이고 정확한 길이는 pickable 이 다시 본다
+inline std::string lengthFilter(const Want& w) {
+    if (w.minSec >= 1200) return "&sp=EgIYAg%253D%253D";                      // 20분 넘게
+    if (!w.maxSec || w.maxSec > 1200) return {};
+    return w.maxSec <= 300 ? "&sp=EgIYAQ%253D%253D" : "&sp=EgIYAw%253D%253D";  // 짧은 것 / 20분까지
+}
+// 거르개를 쓸 때는 찾을 말에서 길이를 뺀다. "10분 이내로 끝나는 방 정리"로 찾으면 "10분"만 맞는 영상이 온다
+inline std::string withoutLength(const std::string& query) {
+    static const std::regex tail(R"(^(?:으로|로)?(?: ?끝나는)? ?)");
+    std::string out, rest = query; std::smatch m;
+    while (std::regex_search(rest, m, lengthWords())) {
+        const std::string after = m.suffix();
+        if (m[1].matched || m[2].matched) { out += m.prefix().str() + " "; rest = std::regex_replace(after, tail, "", std::regex_constants::format_first_only); }
+        else { out += m.prefix().str() + m.str(); rest = after; }
+    }
+    out = clean(out + rest);
+    return out.empty() ? query : out;
 }
 // 검색 목록이 다 떴는가. still 은 영상 수가 그대로인 시간이다. 다 뜬 목록은 보통 13~20개이고, 뜨는 도중에도 5~9개에서 0.5초쯤 쉰다
 inline bool listed(size_t videos, long long still) { return still > 0 && (videos >= 12 || (videos >= 5 && still >= 1500)); }
@@ -307,7 +328,8 @@ private:
 
     pc::Done search(Run& r) {
         long long t0 = r.job.nowMs();  // 창이 보이기를 기다린 만큼 뒤로 민다
-        const std::string url = searchUrl(r.keep.query);
+        const std::string filter = lengthFilter(want(r.keep.ask)); if (!filter.empty()) r.keep.query = withoutLength(r.keep.query);
+        const std::string url = searchUrl(r.keep.query) + filter;
         const std::set<std::string> old = marks();
         if (!r.job.may("open", url) || !eyes->open(url, r.keep.browser)) return bad("브라우저를 열지 못했어.");
         std::vector<Video> all; size_t last = 0; long long grew = t0; bool dark = false;
