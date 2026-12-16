@@ -138,6 +138,8 @@ static std::vector<Ask> asks(const std::string& tsv, std::string& bad) {
     return out;
 }
 
+static double middle(std::vector<long long> v) { if (v.empty()) return 0; std::sort(v.begin(), v.end()); const size_t n = v.size(); return n % 2 ? static_cast<double>(v[n / 2]) : (v[n / 2 - 1] + v[n / 2]) / 2.0; }
+
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     bool check = false, restore = false, dump = false; std::string list, outDir, until; int budget = 0;
@@ -162,6 +164,7 @@ int main(int argc, char** argv) {
     std::string bad; const std::vector<Ask> rows = list.empty() ? std::vector<Ask>{} : asks(slurp(fs::u8path(list)), bad);
     if (!bad.empty() || (!list.empty() && rows.empty())) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
     if (check) {  // 창을 열지 않고 모델도 부르지 않는다
+        if (middle({3, 1, 2}) != 2 || middle({4, 1, 3, 2}) != 2.5) { std::puts("중앙값 계산이 틀렸어."); return 2; }
         if (!any("DOLPHİN 노래", "dolphin") || !any("ＡＢＣ 카페́", "abc&|카페") || any("책상 정리", "방정리|방청소")) { std::puts("채점의 글자 맞추기가 틀렸어."); return 2; }
         std::printf("Chrome %s, Edge %s\n음소거 %s, 미디어 세션 읽기 %s, 재생 중 %s\nChatGPT 연결 %s\n부탁 %zu개\n", browserExe("chrome").empty() ? "없음" : "있음", browserExe("edge").empty() ? "없음" : "있음",
             muted < 0 ? "읽지 못함" : muted ? "켜짐" : "꺼짐", mediaOk ? "됨" : "안 됨", playing ? "있음" : "없음", linked ? "저장됨" : "없음", rows.size());
@@ -186,6 +189,7 @@ int main(int argc, char** argv) {
     const fs::path resultFile = out / "result.tsv"; const bool fresh = !fs::exists(resultFile, ec);
     std::ofstream res(resultFile, std::ios::binary | std::ios::app);
     if (fresh) res << "번호\t브라우저\t성공\t앱의 결과\t맞는 영상\t소리 신호\t이유\t호출\t전체 ms\t검색 ms\t고르기 ms\t열기 ms\t재생 확인 ms\t광고 ms\t광고 수\t건너뛰기\t재생 단추\t읽은 영상\t후보\t고른 번호\n";
+    std::vector<long long> total, ads, rest, asked;  // 실패한 것까지 모두
     int good = 0, done = 0; bool leftover = false; std::string halted;
     std::vector<std::unique_ptr<CommandContext>> keep;  // 버린 모델 요청이 늦게 돌아와도 살아 있게 끝까지 둔다
     std::vector<std::unique_ptr<chatgpt::Provider>> gpts;
@@ -213,6 +217,7 @@ int main(int argc, char** argv) {
             const yt::Executor::Trace& x = exec->trace;
             int loud = 0; if (ok) for (int i = 0; i < 6; ++i) { loud += b.sound() > 0.0001f; nap(300); }  // 앱의 판정과 따로 확인한다: 시험이 연 브라우저가 실제로 소리를 내는가
             const bool fit = right(a, x.video), yes = ok && fit && loud >= 2; good += yes;
+            total.push_back(ms); ads.push_back(x.adMs); rest.push_back(ms - x.adMs); asked.push_back(calls);
             if (dump) std::ofstream(out / "dump.tsv", std::ios::binary | std::ios::app) << a.id << '\t' << yt::clean(x.video.title) << '\t' << yt::clean(x.video.channel) << '\t' << x.video.sec << '\n';
             std::ostringstream line; line << a.id << '\t' << a.browser << '\t' << (yes ? "성공" : "실패") << '\t' << (ok ? "틀었다고 함" : "못 틀었다고 함") << '\t' << (x.video.id.empty() ? "-" : fit ? "예" : "아니오") << '\t' << (ok ? loud >= 2 ? "있음" : "없음" : "-") << '\t'
                 << (ok ? "-" : yt::clean(r.text)) << '\t' << calls << '\t' << ms << '\t' << x.searchMs << '\t' << x.pickMs << '\t' << x.openMs << '\t' << x.playMs << '\t' << x.adMs << '\t' << x.ads << '\t' << x.skips << '\t' << (x.pressed ? "누름" : "-") << '\t' << x.seen << '\t' << x.usable << '\t' << x.picked << '\n';
@@ -221,6 +226,7 @@ int main(int argc, char** argv) {
         }
     }
     std::printf("성공 %d, 실행 %d/%zu%s%s, 누적 호출 %d\n", good, done, rows.size(), halted.empty() ? "" : ", 멈춤: ", halted.c_str(), used());
+    std::printf("중앙값(%d개): 광고 뺀 시간 %.0f ms, 전체 %.0f ms, 광고 %.0f ms, 호출 %.1f회\n", done, middle(rest), middle(total), middle(ads), middle(asked));
     if (leftover) std::puts("지우지 못한 임시 프로필이 있어: %TEMP%\\suzune-yt-check-*");
     return 0;
 }
