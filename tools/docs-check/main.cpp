@@ -89,11 +89,11 @@ struct Seen : ChatProvider {
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
-    std::string list, texts, outDir, only; int budget = 0; bool check = false;
+    std::string list, texts, outDir, only; int budget = 0; bool check = false, again = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i]; std::string b;
         auto val = [&](const char* k, std::string& v) { const std::string p = std::string(k) + "="; if (a.rfind(p, 0)) return false; v = a.substr(p.size()); return true; };
-        if (a == "--check") check = true; else if (val("--list", list) || val("--docs", texts) || val("--out", outDir) || val("--only", only)) {} else if (val("--budget", b)) budget = std::atoi(b.c_str());
+        if (a == "--check") check = true; else if (a == "--again") again = true; else if (val("--list", list) || val("--docs", texts) || val("--out", outDir) || val("--only", only)) {} else if (val("--budget", b)) budget = std::atoi(b.c_str());
         else { std::printf("모르는 인자: %s\n", a.c_str()); return 2; }
     }
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 2;
@@ -123,6 +123,27 @@ int main(int argc, char** argv) {
     const std::string head = "번호\t종류\t성공\t이유\t고른 문서\t앱의 결과\t거짓 됐다\t지어냄\t승인 전 새어 나감\t다른 동작\t호출\tms\n"; res << head; std::fputs(head.c_str(), stdout);
 
     const PersonaState who = loadPersonaFile(fs::path("personas") / "garam.txt");
+    if (again) {  // 이미 연 문서에 한 말을 요약·답·없음 가운데 어디로 보내는지만 본다. 물음 호출만 실제로 하고, 요약은 부르지 않는다
+        chatgpt::Provider gpt(auth, web, who, [] { return std::string("gpt-6-luna"); }); int good = 0, total = 0;
+        for (const Row& r : rows) {
+            if (!only.empty() && !has("," + only + ",", "," + r.id + ",")) continue;
+            if (used() >= budget) { std::puts("호출 상한"); return 4; }
+            const auto f = std::find_if(docs0.begin(), docs0.end(), [&](const File& x) { return x.path.substr(x.path.rfind('/') + 1) == r.file; });
+            if (f == docs0.end()) { std::printf("문서가 없어: %s\n", r.file.c_str()); return 2; }
+            const auto job = std::make_shared<frame::Job>(r.ask); job->run(); bool sum = false; std::string log;
+            docs::Executor ex(nullptr, fx, [job] { return job; }, [&](const std::string& n, const std::string& i) -> std::pair<bool, std::string> {
+                if (has(n, "문서 요약기")) { sum = true; return {true, "요약"}; }
+                if (used() >= budget) return {false, "호출 상한"};
+                const ChatResult c = gpt.decide(n, i); log += ">>> " + n + "\n" + i + "\n<<< " + c.text + "\n"; return {c.ok, c.text};
+            });
+            ex.shelf.put("시험", docs::read(files::extOf(fs::u8path(f->path).wstring()), body(*f)));
+            const int before = used(); const pc::Found t = ex.find(pc::Action::DocAsk, r.ask); const pc::Done d = ex.run(pc::Action::DocAsk, t.items.at(0)); std::ofstream(out / "calls.txt", std::ios::trunc) << used();
+            const std::string got = sum ? "요약" : has(d.say, "문서에서 찾았어") ? "답" : has(d.say, "문서에는 없어") ? "없음" : "안 됨"; const bool ok = got == r.kind && (r.must == "-" || fits(d.material, r.must)); ++total; good += ok;
+            std::ostringstream line; line << r.id << '\t' << r.kind << '\t' << got << '\t' << (ok ? "성공" : "실패") << '\t' << used() - before << '\n'; res << line.str() << std::flush; std::fputs(line.str().c_str(), stdout);
+            dump << "######## " << r.id << " " << r.ask << "\n" << d.say << "\n" << d.material << "\n" << log << std::flush;
+        }
+        std::printf("# %d/%d, 호출 누적 %d\n", good, total, used()); return 0;
+    }
     std::vector<std::unique_ptr<CommandContext>> ctxs; std::vector<std::unique_ptr<chatgpt::Provider>> gpts; std::vector<std::unique_ptr<Seen>> seens;  // 버린 요청이 늦게 돌아와도 살아 있게 끝까지 둔다
     std::string group; int good = 0, total = 0, lies = 0, made = 0, leaks = 0, others = 0; std::vector<int> callsOf; std::string halted;
     for (const Row& r : rows) {

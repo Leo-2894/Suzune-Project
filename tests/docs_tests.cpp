@@ -161,6 +161,18 @@ static void limits() {
       // 물을 때는 관련 부분만, 없으면 다른 부분으로 한 번만 더
       a.model.sent.clear(); a.say(".거기서 3210번째 줄에 뭐라고 나와?", {"답: 아무 일도 없다고 한다.\n근거: 3210번째 줄에는"}); CHECK(a.model.sent.size() == 1 && has(a.model.sent[0], "3210번째 줄") && a.model.sent[0].size() < docs::kSend + 3000);
       a.model.sent.clear(); const ChatResult none = a.say(".거기서 환불 규정이 뭐야?", {"없음", "없음"}); CHECK(a.model.sent.size() == 2 && a.model.sent[0] != a.model.sent[1]); SAME(none.text, "문서에는 없어."); CHECK(has(none.notice, "가까운 부분만")); }
+    // 낱말 목록에 없는 말로 (다시) 요약을 부탁하면: 모델이 정해진 한 줄로 알리고, 코드가 요약 길로 보낸다
+    { App a; a.put(L"받기/긴 글.txt", big); a.put(L"받기/계약서.txt", kLease); a.say(".긴 글 요약해 줘", {"doc.read|긴 글", "하나", "둘", "셋", "합친 요약"}); a.press();
+      const std::string again = ".그 문서 바쁜 사람도 알아듣게 요약해 줘"; CHECK(!docs::onlySummary(again));
+      a.model.sent.clear(); ChatResult r = a.say(again, {"전체요약", "하나", "둘", "셋", "다시 합친 요약"}); CHECK(a.model.sent.size() == 5 && has(r.text, "요약했어") && has(r.notice, "다시 합친 요약") && has(r.notice, "까지만 요약했어"));
+      a.model.sent.clear(); r = a.say(".무슨 얘기인지 추려 줄래", {"doc.ask|추려", "`전체요약`.", "하나", "둘", "셋", "추린 요약"}); CHECK(a.model.sent.size() == 6 && has(r.notice, "추린 요약") && has(r.notice, "까지만 요약했어"));
+      // 요약까지 오는 동안 호출을 더 썼으면 조각을 줄여 6회 안에서 끝내고, 줄어든 데까지만 요약했다고 말한다
+      a.model.sent.clear(); r = a.say(".무슨 얘기인지 추려 줄래", {"이상한 답", "doc.ask|추려", "형식이 틀린 답", "전체요약", "하나"}); CHECK(a.model.sent.size() == 5 && has(r.text, "요약했어") && has(r.notice, "하나") && has(r.notice, "까지만 요약했어"));
+      // 일부만 요약해 달라는 말은 답하고, 없는 내용은 없다고 한다
+      a.model.sent.clear(); r = a.say(".거기서 3210번째 줄만 요약해 줘", {"답: 아무 일도 없다고 한다.\n근거: 3210번째 줄에는"}); CHECK(a.model.sent.size() == 1 && has(r.text, "문서에서 찾았어") && has(a.model.sent[0], "전체요약"));
+      a.model.sent.clear(); r = a.say(".거기서 환불 규정만 요약해 줘", {"없음", "없음"}); CHECK(a.model.sent.size() == 2); SAME(r.text, "문서에는 없어.");
+      // 답 속에 그 말이 섞인 것은 신호가 아니다
+      a.model.sent.clear(); r = a.say(".거기서 3210번째 줄만 요약해 줘", {"전체요약을 할 수 없다", "답: 전체요약이다.\n근거: 없는 글이다"}); CHECK(a.model.sent.size() == 2 && a.last().status == pc::Status::Failed); }
     // 호출 상한: 결정이 한 번 틀려도 여섯 번을 넘지 않는다
     { App a; a.put(L"받기/긴 글.txt", big); a.say(".긴 글 요약하고 긴 글에서 규정 알려 줘", {"이상한 답", "doc.read|긴 글\ndoc.ask|규정", "1", "2", "3", "합침"}); const ChatResult r = a.press(); CHECK(a.model.sent.size() == 6 && has(r.text, "횟수를 다 써서")); }
     // 멈춤, 실패: 됐다고 하지 않는다

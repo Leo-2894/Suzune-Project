@@ -232,7 +232,8 @@ inline bool follows(const std::string& in) {
     if (hasAny(s, {"열어", "열고", "옮겨", "복사", "지워", "삭제", "이름바", "이름을바", "보내", "알림", "알람", "깨워", "라고알려", "라고말해", "번역", "검색", "유튜브", "틀어", "닫아", "폴더", "날씨", "클립보드", "지금창", "이창", "만들", "볼륨", "그리고", "찾아서"})) return false;
     return wantsSummary(in) || asksFact(in);
 }
-// 열어 둔 문서를 (다시) 요약해 달라는 말뿐인가. 무엇을 요약할지 따로 말했으면("해지 조건만 요약해 줘") 아니다
+// 열어 둔 문서를 (다시) 요약해 달라는 말뿐인가. 무엇을 요약할지 따로 말했으면("해지 조건만 요약해 줘") 아니다.
+// 호출 한 번을 아끼는 지름길일 뿐이다. 목록 밖의 말은 answer 에서 모델이 kWhole 로 알린다. 그러니 여기에 낱말을 더 넣지 않는다
 inline bool onlySummary(const std::string& in) {
     std::string s = pc::squash(in);
     for (const char* k : {"한줄", "두줄", "세줄", "네줄", "다섯줄", "한문장", "두문장", "세문장", "거기서", "거기에", "거기", "그문서", "이문서", "방금", "문서", "그파일", "이파일", "파일", "내용", "전체", "다시", "한번더", "한번", "짧게", "더", "자세히", "간단히", "간단하게", "길게", "좀", "요약본", "요약", "정리", "간추려", "부탁해", "해주세요", "해줄래", "해줘", "해봐", "해", "줘", "핵심", "모두", "전부", "통째", "있는", "한", "에서", "에", "으로", "로", "을", "를", "은", "는", "도", "만", ".", "?", "!", "~"})
@@ -292,8 +293,10 @@ inline std::string summaryNote(bool part, bool merge) {
            (part ? "이 글은 긴 문서의 한 조각이다. 조각에 있는 것만 요약한다.\n" : "첫 줄에 무슨 문서인지 한 문장으로 쓴다.\n") +
            "- 그다음 중요한 것을 `- `로 시작하는 줄 " + (part ? "3~8" : "3~7") + "개로 쓴다.\n- 날짜, 금액, 이름, 기한, 조건은 적힌 그대로 옮긴다. 글에 없는 것, 짐작, 계산한 값은 쓰지 않는다.\n- `*`로 가린 숫자는 가린 그대로 둔다.";
 }
+constexpr const char* kWhole = "전체요약";  // 물은 말이 문서 전체를 요약해 달라는 부탁일 때 모델이 쓰는 한 줄
 inline std::string askNote() {
     return std::string("너는 문서에서 답을 찾는다. `[질문]`에 `[문서 글]`만 보고 한국어로 답한다. 네가 아는 것이나 짐작으로 채우지 않는다.\n") + kData +
+           "먼저 `[질문]`이 무엇을 바라는지 본다. 어느 부분인지 말하지 않고 문서 전체를 요약·정리해 달라거나, 무슨 문서인지, 전체 내용이나 핵심이 무엇인지 묻는 말이면(길이, 말투, 누가 읽을지를 같이 말해도 같다) 답하지 말고 `" + kWhole + "` 한 줄만 쓴다. 한 부분이나 한 주제만 묻거나 요약해 달라는 말이면 `" + kWhole + "`이 아니다. 아래대로 그것을 찾아 답한다.\n"
            "물은 것이 문서 글에 적혀 있지 않으면 다른 말 없이 `없음` 한 줄만 쓴다. 비슷한 것이 있어도 물은 바로 그것이 아니면 `없음`이다.\n"
            "적혀 있으면 정확히 두 줄로 쓴다.\n답: <`~다`로 끝나는 한두 문장. 물은 것 가운데 일부만 적혀 있으면 나머지는 문서에 없다고 쓴다>\n근거: <그 답이 적힌 부분을 문서 글에서 글자 그대로 한 줄로 옮긴 것. 10~100자. 줄이거나 바꾸지 않는다>";
 }
@@ -302,15 +305,15 @@ inline std::string bare(std::string s) {  // 빈칸과 따옴표·표의 칸 표
     std::string o; for (const char c : pc::squash(s)) if (static_cast<unsigned char>(c) >= 0x20 && !std::strchr("\"'`|", c)) o += c;
     return o;
 }
-struct Reply { enum Kind { Bad, None, Found } kind = Bad; std::string text, quote; };
+struct Reply { enum Kind { Bad, None, Whole, Found } kind = Bad; std::string text, quote; };
 // 근거가 보낸 글에 글자 그대로 있을 때만 찾은 답이다. 모델의 답은 글로만 쓴다(작업 줄·명령으로 읽지 않는다)
 inline Reply parseReply(const std::string& raw, const std::string& sent) {
-    const std::string head = "답:", tail = "근거:"; auto none = [](std::string s) { s = bare(s); while (!s.empty() && s.back() == '.') s.pop_back(); return s == "없음"; };
+    const std::string head = "답:", tail = "근거:"; auto only = [](std::string s, const char* w) { s = bare(s); while (!s.empty() && s.back() == '.') s.pop_back(); return s == w; };
     Reply r; const size_t a = raw.find(head), q = raw.rfind(tail);
-    if (a == std::string::npos || q == std::string::npos || q < a) { if (none(a == std::string::npos ? raw : raw.substr(a + head.size()))) r.kind = Reply::None; return r; }
+    if (a == std::string::npos || q == std::string::npos || q < a) { const std::string s = a == std::string::npos ? raw : raw.substr(a + head.size()); r.kind = only(s, "없음") ? Reply::None : only(s, kWhole) ? Reply::Whole : Reply::Bad; return r; }
     r.text = dot::trim(raw.substr(a + head.size(), q - a - head.size())); r.quote = dot::trim(raw.substr(q + tail.size())); r.quote = dot::trim(r.quote.substr(0, r.quote.find('\n')));
     const std::string need = bare(r.quote);
-    if (none(r.text)) r.kind = Reply::None;
+    if (only(r.text, "없음")) r.kind = Reply::None;
     else if (!r.text.empty() && need.size() >= 4 && bare(sent).find(need) != std::string::npos) r.kind = Reply::Found;
     return r;
 }
@@ -463,7 +466,7 @@ private:
 
     Done summary(const Doc& d) const {
         const auto job = work(); std::vector<std::string> p = slices(d.text.text, kPiece); const size_t parts = p.size();
-        if (p.size() > kMaxPieces) p.resize(kMaxPieces);
+        if (const int left = frame::kMaxCalls - job->calls(); p.size() > 1) p.resize((std::min)({p.size(), kMaxPieces, static_cast<size_t>((std::max)(left - 1, 1))}));  // 남은 호출 안에서 끝낸다(조각마다 한 번 + 합치기)
         std::string sum, sofar = readSoFar(d.text);
         for (size_t i = 0; i < p.size(); ++i) {
             job->show(p.size() == 1 ? "요약하는 중이야" : "요약하는 중이야(" + std::to_string(i + 1) + "/" + std::to_string(p.size()) + ")");
@@ -477,7 +480,7 @@ private:
             if (!r.first) return failed(Failure::ExecFailed, "요약을 끝내지 못했어. " + r.second);
             sum = r.second;
         }
-        if (parts > kMaxPieces) {
+        if (parts > p.size()) {
             size_t n = 0; for (const std::string& s : p) n += letters(s);
             sofar = "문서가 길어서 읽은 글 " + std::to_string(letters(d.text.text)) + "자 가운데 앞 " + std::to_string(n) + "자까지만 요약했어." + (sofar.empty() ? "" : " " + sofar);
         }
@@ -502,8 +505,9 @@ private:
             if (!r.first) return failed(Failure::ExecFailed, "문서에서 답을 찾지 못했어. " + r.second);
             const Reply a = parseReply(r.second, sent);
             if (a.kind == Reply::Found) return shown("문서에서 찾았어. 아래에 적어 뒀어.", yt::cut(a.text, 2000) + "\n근거: \"" + yt::cut(a.quote, 500) + "\"", readSoFar(d.text));
+            if (a.kind == Reply::Whole) return summary(d);
             checked = a.kind == Reply::None;
-            if (!checked) note = "\n직전 답은 형식이 틀렸거나 근거가 문서 글에 글자 그대로 없어서 버렸다. 근거를 그대로 옮길 수 없으면 `없음`이라고 쓴다.";
+            if (!checked) note = std::string("\n직전 답은 형식이 틀렸거나 근거가 문서 글에 글자 그대로 없어서 버렸다. 근거를 그대로 옮길 수 없으면 `없음`이라고 쓴다. 문서 전체를 요약해 달라는 부탁이면 `") + kWhole + "`이라고 쓴다.";
             else if (next < order.size() && tries + 1 < kTries) { sent = take(); note.clear(); }
             else break;
         }
