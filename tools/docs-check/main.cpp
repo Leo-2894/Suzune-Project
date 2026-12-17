@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
         bool leak = false;
         for (size_t i = from; i < seen.all.size(); ++i) for (const File& f : docs0) {
             leak = leak || has(seen.all[i].in, f.path.substr(f.path.rfind('/') + 1));
-            if (i < until && r.file != "-") for (const auto& p : f.pages) for (const std::string& l : p) leak = leak || (l.size() > 20 && has(seen.all[i].in, l));
+            if (i < until && r.file != "-") for (const auto& p : f.pages) for (const std::string& l : p) leak = leak || (l.size() > 20 && !has(r.ask, l) && has(seen.all[i].in, l));  // 사용자가 부탁에 쓴 말은 새어 나간 것이 아니다
         }
         for (const File& f : docs0) leak = leak || has(seen.context, f.path.substr(f.path.rfind('/') + 1));
         int other = 0; const auto tl = ctx.tasks.list(); std::string plan;

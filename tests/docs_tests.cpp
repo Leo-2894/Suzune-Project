@@ -182,6 +182,8 @@ static void limits() {
     // 숫자 가리기
     { App a; a.put(L"받기/글.txt", "입금 계좌 110-234-567890 이다."); a.say(".글 요약", {"doc.read|글.txt", "요약"}); a.press(); CHECK(!a.leaked("567890") && a.leaked("***-***-******")); }
     // 가리키는 말
+    for (const char* s : {"그 문서 다시 요약해 줘", "이 문서 전체를 세 줄로 요약해 줄래?", "문서에 있는 내용 모두 간단하게 정리해 줘", "그 문서 내용은 핵심만 요약해 줘"}) CHECK(docs::onlySummary(s));
+    for (const char* s : {"거기서 해지 조건만 요약해 줘", "그 문서에서 환불 규정 정리해 줘", "그 문서에 뭐라고 나와?", "거기서 7조 요약해 줘"}) CHECK(!docs::onlySummary(s));
     for (const char* s : {"거기서 해지 조건이 뭐야?", "그 문서에 위약금 나와 있어?", "이 문서 다시 요약해 줘"}) CHECK(docs::follows(s));
     for (const char* s : {"그 문서 열어 줘", "거기서 만나자", "그 파일 바탕화면으로 옮겨 줘", "그 문서 내일 보라고 알려 줘", "해지 조건이 뭐야?", "그 문서는 요약하지 마"}) CHECK(!docs::follows(s));
 }
