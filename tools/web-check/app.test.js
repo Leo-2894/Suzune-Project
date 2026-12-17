@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, sourceBlock, proactiveLines, follower, jobWatcher } = require("../../web/app.js");
+const { chatLines, sourceBlock, proactiveLines, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -40,6 +40,19 @@ test("알림과 먼저 말 걸기는 대화 기록의 줄로 그린다(Issue #12
     [["result reminder", "알림", "놓친 알림 1개\n- 회의"], ["result reminder", "알림", "스즈: 알림이야. 약"]]);  // 놓친 알림은 모아서 먼저(Issue #131 §6)
   assert.deepStrictEqual(proactiveLines({ ok: false, error: "x" }, "스즈"), []);
   assert.deepStrictEqual(proactiveLines({ ok: true, talk: { reply: "" } }, "스즈"), []);
+});
+
+test("할 일에는 상태에 맞는 단추만 보인다(Issue #139 §4-3)", () => {
+  const verbs = (c) => choreButtons(c).map((b) => b[1]);
+  assert.deepStrictEqual(verbs({ state: "open", asked: true }), ["했어", "30분 뒤", "오늘은 안 해"]);
+  assert.deepStrictEqual(verbs({ state: "open", asked: false }), ["했어", "오늘은 안 해"]);
+  assert.deepStrictEqual(verbs({ state: "done", asked: true }), ["되돌리기"]);
+  assert.deepStrictEqual(verbs({ state: "skip", asked: true }), ["되돌리기"]);
+  const a = { id: 1, at: 5 }, b = { id: 2, at: 6 };
+  assert.deepStrictEqual(choresOf({ ok: true, fired: [{ id: 1, text: "x", chore: a }, { id: 3, text: "알림" }], chores: [b] }), [a, b]);  // 1차 알림에는 단추가 없다
+  assert.deepStrictEqual(choresOf({ ok: true, reply: "응" }), []);
+  assert.deepStrictEqual(choresOf({ ok: false, chores: [b] }), []);
+  assert.deepStrictEqual(choresOf(null), []);
 });
 
 test("막 켠 앱과 대화 칸이 줄어든 뒤에는 새 줄을 따라가고, 사용자가 위로 올리면 멈춘다(#131 결정 7726925383 §3-2)", () => {
