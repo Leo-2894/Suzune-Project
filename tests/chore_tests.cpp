@@ -133,6 +133,36 @@ static void making() {
     a.model.plan = "remind.add|daily pm 7:00 > 약 먹기 > x"; CHECK(!a.say(".매일 저녁에 약 먹었는지 챙겨 줘").taskJson.empty());
 }
 
+// PR #148 R2-1: 같은 숫자의 시각이 오전과 오후로 함께 나와도 저마다 저장되고, 저마다 묻는다
+static void twice() {
+    auto when = [](const char* w, const std::string& in) { return splitSpec(fixWords(std::string(w) + " > 약 먹기", in)).when; };
+    struct Row { const char *said, *first, *second; };
+    const Row rows[] = {{"아침 8시랑 저녁 8시에", "am 8:00", "pm 8:00"}, {"오전 9시하고 오후 9시에", "am 9:00", "pm 9:00"}, {"저녁 7시랑 아침 7시에", "pm 7:00", "am 7:00"}, {"아침 8시, 밤 8시에", "am 8:00", "pm 8:00"}, {"오전 여덟 시와 오후 여덟 시에", "am 8:00", "pm 8:00"},
+                        {"아침저녁 8시에", "am 8:00", "pm 8:00"}, {"아침저녁으로 8시에", "am 8:00", "pm 8:00"}, {"아침이랑 저녁 8시에", "am 8:00", "pm 8:00"}, {"오전 오후 9시에", "am 9:00", "pm 9:00"}, {"낮 12시랑 밤 12시에", "pm 12:00", "am 12:00"}, {"정오랑 자정에", "pm 12:00", "am 12:00"}, {"자정이랑 낮 12시에", "am 12:00", "pm 12:00"},
+                        {"자정이랑 아침 8시에", "am 12:00", "am 8:00"}, {"8시랑 저녁 8시에", "am 8:00", "pm 8:00"}, {"아침 8시 30분이랑 저녁 8시에", "am 8:30", "pm 8:00"}, {"오전 8:00, 오후 8:00에", "am 8:00", "pm 8:00"}, {"아침 7시, 낮 1시, 저녁 7시에", "am 7:00", "pm 7:00"}, {"저녁 8시, 낮 12시, 아침 8시에", "pm 8:00", "am 8:00"}, {"아침 8시랑 20시에", "am 8:00", "20:00"}};
+    for (const Row& r : rows) for (const bool ask : {true, false}) {
+        const std::string in = std::string("매일 ") + r.said + (ask ? " 약 먹었는지 챙겨 줘" : " 약 먹으라고 알려 줘");
+        const std::string a = std::string("daily ") + r.first, b = std::string("daily ") + r.second, t = ask ? " check" : "";
+        const std::string x = when(a.c_str(), in), y = when(b.c_str(), in);
+        CHECK(x == a + t && y == b + t); if (x != a + t || y != b + t) std::printf("   %s: %s, %s\n", in.c_str(), x.c_str(), y.c_str());
+        // 만들기부터 묻기까지: `.` 명령과 대화
+        for (const bool dot : {true, false}) {
+            App m({}, at(17, 23, 59)); m.model.plan = "remind.add|" + a + " > 약 먹기 > 薬\nremind.add|" + b + " > 약 먹기 > 薬"; m.model.text = "응.\n[remind:" + a + "] 약 먹기 | 薬\n[remind:" + b + "] 약 먹기 | 薬";
+            const ChatResult res = m.say((dot ? "." : "") + in); const auto l = m.ctx.reminders.list();
+            CHECK(res.taskJson.empty() && l.size() == 2); if (l.size() != 2) { std::printf("   %s %zu\n", in.c_str(), l.size()); continue; }
+            CHECK(l[0].due != l[1].due && l[0].check == ask && l[1].check == ask);
+            if (ask && dot) { int first = 0; std::vector<long long> due; for (; m.now < at(19, 0); m.now += 60) for (const auto& o : m.ring().ring) { ++first; if (due.empty() || due.back() != o.chore.at) due.push_back(o.chore.at); m.press("done", o.chore.id, o.chore.at); } CHECK(first == 2 && due.size() == 2); }
+        }
+    }
+    // 시각마다 다른 부탁이면 저마다 맞게
+    { const char* in = "매일 아침 8시에 일어나라고 알려 주고 저녁 8시에 약 먹었는지 챙겨 줘"; CHECK(when("daily am 8:00", in) == "daily am 8:00" && when("daily pm 8:00", in) == "daily pm 8:00 check"); }
+    { const char* in = "매일 아침 8시에 약 챙겨 주고 저녁 8시에 운동하라고 알려 줘"; CHECK(when("daily am 8:00", in) == "daily am 8:00 check" && when("daily pm 8:00", in) == "daily pm 8:00"); }
+    // 한쪽만 말했으면 모델이 틀린 오전·오후를 바로잡는다. 24시간으로 적어도 같다
+    CHECK(when("daily am 8:00", "매일 저녁 8시에 약 챙겨 줘") == "daily pm 8:00 check" && when("daily pm 8:00", "매일 아침 8시에 약 챙겨 줘") == "daily am 8:00 check" && when("daily 20:00", "매일 아침 8시에 약 챙겨 줘") == "daily am 8:00 check");
+    CHECK(when("daily pm 8:00", "매일 8시에 약 챙겨 줘") == "daily 8:00 check" && when("daily am 8:00", "매일 저녁 8시랑 밤 10시에 약 챙겨 줘") == "daily pm 8:00 check");
+    { const char* in = "매일 저녁 8시랑 아침 8시에 약 챙겨 줘"; CHECK(when("daily 20:00", in) == "daily pm 8:00 check" && when("daily 8:00", in) == "daily am 8:00 check"); }
+}
+
 static void asking(const fs::path& file) {
     std::error_code ec; const long long ten = at(17, 22);
     // 답이 없으면 30분 간격으로 모두 세 번, 그날은 그만. 다음 날은 다시 묻는다
@@ -234,7 +264,7 @@ static void answering() {
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     const fs::path dir = fs::temp_directory_path() / ("suzune_chore_test_" + std::to_string(GetCurrentProcessId())); std::error_code ec; fs::create_directories(dir, ec);
-    words(); otherThings(); crossed(); store(dir / L"alarms.dat"); making(); asking(dir / L"alarms.dat"); answering();
+    words(); otherThings(); crossed(); store(dir / L"alarms.dat"); making(); twice(); asking(dir / L"alarms.dat"); answering();
     fs::remove_all(dir, ec);
     std::puts(failures ? "chore_tests: 실패 있음" : "chore_tests: 통과");
     return failures ? 1 : 0;

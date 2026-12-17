@@ -252,10 +252,10 @@ inline bool saidDigits(const std::string& in, int n) {  // 다른 숫자의 일�
 }
 inline bool hasAny(const std::string& in, std::initializer_list<const char*> ks) { for (const char* k : ks) if (in.find(k) != std::string::npos) return true; return false; }
 
-// 입력에서 "h시"·"h:"가 처음 나오는 자리("3시간"은 아니다). 없으면 npos
-inline size_t hourAt(const std::string& in, int h) {
+// 입력에서 "h시"·"h:"가 from 부터 처음 나오는 자리("3시간"은 아니다). 없으면 npos
+inline size_t hourAt(const std::string& in, int h, size_t from = 0) {
     const std::string digits = std::to_string(h), native = nativeHour(h);
-    for (size_t p = 0; p < in.size(); ++p) {
+    for (size_t p = from; p < in.size(); ++p) {
         size_t n = 0;
         if (in.compare(p, digits.size(), digits) == 0 && (p == 0 || in[p - 1] < '0' || in[p - 1] > '9')) n = digits.size();
         else if (!native.empty() && in.compare(p, native.size(), native) == 0 && (p < 3 || in.compare(p - 3, 3, "열") != 0)) n = native.size();
@@ -266,20 +266,39 @@ inline size_t hourAt(const std::string& in, int h) {
     return std::string::npos;
 }
 
-// 모델이 적은 오전·오후를 입력과 맞춘다: 입력의 그 시각 바로 앞에 오전·오후 말이 있으면 그것, 입력 어디에도 없으면 "말하지 않음"(모델이 짐작한 것을 지운다)
+// 입력의 p 에 있는 h시 바로 앞에 붙은 오전·오후 말들. 시각에 가까운 것부터이고 1 오전, 2 오후다. "아침저녁 8시"는 {2, 1}, 없으면 빈 목록
+inline std::vector<int> halvesAt(const std::string& in, size_t p, int h) {
+    std::string before = in.substr(0, p);
+    auto cut = [&](std::initializer_list<const char*> ks) { for (const char* k : ks) { const std::string t(k); if (before.size() >= t.size() && before.compare(before.size() - t.size(), t.size(), t) == 0) { before.resize(before.size() - t.size()); return true; } } return false; };
+    std::vector<int> v;
+    cut({"에", "으로"});
+    for (;;) {
+        if (cut({"오전", "아침", "새벽"})) v.push_back(1);
+        else if (cut({"오후", "저녁"})) v.push_back(2);
+        else if (cut({"낮"})) v.push_back(h >= 7 && h <= 11 ? 1 : 2);  // "낮 11시"는 오전, "낮 12시"·"낮 1시"는 오후
+        else if (cut({"밤"})) v.push_back(h >= 6 && h <= 11 ? 2 : 1);
+        else return v;
+        cut({"이랑", "랑", "하고", "와", "과", ","});  // 앞에 이어 말한 것이 또 있는가
+    }
+}
+inline int halfOf(const When& w) { return w.half ? w.half : w.hour == 0 ? 1 : w.hour > 12 ? 2 : 0; }  // 1 오전, 2 오후, 0 말하지 않음
+
+// 모델이 적은 오전·오후를 입력과 맞춘다: 입력의 그 시각 바로 앞에 오전·오후 말이 있으면 그것, 입력 어디에도 없으면 "말하지 않음"(모델이 짐작한 것을 지운다).
+// 같은 숫자가 오전과 오후로 함께 나오면("아침 8시랑 저녁 8시") 모델이 고른 쪽을 그대로 둔다(PR #148 R2-1)
 inline When fixHalf(When w, const std::string& in) {
     if (!w.ok || w.plus || w.hour == 0) return w;
     if (w.hour > 12 && hourAt(in, w.hour) != std::string::npos) return w;  // "15시", "15:00"
     const int h = w.hour % 12 ? w.hour % 12 : 12;
-    const size_t p = hourAt(in, h);
-    if (p == std::string::npos) return w;
-    std::string before = in.substr(0, p);
-    auto ends = [&](const char* k) { const std::string t(k); return before.size() >= t.size() && before.compare(before.size() - t.size(), t.size(), t) == 0; };
-    if (ends("에")) before.resize(before.size() - 3);
-    for (const char* k : {"오전", "아침", "새벽"}) if (ends(k)) { w.hour = h; w.half = 1; return w; }
-    for (const char* k : {"오후", "저녁"}) if (ends(k)) { w.hour = h; w.half = 2; return w; }
-    if (ends("낮")) { w.hour = h; w.half = h >= 7 && h <= 11 ? 1 : 2; return w; }  // "낮 11시"는 오전, "낮 12시"·"낮 1시"는 오후
-    if (ends("밤")) { w.hour = h; w.half = h >= 6 && h <= 11 ? 2 : 1; return w; }
+    const size_t first = hourAt(in, h);
+    if (first == std::string::npos) return w;
+    const std::vector<int> near_ = halvesAt(in, first, h);
+    bool said[3] = {};
+    for (size_t p = first; p != std::string::npos; p = hourAt(in, h, p + 1)) for (const int x : halvesAt(in, p, h)) said[x] = true;
+    if (h == 12) { said[1] = said[1] || hasAny(in, {"자정"}); said[2] = said[2] || hasAny(in, {"정오"}); }
+    int half = halfOf(w);
+    if (!half && said[1] && said[2]) half = h == 12 ? 2 : 1;  // 둘 다 말했는데 모델이 "8:00"으로만 적었으면 24시간 표기로 읽는다
+    if (half && said[half]) { w.hour = h; w.half = half; return w; }
+    if (!near_.empty()) { w.hour = h; w.half = near_[0]; return w; }
     if (!hasAny(in, {"오전", "오후", "아침", "새벽", "저녁", "낮", "밤", "점심", "정오", "자정", "am", "pm"})) { w.hour = h; w.half = 0; }
     return w;
 }
@@ -292,21 +311,20 @@ inline size_t wakeAt(const std::string& in, size_t from) {
             if (in.compare(p, 9, "기상청") != 0) { at = (std::min)(at, p); break; }
     return at;
 }
-inline bool ownsHour(const std::string& in, int hour, size_t (*at)(const std::string&, size_t)) {
-    for (size_t q = at(in, 0); q != std::string::npos; q = at(in, q + 1)) {
+inline bool wakes(const std::string& in, int hour) {
+    for (size_t q = wakeAt(in, 0); q != std::string::npos; q = wakeAt(in, q + 1)) {
         int before = 0, first = 0; size_t b = 0, f = std::string::npos;
-        for (int h = 1; h <= 23; ++h) {
+        for (int h = 1; h <= 12; ++h) {
             const size_t p = hourAt(in, h);
             if (p == std::string::npos) continue;
             if (p < q && (!before || p > b)) { before = h; b = p; }
             if (p < f) { first = h; f = p; }
         }
         const int owner = before ? before : first;
-        if (!owner || owner % 12 == hour % 12) return true;
+        if (!owner || owner == hour) return true;
     }
     return false;
 }
-inline bool wakes(const std::string& in, int hour) { return ownsHour(in, hour, wakeAt); }
 
 // ---- 했는지 물어 달라는 말(Issue #139 §4-3). "알려 줘"는 지금의 알림이다 ----
 inline int hangul(const std::string& s, size_t i) {  // i 에서 시작하는 한글 한 글자의 번호(가=0). 아니면 -1
@@ -330,19 +348,24 @@ inline bool sameAsk(const std::string& between) {
     return true;
 }
 inline size_t checkAt(const std::string& in, size_t from);
-// 이 시각을 했는지 물어 달라고 했는가: 챙겨 달라는 말의 시각이거나, 그 시각과 이어 말한 시각이다(PR #148 R1-2)
-inline bool checks(const std::string& in, int hour) {
-    std::vector<std::pair<size_t, int>> at;  // 입력에 나온 시각을 자리 순서로
-    for (int h = 1; h <= 23; ++h) if (const size_t p = hourAt(in, h); p != std::string::npos) at.push_back({p, h});
-    std::sort(at.begin(), at.end());
-    for (size_t i = 0; i < at.size(); ++i) {
-        if (!ownsHour(in, at[i].second, checkAt)) continue;
-        size_t a = i, b = i;
-        while (a > 0 && sameAsk(in.substr(at[a - 1].first, at[a].first - at[a - 1].first))) --a;
-        while (b + 1 < at.size() && sameAsk(in.substr(at[b].first, at[b + 1].first - at[b].first))) ++b;
-        for (size_t k = a; k <= b; ++k) if (at[k].second % 12 == hour % 12) return true;
+// 이 시각을 했는지 물어 달라고 했는가: 챙겨 달라는 말 바로 앞의 시각(앞에 없으면 첫 시각)이거나, 그 시각과 이어 말한 시각이다(PR #148 R1-2). 같은 숫자는 오전·오후까지 본다(R2-1)
+inline bool checks(const std::string& in, const When& w) {
+    struct At { size_t p; int hour; std::vector<int> half; };
+    std::vector<At> at;  // 입력에 나온 시각을 자리 순서로
+    for (int h = 1; h <= 23; ++h) for (size_t p = hourAt(in, h); p != std::string::npos; p = hourAt(in, h, p + 1)) at.push_back({p, h, h > 12 ? std::vector<int>{2} : halvesAt(in, p, h)});
+    for (const auto& [k, half] : {std::pair<const char*, int>{"정오", 2}, {"자정", 1}}) for (size_t p = in.find(k); p != std::string::npos; p = in.find(k, p + 1)) at.push_back({p, 12, {half}});
+    std::sort(at.begin(), at.end(), [](const At& a, const At& b) { return a.p < b.p; });
+    const int half = halfOf(w);
+    for (size_t q = checkAt(in, 0); q != std::string::npos; q = checkAt(in, q + 1)) {
+        if (at.empty()) return true;
+        size_t a = 0;
+        while (a + 1 < at.size() && at[a + 1].p < q) ++a;
+        size_t b = a;
+        while (a > 0 && sameAsk(in.substr(at[a - 1].p, at[a].p - at[a - 1].p))) --a;
+        while (b + 1 < at.size() && sameAsk(in.substr(at[b].p, at[b + 1].p - at[b].p))) ++b;
+        for (; a <= b; ++a) if (at[a].hour % 12 == w.hour % 12 && (!half || at[a].half.empty() || std::find(at[a].half.begin(), at[a].half.end(), half) != at[a].half.end())) return true;
     }
-    return ownsHour(in, hour, checkAt);
+    return false;
 }
 inline size_t checkAt(const std::string& in, size_t from) {  // "챙겨 줘", "먹었는지 물어봐 줘"의 자리. 없으면 npos
     auto cut = [](std::string& s, std::initializer_list<const char*> ks) { for (const char* k : ks) { const std::string t(k); if (s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0) { s.resize(s.size() - t.size()); return true; } } return false; };
@@ -452,7 +475,7 @@ inline std::string fixWords(const std::string& words, const std::string& input) 
     const std::string in = flat(input);
     When w = fixHalf(parseWhen(s.when), in);
     w.wake = w.ok && !w.half && w.hour >= 1 && w.hour <= 12 && wakes(in, w.hour);
-    w.check = w.ok && (w.plus ? checkAt(in, 0) != std::string::npos : checks(in, w.hour));
+    w.check = w.ok && (w.plus ? checkAt(in, 0) != std::string::npos : checks(in, w));
     if (w.ok) s.when = whenText(w);
     return joinSpec(s);
 }
