@@ -316,6 +316,34 @@ inline int hangul(const std::string& s, size_t i) {  // i 에서 시작하는 �
 }
 inline std::string syllable(int n) { n += 0xAC00; return {static_cast<char>(0xE0 | n >> 12), static_cast<char>(0x80 | (n >> 6 & 0x3F)), static_cast<char>(0x80 | (n & 0x3F))}; }
 inline bool pastAt(const std::string& s, size_t i) { const int c = hangul(s, i); return c >= 0 && c % 28 == 20 && s.compare(i, 3, "있") != 0 && s.compare(i, 3, "겠") != 0; }  // "먹었·했·갔"의 끝 글자
+// 두 시각 사이의 글이 시각을 이어 말한 것뿐인가: "8시랑 밤 10시", "8시 30분, 10시". "8시에 약 먹었는지, 10시에 일기 썼는지 물어봐 줘"처럼 저마다 했는지를 말해도 그렇다
+inline bool sameAsk(const std::string& between) {
+    for (size_t p = between.find("는지"); p != std::string::npos; p = between.find("는지", p + 1)) if (p >= 3 && pastAt(between, p - 3)) return !hasAny(between, {"알려", "말해", "깨워"});
+    for (size_t i = 0; i < between.size();) {
+        if (std::strchr("0123456789:,~/", between[i])) { ++i; continue; }
+        size_t n = 0;
+        for (const char* k : {"시", "분", "반", "에도", "에", "이랑", "랑", "하고", "와", "과", "그리고", "또", "및", "도", "매일", "평일", "주말", "오늘", "내일", "오전", "오후", "아침", "점심", "저녁", "새벽", "낮", "밤", "정오", "자정",
+                              "열두", "열한", "열", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "이십", "삼십", "사십", "오십", "십", "오"}) if (between.compare(i, std::strlen(k), k) == 0) n = (std::max)(n, std::strlen(k));
+        if (!n) return false;
+        i += n;
+    }
+    return true;
+}
+inline size_t checkAt(const std::string& in, size_t from);
+// 이 시각을 했는지 물어 달라고 했는가: 챙겨 달라는 말의 시각이거나, 그 시각과 이어 말한 시각이다(PR #148 R1-2)
+inline bool checks(const std::string& in, int hour) {
+    std::vector<std::pair<size_t, int>> at;  // 입력에 나온 시각을 자리 순서로
+    for (int h = 1; h <= 23; ++h) if (const size_t p = hourAt(in, h); p != std::string::npos) at.push_back({p, h});
+    std::sort(at.begin(), at.end());
+    for (size_t i = 0; i < at.size(); ++i) {
+        if (!ownsHour(in, at[i].second, checkAt)) continue;
+        size_t a = i, b = i;
+        while (a > 0 && sameAsk(in.substr(at[a - 1].first, at[a].first - at[a - 1].first))) --a;
+        while (b + 1 < at.size() && sameAsk(in.substr(at[b].first, at[b + 1].first - at[b].first))) ++b;
+        for (size_t k = a; k <= b; ++k) if (at[k].second % 12 == hour % 12) return true;
+    }
+    return ownsHour(in, hour, checkAt);
+}
 inline size_t checkAt(const std::string& in, size_t from) {  // "챙겨 줘", "먹었는지 물어봐 줘"의 자리. 없으면 npos
     auto cut = [](std::string& s, std::initializer_list<const char*> ks) { for (const char* k : ks) { const std::string t(k); if (s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0) { s.resize(s.size() - t.size()); return true; } } return false; };
     size_t at = std::string::npos;
@@ -424,7 +452,7 @@ inline std::string fixWords(const std::string& words, const std::string& input) 
     const std::string in = flat(input);
     When w = fixHalf(parseWhen(s.when), in);
     w.wake = w.ok && !w.half && w.hour >= 1 && w.hour <= 12 && wakes(in, w.hour);
-    w.check = w.ok && (w.plus ? checkAt(in, 0) != std::string::npos : ownsHour(in, w.hour, checkAt));
+    w.check = w.ok && (w.plus ? checkAt(in, 0) != std::string::npos : checks(in, w.hour));
     if (w.ok) s.when = whenText(w);
     return joinSpec(s);
 }

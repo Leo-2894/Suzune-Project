@@ -10,6 +10,7 @@
 #include <vector>
 #include "alarm.hpp"
 #include "chores.hpp"
+#include <climits>
 #include "dub.hpp"
 #include "memory.hpp"
 #include "tasks.hpp"
@@ -29,7 +30,7 @@ enum ChoreState { Open, DoneIt, Skipped };
 struct Alarm {
     unsigned id = 0; long long due = 0; unsigned repeat = 0; std::string text, ja;
     bool check = false; long long at = 0; int state = Open, asks = 0; long long next = 0;
-    long long soonest() const { return !next || (due && due < next) ? due : next; }  // 다음에 나올 때
+    long long soonest() const { return due && next ? (std::min)(due, next) : due ? due : next ? next : LLONG_MAX; }  // 다음에 나올 때. 더 나올 때가 없으면(끝낸 한 번짜리) 가장 먼 값이다(PR #148 R1-3)
     bool live(long long now) const { return at && (at / kDay == now / kDay || next || (now >= at && now - at < kCarrySec)); }  // 아직 답할 수 있는 회차인가
 };
 

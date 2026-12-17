@@ -56,6 +56,12 @@ static void words() {
     // 시각이 둘이면 챙기는 말은 그 앞의 시각에만
     const char* two = "매일 밤 10시에 약 챙겨 주고 매일 밤 11시에 자라고 알려 줘";
     CHECK(when("daily pm 10:00", "매일 밤 10시에 약 챙겨 줘, 밤 11시에 자라고 알려 줘") == "daily pm 10:00 check" && when("daily pm 11:00", "매일 밤 10시에 약 챙겨 줘, 밤 11시에 자라고 알려 줘") == "daily pm 11:00");
+    // PR #148 R1-2: 이어 말한 시각은 모두 할 일이다
+    for (const char* in : {"매일 아침 8시랑 밤 10시에 약 먹었는지 챙겨 줘", "매일 아침 8시하고 밤 10시에 약 먹었는지 챙겨 줘", "매일 아침 8시와 밤 10시에 약 챙겨 줘", "매일 아침 8시, 밤 10시에 약 먹었는지 물어봐 줘", "매일 아침 8시에, 그리고 밤 10시에 약 챙겨 줘", "매일 아침 여덟 시랑 밤 열 시에 약 챙겨 줘", "매일 아침 8:00, 밤 10:00에 약 챙겨 줘", "약 먹었는지 챙겨 줘, 매일 아침 8시랑 밤 10시에",
+                           "매일 아침 8시에 약 먹었는지, 밤 10시에 일기 썼는지 물어봐 줘"}) CHECK(when("daily am 8:00", in) == "daily am 8:00 check" && when("daily pm 10:00", in) == "daily pm 10:00 check");
+    { const char* in = "매일 아침 8시 30분, 낮 1시랑 밤 10시에 약 챙겨 줘"; CHECK(when("daily am 8:30", in) == "daily am 8:30 check" && when("daily pm 1:00", in) == "daily pm 1:00 check" && when("daily pm 10:00", in) == "daily pm 10:00 check"); }
+    { const char* in = "매일 밤 10시에 약 챙겨 주고 11시에 자라고 알려 줘"; CHECK(when("daily pm 10:00", in) == "daily pm 10:00 check" && when("daily pm 11:00", in) == "daily pm 11:00"); }
+    { const char* in = "매일 아침 8시에 일어나라고 알려 주고 밤 10시에 약 챙겨 줘"; CHECK(when("daily am 8:00", in) == "daily am 8:00" && when("daily pm 10:00", in) == "daily pm 10:00 check"); }
     CHECK(when("daily pm 11:00", two) == "daily pm 11:00" && when("daily pm 10:00", two) == "daily pm 10:00 check");
     CHECK(when("+30", "30분 뒤에 빨래 널었는지 물어봐 줘") == "+30 check" && parseWhen("+30 check").check && parseWhen("+30 check").plus == 1800);
     CHECK(chores::plain("약 먹었는지 확인") == "약 먹었는지" && chores::plain("약 챙기기") == "약" && chores::question("약 먹었는지") == "약 먹었어?" && chores::question("약 먹기") == "약 먹기, 했어?");
@@ -74,6 +80,28 @@ static void words() {
 
     for (const char* in : {"오늘 할 일", "오늘 할 일 뭐 남았어?", "오늘 할일 보여 줘", "오늘 할 일 알려 줘", "오늘 할 일 목록", "오늘 할 일 다 했어?", "할 일 뭐 남았어", "오늘 남은 할 일 있어?", "오늘 챙길 거 뭐 남았어?"}) CHECK(chores::asksToday(in));
     for (const char* in : {"내일 할 일", "오늘 할 일이 너무 많아서 힘들어", "할 일 없어서 심심해", "오늘 할 일 추가해 줘", "오늘 뭐 해?", "오늘 할 일 알려 줘서 고마워", "매일 할 일 다 지워"}) CHECK(!chores::asksToday(in));
+}
+
+// PR #148 R1-1: 이름에 다른 일의 낱말이 섞여도 그 말만으로 했다고 적지 않는다
+static void otherThings() {
+    auto done = [](const char* text, const char* in) { return chores::saidDone(in, text); };
+    for (const auto& [text, in] : std::vector<std::pair<const char*, const char*>>{
+             {"저녁 약 먹기", "저녁 먹었어"}, {"저녁 약 먹기", "응 저녁 다 먹었어"}, {"저녁 약 먹기", "저녁은 먹었어"}, {"아침 약 먹기", "아침 먹었어"}, {"점심 약 먹기", "점심 먹었어"}, {"밥 먹고 약 먹기", "밥 먹었어"}, {"저녁 먹고 약 먹기", "저녁 먹었어"}, {"저녁 식후 약 먹기", "저녁 먹었어"},
+             {"식사 후 약 먹기", "식사 했어"}, {"식후 약 먹기", "밥 먹었어"}, {"저녁 먹은 뒤 약 먹기", "저녁 먹었어"}, {"약 저녁에 먹기", "저녁에 먹었어"}, {"약 식후에 먹기", "식후에 먹었어"}, {"감기약 저녁", "저녁 먹었어"}, {"저녁 약", "저녁 먹었어"}, {"아침 약 먹었는지", "아침 먹었어"}, {"저녁 약 먹기", "약은 저녁 먹었어"},
+             {"약이랑 영양제 먹기", "영양제 먹었어"}, {"약하고 영양제 먹기", "영양제 먹었어"}, {"약, 영양제 먹기", "영양제 먹었어"}, {"빨래 널기", "빨래 했어"}, {"숙제 제출하기", "숙제 했어"}, {"저녁 운동하기", "저녁 했어"}, {"영어 공부하기", "수학 공부했어"}, {"약 먹고 운동하기", "약 먹었어"}, {"커피 대신 물 마시기", "커피 마셨어"}}) { CHECK(done(text, in) == 0); if (done(text, in) != 0) std::printf("   %s <- %s = %d\n", text, in, done(text, in)); }
+    for (const auto& [text, in] : std::vector<std::pair<const char*, const char*>>{
+             {"저녁 약 먹기", "약 먹었어"}, {"저녁 약 먹기", "저녁 약 먹었어"}, {"저녁 약 먹기", "저녁 약 다 먹었어"}, {"밥 먹고 약 먹기", "약 먹었어"}, {"밥 먹고 약 먹기", "밥 먹고 약 먹었어"}, {"저녁 식후 약 먹기", "약 먹었어"}, {"식사 후 약 먹기", "약 먹었어"}, {"식사하고 약 먹기", "약 먹었어"}, {"약 저녁에 먹기", "약 먹었어"}, {"저녁 약", "약 먹었어"}, {"아침 약 먹었는지", "약 먹었어"},
+             {"약이랑 영양제 먹기", "약이랑 영양제 먹었어"}, {"저녁 먹기", "저녁 먹었어"}, {"저녁 운동하기", "운동했어"}, {"저녁 먹고 산책하기", "산책했어"}, {"약 먹고 운동하기", "운동했어"}, {"영어 공부하기", "영어 공부했어"}, {"숙제 제출하기", "숙제 제출했어"}, {"숙제 하기", "숙제 했어"}, {"보고서 쓰기", "보고서 썼어"}, {"운동하기", "운동 끝냈어"}, {"빨래 널기", "빨래 널기 완료"}}) { CHECK(done(text, in) == 2); if (done(text, in) != 2) std::printf("   %s <- %s = %d\n", text, in, done(text, in)); }
+    CHECK(done("저녁 약 먹기", "응 먹었어") == 1 && done("영어 공부하기", "공부했어") == 1 && done("저녁 약 먹기", "했어") == 1);
+}
+
+// 자주 쓸 이름과 말을 엇갈려 견준다: 제 이름의 말에만 2 가 나온다
+static void crossed() {
+    struct Row { const char *text, *said, *other; };
+    const Row rows[] = {{"아침 비타민 먹기", "비타민 먹었어", "아침 먹었어"}, {"점심 먹고 양치하기", "양치했어", "점심 먹었어"}, {"자기 전에 세수하기", "세수했어", "샤워했어"}, {"저녁 먹고 설거지하기", "설거지 다 했어", "저녁 먹었어"}, {"강아지 밥 주기", "강아지 밥 줬어", "밥 먹었어"}, {"물 2리터 마시기", "물 2리터 마셨어", "커피 마셨어"},
+                        {"공복에 유산균 먹기", "유산균 먹었어요", "밥 먹었어요"}, {"밥 먹은 후에 혈압약 먹기", "혈압약 먹었어", "밥 먹었어"}, {"저녁 약과 물 먹기", "저녁 약과 물 먹었어", "물 먹었어"}, {"방 청소하기", "방 청소했어", "방 정리했어"}, {"일기 쓰기", "일기 썼어", "편지 썼어"}, {"쓰레기 버리기", "쓰레기 버렸어", "쓰레기 주웠어"}};
+    for (const Row& r : rows) { const int a = chores::saidDone(r.said, r.text), b = chores::saidDone(r.other, r.text); CHECK(a == 2 && b == 0); if (a != 2 || b) std::printf("   %s: %d %d\n", r.text, a, b); }
+    for (const Row& r : rows) for (const Row& q : rows) if (&r != &q) CHECK(chores::saidDone(q.said, r.text) < 2);
 }
 
 static void store(const fs::path& file) {
@@ -174,6 +202,22 @@ static void answering() {
     { App a({}, ten); const auto id = two(a); a.ring(); const ChatResult r = a.say("했어"); CHECK(has(r.text, "어느") && has(r.chores, "약 먹기") && has(r.chores, "일기 쓰기") && a.state(id.first) == 0 && a.state(id.second) == 0 && a.model.calls == 0); a.say("일기 썼어"); CHECK(a.say("했어").chores.size() && a.state(id.first) == 1); }
     { App a({}, at(17, 14)); two(a); a.say("했어"); CHECK(a.model.calls == 1); }                     // 묻기 전의 "했어"는 대화다
     { App a({}, at(17, 14)); const auto id = two(a); for (const char* in : {"약 안 먹었어", "약 먹었어?", "어제 약 먹었어", "엄마가 약 먹었어"}) a.say(in); CHECK(a.model.calls == 4 && a.state(id.first) == 0); }
+    // PR #148 R1-1 ②: 물음과 답 사이에 다른 대화가 있으면 이름 없는 말로는 적지 않는다. 이름을 말하면 된다
+    for (const char* in : {"응 먹었어", "다 했어", "응 다 했어", "했어"}) {
+        App a({}, ten); const unsigned id = a.chore(ten, "약 먹기"); a.ring(); a.model.text = "저녁은 먹었어?"; a.say("배고프다"); a.say(in); CHECK(a.state(id) == 0 && a.model.calls == 2);
+        a.say("약 먹었어"); CHECK(a.state(id) == 1);
+    }
+    { App a({}, ten); const unsigned id = a.chore(ten, "약 먹기"); a.ring(); a.say("배고프다"); a.now = ten + 1800; a.ring(); a.say("응 먹었어"); CHECK(a.state(id) == 1); }  // 다시 물으면 다시 받는다
+    { App a({}, ten); const unsigned id = a.chore(ten, "약 먹기"); a.ring(); talkReply(a.model, a.ctx, 60); a.say("응 다 했어"); CHECK(a.state(id) == 0); }  // 먼저 건 말이 사이에 있었다
+    { App a({}, ten); const unsigned id = a.chore(ten, "약 먹기"); a.ring(); std::string why; a.ctx.reminders.add(ten + 60, 0, "빨래 걷기", "", why); a.now = ten + 60; a.ring(); a.say("응 했어"); CHECK(a.state(id) == 0); }  // 사이에 다른 알림이 울렸다
+    { App a({}, ten); const unsigned id = a.chore(ten, "저녁 약 먹기"); a.ring(); a.say("저녁 먹었어"); CHECK(a.state(id) == 0 && a.model.calls == 1); }
+    { App a({}, at(17, 18, 30)); const unsigned id = a.chore(at(17, 20), "저녁 약 먹기"); a.say("저녁 먹었어"); CHECK(a.state(id) == 0); CHECK(a.asks(at(17, 20, 1)).size() == 1); }
+    // PR #148 R1-3: 더 물을 때가 없는 한 번짜리는 곧 울릴 알림이 아니고, 곧 울릴 알림을 가리지도 않는다
+    for (const bool press : {true, false}) {
+        App a({}, ten); const unsigned id = a.chore(ten, "빨래 널기", 0); std::string why; a.ctx.reminders.add(ten + 7200, 0, "물", "", why); a.ring();
+        if (press) a.press("done", id, ten); else { a.now += 5; a.asks(ten + 5500); }
+        const auto l = a.ctx.reminders.list(); CHECK(l.size() == 2 && l[0].soonest() == ten + 7200 && l[1].id == id && l[1].soonest() > a.now + 365 * kDay);
+    }
     // 묻기 전에 했다고 하면 오늘은 묻지 않는다. 되돌리면 제때 묻는다
     { App a({}, at(17, 21)); const unsigned id = a.chore(ten, "약 먹기"); const ChatResult r = a.say("약 먹었어"); CHECK(has(r.text, "오늘은 안 물어볼게") && a.asks(at(18, 21, 59)).empty()); CHECK(a.asks(at(18, 22)).size() == 1); CHECK(a.ctx.reminders.list()[0].id == id); }
     { App a({}, at(17, 21)); const unsigned id = a.chore(ten, "약 먹기"); a.say("약 먹었어"); CHECK(a.press("undo", id, ten).ok && a.state(id) == 0); const auto v = a.asks(ten + 10); CHECK(v.size() == 1 && about(v[0], ten)); }
@@ -190,7 +234,7 @@ static void answering() {
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     const fs::path dir = fs::temp_directory_path() / ("suzune_chore_test_" + std::to_string(GetCurrentProcessId())); std::error_code ec; fs::create_directories(dir, ec);
-    words(); store(dir / L"alarms.dat"); making(); asking(dir / L"alarms.dat"); answering();
+    words(); otherThings(); crossed(); store(dir / L"alarms.dat"); making(); asking(dir / L"alarms.dat"); answering();
     fs::remove_all(dir, ec);
     std::puts(failures ? "chore_tests: 실패 있음" : "chore_tests: 통과");
     return failures ? 1 : 0;

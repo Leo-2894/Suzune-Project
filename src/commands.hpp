@@ -156,6 +156,7 @@ struct CommandContext {
     std::vector<std::string> sources;  // 이 실행의 웹 검색이 받은 출처 주소(mu 로 보호). 화면은 이 목록의 주소만 열 수 있다
     alarms::Book reminders;           // 알림(Issue #131 §6). 파일 위치는 서버 시작 전에 정한다(기본은 메모리에만). 스스로 잠근다
     std::function<proactive::Clock()> clock = proactive::wallClock;
+    bool choreAsked = false;          // 바로 앞의 말이 할 일을 물은 것인가(mu 로 보호). 그때만 이름 없는 "했어"를 답으로 본다(PR #148 R1-1)
     long long lastChat = 0;           // 마지막 대화(사용자 입력이나 말 걸기)의 시각(초, mu 로 보호). 0 이면 앱이 시작 때 넣는다
     int windowWaitMs = 5000;          // 여러 단계에서 방금 연 파일·폴더의 창이 뜨기를 기다리는 시간
     std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
@@ -385,6 +386,7 @@ inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
 // /debug 기록에 한 턴을 더하고 그 번호를 돌려준다. 말 걸기 시간과 토큰은 건드리지 않는다(`.` 명령·승인 칸의 결과). ctx.mu 를 잡고 부른다
 inline size_t logTurn(CommandContext& ctx, Turn&& turn) {
+    ctx.choreAsked = false;  // 사이에 다른 대화가 있었다. 할 일의 답이면 choreReply 가 되살린다
     if (!turn.ok) ctx.lastError = turn.time + ": " + turn.text;
     ctx.turns.push_back(std::move(turn));
     if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
@@ -1039,6 +1041,10 @@ inline Ringing ringAlarms(CommandContext& ctx, const proactive::Env& env, bool v
     if (!due.missed.empty()) out.missed = "놓친 알림 " + std::to_string(due.missed.size()) + "개";
     for (const alarms::Alarm& a : due.missed) out.missed += "\n- " + alarms::dueText(a.due, env.now) + " · " + a.text + (!a.check ? "" : a.asks > 1 ? " (했는지 답을 못 들었어)" : " (했는지 못 물어봤어)");
     for (const alarms::Alarm& a : due.missed) if (a.check && a.live(env.now)) out.late.push_back(item(a));
+    if (!out.ring.empty() || !out.missed.empty()) {  // 다른 알림이 함께 나왔으면 "했어"가 무엇을 말하는지 알 수 없다
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        ctx.choreAsked = !out.ring.empty() && std::all_of(out.ring.begin(), out.ring.end(), [](const Ringing::One& r) { return r.chore.id != 0; });
+    }
     return out;
 }
 
@@ -1081,13 +1087,16 @@ inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned tic
         out = stopped(sys(s)); if (!all.empty()) out.chores = choresJson(all, now);  // 시스템 안내라 더빙 번역도 부르지 않는다
         return true;
     }
+    bool fresh; { std::lock_guard<std::mutex> lk(ctx.mu); fresh = ctx.choreAsked; }
+    struct Keep { CommandContext& c; bool on = false; ~Keep() { if (on) { std::lock_guard<std::mutex> lk(c.mu); c.choreAsked = true; } } } keep{ctx};  // 할 일의 답은 다른 대화가 아니다
     std::vector<Book::Item> open, later; bool did = false;  // 정한 시각이 지난 것이 먼저다
     for (const Book::Item& x : ctx.reminders.today(now)) {
         const int said = chores::saidDone(body, x.text);
-        if (!said || (said == 1 && !x.waiting)) continue;
+        if (!said || (said == 1 && !(fresh && x.waiting))) continue;
         if (x.state == alarms::DoneIt) did = true; else (x.asked ? open : later).push_back(x);
     }
     if (open.empty() && later.empty()) return false;
+    keep.on = fresh;
     if (open.empty()) open = later;
     if (open.size() > 1 || (!open[0].asked && did)) {  // 이미 한 것이 있으면 저녁 것까지 한 것인지 묻는다
         out = tell(provider, ctx, ticket, asked, "어느 것을 했어? 아래에서 골라 줘."); out.chores = choresJson(open, now);
