@@ -47,10 +47,10 @@ public:
     std::function<void(const Page&, const std::string& sent, const std::string& got)> keep = [](const Page&, const std::string&, const std::string&) {};  // 로컬에만 두는 원문
     std::function<std::string()> stop = [] { return std::string(); };  // 시험 조건이 깨졌으면 그 이유
     std::function<bool()> room = [] { return true; };  // 모델을 한 번 더 부를 수 있는가
-    int maxCalls = 12; long long maxMs = 180000, holdMs = 60000; int settleMs = 10000, changeMs = 6000, gapMs = 1000;  // gapMs: 누르기 사이에 두는 시간
+    int maxCalls = 12; long long maxMs = 180000, holdMs = 60000; int quietMs = 2000, settleMs = 10000, changeMs = 6000, gapMs = 1000;  // gapMs: 누르기 사이에 두는 시간
 
     Result run(const std::string& ask, const std::string& url) {
-        ask_ = ask; t0_ = eyes.ms(); held_ = 0; r_ = {}; past_.clear(); did_.clear(); batch_ = 0; moved_ = false; acted_ = -1000000; pick_ = {};
+        ask_ = ask; t0_ = eyes.ms(); held_ = 0; r_ = {}; past_.clear(); did_.clear(); batch_ = 0; moved_ = false; acted_ = -1000000; pick_ = {}; calm_ = {};
         was_ = eyes.playing();
         const std::string why = allowed(url); if (!why.empty()) return finish(false, why, "주소 규칙");
         if (!eyes.open(url)) return finish(false, "탭을 알아보지 못함", "연 탭을 확인하지 못했어.");
@@ -87,9 +87,10 @@ private:
         const Verdict v = gate.see(url);
         return v.place == Place::Normal ? "" : v.place == Place::Never ? "가지 않는 곳(" + v.why + ")" : v.place == Place::OpenOnly ? "열기만 하는 곳(" + v.why + ")" : "먼저 물어야 하는 곳(" + v.why + ")";
     }
-    // 주소를 먼저 보고, 되는 곳일 때만 화면을 읽는다. 두 번 이어서 같아질 때까지 기다린다
+    // 주소를 먼저 보고, 되는 곳일 때만 화면을 읽는다. quietMs 동안 그대로이거나, 조금씩만 바뀌며 그 두 배가 지나면 다 뜬 것으로 본다
+    // shortcut: 멈춘 채 quietMs 를 넘겨 더 차는 화면은 못 알아본다, 실제 사이트에서 그런 곳이 나오면 브라우저의 불러오는 중 표시를 함께 본다
     bool settle(Page& p, Step& s) {
-        const long long from = eyes.ms(); Mark last; bool have = false; long long gone = 0;
+        const long long from = eyes.ms(); Mark last; bool have = false; long long gone = 0, still = 0, big = 0; size_t size = 0; std::string at;  // still: 무엇이든, big: 주소나 요소 수가 크게(10% 넘게) 바뀐 때
         while (true) {
             if (over()) return false;
             std::string url; See see = eyes.where(url);
@@ -99,8 +100,11 @@ private:
                 const long long t = eyes.ms(); Page q; see = eyes.read(q); s.readMs += eyes.ms() - t;
                 if (see == See::Ok && noFragment(q.url) != noFragment(url)) see = See::Wait;  // 그사이 옮겨 갔으면 주소부터 다시 본다
                 if (see == See::Ok) {
-                    const Mark m = markOf(q); const bool same = have && m.url == last.url && m.nodes == last.nodes; p = std::move(q); last = m; have = true; gone = 0;
-                    if ((same && p.nodes.size() > 3) || eyes.ms() - from - gone > settleMs) { s.waitMs = eyes.ms() - from; return wall(p) ? fail("사이트가 막음", "사이트가 자동 접속을 막는 화면을 보였어.") : true; }
+                    const Mark m = markOf(q); const bool same = have && m.url == last.url && m.nodes == last.nodes; p = std::move(q); last = m;
+                    const long long now = eyes.ms() - from - gone; const size_t n = p.nodes.size(); if (!same) still = now;
+                    if (!have || m.url != at || (n > size ? n - size : size - n) * 10 > (std::max)(n, size)) { big = now; size = n; at = m.url; }
+                    have = true; const bool seen = same && m.url == calm_.url && m.nodes == calm_.nodes;  // 이미 다 뜬 것을 본 화면 그대로
+                    if ((n > 3 && (seen || now - still >= quietMs || now - big >= quietMs * 2)) || now > settleMs) { calm_ = m; s.waitMs = eyes.ms() - from; return wall(p) ? fail("사이트가 막음", "사이트가 자동 접속을 막는 화면을 보였어.") : true; }
                 }
             }
             s.see = see == See::Ok ? s.see : see;
@@ -187,7 +191,7 @@ private:
         while (eyes.ms() - from < 15000 && stop().empty()) { const std::string t = eyes.playing(); run = t.empty() || t == was_ ? 0 : t == last ? run + 1 : 1; last = t; if (run >= 4) return true; eyes.nap(500); }
         return false;
     }
-    std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false; Node pick_; long long acted_ = -1000000;
+    std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false; Node pick_; Mark calm_; long long acted_ = -1000000;
 };
 
 }  // namespace site

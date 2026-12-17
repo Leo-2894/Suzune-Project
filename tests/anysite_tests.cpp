@@ -96,11 +96,11 @@ static void narrowing() {
 }
 
 struct Fake : Eyes {  // 화면 몇 장을 주소로 오가는 가짜 브라우저
-    std::map<std::string, Page> site; std::string now, music; std::vector<std::string> trail; std::deque<See> sees; std::vector<std::string> did; long long t = 0; bool dead = false, opens = true; int reads = 0; std::map<std::string, std::string> moved;  // moved: 다른 주소로 넘기는 곳
+    std::map<std::string, Page> site; std::string now, music; std::vector<std::string> trail; std::deque<See> sees; std::vector<std::string> did; long long t = 0; bool dead = false, opens = true; int reads = 0; std::map<std::string, std::string> moved; std::function<void(Page&, long long)> alive;  // moved: 다른 주소로 넘기는 곳, alive: 시간에 따라 바뀌는 화면
     bool open(const std::string& u) override { now = u; return opens; }
     See next() { if (sees.empty()) return See::Ok; const See s = sees.front(); sees.pop_front(); return s; }
     See where(std::string& u) override { const See s = next(); if (s == See::Ok) u = now; return s; }
-    See read(Page& p) override { ++reads; p = site[now]; p.url = now; return See::Ok; }
+    See read(Page& p) override { ++reads; p = site[now]; p.url = now; if (alive) alive(p, t); return See::Ok; }
     void go(std::string u) { trail.push_back(now); if (moved.count(u)) u = moved[u]; now = u; if (u.find("play") != std::string::npos) music = "노래"; }
     bool press(size_t i, bool) override { did.push_back(site[now].nodes[i].name); if (!dead && !site[now].nodes[i].url.empty()) go(site[now].nodes[i].url); return true; }
     bool write(size_t i, const std::string& s) override { did.push_back("쓰기 " + s); site[now].nodes[i].value = s; return true; }
@@ -160,6 +160,20 @@ static void scripts() {  // 다른 화면으로 가지 않는 링크(단추처�
     const View v = reduce(p, ".가게에서 가격순으로 보여 줘"); check(v.press.size() == 5 && v.repeats == 4, "이름이 다르면 남고 이름까지 같으면 하나로: " + std::to_string(v.press.size()));
 }
 
+static void ready() {  // "다 떴는지"(2026-12-17 사용자 결정). 화면은 직접 지어낸 것이다
+    auto rows = [](Page& p, size_t n) { while (p.nodes.size() < n) p.nodes.push_back(node(Kind::Text, "글 " + std::to_string(p.nodes.size()))); };
+    auto go = [](Fake& f, std::vector<std::string> plan) {
+        Page p; p.title = "화면"; p.nodes = {node(Kind::Link, "글", U + "a")}; f.site = {{U, p}, {U + "a", p}}; std::vector<Step> st; size_t i = 0; Gate g;
+        Runner r(f, g, [&](const std::string&, std::string& o) { o = plan[(std::min)(i++, plan.size() - 1)]; return true; }); r.log = [&](const Step& s) { st.push_back(s); }; r.run(".가게 열어 줘", U); return st; };
+    { Fake f; f.alive = [&](Page& p, long long t) { rows(p, t < 1500 ? 12 : 400); }; const auto st = go(f, {"못 함"}); check(st[0].seen == 400, "잠시 멈췄다 크게 늘면 늘어난 뒤에 읽는다: " + std::to_string(st[0].seen)); }
+    { Fake f; f.alive = [&](Page& p, long long t) { rows(p, t < 1500 ? 12 : t < 3000 ? 60 : 400); }; const auto st = go(f, {"못 함"}); check(st[0].seen == 400, "두 번 나눠 차도 기다린다: " + std::to_string(st[0].seen)); }
+    { Fake f; f.alive = [&](Page& p, long long t) { rows(p, 200); if (t < 1500) for (Node& n : p.nodes) n.name = "빈 칸"; }; std::string sent; Page p; p.nodes = {node(Kind::Link, "글", U + "a")}; f.site = {{U, p}}; Gate g; Runner r(f, g, [&](const std::string& in, std::string& o) { sent = in; o = "못 함"; return true; }); r.run(".가게 열어 줘", U); check(sent.find("글 7") != std::string::npos, "수는 같고 글만 늦게 차도 기다린다"); }
+    { Fake f; f.alive = [&](Page& p, long long) { rows(p, 200); }; const auto st = go(f, {"더 보기", "못 함"}); check(st[0].waitMs <= 2500, "가만한 화면은 2.5초 안: " + std::to_string(st[0].waitMs)); check(st.size() == 2 && st[1].waitMs <= 900, "이미 본 화면 그대로면 다시 기다리지 않는다: " + std::to_string(st.back().waitMs)); }
+    { Fake f; f.alive = [&](Page& p, long long t) { rows(p, 200 + static_cast<size_t>(t / 300 % 3)); p.nodes[5].name = "접속 " + std::to_string(t); }; const auto st = go(f, {"못 함"}); check(st[0].waitMs <= 4500 && st[0].seen >= 200, "숫자와 광고가 계속 바뀌어도 4.5초 안: " + std::to_string(st[0].waitMs)); }
+    { Fake f; f.alive = [&](Page& p, long long t) { rows(p, 10 + static_cast<size_t>(t / 10)); }; const auto st = go(f, {"못 함"}); check(st[0].answer == "못 함" && st[0].waitMs <= 10500, "끝없이 늘어나도 10초에 멈추고 읽는다: " + std::to_string(st[0].waitMs)); }
+    { Fake f; f.alive = [&](Page& p, long long t) { rows(p, t < 13000 ? 12 : 400); }; f.sees = {See::Ok, See::Ok}; for (int i = 0; i < 24; ++i) f.sees.push_back(See::Away); const auto st = go(f, {"못 함"}); check(st[0].seen == 400, "다른 탭을 보던 시간은 기다린 것으로 세지 않는다: " + std::to_string(st[0].seen)); }
+}
+
 static void budget() {  // PR #145 댓글 7794963827
     check(roomFor(15, 20) && !roomFor(16, 20) && roomFor(95, 100) && !roomFor(96, 100), "남은 호출이 5회면 시작하고 4회면 시작하지 않는다");
     Fake f; Page w; w.nodes = {node(Kind::Link, "글", U + "a"), node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c")}; f.site = {{U, w}, {U + "a", w}}; Gate g; int left = 1, asked = 0;
@@ -181,6 +195,6 @@ static void input() {  // PR #143 댓글 7771448782 의 표
 
 int main() {
     input();
-    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); budget();
+    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); ready(); budget();
     std::printf("%d개 중 실패 %d\n", all, bad); return bad ? 1 : 0;
 }
