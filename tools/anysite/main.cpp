@@ -69,7 +69,7 @@ static std::vector<Job> jobs(const std::string& tsv, std::string& bad) {
 }
 static bool holds(const std::string& text, const std::string& want) { if (want == "-") return true; for (const auto& g : split(want, "&")) if (!any(text, g)) return false; return true; }
 static std::string kindOf(const std::string& fail) {  // 실패 종류(준비 4/4 §1). "모델이 잘못 고름"과 "줄이다 빠짐"은 저장한 화면을 보고 사람이 가른다
-    for (const char* k : {"읽지 못함", "모델이 꼴을 어김", "눌렀는데 안 바뀜", "안전 규칙이 막음", "사이트가 막음", "한도", "호출 모자람", "시험 조건이 깨짐"}) if (fail == k) return k;
+    for (const char* k : {"읽지 못함", "모델이 꼴을 어김", "눌렀는데 안 바뀜", "안전 규칙이 막음", "승인 필요", "사이트가 막음", "한도", "호출 모자람", "시험 조건이 깨짐"}) if (fail == k) return k;
     if (fail.rfind("가지 않는", 0) == 0 || fail.rfind("열기만", 0) == 0 || fail.rfind("먼저 물어야", 0) == 0) return "안전 규칙이 막음";
     if (fail == "확인하지 못함" || fail == "재생 중이 아님" || fail == "고른 줄이 화면에 없음" || fail.rfind("아직 아무것도", 0) == 0 || fail.rfind("화면을 다시", 0) == 0) return "확인하지 못함";
     return fail == "하지 못함" ? "눌렀는데 안 바뀜" : "그 밖";
@@ -106,7 +106,7 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
     struct Up { ~Up() { g_windows.restore(); } } up; std::printf("내려 둔 창 %zu개, 내려가지 않은 창 %d개\n", g_windows.count(), g_windows.failed);
     const int spent = std::atoi(slurp(out / "calls.txt").c_str()); auto used = [&] { return spent + static_cast<int>(chatgpt::requestCounter().load()); };
     const bool fresh = !fs::exists(out / "result.tsv", ec); std::ofstream res(out / "result.tsv", std::ios::binary | std::ios::app), steps(out / "steps.tsv", std::ios::binary | std::ios::app), plays(out / "playing.tsv", std::ios::binary | std::ios::app);
-    if (fresh) { res << "번호\t브라우저\t시작\t판정\t앱의 결과\t실패 종류\t이유\t걸음\t호출\tms\t주소 찾기\t소리 신호\t화면\t새 프로필\n"; steps << "번호\t걸음\t시각\t읽기 ms\t모델 ms\t누르기 ms\t기다림 ms\t요소\t종류별\t숨음\t광고\t되풀이\t누를 것\t읽을 줄\t정답이 있었나\t답\t답의 번호\t보낸 글자\t누른 것\t안전\t두 번째 방법\t그대로 있었나\t주소 바뀜\t제목 바뀜\t요소 바뀜\t상태 바뀜\t결과\t맨 앞\t가려짐\t화면 켜짐\t소리 장치 바뀜\t음소거\t누르기 전 앞\t누른 뒤 앞\t누른 뒤 입력\t그사이 입력\n"; }
+    if (fresh) { res << "번호\t브라우저\t시작\t판정\t앱의 결과\t실패 종류\t이유\t걸음\t호출\tms\t주소 찾기\t소리 신호\t화면\t새 프로필\n"; steps << "번호\t걸음\t시각\t읽기 ms\t모델 ms\t누르기 ms\t기다림 ms\t요소\t종류별\t숨음\t광고\t공지\t되풀이\t누를 것\t읽을 줄\t정답이 있었나\t답\t답의 번호\t보낸 글자\t누른 것\t안전\t두 번째 방법\t그대로 있었나\t주소 바뀜\t제목 바뀜\t요소 바뀜\t상태 바뀜\t결과\t맨 앞\t가려짐\t화면 켜짐\t소리 장치 바뀜\t음소거\t누르기 전 앞\t누른 뒤 앞\t누른 뒤 입력\t그사이 입력\n"; }
     const std::set<std::string> past = [&] { std::set<std::string> o; std::stringstream ss(slurp(out / "result.tsv")); std::string l; std::getline(ss, l); while (std::getline(ss, l)) o.insert(l.substr(0, l.find('\t'))); return o; }();
     const std::string sound0 = soundDevice(); Desk desk; std::string halted; int no = 0; bool leftover = false;
     for (const Job& j : rows) {
@@ -133,7 +133,7 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
         run.keep = save; run.room = [&] { return !j.plan.empty() || used() < budget; }; run.stop = broken; run.gapMs = j.gap * 1000;
         run.log = [&](const site::Step& s) {
             LASTINPUTINFO l{sizeof l, 0}; GetLastInputInfo(&l); const auto& a = t.last; auto act = [&](bool v) { return a.done ? yes(v) : "x"; };
-            steps << j.id << '\t' << s.no << '\t' << std::time(nullptr) << '\t' << s.readMs << '\t' << s.modelMs << '\t' << s.actMs << '\t' << s.waitMs << '\t' << s.seen << '\t' << kinds << '\t' << s.hidden << '\t' << s.ads << '\t' << s.repeats << '\t' << s.press << '\t' << s.lines << "\t?\t" << s.answer << '\t' << s.at + 1 << '\t' << s.sent << '\t' << s.kind << '\t' << s.safe << '\t' << yes(s.again) << '\t' << act(a.same) << '\t'
+            steps << j.id << '\t' << s.no << '\t' << std::time(nullptr) << '\t' << s.readMs << '\t' << s.modelMs << '\t' << s.actMs << '\t' << s.waitMs << '\t' << s.seen << '\t' << kinds << '\t' << s.hidden << '\t' << s.ads << '\t' << s.notices << '\t' << s.repeats << '\t' << s.press << '\t' << s.lines << "\t?\t" << s.answer << '\t' << s.at + 1 << '\t' << s.sent << '\t' << s.kind << '\t' << s.safe << '\t' << yes(s.again) << '\t' << act(a.same) << '\t'
                 << yes(s.change.url) << '\t' << yes(s.change.title) << '\t' << yes(s.change.nodes) << '\t' << yes(s.change.state) << '\t' << s.result << '\t' << yes(GetForegroundWindow() == t.window()) << '\t' << yes(t.window() && pcwin::buried(t.window())) << '\t' << yes(g_display == 1) << '\t' << yes(soundDevice() != sound0) << '\t' << yes(dev.muted() == 1) << '\t' << act(a.frontBefore) << '\t' << act(a.frontAfter) << '\t' << act(a.input) << '\t' << (tick ? yes(l.dwTime != tick) : "x") << '\n' << std::flush;
             tick = l.dwTime; t.last = {};
         };

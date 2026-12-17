@@ -22,7 +22,7 @@ struct Eyes {  // 우리가 연 탭 하나만 안다. node 는 마지막 read �
 };
 
 struct Step {
-    int no = 0, seen = 0, hidden = 0, ads = 0, repeats = 0, press = 0, lines = 0, at = -1; size_t sent = 0;
+    int no = 0, seen = 0, hidden = 0, ads = 0, notices = 0, repeats = 0, press = 0, lines = 0, at = -1; size_t sent = 0;
     long long readMs = 0, modelMs = 0, actMs = 0, waitMs = 0;
     std::string answer = "-", kind = "-", safe = "-", result = "-"; Change change; See see = See::Ok; bool again = false;
 };
@@ -37,7 +37,7 @@ inline std::string fill(const std::string& s, const std::string& sent) {
 }
 
 inline bool roomFor(int used, int budget) { return used + 5 <= budget; }  // 다음 부탁을 시작할 만큼 남았는가. 합계는 room 이 막는다(PR #145 댓글 7794963827)
-inline std::string verdict(bool good, const std::string& fail) { return good ? "성공" : fail == "호출 모자람" ? "하지 못함" : "실패"; }
+inline std::string verdict(bool good, const std::string& fail) { return good ? "성공" : fail == "호출 모자람" ? "하지 못함" : fail == "승인 필요" ? "승인받으면 되는 일" : "실패"; }
 
 class Runner {
 public:
@@ -59,7 +59,7 @@ public:
         while (true) {
             s.no = ++r_.steps; if (over()) { s.result = r_.fail; log(s); return finish(); }
             const View v = reduce(p, ask_, batch_);
-            s.seen = static_cast<int>(p.nodes.size()); s.hidden = v.hidden; s.ads = v.ads; s.repeats = v.repeats; s.press = static_cast<int>(v.press.size()); s.lines = static_cast<int>(v.lines.size());
+            s.seen = static_cast<int>(p.nodes.size()); s.hidden = v.hidden; s.ads = v.ads; s.notices = v.notices; s.repeats = v.repeats; s.press = static_cast<int>(v.press.size()); s.lines = static_cast<int>(v.lines.size());
             const std::string in = prompt(ask_, p, v, past_); std::string out; if (!room()) { s.result = "호출 모자람"; log(s); return finish(false, "호출 모자람", "정한 호출을 다 써서 멈췄어."); } s.sent = in.size(); ++r_.calls;
             const long long m0 = eyes.ms(); const bool got = model(in, out); s.modelMs = eyes.ms() - m0; keep(p, in, out);
             if (!got) { s.result = "모델 실패"; log(s); return finish(false, "그 밖", "모델을 부르지 못했어."); }
@@ -163,7 +163,7 @@ private:
         if (a.what == Do::Press && (n.kind == Kind::Edit || n.kind == Kind::Combo)) { note(what, "누르는 것이 아님", s); return false; }
         if (a.what == Do::Write && !fromAsk(a.text, ask_)) { note(what, "부탁에 없는 글이라 쓰지 않음", s); return false; }
         const Safe g = judge(p, at); s.safe = g == Safe::Free ? "묻지 않고" : g == Safe::Ask ? "승인받고" : "넘겨줌";
-        if (g != Safe::Free) { end = true; s.result = "누르지 않음"; return fail("안전 규칙이 막음", g == Safe::Ask ? "네 승인이 필요한 단추라 누르지 않았어." : "네가 직접 해야 하는 단추라 누르지 않았어."); }
+        if (g != Safe::Free) { end = true; s.result = "누르지 않음"; return fail(g == Safe::Ask && !canPress(p.nodes[at].kind) ? "승인 필요" : "안전 규칙이 막음", g == Safe::Ask ? "네 승인이 필요한 단추라 누르지 않았어." : "네가 직접 해야 하는 단추라 누르지 않았어."); }
         if (realLink(n, p.url)) if (const std::string why = allowed(n.url); !why.empty()) { end = true; s.result = "누르지 않음"; return fail(why, "그 링크가 가는 곳은 열어 주기까지만 하거나 물어봐야 해."); }
         static const std::regex turn("더 ?보기|다음|more|next"); const bool link = realLink(n, p.url), more = !link && a.what == Do::Press && hit(lower(n.name), turn);  // 이어서 넘기는 단추는 화면이 달라졌으면 새로 센다
         const int times = ++did_[s.answer + (link ? n.url : n.name) + "\n" + a.text + "\n" + before.url + (more ? std::to_string(before.nodes) : "")];  // 화면은 주소로 센다: 숫자나 광고만 바뀐 것은 같은 화면이다

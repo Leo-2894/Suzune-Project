@@ -283,7 +283,7 @@ constexpr size_t kMax = 25;
 struct View {
     std::vector<size_t> press; std::vector<std::string> beside;  // 누를 것의 자리와, 같은 칸의 다른 글
     std::vector<std::string> lines;                            // 읽을 줄
-    int hidden = 0, ads = 0, repeats = 0, left = 0, leftLines = 0, cards = 0;  // cards: 남은 누를 것 가운데 눌리는 칸
+    int hidden = 0, ads = 0, repeats = 0, left = 0, leftLines = 0, cards = 0, notices = 0;  // cards: 남은 누를 것 가운데 눌리는 칸. notices: 뺀 공지 줄
 };
 inline int blockOf(const Page& p, int at) { for (; at >= 0; at = p.at(at).parent) if (p.at(at).kind == Kind::Item || p.at(at).kind == Kind::Row) return at; return -1; }
 inline int lineOf(const Page& p, int at, const std::set<int>& named) {  // 읽을 줄의 묶음. 이름 칸이 있는 표 줄이면 값 칸 안의 목록도 그 줄에 붙인다
@@ -292,6 +292,10 @@ inline int lineOf(const Page& p, int at, const std::set<int>& named) {  // 읽�
     return b;
 }
 inline bool adText(const std::string& s) { static const std::set<std::string> k = {"광고", "ad", "ads", "sponsored", "스폰서", "협찬", "파워링크"}; return k.count(lower(clean(s))) != 0; }
+inline bool noticeText(const std::string& s) { static const std::regex edge("^[\\[(<]+|[\\])>]+$"); static const std::set<std::string> k = {"공지", "공지사항", "전체공지", "필독", "notice"}; return k.count(clean(std::regex_replace(lower(clean(s)), edge, ""))) != 0; }
+inline bool picks(const std::string& ask) {  // 목록에서 고르는 부탁인가. 공지를 말한 부탁은 공지를 빼지 않는다
+    static const std::regex pick("제일|가장|맨 |첫|최신|최근|최저|최고|번째|[0-9] ?위|[0-9] ?개|많은|적은|싼|비싼|이하|이상|인기|골라"), notice("공지|필독|notice"); return hit(ask, pick) && !hit(lower(ask), notice);
+}
 inline std::set<std::string> grams(const std::string& s) {  // 영문·숫자는 낱말로, 한글은 두 글자씩
     static const std::regex other("[^0-9a-z]+"); std::set<std::string> o;
     for (const std::string& w : words(std::regex_replace(lower(s), other, " "))) if (w.size() > 1) o.insert(w);
@@ -326,6 +330,11 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
         const std::string& r = p.nodes[i].role; nav[i] = r == "navigation" || r == "banner" || r == "contentinfo";
         if (p.nodes[i].parent >= 0) { const size_t a = static_cast<size_t>(p.nodes[i].parent); drop[i] = drop[i] || drop[a]; nav[i] = nav[i] || nav[a]; }
     }
+    if (picks(ask)) {  // 공지 줄: 한 칸의 글 하나가 통째로 공지 표시이고 옆에 다른 글이 있는 것. "공지" 하나뿐인 메뉴는 남긴다
+        std::vector<char> mark(n, 0), other(n, 0);
+        for (size_t i = 0; i < n; ++i) if (const int b = blockOf(p, static_cast<int>(i)); b >= 0 && !nav[i] && !drop[i] && p.nodes[i].shown && p.nodes[i].kind == Kind::Text) { const std::string t = clean(p.nodes[i].name); if (noticeText(t)) mark[static_cast<size_t>(b)] = 1; else if (t.find_first_not_of("0123456789,.+() ") != std::string::npos) other[static_cast<size_t>(b)] = 1; }
+        for (size_t i = 0; i < n; ++i) { const int a = p.nodes[i].parent; if (mark[i] && other[i] && !drop[i]) { drop[i] = 2; ++v.notices; } else if (a >= 0 && drop[static_cast<size_t>(a)] == 2) drop[i] = 2; }
+    }
     auto score = [&](const std::string& text) { int s = 0; for (const auto& g : grams(text)) s += want.count(g) ? 4 : 0; return (std::min)(s, 24); };
 
     // 읽을 줄: 목록 한 칸이나 표 한 줄은 하나로 묶고, 그 밖의 글은 같은 높이의 것을 잇는다
@@ -345,7 +354,7 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
     std::map<std::string, size_t> byUrl; std::map<std::string, std::string> names; std::vector<size_t> can; const std::vector<char> card = cardsOf(p);  // names: 같은 곳으로 가는 링크의 다른 이름들
     for (size_t i = 0; i < n; ++i) {
         const Node& x = p.nodes[i]; if (!canPress(x.kind) && !card[i]) continue;
-        if (drop[i]) { ++v.ads; continue; }
+        if (drop[i]) { v.ads += drop[i] == 1; continue; }
         if (!x.shown || !x.enabled || (clean(face(x).name).empty() && x.kind != Kind::Edit)) { ++v.hidden; continue; }  // 이름이 없으면 무엇인지 모른다
         if (x.kind == Kind::Link && !x.url.empty()) {  // 그림과 제목이 같은 곳으로 가면 이름이 긴 것 하나로
             const std::string to = where(x); if (parse(x.url).ok) names[to] += " " + x.name;
@@ -363,19 +372,29 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
         std::sort(o.begin(), o.end()); return o;
     };
     std::vector<std::pair<int, size_t>> ps, cs, ls;
+    for (size_t i = 0; i < rows.size(); ++i) { const int a = p.nodes[rows[i].at].parent; ls.push_back({score(rows[i].text) + (a >= 0 && p.at(a).kind == Kind::Heading ? 4 : 0) + (numbers && hit(rows[i].text, digits) ? 5 : 0) - (nav[rows[i].at] ? 6 : 0), i}); }
+    std::set<size_t> tools, lead;  // lead: 고르는 부탁: 가까운 줄부터 10개의 제목 링크(그 줄에서 이름이 가장 긴 것). 분류나 글쓴이 링크만 보이지 않게 한다
+    if (picks(ask)) {
+        std::map<int, size_t> title; for (size_t i : can) if (const int b = block[i]; b >= 0 && p.nodes[i].kind == Kind::Link && !nav[i]) { const auto f = title.emplace(b, i).first; if (clean(p.nodes[i].name).size() > clean(p.nodes[f->second].name).size()) f->second = i; }
+        auto near10 = ls; std::stable_sort(near10.begin(), near10.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (const auto& l : near10) if (const auto f = title.find(block[rows[l.second].at]); lead.size() < 10 && f != title.end() && around(f->second) != clean(p.nodes[f->second].name)) lead.insert(f->second);  // 링크 하나뿐인 줄은 메뉴다
+    }
     for (size_t i : can) {
         const Node& x = p.nodes[i]; const std::string t = around(i); int s = score(x.kind == Kind::Link && names.count(where(x)) ? names[where(x)] : face(x).name) * 2 + score(t) + (t.empty() ? 0 : 6);
-        if (x.kind != Kind::Link) { const Zone z = zoneOf(p, i); s += z.search ? (x.kind == Kind::Edit ? 40 : 20) : z.filter ? 14 : 0; } else if (nav[i]) s -= 6;
+        if (x.kind != Kind::Link) { const Zone z = zoneOf(p, i); if (z.search || z.filter) tools.insert(i); s += z.search ? (x.kind == Kind::Edit ? 40 : 20) : z.filter ? 14 : 0; } else if (nav[i]) s -= 6;
         if (card[i]) cs.push_back({score(face(x).name), i}); else ps.push_back({s, i});
     }
-    // 눌리는 칸은 읽을 줄과 글이 같다. 부탁과 두 조각 넘게 맞는 것 5개까지만 링크·단추와 견주고, 나머지는 그 뒤에 화면 차례로 붙인다
+    if (!lead.empty()) {  // 제목 링크를 앞에 두되, 원래 첫 묶음에 들던 검색 칸·정렬·거르개는 밀어내지 않는다
+        std::stable_sort(ps.begin(), ps.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t k = 0; k < ps.size(); ++k) { if (lead.count(ps[k].second)) ps[k].first = 500; else if (k < kMax && tools.count(ps[k].second)) ps[k].first = 600; }
+    }
+    // 눌리는 칸은 읽을 줄과 글이 같다. 부탁과 두 조각 넘게 맞는 것 5개까지만 링크·단추와 견주고, 맨 앞 하나는 늘 보인다. 둘부터는 저장한 화면에서 정답 링크를 밀어냈다. 나머지는 뒤에 붙인다
     std::stable_sort(cs.begin(), cs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    size_t fit = 0; while (fit < cs.size() && fit < 5 && cs[fit].first >= 8) { ps.push_back({cs[fit].first * 3 + 5, cs[fit].second}); ++fit; }
+    size_t fit = 0; while (fit < cs.size() && fit < 5 && cs[fit].first >= 8) ++fit;
     std::sort(cs.begin() + static_cast<std::ptrdiff_t>(fit), cs.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
-    for (; fit < cs.size(); ++fit) ps.push_back({-100, cs[fit].second});
+    for (size_t k = 0; k < cs.size(); ++k) ps.push_back({k == 0 ? 1000 : k < fit ? cs[k].first * 3 + 5 : -100, cs[k].second});
     v.press = pick(std::move(ps), v.left);
     for (size_t i : rest) v.cards += card[i];
-    for (size_t i = 0; i < rows.size(); ++i) { const int a = p.nodes[rows[i].at].parent; ls.push_back({score(rows[i].text) + (a >= 0 && p.at(a).kind == Kind::Heading ? 4 : 0) + (numbers && hit(rows[i].text, digits) ? 5 : 0) - (nav[rows[i].at] ? 6 : 0), i}); }
     for (size_t i : pick(std::move(ls), v.leftLines)) v.lines.push_back(cut(rows[i].text, 240));
     for (size_t i : v.press) { const std::string t = around(i); v.beside.push_back(card[i] || t == clean(p.nodes[i].name) ? std::string() : cut(t, 120)); }
     return v;

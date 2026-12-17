@@ -209,8 +209,40 @@ static void cards() {  // 링크나 단추가 아니지만 눌린다고 표시�
     {   // 칸이 많아도 링크와 단추를 밀어내지 않는다
         Page q; q.url = U; for (int i = 0; i < 22; ++i) q.nodes.push_back(node(Kind::Link, "메뉴 " + std::to_string(i), U + "m" + std::to_string(i))); for (int i = 0; i < 40; ++i) { const int a = static_cast<int>(q.nodes.size()); q.nodes.push_back(node(Kind::Item, "")); q.nodes.back().click = true; q.nodes.push_back(node(Kind::Text, (i < 10 ? "책장 " : "이야기 ") + std::to_string(i), "", a)); q.nodes.push_back(node(Kind::Text, "어제", "", a)); }
         labels(q); const View w = reduce(q, "책장 열어 줘"); int links = 0, c = 0; for (size_t i : w.press) (q.nodes[i].click ? c : links)++; check(links >= 20 && c >= 3 && w.cards == 40 - c && prompt("부탁", q, w, {}).find("(눌리는 칸 ") != std::string::npos, "칸은 링크와 단추를 5개까지만 밀어낸다: " + std::to_string(links) + "+" + std::to_string(c)); }
+    {   // 자리가 모자라면 하나만 남긴다
+        Page q; q.url = U; for (int i = 0; i < 40; ++i) q.nodes.push_back(node(Kind::Link, "메뉴 " + std::to_string(i), U + "m" + std::to_string(i))); for (int i = 0; i < 9; ++i) { const int a = static_cast<int>(q.nodes.size()); q.nodes.push_back(node(Kind::Item, "")); q.nodes.back().click = true; q.nodes.push_back(node(Kind::Text, "이야기 " + std::to_string(i), "", a)); }
+        labels(q); int c = 0; for (size_t i : reduce(q, "최신 화 틀어 줘").press) c += q.nodes[i].click; check(c == 1, "링크가 많으면 눌리는 칸은 하나: " + std::to_string(c)); }
+    {   // 부탁과 겹치는 낱말이 없어도 첫 묶음에 맨 위 칸 하나
+        const View w = reduce(p, ".방송에서 최신 화 틀어 줘"); std::vector<std::string> c; for (size_t i : w.press) if (p.nodes[i].click) c.push_back(p.nodes[i].label); check(c == std::vector<std::string>({"이야기 0 12분"}), "겹치는 낱말이 없어도 맨 위 칸 하나는 보인다: " + std::to_string(c.size())); }
+    {   // 눌리는 칸에서 멈춘 것은 따로 적고 성공으로 세지 않는다
+        Fake f; f.site = {{U, p}}; Gate g; std::vector<Step> st; Runner r(f, g, [](const std::string& in, std::string& o) { o = fill("누르기 {하얀 책장 편}", in); return true; }); r.log = [&](const Step& x) { st.push_back(x); }; const Result x = r.run(".방송에서 하얀 책장 편 틀어 줘", U);
+        check(!x.ok && x.fail == "승인 필요" && f.did.empty() && verdict(x.ok, x.fail) == "승인받으면 되는 일" && verdict(false, "안전 규칙이 막음") == "실패", "눌리는 칸은 누르지 않고 승인받으면 되는 일로 적는다: " + x.fail); }
     p.nodes[want].label = "29,900원 결제하기"; check(judge(p, want) == Safe::Hand, "칸 안의 글이 결제면 넘긴다");
     p.nodes[0].name = "카테고리"; p.nodes[want].label = "하얀 책장 편"; check(judge(p, want) == Safe::Ask, "거르기 구역이라도 단추처럼 본다");
+}
+
+static void notices() {  // 고르는 부탁이면 목록의 공지 줄을 뺀다
+    const std::string ask = ".소식판에서 조회 제일 많은 글 열어 줘";
+    auto board = [](const std::string& mark, const std::string& title) {  // 줄: 표시 | 제목 | 조회
+        Page p; p.url = U; p.nodes = {node(Kind::Other, "메뉴"), node(Kind::Item, "", "", 0), node(Kind::Link, "공지", U + "notice", 1), node(Kind::Text, "공지", "", 2), node(Kind::Text, "3", "", 1)};
+        for (int i = 0; i < 4; ++i) { const int a = static_cast<int>(p.nodes.size()); const std::string t = i ? "이야기 " + std::to_string(i) : title, m = i ? "잡담" : mark, u = U + "read/" + std::to_string(i);
+            p.nodes.push_back(node(Kind::Row, "")); p.nodes.push_back(node(Kind::Link, m, U + "cate", a)); p.nodes.push_back(node(Kind::Text, m, "", a + 1)); p.nodes.push_back(node(Kind::Link, t, u, a)); p.nodes.push_back(node(Kind::Text, t, "", a + 3)); p.nodes.push_back(node(Kind::Text, std::to_string(9000 - i * 1000), "", a)); }
+        for (size_t i = 0; i < p.nodes.size(); ++i) p.nodes[i].y = static_cast<int>(i) * 20;
+        return p; };
+    auto shows = [](const Page& p, const View& v, const std::string& n) { return std::any_of(v.press.begin(), v.press.end(), [&](size_t i) { return p.nodes[i].name == n; }) || std::any_of(v.lines.begin(), v.lines.end(), [&](const std::string& l) { return l.find(n) != std::string::npos; }); };
+    for (const char* m : {"공지", "[공지]", "공지사항", "Notice"}) { const Page p = board(m, "맨 위 글"); const View v = reduce(p, ask); check(!shows(p, v, "맨 위 글") && shows(p, v, "이야기 1") && shows(p, v, "공지") && v.notices == 1 && v.ads == 0, std::string("공지 줄만 빼고 메뉴의 공지는 남긴다: ") + m); }
+    for (const char* q : {".소식판에서 공지 중에 조회 제일 많은 글 열어 줘", ".소식판 열어 줘"}) { const Page p = board("공지", "맨 위 글"); const View v = reduce(p, q); check(shows(p, v, "맨 위 글") && v.notices == 0, std::string("빼지 않는다: ") + q); }
+    { const Page p = board("잡담", "[공지] 모임 공지 이야기"); const View v = reduce(p, ask); check(shows(p, v, "모임 공지 이야기") && v.notices == 0, "제목 속의 공지는 빼지 않는다"); }
+    {   // 고르는 부탁이면 줄마다 이름이 가장 긴 링크가 분류·글쓴이 링크보다 먼저다. 검색 칸·정렬·거르개는 밀려나지 않는다
+        Page p; p.url = U; p.nodes = {node(Kind::Edit, "검색어"), node(Kind::Button, "검색"), node(Kind::Other, "정렬"), node(Kind::Button, "조회순", "", 2), node(Kind::Button, "최신순", "", 2), node(Kind::Combo, "기간", "", 2)};
+        for (int i = 0; i < 30; ++i) p.nodes.push_back(node(Kind::Link, "메뉴 " + std::to_string(i), U + "b" + std::to_string(i)));
+        for (int i = 0; i < 30; ++i) { const int a = static_cast<int>(p.nodes.size()); p.nodes.push_back(node(Kind::Row, "")); int k = 0; for (const std::string& x : {std::string(i < 12 ? "조회 소식" : "잡담"), "하루 이야기 " + std::to_string(i), std::string("글쓴이")}) { const int l = static_cast<int>(p.nodes.size()); p.nodes.push_back(node(Kind::Link, x, U + std::to_string(i) + "/" + std::to_string(k++), a)); p.nodes.push_back(node(Kind::Text, x, "", l)); } p.nodes.push_back(node(Kind::Text, std::to_string(9000 - i), "", a)); }
+        for (size_t i = 0; i < p.nodes.size(); ++i) p.nodes[i].y = static_cast<int>(i) * 20;
+        auto in = [&](const View& v, const std::string& n) { return std::any_of(v.press.begin(), v.press.end(), [&](size_t i) { return p.nodes[i].name == n; }); };
+        auto count = [&](const View& v) { int k = 0; for (size_t i : v.press) k += p.nodes[i].name.rfind("하루 이야기", 0) == 0; return k; }; const View v = reduce(p, ask); const int titles = count(v);
+        check(in(v, "하루 이야기 0") && in(v, "하루 이야기 9") && titles == 10, "줄의 제목 링크가 위에서부터 10개 보인다: " + std::to_string(titles)); check(in(v, "검색어") && in(v, "검색") && in(v, "조회순") && in(v, "최신순") && in(v, "기간") && v.press.size() == kMax, "검색 칸, 정렬, 거르개는 남는다");
+        const int plain = count(reduce(p, ".소식판에서 조회 소식 열어 줘")); check(plain < 10, "고르는 부탁이 아니면 제목을 앞세우지 않는다: " + std::to_string(plain)); }
+    { const Page p = board("광고", "맨 위 글"); const View v = reduce(p, ask); check(!shows(p, v, "맨 위 글") && v.ads == 2 && v.notices == 0, "광고는 전처럼 따로 센다"); }
 }
 
 static void budget() {  // PR #145 댓글 7794963827
@@ -234,6 +266,6 @@ static void input() {  // PR #143 댓글 7771448782 의 표
 
 int main() {
     input();
-    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); ready(); circles(); cards(); budget();
+    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); ready(); circles(); cards(); notices(); budget();
     std::printf("%d개 중 실패 %d\n", all, bad); return bad ? 1 : 0;
 }

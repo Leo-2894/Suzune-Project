@@ -124,7 +124,7 @@ inline int run(const std::string& name, const std::function<bool(const std::stri
       int marks = 0; for (const Node& n : p.nodes) marks += n.click && !canPress(n.kind); std::printf("  눌린다고 표시된 칸 %d, 누를 것에 든 칸 %d, 엉뚱한 칸 %d, 요소 %zu\n", marks, cards, odd, p.nodes.size()); if (cards != 30) dump(p);
       check(o && cards == 30 && !odd && v.press.size() <= kMax, "링크나 단추가 없는 목록이 누를 것으로 읽히고 화면 전체는 들지 않음"); check(hit < p.nodes.size() && judge(p, hit) == Safe::Ask, "부탁과 맞는 칸이 첫 묶음에 있고, 안전 판정은 묻기");
       check(hit < p.nodes.size() && t.press(hit, false) && settle(p, "/item/27"), "그 칸을 누르면 열림");
-      const Result r = ask(want, "/cards", {"누르기 {이야기 27편}"}, st); check(!r.ok && r.fail == "안전 규칙이 막음" && st.size() == 1, "부탁으로 하면 승인이 필요해 누르지 않음"); }
+      const Result r = ask(want, "/cards", {"누르기 {이야기 27편}"}, st); check(!r.ok && r.fail == "승인 필요" && st.size() == 1, "부탁으로 하면 승인이 필요해 누르지 않음"); }
 
     // 4. 뒤에 있는 브라우저를 누르면 앞으로 나오는가(#143 판정 7773375415)
     { const bool o = t.open(base + "/home"); const HWND c = cover(); Sleep(500); const bool ours = GetForegroundWindow() == t.window(); if (o && settle(p, "/home")) { t.press(at(p, "메뉴 둘", Kind::Link), false); std::printf("  [앞으로 나옴] 링크: 누르기 전 앞 %d(도구 창 앞 %d), 뒤 %d, 입력 생김 %d\n", ours, GetForegroundWindow() == c, t.last.frontAfter, t.last.input); settle(p, "/m2"); }
