@@ -44,6 +44,10 @@ inline Local::Reply page(const std::string& path, const std::string& host, int p
     else if (has("/plain")) r.body = top + "<title>단추 없는 검색</title><h1>찾기</h1><form action=/found><input name=q role=combobox aria-expanded=false placeholder='검색어를 넣어'></form><p>글 하나</p><p>글 둘</p>";
     else if (has("/late")) r.body = top + "<title>늦은 화면</title><h1>늦은 화면</h1><div id=a>불러오는 중</div><script>setTimeout(()=>{document.getElementById('a').innerHTML='<p>늦게 온 글</p><p>둘째 글</p><a href=/home>처음으로</a>'},1500)</script>";
     else if (has("/slow")) r.body = top + "<title>크게 늦은 화면</title><h1>크게 늦은 화면</h1><p>글 하나</p><p>글 둘</p><a href=/home>처음으로</a><p>접속 <span id=n>0</span></p><div id=a></div><script>setInterval(()=>{document.getElementById('n').textContent=Date.now()},300);setTimeout(()=>{let s='';for(let i=1;i<=300;++i)s+='<p>늦게 온 글 '+i+'</p>';document.getElementById('a').innerHTML=s},1500)</script>";
+    else if (path == "/cards") {  // 링크도 단추도 없이 눌리는 목록. 화면 전체에도 누르는 처리가 붙어 있다
+        std::string li; for (int i = 1; i <= 30; ++i) li += "<article class=c data-n=" + std::to_string(i) + "><img alt='' width=40 height=40><div><h3>이야기 " + std::to_string(i) + "편</h3><span>12분</span></div><button>좋아요</button></article>";
+        r.body = top + "<title>회차 목록</title><div id=all><h1>회차 목록</h1><a href=/home>처음으로</a><p>그냥 글</p>" + li + "</div><script>document.getElementById('all').addEventListener('click',()=>{});for(const c of document.querySelectorAll('.c'))c.addEventListener('click',()=>{location.href='/item/'+c.dataset.n})</script>";
+    }
     else if (has("/login")) r.body = top + "<title>로그인</title><form><input aria-label=아이디><input type=password aria-label='비밀번호' value='SECRET-PW'><button type=button>다음</button></form><p>글</p>";
     else if (has("/frame")) r.body = top + "<title>끼운 칸</title><p>SECRET 끼워 넣은 칸</p><a href=/ad>SECRET 광고</a>";
     else if (has("/secret")) r.body = top + "<title>시험 가게</title><h1>시험 가게</h1><p>SECRET 다른 탭의 글</p><a href=/x>SECRET 링크</a>" + find;
@@ -113,6 +117,14 @@ inline int run(const std::string& name, const std::function<bool(const std::stri
     { const Result r = ask(".시험 가게에서 닫힌 소식 열어 줘", "/home", {"누르기 {닫힌 소식}"}, st); check(!r.ok && r.fail.rfind("열기만", 0) == 0 && closed == 0, "로봇 안내가 거절한 주소로 가는 링크는 누르지 않음"); }
     { const Result r = ask(".시험 가게에서 닫힌 소식 열어 줘", "/closed/1", {"끝"}, st); check(!r.ok && r.fail.rfind("열기만", 0) == 0 && closed == 0, "거절한 주소에서는 시작하지 않음"); }
     { const bool o = t.open(base + "/login"); check(o && settle(p, "/login") && judge(p, at(p, "다음", Kind::Button)) == Safe::Hand, "로그인 화면의 단추는 넘기고 암호 값은 읽지 않음"); dump(p); }
+
+    // 링크나 단추가 아닌 눌리는 칸
+    { const bool o = t.open(base + "/cards") && settle(p, "/cards"); const std::string want = ".시험 가게에서 이야기 27편 열어 줘"; int cards = 0, odd = 0; size_t hit = p.nodes.size(); const View v = reduce(p, want);
+      for (int b = 0; o; ++b) { const View w = reduce(p, want, b); for (size_t i : w.press) if (!canPress(p.nodes[i].kind)) { const bool ours = p.nodes[i].label.rfind("이야기 ", 0) == 0; cards += ours; odd += !ours; if (!b && p.nodes[i].label == "이야기 27편 12분") hit = i; } if (!w.left) break; }
+      int marks = 0; for (const Node& n : p.nodes) marks += n.click && !canPress(n.kind); std::printf("  눌린다고 표시된 칸 %d, 누를 것에 든 칸 %d, 엉뚱한 칸 %d, 요소 %zu\n", marks, cards, odd, p.nodes.size()); if (cards != 30) dump(p);
+      check(o && cards == 30 && !odd && v.press.size() <= kMax, "링크나 단추가 없는 목록이 누를 것으로 읽히고 화면 전체는 들지 않음"); check(hit < p.nodes.size() && judge(p, hit) == Safe::Ask, "부탁과 맞는 칸이 첫 묶음에 있고, 안전 판정은 묻기");
+      check(hit < p.nodes.size() && t.press(hit, false) && settle(p, "/item/27"), "그 칸을 누르면 열림");
+      const Result r = ask(want, "/cards", {"누르기 {이야기 27편}"}, st); check(!r.ok && r.fail == "안전 규칙이 막음" && st.size() == 1, "부탁으로 하면 승인이 필요해 누르지 않음"); }
 
     // 4. 뒤에 있는 브라우저를 누르면 앞으로 나오는가(#143 판정 7773375415)
     { const bool o = t.open(base + "/home"); const HWND c = cover(); Sleep(500); const bool ours = GetForegroundWindow() == t.window(); if (o && settle(p, "/home")) { t.press(at(p, "메뉴 둘", Kind::Link), false); std::printf("  [앞으로 나옴] 링크: 누르기 전 앞 %d(도구 창 앞 %d), 뒤 %d, 입력 생김 %d\n", ours, GetForegroundWindow() == c, t.last.frontAfter, t.last.input); settle(p, "/m2"); }

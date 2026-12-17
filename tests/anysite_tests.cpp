@@ -174,6 +174,45 @@ static void ready() {  // "다 떴는지"(2026-12-17 사용자 결정). 화면�
     { Fake f; f.alive = [&](Page& p, long long t) { rows(p, t < 13000 ? 12 : 400); }; f.sees = {See::Ok, See::Ok}; for (int i = 0; i < 24; ++i) f.sees.push_back(See::Away); const auto st = go(f, {"못 함"}); check(st[0].seen == 400, "다른 탭을 보던 시간은 기다린 것으로 세지 않는다: " + std::to_string(st[0].seen)); }
 }
 
+static void circles() {  // 되풀이 막기(명세 §3-4)와 고른 것이 열렸다고 알리기. 화면은 지어낸 것이다
+    auto word = [](Page& p, long long t) { p.nodes.push_back(node(Kind::Text, "접속 " + std::to_string(t))); };
+    auto base = [&] {  // 게시판 → 정렬 → 글 → 게시판 …
+        Fake f; auto page = [](const std::string& title, std::vector<Node> n) { Page p; p.title = title; p.nodes = std::move(n); for (const char* x : {"a", "b", "c"}) p.nodes.push_back(node(Kind::Text, x)); return p; };
+        f.site = {{U, page("소식판", {node(Kind::Link, "조회순", U + "?sort=1")})}, {U + "?sort=1", page("소식판", {node(Kind::Link, "하얀 책장 이야기", U + "read/1")})}, {U + "read/1", page("하얀 책장 이야기", {node(Kind::Link, "소식판", U)})}};
+        f.alive = word; return f; };
+    auto go = [](Fake& f, const std::string& ask, std::vector<std::string> plan, std::vector<Step>& st, std::vector<std::string>& sent) {
+        Gate g; size_t i = 0; Runner r(f, g, [&](const std::string& in, std::string& o) { sent.push_back(in); o = plan[(std::min)(i++, plan.size() - 1)]; return true; }); r.log = [&](const Step& s) { st.push_back(s); }; return r.run(ask, U); };
+    const std::string ask = ".소식판에서 조회 제일 많은 글 열어 줘";
+    { Fake f = base(); std::vector<Step> st; std::vector<std::string> in; const Result r = go(f, ask, {"누르기 1"}, st, in);
+      check(!r.ok && r.calls == 9 && st[6].result == "이미 두 번 해서 하지 않음" && f.did.size() == 6, "세 화면을 도는 되풀이는 세 바퀴째 첫 걸음에서 막는다: " + std::to_string(r.calls) + " " + r.fail);
+      check(in[3].find("전에도") == std::string::npos && in[4].find("전에도") != std::string::npos, "두 바퀴째 첫 걸음 뒤에 돌고 있다고 알린다"); }
+    { Fake f = base(); std::vector<Step> st; std::vector<std::string> in; const Result r = go(f, ask, {"누르기 1", "누르기 1", "끝"}, st, in);
+      check(r.ok && r.calls == 3 && in[2].find("2. 누르기 \"하얀 책장 이야기\" → 새 화면이 열림 (고른 것과 제목이나 주소가 맞음)") != std::string::npos, "고른 것이 열렸다고 알린다"); }
+    { Fake f = base(); f.moved[U + "read/1"] = U + "sorry"; Page w; w.title = "알림"; for (const char* x : {"없는 글", "a", "b", "c"}) w.nodes.push_back(node(Kind::Text, x)); f.site[U + "sorry"] = w; std::vector<Step> st; std::vector<std::string> in; const Result r = go(f, ask, {"누르기 1", "누르기 1", "끝"}, st, in);
+      check(!r.ok && r.fail == "확인하지 못함" && in[2].find("2. 누르기 \"하얀 책장 이야기\" → 새 화면이 열림\n") != std::string::npos, "다른 곳으로 넘어가면 맞다고 적지 않고, 끝이라고 해도 믿지 않는다"); }
+    {   // 이어 하는 것: 주소가 그대로인 "더보기"와 "다음" 단추
+        for (const char* name : {"더보기", "다음"}) { Fake f; Page p; p.title = "목록"; p.nodes = {node(Kind::Button, name), node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c")}; f.site = {{U, p}}; f.alive = [&f](Page& q, long long) { for (size_t i = 0; i < f.did.size(); ++i) q.nodes.push_back(node(Kind::Text, "새 글 " + std::to_string(i))); };
+          std::vector<Step> st; std::vector<std::string> in; go(f, ".목록에서 글 찾아 줘", {"누르기 1", "누르기 1", "누르기 1", "누르기 1", "못 함"}, st, in); check(f.did.size() == 4 && in[4].find("전에도") == std::string::npos, std::string("계속 늘어나는 것은 막지 않는다: ") + name); }
+        Fake f = base(); std::vector<Step> st; std::vector<std::string> in; go(f, ask, {"더 보기", "더 보기", "더 보기", "누르기 1", "못 함"}, st, in); check(f.did.size() == 1, "더 보기는 되풀이로 세지 않는다"); }
+}
+
+static void cards() {  // 링크나 단추가 아니지만 눌린다고 표시된 칸
+    Page p; p.url = U + "ch/1"; p.title = "방송"; p.nodes = {node(Kind::Other, ""), node(Kind::Link, "처음으로", U, 0), node(Kind::Edit, "검색어", "", 0)}; p.nodes[0].click = true;  // 화면 전체를 감싼 칸도 눌린다고 나온다
+    for (int i = 0; i < 40; ++i) { const int a = static_cast<int>(p.nodes.size()); p.nodes.push_back(node(Kind::Item, "", "", 0)); p.nodes.back().click = true; p.nodes.push_back(node(Kind::Heading, i == 30 ? "하얀 책장 편" : "이야기 " + std::to_string(i), "", a)); p.nodes.push_back(node(Kind::Text, i == 30 ? "하얀 책장 편" : "이야기 " + std::to_string(i), "", a + 1)); p.nodes.push_back(node(Kind::Text, "12분", "", a)); p.nodes.push_back(node(Kind::Button, "좋아요", "", a)); }
+    { const int a = static_cast<int>(p.nodes.size()); p.nodes.push_back(node(Kind::Link, "링크 속 칸", U + "x", 0)); p.nodes.push_back(node(Kind::Other, "", "", a)); p.nodes.back().click = true; p.nodes.push_back(node(Kind::Text, "링크 속 칸", "", a + 1)); p.nodes.push_back(node(Kind::Other, "", "", 0)); p.nodes.back().click = true; }
+    for (size_t i = 0; i < p.nodes.size(); ++i) p.nodes[i].y = static_cast<int>(i) * 20;
+    labels(p); const View v = reduce(p, ".방송에서 하얀 책장 편 틀어 줘"); int cardsIn = 0, total = 0; size_t want = 0; bool odd = false;
+    for (int b = 0;; ++b) { const View w = reduce(p, ".방송에서 하얀 책장 편 틀어 줘", b); check(w.press.size() <= kMax, "한 묶음은 25개까지"); for (size_t i : w.press) { const bool c = p.nodes[i].click; total += c; cardsIn += c && p.nodes[i].kind == Kind::Item; odd = odd || (c && p.nodes[i].kind != Kind::Item); if (!b && p.nodes[i].label == "하얀 책장 편 12분") want = i; } if (!w.left) break; }
+    check(cardsIn == 40 && total == 40 && !odd, "칸은 모두 누를 것에 들고, 화면 전체·링크 속·글 없는 칸은 들지 않는다: " + std::to_string(total));
+    check(want != 0, "부탁과 맞는 칸이 첫 묶음에 있다"); const std::string s = prompt("부탁", p, v, {}); check(s.find("눌리는 칸: 하얀 책장 편 12분\n") != std::string::npos, "이름은 칸 안의 글이고 같은 글을 옆에 또 적지 않는다");
+    check(v.lines.size() == kMax, "읽을 줄은 그대로다"); check(judge(p, want) == Safe::Ask, "무엇인지 확실하지 않은 칸은 묻는다");
+    {   // 칸이 많아도 링크와 단추를 밀어내지 않는다
+        Page q; q.url = U; for (int i = 0; i < 22; ++i) q.nodes.push_back(node(Kind::Link, "메뉴 " + std::to_string(i), U + "m" + std::to_string(i))); for (int i = 0; i < 40; ++i) { const int a = static_cast<int>(q.nodes.size()); q.nodes.push_back(node(Kind::Item, "")); q.nodes.back().click = true; q.nodes.push_back(node(Kind::Text, (i < 10 ? "책장 " : "이야기 ") + std::to_string(i), "", a)); q.nodes.push_back(node(Kind::Text, "어제", "", a)); }
+        labels(q); const View w = reduce(q, "책장 열어 줘"); int links = 0, c = 0; for (size_t i : w.press) (q.nodes[i].click ? c : links)++; check(links >= 20 && c >= 3 && w.cards == 40 - c && prompt("부탁", q, w, {}).find("(눌리는 칸 ") != std::string::npos, "칸은 링크와 단추를 5개까지만 밀어낸다: " + std::to_string(links) + "+" + std::to_string(c)); }
+    p.nodes[want].label = "29,900원 결제하기"; check(judge(p, want) == Safe::Hand, "칸 안의 글이 결제면 넘긴다");
+    p.nodes[0].name = "카테고리"; p.nodes[want].label = "하얀 책장 편"; check(judge(p, want) == Safe::Ask, "거르기 구역이라도 단추처럼 본다");
+}
+
 static void budget() {  // PR #145 댓글 7794963827
     check(roomFor(15, 20) && !roomFor(16, 20) && roomFor(95, 100) && !roomFor(96, 100), "남은 호출이 5회면 시작하고 4회면 시작하지 않는다");
     Fake f; Page w; w.nodes = {node(Kind::Link, "글", U + "a"), node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c")}; f.site = {{U, w}, {U + "a", w}}; Gate g; int left = 1, asked = 0;
@@ -195,6 +234,6 @@ static void input() {  // PR #143 댓글 7771448782 의 표
 
 int main() {
     input();
-    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); ready(); budget();
+    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); ready(); circles(); cards(); budget();
     std::printf("%d개 중 실패 %d\n", all, bad); return bad ? 1 : 0;
 }

@@ -123,10 +123,10 @@ public:
     See read(Page& p) override {
         ComPtr<IUIAutomationElement> d, all; ComPtr<IUIAutomationCacheRequest> c; ComPtr<IUIAutomationCondition> raw; const See s = pick(d); if (s != See::Ok) return s;
         if (FAILED(ua_->CreateCacheRequest(&c)) || FAILED(c->put_TreeScope(TreeScope_Subtree)) || FAILED(ua_->get_RawViewCondition(&raw)) || FAILED(c->put_TreeFilter(raw.Get()))) return See::Wait;  // 목록 칸 안의 글(가격)은 raw 에만 나온다
-        for (PROPERTYID x : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_IsEnabledPropertyId, UIA_BoundingRectanglePropertyId, UIA_AriaRolePropertyId, UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId}) c->AddProperty(x);
+        for (PROPERTYID x : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_ValueValuePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_IsEnabledPropertyId, UIA_BoundingRectanglePropertyId, UIA_AriaRolePropertyId, UIA_ToggleToggleStatePropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_IsInvokePatternAvailablePropertyId}) c->AddProperty(x);
         if (FAILED(d->BuildUpdatedCache(c.Get(), &all)) || !all) return See::Wait;
         p = {}; el_.clear(); frames = 0; p.url = text(all.Get(), UIA_ValueValuePropertyId, true); p.title = text(all.Get(), UIA_NamePropertyId, true);
-        walk(p, all.Get(), -1, 0, false); doc_ = d; return See::Ok;
+        walk(p, all.Get(), -1, 0, false); labels(p); seen_ = p.nodes; doc_ = d; return See::Ok;
     }
     bool press(size_t i, bool again) override {
         IUIAutomationElement* e = same(i); if (!e) return false;
@@ -274,6 +274,7 @@ protected:
             ComPtr<IUIAutomationElement> k; BOOL pw = TRUE, on = FALSE; CONTROLTYPEID t = 0; RECT r{}; if (FAILED(kids->GetElement(i, &k)) || !k) continue;
             k->get_CachedIsPassword(&pw); k->get_CachedControlType(&t); k->get_CachedIsEnabled(&on); k->get_CachedBoundingRectangle(&r);
             Node x; x.parent = parent; x.enabled = on != FALSE; x.shown = r.right > r.left && r.bottom > r.top; x.y = r.top; x.role = lower(text(k.Get(), UIA_AriaRolePropertyId, true));
+            x.click = number(k.Get(), UIA_IsInvokePatternAvailablePropertyId) != 0;  // 누르는 처리가 붙은 칸. 기본 동작의 이름은 브라우저 말에 따라 달라서 이것으로 본다
             if (pw) x.kind = Kind::Password;
             else {
                 x.name = text(k.Get(), UIA_NamePropertyId, true); x.value = text(k.Get(), UIA_ValueValuePropertyId, true);
@@ -299,13 +300,20 @@ protected:
             const int at = static_cast<int>(p.nodes.size()); p.nodes.push_back(x); el_.push_back(k); walk(p, k.Get(), at, depth + 1, combo || t == UIA_ComboBoxControlTypeId);
             if (t == UIA_DataItemControlTypeId && x.kind == Kind::Text && static_cast<int>(p.nodes.size()) > at + 1) p.nodes[static_cast<size_t>(at)].kind = Kind::Other;  // 안에 글이 따로 있으면 두 번 세지 않는다
         }
-        if (!depth) seen_ = p.nodes;
+    }
+    std::string inside(IUIAutomationElement* e) {  // 눌리는 칸의 지금 글. 읽을 때와 같은 방법으로 잇는다
+        ComPtr<IUIAutomationCacheRequest> c; ComPtr<IUIAutomationCondition> raw; ComPtr<IUIAutomationElement> all; WinTab w; Page q;
+        if (FAILED(ua_->CreateCacheRequest(&c)) || FAILED(c->put_TreeScope(TreeScope_Subtree)) || FAILED(ua_->get_RawViewCondition(&raw)) || FAILED(c->put_TreeFilter(raw.Get()))) return {};
+        for (PROPERTYID x : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsPasswordPropertyId, UIA_AriaRolePropertyId}) c->AddProperty(x);
+        if (FAILED(e->BuildUpdatedCache(c.Get(), &all)) || !all) return {};
+        q.nodes.push_back({}); q.nodes[0].click = true; w.walk(q, all.Get(), 0, 0, false); for (size_t i = 1; i < q.nodes.size(); ++i) q.nodes[i].click = false;
+        labels(q); return q.nodes[0].label;
     }
     IUIAutomationElement* same(size_t i) {  // 판정한 것과 지금 누를 것이 같은가
         last = {}; last.done = true;
         if (i >= el_.size() || i >= seen_.size() || !el_[i] || !selected()) return nullptr;
         IUIAutomationElement* e = el_[i].Get(); BOOL on = FALSE;
-        return SUCCEEDED(e->get_CurrentIsEnabled(&on)) && on && text(e, UIA_NamePropertyId, false) == seen_[i].name && (seen_[i].kind != Kind::Link || text(e, UIA_ValueValuePropertyId, false) == seen_[i].url) ? e : nullptr;
+        return SUCCEEDED(e->get_CurrentIsEnabled(&on)) && on && text(e, UIA_NamePropertyId, false) == seen_[i].name && (seen_[i].kind != Kind::Link || text(e, UIA_ValueValuePropertyId, false) == seen_[i].url) && (canPress(seen_[i].kind) || inside(e) == seen_[i].label) ? e : nullptr;
     }
     static DWORD tick() { LASTINPUTINFO l{sizeof l, 0}; return GetLastInputInfo(&l) ? l.dwTime : 0; }
     void before(size_t i) { last = {}; last.done = last.same = true; last.frontBefore = GetForegroundWindow() == win_; before_.clear(); for (const Tab& t : shape(win_).tabs) before_.insert(t.id); pressUrl_ = seen_[i].url; pressTick_ = tick(); pressAt_ = ms(); }

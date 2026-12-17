@@ -126,7 +126,7 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
         size_t at = 0; DWORD tick = 0; int page = 0; std::string kinds = "-";
         auto save = [&](const site::Page& p, const std::string& sent, const std::string& got) {
             std::ofstream f(out / "pages" / fs::u8path(j.id + "-" + std::to_string(++page) + ".txt"), std::ios::binary); f << p.url << '\n' << p.title << "\n[보낸 글]\n" << sent << "\n[답]\n" << got << "\n[요소]\n"; std::map<int, int> n;
-            for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; ++n[static_cast<int>(x.kind)]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << '\t' << x.y << '\n'; }
+            for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; ++n[static_cast<int>(x.kind)]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << x.click << '\t' << x.y << '\n'; }
             kinds.clear(); for (const auto& k : n) kinds += std::to_string(k.first) + ":" + std::to_string(k.second) + " ";
         };
         site::Runner run(t, gate, [&](const std::string& in, std::string& got) { if (!j.plan.empty()) { got = site::fill(j.plan[(std::min)(at++, j.plan.size() - 1)], in); return true; } const ChatResult r = gpt.decide(site::instruction(), in); count(); got = r.text; return r.ok; });
