@@ -22,6 +22,7 @@
 #include "say.hpp"
 #include "alarmstore.hpp"
 #include "youtube.hpp"
+#include "docs.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -486,6 +487,12 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (cmd.kind == dot::Kind::Empty) return tell(provider, ctx, ticket, input, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘.", "예: `.볼륨 30`", "예: `.볼륨 30`");
         if (cmd.kind == dot::Kind::Command) return dotCommand(provider, ctx, cmd.body, ticket);
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
+        if (!escaped && docs::follows(sent) && ctx.tasks.look(pc::Action::DocAsk, sent).fail == pc::Failure::None) {  // 열어 둔 문서를 가리켜 묻는 분명한 말: 대화 모델이 내용을 짐작해 답하지 않게 바로 문서에서 찾는다
+            const pc::Task t = ctx.tasks.propose("doc.ask", sent, sent, false, voice.on);
+            const ChatResult r = tell(provider, ctx, ticket, sent, say::result(t), say::detail(t), say::detail(say::redacted(t)), pendingJson(t));
+            if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
+            return r;
+        }
         job->count();
         ChatResult r = handleChat(provider, sent);
         rememberUser(ctx, voice.on ? std::string() : sent);  // 타이핑한 글만. 받아쓴 글은 주변 소리가 섞일 수 있어 넣지 않는다
@@ -496,9 +503,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (!r.remind.empty() && pc::actionOf(r.taskName) == pc::Action::RemindAdd) r.taskName.clear();  // 같은 알림을 두 줄로 쓴 답
             std::string log;  // /debug 에 남길 작업 결과 줄. 맥락에는 실제 결과만 남긴다(경로·목록 없음)
             auto keep = [&](const pc::Task& t) {
-                const bool song = t.action == pc::Action::MediaNow && t.status == pc::Status::Succeeded;
+                const bool song = pc::shownOnly(t.action) && t.status == pc::Status::Succeeded;
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t) + (song && !t.material.empty() ? "\n" + t.material : "");
-                if (song) r.text += (r.text.empty() ? "" : " ") + t.say;  // 재생 중인지는 캐릭터가 말한다. 제목은 안내 줄에만 있다
+                if (song) r.text += (r.text.empty() ? "" : " ") + t.say;  // 재생 중인지, 문서에 있는지는 캐릭터가 말한다. 제목과 문서의 글은 안내 줄에만 있다
                 r.taskJson = pendingJson(t);
                 log += (log.empty() ? "" : "\n") + pc::resultText(say::redacted(t));
                 noteResult(provider, ctx, say::record(t));
@@ -591,9 +598,11 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
             plan.steps.push_back({"search", query});
             break;
         }
-    if (query.empty()) plan = dot::quick(body);
+    const bool docOpen = ctx.tasks.supports(pc::Action::DocAsk) && ctx.tasks.look(pc::Action::DocAsk, body).fail == pc::Failure::None;
+    if (query.empty() && docOpen && docs::follows(body)) plan.steps.push_back({"doc.ask", body.substr(0, pc::kMaxWordsBytes)});
+    else if (query.empty()) plan = dot::quick(body);
     for (int tries = 0; (plan.error || plan.steps.empty()) && tries < 2; ++tries) {  // 형식 오류는 무엇이 틀렸는지 알리고 한 번만 다시 묻는다
-        std::string note = dot::instruction(alarms::todayText(ctx.clock().now));
+        std::string note = dot::instruction(alarms::todayText(ctx.clock().now), docOpen);
         if (plan.error) note += "\nYour previous answer to this command was rejected (" + plan.why + "). Answer again with every line corrected.";
         ChatResult d;
         job->show("할 일을 정하는 중이야");
@@ -699,7 +708,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
     auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words) == static_cast<int>(i + 1)) return true; return false; };
     auto done = [&](const pc::Task& t, size_t i) {  // 끝난 단계를 적고, 자료면 뒤 단계의 대상 글로 두거나 그 자료로 답한다
         auto line = [&](const pc::Task& x) {  // §5 창 이름 한 줄은 여러 단계 안에서도(R2 비고 4)
-            return (x.action == pc::Action::Read ? "읽을 창: " + x.target.label + "\n" : std::string()) + std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (x.why.empty() ? "" : " — " + x.why) + (x.action == pc::Action::MediaNow && !x.material.empty() ? "\n" + x.material : "");
+            return (x.action == pc::Action::Read ? "읽을 창: " + x.target.label + "\n" : std::string()) + std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (x.why.empty() ? "" : " — " + x.why) + (pc::shownOnly(x.action) && !x.material.empty() ? "\n" + x.material : "");
         };
         add(line(t), line(say::redacted(t)));
         run->found[i] = {t.opened.window ? t.opened : t.target};
@@ -980,13 +989,21 @@ inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long lo
     return stopped(r);
 }
 
-// 유튜브에서 찾아 틀기(#139 §4-1)를 base 위에 얹는다. 번호 고르기는 공급자의 결정 호출을 쓴다(인격·기억·맥락 없음)
-inline std::shared_ptr<yt::Executor> youtubeExecutor(CommandContext& ctx, std::shared_ptr<pc::Executor> base, ChatProvider& provider, std::shared_ptr<yt::Eyes> eyes) {
-    return std::make_shared<yt::Executor>(std::move(base), std::move(eyes), [&ctx] { return ctx.work(); }, [&ctx, &provider](const std::string& note, const std::string& input) {
+// 작업 틀의 짧은 모델 호출(유튜브 번호 고르기, 문서 요약과 답): 공급자의 결정 호출을 쓴다(인격·기억·맥락 없음). 성공한 호출의 토큰만 센다
+inline std::function<std::pair<bool, std::string>(const std::string&, const std::string&)> shortAsk(CommandContext& ctx, ChatProvider& provider) {
+    return [&ctx, &provider](const std::string& note, const std::string& input) {
         const ChatResult r = provider.decide(note, input);
         if (r.ok) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(r.meta); }
         return std::make_pair(r.ok, r.ok ? r.text : std::string());
-    });
+    };
+}
+// 문서 찾아서 요약하고 이어 묻기(#139 §4-2)를 base 위에 얹는다. fs 는 허용 폴더 경계를 아는 파일 실행기다
+inline std::shared_ptr<docs::Executor> docsExecutor(CommandContext& ctx, std::shared_ptr<pc::Executor> base, std::shared_ptr<files::FileExecutor> fs, ChatProvider& provider, long long keepMs = docs::kKeepMs) {
+    return std::make_shared<docs::Executor>(std::move(base), std::move(fs), [&ctx] { return ctx.work(); }, shortAsk(ctx, provider), keepMs);
+}
+// 유튜브에서 찾아 틀기(#139 §4-1)를 base 위에 얹는다
+inline std::shared_ptr<yt::Executor> youtubeExecutor(CommandContext& ctx, std::shared_ptr<pc::Executor> base, ChatProvider& provider, std::shared_ptr<yt::Eyes> eyes) {
+    return std::make_shared<yt::Executor>(std::move(base), std::move(eyes), [&ctx] { return ctx.work(); }, shortAsk(ctx, provider));
 }
 
 // 알림 동작의 실행기(#131 §6)를 base 위에 얹는다. 더빙이 켜져 있고 모델이 일본어를 주지 않았을 때만 만들 때 한 번 번역해 함께 저장한다
