@@ -71,7 +71,7 @@ static bool holds(const std::string& text, const std::string& want) { if (want =
 static std::string kindOf(const std::string& fail) {  // 실패 종류(준비 4/4 §1). "모델이 잘못 고름"과 "줄이다 빠짐"은 저장한 화면을 보고 사람이 가른다
     for (const char* k : {"읽지 못함", "모델이 꼴을 어김", "눌렀는데 안 바뀜", "안전 규칙이 막음", "사이트가 막음", "한도", "호출 모자람", "시험 조건이 깨짐"}) if (fail == k) return k;
     if (fail.rfind("가지 않는", 0) == 0 || fail.rfind("열기만", 0) == 0 || fail.rfind("먼저 물어야", 0) == 0) return "안전 규칙이 막음";
-    if (fail == "재생 중이 아님" || fail == "고른 줄이 화면에 없음" || fail.rfind("아직 아무것도", 0) == 0 || fail.rfind("화면을 다시", 0) == 0) return "확인하지 못함";
+    if (fail == "확인하지 못함" || fail == "재생 중이 아님" || fail == "고른 줄이 화면에 없음" || fail.rfind("아직 아무것도", 0) == 0 || fail.rfind("화면을 다시", 0) == 0) return "확인하지 못함";
     return fail == "하지 못함" ? "눌렀는데 안 바뀜" : "그 밖";
 }
 static std::string soundDevice() {  // 기본 소리 장치가 바뀌었는지만 본다. 번호는 적지 않는다
@@ -95,7 +95,8 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
     syswin::WinDevices dev; const int muted = dev.muted(); std::vector<smtc::Session> now; const bool media = smtc::sessions(now);
     if (asks && auth.state() != chatgpt::Auth::State::Stored) { std::puts("ChatGPT 연결이 없어. 시작하지 않았어."); return 3; }
     if (!media || muted < 0 || std::any_of(now.begin(), now.end(), [](const smtc::Session& s) { return s.playing; })) { std::puts("다른 앱이 재생 중이거나 소리 상태를 읽지 못해. 시작하지 않았어."); return 3; }
-    if (!plugged() || !watchDisplay() || g_display != 1 || idleMs() < 60000) { std::puts("전원, 화면, 1분 안의 입력 가운데 하나가 조건에 맞지 않아. 시작하지 않았어."); return 3; }
+    const bool power = plugged(), lit = watchDisplay() && g_display == 1, idle = idleMs() >= 60000;
+    if (!power || !lit || !idle) { std::printf("시작하지 않았어.%s%s%s\n", power ? "" : " 전원이 연결되지 않음.", lit ? "" : " 화면이 켜져 있지 않음.", idle ? "" : " 1분 안에 입력이 있었음."); return 3; }
     SetConsoleCtrlHandler(onCtrl, TRUE);
     if (!muted) { if (!(std::ofstream(g_muteNote) << "1" << std::flush)) return 3; g_unmute = true; dev.setMuted(true); if (dev.muted() != 1) { std::puts("음소거하지 못해. 시작하지 않았어."); restoreMute(); return 3; } }
     struct Unmute { ~Unmute() { restoreMute(); } } unmute;

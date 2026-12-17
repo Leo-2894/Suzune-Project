@@ -276,6 +276,11 @@ struct View {
     int hidden = 0, ads = 0, repeats = 0, left = 0, leftLines = 0;
 };
 inline int blockOf(const Page& p, int at) { for (; at >= 0; at = p.at(at).parent) if (p.at(at).kind == Kind::Item || p.at(at).kind == Kind::Row) return at; return -1; }
+inline int lineOf(const Page& p, int at, const std::set<int>& named) {  // 읽을 줄의 묶음. 이름 칸이 있는 표 줄이면 값 칸 안의 목록도 그 줄에 붙인다
+    const int b = blockOf(p, at); if (b < 0 || p.at(b).kind == Kind::Row) return b;
+    for (int a = p.at(b).parent; a >= 0; a = p.at(a).parent) if (p.at(a).kind == Kind::Row) return named.count(a) ? a : b;
+    return b;
+}
 inline bool adText(const std::string& s) { static const std::set<std::string> k = {"광고", "ad", "ads", "sponsored", "스폰서", "협찬", "파워링크"}; return k.count(lower(clean(s))) != 0; }
 inline std::set<std::string> grams(const std::string& s) {  // 영문·숫자는 낱말로, 한글은 두 글자씩
     static const std::regex other("[^0-9a-z]+"); std::set<std::string> o;
@@ -291,9 +296,11 @@ inline bool readable(const std::string& s) { for (unsigned char c : s) if (std::
 inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // batch: "더 보기"로 넘긴 묶음
     static const std::regex number("싼|비싼|얼마|가격|많은|적은|순으로|최저|이하|이상|안에"), digits("[0-9]");
     View v; const size_t n = p.nodes.size(); const std::set<std::string> want = grams(ask); const bool numbers = hit(ask, number);
-    std::vector<char> drop(n, 0), nav(n, 0); std::vector<int> block(n, -1);
+    std::vector<char> drop(n, 0), nav(n, 0); std::vector<int> block(n, -1); std::set<int> named;
+    for (const Node& x : p.nodes) if (x.role == "rowheader" && x.parent >= 0) named.insert(x.parent);
     for (size_t i = 0; i < n; ++i) { block[i] = blockOf(p, static_cast<int>(i)); if (adText(p.nodes[i].name)) drop[block[i] >= 0 ? static_cast<size_t>(block[i]) : i] = 1; }
     for (size_t i = 0; i < n; ++i) {
+        block[i] = lineOf(p, static_cast<int>(i), named);  // 광고는 안쪽 묶음만 뺀 뒤에
         const std::string& r = p.nodes[i].role; nav[i] = r == "navigation" || r == "banner" || r == "contentinfo";
         if (p.nodes[i].parent >= 0) { const size_t a = static_cast<size_t>(p.nodes[i].parent); drop[i] = drop[i] || drop[a]; nav[i] = nav[i] || nav[a]; }
     }
@@ -312,12 +319,13 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
     }
     auto around = [&](size_t i) { return block[i] >= 0 && of.count(block[i]) ? rows[of[block[i]]].text : std::string(); };
 
-    std::map<std::string, size_t> byUrl; std::vector<size_t> can;
+    std::map<std::string, size_t> byUrl; std::map<std::string, std::string> names; std::vector<size_t> can;  // names: 같은 곳으로 가는 링크의 다른 이름들
     for (size_t i = 0; i < n; ++i) {
         const Node& x = p.nodes[i]; if (!canPress(x.kind)) continue;
         if (drop[i]) { ++v.ads; continue; }
         if (!x.shown || !x.enabled || (clean(x.name).empty() && x.kind != Kind::Edit)) { ++v.hidden; continue; }  // 이름이 없으면 무엇인지 모른다
         if (x.kind == Kind::Link && !x.url.empty()) {  // 그림과 제목이 같은 곳으로 가면 이름이 긴 것 하나로
+            if (parse(x.url).ok) names[x.url] += " " + x.name;
             const auto f = byUrl.find(x.url);
             if (f != byUrl.end()) { ++v.repeats; if (x.name.size() > p.nodes[f->second].name.size()) { std::replace(can.begin(), can.end(), f->second, i); f->second = i; } continue; }
             byUrl[x.url] = i;
@@ -332,7 +340,7 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
     };
     std::vector<std::pair<int, size_t>> ps, ls;
     for (size_t i : can) {
-        const Node& x = p.nodes[i]; const std::string t = around(i); int s = score(x.name) * 2 + score(t) + (t.empty() ? 0 : 6);
+        const Node& x = p.nodes[i]; const std::string t = around(i); int s = score(x.kind == Kind::Link && names.count(x.url) ? names[x.url] : x.name) * 2 + score(t) + (t.empty() ? 0 : 6);
         if (x.kind != Kind::Link) { const Zone z = zoneOf(p, i); s += z.search ? (x.kind == Kind::Edit ? 40 : 20) : z.filter ? 14 : 0; } else if (nav[i]) s -= 6;
         ps.push_back({s, i});
     }

@@ -83,16 +83,25 @@ static void narrowing() {
     check(std::find(v.lines.begin(), v.lines.end(), "하얀 책장 59 | 60000원") != v.lines.end(), "한 칸의 글은 한 줄로");
     check(v.left == 40 + 2 + 59 - 25 && reduce(p, "책장", 4).press.size() == 1, "더 보기로 모두 볼 수 있다");
     { Page q; q.url = U; q.nodes = {node(Kind::Item, ""), node(Kind::Text, "•", "", 0), node(Kind::Text, "책장", "", 0), node(Kind::Text, "31,000원", "", 0)}; const View w = reduce(q, "책장"); check(w.lines.size() == 1 && w.lines[0] == "책장 | 31,000원", "글머리 점은 뺀다"); }
+    {   // 표: 값 칸 안에 목록이 있어도 이름과 한 줄. 이름 칸이 없는 표(화면 배치용)의 목록은 따로
+        auto table = [](const char* role) { Page q; q.url = U; q.nodes = {node(Kind::Row, ""), node(Kind::Other, "", "", 0), node(Kind::Text, "초기값", "", 1), node(Kind::Other, "", "", 0), node(Kind::Item, "", "", 3), node(Kind::Text, "세로 간격", "", 4), node(Kind::Text, "보통", "", 4), node(Kind::Item, "", "", 3), node(Kind::Text, "광고", "", 7), node(Kind::Text, "다른 글", "", 7)}; q.nodes[1].role = role; return q; };
+        const View a = reduce(table("rowheader"), "초기값 뭐야?"), b = reduce(table("gridcell"), "초기값 뭐야?");
+        check(a.lines.size() == 1 && a.lines[0] == "초기값 | 세로 간격 | 보통", "표의 이름과 값은 한 줄, 값 칸의 광고는 그것만 뺀다"); check(b.lines.size() == 2 && b.lines[1] == "세로 간격 | 보통", "이름 칸이 없으면 목록 한 칸씩");
+    }
+    {   // 같은 곳으로 가는 링크의 이름이 둘이면 둘 다 본다. 주소가 아닌 것(javascript:)의 이름은 모으지 않는다
+        Page q; q.url = U; q.nodes.push_back(node(Kind::Link, "소식판", U + "news")); for (int i = 0; i < 30; ++i) q.nodes.push_back(node(Kind::Link, "자유판 " + std::to_string(i), U + "b" + std::to_string(i))); q.nodes.push_back(node(Kind::Link, "게임 이야기 모음", U + "news"));
+        const View w = reduce(q, "소식판 자유판 열어 줘"); check(std::any_of(w.press.begin(), w.press.end(), [&](size_t i) { return q.nodes[i].url == U + "news"; }), "긴 이름만 남겨도 다른 이름으로 찾는다");
+    }
     const std::string s = prompt("부탁", p, v, {"1. 누르기 → 됨"}); check(s.find("http") == std::string::npos && s.find("101 ") != std::string::npos, "주소는 모델에 보내지 않는다");
 }
 
 struct Fake : Eyes {  // 화면 몇 장을 주소로 오가는 가짜 브라우저
-    std::map<std::string, Page> site; std::string now, music; std::vector<std::string> trail; std::deque<See> sees; std::vector<std::string> did; long long t = 0; bool dead = false, opens = true; int reads = 0;
+    std::map<std::string, Page> site; std::string now, music; std::vector<std::string> trail; std::deque<See> sees; std::vector<std::string> did; long long t = 0; bool dead = false, opens = true; int reads = 0; std::map<std::string, std::string> moved;  // moved: 다른 주소로 넘기는 곳
     bool open(const std::string& u) override { now = u; return opens; }
     See next() { if (sees.empty()) return See::Ok; const See s = sees.front(); sees.pop_front(); return s; }
     See where(std::string& u) override { const See s = next(); if (s == See::Ok) u = now; return s; }
     See read(Page& p) override { ++reads; p = site[now]; p.url = now; return See::Ok; }
-    void go(const std::string& u) { trail.push_back(now); now = u; if (u.find("play") != std::string::npos) music = "노래"; }
+    void go(std::string u) { trail.push_back(now); if (moved.count(u)) u = moved[u]; now = u; if (u.find("play") != std::string::npos) music = "노래"; }
     bool press(size_t i, bool) override { did.push_back(site[now].nodes[i].name); if (!dead && !site[now].nodes[i].url.empty()) go(site[now].nodes[i].url); return true; }
     bool write(size_t i, const std::string& s) override { did.push_back("쓰기 " + s); site[now].nodes[i].value = s; return true; }
     bool enter(size_t) override { go(U + "found"); return true; }
@@ -119,6 +128,16 @@ static void whole_() {
     { Fake f = base(); std::vector<Step> st; const Result r = go(f, ".가게에서 하얀 책장 얼마야?", {"쓰기 {입력 칸} 하얀 책장", "누르기 {하얀 책장}", "끝 {3000원}"}, &st); check(r.ok && r.say == "3000원" && r.calls == 3 && st.size() == 3 && st[1].change.url, "찾고 열고 답하기: " + r.fail + " " + r.say); }
     { Fake f = base(); const Result r = go(f, ".가게에서 영상 틀어 줘", {"누르기 {영상}", "끝"}); check(r.ok, "틀기: " + r.fail); }
     { Fake f = base(); f.music = "다른 노래"; f.site[U + "play/1"].title = "x"; const Result r = go(f, ".가게에서 설명 틀어 줘", {"끝"}); check(!r.ok, "시작할 때 있던 재생은 세지 않는다"); }
+    {   // 열기는 고른 것의 주소나 제목이 맞아야 됐다고 한다(§3-5)
+        const std::string ask = ".가게에서 하얀 책장 열어 줘"; const std::vector<std::string> plan = {"쓰기 {입력 칸} 하얀 책장", "누르기 {하얀 책장}", "끝"};
+        { Fake f = base(); const Result r = go(f, ask, plan); check(r.ok, "고른 주소가 열림: " + r.fail); }
+        { Fake f = base(); f.moved[U + "p/2"] = U + "new/2"; f.site[U + "new/2"] = f.site[U + "p/2"]; const Result r = go(f, ask, plan); check(r.ok, "주소가 바뀌어도 제목이 맞으면 됨: " + r.fail); }
+        { Fake f = base(); f.moved[U + "p/2"] = U + "sorry"; Page w = f.site[U + "p/2"]; w.title = "알림"; w.nodes[0].name = w.nodes[1].name = "없는 상품"; f.site[U + "sorry"] = w; const Result r = go(f, ask, plan); check(!r.ok && r.fail == "확인하지 못함" && r.say == "눌렀는데 됐는지는 확인 못 했어.", "다른 곳으로 넘어가면 됐다고 하지 않는다: " + r.say); }
+        { Fake f = base(); f.site[U + "found"].title = "하얀 책장"; const Result r = go(f, ask, {"쓰기 {입력 칸} 하얀 책장", "끝"}); check(r.ok, "찾은 말이 제목인 화면이 바로 열림: " + r.fail); }
+        { Fake f = base(); f.site[U + "found"].title = "하얀 책장 - 검색 결과"; const Result r = go(f, ask, {"쓰기 {입력 칸} 하얀 책장", "끝"}); check(!r.ok, "찾기만 한 것은 연 것이 아니다"); }
+        { Fake f = base(); f.moved[U + "p/2"] = U + "sorry"; Page w = f.site[U + "p/2"]; w.title = "책장"; w.nodes[0].name = "책장"; f.site[U + "sorry"] = w; const Result r = go(f, ask, plan); check(!r.ok, "짧은 제목이 겹치는 것만으로는 안 된다"); }
+        { Fake f = base(); f.moved[U + "play/1"] = U + "play/9"; f.site[U + "play/9"] = f.site[U + "play/1"]; const Result r = go(f, ".가게에서 영상 틀어 줘", {"누르기 {영상}", "끝"}); check(!r.ok && r.fail == "확인하지 못함", "다른 것이 재생되면 됐다고 하지 않는다"); }
+    }
     { Fake f = base(); const Result r = go(f, ".가게에서 책장 열어 줘", {"끝"}); check(!r.ok, "아무것도 열지 않고 끝이라고 하면 믿지 않는다"); }
     { Fake f = base(); const Result r = go(f, ".가게에서 책장 얼마야?", {"끝"}); check(!r.ok && r.calls == 3, "답의 줄이 없으면 끝이 아니다"); }
     { Fake f = base(); const Result r = go(f, ".가게에서 책장 사 줘", {"누르기 {바로 구매}"}); check(!r.ok && r.fail == "안전 규칙이 막음" && f.did.empty(), "구매는 누르지 않는다"); }

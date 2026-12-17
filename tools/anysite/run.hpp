@@ -46,7 +46,7 @@ public:
     int maxCalls = 12; long long maxMs = 180000, holdMs = 60000; int settleMs = 10000, changeMs = 6000, gapMs = 1000;  // gapMs: 누르기 사이에 두는 시간
 
     Result run(const std::string& ask, const std::string& url) {
-        ask_ = ask; t0_ = eyes.ms(); held_ = 0; r_ = {}; past_.clear(); did_.clear(); batch_ = 0; moved_ = false; acted_ = -1000000;
+        ask_ = ask; t0_ = eyes.ms(); held_ = 0; r_ = {}; past_.clear(); did_.clear(); batch_ = 0; moved_ = false; acted_ = -1000000; pick_ = {};
         was_ = eyes.playing();
         const std::string why = allowed(url); if (!why.empty()) return finish(false, why, "주소 규칙");
         if (!eyes.open(url)) return finish(false, "탭을 알아보지 못함", "연 탭을 확인하지 못했어.");
@@ -134,6 +134,7 @@ private:
             if (mustTell) { note("끝", "답이 적힌 줄의 번호가 필요함", s); return false; }
             if (hit(ask_, play)) { if (!plays()) { note("끝", "재생 중이 아님", s); return false; } }
             else if (!moved_) { note("끝", "아직 아무것도 열리지 않음", s); return false; }
+            if ((hit(ask_, play) ? !pick_.url.empty() : hit(ask_, open)) && !landed(p)) { end = true; s.result = "확인하지 못함"; return fail("확인하지 못함", "눌렀는데 됐는지는 확인 못 했어."); }
             end = true; s.result = "끝"; r_.ok = true; r_.say = "열었어: " + cut(clean(p.title), 120); return true;
         }
         case Do::Lines: {
@@ -165,15 +166,24 @@ private:
         if (a.what == Do::Write) { eyes.nap(300); const bool sent = eyes.enter(at); changed = waitChange(before, s); if (!sent) { note(what, "썼음. 검색 단추를 눌러야 함", s); return changed; } }
         else { changed = waitChange(before, s); if (!changed && a.what == Do::Press) { s.again = true; if (eyes.press(at, true)) changed = waitChange(before, s); } }
         batch_ = 0; if (changed && a.what == Do::Press) moved_ = true;
+        if (s.change.url) { pick_ = {}; if (a.what == Do::Press) { pick_.name = n.name; if (realLink(n, p.url)) pick_.url = n.url; } else { pick_.name = a.text; pick_.kind = Kind::Edit; } }
         if (changed && a.what != Do::Press) moved_ = moved_ || s.change.url || s.change.nodes;
         note(what, changed ? s.change.url ? "새 화면이 열림" : "화면이 바뀜" : "눌렀는데 안 바뀜", s); return changed;
+    }
+    bool landed(const Page& p) const {  // 마지막으로 주소가 바뀔 때 고른 것의 주소나 제목이 지금 화면과 맞는가(§3-5). 옳은 것을 골랐는지는 모른다
+        auto place = [](const std::string& u) { const Url x = parse(u); std::string t = x.host.rfind("www.", 0) == 0 ? x.host.substr(4) : x.host; t += x.path; while (!t.empty() && t.back() == '/') t.pop_back(); return t; };
+        if (!pick_.url.empty() && place(pick_.url) == place(p.url)) return true;
+        const std::string want = squash(pick_.name); if (want.empty()) return moved_ && pick_.url.empty();  // 주소가 그대로인 화면에서 연 것은 바뀐 것까지만 안다
+        static const std::regex found("검색|찾기|search"); if (pick_.kind == Kind::Edit && hit(lower(p.title), found)) return false;  // 찾은 목록은 연 것이 아니다
+        auto same = [&](const std::string& t) { const std::string x = squash(t); return x.find(want) != std::string::npos || (x.size() * 2 > want.size() && want.find(x) != std::string::npos); };
+        return same(p.title) || std::any_of(p.nodes.begin(), p.nodes.end(), [&](const Node& n) { return n.kind == Kind::Heading && n.shown && same(n.name); });
     }
     bool plays() {  // 시작할 때 없던 재생이 4번 이어서 같은 제목으로 잡히는가
         const long long from = eyes.ms(); std::string last; int run = 0;
         while (eyes.ms() - from < 15000 && stop().empty()) { const std::string t = eyes.playing(); run = t.empty() || t == was_ ? 0 : t == last ? run + 1 : 1; last = t; if (run >= 4) return true; eyes.nap(500); }
         return false;
     }
-    std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false; long long acted_ = -1000000;
+    std::string ask_, was_; long long t0_ = 0, held_ = 0; Result r_; std::vector<std::string> past_; std::map<std::string, int> did_; int batch_ = 0; bool moved_ = false; Node pick_; long long acted_ = -1000000;
 };
 
 }  // namespace site
