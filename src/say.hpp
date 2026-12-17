@@ -87,6 +87,8 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::RemindDelete: return {"알림을 ", "지웠어", "못 지웠어", "지울까?", "지우는"};
         case Action::YoutubePlay: { const pc::Tube t = pc::tubeOf(words); std::string q = typed(t.query, input); if (!q.empty() && pc::anyOf(t)) q += " 채널 영상"; return {"유튜브에서 " + (q.empty() ? std::string("찾은 영상을") : eul(q)) + " ", "틀었어", "못 틀었어", "찾아서 틀까?", "찾아 트는"}; }
         case Action::YoutubeNext: return {"다른 영상을 ", "틀었어", "못 틀었어", "틀까?", "트는"};
+        case Action::DocRead: return {"문서를 ", "읽었어", "못 읽었어", "읽고 답할까? 글을 연결된 AI에 보내게 돼.", "찾아 요약하는"};
+        case Action::DocAsk: return {"문서에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
         default: return {"그 일은 ", "했어", "못 해", "할까?", "하는"};
     }
 }
@@ -141,6 +143,7 @@ inline std::string detail(const Task& t) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
         case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::MediaNow: return t.material;  // 제목·가수
+        case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
         default: return {};
@@ -153,7 +156,8 @@ inline std::string windowName(const pc::Target& t) {
     return at == std::string::npos ? std::string("창") : "창" + t.label.substr(at);
 }
 inline Task redacted(Task t) {
-    if (t.action == Action::MediaNow) t.material.clear();  // 곡 제목은 밖에서 온 글이다
+    if (pc::shownOnly(t.action)) t.material.clear();  // 곡 제목과 문서의 요약·답은 밖에서 온 글이다
+    if (pc::docAction(t.action)) t.words.clear();
     if ((t.action == Action::YoutubePlay || t.action == Action::YoutubeNext) && t.status == Status::Succeeded) t.why.clear();  // 영상 제목·채널도 밖에서 온 글이다
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
     if (t.external) { t.why = whyOf(t); t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
