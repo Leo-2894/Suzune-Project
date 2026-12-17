@@ -112,7 +112,7 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
     for (const Job& j : rows) {
         if (past.count(j.id)) continue;  // 한 부탁은 다시 하지 않는다
         auto broken = [&]() -> std::string { return g_stop ? "중단 요청" : watch.tripped() ? watch.why() : !plugged() ? "전원 연결이 끊김" : g_display == 0 ? "화면이 꺼짐" : dev.muted() != 1 ? "음소거가 풀림" : std::string(); };
-        halted = broken(); if (halted.empty() && std::time(nullptr) + 200 > end) halted = "허락된 시간이 끝남"; if (halted.empty() && j.plan.empty() && used() + 13 > budget) halted = "호출 모자람"; if (!halted.empty()) break;
+        halted = broken(); if (halted.empty() && std::time(nullptr) + 200 > end) halted = "허락된 시간이 끝남"; if (halted.empty() && j.plan.empty() && !site::roomFor(used(), budget)) halted = "호출 모자람"; if (!halted.empty()) break;
         const std::wstring exe = browserExe(j.browser); if (exe.empty()) { halted = j.browser + " 없음"; break; }
         chatgpt::Provider gpt(auth, web, PersonaState(), [] { return std::string("gpt-6-luna"); }); const int before = used(); auto count = [&] { std::ofstream(out / "calls.txt", std::ios::trunc) << used(); };
         std::string start = j.url, found = "-";
@@ -129,8 +129,8 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
             for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; ++n[static_cast<int>(x.kind)]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << '\t' << x.y << '\n'; }
             kinds.clear(); for (const auto& k : n) kinds += std::to_string(k.first) + ":" + std::to_string(k.second) + " ";
         };
-        site::Runner run(t, gate, [&](const std::string& in, std::string& got) { if (!j.plan.empty()) { got = site::fill(j.plan[(std::min)(at++, j.plan.size() - 1)], in); return true; } if (used() >= budget) return false; const ChatResult r = gpt.decide(site::instruction(), in); count(); got = r.text; return r.ok; });
-        run.keep = save; run.stop = broken; run.gapMs = j.gap * 1000;
+        site::Runner run(t, gate, [&](const std::string& in, std::string& got) { if (!j.plan.empty()) { got = site::fill(j.plan[(std::min)(at++, j.plan.size() - 1)], in); return true; } const ChatResult r = gpt.decide(site::instruction(), in); count(); got = r.text; return r.ok; });
+        run.keep = save; run.room = [&] { return !j.plan.empty() || used() < budget; }; run.stop = broken; run.gapMs = j.gap * 1000;
         run.log = [&](const site::Step& s) {
             LASTINPUTINFO l{sizeof l, 0}; GetLastInputInfo(&l); const auto& a = t.last; auto act = [&](bool v) { return a.done ? yes(v) : "x"; };
             steps << j.id << '\t' << s.no << '\t' << std::time(nullptr) << '\t' << s.readMs << '\t' << s.modelMs << '\t' << s.actMs << '\t' << s.waitMs << '\t' << s.seen << '\t' << kinds << '\t' << s.hidden << '\t' << s.ads << '\t' << s.repeats << '\t' << s.press << '\t' << s.lines << "\t?\t" << s.answer << '\t' << s.at + 1 << '\t' << s.sent << '\t' << s.kind << '\t' << s.safe << '\t' << yes(s.again) << '\t' << act(a.same) << '\t'
@@ -142,8 +142,8 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
         std::string u; site::Page p; if (t.where(u) == site::See::Ok && gate.see(u).place == site::Place::Normal && t.read(p) == site::See::Ok) save(p, "(끝난 뒤)", r.say);
         const bool play = j.ask.find("틀어") != std::string::npos; int loud = 0; if (r.ok && play) for (int i = 0; i < 6 && !watch.tripped(); ++i) { loud += b.sound() > 0.0001f; nap(300); }
         const bool good = r.ok && holds(u, j.urlHas) && holds(p.title + "\n" + r.say, j.textHas) && (!play || loud >= 2);
-        res << j.id << '\t' << j.browser << '\t' << began << '\t' << (good ? "성공" : "실패") << '\t' << (r.ok ? "됐다고 함" : "안 됐다고 함") << '\t' << (good ? "-" : r.ok ? "사람이 볼 것" : kindOf(r.fail)) << '\t' << (r.fail.empty() ? "-" : r.fail) << '\t' << r.steps << '\t' << used() - before << '\t' << r.ms << '\t' << found << '\t' << (play ? yes(loud >= 2) : "x") << '\t' << GetSystemMetrics(SM_CXSCREEN) << "x" << GetSystemMetrics(SM_CYSCREEN) << "@" << GetDpiForSystem() << "\t예\n" << std::flush;
-        std::printf("%s %s (%s) 걸음 %d, 호출 %d, %lldms\n", j.id.c_str(), good ? "성공" : "실패", r.ok ? "됐다고 함" : kindOf(r.fail).c_str(), r.steps, used() - before, r.ms); std::fflush(stdout);
+        res << j.id << '\t' << j.browser << '\t' << began << '\t' << site::verdict(good, r.fail) << '\t' << (r.ok ? "됐다고 함" : "안 됐다고 함") << '\t' << (good ? "-" : r.ok ? "사람이 볼 것" : kindOf(r.fail)) << '\t' << (r.fail.empty() ? "-" : r.fail) << '\t' << r.steps << '\t' << used() - before << '\t' << r.ms << '\t' << found << '\t' << (play ? yes(loud >= 2) : "x") << '\t' << GetSystemMetrics(SM_CXSCREEN) << "x" << GetSystemMetrics(SM_CYSCREEN) << "@" << GetDpiForSystem() << "\t예\n" << std::flush;
+        std::printf("%s %s (%s) 걸음 %d, 호출 %d, %lldms\n", j.id.c_str(), site::verdict(good, r.fail).c_str(), r.ok ? "됐다고 함" : kindOf(r.fail).c_str(), r.steps, used() - before, r.ms); std::fflush(stdout);
         watch.cut({}); if (!b.close()) leftover = true;
         if (halted = broken(); !halted.empty()) break;
     }

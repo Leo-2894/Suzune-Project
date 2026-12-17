@@ -319,16 +319,17 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
     }
     auto around = [&](size_t i) { return block[i] >= 0 && of.count(block[i]) ? rows[of[block[i]]].text : std::string(); };
 
+    auto where = [&](const Node& x) { return parse(x.url).ok && x.url.back() != '#' ? x.url : x.url + "\n" + x.name; };  // javascript: 와 #로 끝나는 주소는 가는 곳이 아니라 단추다
     std::map<std::string, size_t> byUrl; std::map<std::string, std::string> names; std::vector<size_t> can;  // names: 같은 곳으로 가는 링크의 다른 이름들
     for (size_t i = 0; i < n; ++i) {
         const Node& x = p.nodes[i]; if (!canPress(x.kind)) continue;
         if (drop[i]) { ++v.ads; continue; }
         if (!x.shown || !x.enabled || (clean(x.name).empty() && x.kind != Kind::Edit)) { ++v.hidden; continue; }  // 이름이 없으면 무엇인지 모른다
         if (x.kind == Kind::Link && !x.url.empty()) {  // 그림과 제목이 같은 곳으로 가면 이름이 긴 것 하나로
-            if (parse(x.url).ok) names[x.url] += " " + x.name;
-            const auto f = byUrl.find(x.url);
+            const std::string to = where(x); if (parse(x.url).ok) names[to] += " " + x.name;
+            const auto f = byUrl.find(to);
             if (f != byUrl.end()) { ++v.repeats; if (x.name.size() > p.nodes[f->second].name.size()) { std::replace(can.begin(), can.end(), f->second, i); f->second = i; } continue; }
-            byUrl[x.url] = i;
+            byUrl[to] = i;
         }
         can.push_back(i);
     }
@@ -340,7 +341,7 @@ inline View reduce(const Page& p, const std::string& ask, int batch = 0) {  // b
     };
     std::vector<std::pair<int, size_t>> ps, ls;
     for (size_t i : can) {
-        const Node& x = p.nodes[i]; const std::string t = around(i); int s = score(x.kind == Kind::Link && names.count(x.url) ? names[x.url] : x.name) * 2 + score(t) + (t.empty() ? 0 : 6);
+        const Node& x = p.nodes[i]; const std::string t = around(i); int s = score(x.kind == Kind::Link && names.count(where(x)) ? names[where(x)] : x.name) * 2 + score(t) + (t.empty() ? 0 : 6);
         if (x.kind != Kind::Link) { const Zone z = zoneOf(p, i); s += z.search ? (x.kind == Kind::Edit ? 40 : 20) : z.filter ? 14 : 0; } else if (nav[i]) s -= 6;
         ps.push_back({s, i});
     }

@@ -36,6 +36,9 @@ inline std::string fill(const std::string& s, const std::string& sent) {
     return s.substr(0, a) + "0" + s.substr(b + 1);
 }
 
+inline bool roomFor(int used, int budget) { return used + 5 <= budget; }  // 다음 부탁을 시작할 만큼 남았는가. 합계는 room 이 막는다(PR #145 댓글 7794963827)
+inline std::string verdict(bool good, const std::string& fail) { return good ? "성공" : fail == "호출 모자람" ? "하지 못함" : "실패"; }
+
 class Runner {
 public:
     Runner(Eyes& e, Gate& g, std::function<bool(const std::string& input, std::string& out)> m) : eyes(e), gate(g), model(std::move(m)) {}
@@ -43,6 +46,7 @@ public:
     std::function<void(const Step&)> log = [](const Step&) {};
     std::function<void(const Page&, const std::string& sent, const std::string& got)> keep = [](const Page&, const std::string&, const std::string&) {};  // 로컬에만 두는 원문
     std::function<std::string()> stop = [] { return std::string(); };  // 시험 조건이 깨졌으면 그 이유
+    std::function<bool()> room = [] { return true; };  // 모델을 한 번 더 부를 수 있는가
     int maxCalls = 12; long long maxMs = 180000, holdMs = 60000; int settleMs = 10000, changeMs = 6000, gapMs = 1000;  // gapMs: 누르기 사이에 두는 시간
 
     Result run(const std::string& ask, const std::string& url) {
@@ -56,7 +60,7 @@ public:
             s.no = ++r_.steps; if (over()) { s.result = r_.fail; log(s); return finish(); }
             const View v = reduce(p, ask_, batch_);
             s.seen = static_cast<int>(p.nodes.size()); s.hidden = v.hidden; s.ads = v.ads; s.repeats = v.repeats; s.press = static_cast<int>(v.press.size()); s.lines = static_cast<int>(v.lines.size());
-            const std::string in = prompt(ask_, p, v, past_); std::string out; s.sent = in.size(); ++r_.calls;
+            const std::string in = prompt(ask_, p, v, past_); std::string out; if (!room()) { s.result = "호출 모자람"; log(s); return finish(false, "호출 모자람", "정한 호출을 다 써서 멈췄어."); } s.sent = in.size(); ++r_.calls;
             const long long m0 = eyes.ms(); const bool got = model(in, out); s.modelMs = eyes.ms() - m0; keep(p, in, out);
             if (!got) { s.result = "모델 실패"; log(s); return finish(false, "그 밖", "모델을 부르지 못했어."); }
             const Answer a = parseAnswer(out, v.press.size(), v.lines.size());

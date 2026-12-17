@@ -155,6 +155,19 @@ static void whole_() {
     { Fake f; Page w; w.title = "Just a moment..."; w.nodes = {node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c"), node(Kind::Text, "d")}; f.site = {{U, w}}; const Result r = go(f, ".가게 열어 줘", {"끝"}); check(!r.ok && r.fail == "사이트가 막음" && r.calls == 0, "로봇 확인 화면이면 멈춘다"); }
 }
 
+static void scripts() {  // 다른 화면으로 가지 않는 링크(단추처럼 쓰는 것)는 주소가 같아도 서로 다른 것이다
+    Page p; p.url = U + "list"; for (const std::string& u : {std::string("javascript:;"), U + "list#", U + "p/1"}) for (const char* n : {"가격순", "등록순", "등록순"}) p.nodes.push_back(node(Kind::Link, n, u));
+    const View v = reduce(p, ".가게에서 가격순으로 보여 줘"); check(v.press.size() == 5 && v.repeats == 4, "이름이 다르면 남고 이름까지 같으면 하나로: " + std::to_string(v.press.size()));
+}
+
+static void budget() {  // PR #145 댓글 7794963827
+    check(roomFor(15, 20) && !roomFor(16, 20) && roomFor(95, 100) && !roomFor(96, 100), "남은 호출이 5회면 시작하고 4회면 시작하지 않는다");
+    Fake f; Page w; w.nodes = {node(Kind::Link, "글", U + "a"), node(Kind::Text, "a"), node(Kind::Text, "b"), node(Kind::Text, "c")}; f.site = {{U, w}, {U + "a", w}}; Gate g; int left = 1, asked = 0;
+    Runner r(f, g, [&](const std::string&, std::string& o) { ++asked; --left; o = "누르기 1"; return true; }); r.room = [&] { return left > 0; };
+    const Result x = r.run(".가게에서 글 열어 줘", U); check(!x.ok && x.fail == "호출 모자람" && x.calls == 1 && asked == 1, "도중에 호출이 0이 되면 부르지 않고 멈춘다: " + x.fail);
+    check(verdict(false, x.fail) == "하지 못함" && verdict(false, "한도") == "실패" && verdict(true, "") == "성공", "호출 모자람은 성공도 실패도 아니다");
+}
+
 static void input() {  // PR #143 댓글 7771448782 의 표
     using guard::Src; auto run = [](std::vector<std::pair<Src, long long>> e) { guard::InputRule r; std::string s; for (const auto& x : e) if (s.empty()) s = r.feed(x.first, x.second); return s; };
     check(!run({{Src::Device, 5}}).empty() && !run({{Src::Unknown, 5}}).empty(), "실제 장치와 모르는 것은 한 번에 멈춤");
@@ -168,6 +181,6 @@ static void input() {  // PR #143 댓글 7771448782 의 표
 
 int main() {
     input();
-    safety(); addresses(); answers(); narrowing(); whole_();
+    safety(); addresses(); answers(); narrowing(); scripts(); whole_(); budget();
     std::printf("%d개 중 실패 %d\n", all, bad); return bad ? 1 : 0;
 }
