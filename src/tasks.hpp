@@ -75,7 +75,7 @@ inline const ActionRow (&actionTable())[43] {
         {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크 저장공간 공간"},
         {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
-        {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드"},
+        {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드 챙겨 물어봐 확인해 체크해"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림 알람"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", true, false, false, "알림 알람"},
         {Action::YoutubePlay, "youtube.play", "유튜브에서 찾아 틀기", false, false, false, "유튜브 youtube"},

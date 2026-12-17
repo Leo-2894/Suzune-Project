@@ -18,6 +18,7 @@
 body.fm .listen-button{display:none}
 .talk-status{cursor:pointer}.talk-status::before{color:#e8b86b}
 .talk-reminders{margin:6px 0;padding-left:18px}.talk-reminders button{margin-left:6px}
+.chore{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0;font-size:12px}.chore button{border:1px solid #3c4942;background:transparent;color:var(--text);font:inherit;font-size:11px;padding:3px 8px;cursor:pointer}.chore button:hover{border-color:#6e8c7d}
 .talk-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:6px 0}.talk-fields input{width:5em}
 .entry.reminder .speaker{color:#e8b86b}
 .listen-field{display:block;font-size:11px;color:#a4b7ad;margin:10px 0 4px}

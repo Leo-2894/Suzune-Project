@@ -298,7 +298,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::OpenFile || r.action == pc::Action::OpenFolder || r.action == pc::Action::FindFile) s += " (target: name or path as the user wrote it)";
         else if (r.action == pc::Action::RemindAdd)
             s += " (target: `when > message in Korean > same message in Japanese`. when = `+minutes`, `+Ns` for seconds (30초 뒤 = `+30s`), or `[date or repeat] [am|pm] H:MM`. date = `MM/DD`, `d+N` (N days later, 내일 = d+1) or one of 월화수목금토일; "
-                 "repeat = `daily`, `weekday` (평일) or `weekly 월수`. Write am/pm only if the user said 오전/오후/아침/저녁 etc. message = short, from the user's words, or `알림` if none. Monthly or yearly repeat is not possible)";
+                 "repeat = `daily`, `weekday` (평일) or `weekly 월수`. Write am/pm only if the user said 오전/오후/아침/저녁 etc. message = short, from the user's words, or `알림` if none. `챙겨 줘` or `~했는지 물어봐 줘` (check later whether the user did it) is this action too: message = the thing to do ending in 기, e.g. `약 먹기`. Monthly or yearly repeat is not possible)";
         else if (r.action == pc::Action::RemindDelete) s += " (target: words of the alarm the user named, or empty)";
         else if (r.action == pc::Action::YoutubePlay) s += " (target: `search words`, `search words > channel name` if the user named a channel, `channel name > channel name` if the user named only a channel and any video of it will do, or `chrome|edge > search words` if the user named a browser. Copy the user's words, without 유튜브, 채널 or the verb. Finds one video by name on YouTube and plays it. Only when the user said YouTube, or asked to find and play a video or song by its name)";
         else if (r.action == pc::Action::YoutubeNext) s += " (no target) plays another result of the last youtube.play, e.g. 다른 거 틀어 줘, 이거 말고 딴 영상";
@@ -310,7 +310,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
     if (!today.empty()) s += "Today is " + today + ".\n";
     s += docOpen ? "A document is open now: a question about its content, or a request to summarize it again, is `doc.ask`.\n" : "No document is open now: do not use `doc.ask` unless `doc.read` comes before it.\n";
     return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
-               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n유튜브에서 요리왕 채널 김치찌개 영상 틀고 볼륨 20 =>\nyoutube.play|김치찌개 > 요리왕\nvolume.set|20\n유튜브에 산들바람 채널 거 아무거나 틀어 =>\nyoutube.play|산들바람 > 산들바람\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
+               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n매일 아침 8시에 화분 물 줬는지 챙겨 줘 =>\nremind.add|daily am 8:00 > 화분 물 주기 > 花に水をやる\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n유튜브에서 요리왕 채널 김치찌개 영상 틀고 볼륨 20 =>\nyoutube.play|김치찌개 > 요리왕\nvolume.set|20\n유튜브에 산들바람 채널 거 아무거나 틀어 =>\nyoutube.play|산들바람 > 산들바람\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
 }
 
 }  // namespace dot

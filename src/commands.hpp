@@ -382,6 +382,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline bool answersWithMaterial(const pc::Task& t);
+inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
 // /debug 기록에 한 턴을 더하고 그 번호를 돌려준다. 말 걸기 시간과 토큰은 건드리지 않는다(`.` 명령·승인 칸의 결과). ctx.mu 를 잡고 부른다
 inline size_t logTurn(CommandContext& ctx, Turn&& turn) {
     if (!turn.ok) ctx.lastError = turn.time + ": " + turn.text;
@@ -485,6 +486,10 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (clearMemory) return stopped(sys(input == "확인" && voice.on ? std::string(kSpokenConfirm) : input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const dot::Classified cmd = voice.on ? dot::Classified{} : dot::classify(input);  // #131 §1-1 판별 표. 받아쓴 글은 명령이 되지 않는다(§1-3)
         if (cmd.kind == dot::Kind::Empty) return tell(provider, ctx, ticket, input, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘.", "예: `.볼륨 30`", "예: `.볼륨 30`");
+        if (ChatResult r{false, ""}; !escaped && choreReply(provider, ctx, ticket, input, cmd.kind == dot::Kind::Command ? cmd.body : input, r)) {
+            if (voice.on && !r.system) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
+            return r;
+        }
         if (cmd.kind == dot::Kind::Command) return dotCommand(provider, ctx, cmd.body, ticket);
         const std::string sent = escaped ? input.substr(1) : input;  // //문장 은 첫 / 하나만 벗겨 보낸다
         if (!escaped && docs::follows(sent) && ctx.tasks.look(pc::Action::DocAsk, sent).fail == pc::Failure::None) {  // 열어 둔 문서를 가리켜 묻는 분명한 말: 대화 모델이 내용을 짐작해 답하지 않게 바로 문서에서 찾는다
@@ -1022,16 +1027,76 @@ inline std::shared_ptr<pc::Executor> alarmExecutor(CommandContext& ctx, std::sha
 }
 
 // 때가 된 알림을 꺼내 화면 글과 말할 일본어를 만든다. 모델을 부르지 않는다(공급자를 받지 않는다). 방해 금지 시간에도 알리고, 전체 화면이면 글로만 알린다.
-struct Ringing { struct One { unsigned id; long long due; std::string text, speech; }; std::vector<One> ring; std::string missed; };
+struct Ringing { struct One { unsigned id; long long due; std::string text, speech; alarms::Book::Item chore; }; std::vector<One> ring; std::string missed; std::vector<alarms::Book::Item> late; };  // chore: 할 일이면 그 회차. late: 놓쳤지만 아직 답할 수 있는 할 일
 inline Ringing ringAlarms(CommandContext& ctx, const proactive::Env& env, bool voiceReady) {
     const alarms::Book::Due due = ctx.reminders.takeDue(env.now);
     const bool speak = voiceReady && ctx.dub.on && ctx.noVoice.empty() && proactive::reminderVoice(env);
     const std::string name = ctx.info.persona.empty() ? std::string("캐릭터") : ctx.info.persona;
     Ringing out;
-    for (const alarms::Alarm& a : due.ring) out.ring.push_back({a.id, a.due, proactive::reminderText(name, a.text), speak && !a.ja.empty() ? proactive::reminderSpeech(a.ja) : std::string()});
+    auto item = [](const alarms::Alarm& a) { return alarms::Book::Item{a.id, a.at, a.text, a.state, a.next != 0, true}; };
+    for (const alarms::Alarm& a : due.ring) if (a.check) out.ring.push_back({a.id, a.due, proactive::choreText(name, chores::question(a.text), a.asks > 1), speak && !a.ja.empty() ? proactive::choreSpeech(a.ja) : std::string(), item(a)});
+    else out.ring.push_back({a.id, a.due, proactive::reminderText(name, a.text), speak && !a.ja.empty() ? proactive::reminderSpeech(a.ja) : std::string(), {}});
     if (!due.missed.empty()) out.missed = "놓친 알림 " + std::to_string(due.missed.size()) + "개";
-    for (const alarms::Alarm& a : due.missed) out.missed += "\n- " + alarms::dueText(a.due, env.now) + " · " + a.text;
+    for (const alarms::Alarm& a : due.missed) out.missed += "\n- " + alarms::dueText(a.due, env.now) + " · " + a.text + (!a.check ? "" : a.asks > 1 ? " (했는지 답을 못 들었어)" : " (했는지 못 물어봤어)");
+    for (const alarms::Alarm& a : due.missed) if (a.check && a.live(env.now)) out.late.push_back(item(a));
     return out;
+}
+
+// ---- 매일 할 일(Issue #139 §4-3). 모델을 부르지 않는다 ----
+inline std::string choreWhen(const alarms::Book::Item& x, long long now) { return x.at / alarms::kDay == now / alarms::kDay ? alarms::timeText(x.at) : alarms::dueText(x.at, now); }
+inline std::string choreJson(const alarms::Book::Item& x, long long now) {
+    return "{\"id\":" + std::to_string(x.id) + ",\"at\":" + std::to_string(x.at) + ",\"asked\":" + (x.asked ? "true" : "false") + ",\"state\":\"" + (x.state == alarms::DoneIt ? "done" : x.state == alarms::Skipped ? "skip" : "open") +
+           "\",\"text\":\"" + jsonEscape(choreWhen(x, now) + " · " + x.text) + "\"}";
+}
+inline std::string choresJson(const std::vector<alarms::Book::Item>& v, long long now) { std::string s; for (const auto& x : v) s += (s.empty() ? "" : ",") + choreJson(x, now); return "[" + s + "]"; }
+// 답한 결과의 말. 지난 날 것이면 날짜까지 말한다
+inline std::string choreSaid(const alarms::Book::Item& x, const std::string& verb, long long now) {
+    const std::string what = (x.at / alarms::kDay == now / alarms::kDay ? std::string() : alarms::dueText(x.at, now) + " ") + "'" + x.text + "'";
+    if (verb == "done") return what + ", 한 걸로 적었어." + (x.asked ? "" : " " + alarms::timeText(x.at) + " 것이니까 오늘은 안 물어볼게.");
+    if (verb == "skip") return what + ", 오늘은 안 하는 걸로 할게.";
+    return what + ", " + (verb == "undo" ? "되돌렸어. " : "") + alarms::timeText(x.asked ? now + alarms::kAgainSec : x.at) + "에 물어볼게.";
+}
+// 단추: "done|later|skip|undo <번호> <정한 시각>"
+struct Pressed { bool ok = false; std::string say, json; };
+inline Pressed pressChore(ChatProvider& provider, CommandContext& ctx, const std::string& body) {
+    std::istringstream in(body); std::string verb, id, at, extra; in >> verb >> id >> at >> extra;
+    auto number = [](const std::string& s, size_t max) { return !s.empty() && s.size() <= max && s.find_first_not_of("0123456789") == std::string::npos; };
+    if (!extra.empty() || !number(id, 9) || !number(at, 12)) return {false, "할 일 단추의 값이 올바르지 않아.", {}};
+    alarms::Book::Item x; std::string why; const long long now = ctx.clock().now;
+    if (!ctx.reminders.answer(static_cast<unsigned>(std::stoul(id)), std::stoll(at), verb, now, x, why)) return {false, why, {}};
+    const std::string said = choreSaid(x, verb, now);
+    noteResult(provider, ctx, said);
+    return {true, said, choreJson(x, now)};
+}
+// "오늘 할 일"과 "약 먹었어"를 모델 없이 알아듣는다. 아니면 false 이고 아무것도 바꾸지 않는다
+inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out) {
+    using alarms::Book; const long long now = ctx.clock().now;
+    if (chores::asksToday(body)) {
+        const std::string bad = ctx.reminders.problem(); const std::vector<Book::Item> all = ctx.reminders.today(now);
+        std::string part[3]; size_t n[3] = {};
+        for (const Book::Item& x : all) { ++n[x.state]; part[x.state] += "\n- " + choreWhen(x, now) + " · " + x.text; }
+        std::string s = !bad.empty() ? bad : all.empty() ? std::string("오늘 챙길 할 일이 없어. 예: `.매일 밤 10시에 약 먹었는지 챙겨 줘`") : n[alarms::Open] ? "남은 것 " + std::to_string(n[alarms::Open]) + "개" + part[alarms::Open] : std::string("남은 것 0개.") + (n[alarms::Skipped] ? "" : " 오늘 할 일은 다 했어.");
+        if (n[alarms::DoneIt]) s += "\n끝낸 것 " + std::to_string(n[alarms::DoneIt]) + "개" + part[alarms::DoneIt];
+        if (n[alarms::Skipped]) s += "\n오늘은 안 하기로 한 것 " + std::to_string(n[alarms::Skipped]) + "개" + part[alarms::Skipped];
+        out = stopped(sys(s)); if (!all.empty()) out.chores = choresJson(all, now);  // 시스템 안내라 더빙 번역도 부르지 않는다
+        return true;
+    }
+    std::vector<Book::Item> open, later; bool did = false;  // 정한 시각이 지난 것이 먼저다
+    for (const Book::Item& x : ctx.reminders.today(now)) {
+        const int said = chores::saidDone(body, x.text);
+        if (!said || (said == 1 && !x.waiting)) continue;
+        if (x.state == alarms::DoneIt) did = true; else (x.asked ? open : later).push_back(x);
+    }
+    if (open.empty() && later.empty()) return false;
+    if (open.empty()) open = later;
+    if (open.size() > 1 || (!open[0].asked && did)) {  // 이미 한 것이 있으면 저녁 것까지 한 것인지 묻는다
+        out = tell(provider, ctx, ticket, asked, "어느 것을 했어? 아래에서 골라 줘."); out.chores = choresJson(open, now);
+        return true;
+    }
+    Book::Item x = open[0]; std::string why;
+    if (!ctx.reminders.answer(x.id, x.at, "done", now, x, why)) { out = tell(provider, ctx, ticket, asked, "했다고 적지 못했어. " + why); return true; }
+    out = tell(provider, ctx, ticket, asked, choreSaid(x, "done", now)); out.chores = choresJson({x}, now);
+    return true;
 }
 
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {

@@ -25,6 +25,13 @@ function proactiveLines(j, who) {
   if (j.talk && j.talk.reply) out.push(["assistant", who, j.talk.reply, j.talk.scene]);
   return out;
 }
+// 할 일 하나(Issue #139 §4-3)에 보일 단추 [보낼 말, 이름]. 아직 물을 때가 아니면 "30분 뒤"는 없고, 답한 것은 되돌리기만 있다.
+function choreButtons(c) {
+  if (c.state !== "open") return [["undo", "되돌리기"]];
+  return c.asked ? [["done", "했어"], ["later", "30분 뒤"], ["skip", "오늘은 안 해"]] : [["done", "했어"], ["skip", "오늘은 안 해"]];
+}
+// 응답 한 건에서 단추를 보일 할 일: 방금 물은 것, 놓친 것과 답에 딸린 것
+function choresOf(j) { return j && j.ok ? (j.fired || []).filter((f) => f.chore).map((f) => f.chore).concat(j.chores || []) : []; }
 // 새 줄이 왔을 때 아래로 내려갈지. 사용자가 직접 위로 올렸을 때만 멈춘다. 그림 칸이 열려 대화 칸이 줄어든 것은 올린 것이 아니다(#131 결정 7726925383 §3-2).
 function follower(log) {
   let on = true;
@@ -43,7 +50,7 @@ function jobWatcher(ask, view, every = 700) {
     stop() { return look("stop", run); },
   };
 }
-if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -82,6 +89,31 @@ typeof document !== "undefined" && (() => {
     d.appendChild(p); log.appendChild(d);
     markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
+  }
+
+  // 할 일의 답 단추(Issue #139 §4-3). 누르면 그 줄이 앱이 저장한 결과로 바뀐다. 실패하면 이유를 보이고 단추는 남는다
+  function addChores(list) {
+    if (!list.length) return;
+    const follow = atBottom(), box = document.createElement("div"); box.className = "entry chores";
+    for (const c of list) {
+      const row = document.createElement("div"), text = document.createElement("span"); row.className = "chore"; text.setAttribute("role", "status");
+      const draw = (now, say) => {
+        text.textContent = say; row.replaceChildren(text);
+        for (const [verb, label] of choreButtons(now)) {
+          const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.setAttribute("aria-label", c.text + ": " + label);
+          b.addEventListener("click", async () => {
+            for (const x of row.querySelectorAll("button")) x.disabled = true;  // 두 번 누르지 않는다
+            const j = await talkPost("chore " + verb + " " + c.id + " " + c.at);
+            if (j && j.ok) draw(j.chore, j.say); else draw(now, c.text + " · " + ((j && j.error) || "서버에 연결하지 못했어."));
+            const first = row.querySelector("button"); if (first) first.focus();
+          });
+          row.appendChild(b);
+        }
+      };
+      draw(c, c.text); box.appendChild(row);
+    }
+    log.appendChild(box);
+    if (follow) log.scrollTop = log.scrollHeight; else toBottom.hidden = false;
   }
 
   // 출처 목록(Issue #121 ④). 주소를 누르면 서버가 기본 브라우저로 연다(이 창은 앱 밖으로 이동하지 않는다). 서버는 검색 결과로 받은 주소만 연다.
@@ -976,6 +1008,7 @@ typeof document !== "undefined" && (() => {
     polling = false;
     if (!j || j.ok === false) return;
     for (const l of proactiveLines(j, name || "응답")) add(...l);
+    addChores(choresOf(j));
     for (const f of j.fired || []) if (f.voice) ringing = ringing.then(() => reminderVoice(f.id)).catch(() => {});
     if (j.talk) { await ringing; setEmotion(j.talk.emotion || ""); if (j.talk.dub) playDub(j.talk.dub); else if (j.talk.dubNote) showDub(j.talk.dubNote, false); }
   }
@@ -1030,6 +1063,7 @@ typeof document !== "undefined" && (() => {
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       for (const l of chatLines(j, name || "응답")) add(...l);
+      addChores(choresOf(j));
       addSources(j);
       if (j.ok && !j.system && j.reply) setEmotion(j.emotion || "");
       if (j.task) showTask(j.task);

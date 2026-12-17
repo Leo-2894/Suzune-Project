@@ -49,15 +49,19 @@ inline std::string lineWords(const std::string& line) {
 
 // 모델에게 주는 알림 형식(대화 호출의 지시에 붙인다). today 는 "2026-12-15(화)"
 inline std::string instruction(const std::string& today) {
-    return "[알림 형식] 사용자가 어느 때에 알려 달라고 하면 답의 맨 마지막에 `[remind:때] 알릴 말 | 같은 뜻의 일본어` 한 줄을 붙인다. 때는 `+분`, `+초s`(초를 말했을 때) 또는 `날짜나-반복 am나-pm 시:분`이다. "
+    return "[알림 형식] 사용자가 어느 때에 알려 달라거나, 했는지 챙겨 달라(물어봐 달라)고 하면 답의 맨 마지막에 `[remind:때] 알릴 말 | 같은 뜻의 일본어` 한 줄을 붙인다. 때는 `+분`, `+초s`(초를 말했을 때) 또는 `날짜나-반복 am나-pm 시:분`이다. "
            "날짜는 `MM/DD`, `d+N`(N일 뒤, 내일은 d+1), `월`~`일`(다가오는 요일), 반복은 `daily`, `weekday`(평일), `weekly 월수`이고 없으면 비운다. "
            "am·pm 은 사용자가 오전·오후(아침·저녁 등)를 말했을 때만 쓴다. 예: `+10`, `+45s`, `3:00`, `pm 3:00`, `12/21 15:00`, `daily am 9:00`, `weekday 8:00`, `weekly 월 10:00`. 오늘은 " + today + "이다. "
-           "알릴 말은 사용자의 말에서 짧게 뽑고, 없으면 `알림`이라고 쓴다. 매월·매년 반복은 못 한다고 말한다. 알림을 부탁하지 않았으면 이 줄을 쓰지 않는다. 맞췄는지는 앱이 알린다.";
+           "알릴 말은 사용자의 말에서 짧게 뽑고, 없으면 `알림`이라고 쓴다. 했는지 챙겨 달라는 부탁이면 할 일을 `~기`로 쓴다(예: `약 먹기`). 매월·매년 반복은 못 한다고 말한다. 알림을 부탁하지 않았으면 이 줄을 쓰지 않는다. 맞췄는지는 앱이 알린다.";
 }
 
 // 알림 시각의 말: 모델을 부르지 않는 정해진 틀
 inline std::string reminderText(const std::string& name, const std::string& text) { return name + ": 알림이야. " + text; }
 inline std::string reminderSpeech(const std::string& ja) { return "お知らせです。" + ja; }
+
+// 할 일을 묻는 말(Issue #139 §4-3). again: 앞 물음에 답이 없었다
+inline std::string choreText(const std::string& name, const std::string& question, bool again) { return name + ": " + question + (again ? " 아직 답을 못 들어서 다시 물어봐." : ""); }
+inline std::string choreSpeech(const std::string& ja) { return "確認です。" + ja + "。もう終わりましたか?"; }
 
 // ---- 말 걸기 ----
 struct Settings { bool on = false; int minutes = 60, dailyCap = 5, quietFrom = 23 * 60, quietTo = 8 * 60; };  // 방해 금지는 분(0시 기준), 같으면 없음

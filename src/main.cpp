@@ -317,7 +317,7 @@ const char* whyName(proactive::Why w) {
 std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const CharacterHost& host, const std::string& body, int& code, std::string& wav) {
     auto& p = *host.proactive;
     const proactive::Clock clk = cmd.clock();
-    std::string fired, talk, missed;
+    std::string fired, talk, missed, chores;
     proactive::Why why = proactive::Why::Off;
     const size_t sp = body.find(' ');
     const std::string verb = body.substr(0, sp), arg = sp == std::string::npos ? std::string() : body.substr(sp + 1);
@@ -343,11 +343,12 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
             const bool speak = !r.speech.empty();
             if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = r.speech; }
             std::printf("알림: %u번 꺼냄, 정한 시각보다 %lld초 뒤\n", r.id, env.now - r.due); std::fflush(stdout);  // 실행 기록(시험이 알림 시각을 확인한다). 알림 글은 찍지 않는다
-            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"text\":\"" + jsonEscape(r.text) + "\",\"voice\":" + (speak ? "true}" : "false}");
+            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"text\":\"" + jsonEscape(r.text) + "\",\"voice\":" + (speak ? "true" : "false") + (r.chore.id ? ",\"chore\":" + choreJson(r.chore, env.now) : std::string()) + "}";
         }
+        if (!ringing.late.empty()) chores = ",\"chores\":" + choresJson(ringing.late, env.now);
         bool go = false;
         const std::vector<alarms::Alarm> next = cmd.reminders.list();
-        const bool soon = !next.empty() && next[0].due <= env.now + 120;  // 말 걸기 답을 기다리는 동안은 묻지 못해 초 단위 알림이 늦는다
+        const bool soon = !next.empty() && next[0].soonest() <= env.now + 120;  // 말 걸기 답을 기다리는 동안은 묻지 못해 초 단위 알림이 늦는다
         if (verb == "poll") {
             std::lock_guard<std::mutex> lk(p.m);
             why = p.talker.check(p.s, env);
@@ -361,6 +362,10 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
             std::printf("먼저 말 걸기: %s\n", a.ok ? "말함" : "실패"); std::fflush(stdout);  // 실행 기록(답 글은 남기지 않는다)
             talk = a.ok ? ",\"talk\":{\"reply\":\"" + jsonEscape(a.text) + "\",\"scene\":\"" + jsonEscape(a.scene) + "\",\"emotion\":\"" + jsonEscape(a.emotion) + "\"" + (a.dub ? ",\"dub\":" + std::to_string(a.dub) : std::string()) + (a.dubNote.empty() ? "" : ",\"dubNote\":\"" + jsonEscape(a.dubNote) + "\"") + "}" : std::string();
         }
+    } else if (verb == "chore") {  // 할 일 단추: "chore done|later|skip|undo <번호> <정한 시각>"
+        const Pressed done = pressChore(provider, cmd, arg);
+        if (!done.ok) { code = 409; return "{\"ok\":false,\"error\":\"" + jsonEscape(done.say) + "\"}"; }
+        chores = ",\"say\":\"" + jsonEscape(done.say) + "\",\"chore\":" + done.json;
     } else if (verb != "state") {
         std::string key, value, error;
         { std::lock_guard<std::mutex> lk(p.m); error = proactive::change(p.s, body, key, value); }
@@ -369,11 +374,11 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
     }
     std::string list;
     const std::string problem = cmd.reminders.problem();  // 알림 파일을 쓸 수 없는 이유
-    { for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + jsonEscape(alarms::atText(r.due, r.repeat, clk.now)) + "\",\"text\":\"" + jsonEscape(r.text) + "\"}"; }
+    { for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + jsonEscape(alarms::whenLabel(r, clk.now)) + "\",\"text\":\"" + jsonEscape(alarms::textLabel(r)) + "\"}"; }
     std::lock_guard<std::mutex> lk(p.m);
     return std::string("{\"ok\":true,\"on\":") + (p.s.on ? "true" : "false") + ",\"minutes\":" + std::to_string(p.s.minutes) + ",\"cap\":" + std::to_string(p.s.dailyCap) +
            ",\"quietFrom\":" + std::to_string(p.s.quietFrom / 60) + ",\"quietTo\":" + std::to_string(p.s.quietTo / 60) + ",\"today\":" + std::to_string(p.talker.today()) +
-           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + talk + "}";
+           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + chores + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + talk + "}";
 }
 
 std::string standbyJson(const CharacterHost& host) {
@@ -670,6 +675,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
                 if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
+                if (!res.chores.empty()) dub += "\"chores\":" + res.chores + ",";  // 할 일과 답 단추(Issue #139 §4-3)
                 if (res.alarm) dub += "\"alarm\":true,";  // /alarm: 화면이 알림 목록을 연다
                 if (res.mic) dub += "\"mic\":true,";  // /mic: 화면이 듣기를 시작한다
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
