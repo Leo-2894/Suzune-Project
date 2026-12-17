@@ -88,7 +88,7 @@ static int realRun(const std::string& listFile, const std::string& outDir, const
     const bool asks = std::any_of(rows.begin(), rows.end(), [](const Job& j) { return j.plan.empty(); });
     int hh = -1, mm = -1; std::time_t end = 0;
     if (sscanf_s(until.c_str(), "%d:%d", &hh, &mm) == 2 && hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); l.tm_hour = hh; l.tm_min = mm; l.tm_sec = 0; end = std::mktime(&l); if (end <= n) end += 86400; if (end - n > 3 * 3600) end = 0; }
-    if (!end || outDir.empty() || budget < 0 || budget > 120 || (asks && !budget)) { std::puts("--until(3시간 안), --out, --budget(0~120)을 확인해."); return 2; }
+    if (!end || outDir.empty() || budget < 0 || budget > 180 || (asks && !budget)) { std::puts("--until(3시간 안), --out, --budget(0~180)을 확인해."); return 2; }
     const fs::path out = fs::u8path(outDir); std::error_code ec; fs::create_directories(out / "pages", ec); g_muteNote = out / "muted-by-check.txt";
     chatgpt::WinHttpWeb web; web.timeoutMs = 20000; wchar_t* appdata = nullptr; size_t len = 0; _wdupenv_s(&appdata, &len, L"APPDATA");
     chatgpt::Auth auth(web, fs::path(appdata ? appdata : L"") / L"Suzune" / L"chatgpt.dat"); free(appdata);

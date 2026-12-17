@@ -130,6 +130,8 @@ private:
     bool act(const Answer& a, const Page& p, const View& v, Step& s, bool& end) {  // 돌려주는 값: 나아갔는가. end 면 끝
         static const std::regex tell("알려|얼마|누구|뭐야|뭐니|몇 |언제|찾아 ?줘"), open("열어|틀어|재생"), play("틀어|재생");
         const bool mustTell = hit(ask_, tell) && !hit(ask_, open); const Mark before = markOf(p);
+        auto still = [&] { if (moved_) return false; note("끝", "아직 아무것도 열리지 않음", s); return true; };
+        auto astray = [&] { if (landed(p)) return false; end = true; s.result = "확인하지 못함"; fail("확인하지 못함", "눌렀는데 됐는지는 확인 못 했어."); return true; };
         switch (a.what) {
         case Do::Bad: note("답", "정해진 꼴이 아니라 하지 않음", s); return false;
         case Do::Ask: end = true; return fail("모델이 물음", "더 알려 줘야 할 수 있어.");
@@ -143,8 +145,8 @@ private:
         case Do::Done: {
             if (mustTell) { note("끝", "답이 적힌 줄의 번호가 필요함", s); return false; }
             if (hit(ask_, play)) { if (!plays()) { note("끝", "재생 중이 아님", s); return false; } }
-            else if (!moved_) { note("끝", "아직 아무것도 열리지 않음", s); return false; }
-            if ((hit(ask_, play) ? !pick_.url.empty() : hit(ask_, open)) && !landed(p)) { end = true; s.result = "확인하지 못함"; return fail("확인하지 못함", "눌렀는데 됐는지는 확인 못 했어."); }
+            else if (still()) return false;
+            if ((hit(ask_, play) ? !pick_.url.empty() : hit(ask_, open)) && astray()) return false;
             end = true; s.result = "끝"; r_.ok = true; r_.say = "열었어: " + cut(clean(p.title), 120); return true;
         }
         case Do::Lines: {
@@ -152,6 +154,7 @@ private:
             std::set<std::string> now; for (int b = 0;; ++b) { const View w = reduce(q, ask_, b); now.insert(w.lines.begin(), w.lines.end()); if (!w.leftLines || b > 200) break; }
             std::string say; for (int i : a.lines) { const std::string& t = v.lines[static_cast<size_t>(i)]; if (!now.count(t)) { note("끝", "고른 줄이 화면에 없음", s); return false; } say += (say.empty() ? "" : "\n") + t; }
             if (hit(ask_, play)) { note("끝", "틀어 달라는 부탁임", s); return false; }
+            if (hit(ask_, open) && (still() || astray())) return false;
             end = true; s.result = "끝"; r_.ok = true; r_.say = say; return true;  // 답은 화면의 글 그대로다
         }
         default: break;

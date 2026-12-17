@@ -139,6 +139,13 @@ static void whole_() {
         { Fake f = base(); f.moved[U + "play/1"] = U + "play/9"; f.site[U + "play/9"] = f.site[U + "play/1"]; const Result r = go(f, ".가게에서 영상 틀어 줘", {"누르기 {영상}", "끝"}); check(!r.ok && r.fail == "확인하지 못함", "다른 것이 재생되면 됐다고 하지 않는다"); }
     }
     { Fake f = base(); const Result r = go(f, ".가게에서 책장 열어 줘", {"끝"}); check(!r.ok, "아무것도 열지 않고 끝이라고 하면 믿지 않는다"); }
+    {   // 열어 달라는 부탁은 줄 번호로 끝내도 열렸는지 본다. 답만 묻는 부탁은 보지 않는다
+        const std::vector<std::string> opened = {"쓰기 {입력 칸} 하얀 책장", "누르기 {하얀 책장}", "끝 {3000원}"};
+        { Fake f = base(); std::vector<Step> st; const Result r = go(f, ".가게에서 책장 열어 줘", {"누르기 101", "끝 {AI 는}"}, &st); check(!r.ok && r.say.find("AI") == std::string::npos && r.calls == 3 && st[0].result == "정해진 꼴이 아니라 하지 않음" && st[1].result == "아직 아무것도 열리지 않음", "아무것도 열지 않고 줄 번호로 끝내면 믿지 않는다: " + r.say); }
+        for (const char* ask : {".가게에서 하얀 책장 열어 줘", ".가게에서 하얀 책장 열어서 얼마인지 알려 줘"}) { Fake f = base(); const Result r = go(f, ask, opened); check(r.ok && r.say == "3000원", std::string("맞게 연 뒤의 줄 번호는 받는다: ") + ask + " " + r.fail); }
+        { Fake f = base(); f.moved[U + "p/2"] = U + "sorry"; Page w = f.site[U + "p/2"]; w.title = "알림"; w.nodes[0].name = w.nodes[1].name = "없는 상품"; f.site[U + "sorry"] = w; const Result r = go(f, ".가게에서 하얀 책장 열어 줘", opened); check(!r.ok && r.fail == "확인하지 못함", "다른 곳이 열렸으면 줄 번호로도 끝나지 않는다: " + r.say); }
+        { Fake f = base(); const Result r = go(f, ".가게에서 책장 얼마야?", {"끝 {AI 는}"}); check(r.ok && r.calls == 1, "답만 묻는 부탁은 열지 않아도 줄 번호로 끝난다: " + r.fail); }
+    }
     { Fake f = base(); const Result r = go(f, ".가게에서 책장 얼마야?", {"끝"}); check(!r.ok && r.calls == 3, "답의 줄이 없으면 끝이 아니다"); }
     { Fake f = base(); const Result r = go(f, ".가게에서 책장 사 줘", {"누르기 {바로 구매}"}); check(!r.ok && r.fail == "안전 규칙이 막음" && f.did.empty(), "구매는 누르지 않는다"); }
     { Fake f = base(); const Result r = go(f, ".가게에서 나쁜 곳 열어 줘", {"누르기 {나쁜 곳}"}); check(!r.ok && f.did.empty(), "다른 사이트로 나가는 링크는 누르지 않는다"); }
