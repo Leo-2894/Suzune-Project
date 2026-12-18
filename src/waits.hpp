@@ -20,7 +20,7 @@ struct Probe {
     virtual unsigned long long born(unsigned long) { return 0; }  // 프로세스가 시작한 시각. 없는 프로세스면 0
 };
 
-enum class Kind { Download, AppExit, NewFile, Battery };
+enum class Kind { Download, AppExit, NewFile, Battery, Timer };  // Timer: 묶음의 타이머(#142 §4-2). 모델 답으로는 만들지 않는다
 struct Cond {
     Kind kind = Kind::Download;
     std::string folder;                 // 다운로드 폴더 또는 허용 폴더(전체 경로)
@@ -28,6 +28,7 @@ struct Cond {
     std::vector<Entry> before;          // 만들 때 폴더에 있던 것
     std::vector<Proc> procs;            // 앱이 꺼짐: 고른 앱의 프로세스
     int pct = 0; bool below = true;     // 배터리: pct 이하로 떨어짐(below) 또는 이상으로 참
+    long long dueMs = 0;                // 타이머: 이 시각(waitMs 시계)이 되면
 };
 enum class State { Waiting, Met, Stopped, Expired };
 struct Check { State state = State::Waiting; std::string file; };  // file: 끝난 다운로드·새 파일의 전체 경로
@@ -65,6 +66,7 @@ private:
             for (const Proc& x : c_.procs) if (p.alive(x)) return {};
             return {State::Met, {}};
         }
+        if (c_.kind == Kind::Timer) return {now >= c_.dueMs ? State::Met : State::Waiting, {}};
         if (c_.kind == Kind::Battery) {
             const int v = p.battery();
             return {v >= 0 && (c_.below ? v <= c_.pct : v >= c_.pct) ? State::Met : State::Waiting, {}};

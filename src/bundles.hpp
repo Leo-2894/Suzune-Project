@@ -151,6 +151,20 @@ inline Route route(const std::string& body) {
     return r;
 }
 
+// "2 3 빼고", "2번이랑 4번 빼고": 뺄 번호. "빼"가 없으면 빈 목록
+inline std::vector<int> dropped(const std::string& body) {
+    std::vector<int> out;
+    const size_t cut = body.find("빼");
+    if (cut == std::string::npos) return out;
+    const std::string head = body.substr(0, cut);
+    for (size_t i = 0; i < head.size();) {
+        if (head[i] < '0' || head[i] > '9') { ++i; continue; }
+        size_t j = i; while (j < head.size() && head[j] >= '0' && head[j] <= '9') ++j;
+        if (j - i <= 2) out.push_back(std::stoi(head.substr(i, j - i)));
+        i = j;
+    }
+    return out;
+}
 // 이미 있는 `.` 명령과 같은 이름은 받지 않는다: 짧은 명령(볼륨·음소거…), 기다리기·묶음·검색·알림의 말
 inline bool reserved(const std::string& name) {
     const std::string k = key(name);

@@ -2,11 +2,71 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include "../src/bundles.hpp"
+#include <set>
+#include "../src/commands.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL bundle_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
 using namespace bundles;
+struct NoProbe : waits::Probe { bool list(const std::string&, std::vector<waits::Entry>&) override { return true; } bool idle(const std::string&) override { return true; } bool alive(const waits::Proc&) override { return false; } int battery() override { return -1; } unsigned long long born(unsigned long) override { return 0; } };
+
+// 실행기 흉내. open: 이미 열린 앱(창 찾기에 나온다), admin: 관리자 권한 창, broken: 실행하면 실패하는 앱. vol·light 는 흉내 낸 볼륨·밝기
+struct Desk : pc::Executor {
+    std::vector<std::string> ran; std::set<std::string> open, admin, broken; int vol = 70, light = 50;
+    std::function<void(const std::string&)> during;  // 실행 중에 할 일(멈춤 단추 흉내)
+    bool supports(pc::Action a) const override { using pc::Action; return a == Action::Focus || a == Action::Launch || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::VolumeSet || a == Action::BrightnessSet; }
+    pc::Found find(pc::Action a, const std::string& w) override {
+        if (w.find("없는") != std::string::npos) return {pc::Failure::NoTarget, "그런 대상을 찾지 못했어.", {}};
+        if (a == pc::Action::Focus) {
+            for (const auto& x : admin) if (w.find(x) != std::string::npos) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
+            for (const auto& x : open) if (w.find(x) != std::string::npos) return {pc::Failure::None, "", {{x, "", x + " 창", 40, 4}}};
+            return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
+        }
+        if (a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
+        return {pc::Failure::None, "", {{w, "D:\\" + w, "", 0, 0}}};
+    }
+    pc::Done run(pc::Action a, const pc::Target& t) override {
+        ran.push_back(std::string(pc::actionCode(a)) + " " + t.label);
+        if (during) during(t.label);
+        if (broken.count(t.label)) return {pc::Failure::VerifyFailed, "앱 창이 뜨는 것을 확인하지 못했어."};
+        if (a == pc::Action::VolumeSet) vol = std::stoi(t.label);
+        if (a == pc::Action::BrightnessSet) light = std::stoi(t.label);
+        pc::Done d{pc::Failure::None, "했어"};
+        if (a == pc::Action::Launch) d.opened = {t.label, "", t.label + " 창", 50, 5};
+        return d;
+    }
+};
+struct Model : ChatProvider {
+    std::vector<std::string> plans; int calls = 0; std::string note;
+    ChatResult reply(const std::string&) override { ++calls; return {true, "응."}; }
+    ChatResult decide(const std::string& n, const std::string&) override { note = n; const std::string p = plans.empty() ? std::string("none|x") : plans[std::min<size_t>(calls, plans.size() - 1)]; ++calls; return {true, p}; }
+    void addContext(const std::string&, const std::string&) override {}
+    void noteContext(const std::string&) override {}
+};
+struct Pc {  // 앱 한 번의 실행. 저장 파일은 시험용 임시 폴더
+    CommandContext ctx; Model model; std::shared_ptr<Desk> desk = std::make_shared<Desk>();
+    std::vector<CommandContext::Shot> shots; std::vector<std::string> placed; long long now = 0;
+    explicit Pc(const std::filesystem::path& file) {
+        ctx.tasks.use(desk);
+        ctx.waitMs = [this] { return now; };
+        auto w = std::make_shared<CommandContext::WaitPc>(); w->probe = std::make_shared<NoProbe>(); ctx.waitPc = w;
+        auto b = std::make_shared<CommandContext::BundlePc>();
+        b->volume = [this] { return desk->vol; }; b->brightness = [this] { return desk->light; };
+        b->capture = [this] { return shots; };
+        b->place = [this](const pc::Target& t, const std::string& spot, const Box& box) {
+            placed.push_back(t.title + " " + spot + (spot == "saved" ? " " + std::to_string(box.left) + "," + std::to_string(box.top) : ""));
+            return CommandContext::Placed{true, spotText(spot) + "에 놓은 것을 확인했어."};
+        };
+        ctx.bundlePc = b;
+        ctx.bundles.useFile(file);
+    }
+    ChatResult say(const std::string& in, std::vector<std::string> plans = {}) { model.plans = std::move(plans); model.calls = 0; return handleInput(model, ctx, in, VoiceNote{}); }
+    ChatResult approve(const ChatResult& r, size_t pick = 0) { return afterApproval(model, ctx, ctx.tasks.approve(std::stoll(r.taskJson.substr(r.taskJson.find("\"id\":") + 5)), pick)); }
+    ChatResult cancel(const ChatResult& r) { return afterApproval(model, ctx, ctx.tasks.cancel(std::stoll(r.taskJson.substr(r.taskJson.find("\"id\":") + 5)))); }
+    std::string all(const ChatResult& r) { return r.text + "\n" + r.notice; }
+};
+static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
+static size_t count(const std::vector<std::string>& v, const std::string& w) { size_t n = 0; for (const auto& x : v) n += has(x, w) ? 1 : 0; return n; }
 static bool same(const Box& a, const Box& b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; }
 
 int main() {
@@ -98,6 +158,124 @@ int main() {
         CHECK(again.put(tab, why) && again.find("탭 이름"));                                        // 칸 나눔 글자는 빈칸으로 바꾼다
         std::filesystem::remove_all(dir);
     }
+    const auto dir = std::filesystem::temp_directory_path() / L"suzune-bundle-cmd-tests";
+    auto fresh = [&dir] { std::filesystem::remove_all(dir); std::filesystem::create_directories(dir); return dir / L"bundles.dat"; };
+    {  // 말로 만들기: 결정 1회, 저장 전에 전체 목록과 승인 한 번. 그 뒤 이름만 말하면 묻지 않고 하고 모델은 부르지 않는다
+        Pc pc(fresh());
+        ChatResult r = pc.say(".게임 모드 만들어 줘. 디스코드 켜고 볼륨 40", {"name|게임\nlaunch|디스코드|left\nvolume|40"});
+        CHECK(pc.model.calls == 1 && has(pc.model.note, "work-environment") && has(pc.all(r), "1. 앱 · 디스코드 (왼쪽 반)") && has(pc.all(r), "2. 볼륨 40") && !r.taskJson.empty());
+        CHECK(pc.desk->ran.empty() && pc.ctx.bundles.list().empty());                          // 승인 전에는 저장도 실행도 없다
+        r = pc.approve(r);
+        CHECK(has(r.text, "저장했어") && pc.ctx.bundles.list().size() == 1 && pc.desk->ran.empty());
+        r = pc.say(".게임 시작");
+        CHECK(pc.model.calls == 0 && r.taskJson.empty() && count(pc.desk->ran, "launch 디스코드") == 1 && count(pc.desk->ran, "volume.set 40") == 1);
+        CHECK(pc.placed.size() == 1 && has(pc.placed[0], "디스코드 창 left") && has(r.text, "2개를 다 했어"));
+        r = pc.say(".게임 끝");                                                                  // 묶음이 맞춘 40 그대로라 70으로 되돌린다
+        CHECK(pc.model.calls == 0 && pc.desk->vol == 70 && has(pc.all(r), "볼륨을 70으로 되돌렸어") && has(pc.all(r), "창은 닫지 않았어"));
+        CHECK(has(pc.say(".게임 끝").text, "켜져 있는 '게임' 묶음이 없어"));
+    }
+    {  // 끝낼 때 사용자가 그사이 바꾼 볼륨·밝기는 그대로 둔다
+        Pc pc(fresh());
+        pc.approve(pc.say(".공부 모드 만들어 줘. 볼륨 20, 밝기 30", {"name|공부\nvolume|20\nbrightness|30"}));
+        pc.say(".공부 시작");
+        CHECK(pc.desk->vol == 20 && pc.desk->light == 30);
+        pc.desk->vol = 55;                                                                     // 사용자가 직접 바꿨다
+        const size_t before = pc.desk->ran.size();
+        const ChatResult r = pc.say(".공부 끝");
+        CHECK(pc.desk->vol == 55 && pc.desk->light == 50 && has(pc.all(r), "볼륨은 그사이 바꿔서 그대로 뒀어") && has(pc.all(r), "밝기를 50으로 되돌렸어"));
+        CHECK(pc.desk->ran.size() == before + 1);                                              // 밝기만 되돌렸다
+    }
+    {  // 타이머: 순서 1 기다리기에 조건을 더한 것. 때가 되면 알리고 되돌린다. 실행할 때 모델 0회
+        Pc pc(fresh());
+        pc.approve(pc.say(".집중 모드 만들어 줘. 볼륨 10, 50분 타이머", {"name|집중\nvolume|10\ntimer|50"}));
+        const ChatResult r = pc.say(".집중 시작");
+        CHECK(pc.ctx.waits.list().size() == 1 && has(pc.all(r), "50분 뒤에 끝낼게"));
+        pc.now = 49 * 60 * 1000; CHECK(waitTick(pc.ctx, false).lines.empty());
+        pc.now = 50 * 60 * 1000;
+        const WaitNews n = waitTick(pc.ctx, false);
+        CHECK(n.lines.size() == 1 && has(n.lines[0], "타이머가 끝났어") && has(n.lines[0], "볼륨을 70으로 되돌렸어") && pc.desk->vol == 70 && pc.ctx.waits.list().empty() && pc.model.calls == 0);
+        pc.say(".집중 시작"); CHECK(pc.ctx.waits.list().size() == 1);
+        pc.say(".집중 끝"); CHECK(pc.ctx.waits.list().empty());                               // 먼저 끝내면 타이머도 지운다
+    }
+    {  // 이미 열린 앱은 새로 켜지 않고 그 창을 옮긴다. 관리자 권한 창은 옮길 수 없다고 말한다
+        Pc pc(fresh());
+        pc.approve(pc.say(".코딩 모드 만들어 줘. 메모장 왼쪽, 터미널 오른쪽, 크롬 최대로", {"name|코딩\nlaunch|메모장|left\nlaunch|터미널|right\nlaunch|크롬|max"}));
+        pc.desk->open = {"메모장"}; pc.desk->admin = {"터미널"};
+        ChatResult r = pc.say(".코딩 시작");                                                     // 실행 전 검사에서 터미널이 걸린다: 아무것도 하기 전에 묻는다
+        CHECK(pc.desk->ran.empty() && has(pc.all(r), "관리자 권한") && has(r.text, "빼고 할까") && !r.taskJson.empty());
+        r = pc.approve(r);
+        CHECK(count(pc.desk->ran, "launch 메모장") == 0 && count(pc.desk->ran, "launch 크롬") == 1 && pc.placed.size() == 2 && has(pc.placed[0], "메모장 창 left"));
+        CHECK(has(pc.all(r), "이미 열려 있어서 새로 켜지 않았어") && has(r.text, "뺀 1개"));
+        pc.desk->ran.clear();
+        r = pc.say(".코딩 시작"); CHECK(pc.cancel(r).text.find("아무것도 하지 않았어") != std::string::npos && pc.desk->ran.empty());
+    }
+    {  // 한 항목이 실패해도 나머지를 하고, 된 것과 안 된 것을 나눠 말한다(§3-3·§3-4)
+        Pc pc(fresh());
+        pc.approve(pc.say(".아침 모드 만들어 줘. 메모장, 계산기, 볼륨 30", {"name|아침\nlaunch|메모장\nlaunch|계산기\nvolume|30"}));
+        pc.desk->broken = {"메모장"};
+        const ChatResult r = pc.say(".아침 시작");
+        CHECK(count(pc.desk->ran, "launch 계산기") == 1 && count(pc.desk->ran, "volume.set 30") == 1 && has(r.text, "3개 중 2개 했어") && has(r.text, "메모장은 못 했어") && has(pc.all(r), "✗ 앱 · 메모장"));
+    }
+    {  // 멈춤 단추: 멈춘 뒤의 항목은 하지 않고 하지 않았다고 말한다
+        Pc pc(fresh());
+        pc.approve(pc.say(".저녁 모드 만들어 줘. 메모장, 계산기, 볼륨 30", {"name|저녁\nlaunch|메모장\nlaunch|계산기\nvolume|30"}));
+        pc.desk->during = [&pc](const std::string& what) { if (what == "메모장") pc.ctx.work()->stop(); };
+        const ChatResult r = pc.say(".저녁 시작");
+        CHECK(count(pc.desk->ran, "계산기") == 0 && count(pc.desk->ran, "volume") == 0 && has(pc.all(r), "멈춰서 하지 않았어") && has(r.text, "3개 중 1개 했어"));
+    }
+    {  // 만들 때 막는 것: 입력에 없는 대상·주소, 이미 있는 명령과 같은 이름, 못 하는 일, 형식 오류는 한 번만 다시 묻는다
+        Pc pc(fresh());
+        CHECK(has(pc.say(".게임 모드 만들어 줘. 디스코드 켜 줘", {"name|게임\nlaunch|스팀"}).text, "부탁에 없는 대상") && pc.ctx.bundles.list().empty());
+        CHECK(has(pc.say(".회의 모드 만들어 줘. 회의 사이트 열어 줘", {"name|회의\nopen.url|https://meet.example.com"}).text, "부탁에 없는 대상"));
+        CHECK(has(pc.say(".회의 모드 만들어 줘. example.com 열어 줘", {"name|회의\nopen.url|example.com"}).text, "담을게"));
+        CHECK(has(pc.say(".볼륨 모드 만들어 줘. 볼륨 30", {"name|볼륨\nvolume|30"}).text, "이미 있는 명령과 겹쳐서"));
+        CHECK(has(pc.say(".퇴근 모드 만들어 줘. 창 다 닫아", {"none|창 닫기는 묶음에 넣을 수 없어."}).text, "창 닫기는 묶음에 넣을 수 없어"));
+        ChatResult r = pc.say(".게임 모드 만들어 줘. 디스코드", {"launch|디스코드", "name|게임\nlaunch|디스코드"});
+        CHECK(pc.model.calls == 2 && has(r.text, "담을게"));
+        r = pc.say(".게임 모드 만들어 줘. 디스코드", {"launch|디스코드"});
+        CHECK(pc.model.calls == 2 && has(r.text, "무슨 말인지 몰라서") && pc.ctx.bundles.list().empty());
+        CHECK(has(pc.say(".게임 모드 만들어 줘. 없는앱 켜", {"name|게임\nlaunch|없는앱"}).text, "만들지 않았어"));
+    }
+    {  // 지금 화면으로 만들기: 모델 0회, 앱 이름과 자리만 담고(창 제목 없음), 번호로 빼고, 저장한 위치로 놓는다
+        Pc pc(fresh());
+        pc.shots = {{"메모장", {10, 20, 810, 620}, false}, {"크롬", {0, 0, 1920, 1040}, true}, {"메모장", {900, 20, 1500, 620}, false}, {"계산기", {1600, 100, 1900, 600}, false}};
+        ChatResult r = pc.say(".지금 이대로 공부 모드로 저장해 줘");
+        CHECK(pc.model.calls == 0 && has(pc.all(r), "1. 앱 · 메모장 (저장한 위치)") && has(pc.all(r), "2. 앱 · 크롬 (최대)") && has(pc.all(r), "3. 앱 · 계산기") && !has(pc.all(r), "4."));
+        r = pc.say(".지금 이대로 공부 모드로 저장, 2 빼고");
+        CHECK(pc.model.calls == 0 && has(pc.all(r), "2. 앱 · 계산기") && !has(pc.all(r), "크롬"));
+        CHECK(has(pc.approve(r).text, "저장했어"));
+        pc.say(".공부 모드");
+        CHECK(pc.placed.size() == 2 && has(pc.placed[0], "메모장 창 saved 10,20") && has(pc.placed[1], "계산기 창 saved 1600,100"));
+        pc.shots.clear();
+        CHECK(has(pc.say(".지금 이대로 빈 모드로 저장해 줘").text, "저장할 앱 창이 없어"));
+    }
+    {  // 없는 이름: "~ 모드"면 지금 열린 창으로 만들지 묻고, 그냥 이름이면 전처럼 `.` 명령으로 간다
+        Pc pc(fresh());
+        pc.shots = {{"메모장", {10, 20, 810, 620}, false}};
+        ChatResult r = pc.say(".수학 모드");
+        CHECK(pc.model.calls == 0 && has(r.text, "아직 없는 묶음이야. 지금 열린 창으로 만들까?") && pc.desk->ran.empty());
+        r = pc.approve(r);
+        CHECK(has(pc.all(r), "1. 앱 · 메모장") && has(pc.approve(r).text, "저장했어") && pc.ctx.bundles.find("수학"));
+        pc.say(".메모장 시작", {"launch|메모장"});
+        CHECK(pc.model.calls == 1 && !has(pc.model.note, "work-environment"));                    // 저장한 묶음이 아니면 전과 같다
+        pc.say(".볼륨 30");
+        CHECK(pc.model.calls == 0 && count(pc.desk->ran, "volume.set 30") == 1);
+    }
+    {  // 보기·지우기·다시 저장. 앱을 다시 켜도(캐릭터를 바꿔도) 남고, 실행 중이던 것은 남지 않는다
+        const auto file = fresh();
+        {
+            Pc pc(file);
+            pc.approve(pc.say(".게임 모드 만들어 줘. 디스코드 켜고 볼륨 40", {"name|게임\nlaunch|디스코드\nvolume|40"}));
+            pc.say(".게임 시작");
+            CHECK(has(pc.all(pc.say(".묶음")), "게임: 앱 · 디스코드, 볼륨 40") && pc.model.calls == 0);
+            ChatResult r = pc.say(".게임 모드 만들어 줘. 디스코드 켜고 볼륨 20", {"name|게임\nlaunch|디스코드\nvolume|20"});
+            CHECK(has(pc.all(r), "바꿔 저장") && has(pc.approve(r).text, "저장했어") && pc.ctx.bundles.list().size() == 1 && pc.ctx.bundles.find("게임")->items[1].target == "20");
+        }
+        Pc again(file);
+        CHECK(again.ctx.bundles.find("게임") && has(again.say(".게임 끝").text, "켜져 있는 '게임' 묶음이 없어"));
+        CHECK(has(again.say(".게임 모드 지워 줘").text, "지웠어") && again.ctx.bundles.list().empty() && again.model.calls == 0);
+    }
+    std::filesystem::remove_all(dir);
     std::printf(failures ? "bundle_tests: %d 실패\n" : "bundle_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }
