@@ -18,6 +18,7 @@ static CommandContext::Placed put(const pc::Target& t, const std::string& spot, 
 static bool close(const RECT& a, const bundles::Box& b) { return labs(a.left - b.left) <= 8 && labs(a.top - b.top) <= 8 && labs(a.right - b.right) <= 8 && labs(a.bottom - b.bottom) <= 8; }
 
 int main() {
+    const bundlewin::PixelScope px;  // place 와 같은 실제 픽셀로 잰다
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"SuzuneBundleLive";
     RegisterClassW(&wc);
     HWND h = CreateWindowExW(0, wc.lpszClassName, L"묶음 시험 창", WS_OVERLAPPEDWINDOW, 200, 200, 600, 400, nullptr, nullptr, wc.hInstance, nullptr);

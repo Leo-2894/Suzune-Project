@@ -15,6 +15,12 @@ namespace bundlewin {
 
 inline bundles::Box box(const RECT& r) { return {r.left, r.top, r.right, r.bottom}; }
 inline RECT rect(const bundles::Box& b) { return {b.left, b.top, b.right, b.bottom}; }
+// 창 사각형을 실제 픽셀로 재고 놓는다. 앱 전체가 아니라 이 스레드의 이 호출 동안만 바꾼다(안 하면 DWM 테두리와 SetWindowPos 좌표가 배율만큼 어긋난다)
+struct PixelScope {
+    DPI_AWARENESS_CONTEXT old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    PixelScope() = default; PixelScope(const PixelScope&) = delete; PixelScope& operator=(const PixelScope&) = delete;
+    ~PixelScope() { if (old) SetThreadDpiAwarenessContext(old); }
+};
 inline RECT frame(HWND h) {  // 그림자를 뺀 보이는 테두리
     RECT r{};
     if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(h, &r);
@@ -41,6 +47,7 @@ inline bool fits(const bundles::Box& a, const RECT& b, long tol = 8) { return la
 
 // 창 하나를 놓고 다시 잰다. 응답 없는 창에 묶이지 않게 비동기로 보내고 최대 waitMs 동안 다시 잰다
 inline CommandContext::Placed place(const pc::Target& t, const std::string& spot, const bundles::Box& saved, int waitMs = 3000) {
+    const PixelScope px;
     HWND h = reinterpret_cast<HWND>(t.window);
     DWORD pid = 0;
     if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {false, "창이 닫혀서 자리를 맞추지 못했어."};
@@ -75,6 +82,7 @@ inline CommandContext::Placed place(const pc::Target& t, const std::string& spot
 
 // 지금 화면의 앱 창(맨 앞부터). 최소화한 창과 스즈네 창은 뺀다. 이름은 시작 메뉴의 앱 이름이다
 inline std::vector<CommandContext::Shot> capture() {
+    const PixelScope px;  // 저장한 위치를 놓을 때와 같은 실제 픽셀로 잰다
     std::vector<CommandContext::Shot> out;
     const auto apps = pcwin::startApps();
     for (const auto& i : pcwin::openWindows()) {
