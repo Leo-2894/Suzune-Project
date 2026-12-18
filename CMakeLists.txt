@@ -107,6 +107,8 @@ add_executable(alarm_tests tests/alarm_tests.cpp)  # 저장되는 알림(Issue #
 add_test(NAME alarm_tests COMMAND alarm_tests)
 add_executable(chore_tests tests/chore_tests.cpp)  # 매일 할 일 챙기기(Issue #139 §4-3). alarm_tests 와 같은 방식이다
 add_test(NAME chore_tests COMMAND chore_tests)
+add_executable(bundle_tests tests/bundle_tests.cpp)  # 작업 환경 묶음(Issue #142 §4-2). 흉내 낸 실행기·창·소리·모델만 쓴다
+add_test(NAME bundle_tests COMMAND bundle_tests)
 add_executable(wait_tests tests/wait_tests.cpp)  # 기다렸다가 이어서 하기(Issue #142 §4-1). 흉내 낸 폴더·프로세스·배터리·시계만 쓴다
 add_test(NAME wait_tests COMMAND wait_tests)
 add_executable(wait_live_tests tests/wait_live_tests.cpp)  # 기다리기의 실제 값 읽기: 임시 폴더의 실제 파일과 창 없는 프로세스(ping). 창·소리 없음
@@ -207,7 +209,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test bundle_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
   target_compile_options(${test} PRIVATE /bigobj)  # 앱 헤더를 함께 짓는 시험은 CI 디버그 빌드에서 구역 수 상한(C1128)을 넘는다(PR #150 R1-2)
 endforeach()
