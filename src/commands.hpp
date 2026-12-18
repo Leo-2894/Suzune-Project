@@ -23,6 +23,7 @@
 #include "alarmstore.hpp"
 #include "youtube.hpp"
 #include "docs.hpp"
+#include "waits.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -165,6 +166,18 @@ struct CommandContext {
     // 결정 호출에 참고로 주는 앞 대화(mu 로 보호, #131 결정 7734443826 §1): 사용자가 타이핑한 글과 앱이 만든 작업 결과 문장만. 캐릭터·자료 답, 경로, 목록은 넣지 않는다
     struct Earlier { std::string user, result; };
     std::vector<Earlier> earlier;
+    // 기다렸다가 이어서 하기(Issue #142 §4-1). waitPc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 목록은 메모리에만 있어 앱을 끄면 사라진다
+    struct WaitPc { std::string downloads; std::shared_ptr<waits::Probe> probe; std::function<bool(bool off)> power; };  // power: PC 끄기(true)·절전(false)을 Windows에 요청한다. 강제로 끄지 않는다
+    std::shared_ptr<WaitPc> waitPc;
+    waits::Book waits;
+    std::function<long long()> waitMs = [] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    struct WaitAsk { long long gate = 0; waits::Plan plan; waits::Cond cond; std::string body; };
+    std::optional<WaitAsk> waitAsk;  // 고르기·PC 끄기 승인을 기다리는 기다리기(mu 로 보호)
+    struct WaitLater { std::string said, file; std::vector<dot::Step> steps; };
+    std::vector<WaitLater> waitLater;  // 전체 화면이 끝나면 할 창 여는 일(mu 로 보호)
+    struct PowerCount { int id = 0; bool off = false; long long due = 0; };
+    std::optional<PowerCount> powerCount;  // PC 끄기·절전 전 60초 세기(mu 로 보호)
+    int powerNext = 1;
 };
 
 // 입력 하나나 승인 단추 하나를 처리하는 동안만 일의 시간이 간다
@@ -382,6 +395,8 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket);
 inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
 // /debug 기록에 한 턴을 더하고 그 번호를 돌려준다. 말 걸기 시간과 토큰은 건드리지 않는다(`.` 명령·승인 칸의 결과). ctx.mu 를 잡고 부른다
@@ -594,6 +609,9 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     auto end = [&](const std::string& said, const std::string& shown = {}, const std::string& log = {}, const std::string& json = {}) { return tell(provider, ctx, ticket, "." + body, said, shown, log, json); };
     // §3 보완(7702718701) 1·보완 2(7719823883) 1: 끝의 시키는 말이 "안·못", "~지 마·말아·말고"로 부정이면 실행하지 않는다(승인 칸 없음, 모델 호출 0). `.검색`보다 먼저 본다
     if (pc::endNegated(body)) return end("하지 말라는 말이라서 아무것도 안 했어.");
+    int waitId = 0;
+    if (const waits::Ask w = waits::listAsk(body, waitId); w != waits::Ask::None) return waitList(provider, ctx, body, w, waitId, ticket);  // 모델 호출 0
+    if (waits::asks(body)) return waitCommand(provider, ctx, body, ticket);  // 기다렸다가 이어서 하기(#142 §4-1)
     const std::string earlier = earlierLines(ctx);
     const std::shared_ptr<frame::Job> job = ctx.work();
     dot::Plan plan;
@@ -836,7 +854,9 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
 
 // 승인 칸(/api/task)의 단추를 누른 뒤의 답. `.` 명령이든 아니든 캐릭터가 실제 결과를 말한다(#131 결정 7734443826 §3). 이미 끝난 칸은 시스템 줄(system)이다.
 // 읽은 자료가 있으면 그 자료로 답한다(Issue #121 ③④). 모두 /debug 와 다음 맥락에 남긴다. 이미 끝난 칸을 다시 누른 것은 새로 생긴 결과가 없어 남기지 않는다
+inline std::optional<ChatResult> waitAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    if (std::optional<ChatResult> w = waitAfter(provider, ctx, t)) return *w;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -1193,4 +1213,219 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
         return sys("debug 파일을 저장했어:\n" + d.text);
     }
     return sys("처리하지 못한 명령이야.", false);
+}
+
+// ---- 기다렸다가 이어서 하기(Issue #142 §4-1) ----
+// 만들 때: 결정 호출 1회(형식 오류면 한 번 더). 조건과 할 일의 대상은 앱이 실제로 찾아 본다. 사용자의 이번 `.` 입력에 없는 대상은 받지 않는다(§5).
+// 실행할 때: 모델 호출 0. 화면이 5초마다 묻는 poll 에서 waitTick 이 조건을 보고 할 일을 한다.
+inline std::string waitCannot(const waits::Plan& p) { return p.cannot.size() > 300 ? std::string("그건 기다렸다가 할 수 없어.") : p.cannot; }
+// 고른 대상을 조건에 넣는다. 못 넣으면 이유
+inline std::string fillWait(CommandContext::WaitPc& w, waits::Cond& c, const waits::Plan& p, const pc::Target& t) {
+    switch (c.kind) {
+        case waits::Kind::Download: c.watched = {t.path}; return {};
+        case waits::Kind::AppExit: {
+            const unsigned long long born = w.probe->born(t.pid);
+            if (!born) return "그 앱이 이미 꺼졌어.";
+            c.procs = {{t.pid, born}}; return {};
+        }
+        case waits::Kind::NewFile: c.folder = t.path; return w.probe->list(c.folder, c.before) ? std::string() : std::string("그 폴더를 읽지 못했어.");
+        default: c.pct = std::stoi(p.value.substr(0, p.value.size() - 1)); c.below = p.value.back() == '-'; return {};
+    }
+}
+inline ChatResult startWait(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const waits::Plan& p, const waits::Cond& c, bool after) {
+    std::string why;
+    const std::string said = waits::echo(p);
+    const int id = ctx.waits.add(c, p.steps, said, ctx.waitMs(), why);
+    if (!id) return tell(provider, ctx, ticket, asked, why, {}, {}, {}, after);
+    const std::string line = "기다리는 것 " + std::to_string(id) + "번: " + said;
+    return tell(provider, ctx, ticket, asked, said + " 앱을 끄면 기다리던 것도 사라져.", line, line, {}, after);
+}
+// 결정 호출(최대 2회: 형식 오류는 무엇이 틀렸는지 알리고 한 번만 다시 묻는다). 앞 대화는 주지 않는다: 이번 입력만으로 정한다.
+// 연결 실패·한도면 fail 에 말할 글을 넣는다. 측정(--wait-eval-run)도 이 함수를 그대로 쓴다
+inline waits::Plan decideWait(ChatProvider& provider, frame::Job& job, const std::string& body, std::string& fail, const std::function<void(const ChatResult&)>& got = {}) {
+    waits::Plan p; p.error = true;
+    for (int tries = 0; p.error && tries < 2; ++tries) {
+        std::string note = waits::instruction();
+        if (tries) note += "\nYour previous answer to this command was rejected (" + p.why + "). Answer again with every line corrected.";
+        job.show("기다릴 것을 정하는 중이야");
+        ChatResult d;
+        try {
+            const auto r = job.call([&provider, note, body] { return provider.decide(note, body); });
+            if (!r) { fail = job.over() + " 아무것도 안 했어."; return p; }
+            d = *r;
+        } catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
+        if (!d.ok) { fail = "연결에 문제가 생겨서 아무것도 안 했어."; return p; }
+        if (got) got(d);
+        p = waits::parse(d.text);
+    }
+    return p;
+}
+inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket) {
+    auto end = [&](const std::string& said, const std::string& shown = {}, const std::string& json = {}) { return tell(provider, ctx, ticket, "." + body, said, shown, shown, json); };
+    const std::shared_ptr<CommandContext::WaitPc> w = ctx.waitPc;
+    if (!w || !w->probe) return end("이 실행에서는 기다렸다가 하기를 쓸 수 없어.");
+    std::string fail;
+    const waits::Plan p = decideWait(provider, *ctx.work(), body, fail, [&ctx](const ChatResult& d) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); });
+    if (!fail.empty()) return end(fail);
+    if (p.error) return end("무슨 말인지 몰라서 기다리기를 만들지 않았어. 다르게 말해 줘.");
+    if (!p.cannot.empty()) return end(waitCannot(p));
+    const std::string in = pc::squash(body);
+    auto typed = [&in](const std::string& x) { return x.empty() || x == waits::kWaited || pc::targetIn(x, in); };
+    const bool power = std::any_of(p.steps.begin(), p.steps.end(), [](const dot::Step& s) { return waits::power(s.action); });
+    const bool sleep = std::any_of(p.steps.begin(), p.steps.end(), [](const dot::Step& s) { return s.action == "pc.sleep"; });
+    if (p.kind != waits::Kind::Battery && !typed(p.value)) return end("부탁에 없는 대상이 들어가서 기다리기를 만들지 않았어. 다시 말해 줘.");
+    for (const dot::Step& s : p.steps) {  // 할 일을 지금 할 수 있는지 미리 본다(§3 실행 전 전체 검사)
+        if (s.action == "notify") continue;
+        if (waits::power(s.action)) { if (!w->power) return end("이 실행에서는 PC를 끄거나 절전할 수 없어서 만들지 않았어."); continue; }
+        if (s.action == "media.pause") { if (!ctx.tasks.supports(pc::Action::MediaNow) || !ctx.tasks.supports(pc::Action::MediaToggle)) return end("재생 멈춤을 이 PC에서 못 해서 만들지 않았어."); continue; }
+        const pc::Action a = pc::actionOf(s.action);
+        if (!ctx.tasks.supports(a)) return end(say::eun(pc::actionName(a)) + " 이 PC에서 아직 못 해서 만들지 않았어.");
+        if (a == pc::Action::VolumeSet && !typed(s.words)) return end("부탁에 없는 볼륨 값이 들어가서 만들지 않았어. 숫자로 말해 줘.");
+        if (s.words.empty() || s.words == waits::kWaited || (a != pc::Action::Launch && a != pc::Action::OpenFile && a != pc::Action::OpenFolder)) continue;
+        if (!typed(s.words)) return end("부탁에 없는 대상이 들어가서 기다리기를 만들지 않았어. 다시 말해 줘.");
+        const pc::Found f = ctx.tasks.look(a, s.words);
+        if (f.fail != pc::Failure::None || f.items.empty()) return end("'" + s.words + "': " + (f.why.empty() ? std::string("대상을 찾지 못했어.") : f.why.substr(0, f.why.find('\n'))) + " 그래서 기다리기를 만들지 않았어.");
+        if (f.items.size() > 1) return end("'" + s.words + "'에 맞는 게 여럿이라 만들지 않았어. 정확한 이름으로 다시 말해 줘.");
+    }
+    waits::Cond c; c.kind = p.kind;
+    std::vector<pc::Target> choices;
+    if (p.kind == waits::Kind::Download) {
+        c.folder = w->downloads;
+        if (c.folder.empty() || !w->probe->list(c.folder, c.before)) return end("다운로드 폴더를 읽지 못해서 만들지 않았어.");
+        for (const waits::Entry& e : c.before) if (!e.dir && waits::partial(e.name)) choices.push_back({e.name, e.name, "", 0, 0});
+        if (choices.empty()) return end("지금 받는 중인 게 안 보여. 받기 시작한 뒤에 다시 부탁해 줘.");
+    } else if (p.kind == waits::Kind::AppExit) {
+        const pc::Found f = ctx.tasks.look(pc::Action::Focus, p.value);
+        if (f.fail != pc::Failure::None || f.items.empty()) return end("지금 켜진 " + p.value + " 창을 찾지 못했어. 켜져 있을 때 다시 부탁해 줘.");
+        for (const pc::Target& t : f.items) if (std::none_of(choices.begin(), choices.end(), [&](const pc::Target& x) { return x.pid == t.pid; })) choices.push_back(t);  // 프로세스마다 하나
+    } else if (p.kind == waits::Kind::NewFile) {
+        const pc::Found f = ctx.tasks.look(pc::Action::OpenFolder, p.value);
+        if (f.fail != pc::Failure::None || f.items.empty()) return end("'" + p.value + "': " + (f.why.empty() ? std::string("그 폴더를 찾지 못했어.") : f.why.substr(0, f.why.find('\n'))) + " 그래서 만들지 않았어.");
+        choices = f.items;
+    } else {
+        const int v = w->probe->battery();
+        if (v < 0) return end("이 PC에서는 배터리를 읽을 수 없어서 만들지 않았어.");
+        const int want = std::stoi(p.value.substr(0, p.value.size() - 1));
+        if (p.value.back() == '-' ? v <= want : v >= want) return end("배터리가 지금 이미 " + std::to_string(v) + "%야. 그래서 기다리지 않았어.");
+        choices.push_back({"배터리", "", "", 0, 0});
+    }
+    if (choices.size() > 1 || power) {  // 대상이 여럿이면 고르게 하고, PC 끄기·절전은 만들 때 한 번 승인받는다(§4-1)
+        std::string why = choices.size() > 1 ? "어느 것을 기다릴지 골라 줘." : "";
+        if (power) why += std::string(why.empty() ? "" : " ") + "때가 되면 60초를 센 뒤 PC를 " + (sleep ? "절전 모드로 해" : "꺼") + ". 그사이 화면의 취소 단추로 멈출 수 있고, 저장하지 않은 문서가 있는 앱이 막으면 끄지 않아.";
+        if (choices.size() == 1) choices[0].label = std::string("기다렸다가 PC ") + (sleep ? "절전" : "끄기");
+        pc::Task g = ctx.tasks.hold(choices.size() > 1 ? "기다릴 것 고르기" : std::string("PC ") + (sleep ? "절전" : "끄기") + " 승인", why, choices, "." + body);
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.waitAsk = CommandContext::WaitAsk{g.id, p, c, body}; }
+        return end(waits::echo(p) + (choices.size() > 1 ? " 무엇을 기다릴지 아래에서 골라 줘." : " 아래 단추로 승인하면 기다리기 시작할게."), pc::resultText(g), pendingJson(g));
+    }
+    if (const std::string err = fillWait(*w, c, p, choices[0]); !err.empty()) return end(err + " 그래서 기다리지 않았어.");
+    return startWait(provider, ctx, ticket, "." + body, p, c, false);
+}
+// 고르기·PC 끄기 승인 칸의 결과가 기다리던 기다리기의 것이면 만들거나 그만둔다. 아니면 비어 있다
+inline std::optional<ChatResult> waitAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    std::optional<CommandContext::WaitAsk> a;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (!ctx.waitAsk || ctx.waitAsk->gate != t.id || t.already || t.status == pc::Status::Pending) return std::nullopt;
+        a.swap(ctx.waitAsk);
+    }
+    const unsigned ticket = ctx.dub.cancel();
+    const char* pressed = t.status == pc::Status::Cancelled ? kCancelled : kPressed;
+    if (t.status != pc::Status::Succeeded) return tell(provider, ctx, ticket, pressed, t.status == pc::Status::Expired ? "승인 시간이 지나서 기다리기를 만들지 않았어." : "알겠어, 기다리기를 만들지 않았어.", pc::resultText(t), pc::resultText(t), {}, true);
+    const std::shared_ptr<CommandContext::WaitPc> w = ctx.waitPc;
+    if (!w || !w->probe) return tell(provider, ctx, ticket, pressed, "이 실행에서는 기다렸다가 하기를 쓸 수 없어.", {}, {}, {}, true);
+    if (const std::string err = fillWait(*w, a->cond, a->plan, t.target); !err.empty()) return tell(provider, ctx, ticket, pressed, err + " 그래서 기다리지 않았어.", {}, {}, {}, true);
+    return startWait(provider, ctx, ticket, pressed, a->plan, a->cond, true);
+}
+// `.기다리는 것` 목록과 취소. 모델 호출 0
+inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket) {
+    auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, "." + body, said, shown, shown); };
+    const auto v = ctx.waits.list();
+    if (ask == waits::Ask::Cancel) return end(ctx.waits.cancel(id) ? std::to_string(id) + "번 기다리기를 취소했어." : std::to_string(id) + "번은 기다리는 목록에 없어. `.기다리는 것`으로 번호를 봐 줘.");
+    if (ask == waits::Ask::CancelAll) {
+        int n = 0;
+        for (const auto& x : v) n += ctx.waits.cancel(x.first) ? 1 : 0;
+        return end(n ? "기다리던 " + std::to_string(n) + "개를 모두 취소했어." : "기다리는 게 없어.");
+    }
+    if (v.empty()) return end("지금 기다리는 게 없어.", "예: `.다운로드 끝나면 알려 줘`");
+    std::string shown = "기다리는 것 " + std::to_string(v.size()) + "개:";
+    for (const auto& x : v) shown += "\n" + std::to_string(x.first) + "번 · " + x.second;
+    return end("기다리는 게 " + std::to_string(v.size()) + "개야. 목록은 아래에 적었어.", shown + "\n취소: `.기다리는 것 취소 " + std::to_string(v[0].first) + "`, 모두 취소: `.기다리는 것 다 취소`");
+}
+
+// 때가 된 기다리기의 할 일 하나. 이미 확인한 대상(만들 때 찾아 본 것)을 실제 실행기로 한다. 결과 줄은 실행기가 확인한 그대로다
+inline std::string waitStep(CommandContext& ctx, const dot::Step& s, const std::string& file, const std::string& said) {
+    std::string a = s.action, w = s.words;
+    if (w == waits::kWaited) w = a == "open.folder" ? file.substr(0, file.find_last_of('\\')) : file;
+    if (a == "media.pause") {  // 재생 중일 때만 재생/멈춤을 누른다
+        const pc::Task n = ctx.tasks.propose("media.now", "", said, false, false, true, true);
+        if (n.status != pc::Status::Succeeded) return "✗ 재생 멈춤 — " + n.why;
+        if (n.why.rfind("재생 중", 0) != 0) return "✓ 재생 멈춤 — 이미 멈춰 있었어.";
+        a = "media.toggle";
+    }
+    const pc::Task t = ctx.tasks.propose(a, w, said, false, false, true, true);
+    if (t.status == pc::Status::Pending) { ctx.tasks.cancel(t.id); return "✗ " + std::string(pc::actionName(t.action)) + " — 확인이 필요해져서 하지 않았어."; }
+    return pc::resultText(t);
+}
+inline bool opensWindow(const std::string& a) { return a == "open.folder" || a == "open.file" || a == "launch"; }
+inline std::string waitSteps(CommandContext& ctx, const std::vector<dot::Step>& steps, const std::string& file, const std::string& said, bool fullscreen, long long now) {
+    std::string out;
+    std::vector<dot::Step> later;
+    for (const dot::Step& s : steps) {
+        if (s.action == "notify") { out += "\n✓ 알림" + (s.words.empty() ? std::string() : ": " + s.words); continue; }
+        if (waits::power(s.action)) {
+            const bool off = s.action == "pc.off";
+            std::lock_guard<std::mutex> lk(ctx.mu);
+            if (ctx.powerCount) { out += "\n✗ 이미 PC 끄기·절전을 세는 중이라 하나 더 하지 않았어."; continue; }
+            ctx.powerCount = CommandContext::PowerCount{ctx.powerNext++, off, now + 60 * 1000};
+            out += std::string("\n60초 뒤 PC를 ") + (off ? "끌게" : "절전 모드로 할게") + ". 화면의 취소 단추로 멈출 수 있어.";
+            continue;
+        }
+        if (fullscreen && opensWindow(s.action)) { later.push_back(s); continue; }  // 창을 여는 일은 전체 화면이 끝난 뒤에(§4-1)
+        out += "\n" + waitStep(ctx, s, file, said);
+    }
+    if (!later.empty()) {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        ctx.waitLater.push_back({said, file, later});
+        out += "\n창을 여는 일은 전체 화면이 끝나면 할게.";
+    }
+    return out;
+}
+// poll 한 번: 때가 된 기다리기, 전체 화면 뒤로 미룬 일, PC 끄기 세기. lines 는 화면에 보일 줄, power 는 세는 중이면 JSON 객체
+struct WaitNews { std::vector<std::string> lines; std::string power; };
+inline WaitNews waitTick(CommandContext& ctx, bool fullscreen) {
+    WaitNews out;
+    const std::shared_ptr<CommandContext::WaitPc> w = ctx.waitPc;
+    if (!w || !w->probe) return out;
+    const long long now = ctx.waitMs();
+    for (const waits::Fired& f : ctx.waits.tick(*w->probe, now)) {
+        const std::string name = f.check.file.substr(f.check.file.find_last_of('\\') + 1);
+        if (f.check.state == waits::State::Stopped) { out.lines.push_back("다운로드를 받다가 멈춘 것 같아. 이어서 하려던 일은 하지 않았어. (" + f.said + ")"); continue; }
+        if (f.check.state == waits::State::Expired) { out.lines.push_back("12시간을 기다려도 되지 않아서 그만 기다릴게. 이어서 하려던 일은 하지 않았어. (" + f.said + ")"); continue; }
+        const std::string head = f.kind == waits::Kind::Download ? "다운로드가 끝났어: " + name : f.kind == waits::Kind::NewFile ? "새 파일이 생겼어: " + name
+                               : f.kind == waits::Kind::AppExit ? std::string("기다리던 앱이 꺼졌어.") : std::string("배터리가 정한 만큼 됐어.");
+        out.lines.push_back(head + waitSteps(ctx, f.steps, f.check.file, f.said, fullscreen, now));
+    }
+    std::vector<CommandContext::WaitLater> later;
+    if (!fullscreen) { std::lock_guard<std::mutex> lk(ctx.mu); later.swap(ctx.waitLater); }
+    for (const auto& l : later) { std::string s = "전체 화면이 끝나서 미뤄 둔 일을 했어."; for (const dot::Step& x : l.steps) s += "\n" + waitStep(ctx, x, l.file, l.said); out.lines.push_back(s); }
+    std::optional<CommandContext::PowerCount> go;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.powerCount && now >= ctx.powerCount->due) go.swap(ctx.powerCount);
+        if (ctx.powerCount) out.power = "{\"id\":" + std::to_string(ctx.powerCount->id) + ",\"off\":" + (ctx.powerCount->off ? "true" : "false") + ",\"left\":" + std::to_string((ctx.powerCount->due - now + 999) / 1000) + "}";
+    }
+    if (go) {
+        const bool ok = w->power && w->power(go->off);  // 강제로 끄지 않는다: 저장하지 않은 문서가 있는 앱이 막으면 꺼지지 않는다
+        out.lines.push_back(!ok ? std::string("PC를 ") + (go->off ? "끄지" : "절전 모드로 하지") + " 못했어."
+                                : go->off ? "PC를 끄라고 Windows에 요청했어. 저장하지 않은 문서가 있는 앱이 막으면 꺼지지 않아." : "PC를 절전 모드로 하라고 Windows에 요청했어.");
+    }
+    return out;
+}
+// 화면의 취소 단추
+inline std::string cancelPower(CommandContext& ctx, int id) {
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    if (!ctx.powerCount || ctx.powerCount->id != id) return "취소할 PC 끄기가 없어.";
+    const bool off = ctx.powerCount->off;
+    ctx.powerCount.reset();
+    return std::string("PC ") + (off ? "끄기" : "절전") + "를 취소했어.";
 }

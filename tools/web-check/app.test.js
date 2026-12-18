@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, sourceBlock, proactiveLines, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
+const { chatLines, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -39,6 +39,10 @@ test("알림과 먼저 말 걸기는 대화 기록의 줄로 그린다(Issue #12
   assert.deepStrictEqual(proactiveLines({ ok: true, missed: "놓친 알림 1개\n- 회의", fired: [{ id: 2, text: "스즈: 알림이야. 약" }] }, "스즈"),
     [["result reminder", "알림", "놓친 알림 1개\n- 회의"], ["result reminder", "알림", "스즈: 알림이야. 약"]]);  // 놓친 알림은 모아서 먼저(Issue #131 §6)
   assert.deepStrictEqual(proactiveLines({ ok: false, error: "x" }, "스즈"), []);
+  assert.deepStrictEqual(proactiveLines({ ok: true, fired: [{ id: 0, wait: true, text: "다운로드가 끝났어" }] }, "스즈"), [["result reminder", "기다리기", "다운로드가 끝났어"]]);  // 기다리기(#142 §4-1)
+  assert.strictEqual(powerText({ id: 1, off: true, left: 42 }), "42초 뒤 PC를 끌게. 멈추려면 취소를 눌러.");
+  assert.strictEqual(powerText({ id: 1, off: false, left: 5 }), "5초 뒤 PC를 절전 모드로 할게. 멈추려면 취소를 눌러.");
+  assert.strictEqual(powerText(undefined), "");
   assert.deepStrictEqual(proactiveLines({ ok: true, talk: { reply: "" } }, "스즈"), []);
 });
 
