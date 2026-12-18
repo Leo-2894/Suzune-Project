@@ -51,7 +51,8 @@ struct Desk : pc::Executor {
 struct Model : ChatProvider {
     std::vector<std::string> plans; int calls = 0;
     ChatResult reply(const std::string&) override { ++calls; return {true, "응."}; }
-    ChatResult decide(const std::string&, const std::string&) override { const std::string p = plans.empty() ? std::string() : plans[std::min<size_t>(calls, plans.size() - 1)]; ++calls; return {true, p}; }
+    std::string note;  // 마지막 결정 호출의 지시: 기다리기와 `.` 명령 중 어느 길로 갔는지 본다
+    ChatResult decide(const std::string& n, const std::string&) override { note = n; const std::string p = plans.empty() ? std::string() : plans[std::min<size_t>(calls, plans.size() - 1)]; ++calls; return {true, p}; }
     void addContext(const std::string&, const std::string&) override {}
     void noteContext(const std::string&) override {}
 };
@@ -382,6 +383,21 @@ int main() {
         pc.f->files.clear(); pc.f->files["a.zip"] = {2, 2};
         again.tick(5000);
         CHECK(again.tick(10000).lines.empty() && has(again.say(".기다리는 것").text, "없어"));
+    }
+    {  // 시각을 말한 부탁은 전처럼 `.` 명령 결정(알림·할 일)으로 간다(PR #150 R1-1). 시각 없는 기다리기 부탁은 그대로 기다리기다
+        for (const char* in : {".40분 뒤 세탁기 끝나면 알려 줘", ".3시에 수업 끝나면 알려 줘", ".매일 밤 10시에 일 끝나면 약 먹었는지 챙겨 줘",
+                               ".오후 2시 반에 회의 끝나면 알려 줘", ".한 시간 뒤에 게임 끝나면 알려 줘", ".세시에 다운로드 끝나면 알려 줘",
+                               ".30초 뒤에 크롬 꺼지면 알려 줘", ".내일 아침에 다운 끝나면 알려 줘", ".매일 메모장 꺼지면 알려 줘", ".12월 25일에 수업 끝나면 알려 줘"}) {
+            CHECK(!waits::asks(in));
+            Pc pc; pc.f->files["a.zip.crdownload"] = {1, 1};
+            pc.say(in, {"none|x"});
+            CHECK(pc.model.calls >= 1 && pc.model.note != waits::instruction() && pc.ctx.waits.list().empty());
+        }
+        for (const char* in : {".다운로드 끝나면 알려 줘", ".다운받는 거 끝나면 받은 파일 실행해 주고 알려 줘", ".크롬 닫히면 볼륨 20으로 낮춰 줘",
+                               ".게임 끝나면, 아 그러니까 스팀 꺼지면 디스코드 켜 줘", ".문서 폴더에 새 파일 생기면 알려 줘", ".배터리 20% 이하로 떨어지면 알려 줘",
+                               ".배터리 10퍼 남으면 볼륨 내리고 절전해 줘", ".다운로드 끝나면 그 파일 지워 줘", ".파워포인트 꺼지면 노래 멈추고 PC 절전해 줘",
+                               ".사진 폴더에 새 파일 저장되면 그 폴더 열어 줘", ".다시 다운 끝나면 알려 줘"})
+            CHECK(waits::asks(in));
     }
     std::printf(failures ? "wait_tests: %d 실패\n" : "wait_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;

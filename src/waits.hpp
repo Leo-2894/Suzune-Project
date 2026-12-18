@@ -222,10 +222,27 @@ inline std::string echo(const Plan& p) {
     return s + ".";
 }
 
-// 기다렸다가 하라는 `.` 명령인가(코드로 가른다. 아니면 전처럼 `.` 명령 결정으로 간다). 시각("10시 되면")은 알림이라 여기 오지 않는다.
+// 때를 말했는가: "40분 뒤", "3시에", "세시", "한 시간", "30초", "25일", "매일", "내일", "오전"(PR #150 R1-1). 공백을 뺀 글을 받는다
+inline bool saysTime(const std::string& s) {
+    auto at = [&s](size_t i, const char* k) { return s.compare(i, std::string(k).size(), k) == 0; };
+    for (const char* k : {"매일", "날마다", "맨날", "평일", "주말", "오늘", "내일", "모레", "오전", "오후", "정오", "자정", "요일"})
+        if (s.find(k) != std::string::npos) return true;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] >= '0' && s[i] <= '9' && (i == 0 || s[i - 1] < '0' || s[i - 1] > '9')) {  // 수 바로 뒤의 시·분·초·일
+            size_t j = i;
+            while (j < s.size() && s[j] >= '0' && s[j] <= '9') ++j;
+            for (const char* u : {"시", "분", "초", "일"}) if (at(j, u)) return true;
+        }
+        for (const char* n : {"한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열"})  // 고유어 수는 시각만("세시", "한시간"). "세일"·"세분"은 때가 아니다
+            if (at(i, n) && at(i + std::string(n).size(), "시")) return true;
+    }
+    return false;
+}
+// 기다렸다가 하라는 `.` 명령인가(코드로 가른다. 아니면 전처럼 `.` 명령 결정으로 간다). 때를 말한 부탁은 전처럼 알림·할 일이라 여기 오지 않는다.
 // shortcut: 낱말 목록이다. 목록 밖 말("다운로드 다 받아지는 대로")은 `.` 명령 결정으로 가서 못 한다고 답한다. 자주 쓰는 말이 보이면 더한다
 inline bool asks(const std::string& body) {
     const std::string s = pc::squash(body);
+    if (saysTime(s)) return false;
     auto has = [&s](const char* k) { return s.find(k) != std::string::npos; };
     for (const char* k : {"끝나면", "끝나고나면", "끝난뒤에", "끝나거든", "끝났을때", "꺼지면", "꺼진뒤에", "닫히면", "닫으면", "끄면", "종료되면", "생기면", "들어오면", "저장되면", "올라오면", "추가되면", "받아지면", "다받으면", "다운되면"})
         if (has(k)) return true;

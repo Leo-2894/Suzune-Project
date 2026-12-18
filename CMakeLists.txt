@@ -209,6 +209,7 @@ set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_windo
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
 foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
+  target_compile_options(${test} PRIVATE /bigobj)  # 앱 헤더를 함께 짓는 시험은 CI 디버그 빌드에서 구역 수 상한(C1128)을 넘는다(PR #150 R1-2)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
 if(CMAKE_GENERATOR STREQUAL "Ninja")
