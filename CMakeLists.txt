@@ -199,10 +199,26 @@ add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
 target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" PROMPTS_DIR="${CMAKE_SOURCE_DIR}/prompts" EVAL_CHECKLIST="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval/checklist.json")
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
+# 시제품(Issue #142 순서 0, 머지 안 함): 조사 문서 측정 도구와 그 앱 검사 시험. 시험은 지어낸 글만 쓴다
+add_executable(research_proto_tests tests/research_proto_tests.cpp)
+target_link_libraries(research_proto_tests PRIVATE shell32 user32 advapi32 crypt32)
+add_test(NAME research_proto_tests COMMAND research_proto_tests)
+add_executable(research_proto tools/research-proto/main.cpp)
+target_link_libraries(research_proto PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32)
+# 시제품(Issue #142 순서 0): 창 놓기. place_live_tests 는 이 시험이 만든 창을 옮겨서 window 라벨이다
+add_executable(place_proto tools/place-proto/main.cpp src/smtc.cpp)
+target_link_libraries(place_proto PRIVATE ws2_32 advapi32 ole32 oleaut32 shell32 user32 dwmapi userenv wbemuuid windowsapp)
+add_executable(place_proto_tests tests/place_proto_tests.cpp)
+target_link_libraries(place_proto_tests PRIVATE user32 dwmapi)
+add_test(NAME place_proto_tests COMMAND place_proto_tests)
+add_executable(place_live_tests tests/place_live_tests.cpp)
+target_link_libraries(place_live_tests PRIVATE user32 dwmapi)
+add_test(NAME place_live_tests COMMAND place_live_tests)
+set_tests_properties(place_live_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests place_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test research_proto_tests place_proto_tests place_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
