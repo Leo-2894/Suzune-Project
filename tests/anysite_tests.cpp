@@ -1,6 +1,6 @@
 // 목록 읽기와 견주기(Issue #144 v5 순서 0-1). 화면은 모두 지어낸 것이다. 창, 네트워크, 모델 호출이 없다.
 #include <cstdio>
-#include "../tools/anysite/list.hpp"
+#include "../tools/anysite/ask.hpp"
 using namespace site;
 
 static int bad = 0;
@@ -16,7 +16,36 @@ struct Draw {
 static const Cell* find(const std::vector<List>& ls, const std::string& name) { for (const List& l : ls) for (const Cell& c : l.cells) if (c.name == name) return &c; return nullptr; }
 static double num(const Cell* c, What w) { const Value* v = c ? valueOf(*c, w) : nullptr; return v ? v->num : -1; }
 
+// 부탁 나누기(§3-1의 1): 모델의 답을 칸으로 읽고, 날짜·수는 앱이 계산한다. 꼴이 틀리면 실행하지 않는다
+static void askSplit() {
+    const ask::Ask a = ask::parse("종류: 고르기\n사이트: 다나와\n찾을 말: 무선 마우스\n조건: 가격 이하 3만 원\n순서: 가격 작은 것\n개수: 3개\n빼기: 유선 | 패드\n설명: 무시한다", kDay);
+    check(ask::json(a) == "{\"error\":\"\",\"kind\":\"pick\",\"site\":\"다나와\",\"query\":\"무선 마우스\",\"tell\":\"\",\"conds\":[{\"what\":\"price\",\"op\":\"<=\",\"text\":\"3만 원\",\"value\":30000}],"
+        "\"order\":{\"what\":\"price\",\"dir\":\"asc\"},\"count\":3,\"must\":[],\"not\":[\"유선\",\"패드\"]}", "나누기: 고르기 칸 전체");
+    const ask::Ask b = ask::parse("- 종류: 알려주기\n- 사이트: 구석구석\n- 찾을 말: 불국사\n- 알아낼 것: 주소", kDay);
+    check(b.error.empty() && b.kind == "tell" && b.tell == "주소" && b.count == 1 && b.conds.empty(), "나누기: 알려주기, 앞의 - 를 뗀다");
+    const ask::Ask c = ask::parse("종류: 틀기\n조건: 길이 이하 1시간 30분\n조건: 시청자 이상 1.2만\n순서: 시청자 큰 것", kDay);
+    check(c.error.empty() && c.conds.size() == 2 && c.conds[0].value == 5400 && c.conds[1].value == 12000 && c.orderDir == "desc", "나누기: 길이·수");
+    // 날짜: 2026-12-17(목)에 불렀을 때. 주는 월요일부터
+    auto range = [](const std::string& w, const Today& t) { std::string f, to; return ask::dateRange(w, t, f, to) ? f + "~" + to : std::string("없음"); };
+    check(range("이번 주 토요일", kDay) == "2026-12-19~2026-12-19", "날짜: 이번 주 토요일");
+    check(range("토요일", kDay) == "2026-12-19~2026-12-19" && range("지난주 월요일", kDay) == "2026-12-07~2026-12-07", "날짜: 요일");
+    check(range("이번 주", kDay) == "2026-12-14~2026-12-20" && range("다음 주", kDay) == "2026-12-21~2026-12-27" && range("이번 주말", kDay) == "2026-12-19~2026-12-20", "날짜: 주");
+    check(range("이번 주", Today{2026, 12, 20, 0}) == "2026-12-14~2026-12-20" && range("이번 주", Today{2026, 12, 21, 0}) == "2026-12-21~2026-12-27", "날짜: 일요일은 그 주의 끝");
+    check(range("오늘", kDay) == "2026-12-17~2026-12-17" && range("내일", kDay) == "2026-12-18~2026-12-18" && range("3일 전", kDay) == "2026-12-14~2026-12-14", "날짜: 하루");
+    check(range("최근 7일", kDay) == "2026-12-10~2026-12-17" && range("1주 이내", kDay) == "2026-12-10~2026-12-17", "날짜: 최근");
+    check(range("12월 25일", kDay) == "2026-12-25~2026-12-25" && range("2027-01-02", kDay) == "2027-01-02~2027-01-02" && range("2027년 1월 3일", kDay) == "2027-01-03~2027-01-03" && range("2027.1.4", kDay) == "2027-01-04~2027-01-04", "날짜: 적힌 날");
+    check(range("이번 달", kDay) == "2026-12-01~2026-12-31" && range("다음 달", kDay) == "2027-01-01~2027-01-31" && range("지난달", Today{2027, 1, 5, 0}) == "2026-12-01~2026-12-31", "날짜: 달");
+    check(range("언젠가", kDay) == "없음" && range("13월 1일", kDay) == "없음", "날짜: 모르는 말");
+    const ask::Ask d = ask::parse("종류: 고르기\n조건: 날짜 같음 이번 주 토요일", kDay);
+    check(d.error.empty() && d.conds[0].from == "2026-12-19" && d.conds[0].to == "2026-12-19", "나누기: 날짜 조건");
+    // 꼴이 틀리면 실행하지 않는다
+    for (const char* wrong : {"종류: 예약", "사이트: 다나와", "종류: 고르기\n조건: 가격 이하 싸게", "종류: 고르기\n조건: 날짜 같음 언젠가", "종류: 고르기\n조건: 무게 이하 1kg", "종류: 고르기\n조건: 가격 쯤 1만",
+                            "종류: 고르기\n개수: 몇 개", "종류: 고르기\n순서: 가격 아무거나", "종류: 틀기\n조건: 길이 이하 30", ""})
+        check(!ask::parse(wrong, kDay).error.empty(), wrong);
+}
+
 int main() {
+    askSplit();
     {   // 상품: 옛 값, 배송비, 카드 값이 섞여도 지금 값을 고른다. 나뉜 글을 잇고, 광고를 알아본다
         Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");
         for (int i = 0; i < 6; ++i) {

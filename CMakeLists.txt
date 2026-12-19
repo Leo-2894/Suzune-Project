@@ -104,6 +104,9 @@ add_executable(anysite_meta_tests tests/anysite_meta_tests.cpp)  # 사이트가 
 target_link_libraries(anysite_meta_tests PRIVATE ws2_32 bcrypt winhttp shell32 user32 advapi32 crypt32 ole32 shlwapi xmllite dwmapi userenv normaliz)
 add_test(NAME anysite_meta_tests COMMAND anysite_meta_tests)
 set_tests_properties(anysite_meta_tests PROPERTIES TIMEOUT 120)
+add_executable(anysite_ask EXCLUDE_FROM_ALL tools/anysite/asks.cpp)  # 부탁 나누기를 실제 모델로 재는 개발용 도구(제품 밖). tools/anysite/README.md
+target_link_libraries(anysite_ask PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
+target_compile_options(anysite_ask PRIVATE /bigobj)
 add_executable(anysite_meta EXCLUDE_FROM_ALL tools/anysite/meta.cpp)  # 사이트가 적어 둔 정보를 재는 개발용 도구(제품 밖). tools/anysite/README.md
 target_link_libraries(anysite_meta PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
 add_executable(docs_check EXCLUDE_FROM_ALL tools/docs-check/main.cpp)  # 지어낸 문서와 실제 모델로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/docs-check/README.md
