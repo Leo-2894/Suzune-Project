@@ -76,30 +76,42 @@ inline Recipe learn(const Page& p, const List& l, const std::string& site, const
     return r;
 }
 
-// 읽는 법으로만 읽는다. 값의 뜻은 읽는 법에 적힌 대로이고, 수는 list.hpp 의 계산을 쓴다
+namespace recipe {
+inline std::optional<double> valueIn(const std::string& text, What w, const Today& t) {  // 그 종류의 꼴일 때만 수로 본다: 날짜는 가격이 아니다
+    std::smatch m;
+    switch (w) {
+    case What::Price: case What::OldPrice: case What::OtherMoney: if (std::regex_search(text, m, cellrule::money)) return numberOf(m.str()); return std::nullopt;
+    case What::Date: case What::Period: return dateOf(text, t);
+    case What::Length: { const double x = secondsOf(text); if (x > 0) return x; return std::nullopt; }
+    default: if (text.find_first_of("0123456789") != std::string::npos) return numberOf(text); return std::nullopt;
+    }
+}
+}  // namespace recipe
+
+// 읽는 법으로만 읽는다. 같은 경로의 칸을 감싼 묶음마다 보고, 칸의 절반 넘게에서 값 자리가 다 맞는 묶음만 읽는다(옆에 같은 꼴의 다른 목록이 있어도 섞지 않는다)
+// 맞는 묶음이 없으면(칸이 0개이거나 값 자리가 비면) 모양이 바뀐 것으로 본다
 inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
     using namespace recipe; Read2 o; if (r.path.empty() || r.name.empty()) { o.changed = true; return o; }
-    const auto ps = paths(p); const auto end = ends(p); std::vector<size_t> empty(r.values.size(), 0);
+    const auto ps = paths(p); const auto end = ends(p);
     auto linkOf = [&](int i) { for (; i >= 0; i = p.at(i).parent) if (p.at(i).kind == Kind::Link && parse(p.at(i).url).ok) return p.at(i).url; return std::string(); };
+    struct Box { std::vector<Cell> cells; size_t full = 0; };
+    std::map<int, Box> boxes;
     for (size_t k = 0; k < p.nodes.size(); ++k) {
         const int at = static_cast<int>(k); if (ps[k] != r.path || !p.nodes[k].shown) continue;
         const int nm = recipe::find(p, ps, end, at, r.name, false); if (nm < 0) continue;
         Cell c; c.node = at; c.name = clean(p.at(nm).name); c.url = linkOf(nm);
         for (int i = at; i < end[k] && c.url.empty(); ++i) if (p.at(i).kind == Kind::Link && parse(p.at(i).url).ok) c.url = p.at(i).url;
         for (int i = at; i < end[k]; ++i) if (p.at(i).shown && p.at(i).kind == Kind::Text) { c.ad = c.ad || adText(p.at(i).name); c.notice = c.notice || noticeText(p.at(i).name); }
-        for (size_t s = 0; s < r.values.size(); ++s) {
-            const Slot& sl = r.values[s]; const int v = recipe::find(p, ps, end, at, sl.path, true); const std::string text = v < 0 ? std::string() : clean(p.at(v).name);
-            std::optional<double> num;
-            if (sl.what == What::Date) num = dateOf(text, t);
-            else if (sl.what == What::Length) { if (const double x = secondsOf(text); x > 0) num = x; }
-            else if (text.find_first_of("0123456789") != std::string::npos) num = numberOf(text);
-            if (!num) { ++empty[s]; continue; }
-            c.values.push_back({sl.what, text, sl.label, *num, *num});
+        size_t got = 0;
+        for (const Slot& sl : r.values) {
+            const int v = recipe::find(p, ps, end, at, sl.path, true); if (v < 0) continue;
+            const std::string text = clean(p.at(v).name); const auto num = valueIn(text, sl.what, t); if (!num) continue;
+            c.values.push_back({sl.what, text, sl.label, *num, *num}); ++got;
         }
-        o.list.ads += c.ad; o.list.notices += c.notice; o.list.cells.push_back(std::move(c));
+        Box& b = boxes[p.nodes[k].parent]; b.full += got == r.values.size(); b.cells.push_back(std::move(c));
     }
-    const size_t n = o.list.cells.size(); o.changed = n == 0;
-    for (size_t e : empty) o.changed = o.changed || e * 2 > n;  // 값 자리가 칸의 절반 넘게에서 비면
+    for (auto& b : boxes) if (b.second.full * 2 > b.second.cells.size()) for (Cell& c : b.second.cells) { o.list.ads += c.ad; o.list.notices += c.notice; o.list.cells.push_back(std::move(c)); }
+    o.changed = o.list.cells.empty();
     return o;
 }
 
