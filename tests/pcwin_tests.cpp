@@ -134,6 +134,28 @@ int main() {
         CHECK(screenMaterial("notepad", "메모.txt - 메모장", "본문") == "앱: notepad\n창 제목: 메모.txt - 메모장\n---\n본문");
     }
 
+    {   // 켠 앱의 창 알아보기(Issue #142 순서 2 R1-2). 시작기가 다른 실행 파일을 띄우는 앱도 알아보되, 켜기 전부터 있던 다른 앱 창은 잡지 않는다
+        const pc::Target stub{"Chat", "C:\\U\\Chat\\Chat.exe", "", 0, 0};
+        auto win = [](unsigned long pid, const wchar_t* path) { WinInfo i; i.w.pid = pid; i.path = path; i.w.exe = "x"; return i; };
+        const WinInfo child = win(30, L"C:\\U\\Chat\\app-2\\Chat.exe"), same = win(31, L"C:\\U\\Chat\\Chat.exe"), other = win(40, L"C:\\P\\other.exe");
+        // 부모 표: 30 은 켠 시작기 10 의 자식(시작기는 이미 끝남), 32 는 30 의 자식, 40 은 사용자가 그사이 연 다른 앱(부모 5)
+        const std::map<unsigned long, unsigned long> parent{{30, 10}, {32, 30}, {40, 5}, {50, 10}};
+        auto born = [](unsigned long p) { return p != 50; };  // 50 은 켜기 전부터 있던 프로세스(번호가 다시 쓰인 경우)
+        CHECK(descends(30, 10, parent, born) && descends(32, 10, parent, born) && descends(10, 10, parent, born));
+        CHECK(!descends(40, 10, parent, born) && !descends(50, 10, parent, born) && !descends(99, 10, parent, born));
+        // 새 창: 같은 실행 파일, 켠 프로세스의 자손, 같은 앱 ID 면 그 앱 창이다
+        CHECK(launchedWindow(same, stub, L"", true, false) && launchedWindow(child, stub, L"", true, true));
+        CHECK(launchedWindow(other, stub, L"Chat.Id", true, false, L"chat.id"));
+        // 새 창이어도 자손이 아니고 앱 ID 도 다르면 다른 앱이다
+        CHECK(!launchedWindow(other, stub, L"Chat.Id", true, false, L"Other.Id") && !launchedWindow(child, stub, L"", true, false));
+        // 켜기 전부터 있던 창(앞에 온 창)은 자손이라는 이유로는 잡지 않는다. 같은 앱(실행 파일·앱 ID)일 때만이다
+        CHECK(!launchedWindow(child, stub, L"", false, true) && launchedWindow(same, stub, L"", false, false) && launchedWindow(other, stub, L"Chat.Id", false, false, L"Chat.Id"));
+        CHECK(!launchedWindow(other, stub, L"", false, false, L""));  // 앱 ID 가 둘 다 비면 같은 앱이 아니다
+        // 바로가기 인자가 다른 시작 메뉴 항목(같은 실행 파일의 웹 앱들)은 서로 다른 앱이다. 같은 실행 파일·같은 인자만 하나로 친다
+        const std::vector<App> web = {{"Mail Web", L"Chrome._crx_a", L"C:\\P\\chrome_proxy.exe", false, L"--app-id=a"}, {"Mail Web Beta", L"Chrome._crx_b", L"C:\\P\\chrome_proxy.exe", false, L"--app-id=b"},
+                                      {"Mail Web", L"Chrome._crx_a2", L"C:\\P\\chrome_proxy.exe", false, L"--app-id=a"}};
+        CHECK(names(matchApps("Mail Web", web)) == "Mail Web|" && names(matchKeys({"mail"}, web, false)) == "Mail Web|Mail Web Beta|");
+    }
     if (failures) { std::printf("pcwin_tests: %d failures\n", failures); return 1; }
     std::printf("pcwin_tests ok\n");
     return 0;

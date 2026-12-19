@@ -24,6 +24,7 @@
 #include "youtube.hpp"
 #include "docs.hpp"
 #include "waits.hpp"
+#include "bundles.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -178,6 +179,20 @@ struct CommandContext {
     struct PowerCount { int id = 0; bool off = false; long long due = 0; };
     std::optional<PowerCount> powerCount;  // PC 끄기·절전 전 60초 세기(mu 로 보호)
     int powerNext = 1;
+    // 작업 환경 묶음(Issue #142 §4-2). bundlePc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 저장은 bundles(캐릭터와 상관없이 하나)
+    struct Shot { std::string app; bundles::Box box; bool max = false; };  // 지금 화면의 앱 창 하나: 앱 이름과 보이는 테두리. 창 제목·주소·문서 이름은 없다
+    struct Placed { bool ok = false; std::string why; bundles::Box at{}; };  // at: 놓은 뒤 잰 보이는 테두리
+    struct BundlePc {
+        std::function<int()> volume, brightness;  // 지금 값(읽지 못하면 -1)
+        std::function<std::vector<Shot>()> capture;
+        std::function<Placed(const pc::Target& window, const std::string& spot, const bundles::Box& saved)> place;  // 놓고 다시 재서 확인한다
+    };
+    std::shared_ptr<BundlePc> bundlePc;
+    bundles::Store bundles;
+    struct BundleAsk { long long gate = 0; enum Kind { Save, Skip, Capture } kind = Save; bundles::Bundle b; std::vector<size_t> skip; bool shot = false; };  // shot: 지금 화면으로 모은 목록(빼고 다시 말할 수 있다)
+    std::optional<BundleAsk> bundleAsk;  // 저장·빼고 하기·지금 화면으로 만들기 승인을 기다리는 묶음(mu 로 보호)
+    struct Active { std::string name; int volBefore = -1, volSet = -1, lightBefore = -1, lightSet = -1, timer = 0; };
+    std::vector<Active> active;  // 실행 중인 묶음(mu 로 보호, 메모리에만)
 };
 
 // 입력 하나나 승인 단추 하나를 처리하는 동안만 일의 시간이 간다
@@ -396,6 +411,9 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
+inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
+inline std::string bundleEnd(CommandContext& ctx, const std::string& name, bool byTimer);
 inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket);
 inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
@@ -611,7 +629,10 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     if (pc::endNegated(body)) return end("하지 말라는 말이라서 아무것도 안 했어.");
     int waitId = 0;
     if (const waits::Ask w = waits::listAsk(body, waitId); w != waits::Ask::None) return waitList(provider, ctx, body, w, waitId, ticket);  // 모델 호출 0
+    const bundles::Route route = bundles::route(body);  // 작업 환경 묶음(#142 §4-2). 만들기·지금 화면·목록·지우기는 모델 없이 가른다
+    if (route.kind != bundles::Route::None && route.kind != bundles::Route::Named) return bundleCommand(provider, ctx, body, route, ticket);
     if (waits::asks(body)) return waitCommand(provider, ctx, body, ticket);  // 기다렸다가 이어서 하기(#142 §4-1)
+    if (route.kind == bundles::Route::Named) if (std::optional<ChatResult> b = bundleNamed(provider, ctx, body, route, ticket)) return *b;  // 저장한 이름이나 "~ 모드"만. 아니면 전처럼
     const std::string earlier = earlierLines(ctx);
     const std::shared_ptr<frame::Job> job = ctx.work();
     dot::Plan plan;
@@ -855,8 +876,10 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
 // 승인 칸(/api/task)의 단추를 누른 뒤의 답. `.` 명령이든 아니든 캐릭터가 실제 결과를 말한다(#131 결정 7734443826 §3). 이미 끝난 칸은 시스템 줄(system)이다.
 // 읽은 자료가 있으면 그 자료로 답한다(Issue #121 ③④). 모두 /debug 와 다음 맥락에 남긴다. 이미 끝난 칸을 다시 누른 것은 새로 생긴 결과가 없어 남기지 않는다
 inline std::optional<ChatResult> waitAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
+inline std::optional<ChatResult> bundleAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
     if (std::optional<ChatResult> w = waitAfter(provider, ctx, t)) return *w;
+    if (std::optional<ChatResult> b = bundleAfter(provider, ctx, t)) return *b;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -1372,6 +1395,7 @@ inline std::string waitSteps(CommandContext& ctx, const std::vector<dot::Step>& 
     std::vector<dot::Step> later;
     for (const dot::Step& s : steps) {
         if (s.action == "notify") { out += "\n✓ 알림" + (s.words.empty() ? std::string() : ": " + s.words); continue; }
+        if (s.action == "bundle.end") { out += "\n" + bundleEnd(ctx, s.words, true); continue; }  // 묶음의 타이머(#142 §4-2)
         if (waits::power(s.action)) {
             const bool off = s.action == "pc.off";
             std::lock_guard<std::mutex> lk(ctx.mu);
@@ -1402,7 +1426,7 @@ inline WaitNews waitTick(CommandContext& ctx, bool fullscreen) {
         if (f.check.state == waits::State::Stopped) { out.lines.push_back("다운로드를 받다가 멈춘 것 같아. 이어서 하려던 일은 하지 않았어. (" + f.said + ")"); continue; }
         if (f.check.state == waits::State::Expired) { out.lines.push_back("12시간을 기다려도 되지 않아서 그만 기다릴게. 이어서 하려던 일은 하지 않았어. (" + f.said + ")"); continue; }
         const std::string head = f.kind == waits::Kind::Download ? "다운로드가 끝났어: " + name : f.kind == waits::Kind::NewFile ? "새 파일이 생겼어: " + name
-                               : f.kind == waits::Kind::AppExit ? std::string("기다리던 앱이 꺼졌어.") : std::string("배터리가 정한 만큼 됐어.");
+                               : f.kind == waits::Kind::AppExit ? std::string("기다리던 앱이 꺼졌어.") : f.kind == waits::Kind::Timer ? std::string("타이머가 끝났어.") : std::string("배터리가 정한 만큼 됐어.");
         out.lines.push_back(head + waitSteps(ctx, f.steps, f.check.file, f.said, fullscreen, now));
     }
     std::vector<CommandContext::WaitLater> later;
@@ -1428,4 +1452,262 @@ inline std::string cancelPower(CommandContext& ctx, int id) {
     const bool off = ctx.powerCount->off;
     ctx.powerCount.reset();
     return std::string("PC ") + (off ? "끄기" : "절전") + "를 취소했어.";
+}
+
+// ---- 작업 환경 묶음(Issue #142 §4-2) ----
+// 만들 때: 말로는 결정 1회(형식 오류면 한 번 더), 지금 화면으로는 0회. 저장 전에 전체 목록을 보이고 한 번 승인받는다.
+// 실행·끝내기·보기·지우기는 모델 0회. 실행은 2차의 실행기(TaskBook)로 하고, 실행 전에 전체를 검사하고(§3-1), 한 항목이 안 돼도 나머지를 한다(§3-4).
+inline std::string spotText(const std::string& spot) { return spot == "left" ? "왼쪽 반" : spot == "right" ? "오른쪽 반" : spot == "max" ? "최대" : spot == "saved" ? "저장한 위치" : ""; }
+inline std::string itemText(const bundles::Item& i) {
+    if (i.kind == "launch") return "앱 · " + i.target + (i.spot.empty() ? "" : " (" + spotText(i.spot) + ")");
+    if (i.kind == "open.folder") return "폴더 열기 · " + i.target;
+    if (i.kind == "open.file") return "파일 열기 · " + i.target;
+    if (i.kind == "open.url") return "사이트 열기 · " + i.target;
+    if (i.kind == "volume") return "볼륨 " + i.target;
+    if (i.kind == "brightness") return "밝기 " + i.target;
+    return "타이머 " + i.target + "분";
+}
+inline std::string bundleLines(const bundles::Bundle& b) {
+    std::string s;
+    for (size_t i = 0; i < b.items.size(); ++i) s += (i ? "\n" : "") + std::to_string(i + 1) + ". " + itemText(b.items[i]);
+    return s;
+}
+inline const char* itemAction(const std::string& kind) { return kind == "volume" ? "volume.set" : kind == "brightness" ? "brightness.set" : kind.c_str(); }
+// 결정 호출. 측정(--bundle-eval-run)도 이 함수를 그대로 쓴다
+inline bundles::Plan decideBundle(ChatProvider& provider, frame::Job& job, const std::string& body, std::string& fail, const std::function<void(const ChatResult&)>& got = {}) {
+    bundles::Plan p; p.error = true;
+    for (int tries = 0; p.error && tries < 2; ++tries) {
+        std::string note = bundles::instruction();
+        if (tries) note += "\nYour previous answer to this command was rejected (" + p.why + "). Answer again with every line corrected.";
+        job.show("묶음에 담을 것을 정하는 중이야");
+        ChatResult d;
+        try {
+            const auto r = job.call([&provider, note, body] { return provider.decide(note, body); });
+            if (!r) { fail = job.over() + " 아무것도 안 했어."; return p; }
+            d = *r;
+        } catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
+        if (!d.ok) { fail = "연결에 문제가 생겨서 아무것도 안 했어."; return p; }
+        if (got) got(d);
+        p = bundles::parse(d.text);
+    }
+    return p;
+}
+// 저장 승인 칸을 띄운다
+inline ChatResult askSave(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const bundles::Bundle& b, bool shot, const std::string& note, bool after) {
+    const bool replace = ctx.bundles.find(b.name).has_value();
+    pc::Task g = ctx.tasks.hold("묶음 저장 승인", replace ? "같은 이름의 묶음을 이 목록으로 바꿔 저장해." : "", {pc::Target{"'" + b.name + "' 묶음 " + (replace ? "바꿔 저장" : "저장"), "", "", 0, 0}}, asked);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.bundleAsk = CommandContext::BundleAsk{g.id, CommandContext::BundleAsk::Save, b, {}, shot}; }
+    const std::string list = "'" + b.name + "' 묶음 " + std::to_string(b.items.size()) + "개:\n" + bundleLines(b) + (note.empty() ? "" : "\n" + note);
+    return tell(provider, ctx, ticket, asked, "'" + b.name + "' 묶음에 " + std::to_string(b.items.size()) + "개를 담을게. 아래 단추로 승인하면 저장하고, 그다음부터는 `." + b.name + " 시작`만 말하면 묻지 않고 해.", list + "\n" + pc::resultText(g), list, pendingJson(g), after);
+}
+// 지금 화면의 앱 창을 모은다(모델 0회). 창 제목·브라우저 주소·문서 이름은 읽지 않고 앱 이름과 자리만 담는다
+inline ChatResult captureBundle(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& name, const std::vector<int>& drop, bool after) {
+    auto end = [&](const std::string& said) { return tell(provider, ctx, ticket, asked, said, {}, {}, {}, after); };
+    if (name.empty()) return end("어떤 이름으로 저장할지 같이 말해 줘. 예: `.지금 이대로 공부 모드로 저장해 줘`");
+    if (bundles::reserved(name)) return end(say::eun(name) + " 이미 있는 명령과 겹쳐서 묶음 이름으로 받지 않아. 다른 이름으로 말해 줘.");
+    bundles::Bundle b{name, {}};
+    std::optional<CommandContext::BundleAsk> held;
+    { std::lock_guard<std::mutex> lk(ctx.mu); if (ctx.bundleAsk && ctx.bundleAsk->shot && bundles::key(ctx.bundleAsk->b.name) == bundles::key(name)) held = ctx.bundleAsk; }
+    std::string note;
+    if (held && !drop.empty()) b = held->b;  // 방금 보인 목록에서 뺀다
+    else {
+        std::vector<CommandContext::Shot> shots = ctx.bundlePc->capture ? ctx.bundlePc->capture() : std::vector<CommandContext::Shot>{};
+        for (const auto& x : shots) {
+            if (std::any_of(b.items.begin(), b.items.end(), [&](const bundles::Item& i) { return bundles::key(i.target) == bundles::key(x.app); })) continue;  // 앱마다 맨 앞 창 하나
+            if (b.items.size() == bundles::kMaxItems) { note = "앞에 있는 창 8개까지만 담았어."; break; }
+            b.items.push_back({"launch", x.app, x.max ? "max" : "saved", x.box});
+        }
+    }
+    std::vector<int> gone;
+    for (int n : drop) if (n >= 1 && static_cast<size_t>(n) <= b.items.size()) gone.push_back(n);
+    std::sort(gone.rbegin(), gone.rend()); gone.erase(std::unique(gone.begin(), gone.end()), gone.end());
+    for (int n : gone) b.items.erase(b.items.begin() + (n - 1));
+    if (b.items.empty()) return end("저장할 앱 창이 없어. 앱을 열어 둔 뒤 다시 부탁해 줘.");
+    note += std::string(note.empty() ? "" : "\n") + "뺄 게 있으면 `.지금 이대로 " + name + " 모드로 저장, 2 3 빼고`처럼 번호로 말해 줘.";
+    return askSave(provider, ctx, ticket, asked, b, true, note, after);
+}
+inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket) {
+    const std::string asked = "." + body;
+    auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, asked, said, shown, shown); };
+    if (!ctx.bundlePc) return end("이 실행에서는 묶음을 쓸 수 없어.");
+    if (const std::string why = ctx.bundles.problem(); !why.empty()) return end(why);
+    if (route.kind == bundles::Route::List) {
+        const auto v = ctx.bundles.list();
+        if (v.empty()) return end("저장한 묶음이 없어.", "예: `.게임 모드 만들어 줘. 디스코드 켜고 볼륨 40`, `.지금 이대로 공부 모드로 저장해 줘`");
+        std::string shown = "묶음 " + std::to_string(v.size()) + "개:";
+        for (const auto& b : v) { shown += "\n· " + b.name + ": "; for (size_t i = 0; i < b.items.size(); ++i) shown += (i ? ", " : "") + itemText(b.items[i]); }
+        return end("저장한 묶음이 " + std::to_string(v.size()) + "개야. 목록은 아래에 적었어.", shown + "\n실행: `." + v[0].name + " 시작`, 끝내기: `." + v[0].name + " 끝`, 지우기: `." + v[0].name + " 모드 지워 줘`");
+    }
+    if (route.kind == bundles::Route::Delete) {
+        std::string why;
+        if (route.name.empty()) return end("지울 묶음의 이름을 같이 말해 줘. `.묶음`으로 이름을 볼 수 있어.");
+        return end(ctx.bundles.remove(route.name, why) ? "'" + route.name + "' 묶음을 지웠어." : why);
+    }
+    if (route.kind == bundles::Route::Capture) return captureBundle(provider, ctx, ticket, asked, route.name, bundles::dropped(body), false);
+    std::string fail;
+    const bundles::Plan p = decideBundle(provider, *ctx.work(), body, fail, [&ctx](const ChatResult& d) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); });
+    if (!fail.empty()) return end(fail);
+    if (!p.cannot.empty()) return end(p.cannot.size() > 300 ? std::string("그건 묶음으로 만들 수 없어.") : p.cannot);
+    if (p.error) return end("무슨 말인지 몰라서 묶음을 만들지 않았어. 다르게 말해 줘.");
+    const std::string in = pc::squash(body);
+    if (!pc::targetIn(pc::squash(p.name), in)) return end("부탁에 없는 이름이 들어가서 만들지 않았어. 묶음 이름을 같이 말해 줘.");
+    if (bundles::reserved(p.name)) return end(say::eun(p.name) + " 이미 있는 명령과 겹쳐서 묶음 이름으로 받지 않아. 다른 이름으로 말해 줘.");
+    bundles::Bundle b{p.name, {}};
+    for (bundles::Item it : p.items) {  // 지금 할 수 있는지 미리 본다. 대상은 사용자가 친 것만
+        const pc::Action a = pc::actionOf(itemAction(it.kind));
+        if (it.kind == "timer") { if (!ctx.waitPc) return end("이 실행에서는 타이머를 쓸 수 없어서 만들지 않았어."); b.items.push_back(it); continue; }
+        if (!ctx.tasks.supports(a)) return end(say::eun(pc::actionName(a)) + " 이 PC에서 아직 못 해서 만들지 않았어.");
+        if (!pc::targetIn(pc::squash(it.target), in)) return end("부탁에 없는 대상(" + it.target + ")이 들어가서 만들지 않았어. 다시 말해 줘.");
+        if (it.kind == "volume" || it.kind == "brightness" || it.kind == "open.url") { b.items.push_back(it); continue; }
+        const pc::Found f = ctx.tasks.look(a, it.target);
+        if (f.fail != pc::Failure::None || f.items.empty()) return end("'" + it.target + "': " + (f.why.empty() ? std::string("찾지 못했어.") : f.why.substr(0, f.why.find('\n'))) + " 그래서 만들지 않았어.");
+        if (f.items.size() > 1) return end("'" + it.target + "'에 맞는 게 여럿이라 만들지 않았어. 정확한 이름으로 다시 말해 줘.");
+        if (it.kind == "launch") it.target = f.items[0].label;  // 시작 메뉴의 이름으로 저장한다(실행할 때 같은 앱을 찾는다)
+        b.items.push_back(it);
+    }
+    return askSave(provider, ctx, ticket, asked, b, false, {}, false);
+}
+
+// 실행. skip 은 빼기로 한 항목 번호(0부터)
+inline ChatResult bundleGo(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const bundles::Bundle& b, const std::vector<size_t>& skip, bool after) {
+    const std::shared_ptr<CommandContext::BundlePc> w = ctx.bundlePc;
+    const std::shared_ptr<frame::Job> job = ctx.work();
+    CommandContext::Active act; act.name = b.name;
+    std::vector<std::string> lines, missed;
+    size_t did = 0, tried = 0;
+    for (size_t i = 0; i < b.items.size(); ++i) {
+        const bundles::Item& it = b.items[i];
+        if (std::find(skip.begin(), skip.end(), i) != skip.end()) continue;
+        ++tried;
+        if (const std::string why = job->over(); !why.empty()) { lines.push_back("✗ " + itemText(it) + " — 멈춰서 하지 않았어."); missed.push_back(it.target); continue; }
+        job->show("'" + b.name + "' 묶음 " + std::to_string(i + 1) + "/" + std::to_string(b.items.size()) + " · " + itemText(it));
+        bool ok = false; std::string why;
+        const std::string input = itemText(it);  // 저장할 때 승인한 그 항목. 항목마다 따로 준다(다른 항목의 앱 이름이 볼륨을 "앱 소리"로 바꾸지 않게)
+        if (it.kind == "timer") {
+            waits::Cond c; c.kind = waits::Kind::Timer; c.dueMs = ctx.waitMs() + std::stoll(it.target) * 60 * 1000;
+            act.timer = ctx.waits.add(c, {{"bundle.end", b.name}}, "'" + b.name + "' 묶음 타이머 " + it.target + "분", ctx.waitMs(), why);
+            ok = act.timer != 0; if (ok) why = it.target + "분 뒤에 끝낼게. `.기다리는 것`에서 볼 수 있어.";
+        } else if (it.kind == "launch") {
+            pc::Target win; std::string how;
+            const pc::Found open = ctx.tasks.look(pc::Action::Focus, it.target);
+            if (open.fail == pc::Failure::None && !open.items.empty()) { win = open.items[0]; how = "이미 열려 있어서 새로 켜지 않았어."; }
+            else if (open.fail == pc::Failure::NoPermission) why = "관리자 권한으로 실행 중인 창이라 옮길 수 없어.";
+            else {
+                const pc::Task t = ctx.tasks.propose("launch", it.target, input, false, false, true, true);
+                if (t.status == pc::Status::Pending) { ctx.tasks.cancel(t.id); why = "후보가 여럿이라 하지 않았어."; }
+                else if (t.status != pc::Status::Succeeded) why = t.why.substr(0, t.why.find('\n'));
+                else { win = t.opened.window ? t.opened : t.target; how = "켰어."; }
+            }
+            if (!how.empty()) {
+                if (it.spot.empty() || !win.window) { ok = true; why = how; }
+                else if (!w->place) why = how + " 창 자리는 이 PC에서 못 맞춰.";
+                else { const CommandContext::Placed pl = w->place(win, it.spot, it.box); ok = pl.ok; why = how + " " + pl.why; }
+            }
+        } else {
+            const bool sound = it.kind == "volume", light = it.kind == "brightness";
+            if (sound && act.volBefore < 0 && w->volume) act.volBefore = w->volume();
+            if (light && act.lightBefore < 0 && w->brightness) act.lightBefore = w->brightness();
+            const pc::Task t = ctx.tasks.propose(itemAction(it.kind), it.target, input, false, false, true, true);
+            if (t.status == pc::Status::Pending) { ctx.tasks.cancel(t.id); why = "확인이 필요해져서 하지 않았어."; }
+            else { ok = t.status == pc::Status::Succeeded; why = t.why.substr(0, t.why.find('\n')); }
+            if (ok && sound && w->volume) act.volSet = w->volume();
+            if (ok && light && w->brightness) act.lightSet = w->brightness();
+        }
+        did += ok ? 1 : 0;
+        if (!ok) missed.push_back(it.kind == "launch" || it.kind.rfind("open.", 0) == 0 ? it.target : itemText(it));
+        lines.push_back((ok ? "✓ " : "✗ ") + itemText(it) + (why.empty() ? "" : " — " + why));
+    }
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        for (auto x = ctx.active.begin(); x != ctx.active.end();)  // 같은 묶음을 다시 시작하면 처음 값은 앞의 것을 둔다
+            if (bundles::key(x->name) == bundles::key(b.name)) { if (act.volBefore >= 0 && x->volBefore >= 0) act.volBefore = x->volBefore; if (act.lightBefore >= 0 && x->lightBefore >= 0) act.lightBefore = x->lightBefore; if (x->timer) ctx.waits.cancel(x->timer); x = ctx.active.erase(x); } else ++x;
+        ctx.active.push_back(act);
+    }
+    std::string said = did == tried ? "'" + b.name + "' 묶음 " + std::to_string(tried) + "개를 다 했어." : std::to_string(tried) + "개 중 " + std::to_string(did) + "개 했어.";
+    if (!missed.empty()) { std::string names; for (size_t i = 0; i < missed.size(); ++i) names += (i ? ", " : "") + missed[i]; said += " " + say::eun(names) + " 못 했어."; }
+    if (!skip.empty()) said += " 뺀 " + std::to_string(skip.size()) + "개는 하지 않았어.";
+    std::string shown;
+    for (const auto& l : lines) shown += (shown.empty() ? "" : "\n") + l;
+    return tell(provider, ctx, ticket, asked, said, shown, shown, {}, after);
+}
+// 실행 전 전체 검사(§3-1). 못 하는 항목이 있으면 시작하기 전에 알리고 빼고 할지 묻는다
+inline ChatResult bundleStart(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const bundles::Bundle& b) {
+    std::vector<size_t> bad; std::string list;
+    for (size_t i = 0; i < b.items.size(); ++i) {
+        const bundles::Item& it = b.items[i];
+        std::string why;
+        if (it.kind == "timer") { if (!ctx.waitPc) why = "이 실행에서는 타이머를 쓸 수 없어."; }
+        else if (!ctx.tasks.supports(pc::actionOf(itemAction(it.kind)))) why = "이 PC에서 못 해.";
+        else if (it.kind == "launch") {
+            const pc::Found open = ctx.tasks.look(pc::Action::Focus, it.target);
+            if (open.fail == pc::Failure::NoPermission) why = "관리자 권한으로 실행 중인 창이라 옮길 수 없어.";
+            else if (open.fail != pc::Failure::None || open.items.empty()) { const pc::Found f = ctx.tasks.look(pc::Action::Launch, it.target); if (f.fail != pc::Failure::None || f.items.empty()) why = f.why.empty() ? "앱을 찾지 못했어." : f.why.substr(0, f.why.find('\n')); }
+        } else if (it.kind == "open.folder" || it.kind == "open.file") {
+            const pc::Found f = ctx.tasks.look(pc::actionOf(it.kind), it.target);
+            if (f.fail != pc::Failure::None || f.items.empty()) why = f.why.empty() ? "찾지 못했어." : f.why.substr(0, f.why.find('\n'));
+        }
+        if (!why.empty()) { bad.push_back(i); list += (list.empty() ? "" : "\n") + std::to_string(i + 1) + ". " + itemText(it) + " — " + why; }
+    }
+    if (bad.empty()) return bundleGo(provider, ctx, ticket, asked, b, {}, false);
+    if (bad.size() == b.items.size()) return tell(provider, ctx, ticket, asked, "'" + b.name + "' 묶음은 지금 하나도 할 수 없어서 시작하지 않았어.", list, list);
+    pc::Task g = ctx.tasks.hold("묶음 빼고 하기", "", {pc::Target{std::to_string(bad.size()) + "개 빼고 '" + b.name + "' 시작", "", "", 0, 0}}, asked);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.bundleAsk = CommandContext::BundleAsk{g.id, CommandContext::BundleAsk::Skip, b, bad, false}; }
+    return tell(provider, ctx, ticket, asked, std::to_string(b.items.size()) + "개 중 " + std::to_string(bad.size()) + "개는 지금 할 수 없어. 빼고 할까? 아직 아무것도 하지 않았어.", list + "\n" + pc::resultText(g), list, pendingJson(g));
+}
+inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket) {
+    if (!ctx.bundlePc) return std::nullopt;
+    const std::string asked = "." + body;
+    if (const std::optional<bundles::Bundle> b = ctx.bundles.find(route.name)) {
+        if (route.end) { const std::string s = bundleEnd(ctx, b->name, false); return tell(provider, ctx, ticket, asked, s.substr(0, s.find('\n')), s, s); }
+        return bundleStart(provider, ctx, ticket, asked, *b);
+    }
+    if (route.end) {  // 실행 중인 묶음은 지운 뒤에도 끝낼 수 있다
+        bool on = false;
+        { std::lock_guard<std::mutex> lk(ctx.mu); for (const auto& a : ctx.active) on = on || bundles::key(a.name) == route.name; }
+        if (on) { const std::string s = bundleEnd(ctx, route.name, false); return tell(provider, ctx, ticket, asked, s.substr(0, s.find('\n')), s, s); }
+    }
+    if (!route.mode || route.end || bundles::reserved(route.name)) return std::nullopt;
+    pc::Task g = ctx.tasks.hold("묶음 만들기", "", {pc::Target{"지금 열린 창으로 '" + route.name + "' 만들기", "", "", 0, 0}}, asked);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.bundleAsk = CommandContext::BundleAsk{g.id, CommandContext::BundleAsk::Capture, bundles::Bundle{route.name, {}}, {}, false}; }
+    return tell(provider, ctx, ticket, asked, "아직 없는 묶음이야. 지금 열린 창으로 만들까?", pc::resultText(g), pc::resultText(g), pendingJson(g));
+}
+// 끝내기: 알리고 볼륨·밝기를 되돌린다. 그사이 사용자가 바꿨으면 그대로 둔다. 창은 닫지 않는다
+inline std::string bundleEnd(CommandContext& ctx, const std::string& name, bool byTimer) {
+    std::optional<CommandContext::Active> a;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        for (auto x = ctx.active.begin(); x != ctx.active.end(); ++x) if (bundles::key(x->name) == bundles::key(name)) { a = *x; ctx.active.erase(x); break; }
+    }
+    if (!a) return "지금 켜져 있는 '" + name + "' 묶음이 없어.";
+    if (a->timer && !byTimer) ctx.waits.cancel(a->timer);
+    const std::shared_ptr<CommandContext::BundlePc> w = ctx.bundlePc;
+    std::string out = "'" + a->name + "' 묶음을 끝냈어. 창은 닫지 않았어.";
+    auto back = [&](const char* what, const char* action, int before, int set, const std::function<int()>& read) {
+        if (set < 0) return;
+        const int now = read ? read() : -1;
+        const std::optional<int> to = bundles::restoreTo(before, set, now);
+        if (!to) { if (now >= 0 && before >= 0 && now != before) out += "\n" + say::eun(what) + " 그사이 바꿔서 그대로 뒀어."; return; }
+        const pc::Task t = ctx.tasks.propose(action, std::to_string(*to), std::string(what) + " " + std::to_string(*to) + " 되돌리기", false, false, true, true);
+        if (t.status == pc::Status::Pending) ctx.tasks.cancel(t.id);
+        out += t.status == pc::Status::Succeeded ? "\n✓ " + say::eul(what) + " " + say::ro(std::to_string(*to)) + " 되돌렸어." : "\n✗ " + say::eul(what) + " 되돌리지 못했어.";
+    };
+    back("볼륨", "volume.set", a->volBefore, a->volSet, w ? w->volume : std::function<int()>());
+    back("밝기", "brightness.set", a->lightBefore, a->lightSet, w ? w->brightness : std::function<int()>());
+    return out;
+}
+inline std::optional<ChatResult> bundleAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    std::optional<CommandContext::BundleAsk> a;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (!ctx.bundleAsk || ctx.bundleAsk->gate != t.id || t.already || t.status == pc::Status::Pending) return std::nullopt;
+        a.swap(ctx.bundleAsk);
+    }
+    const unsigned ticket = ctx.dub.cancel();
+    const char* pressed = t.status == pc::Status::Cancelled ? kCancelled : kPressed;
+    if (t.status != pc::Status::Succeeded) return tell(provider, ctx, ticket, pressed, t.status == pc::Status::Expired ? "승인 시간이 지나서 아무것도 하지 않았어." : "알겠어, 아무것도 하지 않았어.", pc::resultText(t), pc::resultText(t), {}, true);
+    if (a->kind == CommandContext::BundleAsk::Skip) return bundleGo(provider, ctx, ticket, pressed, a->b, a->skip, true);
+    if (a->kind == CommandContext::BundleAsk::Capture) return captureBundle(provider, ctx, ticket, pressed, a->b.name, {}, true);
+    std::string why;
+    if (!ctx.bundles.put(a->b, why)) return tell(provider, ctx, ticket, pressed, why, {}, {}, {}, true);
+    return tell(provider, ctx, ticket, pressed, "'" + a->b.name + "' 묶음을 저장했어. 이제 `." + a->b.name + " 시작`이라고 하면 묻지 않고 할게.", {}, {}, {}, true);
 }
