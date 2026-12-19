@@ -204,8 +204,26 @@ inline std::string label(const Ref& r) { return "[" + std::to_string(r.first) + 
 inline std::string materialText(const std::vector<Para>& ps) { std::string s; for (const Para& p : ps) s += label({p.page, p.no}) + " " + p.text + "\n"; return s; }
 inline std::map<Ref, std::string> givenMap(const std::vector<Para>& ps) { std::map<Ref, std::string> m; for (const Para& p : ps) m[{p.page, p.no}] = p.text; return m; }
 
+// 위키백과 글의 각주 번호([1], [주 2], [a], [note 3])와 [편집] 표시를 뺀다
+inline std::string stripWikiMarks(const std::string& t) {
+    std::string out;
+    for (size_t i = 0; i < t.size();) {
+        const size_t close = t[i] == '[' ? t.find(']', i) : std::string::npos;
+        if (close != std::string::npos && close - i <= 24) {
+            const std::string in = t.substr(i + 1, close - i - 1);
+            const bool digits = !in.empty() && in.find_first_not_of("0123456789") == std::string::npos;
+            const bool letters = !in.empty() && in.size() <= 2 && std::all_of(in.begin(), in.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+            const bool word = in == "편집" || in == "원본 편집" || in == "edit" || in == "출처 필요" || in == "citation needed" || in.rfind("주 ", 0) == 0 || in.rfind("note ", 0) == 0;
+            if (digits || letters || word) { i = close + 1; continue; }
+        }
+        if (t[i] == ' ' && !out.empty() && out.back() == ' ') { ++i; continue; }
+        out += t[i++];
+    }
+    return trim(out);
+}
+
 // ---- 모델의 나누기 답(§4-4 1) ----
-struct Plan { std::string topic; bool table = false; std::vector<std::string> items, queries; std::string error; int made = 0; };  // made: 앱이 만든 검색어 수
+struct Plan { std::string topic; bool table = false; std::vector<std::string> items, queries; std::string error, subject; int made = 0; };  // made: 앱이 만든 검색어 수. subject: 정리 글의 대상 이름(위키백과 글)
 inline std::vector<std::string> cells(const std::string& line) {
     std::vector<std::string> out; size_t p = 0;
     for (;;) { const size_t e = line.find('|', p); out.push_back(trim(line.substr(p, e == std::string::npos ? std::string::npos : e - p))); if (e == std::string::npos) break; p = e + 1; }
@@ -229,6 +247,9 @@ inline std::string unlist(std::string s) {  // "- a", "* a", "1. a", "2) a"의 �
 // "주제:", "꼴: 비교표|정리 글", "항목: a | b"(비교표일 때, 2~5개), 검색어 2~3개(100바이트 이하).
 // 검색어(v3): <검색어>…</검색어> 꼬리표가 있으면 꼬리표만 읽는다. 없으면 "검색어:" 줄과 그 아래 머리 없는 줄을 읽는다.
 // 그래도 둘보다 적으면 주제, 항목 이름을 이은 것, 항목 이름 차례로 앱이 채운다(호출 0)
+inline Plan parsePlan(const std::string& reply);
+// 위키백과에서 읽을 이름: 비교표는 항목 이름, 정리 글은 대상 이름(없으면 주제)
+inline std::vector<std::string> wikiNames(const Plan& p) { return p.table ? p.items : std::vector<std::string>{p.subject.empty() ? p.topic : p.subject}; }
 inline Plan parsePlan(const std::string& reply) {
     Plan p; bool form = false, tagged = false;
     for (size_t a = reply.find("<검색어>"); a != std::string::npos; a = reply.find("<검색어>", a)) {
@@ -246,12 +267,13 @@ inline Plan parsePlan(const std::string& reply) {
         std::string v;
         const bool wasUnder = underQuery; underQuery = false;
         if (field("주제:", v)) { if (p.topic.empty()) p.topic = v; }
+        else if (field("이름:", v)) { if (p.subject.empty() && v.size() <= 100) p.subject = unquote(v); }
         else if (field("꼴:", v)) { if (v == "비교표") { p.table = true; form = true; } else if (v == "정리 글") { p.table = false; form = true; } }
         else if (field("항목:", v)) { if (p.items.empty()) for (const std::string& c : cells(v)) if (!c.empty() && p.items.size() < kMaxItems) p.items.push_back(c); }
         else if (field("검색어:", v)) { if (!tagged) addQuery(p, v); underQuery = true; }
         else if (wasUnder && !line.empty() && !headLine(line) && line.find_first_not_of("-=") != std::string::npos) { if (!tagged) addQuery(p, unlist(line)); underQuery = true; }
     }
-    if (!p.table) p.items.clear();
+    if (!p.table) p.items.clear(); else p.subject.clear();
     if (p.queries.size() < kMinQueries && !p.topic.empty()) {
         std::string joined; for (const auto& it : p.items) joined += (joined.empty() ? "" : " ") + it;
         std::vector<std::string> cand = {p.topic, joined}; cand.insert(cand.end(), p.items.begin(), p.items.end());

@@ -49,6 +49,8 @@ inline bool internalIp(const std::string& ip) {
 }
 inline std::vector<std::string> resolveAll(const std::string& host) {
     std::vector<std::string> out;
+    static const bool started = [] { WSADATA w{}; return WSAStartup(MAKEWORD(2, 2), &w) == 0; }();  // getaddrinfo 앞에 한 번(다른 곳이 먼저 열지 않았을 때)
+    if (!started) return out;
     addrinfo hints{}; hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
     addrinfo* res = nullptr;
     if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0) return out;
@@ -191,8 +193,18 @@ inline std::string wall(int status, const std::string& body, size_t textChars) {
     if (status < 200 || status >= 300) return "HTTP " + std::to_string(status);
     const std::string lo = research::lowerAscii(body.substr(0, 200000));
     const bool shortPage = textChars < 3000;
-    for (const char* k : {"captcha", "cf-chl", "verify you are human", "are you a robot", "unusual traffic", "로봇이 아닙니다", "자동입력 방지"})
-        if (shortPage && lo.find(k) != std::string::npos) return "로봇 확인";
+    // 스크립트 안의 낱말은 보지 않는다(위키백과는 모든 페이지의 설정에 captcha 가 있다). Cloudflare 확인 표시만은 스크립트 안도 본다
+    std::string shown;
+    for (size_t a = 0; a < lo.size();) {
+        const size_t s0 = lo.find("<script", a);
+        shown += lo.substr(a, s0 == std::string::npos ? std::string::npos : s0 - a);
+        if (s0 == std::string::npos) break;
+        const size_t e = lo.find("</script", s0); if (e == std::string::npos) break;
+        a = e + 8;
+    }
+    for (const char* k : {"cf-chl", "_cf_chl"}) if (shortPage && lo.find(k) != std::string::npos) return "로봇 확인";
+    for (const char* k : {"captcha", "verify you are human", "are you a robot", "unusual traffic", "로봇이 아닙니다", "자동입력 방지"})
+        if (shortPage && shown.find(k) != std::string::npos) return "로봇 확인";
     for (const char* k : {"type=\"password\"", "type='password'", "type=password"})
         if (shortPage && lo.find(k) != std::string::npos) return "로그인이 필요함";
     return "";
@@ -211,7 +223,7 @@ inline UINT codePage(const std::string& body) {
 }
 
 // ---- 읽기 ----
-struct Page { std::string url, at, why; std::vector<std::string> paras; bool pdf = false; long long ms = 0; };  // why 가 비면 읽었다. at: 넘겨주기 뒤의 주소
+struct Page { std::string url, at, why; std::vector<std::string> paras; bool pdf = false; long long ms = 0; std::string title, link; };  // title·link: 위키백과 글의 제목과 영어판 주소  // why 가 비면 읽었다. at: 넘겨주기 뒤의 주소
 inline long long left(Clock::time_point end) { return std::chrono::duration_cast<std::chrono::milliseconds>(end - Clock::now()).count(); }
 inline HttpResponse getOnce(const Url& u, long long ms, size_t maxBytes) {
     WinHttpTransport::Target t; t.host = files::wide(u.host); t.port = u.port; t.path = files::wide(u.path); t.secure = u.secure;
@@ -258,7 +270,9 @@ inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_
         url = join(url, g.r.location);
     }
 }
-inline Page read(const std::string& url, const Policy& p, Clock::time_point allEnd, Robots& robots) {
+// look: HTML 을 받은 뒤 더 볼 것(위키백과의 제목·동음이의). 이유를 돌려주면 그 페이지는 쓰지 않는다
+using Look = std::function<std::string(const std::string& html, Page& pg)>;
+inline Page read(const std::string& url, const Policy& p, Clock::time_point allEnd, Robots& robots, const Look& look = {}) {
     const auto t0 = Clock::now();
     const Clock::time_point end = (std::min)(allEnd, t0 + std::chrono::milliseconds(p.pageMs));
     Page pg; pg.url = url;
@@ -277,6 +291,7 @@ inline Page read(const std::string& url, const Policy& p, Clock::time_point allE
         while (a < t.text.size()) { size_t e = t.text.find('\n', a); if (e == std::string::npos) e = t.text.size(); blocks.push_back(research::plainText(t.text.substr(a, e - a))); a = e + 1; }
     } else {
         if (const UINT cp = codePage(body); cp != CP_UTF8) { bool ok = false; std::string u8 = docs::fromCode(cp, body.data(), body.size(), ok); if (ok) body.swap(u8); }
+        if (look && g.r.status >= 200 && g.r.status < 300) if (const std::string w = look(body, pg); !w.empty()) { SecureZeroMemory(body.data(), body.size()); return done(w); }
         blocks = research::htmlBlocks(body);
     }
     pg.paras = research::paragraphs(blocks);
@@ -292,6 +307,95 @@ inline std::vector<Page> readAll(const std::vector<std::string>& urls, const Pol
     for (size_t i = 0; i < urls.size(); ++i) ts.emplace_back([&, i] { out[i] = read(urls[i], p, allEnd, robots); });
     for (std::thread& t : ts) t.join();
     return out;
+}
+
+// ---- 위키백과(v4): API·위키백과 안의 검색 없이 /wiki/<이름> 글 페이지만 읽는다 ----
+constexpr size_t kMaxWiki = 10;  // 항목당 2편(한국어판·영어판), 모두 10편
+struct Wiki { std::string ko = "https://ko.wikipedia.org", en = "https://en.wikipedia.org"; };
+inline std::string wikiPath(const std::string& name) {  // 빈칸은 '_', 나머지는 퍼센트 부호
+    static const char* hex = "0123456789ABCDEF";
+    std::string out = "/wiki/";
+    for (unsigned char c : research::trim(name)) {
+        if (c == ' ') out += '_';
+        else if (research::isAlpha(static_cast<char>(c)) || research::isDigit(static_cast<char>(c)) || c == '-' || c == '_' || c == '.' || c == '~') out += static_cast<char>(c);
+        else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
+    }
+    return out;
+}
+inline std::string wikiTitle(const std::string& html) {
+    const std::string lo = research::lowerAscii(html.substr(0, 20000));
+    const size_t a = lo.find("<title>"), b = a == std::string::npos ? a : lo.find("</title>", a);
+    if (b == std::string::npos) return "";
+    std::string t = research::plainText(html.substr(a + 7, b - a - 7));
+    if (const size_t dash = t.rfind(" - "); dash != std::string::npos) t.resize(dash);
+    return research::trim(t);
+}
+inline std::string nameKey(const std::string& s) { std::string k; for (char c : research::lowerAscii(s)) if (c != ' ' && c != '_') k += c; return k; }
+// 이름이 맞는 글: 제목에 이름이 그대로 들어 있다(대소문자·빈칸은 가리지 않음). "에베레스트" → "에베레스트산"
+inline bool nameMatch(const std::string& title, const std::string& name) { const std::string t = nameKey(title), n = nameKey(name); return !n.empty() && t.find(n) != std::string::npos; }
+inline bool wikiDisambig(const std::string& html) {
+    if (html.find("disambigbox") != std::string::npos) return true;
+    const size_t c = html.find("\"wgCategories\":["), e = c == std::string::npos ? c : html.find(']', c);
+    if (e == std::string::npos) return false;
+    const std::string cats = research::lowerAscii(html.substr(c, e - c));
+    return cats.find("동음이의어 문서") != std::string::npos || cats.find("disambiguation pages") != std::string::npos;
+}
+// 그 글의 영어판 링크(interlanguage-link-target, hreflang="en"). en/wiki/ 아래가 아니면 없는 것으로 본다
+inline std::string wikiEnLink(const std::string& html, const std::string& enBase) {
+    for (size_t a = html.find("<a "); a != std::string::npos; a = html.find("<a ", a + 3)) {
+        const size_t e = html.find('>', a); if (e == std::string::npos) break;
+        const std::string tag = html.substr(a, e - a);
+        if (tag.find("hreflang=\"en\"") == std::string::npos || tag.find("interlanguage-link-target") == std::string::npos) continue;
+        const size_t h = tag.find("href=\""); if (h == std::string::npos) continue;
+        const size_t q = tag.find('"', h + 6); if (q == std::string::npos) continue;
+        const std::string href = research::plainText(tag.substr(h + 6, q - h - 6));
+        return href.rfind(enBase + "/wiki/", 0) == 0 ? href : "";
+    }
+    return "";
+}
+struct WikiResult { std::vector<Page> pages; std::vector<std::pair<std::string, std::string>> skipped; };  // 쓰지 않은 주소와 이유
+inline WikiResult readWiki(const std::vector<std::string>& names, const Policy& p, Clock::time_point end, const Wiki& w = {}) {
+    std::vector<std::string> ns;
+    for (const std::string& n : names) if (!research::trim(n).empty() && ns.size() < kMaxWiki / 2 && std::find(ns.begin(), ns.end(), research::trim(n)) == ns.end()) ns.push_back(research::trim(n));
+    Robots robots;
+    auto many = [&](const std::vector<std::string>& urls, const std::vector<Look>& looks) {
+        std::vector<Page> out(urls.size()); std::vector<std::thread> ts;
+        for (size_t i = 0; i < urls.size(); ++i) ts.emplace_back([&, i] { out[i] = read(urls[i], p, end, robots, looks[i]); });
+        for (std::thread& t : ts) t.join();
+        for (Page& pg : out) { if (pg.why == "HTTP 404") pg.why = "글이 없음"; for (std::string& s : pg.paras) s = research::stripWikiMarks(s); }
+        return out;
+    };
+    std::vector<std::string> koUrls; std::vector<Look> koLooks;
+    for (const std::string& n : ns) {
+        koUrls.push_back(w.ko + wikiPath(n));
+        koLooks.push_back([n, &w](const std::string& html, Page& pg) -> std::string {
+            pg.title = wikiTitle(html);
+            if (!nameMatch(pg.title, n)) return "이름이 다른 글";
+            if (wikiDisambig(html)) return "동음이의 안내 페이지";
+            pg.link = wikiEnLink(html, w.en);
+            return "";
+        });
+    }
+    const std::vector<Page> ko = many(koUrls, koLooks);
+    std::vector<std::string> enUrls; std::vector<Look> enLooks;  // 영어판은 같은 글이라 이름을 다시 보지 않고 동음이의만 본다
+    for (const Page& k : ko) if (k.why.empty() && !k.link.empty()) {
+        enUrls.push_back(k.link);
+        enLooks.push_back([](const std::string& html, Page& pg) -> std::string { pg.title = wikiTitle(html); return wikiDisambig(html) ? "동음이의 안내 페이지" : ""; });
+    }
+    const std::vector<Page> en = many(enUrls, enLooks);
+    WikiResult r; size_t ei = 0;
+    auto take = [&](const Page& pg, const std::string& key) {
+        if (!pg.why.empty()) r.skipped.push_back({key, pg.why});
+        else if (r.pages.size() >= kMaxWiki) r.skipped.push_back({key, "10편 넘음"});
+        else r.pages.push_back(pg);
+    };
+    for (const Page& k : ko) {
+        take(k, k.url);
+        if (!k.why.empty()) continue;
+        if (k.link.empty()) { r.skipped.push_back({k.url, "영어판 링크 없음"}); continue; }
+        const Page& e = en[ei++]; take(e, e.url);
+    }
+    return r;
 }
 
 }  // namespace web

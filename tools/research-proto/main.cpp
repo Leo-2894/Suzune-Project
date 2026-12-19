@@ -1,6 +1,7 @@
-// 조사 문서 시제품 v2(Issue #142 4-0, 명세 §4-4 v2). 머지하지 않는 측정 도구다. 흐름·판정·실행 방법은 README.md.
+// 조사 문서 시제품 v4(Issue #142 4-0b, 명세 §4-4 v4). 머지하지 않는 측정 도구다. 흐름·판정·실행 방법은 README.md.
 // 쓰기: research_proto --check
 //       research_proto --topics=<tsv> --out=<git 제외 폴더> --budget=N [--only=번호]
+//       research_proto --wiki=이름|이름  (위키백과 글 페이지만 읽어 본다, 호출 0)
 //       research_proto --replay=<결과 폴더>/<번호> [--topics=<tsv> --only=번호]  (저장한 답으로 확인만 다시, 호출 0)
 // 만든 HTML 은 --out 아래에만 쓰고 열지 않는다. 모델에 보낸 글·받은 글·읽은 문단도 --out 아래에만 둔다.
 #include "fetch.hpp"
@@ -24,6 +25,7 @@ constexpr const char* kPlanNote =
     "주제: 조사할 것 한 줄\n"
     "꼴: 비교표 또는 정리 글 (여러 대상을 같은 기준으로 견주면 비교표)\n"
     "항목: 대상1 | 대상2 (비교표일 때만. 2~5개, 부탁에 나온 이름 그대로)\n"
+    "이름: 조사 대상의 이름 하나 (정리 글일 때만. 백과사전 글 제목이 될 이름, 예: 에펠탑)\n"
     "검색어: <검색어>웹 검색어</검색어> <검색어>웹 검색어</검색어> (검색어 2~3개를 하나씩 꼬리표로 감싼다. 서로 다른 면을 찾게 고른다. 비교면 모든 항목과 기준이 찾아지게. 자료가 주로 영어로 된 주제면 영어 검색어를 하나 이상 넣는다)";
 constexpr const char* kWriteCommon =
     "너는 조사 문서를 쓰는 도우미다. 아래 '자료'의 문단에 적힌 내용만으로 쓴다. 자료에 없는 내용은 쓰지 않는다. 네가 원래 아는 내용도 쓰지 않는다.\n"
@@ -54,14 +56,23 @@ static std::vector<Topic> topics(const std::string& tsv) {
     return out;
 }
 
-int main(int argc, char** argv) {
+int main() {
     SetConsoleOutputCP(CP_UTF8);
-    bool check = false; std::string list, outDir, replay; int budget = 0, only = 0;
+    int argc = 0; LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);  // 인자를 UTF-8 로(한글 이름·경로)
+    std::vector<std::string> argv; for (int i = 0; i < argc; ++i) argv.push_back(files::utf8(wargv[i])); LocalFree(wargv);
+    bool check = false; std::string list, outDir, replay, wikiOnly; int budget = 0, only = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i]; auto val = [&](const char* k, std::string& v) { const std::string p = std::string(k) + "="; if (a.rfind(p, 0)) return false; v = a.substr(p.size()); return true; }; std::string b;
-        if (a == "--check") check = true; else if (val("--topics", list) || val("--out", outDir) || val("--replay", replay)) {}
+        if (a == "--check") check = true; else if (val("--topics", list) || val("--out", outDir) || val("--replay", replay) || val("--wiki", wikiOnly)) {}
         else if (val("--budget", b)) budget = std::atoi(b.c_str()); else if (val("--only", b)) only = std::atoi(b.c_str());
         else { std::printf("모르는 인자: %s\n", a.c_str()); return 2; }
+    }
+    if (!wikiOnly.empty()) {  // 위키백과만 읽어 본다(호출 0): --wiki=이름|이름
+        const auto end = Clock::now() + std::chrono::milliseconds(kLimitMs);
+        const web::WikiResult w = web::readWiki(research::cells(wikiOnly), web::Policy{}, end);
+        for (const auto& pg : w.pages) std::printf("읽음\t%s\t%s\t문단 %zu\t%lldms\n", pg.url.c_str(), pg.title.c_str(), pg.paras.size(), pg.ms);
+        for (const auto& [u, y] : w.skipped) std::printf("안 씀\t%s\t%s\n", u.c_str(), y.c_str());
+        return 0;
     }
     if (!replay.empty()) {  // 저장한 문단과 쓰기 답으로 앱의 확인만 다시 한다(호출 0). 확인 규칙을 고친 뒤 견주는 데 쓴다
         const fs::path rd = fs::u8path(replay);
@@ -116,7 +127,7 @@ int main(int argc, char** argv) {
     const bool fresh = !fs::exists(resultFile, ec);
     std::ofstream res(resultFile, std::ios::binary | std::ios::app), use(usageFile, std::ios::binary | std::ios::app);
     if (fresh) {
-        res << "번호\t정한 꼴\t성공\t원인\t사실(출처 있는 곳)\t사실(모든 곳)\t필요\t못 들어간 사실\t읽은 페이지\t못 연 페이지\t준 문단\t없는 번호(앱이 지움)\t맞지 않은 번호(앱이 뗌)\t앱이 단 번호\t출처 있는 칸·문장\t출처 없는 칸·문장\t못 찾음 칸\t남은 출처\t호출\t페이지 읽기 ms\t전체 ms\t파일\n";
+        res << "번호\t정한 꼴\t성공\t원인\t사실(출처 있는 곳)\t사실(모든 곳)\t필요\t못 들어간 사실\t읽은 페이지\t못 연 페이지\t준 문단\t없는 번호(앱이 지움)\t맞지 않은 번호(앱이 뗌)\t앱이 단 번호\t출처 있는 칸·문장\t출처 없는 칸·문장\t못 찾음 칸\t남은 출처\t호출\t페이지 읽기 ms\t전체 ms\t파일\t위키백과 읽음\t위키백과 안 씀(이유별)\t앱이 만든 검색어\n";
         use << "번호\t단계\t웹 검색\t입력 토큰\t출력 토큰\tms\t성공\n";
     }
     std::time_t now = std::time(nullptr); std::tm l{}; localtime_s(&l, &now); char date[16]; std::strftime(date, sizeof(date), "%Y-%m-%d", &l);
@@ -145,6 +156,7 @@ int main(int argc, char** argv) {
             save(dir / "1-plan-reply-2.txt", q.ok ? q.text : "실패: " + q.text);
             if (q.ok) plan = research::parsePlan(q.text);
         }
+        size_t wikiRead = 0; std::map<std::string, int> wikiSkip;
         std::vector<web::Page> pages; std::vector<std::string> urls; std::vector<research::Para> given; long long readMs = 0;
         research::Doc d; std::string file, say; std::vector<research::Source> sources; std::vector<research::Failed> failed; std::vector<std::string> readOk;
         if (!q.ok) why = "나누기 호출 실패";
@@ -163,23 +175,31 @@ int main(int argc, char** argv) {
             // 3. 페이지 읽기(호출 0): 8곳, 사이트마다 3곳, 함께 읽는다
             urls = web::pickUrls(found);
             const auto r0 = Clock::now();
+            web::WikiResult wiki;  // 위키백과(v4): 검색 페이지와 함께 읽는다. 호출 0
+            std::thread wt([&] { wiki = web::readWiki(research::wikiNames(plan), web::Policy{}, end); });
             pages = web::readAll(urls, web::Policy{}, end);
+            wt.join();
             readMs = since(r0);
-            std::string pageLog = "번호\t주소\t넘겨받은 주소\t결과\tms\t문단\tPDF\n";
+            const size_t searchPages = pages.size();
+            pages.insert(pages.end(), wiki.pages.begin(), wiki.pages.end());
+            wikiRead = wiki.pages.size();
+            for (const auto& [u, y] : wiki.skipped) wikiSkip[y]++;
+            std::string pageLog = "번호\t주소\t넘겨받은 주소\t결과\tms\t문단\tPDF\t위키백과\n";
             std::vector<std::vector<std::string>> paras;
             for (size_t i = 0; i < pages.size(); ++i) {
                 const web::Page& pg = pages[i];
-                pageLog += std::to_string(i + 1) + "\t" + pg.url + "\t" + pg.at + "\t" + (pg.why.empty() ? "읽음" : pg.why) + "\t" + std::to_string(pg.ms) + "\t" + std::to_string(pg.paras.size()) + "\t" + (pg.pdf ? "예" : "아니오") + "\n";
+                pageLog += std::to_string(i + 1) + "\t" + pg.url + "\t" + pg.at + "\t" + (pg.why.empty() ? "읽음" : pg.why) + "\t" + std::to_string(pg.ms) + "\t" + std::to_string(pg.paras.size()) + "\t" + (pg.pdf ? "예" : "아니오") + "\t" + (i < searchPages ? "아니오" : "예") + "\n";
                 paras.push_back(pg.paras);
                 if (pg.why.empty()) readOk.push_back(pg.url); else failed.push_back({pg.url, pg.why});
             }
+            for (const auto& [u, y] : wiki.skipped) pageLog += "-\t" + u + "\t\t" + y + "\t\t0\t아니오\t예(안 씀)\n";
             save(dir / "3-pages.tsv", pageLog);
             // 4. 문단 고르기(호출 0)
             given = research::choose(paras, plan.items, plan.queries);
             const std::string material = research::materialText(given);
             save(dir / "3-material.txt", material);
             const auto givenMap = research::givenMap(given);
-            if (urls.empty()) why = "검색 결과에 출처 주소가 없음";
+            if (urls.empty() && wiki.pages.empty()) why = "검색 결과에 출처 주소가 없고 위키백과 글도 없음";
             else if (given.empty()) why = "고를 문단이 없음(제대로 된 자료를 못 찾았어)";
             else {
                 // 5. 쓰기(호출 1, 형식 오류면 남은 몫이 있을 때 한 번 더)
@@ -256,7 +276,8 @@ int main(int argc, char** argv) {
         const bool ok = why.empty();
         res << t.no << '\t' << (plan.error.empty() && !plan.topic.empty() ? (plan.table ? "표" : "글") : "-") << '\t' << (ok ? "성공" : "실패") << '\t' << why << '\t' << strict << '/' << t.facts.size() << '\t' << loose << '/' << t.facts.size()
             << '\t' << research::needed(t.facts.size()) << '\t' << missed << '\t' << readOk.size() << '\t' << failed.size() << '\t' << given.size() << '\t' << d.dropped << '\t' << mismatch << '\t' << autoN
-            << '\t' << sourcedN << '\t' << unsourced << '\t' << notFound << '\t' << sources.size() << '\t' << calls << '\t' << readMs << '\t' << ms << '\t' << (file.empty() ? "-" : std::to_string(t.no) + "/docs/" + file) << '\n' << std::flush;
+            << '\t' << sourcedN << '\t' << unsourced << '\t' << notFound << '\t' << sources.size() << '\t' << calls << '\t' << readMs << '\t' << ms << '\t' << (file.empty() ? "-" : std::to_string(t.no) + "/docs/" + file)
+            << '\t' << wikiRead << '\t' << [&] { std::string w; for (const auto& [y, n] : wikiSkip) w += (w.empty() ? "" : ", ") + y + " " + std::to_string(n); return w.empty() ? std::string("-") : w; }() << '\t' << plan.made << '\n' << std::flush;
         std::printf("주제 %d: %s %s (사실 %zu/%zu, 읽은 페이지 %zu, 못 연 페이지 %zu, 호출 %d, %lldms, 누적 %d/%d)\n", t.no, ok ? "성공" : "실패", why.c_str(), strict, t.facts.size(), readOk.size(), failed.size(), calls, ms, used, budget);
     }
     return 0;

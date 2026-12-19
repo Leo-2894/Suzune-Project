@@ -264,6 +264,11 @@ static void planQueries() {
     CHECK(p.error.empty() && p.made == 2); SAME(qs(p), "[세 산 비교][에베레스트 K2]");
     p = research::parsePlan("주제: 광합성\n꼴: 정리 글\n검색어: 광합성");  // 주제와 같은 검색어 하나뿐인 정리 글: 만들 것이 없다
     CHECK(p.error == "검색어가 둘보다 적다");
+    // 위키백과에서 읽을 이름: 비교표는 항목, 정리 글은 "이름:" 줄(없으면 주제)
+    p = research::parsePlan("주제: 에펠탑의 역사\n꼴: 정리 글\n이름: 에펠탑\n검색어: a\n검색어: b");
+    CHECK(research::wikiNames(p) == std::vector<std::string>{"에펠탑"});
+    CHECK(research::wikiNames(research::parsePlan("주제: 광합성\n꼴: 정리 글\n검색어: a\n검색어: b")) == std::vector<std::string>{"광합성"});
+    CHECK((research::wikiNames(research::parsePlan("주제: t\n꼴: 비교표\n이름: x\n항목: a | b\n검색어: a\n검색어: b")) == std::vector<std::string>{"a", "b"}));
     p = research::parsePlan("주제: " + std::string(120, 'x') + "\n꼴: 정리 글\n검색어: a");  // 만든 검색어도 100바이트 안
     CHECK(p.error.empty() && p.queries.size() == 2 && p.queries[1].size() <= 100);
 }
@@ -419,6 +424,9 @@ static void pages() {
     // 로그인·로봇 확인 페이지
     SAME(get("/login").why, "로그인이 필요함");
     SAME(get("/captcha").why, "로봇 확인");
+    // 스크립트 설정에만 captcha 가 든 짧은 글(위키백과의 모든 페이지)은 로봇 확인이 아니다. Cloudflare 확인 표시(cf-chl)는 스크립트 안이어도 본다
+    CHECK(web::wall(200, "<html><head><script>RLCONF={\"wgConfirmEditHCaptchaSiteKey\":\"x\"};</script></head><body><p>K2 is a mountain.</p></body></html>", 20).empty());
+    CHECK(web::wall(200, "<html><head><script>window._cf_chl_opt={};</script></head><body><p>Just a moment.</p></body></html>", 20) == "로봇 확인");
     SAME(get("/password").why, "로그인이 필요함");
     SAME(get("/pdf").why, "PDF를 못 읽음");
     // 글자 코드
@@ -429,6 +437,74 @@ static void pages() {
       const std::vector<web::Page> all = web::readAll({f.base() + "/slow", f.base() + "/slow?2", f.base() + "/slow?3", f.base() + "/page"}, p, t0 + std::chrono::milliseconds(1200));
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(web::Clock::now() - t0).count();
       CHECK(ms < 2200 && all.size() == 4 && all[0].why == "시간 초과" && all[3].why.empty()); }
+}
+
+// 확인 질문(v4): 위키백과는 /wiki/<이름> 글 페이지만 읽고, 이름이 다른 글, 동음이의 안내 페이지, robots 가 막은 주소는 쓰지 않는다
+static std::string wikiHtml(const std::string& title, const std::string& body, const std::string& enHref = "", bool disambig = false) {
+    std::string h = "<html><head><title>" + title + " - 위키백과, 우리 모두의 백과사전</title></head><body>";
+    if (disambig) h += "<div id=\"disambigbox\" class=\"dmbox\"></div>";
+    h += "<h2>개요<span class=\"mw-editsection\"><span class=\"mw-editsection-bracket\">[</span><a href=\"/w/index.php?action=edit\">편집</a><span class=\"mw-editsection-bracket\">]</span></span></h2>";
+    h += "<p>" + body + "</p>";
+    if (!enHref.empty()) h += "<nav><ul><li><a href=\"" + enHref + "\" title=\"x – 영어\" lang=\"en\" hreflang=\"en\" class=\"interlanguage-link-target\">English</a></li></ul></nav>";
+    h += "<ul><li><a href=\"https://en.wikiquote.org/wiki/X\" hreflang=\"en\">quote</a></li></ul></body></html>";
+    return h;
+}
+static void wikiPages() {
+    // 순수 함수
+    SAME(web::wikiPath("에펠 탑"), "/wiki/%EC%97%90%ED%8E%A0_%ED%83%91");
+    SAME(web::wikiPath("K2 (산)"), "/wiki/K2_%28%EC%82%B0%29");
+    SAME(web::wikiTitle(wikiHtml("에베레스트산", "x")), "에베레스트산");
+    SAME(web::wikiTitle("<title>Mount Everest - Wikipedia</title>"), "Mount Everest");
+    CHECK(web::nameMatch("에베레스트산", "에베레스트") && web::nameMatch("K2 (산)", "k2") && web::nameMatch("Wi-Fi 6", "wi-fi 6"));
+    CHECK(!web::nameMatch("IEEE 802.11ax", "Wi-Fi 6") && !web::nameMatch("에베레스", "에베레스트") && !web::nameMatch("", "a"));
+    CHECK(web::wikiDisambig(wikiHtml("수성 (동음이의)", "x", "", true)));
+    CHECK(web::wikiDisambig("<script>RLCONF={\"wgCategories\":[\"모든 동음이의어 문서\",\"동음이의어 문서\"]}</script>"));
+    CHECK(!web::wikiDisambig(wikiHtml("에펠탑", "탑이다.")));
+    SAME(research::stripWikiMarks("높이는 330m다.[1][주 2][a] 편집 [편집] 끝[note 3]"), "높이는 330m다. 편집 끝");
+    SAME(research::stripWikiMarks("배열 [x, y]와 [1-2]는 그대로"), "배열 [x, y]와 [1-2]는 그대로");
+
+    std::string EN;  // 영어판 링크에 넣을 가짜 서버 주소(서버를 연 뒤 정한다)
+    Fake f([&](const std::string& path) -> Fake::Resp {
+        if (path == "/robots.txt") return ok("User-agent: *\nDisallow: /w/\nDisallow: /api/\nDisallow: /ko/wiki/Blocked\n");
+        if (path == "/ko/wiki/Everest") return ok(wikiHtml("Everest Mountain", "The Everest summit is 8,848.86 m high.[1] It was first climbed in 1953.[2]", EN + "/wiki/Mount_Everest"));
+        if (path == "/en/wiki/Mount_Everest") return ok(wikiHtml("Mount Everest", "Mount Everest is Earth's highest mountain above sea level.[3]"));
+        if (path == "/ko/wiki/Other") return ok(wikiHtml("Something else", "A different article with a long body text."));
+        if (path == "/ko/wiki/Mercury") return ok(wikiHtml("Mercury", "Mercury may mean a planet or an element.", "", true));
+        if (path == "/ko/wiki/Twin") return ok(wikiHtml("Twin peaks", "Twin is a mountain pair in a far land.", EN + "/wiki/Twin_dab"));
+        if (path == "/en/wiki/Twin_dab") return ok(wikiHtml("Twin", "Twin may refer to many things.", "", true));
+        if (path == "/ko/wiki/Foreign") return ok(wikiHtml("Foreign land", "Foreign land is far away from here.", "http://evil.example/wiki/X"));
+        if (path == "/ko/wiki/Blocked") return ok(wikiHtml("Blocked", "Should never be read."));
+        if (path.rfind("/ko/wiki/Ok", 0) == 0) return ok(wikiHtml(path.substr(9) + " page", "Plain article text for testing here.", EN + "/wiki/" + path.substr(9) + "_en"));
+        if (path.rfind("/en/wiki/Ok", 0) == 0) return ok(wikiHtml(path.substr(9), "English article text for testing here."));
+        return status(404);
+    });
+    web::Policy p;
+    p.internal = [](const std::string& ip) { return ip != "127.0.0.1" && web::internalIp(ip); };
+    web::Wiki w; w.ko = f.base() + "/ko"; w.en = f.base() + "/en"; EN = w.en;
+    const auto later = web::Clock::now() + std::chrono::minutes(3);
+    const web::WikiResult r = web::readWiki({"Everest", "Other", "Mercury", "Missing", "Blocked"}, p, later, w), r2 = web::readWiki({"Twin", "Foreign", " ", "Twin"}, p, later, w);
+    auto why = [&](const std::string& url) { for (const auto* x : {&r, &r2}) for (const auto& [u, y] : x->skipped) if (u == url) return y; return std::string("(없음)"); };
+    std::string got; for (const auto* x : {&r, &r2}) { for (const auto& pg : x->pages) got += pg.url.substr(f.base().size()) + " "; got += "| "; }
+    SAME(got, "/ko/wiki/Everest /en/wiki/Mount_Everest | /ko/wiki/Twin /ko/wiki/Foreign | ");
+    SAME(why(w.ko + "/wiki/Other"), "이름이 다른 글");
+    SAME(why(w.ko + "/wiki/Mercury"), "동음이의 안내 페이지");
+    SAME(why(w.ko + "/wiki/Missing"), "글이 없음");
+    SAME(why(w.ko + "/wiki/Blocked"), "robots.txt가 막음");
+    SAME(why(w.en + "/wiki/Twin_dab"), "동음이의 안내 페이지");
+    SAME(why(w.ko + "/wiki/Foreign"), "영어판 링크 없음");  // 다른 사이트의 영어판 링크는 따라가지 않는다
+    SAME(why(w.ko + "/wiki/Other"), "이름이 다른 글");
+    CHECK(!f.asked("/ko/wiki/Blocked") && f.asked("/en/wiki/Twin_dab") && !f.asked("/en/wiki/X"));
+    for (const std::string& q : f.seen()) CHECK(q.rfind("GET /w/", 0) != 0 && q.rfind("GET /api/", 0) != 0);  // API·검색은 부르지 않는다
+    // 문단에서 각주 번호와 [편집]을 뺀다
+    CHECK(!r.pages.empty() && !r.pages[0].paras.empty());
+    if (!r.pages.empty() && !r.pages[0].paras.empty()) { CHECK(r.pages[0].paras.back().find("[1]") == std::string::npos); CHECK(r.pages[0].paras[0].find("편집") == std::string::npos); }
+    // 항목당 2편(한국어판·영어판), 모두 10편까지
+    const web::WikiResult many = web::readWiki({"Ok1", "Ok2", "Ok3", "Ok4", "Ok5", "Ok6"}, p, later, w);
+    SAME(std::to_string(many.pages.size()), "10");
+    CHECK(!f.asked("/ko/wiki/Ok6"));  // 여섯째 항목은 읽지 않는다(항목 5개까지)
+    // 전체 마감을 넘기지 않는다
+    const web::WikiResult late = web::readWiki({"Everest"}, p, web::Clock::now(), w);
+    CHECK(late.pages.empty() && !late.skipped.empty());
 }
 
 int main() {
@@ -442,6 +518,7 @@ int main() {
     addresses();
     robots();
     pages();
+    wikiPages();
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::puts("research_proto_tests ok");
     return 0;
