@@ -121,6 +121,8 @@ int main() {
         CHECK(route("묶음").kind == Route::List && route("묶음 목록").kind == Route::List && route("모드 목록").kind == Route::List);
         r = route("공부 모드 지워 줘");
         CHECK(r.kind == Route::Delete && r.name == "공부");
+        CHECK(route("공부 모드 다시 만들어 줘. 메모장 지우고 계산기만").kind == Route::Make);
+        CHECK(route("공부 묶음 없애 줘").kind == Route::Delete);
         r = route("공부 시작");
         CHECK(r.kind == Route::Named && r.name == "공부" && !r.end && !r.mode);
         r = route("게임 모드");
@@ -270,6 +272,11 @@ int main() {
             CHECK(has(pc.all(pc.say(".묶음")), "게임: 앱 · 디스코드, 볼륨 40") && pc.model.calls == 0);
             ChatResult r = pc.say(".게임 모드 만들어 줘. 디스코드 켜고 볼륨 20", {"name|게임\nlaunch|디스코드\nvolume|20"});
             CHECK(has(pc.all(r), "바꿔 저장") && has(pc.approve(r).text, "저장했어") && pc.ctx.bundles.list().size() == 1 && pc.ctx.bundles.find("게임")->items[1].target == "20");
+            // 만들기·다시 만들기 말 안의 "지우·없애"는 묶음을 지우라는 말이 아니다(R1-1). 저장한 묶음은 승인 전까지 그대로다
+            pc.say(".게임 모드 다시 만들어 줘. 볼륨 지우고 디스코드만", {"name|게임\nlaunch|디스코드"});
+            pc.say(".게임 모드 만들어 줘. 디스코드 켜고 쓸데없는 알림 없애 줘", {"name|게임\nlaunch|디스코드"});
+            pc.say(".게임 묶음 저장해 줘, 볼륨은 삭제하고", {"name|게임\nlaunch|디스코드"});
+            CHECK(pc.ctx.bundles.find("게임") && pc.ctx.bundles.find("게임")->items.size() == 2);
         }
         Pc again(file);
         CHECK(again.ctx.bundles.find("게임") && has(again.say(".게임 끝").text, "켜져 있는 '게임' 묶음이 없어"));

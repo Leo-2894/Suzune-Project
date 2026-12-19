@@ -138,7 +138,8 @@ inline Route route(const std::string& body) {
     for (const char* l : {"묶음", "묶음목록", "묶음보여줘", "묶음뭐있어", "모드목록", "저장한묶음", "저장한모드"}) if (s == l) { r.kind = Route::List; return r; }
     const bool save = has("저장") || has("만들");
     if (save && (has("지금이대로") || has("지금화면") || has("지금상태") || has("열린창") || has("켜진창") || has("이대로"))) { r.kind = Route::Capture; r.name = nameIn(body); return r; }
-    if (named && (has("지워") || has("지우") || has("삭제") || has("없애"))) { r.kind = Route::Delete; r.name = nameIn(body); return r; }
+    // 만들기 말 안의 "지우·없애"(항목을 빼라는 말)는 지우기가 아니다. 저장한 묶음을 묻지 않고 지우므로 만들·저장 말이 없을 때만
+    if (named && !save && (has("지워") || has("지우") || has("삭제") || has("없애"))) { r.kind = Route::Delete; r.name = nameIn(body); return r; }
     if (named && save) { r.kind = Route::Make; return r; }
     std::string rest = s;
     for (const char* t : {"끝내줘", "끝내", "끝났어", "끝", "종료", "그만", "시작해줘", "시작해", "시작", "켜줘", "실행해줘", "실행", "해줘"}) {
