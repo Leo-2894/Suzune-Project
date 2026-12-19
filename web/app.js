@@ -10,6 +10,14 @@ function chatLines(j, who) {
   if (j.notice) out.push(["result", "시스템 안내", j.notice]);
   return out;
 }
+// 긴 목록을 접어 둘 안내 줄(Issue #142 §4-3 폴더 정리의 파일별 목록). "▼ "로 시작하는 줄부터 끝까지를 접는다. 없으면 null
+function foldText(text) {
+  if (typeof text !== "string") return null;
+  const at = text.startsWith("▼ ") ? 0 : text.indexOf("\n▼ ") + 1;
+  if (at === 0 && !text.startsWith("▼ ")) return null;
+  const rest = text.slice(at), cut = rest.indexOf("\n");
+  return { head: text.slice(0, at).replace(/\n$/, ""), label: (cut < 0 ? rest : rest.slice(0, cut)).slice(2), body: cut < 0 ? "" : rest.slice(cut + 1) };
+}
 // 웹 검색 답 아래에 붙일 출처(Issue #121 ④). 검색어 줄과 http(s) 주소 목록이다. 출처·검색어가 없으면 null.
 function sourceBlock(j) {
   const urls = (j.sources || []).filter((u) => typeof u === "string" && /^https?:\/\/\S+$/.test(u));
@@ -21,10 +29,19 @@ function sourceBlock(j) {
 function proactiveLines(j, who) {
   if (!j || !j.ok) return [];
   const out = j.missed ? [["result reminder", "알림", j.missed]] : [];  // 앱이 꺼져 있던 동안 지난 알림(Issue #131 §6)
-  for (const f of j.fired || []) out.push(["result reminder", "알림", f.text]);
+  for (const f of j.fired || []) out.push(["result reminder", f.wait ? "기다리기" : "알림", f.text]);  // 기다렸다가 이어서 하기(Issue #142 §4-1)
   if (j.talk && j.talk.reply) out.push(["assistant", who, j.talk.reply, j.talk.scene]);
   return out;
 }
+// PC 끄기·절전 전 60초 세기(Issue #142 §4-1)의 한 줄. 세는 중이 아니면 빈 글
+function powerText(p) { return p && p.left > 0 ? p.left + "초 뒤 PC를 " + (p.off ? "끌게." : "절전 모드로 할게.") + " 멈추려면 취소를 눌러." : ""; }
+// 할 일 하나(Issue #139 §4-3)에 보일 단추 [보낼 말, 이름]. 아직 물을 때가 아니면 "30분 뒤"는 없고, 답한 것은 되돌리기만 있다.
+function choreButtons(c) {
+  if (c.state !== "open") return [["undo", "되돌리기"]];
+  return c.asked ? [["done", "했어"], ["later", "30분 뒤"], ["skip", "오늘은 안 해"]] : [["done", "했어"], ["skip", "오늘은 안 해"]];
+}
+// 응답 한 건에서 단추를 보일 할 일: 방금 물은 것, 놓친 것과 답에 딸린 것
+function choresOf(j) { return j && j.ok ? (j.fired || []).filter((f) => f.chore).map((f) => f.chore).concat(j.chores || []) : []; }
 // 새 줄이 왔을 때 아래로 내려갈지. 사용자가 직접 위로 올렸을 때만 멈춘다. 그림 칸이 열려 대화 칸이 줄어든 것은 올린 것이 아니다(#131 결정 7726925383 §3-2).
 function follower(log) {
   let on = true;
@@ -43,7 +60,7 @@ function jobWatcher(ask, view, every = 700) {
     stop() { return look("stop", run); },
   };
 }
-if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -76,12 +93,65 @@ typeof document !== "undefined" && (() => {
     const w = document.createElement("span"); w.className = "speaker"; w.textContent = who;
     const t = document.createElement("time"); t.textContent = hhmm();
     head.append(w, t);
-    const p = document.createElement("p"); p.className = "speech"; p.textContent = text;
+    const fold = cls.startsWith("result") ? foldText(text) : null;
+    const p = document.createElement("p"); p.className = "speech"; p.textContent = fold ? fold.head : text;
     d.appendChild(head);
     if (scene) { const s = document.createElement("p"); s.className = "scene"; s.textContent = scene; d.appendChild(s); }  // 모델 글은 글자로만 넣는다
-    d.appendChild(p); log.appendChild(d);
+    if (!fold || fold.head) d.appendChild(p);
+    if (fold) {  // 파일별 목록은 접어 두고 누르면 펼친다
+      const box = document.createElement("details"), sum = document.createElement("summary"), body = document.createElement("p");
+      box.className = "fold"; sum.textContent = fold.label; body.className = "speech"; body.textContent = fold.body;
+      box.append(sum, body); d.appendChild(box);
+    }
+    log.appendChild(d);
     markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
+  }
+
+  // 할 일의 답 단추(Issue #139 §4-3). 누르면 그 줄이 앱이 저장한 결과로 바뀐다. 실패하면 이유를 보이고 단추는 남는다
+  function addChores(list) {
+    if (!list.length) return;
+    const follow = atBottom(), box = document.createElement("div"); box.className = "entry chores";
+    for (const c of list) {
+      const row = document.createElement("div"), text = document.createElement("span"); row.className = "chore"; text.setAttribute("role", "status");
+      const draw = (now, say) => {
+        text.textContent = say; row.replaceChildren(text);
+        for (const [verb, label] of choreButtons(now)) {
+          const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.setAttribute("aria-label", c.text + ": " + label);
+          b.addEventListener("click", async () => {
+            for (const x of row.querySelectorAll("button")) x.disabled = true;  // 두 번 누르지 않는다
+            const j = await talkPost("chore " + verb + " " + c.id + " " + c.at);
+            if (j && j.ok) draw(j.chore, j.say); else draw(now, c.text + " · " + ((j && j.error) || "서버에 연결하지 못했어."));
+            const first = row.querySelector("button"); if (first) first.focus();
+          });
+          row.appendChild(b);
+        }
+      };
+      draw(c, c.text); box.appendChild(row);
+    }
+    log.appendChild(box);
+    if (follow) log.scrollTop = log.scrollHeight; else toBottom.hidden = false;
+  }
+
+  // PC 끄기·절전 세기(Issue #142 §4-1): 한 줄과 취소 단추. 서버가 세고, 화면은 poll 마다 남은 초를 고친다
+  let powerRow = null;
+  function showPower(p) {
+    const text = powerText(p);
+    if (!text) { if (powerRow) { powerRow.remove(); powerRow = null; } return; }
+    if (!powerRow || powerRow.dataset.id !== String(p.id)) {
+      if (powerRow) powerRow.remove();
+      powerRow = document.createElement("div"); powerRow.className = "entry chores"; powerRow.dataset.id = String(p.id);
+      const span = document.createElement("span"), b = document.createElement("button");
+      span.setAttribute("role", "status"); b.type = "button"; b.textContent = "취소"; b.setAttribute("aria-label", "PC 끄기 취소");
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        const j = await talkPost("power-cancel " + p.id);
+        span.textContent = (j && (j.say || j.error)) || "서버에 연결하지 못했어."; b.remove(); powerRow = null;
+      });
+      powerRow.append(span, b); log.appendChild(powerRow);
+      if (atBottom()) log.scrollTop = log.scrollHeight;
+    }
+    powerRow.querySelector("span").textContent = text;
   }
 
   // 출처 목록(Issue #121 ④). 주소를 누르면 서버가 기본 브라우저로 연다(이 창은 앱 밖으로 이동하지 않는다). 서버는 검색 결과로 받은 주소만 연다.
@@ -976,6 +1046,8 @@ typeof document !== "undefined" && (() => {
     polling = false;
     if (!j || j.ok === false) return;
     for (const l of proactiveLines(j, name || "응답")) add(...l);
+    addChores(choresOf(j));
+    showPower(j.power);
     for (const f of j.fired || []) if (f.voice) ringing = ringing.then(() => reminderVoice(f.id)).catch(() => {});
     if (j.talk) { await ringing; setEmotion(j.talk.emotion || ""); if (j.talk.dub) playDub(j.talk.dub); else if (j.talk.dubNote) showDub(j.talk.dubNote, false); }
   }
@@ -1030,6 +1102,7 @@ typeof document !== "undefined" && (() => {
       if (j.dubStop) stopDub();
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       for (const l of chatLines(j, name || "응답")) add(...l);
+      addChores(choresOf(j));
       addSources(j);
       if (j.ok && !j.system && j.reply) setEmotion(j.emotion || "");
       if (j.task) showTask(j.task);

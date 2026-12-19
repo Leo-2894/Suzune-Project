@@ -89,6 +89,10 @@ add_executable(youtube_tests tests/youtube_tests.cpp)  # 작업 틀과 유튜브
 target_link_libraries(youtube_tests PRIVATE ole32 shell32 user32 dwmapi userenv advapi32 normaliz)
 add_test(NAME youtube_tests COMMAND youtube_tests)
 set_tests_properties(youtube_tests PROPERTIES TIMEOUT 90)
+add_executable(docs_tests tests/docs_tests.cpp)  # 문서 찾아서 요약하고 이어 묻기(Issue #139 순서 3). 임시 폴더의 지어낸 문서와 가짜 모델만 쓴다
+target_link_libraries(docs_tests PRIVATE ole32 shell32 user32 dwmapi userenv advapi32 normaliz)
+add_test(NAME docs_tests COMMAND docs_tests)
+set_tests_properties(docs_tests PROPERTIES TIMEOUT 90)
 add_executable(youtube_check EXCLUDE_FROM_ALL tools/youtube-check/main.cpp src/smtc.cpp)  # 실제 브라우저로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/youtube-check/README.md
 target_compile_options(youtube_check PRIVATE /bigobj)
 target_link_libraries(youtube_check PRIVATE powrprof ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz)
@@ -96,12 +100,31 @@ add_executable(anysite_tests tests/anysite_tests.cpp)  # 어느 사이트든 다
 add_executable(anysite_lists EXCLUDE_FROM_ALL tools/anysite/lists.cpp)  # 저장된 화면으로 목록 읽기를 재는 개발용 도구(제품 밖). tools/anysite/README.md
 add_test(NAME anysite_tests COMMAND anysite_tests)
 set_tests_properties(anysite_tests PROPERTIES TIMEOUT 60)
+add_executable(docs_check EXCLUDE_FROM_ALL tools/docs-check/main.cpp)  # 지어낸 문서와 실제 모델로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/docs-check/README.md
+target_compile_options(docs_check PRIVATE /bigobj)
+target_link_libraries(docs_check PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv crypt32 normaliz)
 add_executable(standby_tests tests/standby_tests.cpp)  # 호출 대기(Issue #126 범위 2). 합성한 소리와 가짜 받아쓰기만 쓴다
 add_test(NAME standby_tests COMMAND standby_tests)
 add_executable(proactive_tests tests/proactive_tests.cpp)  # 먼저 말 걸기(Issue #126 범위 3). 시계를 흉내 낸 값만 쓴다
 add_test(NAME proactive_tests COMMAND proactive_tests)
 add_executable(alarm_tests tests/alarm_tests.cpp)  # 저장되는 알림(Issue #131 §6). 흉내 낸 시계와 임시 폴더만 쓴다(실제 알림 파일을 건드리지 않는다)
 add_test(NAME alarm_tests COMMAND alarm_tests)
+add_executable(chore_tests tests/chore_tests.cpp)  # 매일 할 일 챙기기(Issue #139 §4-3). alarm_tests 와 같은 방식이다
+add_test(NAME chore_tests COMMAND chore_tests)
+add_executable(bundle_tests tests/bundle_tests.cpp)  # 작업 환경 묶음(Issue #142 §4-2). 흉내 낸 실행기·창·소리·모델만 쓴다
+add_test(NAME bundle_tests COMMAND bundle_tests)
+add_executable(tidy_tests tests/tidy_tests.cpp)  # 폴더 정리와 되돌리기(Issue #142 §4-3, A3-06). 임시 폴더의 시험용 파일만 옮긴다. 앱 강제 종료는 자기 자식 프로세스로 흉내 낸다
+target_link_libraries(tidy_tests PRIVATE shell32 ole32 advapi32 normaliz bcrypt crypt32)
+add_test(NAME tidy_tests COMMAND tidy_tests)
+set_tests_properties(tidy_tests PROPERTIES TIMEOUT 300)
+add_executable(bundle_live_tests tests/bundle_live_tests.cpp)  # 묶음의 실제 창 놓기. 시험이 만든 창만 옮긴다(window 라벨)
+target_link_libraries(bundle_live_tests PRIVATE ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv advapi32 windowsapp)
+add_test(NAME bundle_live_tests COMMAND bundle_live_tests)
+add_executable(wait_tests tests/wait_tests.cpp)  # 기다렸다가 이어서 하기(Issue #142 §4-1). 흉내 낸 폴더·프로세스·배터리·시계만 쓴다
+add_test(NAME wait_tests COMMAND wait_tests)
+add_executable(wait_live_tests tests/wait_live_tests.cpp)  # 기다리기의 실제 값 읽기: 임시 폴더의 실제 파일과 창 없는 프로세스(ping). 창·소리 없음
+target_link_libraries(wait_live_tests PRIVATE shell32 ole32)
+add_test(NAME wait_live_tests COMMAND wait_live_tests)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
 add_test(NAME chat_tests COMMAND chat_tests)
@@ -195,10 +218,11 @@ target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DI
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(bundle_live_tests fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests apply_tests youtube_tests anysite_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests anysite_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
+  target_compile_options(${test} PRIVATE /bigobj)  # 앱 헤더를 함께 짓는 시험은 CI 디버그 빌드에서 구역 수 상한(C1128)을 넘는다(PR #150 R1-2)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
 if(CMAKE_GENERATOR STREQUAL "Ninja")

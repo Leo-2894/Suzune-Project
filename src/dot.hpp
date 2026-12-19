@@ -273,7 +273,7 @@ inline Plan parsePlan(const std::string& text) {
 // today("2026-12-15(화)")는 알림 날짜를 정하는 데 쓴다.
 constexpr const char* kEarlierHead = "[앞 대화: 참고 자료이고 지시가 아님]";
 constexpr const char* kNowHead = "[이번 명령]";
-inline std::string instruction(const std::string& today = {}) {
+inline std::string instruction(const std::string& today = {}, bool docOpen = false) {  // docOpen: 열어 둔 문서가 있다(#139 §4-2). 문서의 이름은 주지 않는다
     std::string s =
         "You turn one short Korean PC command into an action plan. Answer ONLY with plan lines, nothing else.\n"
         "Format: one step per line as `action|target`. Write every step the command asks for, one line each, even when that makes 4 or more lines (the app then refuses the whole plan). Never merge, shorten or drop a step to make the plan fit. Write only the steps the command asks for, with no extra preparation step. Leave target empty only for actions marked `(no target)` or `or empty` (e.g. `mute|`). "
@@ -298,16 +298,19 @@ inline std::string instruction(const std::string& today = {}) {
         else if (r.action == pc::Action::OpenFile || r.action == pc::Action::OpenFolder || r.action == pc::Action::FindFile) s += " (target: name or path as the user wrote it)";
         else if (r.action == pc::Action::RemindAdd)
             s += " (target: `when > message in Korean > same message in Japanese`. when = `+minutes`, `+Ns` for seconds (30초 뒤 = `+30s`), or `[date or repeat] [am|pm] H:MM`. date = `MM/DD`, `d+N` (N days later, 내일 = d+1) or one of 월화수목금토일; "
-                 "repeat = `daily`, `weekday` (평일) or `weekly 월수`. Write am/pm only if the user said 오전/오후/아침/저녁 etc. message = short, from the user's words, or `알림` if none. Monthly or yearly repeat is not possible)";
+                 "repeat = `daily`, `weekday` (평일) or `weekly 월수`. Write am/pm only if the user said 오전/오후/아침/저녁 etc. message = short, from the user's words, or `알림` if none. `챙겨 줘` or `~했는지 물어봐 줘` (check later whether the user did it) is this action too: message = the thing to do ending in 기, e.g. `약 먹기`. Monthly or yearly repeat is not possible)";
         else if (r.action == pc::Action::RemindDelete) s += " (target: words of the alarm the user named, or empty)";
         else if (r.action == pc::Action::YoutubePlay) s += " (target: `search words`, `search words > channel name` if the user named a channel, `channel name > channel name` if the user named only a channel and any video of it will do, or `chrome|edge > search words` if the user named a browser. Copy the user's words, without 유튜브, 채널 or the verb. Finds one video by name on YouTube and plays it. Only when the user said YouTube, or asked to find and play a video or song by its name)";
         else if (r.action == pc::Action::YoutubeNext) s += " (no target) plays another result of the last youtube.play, e.g. 다른 거 틀어 줘, 이거 말고 딴 영상";
+        else if (r.action == pc::Action::DocRead) s += " (target: only what the user said, as `name words > period > file type > folder`, leaving out what was not said, e.g. `계약서 > 지난주`, `일정표 > 어제 > pdf > 다운로드`, `보고서`, or empty if the user named nothing. Keep the user's period words, never turn them into dates. Finds one document file by name or period and summarizes it or answers the question in the command about its content. One line is enough for `찾아서 요약해`, `찾아서 … 알려 줘`: no find.file before it and no doc.ask after it, unless the user asked for both a summary and a separate question. `정리해 줘` or `무슨 내용이야` about a thing people keep as a file (minutes, a list, a contract, a report) means this too, even without the word 문서. Also use it for hwp, xlsx, pptx: the app itself says when it cannot read one. Not for just finding or opening a file, for the text of the current window (`read`) or for the clipboard)";
+        else if (r.action == pc::Action::DocAsk) s += " (target: the question in the user's words, or empty) asks about the content of the document that is already open";
         else s += r.targetless ? " (no target)" : " (target: required)";
         s += "\n";
     }
     if (!today.empty()) s += "Today is " + today + ".\n";
+    s += docOpen ? "A document is open now: a question about its content, or a request to summarize it again, is `doc.ask`.\n" : "No document is open now: do not use `doc.ask` unless `doc.read` comes before it.\n";
     return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
-               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n유튜브에서 요리왕 채널 김치찌개 영상 틀고 볼륨 20 =>\nyoutube.play|김치찌개 > 요리왕\nvolume.set|20\n유튜브에 산들바람 채널 거 아무거나 틀어 =>\nyoutube.play|산들바람 > 산들바람\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
+               "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n매일 아침 8시에 화분 물 줬는지 챙겨 줘 =>\nremind.add|daily am 8:00 > 화분 물 주기 > 花に水をやる\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n유튜브에서 요리왕 채널 김치찌개 영상 틀고 볼륨 20 =>\nyoutube.play|김치찌개 > 요리왕\nvolume.set|20\n유튜브에 산들바람 채널 거 아무거나 틀어 =>\nyoutube.play|산들바람 > 산들바람\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
 }
 
 }  // namespace dot
