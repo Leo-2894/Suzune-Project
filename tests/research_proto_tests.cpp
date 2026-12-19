@@ -60,6 +60,16 @@ static void numberedChecks() {
     CHECK(at(essay("제목: t\n문단: 중강도는 150분에서 300분이다 [3-4]."), 0, 0).sourced);
     CHECK(at(essay("제목: t\n문단: 2021년 ESA와 함께 쐈다 [3-1]."), 0, 0).sourced);
     CHECK(!at(essay("제목: t\n문단: 2022년 ESA와 함께 쐈다 [3-1]."), 0, 0).sourced);
+    // 영어 달 이름은 그 달의 숫자로 본다(12월 = December, 9월 = Sept.). 하이픈으로 붙은 단위도 단위다(6.6-meter = 6.6미터)
+    {
+        const std::map<Ref, std::string> en = {{{1, 1}, "Webb launched on December 25, 2021. The idea came in Sept. 1989."}, {{1, 2}, "Its 6.6-meter primary mirror collects light."}};
+        auto one = [&](const std::string& reply) { research::Doc x = research::parseDoc(reply, false, en); research::verify(x, en); return x.paras.at(0).at(0); };
+        CHECK(one("제목: t\n문단: 2021년 12월 25일에 쐈다 [1-1].").sourced);
+        CHECK(one("제목: t\n문단: 1989년 9월에 시작됐다 [1-1].").sourced);
+        CHECK(!one("제목: t\n문단: 2021년 11월 25일에 쐈다 [1-1].").sourced);
+        CHECK(one("제목: t\n문단: 주경은 6.6미터다 [1-2].").sourced);
+        CHECK(!one("제목: t\n문단: 주경은 6.5미터다 [1-2].").sourced);
+    }
     // 숫자·로마자 낱말이 없는 문장은 번호가 있으면 그대로 둔다
     CHECK(at(essay("제목: t\n문단: 쓰레기 수집기를 쓴다 [1-2]."), 0, 0).sourced);
     // 없는 번호는 지운다(페이지 9, 받지 않은 문단 1-3). 남은 번호가 없고 붙일 곳도 없으면 "출처 확인 안 됨"
@@ -144,6 +154,12 @@ static void textAndParas() {
     if (ps.size() == 3) { SAME(ps[0], "Mercury orbits the Sun every 88 days. It is the smallest planet. It has no moons at all."); SAME(ps[2], "Mars ; 687 days ; two small moons"); }
     // 문장이 많으면 4문장씩 끊는다
     CHECK(research::paragraphs({"가는 하나다. 나는 둘이다. 다는 셋이다. 라는 넷이다. 마는 다섯이다. 바는 여섯이다."}).size() == 2);
+    // 숫자가 든 짧은 제목은 다음 블록 앞에 붙인다. 숫자 없는 짧은 블록은 버린다
+    const std::vector<std::string> hp = research::paragraphs({"May 1995", "Brendan Eich creates the first version of it.", "Menu", "Another long enough block of text here."});
+    CHECK(hp.size() == 2); if (hp.size() == 2) { SAME(hp[0], "May 1995: Brendan Eich creates the first version of it."); SAME(hp[1], "Another long enough block of text here."); }
+    // 한 페이지에 몰리지 않게: 낱말 수가 같으면 다른 페이지의 문단을 먼저 고른다
+    const std::vector<research::Para> spread = research::choose({{"Rust one is here.", "Rust two is here.", "Rust three is here."}, {"Rust four is here."}}, {}, {"rust"}, 40);
+    CHECK(spread.size() == 2 && spread[0].page == 1 && spread[1].page == 2);
     // 고르기: 항목마다 고르게, 상한 안에서
     const std::vector<std::vector<std::string>> pages = {{"Python is old. Python is popular.", "Python is great. Python again.", "Cats are nice animals here."}, {"Rust is newer and memory safe."}};
     std::vector<research::Para> got = research::choose(pages, {"Python", "Rust"}, {"python rust 비교"}, 70);

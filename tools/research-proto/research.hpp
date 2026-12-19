@@ -128,11 +128,14 @@ inline std::vector<std::string> sentences(const std::string& para) {
     if (!trim(cur).empty()) out.push_back(trim(cur));
     return out;
 }
-// 본문을 2~4문장의 문단으로 자른다(§4-4 4). 20글자보다 짧은 블록(메뉴·단추 글)은 버린다
+// 본문을 2~4문장의 문단으로 자른다(§4-4 4). 20글자보다 짧은 블록(메뉴·단추 글)은 버린다.
+// 다만 숫자가 든 짧은 블록("May 1995" 같은 날짜 제목)은 다음 블록 앞에 "1995: "처럼 붙인다
 inline std::vector<std::string> paragraphs(const std::vector<std::string>& blocks) {
-    std::vector<std::string> out;
-    for (const std::string& b : blocks) {
-        if (chars(b) < 20) continue;
+    std::vector<std::string> out; std::string heading;
+    for (const std::string& raw : blocks) {
+        if (chars(raw) < 20) { heading = raw.find_first_of("0123456789") != std::string::npos ? raw : std::string(); continue; }
+        const std::string b = heading.empty() ? raw : heading + ": " + raw;
+        heading.clear();
         std::string cur; int n = 0;
         for (const std::string& s : sentences(b)) {
             cur += (cur.empty() ? "" : " ") + s; ++n;
@@ -167,25 +170,32 @@ inline std::vector<Para> choose(const std::vector<std::vector<std::string>>& pag
             for (const std::string& w : keys) c.score += c.lo.find(w) != std::string::npos;
             if (c.score > 0 && seen.insert(c.p.text).second) all.push_back(c);
         }
-    std::stable_sort(all.begin(), all.end(), [](const C& a, const C& b) { return a.score > b.score; });
-    std::vector<size_t> order;  // 고를 차례
-    std::vector<bool> taken(all.size(), false);
-    if (!items.empty()) {
-        std::vector<std::vector<size_t>> per(items.size());
-        for (size_t i = 0; i < all.size(); ++i)
-            for (size_t t = 0; t < items.size(); ++t) if (all[i].lo.find(lowerAscii(items[t])) != std::string::npos) per[t].push_back(i);
-        std::vector<size_t> next(items.size(), 0);
-        for (bool more = true; more;) {
-            more = false;
-            for (size_t t = 0; t < items.size(); ++t) {
-                while (next[t] < per[t].size() && taken[per[t][next[t]]]) ++next[t];
-                if (next[t] < per[t].size()) { taken[per[t][next[t]]] = true; order.push_back(per[t][next[t]]); more = true; }
-            }
-        }
-    }
-    for (size_t i = 0; i < all.size(); ++i) if (!taken[i]) order.push_back(i);
+    // 고르는 값: 든 낱말 수의 두 배(숫자가 있으면 +1)에서, 같은 페이지에서 이미 고른 문단마다 1을 뺀다(한 페이지에 몰리지 않게).
+    // 비교면 항목마다 번갈아 그 항목 이름이 든 문단을 고르고, 그다음 나머지를 고른다. 상한을 넘는 문단은 건너뛴다
+    std::vector<std::vector<bool>> has(items.size(), std::vector<bool>(all.size(), false));
+    for (size_t t = 0; t < items.size(); ++t) for (size_t i = 0; i < all.size(); ++i) has[t][i] = all[i].lo.find(lowerAscii(items[t])) != std::string::npos;
+    std::vector<bool> taken(all.size(), false); std::map<int, int> fromPage;
     std::vector<Para> out; size_t total = 0;
-    for (size_t i : order) { const size_t n = chars(all[i].p.text); if (total + n > maxChars) continue; total += n; out.push_back(all[i].p); }
+    auto best = [&](int item) {
+        size_t b = all.size(); int bv = 0;
+        for (size_t i = 0; i < all.size(); ++i) {
+            if (taken[i] || (item >= 0 && !has[static_cast<size_t>(item)][i])) continue;
+            const int v = all[i].score * 2 + (all[i].p.text.find_first_of("0123456789") != std::string::npos) - fromPage[all[i].p.page];
+            if (b == all.size() || v > bv) { b = i; bv = v; }
+        }
+        return b;
+    };
+    auto take = [&](size_t i) {
+        taken[i] = true;
+        const size_t n = chars(all[i].p.text);
+        if (total + n > maxChars) return;
+        total += n; ++fromPage[all[i].p.page]; out.push_back(all[i].p);
+    };
+    for (bool more = !items.empty(); more;) {
+        more = false;
+        for (size_t t = 0; t < items.size(); ++t) if (const size_t i = best(static_cast<int>(t)); i < all.size()) { take(i); more = true; }
+    }
+    for (size_t i = best(-1); i < all.size(); i = best(-1)) take(i);
     std::sort(out.begin(), out.end(), [](const Para& a, const Para& b) { return a.page != b.page ? a.page < b.page : a.no < b.no; });
     return out;
 }
@@ -247,7 +257,7 @@ inline const UnitKind* kindOf(const std::string& word) { for (const UnitKind& k 
 // 숫자 뒤(빈칸 하나까지 건너뜀)의 낱말: 로마자, 한글 음절(6개까지), %, ℃, °
 inline std::string unitAfter(const std::string& s, size_t i, bool& attached) {
     attached = true;
-    if (i < s.size() && s[i] == ' ') { ++i; attached = false; }
+    if (i < s.size() && (s[i] == ' ' || (s[i] == '-' && i + 1 < s.size() && isAlpha(s[i + 1])))) { ++i; attached = false; }  // "6.5 m", "6.6-meter"
     std::string w;
     if (i < s.size() && isAlpha(s[i])) { while (i < s.size() && isAlpha(s[i])) w += s[i++]; return lowerAscii(w); }
     if (i < s.size() && s[i] == '%') return "%";
@@ -255,6 +265,11 @@ inline std::string unitAfter(const std::string& s, size_t i, bool& attached) {
     if (s.compare(i, 2, "\xC2\xB0") == 0) return "°";
     for (int n = 0; n < 6 && i + 2 < s.size() && static_cast<unsigned char>(s[i]) >= 0xEA && static_cast<unsigned char>(s[i]) <= 0xED; ++n, i += 3) w += s.substr(i, 3);
     return w;
+}
+inline int monthOf(const std::string& w) {
+    static const char* names[] = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"};
+    for (int i = 0; i < 12; ++i) { const std::string n = names[i]; if (w == n || (w.size() >= 3 && n.rfind(w, 0) == 0 && (w.size() == 3 || w == "sept"))) return i + 1; }
+    return 0;
 }
 struct Num { std::string value, after; bool attached = false; };  // after: 뒤의 낱말
 struct Marks { std::vector<Num> nums; std::vector<std::string> words; };
@@ -264,6 +279,7 @@ inline Marks marks(const std::string& s) {
         if (isAlpha(s[i])) {
             std::string w; while (i < s.size() && (isAlpha(s[i]) || isDigit(s[i]))) w += s[i++];
             if (w.size() >= 2) m.words.push_back(lowerAscii(w));
+            if (const int mo = monthOf(lowerAscii(w))) m.nums.push_back({std::to_string(mo), "", false});  // 영어 달 이름은 그 달의 숫자로도 본다(12월 = December)
             continue;
         }
         if (!isDigit(s[i])) { ++i; continue; }
