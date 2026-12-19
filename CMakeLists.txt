@@ -107,6 +107,9 @@ set_tests_properties(anysite_meta_tests PROPERTIES TIMEOUT 120)
 add_executable(anysite_layer_tests tests/anysite_layer_tests.cpp)  # 목록 읽기 2겹·3겹(Issue #144 v8 §3-3). 지어낸 화면만 쓴다
 add_test(NAME anysite_layer_tests COMMAND anysite_layer_tests)
 set_tests_properties(anysite_layer_tests PROPERTIES TIMEOUT 60)
+add_executable(anysite_safe_tests tests/anysite_safe_tests.cpp)  # PR #145 에서 가져온 안전 판정·주소 판정·입력 감시 기준(Issue #144 v8 §9). 지어낸 이름만 쓴다
+add_test(NAME anysite_safe_tests COMMAND anysite_safe_tests)
+set_tests_properties(anysite_safe_tests PROPERTIES TIMEOUT 60)
 add_executable(anysite_ask EXCLUDE_FROM_ALL tools/anysite/asks.cpp)  # 부탁 나누기를 실제 모델로 재는 개발용 도구(제품 밖). tools/anysite/README.md
 target_link_libraries(anysite_ask PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
 target_compile_options(anysite_ask PRIVATE /bigobj)
@@ -232,7 +235,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(bundle_live_tests fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests anysite_tests anysite_meta_tests anysite_layer_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests anysite_tests anysite_meta_tests anysite_layer_tests anysite_safe_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
   target_compile_options(${test} PRIVATE /bigobj)  # 앱 헤더를 함께 짓는 시험은 CI 디버그 빌드에서 구역 수 상한(C1128)을 넘는다(PR #150 R1-2)
 endforeach()
