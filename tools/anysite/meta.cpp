@@ -59,7 +59,9 @@ static int readAll(const std::string& dir, const std::string& outPath) {
         for (const meta::Item& it : m.items) {
             out << "{\"page\":" << quote(r[0]) << ",\"from\":" << quote(it.from) << ",\"kind\":" << quote(it.kind) << ",\"name\":" << quote(it.name) << ",\"url\":" << quote(it.url) << ",\"values\":[";
             for (size_t k = 0; k < it.values.size(); ++k) out << (k ? "," : "") << "{\"what\":" << quote(it.values[k].what) << ",\"text\":" << quote(it.values[k].text) << "}";
-            out << "],\"shown\":" << (it.shown ? "true" : "false") << "}\n";
+            // 뺀 까닭은 markShown 의 두 조건 그대로
+            const char* why = it.shown ? "" : meta::chars(meta::key(it.name)) < 2 ? "이름이 2글자 미만" : "화면 글에 이름이 없음";
+            out << "],\"shown\":" << (it.shown ? "true" : "false") << ",\"dropped\":" << quote(why) << "}\n";
         }
     }
     std::printf("페이지 %d, 정보가 있는 곳 %d, 쓰는 칸이 있는 곳 %d, 쓰는 칸 %d, 그중 화면에 있음 %d\n", pages, withInfo, withItems, items, shown);

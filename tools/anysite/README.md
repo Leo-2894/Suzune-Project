@@ -28,7 +28,7 @@
   - 이 도구에서는 쿠키 없이 받은 같은 페이지의 그려지는 글로 갈음한다. head, 스크립트, 템플릿, `hidden`이 붙은 요소는 뺀다.
 - **도구** (`anysite_meta`, `EXCLUDE_FROM_ALL`):
   - `--fetch <목록> <폴더>`: 목록은 한 줄에 `이름<탭>주소`다. `<이름>.html`과 `fetch.tsv`를 쓴다.
-  - `--read <폴더> <결과.jsonl>`: 받아 둔 페이지만 읽고 망을 쓰지 않는다. 한 칸에 한 줄 `{page, from, kind, name, url, values[{what,text}], shown}`을 쓰고, 페이지마다 수를 찍는다.
+  - `--read <폴더> <결과.jsonl>`: 받아 둔 페이지만 읽고 망을 쓰지 않는다. 한 칸에 한 줄 `{page, from, kind, name, url, values[{what,text}], shown, dropped}`을 쓰고(`dropped`는 뺀 까닭: "이름이 2글자 미만" 또는 "화면 글에 이름이 없음"), 페이지마다 수를 찍는다.
   - 페이지와 결과는 저장소 밖 `debug/`에만 둔다.
 - **재는 순서:**
   1. 코드를 커밋으로 고정한다.
