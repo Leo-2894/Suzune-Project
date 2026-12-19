@@ -1,5 +1,6 @@
 #pragma once
 // 조사 문서 시제품 v2(Issue #142 4-0, 명세 §4-4 v2)의 앱 쪽 처리. 모델·웹·파일을 부르지 않는 순수 함수만 둔다(시험 대상). 흐름은 README.md.
+#include <cmath>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -204,32 +205,66 @@ inline std::string materialText(const std::vector<Para>& ps) { std::string s; fo
 inline std::map<Ref, std::string> givenMap(const std::vector<Para>& ps) { std::map<Ref, std::string> m; for (const Para& p : ps) m[{p.page, p.no}] = p.text; return m; }
 
 // ---- 모델의 나누기 답(§4-4 1) ----
-struct Plan { std::string topic; bool table = false; std::vector<std::string> items, queries; std::string error; };
+struct Plan { std::string topic; bool table = false; std::vector<std::string> items, queries; std::string error; int made = 0; };  // made: 앱이 만든 검색어 수
 inline std::vector<std::string> cells(const std::string& line) {
     std::vector<std::string> out; size_t p = 0;
     for (;;) { const size_t e = line.find('|', p); out.push_back(trim(line.substr(p, e == std::string::npos ? std::string::npos : e - p))); if (e == std::string::npos) break; p = e + 1; }
     return out;
 }
 inline std::string unquote(std::string s) { s = trim(s); if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = trim(s.substr(1, s.size() - 2)); return s; }
-// "주제:", "꼴: 비교표|정리 글", "항목: a | b"(비교표일 때, 2~5개), "검색어:" 2~3줄(100바이트 이하)
+inline bool addQuery(Plan& p, std::string v) {
+    v = unquote(v);
+    if (v.empty() || v.size() > 100 || p.queries.size() >= kMaxQueries || std::find(p.queries.begin(), p.queries.end(), v) != p.queries.end()) return false;
+    p.queries.push_back(v); return true;
+}
+// 머리 줄("주제:" 같은 첫 낱말이 ':'로 끝나는 줄)인가
+inline bool headLine(const std::string& line) { const size_t c = line.find(':'), sp = line.find(' '); return c != std::string::npos && c > 0 && (sp == std::string::npos || c < sp); }
+inline std::string unlist(std::string s) {  // "- a", "* a", "1. a", "2) a"의 목록 표시를 벗긴다
+    s = trim(s);
+    if (s.size() >= 2 && (s[0] == '-' || s[0] == '*') && s[1] == ' ') return trim(s.substr(2));
+    size_t i = 0; while (i < s.size() && isDigit(s[i])) ++i;
+    if (i && i + 1 < s.size() && (s[i] == '.' || s[i] == ')') && s[i + 1] == ' ') return trim(s.substr(i + 2));
+    return s;
+}
+// "주제:", "꼴: 비교표|정리 글", "항목: a | b"(비교표일 때, 2~5개), 검색어 2~3개(100바이트 이하).
+// 검색어(v3): <검색어>…</검색어> 꼬리표가 있으면 꼬리표만 읽는다. 없으면 "검색어:" 줄과 그 아래 머리 없는 줄을 읽는다.
+// 그래도 둘보다 적으면 주제, 항목 이름을 이은 것, 항목 이름 차례로 앱이 채운다(호출 0)
 inline Plan parsePlan(const std::string& reply) {
-    Plan p; bool form = false;
+    Plan p; bool form = false, tagged = false;
+    for (size_t a = reply.find("<검색어>"); a != std::string::npos; a = reply.find("<검색어>", a)) {
+        a += std::string("<검색어>").size();
+        const size_t e = reply.find("</검색어>", a), nl = reply.find('\n', a);
+        if (e == std::string::npos || (nl != std::string::npos && nl < e)) continue;  // 닫지 않았거나 줄을 넘으면 없는 것
+        tagged = true; addQuery(p, reply.substr(a, e - a));
+    }
+    bool underQuery = false;
     size_t at = 0;
     while (at < reply.size()) {
         size_t e = reply.find('\n', at); if (e == std::string::npos) e = reply.size();
         const std::string line = trim(reply.substr(at, e - at)); at = e + 1;
         auto field = [&](const std::string& head, std::string& v) { if (line.rfind(head, 0) != 0) return false; v = trim(line.substr(head.size())); return true; };
         std::string v;
+        const bool wasUnder = underQuery; underQuery = false;
         if (field("주제:", v)) { if (p.topic.empty()) p.topic = v; }
         else if (field("꼴:", v)) { if (v == "비교표") { p.table = true; form = true; } else if (v == "정리 글") { p.table = false; form = true; } }
         else if (field("항목:", v)) { if (p.items.empty()) for (const std::string& c : cells(v)) if (!c.empty() && p.items.size() < kMaxItems) p.items.push_back(c); }
-        else if (field("검색어:", v)) { v = unquote(v); if (!v.empty() && v.size() <= 100 && p.queries.size() < kMaxQueries && std::find(p.queries.begin(), p.queries.end(), v) == p.queries.end()) p.queries.push_back(v); }
+        else if (field("검색어:", v)) { if (!tagged) addQuery(p, v); underQuery = true; }
+        else if (wasUnder && !line.empty() && !headLine(line) && line.find_first_not_of("-=") != std::string::npos) { if (!tagged) addQuery(p, unlist(line)); underQuery = true; }
+    }
+    if (!p.table) p.items.clear();
+    if (p.queries.size() < kMinQueries && !p.topic.empty()) {
+        std::string joined; for (const auto& it : p.items) joined += (joined.empty() ? "" : " ") + it;
+        std::vector<std::string> cand = {p.topic, joined}; cand.insert(cand.end(), p.items.begin(), p.items.end());
+        for (std::string c : cand) {
+            if (p.queries.size() >= kMinQueries) break;
+            while (c.size() > 100) c = trim(cutChars(c, chars(c) - 1));
+            p.made += addQuery(p, c);
+        }
     }
     if (p.topic.empty()) p.error = "주제 줄이 없다";
     else if (!form) p.error = "꼴이 비교표나 정리 글이 아니다";
     else if (p.table && p.items.size() < 2) p.error = "비교 항목이 둘보다 적다";
     else if (p.queries.size() < kMinQueries) p.error = "검색어가 둘보다 적다";
-    if (!p.table) p.items.clear();
     return p;
 }
 
@@ -242,6 +277,7 @@ inline const std::vector<UnitKind>& unitKinds() {
         {"km", {"km", "kilomet*", "킬로미터*"}}, {"cm", {"cm", "centimet*", "센티미터*", "센티*"}}, {"mm", {"mm", "millimet*", "밀리미터*"}}, {"m", {"m", "meter*", "metre*", "미터*"}},
         {"kg", {"kg", "kilogram*", "킬로그램*"}}, {"mg", {"mg", "milligram*", "밀리그램*"}}, {"g", {"g", "gram*", "그램*"}},
         {"tb", {"tb", "테라바이트*"}}, {"gb", {"gb", "기가바이트*"}}, {"mb", {"mb", "메가바이트*"}},
+        {"ft", {"ft", "feet", "foot", "피트*"}}, {"mi", {"mi", "mile*", "마일*"}}, {"in", {"inch*", "인치*"}}, {"yd", {"yd", "yard*", "야드*"}}, {"lb", {"lb", "lbs", "pound*", "파운드*"}},
         {"ghz", {"ghz", "기가헤르츠*"}}, {"mhz", {"mhz", "메가헤르츠*"}}, {"kw", {"kw", "킬로와트*"}}, {"w", {"w", "watt*", "와트*"}}, {"mah", {"mah"}}, {"ms", {"ms", "millisecond*", "밀리초*"}},
     };
     return k;
@@ -271,37 +307,92 @@ inline int monthOf(const std::string& w) {
     for (int i = 0; i < 12; ++i) { const std::string n = names[i]; if (w == n || (w.size() >= 3 && n.rfind(w, 0) == 0 && (w.size() == 3 || w == "sept"))) return i + 1; }
     return 0;
 }
-struct Num { std::string value, after; bool attached = false; };  // after: 뒤의 낱말
-struct Marks { std::vector<Num> nums; std::vector<std::string> words; };
+// 숫자는 값으로 본다(v3). step 은 문장에 적힌 마지막 자리(8,848.86 → 0.01, 2.5 million → 100,000)
+struct Num { double value = 0, step = 1; std::string after; bool attached = false; };  // after: 뒤의 낱말(단위)
+struct Marks { std::vector<Num> nums; std::vector<std::string> words; bool approx = false; };  // approx: 반올림 표시가 있다
+// 숫자로 읽는 낱말은 이 목록뿐이다
+inline double numberWord(const std::string& w) {
+    if (w == "centennial" || w == "centenary") return 100;
+    if (w == "sesquicentennial") return 150;
+    if (w == "bicentennial" || w == "bicentenary") return 200;
+    return 0;
+}
+inline double englishScale(const std::string& w) { return w == "thousand" ? 1e3 : w == "million" ? 1e6 : w == "billion" ? 1e9 : 0; }
+inline double koreanScale(const std::string& s, size_t i) {  // 천·만·억·조
+    if (s.compare(i, 3, "천") == 0) return 1e3;
+    if (s.compare(i, 3, "만") == 0) return 1e4;
+    if (s.compare(i, 3, "억") == 0) return 1e8;
+    if (s.compare(i, 3, "조") == 0) return 1e12;
+    return 0;
+}
+inline bool hangulAt(const std::string& s, size_t i) { return i + 2 < s.size() && static_cast<unsigned char>(s[i]) >= 0xEA && static_cast<unsigned char>(s[i]) <= 0xED; }
+// 반올림 표시: "약"(낱말 앞머리), "쯤", "가량", "정도", about, approximately, around
+inline bool approxMark(const std::string& s, const std::vector<std::string>& words) {
+    for (const char* w : {"about", "approximately", "around"}) if (std::find(words.begin(), words.end(), w) != words.end()) return true;
+    for (const char* k : {"쯤", "가량", "정도"}) if (s.find(k) != std::string::npos) return true;
+    for (size_t i = s.find("약"); i != std::string::npos; i = s.find("약", i + 3)) {
+        const bool startsWord = i == 0 || !hangulAt(s, i - 3);
+        const bool before = i + 3 < s.size() && (s[i + 3] == ' ' || isDigit(s[i + 3]));
+        if (startsWord && before) return true;
+    }
+    return false;
+}
 inline Marks marks(const std::string& s) {
     Marks m;
     for (size_t i = 0; i < s.size();) {
         if (isAlpha(s[i])) {
             std::string w; while (i < s.size() && (isAlpha(s[i]) || isDigit(s[i]))) w += s[i++];
-            if (w.size() >= 2) m.words.push_back(lowerAscii(w));
-            if (const int mo = monthOf(lowerAscii(w))) m.nums.push_back({std::to_string(mo), "", false});  // 영어 달 이름은 그 달의 숫자로도 본다(12월 = December)
+            const std::string lw = lowerAscii(w);
+            if (w.size() >= 2) m.words.push_back(lw);
+            if (const int mo = monthOf(lw)) m.nums.push_back({static_cast<double>(mo), 1, "", false});  // 영어 달 이름은 그 달의 숫자로도 본다(12월 = December)
+            if (const double nv = numberWord(lw)) m.nums.push_back({nv, 1, "", false});              // centennial = 100
             continue;
         }
         if (!isDigit(s[i])) { ++i; continue; }
-        std::string v;
-        while (i < s.size() && (isDigit(s[i]) || ((s[i] == '.' || s[i] == ',') && i + 1 < s.size() && isDigit(s[i + 1]) && !v.empty()))) { if (s[i] != ',') v += s[i]; ++i; }
+        std::string v; size_t group = 0; bool dot = false;
+        for (;;) {
+            if (i < s.size() && isDigit(s[i])) { v += s[i++]; ++group; continue; }
+            const bool next = i + 1 < s.size() && isDigit(s[i + 1]);
+            if (i >= s.size()) break;
+            if (s[i] == ',' && next) { ++i; group = 0; continue; }
+            if (s[i] == '.' && next && !dot) { v += s[i++]; dot = true; continue; }
+            // "18 000": 세 자리 이하 뒤의 빈칸 하나와 꼭 세 자리
+            if (s[i] == ' ' && !dot && group <= 3 && i + 3 < s.size() && isDigit(s[i + 1]) && isDigit(s[i + 2]) && isDigit(s[i + 3]) && (i + 4 >= s.size() || !isDigit(s[i + 4]))) { ++i; group = 0; continue; }
+            break;
+        }
+        double value = std::atof(v.c_str()), step = 1;
+        if (dot) for (size_t k = v.size() - v.find('.') - 1; k; --k) step /= 10;
+        // 곱하는 말: 붙은 천·만·억·조(이어 쓴 것까지), 빈칸 하나 뒤의 thousand·million·billion
+        bool scaled = false;
+        for (double k; (k = koreanScale(s, i)) != 0; i += 3) { value *= k; step *= k; scaled = true; }
+        if (!scaled) {
+            size_t j = i + (i < s.size() && s[i] == ' ' ? 1 : 0), e = j; while (e < s.size() && isAlpha(s[e])) ++e;
+            if (const double k = englishScale(lowerAscii(s.substr(j, e - j)))) { value *= k; step *= k; i = e; }
+        }
         bool attached = false;
         const std::string after = unitAfter(s, i, attached);
-        if (attached && !after.empty() && isAlpha(after[0]) && !kindOf(after)) {  // "5G", "4K", "21st": 숫자가 아니라 낱말 하나
+        if (attached && (after == "st" || after == "nd" || after == "rd" || after == "th")) { m.nums.push_back({value, step, "", true}); i += 2; continue; }  // 서수 21st = 21
+        if (attached && !after.empty() && isAlpha(after[0]) && !kindOf(after)) {  // "5G", "4K": 숫자가 아니라 낱말 하나
             m.words.push_back(lowerAscii(v + after)); i += after.size();
             continue;
         }
-        m.nums.push_back({v, after, attached});
+        m.nums.push_back({value, step, after, attached});
     }
+    m.approx = approxMark(s, m.words);
     return m;
 }
-// 문장의 표시(숫자·낱말)가 모두 그 글에 있는가
+inline bool sameValue(double a, double b) { return std::fabs(a - b) <= 1e-9 * (std::max)(1.0, std::fabs(a)); }
+// 문장의 표시(숫자·낱말)가 모두 그 글에 있는가. 숫자는 같은 값이어야 하고, 단위를 적었으면 같은 단위여야 한다.
+// 문장에 반올림 표시가 있으면 글의 값을 문장의 자릿수로 반올림해 같아도 맞다
 inline bool covers(const Marks& want, const std::string& text) {
     const Marks have = marks(text);
     for (const std::string& w : want.words) if (std::find(have.words.begin(), have.words.end(), w) == have.words.end()) return false;
     for (const Num& n : want.nums) {
         const UnitKind* k = kindOf(n.after);
-        const bool hit = std::any_of(have.nums.begin(), have.nums.end(), [&](const Num& h) { return h.value == n.value && (!k || says(*k, h.after)); });
+        const bool hit = std::any_of(have.nums.begin(), have.nums.end(), [&](const Num& h) {
+            if (k && !says(*k, h.after)) return false;
+            return sameValue(h.value, n.value) || (want.approx && sameValue(std::round(h.value / n.step) * n.step, n.value));
+        });
         if (!hit) return false;
     }
     return true;

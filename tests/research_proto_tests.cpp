@@ -80,6 +80,71 @@ static void numberedChecks() {
     SAME(research::unitText(at(essay("제목: t\n문단: 배열 [a] 표기 [1-2]."), 0, 0)), "배열 [a] 표기. [1-2]");
 }
 
+// 확인 질문(v3): 숫자를 값으로 견주어도, 문단에 없는 값(다른 숫자, 반올림 표시 없는 근삿값, 다른 단위)은 하나도 맞는 것으로 보지 않는다
+static void valueChecks() {
+    const std::map<Ref, std::string> g = {
+        {{1, 1}, "The summit stands 8,848.86 m above sea level."},
+        {{1, 2}, "The tower has 2.5 million rivets and 18 000 parts."},
+        {{1, 3}, "It was built for the centennial of the French Revolution."},
+        {{1, 4}, "The bicentennial came in 1976. It was the 21st edition."},
+        {{1, 5}, "Visitors reached 3 billion. The town has 52 thousand people."},
+        {{1, 6}, "Two million people came. The first ascent was in 1953."},
+        {{1, 7}, "There were 2,480,000 visitors."},
+        {{1, 8}, "The Everest summit is 29,032 ft high."},
+    };
+    auto ok = [&](const std::string& sentence) { const std::string r = "제목: t\n문단: " + sentence; research::Doc x = research::parseDoc(r, false, g); research::verify(x, g); return x.paras.at(0).at(0).sourced; };
+    // 같은 값이면 맞다: 쉼표·띄어쓰기를 빼고, thousand·million·billion·천·만·억·조를 곱해 읽는다
+    CHECK(ok("리벳은 2,500,000개다 [1-2]."));
+    CHECK(ok("리벳은 250만 개다 [1-2]."));
+    CHECK(ok("리벳은 2.5 million개다 [1-2]."));
+    CHECK(ok("부품은 18,000개다 [1-2]."));
+    CHECK(ok("방문객은 30억 명이다 [1-5]."));
+    CHECK(ok("인구는 5.2만 명이다 [1-5]."));
+    CHECK(ok("인구는 52천 명이다 [1-5]."));
+    // 정해 둔 낱말과 서수: centennial = 100, bicentennial = 200, 21st = 21
+    CHECK(ok("프랑스혁명 100주년을 기념했다 [1-3]."));
+    CHECK(ok("1976년이 200주년이었다 [1-4]."));
+    CHECK(ok("21번째 대회였다 [1-4]."));
+    // 반올림은 "약" 등이 있을 때만, 문장의 자릿수로
+    CHECK(ok("높이는 8,848.86m다 [1-1]."));
+    CHECK(ok("높이는 약 8,849m다 [1-1]."));
+    CHECK(ok("높이는 8,849m쯤이다 [1-1]."));
+    CHECK(ok("높이는 8,849m 가량이다 [1-1]."));
+    CHECK(ok("높이는 8,849m 정도다 [1-1]."));
+    CHECK(ok("높이는 약 8,848.9m다 [1-1]."));
+    CHECK(ok("방문객은 약 2.5 million명이다 [1-7]."));  // 0.1 million 자리로 반올림하면 2.5 million
+    // --- 맞지 않는 것 ---
+    // 다른 숫자
+    CHECK(!ok("리벳은 25만 개다 [1-2]."));
+    CHECK(!ok("리벳은 2.5 billion개다 [1-2]."));
+    CHECK(!ok("리벳은 2,500,001개다 [1-2]."));
+    CHECK(!ok("방문객은 3억 명이다 [1-5]."));
+    CHECK(!ok("프랑스혁명 200주년을 기념했다 [1-3]."));
+    CHECK(!ok("1976년이 100주년이었다 [1-4]."));
+    CHECK(!ok("22번째 대회였다 [1-4]."));
+    CHECK(!ok("1977년이었다 [1-4]."));
+    // 반올림 표시가 없는 근삿값
+    CHECK(!ok("높이는 8,849m다 [1-1]."));
+    CHECK(!ok("높이는 8,848.9m다 [1-1]."));
+    CHECK(!ok("요약하면 높이는 8,849m다 [1-1]."));   // "요약"의 "약"은 반올림 표시가 아니다
+    CHECK(!ok("방문객은 2.5 million명이다 [1-7]."));
+    // 반올림 표시가 있어도 문장의 자릿수로 반올림해 같아야 한다
+    CHECK(!ok("높이는 약 8,850m다 [1-1]."));
+    CHECK(!ok("방문객은 약 250만 명이다 [1-7]."));       // 만 자리로 반올림하면 248만
+    CHECK(!ok("리벳은 약 300만 개다 [1-2]."));
+    CHECK(!ok("리벳은 약 3백만 개다 [1-2]."));            // 백은 곱하는 말이 아니다
+    // 다른 단위: 바꾸지 않는다
+    CHECK(!ok("높이는 약 8,849피트다 [1-1]."));
+    CHECK(!ok("높이는 8,848.86km다 [1-1]."));
+    CHECK(!ok("높이는 29,032m다 [1-8]."));
+    CHECK(ok("높이는 29,032피트다 [1-8]."));
+    // 목록에 없는 낱말은 숫자로 바꾸지 않는다(two, first)
+    CHECK(!ok("200만 명이 왔다 [1-6]."));
+    CHECK(!ok("1번째 등정은 1953년이었다 [1-6]."));
+    // 로마자 낱말은 느슨하게 하지 않는다
+    CHECK(!ok("Revolution의 centenary였다 [1-3]."));
+}
+
 // 번호 없는 문장에 앱이 다는 번호는 그 문장의 숫자·낱말이 모두 든, 이 글에서 단 문단만 가리킨다
 static void autoRefs() {
     // 문단 끝에만 번호를 단 경우: 앞 문장의 숫자가 그 문단에 있으면 그 번호를 붙인다
@@ -172,10 +237,35 @@ static void textAndParas() {
     CHECK(p.error.empty() && p.table && p.items.size() == 2 && p.queries.size() == 3);
     SAME(p.queries[0], "python history");
     CHECK(!research::parsePlan("주제: x\n꼴: 비교표\n항목: a\n검색어: a\n검색어: b").error.empty());   // 항목 하나
-    CHECK(!research::parsePlan("주제: x\n꼴: 정리 글\n검색어: a").error.empty());                   // 검색어 하나
     CHECK(!research::parsePlan("주제: x\n꼴: 표\n검색어: a\n검색어: b").error.empty());               // 모르는 꼴
     p = research::parsePlan("주제: x\n꼴: 정리 글\n검색어: a\n검색어: b");
     CHECK(p.error.empty() && !p.table && p.items.empty());
+}
+
+// 나누기 답의 검색어(v3): 꼬리표 → 줄 단위 → 앱이 만듦(호출 0)
+static void planQueries() {
+    auto qs = [](const research::Plan& p) { std::string s; for (const auto& q : p.queries) s += "[" + q + "]"; return s; };
+    // 꼬리표가 있으면 꼬리표만 읽는다. 한 줄에 여럿, 따옴표 벗김, 같은 것은 하나
+    research::Plan p = research::parsePlan("주제: t\n꼴: 정리 글\n검색어: <검색어>light reactions</검색어> <검색어>\"캘빈 회로\"</검색어>\n<검색어>light reactions</검색어>\n검색어: 줄 검색어");
+    CHECK(p.error.empty() && p.made == 0); SAME(qs(p), "[light reactions][캘빈 회로]");
+    SAME(qs(research::parsePlan("주제: t\n꼴: 정리 글\n<검색어>a</검색어><검색어>b</검색어><검색어>c</검색어><검색어>d</검색어>")), "[a][b][c]");  // 3개까지
+    SAME(qs(research::parsePlan("주제: t\n꼴: 정리 글\n<검색어>닫지 않음\n검색어: a\n검색어: b")), "[a][b]");  // 닫지 않은 꼬리표는 없는 것
+    // 꼬리표가 없으면 줄 단위: "검색어:" 줄 아래의 머리 없는 줄도 검색어다(4-0 주제 3·4의 꼴)
+    p = research::parsePlan("주제: 광합성\n꼴: 정리 글\n검색어: 식물 광합성 과정\n광합성 요인 빛\nphotosynthesis Calvin cycle");
+    CHECK(p.error.empty() && p.made == 0); SAME(qs(p), "[식물 광합성 과정][광합성 요인 빛][photosynthesis Calvin cycle]");
+    SAME(qs(research::parsePlan("주제: t\n꼴: 정리 글\n검색어:\n- 첫째\n2. 둘째\n\n주제: 다른 것")), "[첫째][둘째]");  // 목록 표시는 벗긴다
+    SAME(qs(research::parsePlan("주제: t\n꼴: 비교표\n항목: a | b\n검색어: q1\n참고: 이건 검색어가 아님\nq2")), "[q1][t]");  // 다른 머리 줄이 오면 끝(모자란 하나는 앱이 만듦)
+    // 머리 없는 줄이라도 "검색어:" 줄보다 앞이면 검색어가 아니다
+    SAME(qs(research::parsePlan("주제: t\n꼴: 정리 글\n앞의 줄\n검색어: a\n검색어: b")), "[a][b]");
+    // 그래도 둘보다 적으면 앱이 주제와 항목 이름으로 만든다
+    p = research::parsePlan("주제: 세 산 비교\n꼴: 비교표\n항목: 에베레스트 | K2\n검색어: Everest height");
+    CHECK(p.error.empty() && p.made == 1); SAME(qs(p), "[Everest height][세 산 비교]");
+    p = research::parsePlan("주제: 세 산 비교\n꼴: 비교표\n항목: 에베레스트 | K2");
+    CHECK(p.error.empty() && p.made == 2); SAME(qs(p), "[세 산 비교][에베레스트 K2]");
+    p = research::parsePlan("주제: 광합성\n꼴: 정리 글\n검색어: 광합성");  // 주제와 같은 검색어 하나뿐인 정리 글: 만들 것이 없다
+    CHECK(p.error == "검색어가 둘보다 적다");
+    p = research::parsePlan("주제: " + std::string(120, 'x') + "\n꼴: 정리 글\n검색어: a");  // 만든 검색어도 100바이트 안
+    CHECK(p.error.empty() && p.queries.size() == 2 && p.queries[1].size() <= 100);
 }
 
 // ---- 주소 검사 ----
@@ -343,10 +433,12 @@ static void pages() {
 
 int main() {
     numberedChecks();
+    valueChecks();
     autoRefs();
     tables();
     nothingUsable();
     textAndParas();
+    planQueries();
     addresses();
     robots();
     pages();
