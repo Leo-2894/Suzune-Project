@@ -1,6 +1,42 @@
-# 어느 사이트든 다루기 두 번째 시제품 (Issue #144 v5 순서 0-1)
+# 어느 사이트든 다루기 두 번째 시제품 (Issue #144 v5 순서 0-1, v6 순서 0-1b)
 
-머지하지 않는 시제품이다. `src/`와 제품 동작은 바꾸지 않는다. 창, 네트워크, 소리를 쓰지 않는다.
+머지하지 않는 시제품이다. `src/`와 제품 동작은 바꾸지 않는다. 창과 소리를 쓰지 않는다. 네트워크는 아래 1겹의 페이지 받기만 쓴다.
+
+## 1겹: 사이트가 적어 둔 정보 (v6 순서 0-1b ②)
+
+명세 v6 §3-3의 1겹이다. 모델을 부르지 않는다.
+
+- **받기** (`tools/anysite/fetch.hpp`): 코드는 PR #153 `tools/research-proto/fetch.hpp`의 페이지 읽기 부분을 가져왔다. 규칙은 #142 §4-4 그대로다.
+  - 쿠키·로그인을 쓰지 않는다. 요청마다 새 WinHTTP 세션이라 받은 쿠키가 다음 요청에 실리지 않는다.
+  - 넘겨주기마다 내부 주소를 연결 전에 막는다. 넘겨주기는 3번, 페이지 하나는 10초, 크기는 2MB까지다.
+  - `robots.txt`가 `*`나 `suzune`을 막으면 읽지 않는다.
+  - §5-2대로 `ChatGPT-User`·`Claude-User`·`Perplexity-User`를 이름으로 들어 막은 주소도 읽지 않는다. 그 주소에만 쓴다.
+  - 로그인·로봇 확인 페이지는 쓰지 않는다. 한 번에 한 곳씩 받는다.
+- **태그 읽기** (`tools/anysite/meta.hpp`): 속성 값은 `=` 뒤 따옴표째 읽는다. 따옴표 안의 `>`에서 태그가 끝나지 않는다. PR #153 B 판정의 제한 1(속성 값이 글에 섞임)을 고친 것이다.
+- **읽는 것:** `<script type="application/ld+json">`의 JSON-LD와 microdata(`itemscope`·`itemtype`·`itemprop`)다. 쓰는 종류와 값은 아래뿐이다. 값은 적힌 글 그대로 둔다.
+
+  | 종류 | schema.org 종류 | 이름 | 값 |
+  |---|---|---|---|
+  | `product` | Product 무리 | `name` | `price`: `offers`의 `price`, `lowPrice`, `priceSpecification.price` 중 가장 작은 것(통화를 붙임). `rating`: `aggregateRating.ratingValue` |
+  | `article` | Article·NewsArticle·BlogPosting 무리 | `headline`, 없으면 `name` | `date`: `datePublished`, 없으면 `dateCreated` |
+  | `video` | VideoObject | `name` | `length`: `duration` |
+  | `event` | Event·…Event·Festival | `name` | `date`: `startDate`, `end`: `endDate` |
+
+  - 이름이 없는 것은 쓰지 않고 센다. 같은 칸이 두 번 적혀 있으면 한 번만 쓴다. 다른 종류(WebSite, Organization, Recipe 등)는 세기만 한다.
+- **화면과 맞을 때만:** 칸의 이름이 화면 글에 있어야 쓴다(`shown`). 견줄 때는 빈칸과 영문 대소문자를 무시한다. 두 글자보다 짧은 이름은 쓰지 않는다.
+  - 화면 글은 앱에서는 사용자 브라우저의 것이다.
+  - 이 도구에서는 쿠키 없이 받은 같은 페이지의 그려지는 글로 갈음한다. head, 스크립트, 템플릿, `hidden`이 붙은 요소는 뺀다.
+- **도구** (`anysite_meta`, `EXCLUDE_FROM_ALL`):
+  - `--fetch <목록> <폴더>`: 목록은 한 줄에 `이름<탭>주소`다. `<이름>.html`과 `fetch.tsv`를 쓴다.
+  - `--read <폴더> <결과.jsonl>`: 받아 둔 페이지만 읽고 망을 쓰지 않는다. 한 칸에 한 줄 `{page, from, kind, name, url, values[{what,text}], shown}`을 쓰고, 페이지마다 수를 찍는다.
+  - 페이지와 결과는 저장소 밖 `debug/`에만 둔다.
+- **재는 순서:**
+  1. 코드를 커밋으로 고정한다.
+  2. 페이지를 받아 sha256과 함께 알린다.
+  3. B가 페이지만 보고 정답(이름·값 짝)을 고정한 뒤에 `--read`를 한 번만 돌린다.
+- **채점:** B가 한다. 합격선은 W-16의 짝 98% 이상이다. 정보가 있는 곳의 수는 알리기만 한다.
+
+## 0-1 (v5)
 
 ## 목록 읽기를 재는 법 (재기 전에 정함)
 

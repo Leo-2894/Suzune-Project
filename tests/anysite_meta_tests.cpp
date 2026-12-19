@@ -1,0 +1,215 @@
+// 사이트가 적어 둔 정보 읽기(Issue #144 v6 §3-3 1겹). 지어낸 HTML과 이 PC의 로컬 가짜 서버(127.0.0.1)만 쓴다. 모델·외부 웹은 부르지 않는다.
+#include "../tools/anysite/fetch.hpp"
+#include <atomic>
+#include <cstdio>
+#include <functional>
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL anysite_meta_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
+static void same(int line, const std::string& got, const std::string& want) {
+    if (got != want) { std::printf("FAIL anysite_meta_tests.cpp:%d\n  got  %s\n  want %s\n", line, got.c_str(), want.c_str()); ++failures; }
+}
+#define SAME(got, want) same(__LINE__, got, want)
+
+// B 판정 7863536917 제한 1: 따옴표 안의 > 에서 태그가 끝나지 않는다. 속성 값이 글로 들어오지 않는다
+static void quotedAttributes() {
+    SAME(meta::screenText("<p>앞<span data-mw='{\"parts\":[\"a>b\"]}'>뒤</span></p>"), "앞 뒤");
+    SAME(meta::screenText("<div title=\"x > y\" class=a>본문</div><p>둘째</p>"), "본문\n둘째");
+    SAME(meta::screenText("<a href=/x?a=1>링크</a>"), "링크");
+    SAME(meta::screenText("<p>3 < 5 이고 x <= y</p>"), "3 < 5 이고 x <= y");
+    meta::Tag t; CHECK(meta::parseTag("<img alt='a>b' src=\"/i.png\" data-x=1 hidden/>", 0, t));
+    CHECK(t.name == "img" && t.selfClosed && t.attrs.size() == 4 && *meta::attr(t, "alt") == "a>b" && *meta::attr(t, "src") == "/i.png" && *meta::attr(t, "data-x") == "1" && meta::attr(t, "hidden")->empty());
+}
+// 화면 글: 그려지는 글만
+static void screen() {
+    SAME(meta::screenText("<html><head><title>탭 제목</title><script>var a='<p>스크립트</p>';</script></head><body><nav>메뉴</nav><p>본문 <b>굵게</b></p>"
+        "<div hidden><p>숨김</p><div>안쪽</div></div><span aria-hidden=\"true\">장식</span><template><p>틀</p></template><!-- <p>주석</p> --><p>끝&amp;</p></body></html>"),
+        "메뉴\n본문 굵게\n끝&");
+    SAME(meta::key(" 무선 <b>마우스</b> M-1 "), "무선<b>마우스</b>m-1");  // key 는 글만 받는다
+    SAME(meta::key("Logitech&nbsp;M 650"), "logitechm650");
+}
+
+// 한 칸을 "종류|이름|값들|주소|출처" 로
+static std::string line(const meta::Item& it) {
+    std::string v; for (const meta::Val& x : it.values) v += (v.empty() ? "" : ";") + x.what + "=" + x.text;
+    return it.kind + "|" + it.name + "|" + v + "|" + it.url + "|" + it.from;
+}
+static std::string lines(const meta::Found& f) { std::string o; for (const meta::Item& it : f.items) o += (o.empty() ? "" : "\n") + line(it); return o; }
+static std::string ld(const std::string& json) { return "<script type=\"application/ld+json\">" + json + "</script>"; }
+
+// JSON-LD: 상품 이름·가격·평점, 글 제목·날짜, 영상 제목·길이, 행사 이름·날짜만
+static void jsonLd() {
+    meta::Found f = meta::read("<html><head>" + ld(R"({"@context":"https://schema.org","@type":"Product","name":"무선 마우스 M1","url":"https://shop.example/p/1",
+        "offers":{"@type":"AggregateOffer","lowPrice":"19,900","highPrice":"25000","priceCurrency":"KRW"},"aggregateRating":{"@type":"AggregateRating","ratingValue":4.5,"reviewCount":"12"}})") +
+        "</head><body></body></html>");
+    SAME(lines(f), "product|무선 마우스 M1|price=19,900 KRW;rating=4.5|https://shop.example/p/1|json-ld");
+    CHECK(f.blocks == 1 && f.badBlocks == 0);
+    // @graph, 목록(ItemList) 안의 칸, 여러 값 중 가장 싼 것, 타입 앞의 주소
+    f = meta::read(ld(R"({"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"사이트"},{"@type":"NewsArticle","headline":"새 기사 &amp; 소식","name":"다른 이름","datePublished":"2026-12-18T09:00:00+09:00","dateModified":"2026-12-19"},
+        {"@type":"ItemList","itemListElement":[{"@type":"ListItem","position":1,"item":{"@type":"http://schema.org/Product","name":"책장 A","offers":[{"@type":"Offer","price":30000},{"@type":"Offer","price":"29900.5","priceCurrency":"KRW"}]}},
+        {"@type":"ListItem","position":2,"item":{"@type":["Product","Thing"],"name":"책장 B","offers":{"@type":"Offer","priceSpecification":{"@type":"PriceSpecification","price":"45000"}}}}]}]})"));
+    SAME(lines(f), "article|새 기사 & 소식|date=2026-12-18T09:00:00+09:00||json-ld\nproduct|책장 A|price=29900.5 KRW||json-ld\nproduct|책장 B|price=45000||json-ld");
+    CHECK(f.otherTypes["WebSite"] == 1 && f.otherTypes["ItemList"] == 1 && f.otherTypes["ListItem"] == 2 && f.otherTypes["Offer"] == 3);
+    // 영상, 행사, 배열로 된 블록, 스크립트 type 의 대소문자·매개변수, 주석으로 감싼 것
+    f = meta::read("<SCRIPT TYPE='Application/LD+JSON; charset=utf-8'><!--\n" + std::string(R"([{"@type":"VideoObject","name":"영상 제목 😀","duration":"PT1H2M3S","uploadDate":"2026-01-01"},
+        {"@type":"MusicEvent","name":"송년 음악회","startDate":"2026-12-31T19:30","endDate":"2026-12-31T21:30","location":{"@type":"Place","name":"콘서트홀"}},{"@type":"Recipe","name":"김치찌개"}])") + "\n--></SCRIPT>");
+    SAME(lines(f), "video|영상 제목 \xF0\x9F\x98\x80|length=PT1H2M3S||json-ld\nevent|송년 음악회|date=2026-12-31T19:30;end=2026-12-31T21:30||json-ld");
+    CHECK(f.otherTypes["Recipe"] == 1 && f.otherTypes["Place"] == 1);
+    // 이름이 없으면 칸이 아니다. 같은 칸이 두 번 적혀 있으면 한 번만
+    f = meta::read(ld(R"({"@type":"Product","offers":{"price":1}})") + ld(R"({"@type":"Event","name":"행사","startDate":"2027-01-02"})") + ld(R"({"@type":"Event","name":"행사","startDate":"2027-01-02"})"));
+    SAME(lines(f), "event|행사|date=2027-01-02||json-ld");
+    CHECK(f.unnamed == 1);
+    // 깨진 블록은 세고 넘어간다. 아주 깊은 것도 멈추지 않는다
+    f = meta::read(ld(R"({"@type":"Product","name":"x",)") + ld(std::string(100000, '[')) + ld("{\"@type\":\"Product\",\"name\":\"뒤 상품\"} ;"));
+    CHECK(f.blocks == 3 && f.badBlocks == 2);
+    SAME(lines(f), "product|뒤 상품|||json-ld");
+}
+
+// microdata: itemscope·itemtype·itemprop. 값은 content, href, src, datetime 속성이나 안의 글
+static void microdata() {
+    meta::Found f = meta::read(R"(<ul><li itemscope itemtype="https://schema.org/Product"><a itemprop="url" href="/p/9"><span itemprop="name">게이밍 <b>키보드</b></span></a>
+        <div itemprop="offers" itemscope itemtype="http://schema.org/Offer"><span itemprop="price" content="59000">59,000원</span><meta itemprop="priceCurrency" content="KRW"></div>
+        <div itemprop="aggregateRating" itemscope itemtype="https://schema.org/AggregateRating"><span itemprop="ratingValue">4.8</span></div></li>
+        <li itemscope itemtype="https://schema.org/BlogPosting"><h2 itemprop="headline">글 제목</h2><time itemprop="datePublished" datetime="2026-12-01">12월 1일</time></li>
+        <li itemscope itemtype="https://schema.org/VideoObject"><meta itemprop="name" content="짧은 영상"><meta itemprop="duration" content="PT45S"></li>
+        <li itemscope itemtype="https://schema.org/Organization"><span itemprop="name">회사</span></li></ul>)");
+    SAME(lines(f), "product|게이밍 키보드|price=59000 KRW;rating=4.8|/p/9|microdata\narticle|글 제목|date=2026-12-01||microdata\nvideo|짧은 영상|length=PT45S||microdata");
+    CHECK(f.mdItems == 6 && f.otherTypes["Organization"] == 1 && f.otherTypes["Offer"] == 1);
+    // 닫지 않은 요소, 스크립트 안의 가짜 itemscope 는 문제를 만들지 않는다
+    const meta::Found g = meta::read(R"(<div itemscope itemtype="https://schema.org/Event"><p><span itemprop="name">행사 이름<meta itemprop="startDate" content="2027-03-01"><script>"<div itemscope itemtype='https://schema.org/Product'><span itemprop='name'>가짜</span></div>"</script></div>)");
+    SAME(lines(g), "event|행사 이름|date=2027-03-01||microdata");
+}
+
+// 확인 질문: 화면 글에 이름이 없는 정보(로그인 등으로 화면이 다른 경우)를 쓰지 않는가
+static void onScreen() {
+    meta::Found f = meta::read(ld(R"([{"@type":"Product","name":"회원 전용 특가 상품","offers":{"price":100}},{"@type":"Product","name":"무선 마우스 M1","offers":{"price":200}},{"@type":"Product","name":"A","offers":{"price":300}},
+        {"@type":"Product","name":"Logitech&nbsp;M650","offers":{"price":400}}])"));
+    meta::markShown(f.items, "검색 결과\n무선 마우스  M1\n19,900원\nA 등급\nLOGITECH M650");
+    CHECK(f.items.size() == 4 && !f.items[0].shown && f.items[1].shown && !f.items[2].shown && f.items[3].shown);  // 한 글자 이름은 어디에나 맞으므로 쓰지 않는다
+    meta::markShown(f.items, "");
+    for (const meta::Item& it : f.items) CHECK(!it.shown);
+}
+
+// ---- 가짜 서버(127.0.0.1) ----
+struct Fake {
+    struct Resp { std::string text; int delayMs = 0; };
+    SOCKET l = INVALID_SOCKET; unsigned short port = 0; std::atomic<bool> stop{false}; std::mutex m; std::vector<std::string> reqs; std::thread th; std::vector<std::thread> ws;
+    std::function<Resp(const std::string& path)> route;
+    explicit Fake(std::function<Resp(const std::string&)> r) : route(std::move(r)) {
+        WSADATA w{}; WSAStartup(MAKEWORD(2, 2), &w);
+        l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(l, reinterpret_cast<sockaddr*>(&a), sizeof a); listen(l, 16);
+        int n = sizeof a; getsockname(l, reinterpret_cast<sockaddr*>(&a), &n); port = ntohs(a.sin_port);
+        th = std::thread([this] {
+            while (!stop) {
+                fd_set fds; FD_ZERO(&fds); FD_SET(l, &fds); timeval tv{0, 50000};
+                if (select(0, &fds, nullptr, nullptr, &tv) <= 0) continue;
+                const SOCKET c = accept(l, nullptr, nullptr); if (c == INVALID_SOCKET) continue;
+                ws.emplace_back([this, c] { serve(c); });
+            }
+        });
+    }
+    void serve(SOCKET c) {
+        char buf[4096]; DWORD to = 2000; setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&to), sizeof to);
+        std::string req;
+        while (req.find("\r\n\r\n") == std::string::npos) { const int g = recv(c, buf, sizeof buf, 0); if (g <= 0) break; req.append(buf, static_cast<size_t>(g)); }
+        { std::lock_guard<std::mutex> lk(m); reqs.push_back(req); }
+        const size_t sp = req.find(' '), sp2 = sp == std::string::npos ? sp : req.find(' ', sp + 1);
+        const Resp r = route(sp2 == std::string::npos ? std::string() : req.substr(sp + 1, sp2 - sp - 1));
+        for (int waited = 0; waited < r.delayMs && !stop; waited += 20) Sleep(20);
+        for (size_t at = 0; at < r.text.size() && !stop;) { const int k = send(c, r.text.data() + at, static_cast<int>(std::min<size_t>(r.text.size() - at, 65536)), 0); if (k <= 0) break; at += static_cast<size_t>(k); }
+        shutdown(c, SD_SEND); closesocket(c);
+    }
+    std::string base() const { return "http://127.0.0.1:" + std::to_string(port); }
+    std::vector<std::string> seen() { std::lock_guard<std::mutex> lk(m); return reqs; }
+    int count(const std::string& path) { int n = 0; for (const std::string& q : seen()) n += q.rfind("GET " + path + " ", 0) == 0; return n; }
+    bool asked(const std::string& path) { return count(path) > 0; }
+    ~Fake() { stop = true; th.join(); for (auto& w : ws) w.join(); closesocket(l); }
+};
+static Fake::Resp ok(const std::string& body, const std::string& extra = "") { return {"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" + extra + "Content-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body}; }
+static Fake::Resp status(int code, const std::string& head = "") { return {"HTTP/1.1 " + std::to_string(code) + " X\r\n" + head + "Content-Length: 0\r\nConnection: close\r\n\r\n"}; }
+static const std::string kPage = "<html><body><p>Mercury orbits the Sun every 88 days. It is the smallest planet in the solar system.</p></body></html>";
+
+// 페이지 받기: #142 §4-4 의 규칙과, 확인 질문 "받는 요청에 쿠키가 실리지 않는가"
+static void pages() {
+    std::string robotsTxt = "User-agent: *\nDisallow: /private\n";
+    int robotsCode = 200;
+    const std::string page = "<html><body><p>무선 마우스 M1 19,900원</p>" + ld(R"({"@type":"Product","name":"무선 마우스 M1","offers":{"price":19900}})") + "</body></html>";
+    Fake f([&](const std::string& path) -> Fake::Resp {
+        if (path == "/robots.txt") return robotsCode == 200 ? ok(robotsTxt) : status(robotsCode);
+        if (path == "/page" || path == "/page2") return ok(page, "Set-Cookie: sid=abc; Path=/\r\n");
+        if (path.rfind("/hop", 0) == 0) { const int n = std::atoi(path.c_str() + 4); return n ? status(302, "Location: /hop" + std::to_string(n - 1) + "\r\n") : ok(page); }
+        if (path == "/to-internal") return status(302, "Location: http://10.255.255.1/secret\r\n");
+        if (path == "/to-name") return status(301, "Location: http://intranet.example/\r\n");
+        if (path == "/cookie") return status(302, "Set-Cookie: sid=abc; Path=/\r\nLocation: /page2\r\n");
+        if (path == "/slow") return {ok(page).text, 5000};
+        if (path == "/big") return ok("<p>" + std::string(3u << 20, 'a') + "</p>");
+        if (path == "/login") return status(401, "WWW-Authenticate: Basic realm=\"x\"\r\n");
+        if (path == "/captcha") return ok("<html><body><p>Please verify you are human before you continue to this site.</p><div class=\"g-recaptcha\"></div></body></html>");
+        if (path == "/euckr") {
+            const std::wstring w = L"<html><head><meta charset=\"euc-kr\"></head><body><p>책장 A</p><span itemscope itemtype=\"https://schema.org/Product\"><span itemprop=\"name\">책장 A</span></span></body></html>";
+            const int n = WideCharToMultiByte(949, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr); std::string b(static_cast<size_t>(n - 1), '\0');
+            WideCharToMultiByte(949, 0, w.c_str(), -1, b.data(), n, nullptr, nullptr); return ok(b);
+        }
+        return status(404);
+    });
+    web::Policy p;  // 가짜 서버(127.0.0.1)만 내부가 아닌 것으로 본다. 나머지는 제품 규칙 그대로
+    p.internal = [](const std::string& ip) { return ip != "127.0.0.1" && web::internalIp(ip); };
+    p.resolve = [](const std::string& h) { return h == "intranet.example" ? std::vector<std::string>{"192.168.0.10"} : web::resolveAll(h); };
+    auto get = [&](const std::string& path) { web::Robots r; return web::fetch(f.base() + path, p, r); };
+
+    web::Fetched g = get("/page");
+    CHECK(g.why.empty() && g.status == 200 && g.html == page);
+    // 명세의 상한 그대로
+    const web::Policy real;
+    CHECK(real.pageMs == 10000 && real.maxBytes == (2u << 20) && real.maxHops == 3);
+    // 쿠키를 받아도 다음 요청에 싣지 않는다: 넘겨주기 안에서도, 같은 주소를 다시 받을 때도
+    { web::Robots r; CHECK(web::fetch(f.base() + "/cookie", p, r).why.empty() && web::fetch(f.base() + "/page", p, r).why.empty() && web::fetch(f.base() + "/page2", p, r).why.empty()); }
+    CHECK(f.count("/page2") == 2);
+    for (const std::string& q : f.seen()) {
+        const std::string lo = meta::lowerAscii(q);
+        if (lo.find("\r\ncookie:") != std::string::npos) { std::puts("FAIL 쿠키를 보냈다"); ++failures; }
+        if (lo.find("\r\nauthorization:") != std::string::npos) { std::puts("FAIL 인증 정보를 보냈다"); ++failures; }
+    }
+    // 넘겨주기 3번까지. 넘겨줄 때마다 내부 주소를 다시 막는다(연결하기 전에)
+    CHECK(get("/hop3").why.empty());
+    SAME(get("/hop4").why, "넘겨주기 3번 넘음");
+    SAME(get("/to-internal").why, "내부 주소");
+    SAME(get("/to-name").why, "내부 주소");
+    { web::Policy real2 = p; real2.internal = web::internalIp; web::Robots r; SAME(web::fetch(f.base() + "/page", real2, r).why, "내부 주소"); }
+    // robots.txt
+    SAME(get("/private/x").why, "robots.txt가 막음"); CHECK(!f.asked("/private/x"));
+    robotsTxt = "User-agent: suzune\nDisallow: /\n"; SAME(get("/page").why, "robots.txt가 막음");
+    // §5-2: 사용자가 시켜서 움직이는 AI 를 이름으로 들어 막은 주소는 읽지 않는다. 그 주소에만
+    robotsTxt = "User-agent: *\nAllow: /\n\nUser-agent: ChatGPT-User\nDisallow: /news\n";
+    SAME(get("/news/1").why, "robots.txt가 AI 비서를 막음"); CHECK(!f.asked("/news/1")); CHECK(get("/page").why.empty());
+    robotsTxt = "User-agent: Claude-User\nUser-agent: Perplexity-User\nDisallow: /\n"; SAME(get("/page").why, "robots.txt가 AI 비서를 막음");
+    robotsTxt = "User-agent: GPTBot\nUser-agent: Googlebot\nDisallow: /\n"; CHECK(get("/page").why.empty());  // 검색·학습 로봇만 막은 것은 여기에 들지 않는다
+    robotsCode = 404; CHECK(get("/page").why.empty());
+    robotsCode = 503; SAME(get("/page").why, "robots.txt가 막음");
+    robotsCode = 404;
+    // 시간과 크기
+    { web::Policy quick = p; quick.pageMs = 1000; web::Robots r; const auto t0 = web::Clock::now(); g = web::fetch(f.base() + "/slow", quick, r);
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(web::Clock::now() - t0).count();
+      SAME(g.why, "시간 초과"); CHECK(ms >= 900 && ms < 2000 && g.html.empty()); }
+    SAME(get("/big").why, "비었거나 2MB 넘음");
+    SAME(get("/login").why, "로그인이 필요함");
+    SAME(get("/captcha").why, "로봇 확인");
+    SAME(get("/nothing").why, "HTTP 404");
+    // 글자 코드를 UTF-8 로 바꾼 뒤 읽는다
+    g = get("/euckr");
+    meta::Found m = meta::read(g.html); meta::markShown(m.items, meta::screenText(g.html));
+    CHECK(g.why.empty() && m.items.size() == 1 && m.items[0].name == "책장 A" && m.items[0].shown);
+}
+
+int main() {
+    quotedAttributes();
+    screen();
+    jsonLd();
+    microdata();
+    onScreen();
+    pages();
+    if (failures) std::printf("%d failures\n", failures); else std::puts("ok");
+    return failures ? 1 : 0;
+}
