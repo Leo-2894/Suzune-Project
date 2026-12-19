@@ -96,6 +96,29 @@ set_tests_properties(docs_tests PROPERTIES TIMEOUT 90)
 add_executable(youtube_check EXCLUDE_FROM_ALL tools/youtube-check/main.cpp src/smtc.cpp)  # 실제 브라우저로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/youtube-check/README.md
 target_compile_options(youtube_check PRIVATE /bigobj)
 target_link_libraries(youtube_check PRIVATE powrprof ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz)
+add_executable(anysite_tests tests/anysite_tests.cpp)  # 어느 사이트든 다루기 시제품(Issue #144 순서 0-1)의 판단. 지어낸 화면만 쓴다
+add_executable(anysite_lists EXCLUDE_FROM_ALL tools/anysite/lists.cpp)  # 저장된 화면으로 목록 읽기를 재는 개발용 도구(제품 밖). tools/anysite/README.md
+add_test(NAME anysite_tests COMMAND anysite_tests)
+set_tests_properties(anysite_tests PROPERTIES TIMEOUT 60)
+add_executable(anysite_meta_tests tests/anysite_meta_tests.cpp)  # 사이트가 적어 둔 정보 읽기(Issue #144 v6 §3-3 1겹). 지어낸 HTML과 로컬 가짜 서버만 쓴다
+target_link_libraries(anysite_meta_tests PRIVATE ws2_32 bcrypt winhttp shell32 user32 advapi32 crypt32 ole32 shlwapi xmllite dwmapi userenv normaliz)
+add_test(NAME anysite_meta_tests COMMAND anysite_meta_tests)
+set_tests_properties(anysite_meta_tests PROPERTIES TIMEOUT 120)
+add_executable(anysite_layer_tests tests/anysite_layer_tests.cpp)  # 목록 읽기 2겹·3겹(Issue #144 v8 §3-3). 지어낸 화면만 쓴다
+add_test(NAME anysite_layer_tests COMMAND anysite_layer_tests)
+set_tests_properties(anysite_layer_tests PROPERTIES TIMEOUT 60)
+add_executable(anysite_safe_tests tests/anysite_safe_tests.cpp)  # PR #145 에서 가져온 안전 판정·주소 판정·입력 감시 기준(Issue #144 v8 §9). 지어낸 이름만 쓴다
+add_test(NAME anysite_safe_tests COMMAND anysite_safe_tests)
+set_tests_properties(anysite_safe_tests PROPERTIES TIMEOUT 60)
+add_executable(anysite_check EXCLUDE_FROM_ALL tools/anysite/check.cpp src/smtc.cpp)  # 0-2 시험 도구: 실제 브라우저로 2겹·3겹 읽기(제품 밖, 창이 뜸). tools/anysite/README.md
+target_compile_options(anysite_check PRIVATE /bigobj)
+target_link_libraries(anysite_check PRIVATE powrprof ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz)
+add_executable(anysite_ask EXCLUDE_FROM_ALL tools/anysite/asks.cpp)  # 부탁 나누기를 실제 모델로 재는 개발용 도구(제품 밖). tools/anysite/README.md
+target_link_libraries(anysite_ask PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
+target_compile_options(anysite_ask PRIVATE /bigobj)
+add_executable(anysite_prefix EXCLUDE_FROM_ALL tools/anysite/prefix.cpp)  # 1겹 앞부분 일치를 저장 화면으로 재는 개발용 도구(제품 밖, 망 없음). tools/anysite/README.md
+add_executable(anysite_meta EXCLUDE_FROM_ALL tools/anysite/meta.cpp)  # 사이트가 적어 둔 정보를 재는 개발용 도구(제품 밖). tools/anysite/README.md
+target_link_libraries(anysite_meta PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
 add_executable(docs_check EXCLUDE_FROM_ALL tools/docs-check/main.cpp)  # 지어낸 문서와 실제 모델로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/docs-check/README.md
 target_compile_options(docs_check PRIVATE /bigobj)
 target_link_libraries(docs_check PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv crypt32 normaliz)
@@ -216,7 +239,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(bundle_live_tests fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests anysite_tests anysite_meta_tests anysite_layer_tests anysite_safe_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
   target_compile_options(${test} PRIVATE /bigobj)  # 앱 헤더를 함께 짓는 시험은 CI 디버그 빌드에서 구역 수 상한(C1128)을 넘는다(PR #150 R1-2)
 endforeach()
