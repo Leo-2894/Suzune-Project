@@ -64,9 +64,13 @@ inline Recipe learn(const Page& p, const List& l, const std::string& site, const
         if (c.node < 0 || static_cast<size_t>(c.node) >= p.nodes.size()) continue;
         ++at[ps[static_cast<size_t>(c.node)]];
         for (int i = c.node; i < end[static_cast<size_t>(c.node)]; ++i) if (p.at(i).shown && clean(p.at(i).name) == c.name) { ++name[place(p, ps, c.node, i, false)]; break; }
-        for (const Value& v : c.values) for (int i = c.node; i < end[static_cast<size_t>(c.node)]; ++i) {
-            const std::string t = clean(p.at(i).name); if (!p.at(i).shown || p.at(i).kind != Kind::Text || !holds(t, v.text)) continue;
-            ++slot[v.what][place(p, ps, c.node, i, true)]; if (!label.count(v.what)) label[v.what] = labelWord(v.label); break;
+        for (const Value& v : c.values) {  // 값이 "9,901"+"원"처럼 나뉘어 있으면 앞의 수가 든 글을 자리로 본다
+            static const std::regex lead("[0-9][0-9,.]*"); std::smatch m; const std::string first = std::regex_search(v.text, m, lead) ? m.str() : v.text;
+            for (const std::string& want : {v.text, first}) {
+                int got = -1; for (int i = c.node; i < end[static_cast<size_t>(c.node)] && got < 0; ++i) if (p.at(i).shown && p.at(i).kind == Kind::Text && holds(clean(p.at(i).name), want)) got = i;
+                if (got < 0) continue;
+                ++slot[v.what][place(p, ps, c.node, got, true)]; if (!label.count(v.what)) label[v.what] = labelWord(v.label); break;
+            }
         }
     }
     const size_t half = l.cells.size() / 2 + 1; size_t n = 0;
@@ -80,7 +84,7 @@ namespace recipe {
 inline std::optional<double> valueIn(const std::string& text, What w, const Today& t) {  // 그 종류의 꼴일 때만 수로 본다: 날짜는 가격이 아니다
     std::smatch m;
     switch (w) {
-    case What::Price: case What::OldPrice: case What::OtherMoney: if (std::regex_search(text, m, cellrule::money)) return numberOf(m.str()); return std::nullopt;
+    case What::Price: case What::OldPrice: case What::OtherMoney: if (std::regex_search(text, m, cellrule::money)) return numberOf(m.str()); if (whole(text, cellrule::number)) return numberOf(text); return std::nullopt;  // 수만 있는 글은 "원"이 옆 글로 나뉜 것
     case What::Date: case What::Period: return dateOf(text, t);
     case What::Length: { const double x = secondsOf(text); if (x > 0) return x; return std::nullopt; }
     default: if (text.find_first_of("0123456789") != std::string::npos) return numberOf(text); return std::nullopt;

@@ -20,6 +20,7 @@ static Page shop(const std::string& tag, bool wrap = false, bool box = false) {
     for (int i = 0; i < 6; ++i) {
         const int c = d.add(list, Kind::Item);
         d.link(c, tag + " 연필 " + std::to_string(i + 1) + "호", "/item/" + tag + std::to_string(i));
+        d.text(c, tag + "색");  // 가격 바로 앞의 화면 글: 이름표로 담으면 안 된다
         d.text(wrap ? d.add(c, Kind::Other) : c, std::to_string(i + 1) + ",200원");
         d.text(c, "리뷰"); d.text(c, "(" + std::to_string(10 + i) + ")");
     }
@@ -47,6 +48,20 @@ static void recipeRead() {
     check(readWith(shop("붉은", true), r, kDay).changed, "값 자리가 비면 모양 바뀜");
     const Read2 gone = readWith(shop("붉은", false, true), r, kDay);
     check(gone.changed && gone.list.cells.empty(), "칸을 하나도 못 찾으면 모양 바뀜");
+}
+
+// 옆에 같은 꼴의 다른 목록이 있어도 섞지 않는다: 날짜는 가격 자리에 들지 않는다. 가격이 "9,901"과 "원"으로 나뉜 화면도 배운다
+static Page board(const std::string& tag);
+static void recipeSide() {
+    const auto ls = readLists(board("푸른"), kDay); const List* chair = named(ls, "푸른 의자 1");
+    check(chair != nullptr, "지어낸 의자 목록을 읽음"); if (!chair) return;
+    const Read2 r = readWith(board("붉은"), learn(board("푸른"), *chair, "shop.example", "검색 결과"), kDay);
+    check(!r.changed && r.list.cells.size() == 6 && r.list.cells[5].name == "붉은 의자 6", "의자 읽는 법으로 읽으면 옆의 소식 목록(날짜)을 섞지 않음");
+    Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");
+    for (int i = 0; i < 5; ++i) { const int c = d.add(list, Kind::Item); d.link(c, "지어낸 공책 " + std::to_string(i + 1), "/n/" + std::to_string(i)); d.text(c, std::to_string(i + 1) + ",500"); d.text(c, "원"); }
+    const auto ns = readLists(d.p, kDay); const List* note = named(ns, "지어낸 공책 1"); if (!note) { check(false, "나뉜 가격 목록을 읽음"); return; }
+    const Recipe nr = learn(d.p, *note, "shop.example", "검색 결과"); const Read2 nread = readWith(d.p, nr, kDay);
+    check(nr.values.size() == 1 && nr.values[0].what == What::Price && !nread.changed && nread.list.cells.size() == 5 && num(nread.list.cells[1], What::Price) == 2500, "나뉜 가격도 가격 자리로 배우고 읽음");
 }
 
 // 읽는 법 저장: 이미 있는 암호화 파일(memfile, DPAPI)을 쓴다. 꼴이 틀린 파일은 하나도 읽지 않는다
@@ -116,6 +131,14 @@ static void confirmChanged() {
     check(!o.said.empty() && o.said.front() == "이 사이트 모양이 바뀐 것 같아" && o.layer == 3 && asked == 1, "읽는 법이 깨지면 모양이 바뀐 것 같다고 하고 3겹으로");
     check(book.find("shop.example", "검색 결과") && readWith(shop("붉은", true), *book.find("shop.example", "검색 결과"), kDay).list.cells.size() == 6 && !readWith(shop("붉은", true), *book.find("shop.example", "검색 결과"), kDay).changed, "다시 맞아 한 읽는 법으로 바꿈");
 }
+static void confirmUnsaved() {  // 맞아 한 목록이라도, 뽑은 읽는 법으로 같은 화면을 다시 읽어 맞지 않으면 저장하지 않는다(다음에 또 물음)
+    const auto file = tempBook(L"suzune-anysite-unsaved-test.dat"); Book book(file); book.load();
+    Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");
+    for (int i = 0; i < 5; ++i) { const int c = d.add(list, Kind::Item); d.link(c, "지어낸 글 " + std::to_string(i + 1), "/a/" + std::to_string(i)); d.text(c, "어제"); }  // 수가 없는 날짜: 값 자리로 다시 찾지 못한다
+    Ask3 a; a.confirm = [](const Shown&) { return true; };
+    const Outcome o = readScreen(d.p, kDay, "shop.example", "게시판", Want{}, {}, book, true, a);
+    check(o.layer == 3 && o.list.cells.size() == 5 && !o.saved && !book.find("shop.example", "게시판"), "다시 읽어 맞지 않는 읽는 법은 저장하지 않음");
+}
 static void confirmPick() {
     const auto file = tempBook(L"suzune-anysite-pick-test.dat"); Book book(file); book.load();
     Draw d; for (int g = 0; g < 5; ++g) { const int box = d.add(-1, Kind::Other); for (int i = 0; i < 4; ++i) { const int c = d.add(box, Kind::Item); d.link(c, "지어낸 묶음" + std::to_string(g) + " 물건 " + std::to_string(i), "/b/" + std::to_string(g * 10 + i)); d.text(c, "1,00" + std::to_string(i) + "원"); } }
@@ -177,10 +200,12 @@ static void trialRun() {
 
 int main() {
     recipeRead();
+    recipeSide();
     recipeStore();
     confirmFlow();
     confirmNo();
     confirmChanged();
+    confirmUnsaved();
     confirmPick();
     trialRun();
     if (bad) { std::printf("%d개 실패\n", bad); return 1; }
