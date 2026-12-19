@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdlib>
 // 작업 환경 묶음(Issue #142 §4-2). 순수 코드: 묶음의 꼴, 모델 답 읽기, 길 나누기, 끝낼 때 되돌리기 판정, 저장한 위치 보정, 저장.
 // Windows 쪽(창 놓기, 지금 화면 모으기)은 bundlewin.hpp 에 있다. 실제 동작은 2차의 실행기(TaskBook)로 한다.
 #include <algorithm>
@@ -29,6 +30,14 @@ inline long overlap(const Box& a, const Box& b) {
     const long w = (a.right < b.right ? a.right : b.right) - (a.left > b.left ? a.left : b.left), h = (a.bottom < b.bottom ? a.bottom : b.bottom) - (a.top > b.top ? a.top : b.top);
     return w > 0 && h > 0 ? w * h : 0;
 }
+// 앱이 정한 최소 크기(minW·minH, 보이는 테두리) 때문에만 커졌는가(Issue #142 순서 2, 사용자 결정 7860312828).
+// 왼쪽 위가 맞고, 축마다 크기가 맞거나 원한 크기가 최소보다 작아서 최소 크기로 놓였어야 한다. 그 밖의 어긋남은 실패다
+inline bool atMinimum(const Box& want, const Box& got, long minW, long minH, long tol = 8) {
+    auto axis = [tol](long w, long g, long m) { return labs(g - w) <= tol ? 0 : (w < m && labs(g - m) <= tol ? 1 : -1); };
+    const int x = axis(width(want), width(got), minW), y = axis(height(want), height(got), minH);
+    return labs(got.left - want.left) <= tol && labs(got.top - want.top) <= tol && x >= 0 && y >= 0 && x + y > 0;
+}
+
 inline Box fit(const Box& saved, const std::vector<Box>& works, const Box& primary) {
     const long area = width(saved) * height(saved);
     for (const Box& w : works) if (area > 0 && overlap(saved, w) * 2 >= area) return saved;

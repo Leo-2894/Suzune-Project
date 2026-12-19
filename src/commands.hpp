@@ -181,7 +181,7 @@ struct CommandContext {
     int powerNext = 1;
     // 작업 환경 묶음(Issue #142 §4-2). bundlePc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 저장은 bundles(캐릭터와 상관없이 하나)
     struct Shot { std::string app; bundles::Box box; bool max = false; };  // 지금 화면의 앱 창 하나: 앱 이름과 보이는 테두리. 창 제목·주소·문서 이름은 없다
-    struct Placed { bool ok = false; std::string why; };
+    struct Placed { bool ok = false; std::string why; bundles::Box at{}; };  // at: 놓은 뒤 잰 보이는 테두리
     struct BundlePc {
         std::function<int()> volume, brightness;  // 지금 값(읽지 못하면 -1)
         std::function<std::vector<Shot>()> capture;

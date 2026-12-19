@@ -937,7 +937,7 @@ static int run(int argc, char** argv) {
         CommandContext ctx;
         ctx.tasks.use(std::make_shared<pcwin::WinExecutor>());
         auto b = std::make_shared<CommandContext::BundlePc>();
-        // 놓은 창을 적어 둔다: 끝나고 5초 뒤 다시 재고, 시험 전부터 있던 창(사용자 창)을 옮겼는지 본다(R1-2)
+        // 놓은 창과 놓은 뒤 잰 테두리를 적어 둔다: 끝나고 5초 뒤 다시 재고, 시험 전부터 있던 창(사용자 창)을 옮겼는지 본다(R1-2)
         struct Moved { unsigned long long window; std::string spot, exe; bundles::Box want; bool ok; };
         auto moved = std::make_shared<std::vector<Moved>>();
         std::set<unsigned long long> before;
@@ -946,7 +946,7 @@ static int run(int argc, char** argv) {
             const CommandContext::Placed r = bundlewin::place(t, spot, x);
             const bundlewin::PixelScope px;
             std::string exe; for (const auto& i : pcwin::openWindows()) if (i.w.handle == t.window) exe = i.w.exe;
-            moved->push_back({t.window, spot, exe, bundlewin::aim(reinterpret_cast<HWND>(t.window), spot, x), r.ok});
+            moved->push_back({t.window, spot, exe, r.at, r.ok});
             return r;
         };
         ctx.bundlePc = b;
@@ -978,7 +978,7 @@ static int run(int argc, char** argv) {
         { const bundlewin::PixelScope px;
           for (size_t k = 0; k < moved->size(); ++k) {
               const Moved& m = (*moved)[k]; const HWND h = reinterpret_cast<HWND>(m.window);
-              const bool still = m.ok && IsWindow(h) && bundlewin::sits(h, m.spot, m.want), pre = before.count(m.window) > 0;
+              const bool still = m.ok && IsWindow(h) && bundlewin::fits(m.want, bundlewin::frame(h)) && (m.spot != "max" || IsZoomed(h)), pre = before.count(m.window) > 0;  // 놓았다고 한 그 자리에 그대로인가
               stay += still; old += pre;
               rows += std::to_string(k + 1) + "\t" + std::to_string(m.window) + "\t" + m.exe + "\t" + (pre ? "예" : "아니오") + "\t" + (still ? "예" : "아니오") + "\n";
           } }

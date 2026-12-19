@@ -68,23 +68,41 @@ inline CommandContext::Placed place(const pc::Target& t, const std::string& spot
     }
     if (spot == "saved" && bundles::width(saved) <= 0) return {false, "저장한 위치가 잘못돼서 옮기지 않았어."};
     const bundles::Box want = aim(h, spot, saved);
-    if (spot == "max") ShowWindowAsync(h, SW_MAXIMIZE);
-    else {
-        if (IsZoomed(h) || IsIconic(h)) ShowWindow(h, SW_RESTORE);
-        RECT outer{}; GetWindowRect(h, &outer); const RECT vis = frame(h);  // 보이지 않는 테두리 두께만큼 바깥 사각형을 넓힌다
+    // 보이는 테두리 want 가 되게 바깥 사각형을 보이지 않는 테두리 두께만큼 넓혀 보낸다(응답 없는 창에 묶이지 않게 비동기)
+    auto send = [h](const bundles::Box& b) {
+        RECT outer{}; GetWindowRect(h, &outer); const RECT vis = frame(h);
         const long dl = vis.left - outer.left, dt = vis.top - outer.top, dr = outer.right - vis.right, db = outer.bottom - vis.bottom;
-        SetWindowPos(h, nullptr, want.left - dl, want.top - dt, bundles::width(want) + dl + dr, bundles::height(want) + dt + db, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        SetWindowPos(h, nullptr, b.left - dl, b.top - dt, bundles::width(b) + dl + dr, bundles::height(b) + dt + db, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    };
+    auto wait = [&](const std::function<bool()>& done) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
+        do { std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (done()) return true; } while (std::chrono::steady_clock::now() < end);
+        return false;
+    };
+    if (spot == "max") ShowWindowAsync(h, SW_MAXIMIZE);
+    else { if (IsZoomed(h) || IsIconic(h)) ShowWindow(h, SW_RESTORE); send(want); }
+    bool ok = wait([&] { return sits(h, spot, want); }), atMin = false;
+    if (!ok && spot != "max" && IsWindow(h)) {
+        // 앱이 정한 최소 크기 때문인지 본다(사용자 결정 #142 7860312828). 다른 프로세스 창에 WM_GETMINMAXINFO 를 보내면 그 앱 안에서 잘못된 주소가 되므로,
+        // 같은 자리에 1x1 을 청해 Windows 가 그 창의 WM_GETMINMAXINFO 로 줄여 준 크기를 잰 뒤 원래 자리로 다시 보낸다. 놓지 못했을 때만, 이 창에만 한다
+        const RECT before = frame(h);
+        send({want.left, want.top, want.left + 1, want.top + 1});
+        RECT least = before;
+        wait([&] { least = frame(h); return least.right - least.left != before.right - before.left || least.bottom - least.top != before.bottom - before.top; });
+        // 크기 바꾸기를 아예 막는 창이면 "최소"가 지금 크기와 같아 보인다. 최소보다 40픽셀 크게 청해 커지는지 보고, 커질 때만 최소 크기로 친다
+        const long lw = least.right - least.left, lh = least.bottom - least.top;
+        send({want.left, want.top, want.left + lw + 40, want.top + lh + 40});
+        const bool sizable = wait([&] { const RECT g = frame(h); return g.right - g.left > lw + 8 || g.bottom - g.top > lh + 8; });
+        send(want);
+        atMin = sizable && wait([&] { return bundles::atMinimum(want, box(frame(h)), lw, lh); });
+        ok = atMin;
     }
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
-    bool ok = false;
-    do {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        ok = sits(h, spot, want);
-    } while (!ok && std::chrono::steady_clock::now() < end);
     const std::string where = spot == "left" ? "왼쪽 반" : spot == "right" ? "오른쪽 반" : spot == "max" ? "최대" : "저장한 위치";
     const bool moved = spot == "saved" && (want.left != saved.left || want.top != saved.top);
-    if (!ok) return {false, where + "에 놓지 못했어. 창이 크기나 위치 바꾸기를 막았을 수 있어."};
-    return {true, moved ? "저장한 위치가 지금 화면 밖이라 주 모니터 안에 놓았어." : where + "에 놓은 것을 확인했어."};
+    const bundles::Box at = box(frame(h));
+    if (!ok) return {false, where + "에 놓지 못했어. 창이 크기나 위치 바꾸기를 막았을 수 있어.", at};
+    const std::string done = moved ? "저장한 위치가 지금 화면 밖이라 주 모니터 안에 놓았어." : where + "에 놓은 것을 확인했어.";
+    return {true, atMin ? done + " 앱이 더 작게 줄이지 못하게 해서 그 크기로 놓았어." : done, at};
 }
 
 // 지금 화면의 앱 창(맨 앞부터). 최소화한 창과 스즈네 창은 뺀다. 이름은 시작 메뉴의 앱 이름이다
