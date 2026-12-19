@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <map>
+#include <cctype>
 #include <set>
 #include <string>
 #include <utility>
@@ -115,7 +116,8 @@ inline size_t skipMarkup(const std::string& h, size_t i) {
 }
 
 // ---- 화면 글 ----
-// 그려지는 글만: head, 스크립트·스타일, 템플릿, svg, hidden 이 붙은 요소의 안은 버린다. 블록 태그에서 줄을 바꾼다.
+// 그려지는 글만: head, 스크립트·스타일, 템플릿, svg, hidden·display:none 이 붙은 요소의 안은 버린다. 블록 태그에서 줄을 바꾼다.
+// aria-hidden 안의 글은 화면에 보이므로 넣고, 접근성 이름(aria-label, alt)도 한 줄로 넣는다(B 판정 R2-1 ①③)
 // 앱 창에서는 사용자 브라우저의 화면 글을 쓰고, 이것은 쿠키 없이 받은 같은 주소의 화면 글이다(개발용 도구)
 inline std::string screenText(const std::string& h) {
     static const std::set<std::string> skip = {"head", "template", "svg", "object", "select", "datalist"};
@@ -130,7 +132,9 @@ inline std::string screenText(const std::string& h) {
         Tag t;
         if (!parseTag(h, i, t)) { if (t.name.empty()) { cur += h[i++]; continue; } break; }
         i = t.end;
-        const bool hidden = attr(t, "hidden") || (attr(t, "aria-hidden") && *attr(t, "aria-hidden") == "true");
+        const std::string* style = attr(t, "style");
+        std::string st; if (style) for (const char c : lowerAscii(*style)) if (!isSpace(c)) st += c;
+        const bool hidden = attr(t, "hidden") || st.find("display:none") != std::string::npos;
         if (!t.closing && (rawText(t.name) || skip.count(t.name) || (hidden && !voidTag(t.name) && !t.selfClosed))) {
             if (rawText(t.name)) { i = afterClose(lo, i, t.name); continue; }
             // 같은 이름의 요소가 안에 또 있을 수 있다
@@ -146,12 +150,29 @@ inline std::string screenText(const std::string& h) {
             continue;
         }
         if (block.count(t.name)) flush(); else cur += ' ';
+        for (const char* a : {"aria-label", "alt"}) if (const std::string* v = attr(t, a); v && !t.closing && !trim(*v).empty()) { flush(); cur = *v; flush(); }
     }
     flush();
     return out;
 }
-// 이름 견주기용: 엔터티를 풀고, 영문 소문자로, 빈칸을 모두 뗀다(화면은 태그 사이에서 빈칸이 생기거나 없어진다)
-inline std::string key(const std::string& s) { std::string o; for (char c : lowerAscii(plainText(s))) if (!isSpace(c)) o += c; return o; }
+// 이름 견주기용: 엔터티를 풀고, 영문 소문자로, 빈칸과 구두점을 모두 뗀다(화면은 태그 사이에서 빈칸이 생기거나 없어지고, 쉼표 같은 구두점 없이 조각으로 나뉜다. R2-1 ②)
+inline bool punct(unsigned long c) {
+    return (c < 0x80 && std::ispunct(static_cast<int>(c))) || c == 0xA0 || c == 0xA1 || c == 0xA7 || c == 0xAB || c == 0xB6 || c == 0xB7 || c == 0xBB || c == 0xBF ||
+        (c >= 0x2000 && c <= 0x206F) || (c >= 0x3000 && c <= 0x303F) || c == 0x30FB ||
+        (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20) || (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65);
+}
+inline std::string key(const std::string& s) {
+    const std::string t = lowerAscii(plainText(s)); std::string o;
+    for (size_t i = 0; i < t.size();) {
+        const unsigned char b = static_cast<unsigned char>(t[i]);
+        const size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+        unsigned long c = n == 1 ? b : b & (0x3F >> (n - 1));
+        for (size_t k = 1; k < n && i + k < t.size(); ++k) c = (c << 6) | (static_cast<unsigned char>(t[i + k]) & 0x3F);
+        if (!isSpace(t[i]) && !punct(c)) o += t.substr(i, n);
+        i += n;
+    }
+    return o;
+}
 
 // ---- JSON(JSON-LD 용). 깊이 64까지, 문자열 안의 날것 줄바꿈은 받는다 ----
 struct J {

@@ -24,8 +24,9 @@ static void quotedAttributes() {
 static void screen() {
     SAME(meta::screenText("<html><head><title>탭 제목</title><script>var a='<p>스크립트</p>';</script></head><body><nav>메뉴</nav><p>본문 <b>굵게</b></p>"
         "<div hidden><p>숨김</p><div>안쪽</div></div><span aria-hidden=\"true\">장식</span><template><p>틀</p></template><!-- <p>주석</p> --><p>끝&amp;</p></body></html>"),
-        "메뉴\n본문 굵게\n끝&");
-    SAME(meta::key(" 무선 <b>마우스</b> M-1 "), "무선<b>마우스</b>m-1");  // key 는 글만 받는다
+        "메뉴\n본문 굵게\n장식\n끝&");  // aria-hidden 은 화면에 보인다(B 판정 R2-1 ①)
+    SAME(meta::key(" 무선 <b>마우스</b> M-1 "), "무선b마우스bm1");  // key 는 글만 받는다. 구두점도 뗀다(R2-1 ②)
+    SAME(meta::key("“책장”, 화이트·80×28 cm…"), "책장화이트80×28cm");
     SAME(meta::key("Logitech&nbsp;M 650"), "logitechm650");
 }
 
@@ -88,6 +89,26 @@ static void onScreen() {
     CHECK(f.items.size() == 4 && !f.items[0].shown && f.items[1].shown && !f.items[2].shown && f.items[3].shown);  // 한 글자 이름은 어디에나 맞으므로 쓰지 않는다
     meta::markShown(f.items, "");
     for (const meta::Item& it : f.items) CHECK(!it.shown);
+}
+
+// B 판정 R2-1: aria-hidden 안의 보이는 글, 구두점만 다른 이름, aria-label·alt 에만 있는 이름은 쓰고, 끝이 다른 이름과 숨긴 글은 여전히 뺀다
+static void onScreenR3() {
+    const std::string page = "<html><head><title>GLADOM 글라돔 트레이</title></head><body><ul>"
+        "<li><span aria-hidden=\"true\">무선 마우스 M1</span></li>"
+        "<li><span>POÄNG 포엥</span> <span>암체어</span><span>자작나무</span></li>"
+        "<li><a href=\"/p/2\" aria-label=\"KALLAX 칼락스 선반유닛\"><img src=\"k.jpg\"></a></li>"
+        "<li><img src=\"h.jpg\" alt=\"HEMNES 헴네스 침대\"></li>"
+        "<li><div style=\"color:red;DISPLAY : none\">LACK 라크 보조테이블</div><div hidden><a aria-label=\"TROFAST 트로파스트 수납\">MALM 말름 서랍</a></div>"
+        "<script>var s='SKADIS 스코디스 보드';</script><style>.x{content:'BEKANT 베칸트 책상'}</style></li></ul></body></html>";
+    const std::vector<std::pair<std::string, bool>> want = {
+        {"무선 마우스 M1", true}, {"POÄNG 포엥 암체어, 자작나무", true}, {"KALLAX 칼락스 선반유닛", true}, {"HEMNES 헴네스 침대", true},
+        {"무선 마우스 M1 블랙", false}, {"KALLAX 칼락스 선반유닛 화이트", false},  // 이름 끝이 화면과 다르다
+        {"LACK 라크 보조테이블", false}, {"MALM 말름 서랍", false}, {"TROFAST 트로파스트 수납", false},  // display:none, hidden 안
+        {"SKADIS 스코디스 보드", false}, {"BEKANT 베칸트 책상", false}, {"GLADOM 글라돔 트레이", false}};  // script, style, head
+    std::vector<meta::Item> items;
+    for (const auto& w : want) { meta::Item it; it.kind = "product"; it.name = w.first; items.push_back(it); }
+    meta::markShown(items, meta::screenText(page));
+    for (size_t i = 0; i < want.size(); ++i) if (items[i].shown != want[i].second) { std::printf("  shown 이 다름: %s\n", want[i].first.c_str()); CHECK(false); }
 }
 
 // ---- 가짜 서버(127.0.0.1) ----
@@ -209,6 +230,7 @@ int main() {
     jsonLd();
     microdata();
     onScreen();
+    onScreenR3();
     pages();
     if (failures) std::printf("%d failures\n", failures); else std::puts("ok");
     return failures ? 1 : 0;
