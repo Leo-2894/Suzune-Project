@@ -1,0 +1,86 @@
+// 0-2 시험 도구(Issue #144 v8 §9): 실제 브라우저로 목록 화면을 열어 2겹·3겹으로 읽는다. 제품에 들어가지 않고 머지하지 않는다. 쓰는 법과 안전: tools/anysite/README.md
+// PR #145(e6ec4f2)의 tools/anysite/main.cpp 에서 시작 전 확인(전원·화면·입력·재생·음소거), 입력 감시, 창 내려 두기, 화면 저장을 가져왔다.
+// 걸음마다 모델에 묻는 부분(Runner)은 쓰지 않는다. 누르지 않고 쓰지 않는다. 모델 호출 0. 3겹의 확인은 B가 정한 정답(--answers)으로 답한다.
+// shortcut: 임시 프로필 브라우저, 음소거, 화면·전원 확인은 유튜브 시험 도구의 파일을 통째로 가져와 쓴다(PR #145 와 같음). 머지할 코드가 되면 공통 파일로 뗀다.
+#define main youtubeCheckMain
+#pragma warning(push)
+#pragma warning(disable : 4505)  // 여기서 쓰지 않는 유튜브 도구의 함수
+#include "../youtube-check/main.cpp"
+#undef main
+#pragma push_macro("near")
+#undef near  // windows.h 의 빈 매크로가 list.hpp 의 낱말을 지운다
+#include "trial.hpp"  // safe.hpp 의 bare 보다 list.hpp 를 먼저 읽는다
+#pragma pop_macro("near")
+#include "guard.hpp"
+#include "tab.hpp"
+
+static guard::Windows g_windows;
+static BOOL WINAPI onClose(DWORD e) { if (e != CTRL_C_EVENT && e != CTRL_BREAK_EVENT) g_windows.restore(); return FALSE; }  // 도구의 창을 닫아도 되돌린다
+static void killWindows(const Browser& b) {  // 시험이 띄운 브라우저를 바로 끝낸다. 남은 프로세스와 프로필은 close 가 치운다
+    for (HWND h : b.windows()) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) { TerminateProcess(p, 1); CloseHandle(p); } }
+}
+static const char* yes(bool b) { return b ? "예" : "-"; }
+static site::Today today() { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); return {l.tm_year + 1900, l.tm_mon + 1, l.tm_mday, l.tm_hour * 60 + l.tm_min}; }
+
+static int realRun(const std::string& listFile, const std::string& answerFile, const std::string& outDir, const std::string& until) {
+    std::string bad; const std::vector<trial::Job> rows = trial::jobs(slurp(fs::u8path(listFile)), bad);
+    if (rows.empty()) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
+    const auto answer = trial::answers(slurp(fs::u8path(answerFile)), bad); if (!bad.empty() || answerFile.empty()) { std::printf("정답 파일을 확인해: %s\n", bad.c_str()); return 2; }
+    int hh = -1, mm = -1; std::time_t end = 0;
+    if (sscanf_s(until.c_str(), "%d:%d", &hh, &mm) == 2 && hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); l.tm_hour = hh; l.tm_min = mm; l.tm_sec = 0; end = std::mktime(&l); if (end <= n) end += 86400; if (end - n > 3 * 3600) end = 0; }
+    if (!end || outDir.empty()) { std::puts("--until(3시간 안), --out 을 확인해."); return 2; }
+    const fs::path out = fs::u8path(outDir); std::error_code ec; fs::create_directories(out / "pages", ec); g_muteNote = out / "muted-by-check.txt";
+    syswin::WinDevices dev; const int muted = dev.muted(); std::vector<smtc::Session> now; const bool media = smtc::sessions(now);
+    if (!media || muted < 0 || std::any_of(now.begin(), now.end(), [](const smtc::Session& s) { return s.playing; })) { std::puts("다른 앱이 재생 중이거나 소리 상태를 읽지 못해. 시작하지 않았어."); return 3; }
+    const bool power = plugged(), lit = watchDisplay() && g_display == 1, idle = idleMs() >= 60000;
+    if (!power || !lit || !idle) { std::printf("시작하지 않았어.%s%s%s\n", power ? "" : " 전원이 연결되지 않음.", lit ? "" : " 화면이 켜져 있지 않음.", idle ? "" : " 1분 안에 입력이 있었음."); return 3; }
+    SetConsoleCtrlHandler(onCtrl, TRUE);
+    if (!muted) { if (!(std::ofstream(g_muteNote) << "1" << std::flush)) return 3; g_unmute = true; dev.setMuted(true); if (dev.muted() != 1) { std::puts("음소거하지 못해. 시작하지 않았어."); restoreMute(); return 3; } }
+    struct Unmute { ~Unmute() { restoreMute(); } } unmute;
+    guard::InputWatch watch; if (!watch.ok()) { std::puts("입력을 지켜볼 수 없어. 시작하지 않았어."); return 3; }
+    SetConsoleCtrlHandler(onClose, TRUE); g_windows.note = out / "minimized.txt"; if (fs::exists(g_windows.note, ec)) { std::puts("되돌리지 못한 창이 있어. --restore 를 먼저 해."); return 3; }
+    if (!g_windows.minimize([](HWND) { return false; })) { std::puts("창을 내려 두지 못해. 시작하지 않았어."); return 3; }
+    struct Up { ~Up() { g_windows.restore(); } } up; std::printf("내려 둔 창 %zu개, 내려가지 않은 창 %d개\n", g_windows.count(), g_windows.failed);
+    site::Book book(out / "recipes.dat"); if (!book.load()) { std::puts("읽는 법 파일을 풀지 못해. 시작하지 않았어."); return 3; }
+    const bool fresh = !fs::exists(out / "result.tsv", ec); std::ofstream res(out / "result.tsv", std::ios::binary | std::ios::app);
+    if (fresh) res << "번호\t브라우저\t시작\t사이트\t겹\t물은 수\t호출\t칸\tms\t확인 기다림 ms\t열기만\t저장\t실패\t한 말\n";
+    const std::set<std::string> past = [&] { std::set<std::string> o; std::stringstream ss(slurp(out / "result.tsv")); std::string l; std::getline(ss, l); while (std::getline(ss, l)) o.insert(l.substr(0, l.find('\t'))); return o; }();
+    const site::Today day = today(); Desk desk; std::string halted; int no = 0; bool leftover = false;
+    for (const trial::Job& j : rows) {
+        if (past.count(j.id)) continue;  // 한 부탁은 다시 하지 않는다
+        auto broken = [&]() -> std::string { return g_stop ? "중단 요청" : watch.tripped() ? watch.why() : !plugged() ? "전원 연결이 끊김" : g_display == 0 ? "화면이 꺼짐" : dev.muted() != 1 ? "음소거가 풀림" : std::string(); };
+        halted = broken(); if (halted.empty() && std::time(nullptr) + 200 > end) halted = "허락된 시간이 끝남"; if (!halted.empty()) break;
+        const std::wstring exe = browserExe(j.browser); if (exe.empty()) { halted = j.browser + " 없음"; break; }
+        desk.front(); Browser b(exe, 500 + ++no); struct Uncut { guard::InputWatch& w; ~Uncut() { w.cut({}); } } uncut{watch}; watch.cut([&b] { killWindows(b); });
+        site::WinTab t; t.openWith = [&](const std::string& u) { return !watch.tripped() && dev.muted() == 1 && b.open(u); }; t.halt = [&] { return watch.tripped() || g_stop; }; t.mine = [&](HWND h) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); return b.mine(pid); };
+        site::Gate gate; gate.inner = site::innerHost; gate.robotsOf = [](const site::Url& u) { return site::fetchRobots(u, site::innerHost); };
+        int page = 0; auto keep = [&](const site::Page& p) {  // 화면은 저장 위치에만 둔다(규칙 9)
+            std::ofstream f(out / "pages" / fs::u8path(j.id + "-" + std::to_string(++page) + ".txt"), std::ios::binary); f << p.url << '\n' << p.title << "\n[요소]\n";
+            for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << x.click << '\t' << x.y << '\n'; }
+        };
+        const auto a = answer.find(j.id); const std::time_t began = std::time(nullptr);
+        trial::Row r = trial::one(t, gate, j, book, a == answer.end() ? std::vector<std::string>{} : a->second, day, keep);
+        if (watch.tripped()) { r.fail = "시험 조건이 깨짐"; r.said = watch.why(); }
+        res << j.id << '\t' << j.browser << '\t' << began << '\t' << (r.site.empty() ? "-" : r.site) << '\t' << r.layer << '\t' << r.asked << '\t' << r.calls << '\t' << r.cells << '\t' << r.ms << '\t' << r.waitMs << '\t' << yes(r.opened) << '\t' << yes(r.saved) << '\t' << (r.fail.empty() ? "-" : r.fail) << '\t' << (r.said.empty() ? "-" : r.said) << '\n' << std::flush;
+        std::printf("%s 겹 %d, 물음 %d, 칸 %d, %lldms%s%s\n", j.id.c_str(), r.layer, r.asked, r.cells, r.ms, r.fail.empty() ? "" : ", ", r.fail.c_str()); std::fflush(stdout);
+        watch.cut({}); if (!b.close()) leftover = true;
+        if (halted = broken(); !halted.empty()) break;
+    }
+    const guard::InputRule in = watch.seen(); std::printf("도중의 입력: 실제 장치 %d, 장치 없음 %d, 모름 %d\n", in.device, in.none, in.unknown);
+    std::printf("이번에 %d개%s%s, 모델 호출 0\n", no, halted.empty() ? "" : ", 멈춤: ", halted.c_str()); if (leftover) std::puts("지우지 못한 임시 프로필이 있어: %TEMP%\\suzune-yt-check-*");
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    SetConsoleOutputCP(CP_UTF8); if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 2;
+    std::map<std::string, std::string> a; for (int i = 1; i < argc; ++i) { const std::string s = argv[i]; const size_t e = s.find('='); a[s.substr(0, e)] = e == std::string::npos ? "" : s.substr(e + 1); }
+    if (a.count("--restore") && !a["--out"].empty()) { g_windows.note = fs::u8path(a["--out"]) / "minimized.txt"; if (g_windows.load()) { g_windows.restore(); std::puts("내려 둔 창을 되돌렸어."); }
+        g_muteNote = fs::u8path(a["--out"]) / "muted-by-check.txt"; std::error_code ec; if (!fs::exists(g_muteNote, ec)) { std::puts("되돌릴 것이 없어."); return 0; } g_unmute = true; restoreMute(); return 0; }
+    if (a.count("--check")) {  // 창, 네트워크, 모델 호출 없이 목록과 정답 파일의 꼴만 본다
+        std::string bad, bad2; const auto r = trial::jobs(slurp(fs::u8path(a["--list"])), bad); const auto s = trial::answers(slurp(fs::u8path(a["--answers"])), bad2);
+        std::printf("부탁 %zu개%s%s, 정답 %zu개%s%s\n", r.size(), bad.empty() ? "" : ", 틀린 줄: ", bad.c_str(), s.size(), bad2.empty() ? "" : ", 틀린 줄: ", bad2.c_str()); return r.empty() || !bad2.empty() ? 1 : 0;
+    }
+    if (a.count("--run")) return realRun(a["--list"], a["--answers"], a["--out"], a["--until"]);
+    std::puts("쓰는 법: tools/anysite/README.md"); return 2;
+}
+#pragma warning(pop)

@@ -1,6 +1,6 @@
 // 목록 읽기의 2겹(저장된 읽는 법)과 3겹(한 번 확인)(Issue #144 v8 §3-3). 화면은 모두 지어낸 것이다. 창, 네트워크, 모델 호출이 없다.
 #include <cstdio>
-#include "../tools/anysite/layers.hpp"
+#include "../tools/anysite/trial.hpp"
 using namespace site;
 
 static int bad = 0;
@@ -130,6 +130,51 @@ static void confirmPick() {
     check(calls == 1 && wrong.calls == 1 && first.size() == 3 && first[0].rfind("지어낸 묶음0 물건 0", 0) == 0, "모델의 번호가 틀리면 앱의 차례 그대로");
 }
 
+// 시험 도구의 한 부탁: 탭은 가짜(Eyes)로, 확인은 B가 정한 정답으로 답한다. 창·네트워크·모델 호출 없음
+struct FakeTab : Eyes {
+    std::map<std::string, Page> site; std::string at; int opened = 0, waits = 0; long long clock = 0;
+    bool open(const std::string& u) override { ++opened; at = u; return site.count(u) != 0; }
+    See where(std::string& u) override { u = at; return See::Ok; }
+    See read(Page& p) override { if (waits > 0) { --waits; return See::Wait; } p = site[at]; p.url = at; return See::Ok; }
+    bool press(size_t, bool) override { return false; }
+    bool write(size_t, const std::string&) override { return false; }
+    bool enter(size_t) override { return false; }
+    bool choose(size_t, const std::string&) override { return false; }
+    bool back() override { return false; }
+    void scroll(size_t) override {}
+    std::string playing() override { return {}; }
+    long long ms() override { return clock; }
+    void nap(int ms) override { clock += ms; }
+};
+static void trialRun() {
+    std::string bad1;
+    const auto js = trial::jobs("# 주석\nT01\tedge\t검색 결과\thttps://shop.example/list?q=1\t의자|소식\tprice 작은\nT02\tchrome\t검색 결과\thttps://shop.example/list?q=2\t-\t-\n", bad1);
+    check(bad1.empty() && js.size() == 2 && js[0].find.size() == 2 && js[0].want.sort == What::Price && !js[0].want.big && js[1].find.empty() && !js[1].want.sort, "목록: 번호, 브라우저, 화면 종류, 주소, 찾을 말, 순서");
+    std::string bad2; check(trial::jobs("T01\tfirefox\t검색 결과\thttps://shop.example/\t-\t-\n", bad2).empty() && !bad2.empty(), "틀린 줄이 있으면 하나도 하지 않음");
+    std::string bad3; const auto as = trial::answers("T01\t푸른 소식 1\nT03\t없음\n", bad3);
+    check(bad3.empty() && as.at("T01").size() == 1 && as.at("T03").empty(), "B의 정답: 맞는 목록의 첫 칸 이름, 없음");
+    Shown s; s.lines = {"푸른 소식 1 / 2026.12.11", "푸른 소식 2 / 2026.12.12"};
+    check(trial::agrees(s, {"푸른 소식 1"}) && !trial::agrees(s, {"푸른 소식"}) && !trial::agrees(s, {}), "정답의 이름이 보인 칸의 이름과 통째로 같을 때만 맞아");
+
+    const auto file = tempBook(L"suzune-anysite-trial-test.dat"); Book book(file); book.load();
+    FakeTab tab; tab.site["https://shop.example/list?q=1"] = board("푸른"); tab.site["https://shop.example/list?q=2"] = board("붉은"); tab.waits = 2;
+    Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; int kept = 0;
+    const trial::Row a = trial::one(tab, gate, js[1], book, {"붉은 소식 1"}, kDay, [&](const Page&) { ++kept; });
+    check(a.fail.empty() && a.layer == 3 && a.asked == 2 && a.saved && a.cells == 5 && a.site == "shop.example" && kept == 1 && a.calls == 0, "처음: 다 뜰 때까지 기다려 읽고, B의 정답으로 확인받아 저장. 모델 0회");
+    trial::Job again = js[1]; again.url = "https://shop.example/list?q=1";
+    const trial::Row b = trial::one(tab, gate, again, book, {"엉뚱한 이름"}, kDay, [&](const Page&) { ++kept; });
+    check(b.fail.empty() && b.layer == 2 && b.asked == 0 && b.cells == 5, "같은 사이트·화면 종류의 두 번째 부탁은 묻지 않음");
+    trial::Job inner = js[1]; inner.url = "http://127.0.0.1/list"; const int before = tab.opened;
+    const trial::Row c = trial::one(tab, gate, inner, book, {}, kDay, [&](const Page&) { ++kept; });
+    check(!c.fail.empty() && tab.opened == before, "가는 곳 규칙이 막는 주소는 열지 않음");
+    trial::Job other = js[1]; other.screen = "게시판";
+    const trial::Row d = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
+    check(d.layer == 0 && d.opened && d.asked == 3 && d.said == "이 사이트 목록은 아직 못 읽어", "정답이 없음이면 3개 모두 아니야");
+    tab.waits = 1000; const trial::Row e = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
+    check(e.fail == "읽지 못함" && tab.clock - 0 > 0 && e.ms <= 125000, "2분 안에 다 뜨지 않으면 읽지 못함");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
+
 int main() {
     recipeRead();
     recipeStore();
@@ -137,6 +182,7 @@ int main() {
     confirmNo();
     confirmChanged();
     confirmPick();
+    trialRun();
     if (bad) { std::printf("%d개 실패\n", bad); return 1; }
     std::puts("모두 통과");
     return 0;

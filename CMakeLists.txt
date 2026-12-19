@@ -110,6 +110,9 @@ set_tests_properties(anysite_layer_tests PROPERTIES TIMEOUT 60)
 add_executable(anysite_safe_tests tests/anysite_safe_tests.cpp)  # PR #145 에서 가져온 안전 판정·주소 판정·입력 감시 기준(Issue #144 v8 §9). 지어낸 이름만 쓴다
 add_test(NAME anysite_safe_tests COMMAND anysite_safe_tests)
 set_tests_properties(anysite_safe_tests PROPERTIES TIMEOUT 60)
+add_executable(anysite_check EXCLUDE_FROM_ALL tools/anysite/check.cpp src/smtc.cpp)  # 0-2 시험 도구: 실제 브라우저로 2겹·3겹 읽기(제품 밖, 창이 뜸). tools/anysite/README.md
+target_compile_options(anysite_check PRIVATE /bigobj)
+target_link_libraries(anysite_check PRIVATE powrprof ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz)
 add_executable(anysite_ask EXCLUDE_FROM_ALL tools/anysite/asks.cpp)  # 부탁 나누기를 실제 모델로 재는 개발용 도구(제품 밖). tools/anysite/README.md
 target_link_libraries(anysite_ask PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
 target_compile_options(anysite_ask PRIVATE /bigobj)
