@@ -1,6 +1,8 @@
 // 목록 읽기의 2겹(저장된 읽는 법)과 3겹(한 번 확인)(Issue #144 v8 §3-3). 화면은 모두 지어낸 것이다. 창, 네트워크, 모델 호출이 없다.
 #include <cstdio>
 #include "../tools/anysite/trial.hpp"
+#include <sstream>
+#include "../tools/anysite/prefix.hpp"
 using namespace site;
 
 static int bad = 0;
@@ -198,7 +200,29 @@ static void trialRun() {
     std::error_code ec; std::filesystem::remove(file, ec);
 }
 
+// 1겹 앞부분 일치를 저장 화면으로 잰다(W-16): 화면 글에 통째로 있으면 그대로, 칸 이름이 앞부분이고 값이 칸에 있으면 앞부분 일치
+static void prefixScreen() {
+    const std::string ld = "<script type=\"application/ld+json\">[{\"@type\":\"Product\",\"name\":\"푸른 연필 1호\",\"offers\":{\"price\":\"1200\"}},"
+        "{\"@type\":\"Product\",\"name\":\"푸른 연필 2호 HB 12자루\",\"offers\":{\"price\":\"2200\"}},"
+        "{\"@type\":\"Product\",\"name\":\"푸른 연필 3호 HB\",\"offers\":{\"price\":\"9999\"}},"
+        "{\"@type\":\"Product\",\"name\":\"지어낸 지우개\",\"offers\":{\"price\":\"500\"}}]</script>";
+    const meta::Found f = prefix::match(ld, shop("푸른"), kDay);
+    check(f.items.size() == 4, "적어 둔 상품 넷을 차례대로 냄");
+    if (f.items.size() != 4) return;
+    check(f.items[0].shown && !f.items[0].prefix && f.items[0].name == "푸른 연필 1호", "이름이 화면 글에 통째로 있으면 그대로");
+    check(f.items[1].shown && f.items[1].prefix && f.items[1].name == "푸른 연필 2호" && f.items[1].listed == "푸른 연필 2호 HB 12자루", "칸 이름이 앞부분이고 가격이 그 칸에 있으면 앞부분 일치");
+    check(!f.items[2].shown && !f.items[3].shown, "가격이 다르거나 화면에 없는 것은 쓰지 않음");
+    const std::vector<meta::ScreenCell> cs = prefix::cells(shop("푸른"), readLists(shop("푸른"), kDay));
+    check(!cs.empty() && cs[0].name == "푸른 연필 1호" && cs[0].text.find("1,200원") != std::string::npos && cs[0].text.find("2,200원") == std::string::npos, "칸 글은 그 칸 안의 글만");
+    // 저장 화면 파일의 꼴: 주소, 제목, [요소] 뒤 탭 8칸(번호, 부모, 종류, 이름표, 이름, 값·주소, 켜짐 네 자리, y)
+    std::istringstream file("https://shop.example/list\n시험\n[요소]\n0\t-1\t" + std::to_string(static_cast<int>(Kind::Link)) + "\t\t푸른 연필 1호\thttps://shop.example/i\t1011\t40\n1\t0\t" + std::to_string(static_cast<int>(Kind::Text)) + "\t\t1,200원\t\t1010\t41\n");
+    Page p; check(prefix::load(file, p) && p.url == "https://shop.example/list" && p.nodes.size() == 2 && p.nodes[0].kind == Kind::Link && p.nodes[0].url == "https://shop.example/i" && p.nodes[0].click && p.nodes[1].parent == 0 && p.nodes[1].y == 41, "저장 화면 파일을 읽음");
+    std::istringstream none("https://a/\n제목\n"); Page q; check(!prefix::load(none, q), "[요소]가 없으면 읽지 못함");
+    check(prefix::shownText(p).find("1,200원") != std::string::npos, "보이는 글");
+}
+
 int main() {
+    prefixScreen();
     recipeRead();
     recipeSide();
     recipeStore();
