@@ -1,5 +1,5 @@
 // 사이트가 적어 둔 정보 읽기(Issue #144 v6 §3-3 1겹). 지어낸 HTML과 이 PC의 로컬 가짜 서버(127.0.0.1)만 쓴다. 모델·외부 웹은 부르지 않는다.
-#include "../tools/anysite/fetch.hpp"
+#include "../tools/anysite/robotsplace.hpp"
 #include <atomic>
 #include <cstdio>
 #include <functional>
@@ -254,7 +254,42 @@ static void pages() {
     CHECK(g.why.empty() && m.items.size() == 1 && m.items[0].name == "책장 A" && m.items[0].shown);
 }
 
+// §5-2 와 1겹 받기를 같은 robots.txt 로 함께 낸다. 저장 준비의 "허용"과 저장 도구의 "로봇 안내"가 엇갈린 경우(검색·학습 로봇만 막음)를 담는다
+static void places() {
+    std::string robotsTxt; int robotsCode = 200;
+    Fake f([&](const std::string& path) -> Fake::Resp {
+        if (path == "/robots.txt") return robotsCode == 200 ? ok(robotsTxt) : status(robotsCode);
+        return ok(kPage);
+    });
+    web::Policy p; p.internal = [](const std::string& ip) { return ip != "127.0.0.1" && web::internalIp(ip); };
+    auto both = [&](const std::string& path) { web::RobotsBoth b(p); b.gate.inner = [](const site::Url&) { return false; }; return b.judge(f.base() + path); };
+    auto word = [](const web::Both& b) { return std::string(web::placeWord(b.place.place)); };
+    // 검색·학습 로봇 이름에만 Disallow: / (F04·F05·F09 의 꼴): 받기는 되지만 가는 곳은 묻기
+    robotsTxt = "User-agent: *\nAllow: /\n\nUser-agent: Amazonbot\nDisallow: /\n\nUser-agent: GPTBot\nDisallow: /\n";
+    web::Both b = both("/n/search?keyword=a"); SAME(b.fetch, ""); SAME(word(b), "처음 한 번 묻기"); SAME(b.place.why, "로봇 안내");
+    // 모두("*")에게 거절: 받지 않고, 가는 곳은 묻기
+    robotsTxt = "User-agent: *\nDisallow: /\n";
+    b = both("/a"); SAME(b.fetch, "robots.txt가 막음"); SAME(word(b), "처음 한 번 묻기");
+    // 사용자가 시킨 AI 를 이름으로 거절: 받지 않고, 열기만
+    robotsTxt = "User-agent: *\nAllow: /\n\nUser-agent: ChatGPT-User\nDisallow: /\n";
+    b = both("/a"); SAME(b.fetch, "robots.txt가 AI 비서를 막음"); SAME(word(b), "열기만");
+    // 막은 데가 없음
+    robotsTxt = "User-agent: *\nDisallow: /private\n";
+    b = both("/a"); SAME(b.fetch, ""); SAME(word(b), "그냥 됨");
+    b = both("/private/1"); SAME(b.fetch, "robots.txt가 막음"); SAME(word(b), "처음 한 번 묻기");
+    robotsCode = 404; b = both("/a"); SAME(b.fetch, ""); SAME(word(b), "그냥 됨");
+    // robots.txt 는 한 주소에 한 번만 받는다(두 판정이 같은 글을 본다)
+    robotsCode = 200; robotsTxt = "User-agent: GPTBot\nDisallow: /\n";
+    { const int before = f.count("/robots.txt"); web::RobotsBoth one(p); one.gate.inner = [](const site::Url&) { return false; };
+      SAME(web::placeWord(one.judge(f.base() + "/a").place.place), std::string("처음 한 번 묻기")); one.judge(f.base() + "/b"); CHECK(f.count("/robots.txt") == before + 1); }
+    // 열기만 하는 곳 목록과 가지 않는 주소는 robots.txt 를 받으러 가지 않는다
+    { web::RobotsBoth one(p); b = one.judge("https://www.coupang.com/np/search?q=a"); SAME(word(b), "열기만"); SAME(b.fetch, "가는 곳 규칙: 외부 AI"); }
+    { web::RobotsBoth one(p); b = one.judge("http://192.168.0.1/"); SAME(word(b), "가지 않음"); SAME(b.fetch, "가는 곳 규칙: 내부망 주소"); }
+    CHECK(!f.asked("/a") && !f.asked("/n/search?keyword=a"));  // 페이지는 받지 않는다
+}
+
 int main() {
+    places();
     quotedAttributes();
     screen();
     jsonLd();

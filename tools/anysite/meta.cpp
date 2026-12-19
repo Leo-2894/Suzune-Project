@@ -1,13 +1,13 @@
 // 사이트가 적어 둔 정보(1겹)를 재는 개발용 도구(Issue #144 v6 순서 0-1b ②). 창과 모델 호출이 없다. 페이지와 결과는 저장소 밖(debug/)에만 둔다.
 // 받기: anysite_meta --fetch <주소 목록> <폴더>   목록은 한 줄에 "이름<탭>주소". 폴더에 <이름>.html 과 fetch.tsv 를 쓴다
-// 로봇: anysite_meta --robots <주소 목록>   주소마다 robots.txt 만 받아 판정한다(suzune·* 그룹, 사용자가 시킨 AI 이름 그룹). 페이지는 받지 않는다
+// 로봇: anysite_meta --robots <주소 목록>   주소마다 robots.txt 만 받아 1겹 받기(suzune·* 그룹, 사용자가 시킨 AI 이름 그룹)와 가는 곳(§5-2: 열기만·처음 한 번 묻기·그냥 됨)을 함께 판정한다. 페이지는 받지 않는다
 // 재기: anysite_meta --read <폴더> <결과.jsonl>   받아 둔 페이지만 읽는다(망을 쓰지 않는다). 화면 글은 같은 페이지의 그려지는 글로 갈음한다
 #define _CRT_SECURE_NO_WARNINGS
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <sstream>
-#include "fetch.hpp"
+#include "robotsplace.hpp"
 
 static std::string quote(const std::string& s) {
     std::string o = "\"";
@@ -69,13 +69,14 @@ static int readAll(const std::string& dir, const std::string& outPath) {
     return 0;
 }
 
+// 1겹 받기와 가는 곳(§5-2) 판정을 함께 낸다(robotsplace.hpp). 받기 "허용"이 가는 곳 "그냥 됨"을 뜻하지 않는다
 static int robotsAll(const std::string& list) {
-    web::Policy p; web::Robots robots;
+    web::RobotsBoth both{web::Policy()};
+    std::printf("이름\t주소\t받기\t가는 곳\t까닭\n");
     for (const auto& r : rows(list)) {
         if (r.size() < 2) continue;
-        web::Url u; const bool ok = web::parseUrl(r[1], u);
-        const std::string why = ok ? robots.allows(u, p, web::Clock::now() + std::chrono::milliseconds(p.pageMs)) : "주소 형식이 이상함";
-        std::printf("%s\t%s\t%s\n", r[0].c_str(), r[1].c_str(), why.empty() ? "허용" : why.c_str());
+        const web::Both b = both.judge(r[1]);
+        std::printf("%s\t%s\t%s\t%s\t%s\n", r[0].c_str(), r[1].c_str(), b.fetch.empty() ? "허용" : b.fetch.c_str(), web::placeWord(b.place.place), b.place.why.empty() ? "-" : b.place.why.c_str());
     }
     return 0;
 }

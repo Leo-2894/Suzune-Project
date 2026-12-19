@@ -237,6 +237,12 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         return decide(seen_.emplace(o, e).first->second, u.path);
     }
+    // allows 가 받아 둔 robots.txt 글. 받지 못했거나 4xx 였으면 빈 글
+    std::string text(const Url& u) {
+        std::lock_guard<std::mutex> lk(m_);
+        const auto it = seen_.find(origin(u));
+        return it != seen_.end() && it->second.state == 1 ? it->second.txt : std::string();
+    }
 private:
     struct Entry { int state = 0; std::string txt; };
     static std::string decide(const Entry& e, const std::string& path) {
