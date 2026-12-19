@@ -31,6 +31,7 @@
   - 화면 칸은 앱에서는 사용자 브라우저의 목록 칸(`readLists`)이다. 저장 화면으로 재는 것은 0-1c에서 한다.
 - **도구** (`anysite_meta`, `EXCLUDE_FROM_ALL`):
   - `--fetch <목록> <폴더>`: 목록은 한 줄에 `이름<탭>주소`다. `<이름>.html`과 `fetch.tsv`를 쓴다.
+  - `--robots <목록>`: 주소마다 robots.txt만 받아 판정한다(`허용`, `robots.txt가 막음`, `robots.txt가 AI 비서를 막음`). 페이지는 받지 않는다. 20곳 화면 저장 전에 쓴다(v8).
   - `--read <폴더> <결과.jsonl>`: 받아 둔 페이지만 읽고 망을 쓰지 않는다. 한 칸에 한 줄 `{page, from, kind, name, url, values[{what,text}], shown, dropped}`을 쓰고(`dropped`는 뺀 까닭: "이름이 2글자 미만" 또는 "화면 글에 이름이 없음"), 페이지마다 수를 찍는다.
   - 페이지와 결과는 저장소 밖 `debug/`에만 둔다.
 - **재는 순서:**
