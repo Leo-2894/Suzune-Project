@@ -16,6 +16,27 @@ struct Draw {
 static const Cell* find(const std::vector<List>& ls, const std::string& name) { for (const List& l : ls) for (const Cell& c : l.cells) if (c.name == name) return &c; return nullptr; }
 static double num(const Cell* c, What w) { const Value* v = c ? valueOf(*c, w) : nullptr; return v ? v->num : -1; }
 
+// 0-1d(v8 §9): 0-1b ③에서 틀린 세 종류. 답은 모두 지어낸 것이다
+static void askFix() {
+    using ask::parse;
+    const ask::Ask late = parse("종류: 최신\n사이트: 지어낸 신문\n찾을 말: 화성\n개수: 1", kDay);
+    check(late.error.empty() && late.kind == "latest" && late.orderWhat == "date" && late.orderDir == "desc", "최신인데 순서가 비면 날짜 큰 것");
+    const ask::Ask top = parse("종류: 최신\n사이트: 지어낸 방송\n조건: 순위 같음 2", kDay);
+    check(top.kind == "latest" && top.orderWhat == "rank" && top.orderDir == "asc", "최신인데 순위를 말했으면 순위 작은 것");
+    const ask::Ask keep = parse("종류: 최신\n사이트: 지어낸 신문\n순서: 조회 큰 것", kDay);
+    check(keep.orderWhat == "views" && keep.orderDir == "desc", "최신에 순서를 적었으면 그대로");
+    const ask::Ask lang = parse("종류: 열기\n사이트: 지어낸 백과\n찾을 말: 남산타워 영어판", kDay);
+    check(lang.error.empty() && lang.query == "남산타워", "언어판은 찾을 말에서 뺌");
+    check(parse("종류: 열기\n사이트: 지어낸 백과\n찾을 말: 프랑스어판 남산타워", kDay).query == "남산타워" && parse("종류: 열기\n사이트: 지어낸 백과\n찾을 말: 독일어 판 남산타워", kDay).query == "남산타워", "언어판이 앞에 있거나 띄어 써도 뺌");
+    check(parse("종류: 열기\n사이트: 지어낸 백과\n찾을 말: 판교 출판 단지", kDay).query == "판교 출판 단지" && parse("종류: 열기\n사이트: 지어낸 백과\n찾을 말: 윈도우 제어판", kDay).query == "윈도우 제어판", "언어판이 아닌 '판'은 그대로");
+    const ask::Ask third = parse("종류: 고르기\n사이트: 지어낸 방송\n찾을 말: 방송\n조건: 순위 같음 3\n개수: 1", kDay);
+    check(third.kind == "latest" && third.orderWhat == "rank" && third.orderDir == "asc" && third.conds.size() == 1 && third.conds[0].value == 3, "'N위'는 고르기가 아니라 최신·순위, N은 조건으로 남김");
+    check(parse("종류: 고르기\n사이트: 지어낸 요리\n순서: 순위 작은 것", kDay).kind == "latest", "순위 차례로 고르는 것도 최신·순위");
+    const ask::Ask cheap = parse("종류: 고르기\n사이트: 지어낸 가게\n순서: 가격 작은 것\n조건: 평점 이상 4.5", kDay);
+    check(cheap.kind == "pick" && cheap.orderWhat == "price", "순위가 아닌 고르기는 그대로");
+    check(std::string(ask::kNote).find("어판") != std::string::npos && std::string(ask::kNote).find("N위") != std::string::npos, "안내문에 언어판과 N위를 적음");
+}
+
 // 3겹 후보(v8 §3-3, §9 0-1c): 목록이 여럿이면 찾을 말과 필요한 값이 많이 든 차례로 최대 3개. 부탁이 없으면 값이 든 칸이 많은 차례. 메뉴 자리는 뒤로, 광고만 있는 묶음은 뺀다
 static Page shelf() {
     Draw d; const int main = d.add(-1, Kind::Other, "", "", "main"), side = d.add(-1, Kind::Other, "", "", "complementary");
@@ -76,6 +97,7 @@ static void askSplit() {
 
 int main() {
     askSplit();
+    askFix();
     candidatePick();
     {   // 상품: 옛 값, 배송비, 카드 값이 섞여도 지금 값을 고른다. 나뉜 글을 잇고, 광고를 알아본다
         Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");

@@ -1,6 +1,7 @@
 #pragma once
 // 부탁 나누기(Issue #144 §3-1의 1). 모델은 부탁 한 문장을 정해진 칸에 담고, 앱이 칸을 읽어 수·날짜로 바꾼다. 꼴이 틀리면 실행하지 않는다(error).
 // 화면은 주지 않는다. 날짜는 모델이 부탁의 말 그대로 쓰고 앱이 부른 날을 기준으로 계산한다(§3-4).
+#include <set>
 #include "list.hpp"
 
 namespace ask {
@@ -19,7 +20,10 @@ constexpr const char* kNote =
     "개수: 보여 주거나 고를 수(말하지 않았으면 1)\n"
     "꼭: 이름에 꼭 들어갈 말 | 말\n"
     "빼기: 이름에 들어가면 안 되는 말 | 말\n"
-    "수와 날짜는 부탁의 말 그대로 쓴다(예: 3만 원, 10분, 오늘, 이번 주 토요일, 12월 25일, 3일 전). 날짜를 스스로 계산하지 않는다.";
+    "수와 날짜는 부탁의 말 그대로 쓴다(예: 3만 원, 10분, 오늘, 이번 주 토요일, 12월 25일, 3일 전). 날짜를 스스로 계산하지 않는다.\n"
+    "찾을 말에는 언어판(일본어판, 영어판 등)을 넣지 않는다.\n"
+    "최신이면 순서도 쓴다(최근 것은 \"순서: 날짜 큰 것\").\n"
+    "\"N위\"를 달라는 부탁은 종류를 최신으로 하고 \"순서: 순위 작은 것\"과 \"조건: 순위 같음 N\"을 쓴다.";
 
 struct Cond { std::string what, op, text, from, to; double value = 0; };  // what: price… op: >= <= < > =. 날짜는 from~to(YYYY-MM-DD), 길이는 초
 struct Ask {
@@ -27,6 +31,25 @@ struct Ask {
     std::vector<Cond> conds; int count = 1; std::vector<std::string> must, mustNot;
 };
 
+// 찾을 말에서 언어판("일본어판", "독일어 판", "영문판")을 뺀다. "출판", "제어판"처럼 앞이 언어 이름이 아닌 "판"은 둔다
+inline bool endsWith(const std::string& s, const std::string& e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
+inline bool language(const std::string& w) {
+    static const std::set<std::string> k = {"한국어", "조선어", "일본어", "영어", "중국어", "프랑스어", "독일어", "스페인어", "러시아어", "이탈리아어", "포르투갈어", "베트남어", "태국어", "아랍어",
+        "인도네시아어", "말레이어", "네덜란드어", "튀르키예어", "터키어", "라틴어", "힌디어", "그리스어", "폴란드어", "스웨덴어", "우크라이나어", "몽골어", "히브리어", "페르시아어"};
+    return k.count(w) != 0;
+}
+inline std::string dropEdition(const std::string& q) {
+    std::vector<std::string> w; std::string cur;
+    for (const char c : q + " ") { if (c == ' ' || c == '\t') { if (!cur.empty()) w.push_back(cur); cur.clear(); } else cur += c; }
+    std::vector<std::string> o;
+    for (const std::string& x : w) {
+        if ((endsWith(x, "판") && language(x.substr(0, x.size() - 3))) || x == "영문판" || x == "한글판" || x == "국문판") continue;  // "판"은 3바이트
+        if (x == "판" && !o.empty() && language(o.back())) { o.pop_back(); continue; }
+        o.push_back(x);
+    }
+    std::string r; for (const std::string& x : o) r += (r.empty() ? "" : " ") + x;
+    return r;
+}
 inline std::string nospace(const std::string& s) { std::string o; for (char c : s) if (c != ' ' && c != '\t') o += c; return o; }
 inline std::string strip(std::string s) { while (!s.empty() && (s[0] == ' ' || s[0] == '\t')) s.erase(0, 1); while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.pop_back(); return s; }
 inline void civil(long long z, int& y, int& m, int& d) {  // daysOf 의 거꾸로
@@ -124,6 +147,12 @@ inline Ask parse(const std::string& reply, const site::Today& t) {
         }
     }
     if (!haveKind && a.error.empty()) a.error = "종류가 없음";
+    // 0-1d(v8 §9): 모델이 이 셋을 틀려도 앱이 바로잡는다. "N위"는 최신·순위, 최신의 빈 순서는 채움, 언어판은 찾을 말이 아님
+    const bool nth = a.orderWhat == "rank" || std::any_of(a.conds.begin(), a.conds.end(), [](const Cond& x) { return x.what == "rank" && x.op == "="; });
+    const bool rank = nth || std::any_of(a.conds.begin(), a.conds.end(), [](const Cond& x) { return x.what == "rank"; });
+    if (a.kind == "pick" && nth) a.kind = "latest";
+    if (a.kind == "latest" && a.orderWhat.empty()) { a.orderWhat = rank ? "rank" : "date"; a.orderDir = rank ? "asc" : "desc"; }
+    a.query = dropEdition(a.query);
     return a;
 }
 
