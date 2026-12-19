@@ -937,7 +937,18 @@ static int run(int argc, char** argv) {
         CommandContext ctx;
         ctx.tasks.use(std::make_shared<pcwin::WinExecutor>());
         auto b = std::make_shared<CommandContext::BundlePc>();
-        b->place = [](const pc::Target& t, const std::string& spot, const bundles::Box& x) { return bundlewin::place(t, spot, x); };
+        // 놓은 창을 적어 둔다: 끝나고 5초 뒤 다시 재고, 시험 전부터 있던 창(사용자 창)을 옮겼는지 본다(R1-2)
+        struct Moved { unsigned long long window; std::string spot, exe; bundles::Box want; bool ok; };
+        auto moved = std::make_shared<std::vector<Moved>>();
+        std::set<unsigned long long> before;
+        { const bundlewin::PixelScope px; for (const auto& i : pcwin::openWindows()) before.insert(i.w.handle); }
+        b->place = [moved](const pc::Target& t, const std::string& spot, const bundles::Box& x) {
+            const CommandContext::Placed r = bundlewin::place(t, spot, x);
+            const bundlewin::PixelScope px;
+            std::string exe; for (const auto& i : pcwin::openWindows()) if (i.w.handle == t.window) exe = i.w.exe;
+            moved->push_back({t.window, spot, exe, bundlewin::aim(reinterpret_cast<HWND>(t.window), spot, x), r.ok});
+            return r;
+        };
         ctx.bundlePc = b;
         std::string rows = "앱\t자리\t판정\t말한 것\t줄\n";
         unsigned n = 0, right = 0, told = 0;
@@ -960,9 +971,20 @@ static int run(int argc, char** argv) {
             rows += c[0] + "\t" + c[1] + "\t" + (ok ? "성공" : "실패") + "\t" + (said ? "예" : "아니오") + "\t" + note + "\n";
             std::this_thread::sleep_for(std::chrono::milliseconds(800));
         }
+        // 5초 뒤 다시 잰다. 시험 전부터 있던 창을 옮긴 것은 따로 센다(마지막 "이미 열린 앱" 줄처럼 일부러 넣은 줄만 그래야 한다)
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        unsigned stay = 0, old = 0;
+        rows += "\n5초 뒤\t창\t실행 파일\t시험 전부터 있던 창\t그대로\n";
+        { const bundlewin::PixelScope px;
+          for (size_t k = 0; k < moved->size(); ++k) {
+              const Moved& m = (*moved)[k]; const HWND h = reinterpret_cast<HWND>(m.window);
+              const bool still = m.ok && IsWindow(h) && bundlewin::sits(h, m.spot, m.want), pre = before.count(m.window) > 0;
+              stay += still; old += pre;
+              rows += std::to_string(k + 1) + "\t" + std::to_string(m.window) + "\t" + m.exe + "\t" + (pre ? "예" : "아니오") + "\t" + (still ? "예" : "아니오") + "\n";
+          } }
         std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc);
         if (!(o << rows)) { std::printf("결과 파일을 쓰지 못했어.\n"); return 1; }
-        std::printf("앱 %u개, 제자리 %u개, 실패를 말함 %u/%u\n호출 0회\n", n, right, told - right, n - right);
+        std::printf("앱 %u개, 제자리 %u개, 실패를 말함 %u/%u\n놓은 창 %zu개, 5초 뒤 그대로 %u개, 시험 전부터 있던 창 %u개\n호출 0회\n", n, right, told - right, n - right, moved->size(), stay, old);
         return 0;
     }
     if (!evalMode.empty()) {  // 개발용(Issue #83): 앱에 저장된 ChatGPT 연결(토큰 갱신·저장은 앱 코드가 한다)로 호출을 한다. 결과 글은 --eval-out 파일에만 쓰고 콘솔에는 숫자와 이유만 낸다

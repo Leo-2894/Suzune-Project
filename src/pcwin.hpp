@@ -12,10 +12,13 @@
 #include <appmodel.h>
 #include <userenv.h>
 #include <uiautomation.h>
+#include <propsys.h>
+#include <tlhelp32.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -116,6 +119,7 @@ struct App {
     std::wstring id;       // AppsFolder 의 파싱 이름(패키지 앱은 AppUserModelID)
     std::wstring exe;      // 일반 앱의 실행 파일(패키지 앱은 비어 있음)
     bool packaged = false;
+    std::wstring args;     // 바로 가기의 인자(시작 메뉴가 여는 그대로 연다. 웹 앱·시작기 앱은 인자가 있어야 그 앱이 뜬다)
 };
 inline std::string appPath(const App& a) { return a.packaged ? "package:" + utf8(a.id) : utf8(a.exe); }
 
@@ -135,7 +139,7 @@ inline std::vector<App> matchKeys(const std::vector<std::string>& keys, const st
     std::stable_sort(out.begin(), out.end(), [](const App& a, const App& b) { return a.name.size() < b.name.size(); });  // 짧은 이름(본 앱)이 먼저
     std::vector<App> unique;
     for (const App& a : out)
-        if (std::none_of(unique.begin(), unique.end(), [&](const App& u) { return appPath(u) == appPath(a); })) unique.push_back(a);
+        if (std::none_of(unique.begin(), unique.end(), [&](const App& u) { return appPath(u) == appPath(a) && u.args == a.args; })) unique.push_back(a);  // 같은 실행 파일이라도 인자가 다르면 다른 앱이다
     return unique;
 }
 // 이름으로 앱 후보를 고른다(순수 함수, 시험 대상).
@@ -273,6 +277,7 @@ inline std::vector<App> startApps() {
     ComPtr<IEnumShellItems> items;
     if (FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&items)))) return apps;
     static const PROPERTYKEY kTarget = {{0xB9B4B3FC, 0x2B51, 0x4A42, {0xB5, 0xD8, 0x32, 0x41, 0x46, 0xAF, 0xCF, 0x25}}, 2};  // System.Link.TargetParsingPath
+    static const PROPERTYKEY kArgs = {{0x436F2667, 0x14E2, 0x4FEB, {0xB3, 0x0A, 0x14, 0x6C, 0x53, 0xB5, 0xB6, 0x74}}, 100};  // System.Link.Arguments
     const std::wstring self = ownExe();
     ComPtr<IShellItem> item;
     while (items->Next(1, &item, nullptr) == S_OK) {
@@ -285,6 +290,8 @@ inline std::vector<App> startApps() {
         if (SUCCEEDED(item.As(&two))) {
             PWSTR target = nullptr;
             if (SUCCEEDED(two->GetString(kTarget, &target)) && target) { exe = target; CoTaskMemFree(target); }
+            PWSTR args = nullptr;
+            if (SUCCEEDED(two->GetString(kArgs, &args)) && args) { a.args = args; CoTaskMemFree(args); }
         }
         two.Reset(); item.Reset();
         if (a.name.empty() || a.id.empty()) continue;
@@ -392,6 +399,57 @@ inline bool belongs(const WinInfo& i, const pc::Target& t) {
         return i.w.exe == "applicationframehost" && pc::squash(i.w.title).find(pc::squash(t.label)) != std::string::npos;
     }
     return !i.path.empty() && lowerW(i.path) == lowerW(wide(t.path));
+}
+
+// 프로세스 p 가 켠 프로세스 root 의 자손인가(순수 함수). parent 는 프로세스 → 부모, born 은 켠 뒤에 생긴 프로세스인가.
+// 켠 뒤에 생긴 프로세스만 따라 올라간다: 켜기 전부터 있던 프로세스(번호가 다시 쓰인 것 포함)는 자손이 아니다. 시작기가 먼저 끝나도 자식의 부모 번호는 남는다
+inline bool descends(unsigned long p, unsigned long root, const std::map<unsigned long, unsigned long>& parent, const std::function<bool(unsigned long)>& born) {
+    for (int depth = 0; depth < 8 && p; ++depth) {
+        if (p == root) return true;
+        if (!born(p)) return false;
+        const auto it = parent.find(p);
+        if (it == parent.end()) return false;
+        p = it->second;
+    }
+    return false;
+}
+
+// 켠 앱의 창인가(순수 함수). 같은 앱(belongs)이거나, 창이 밝힌 앱 ID 가 시작 메뉴 항목의 ID 와 같으면 된다.
+// 켠 뒤 새로 생긴 창이면 켠 프로세스나 그 자손(kin)의 창도 된다(시작기가 다른 실행 파일을 띄우는 앱). 켜기 전부터 있던 창은 자손이라는 이유로 잡지 않는다
+inline bool launchedWindow(const WinInfo& i, const pc::Target& t, const std::wstring& appId, bool fresh, bool kin, const std::wstring& winAppId = L"") {
+    if (belongs(i, t)) return true;
+    if (!appId.empty() && !winAppId.empty() && lowerW(appId) == lowerW(winAppId)) return true;
+    return fresh && kin;
+}
+
+// 창이 스스로 밝힌 앱 ID(System.AppUserModel.ID). 없으면 빈 문자열
+inline std::wstring windowAppId(HWND h) {
+    Microsoft::WRL::ComPtr<IPropertyStore> store;
+    if (FAILED(SHGetPropertyStoreForWindow(h, IID_PPV_ARGS(&store)))) return L"";
+    static const PROPERTYKEY kId = {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};  // System.AppUserModel.ID
+    PROPVARIANT v; PropVariantInit(&v);
+    std::wstring out;
+    if (SUCCEEDED(store->GetValue(kId, &v)) && v.vt == VT_LPWSTR && v.pwszVal) out = v.pwszVal;
+    PropVariantClear(&v);
+    return out;
+}
+// 창 프로세스가 since 뒤에 켠 root 의 자손인가(지금 프로세스 표로)
+inline bool launchedBy(unsigned long p, unsigned long root, const FILETIME& since) {
+    if (!root) return false;
+    std::map<unsigned long, unsigned long> parent;
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e{}; e.dwSize = sizeof(e);
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) parent[e.th32ProcessID] = e.th32ParentProcessID;
+    CloseHandle(snap);
+    return descends(p, root, parent, [&since](unsigned long x) {
+        const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, x);
+        if (!h) return false;
+        FILETIME made{}, a{}, b{}, c{};
+        const bool after = GetProcessTimes(h, &made, &a, &b, &c) && CompareFileTime(&made, &since) >= 0;
+        CloseHandle(h);
+        return after;
+    });
 }
 
 // 사용자가 아는 앱 이름: 그 창의 시작 메뉴 이름(여럿이면 짧은 것), 없으면 이름 표. 이름 안의 괄호는 뗀다(say::windowName 이 마지막 괄호를 앱 이름으로 본다)
@@ -555,7 +613,11 @@ private:
         if (t.path.rfind("site:", 0) == 0) return openUrl(t.path.substr(5)) ? pc::Done{pc::Failure::None, "기본 브라우저로 첫 화면을 열었어."} : pc::Done{pc::Failure::ExecFailed, "브라우저를 열지 못했어."};
         std::set<unsigned long long> before;
         for (const auto& i : openWindows()) before.insert(i.w.handle);
+        FILETIME since{}; GetSystemTimeAsFileTime(&since);
         DWORD pid = 0;
+        std::wstring appId = t.path.rfind("package:", 0) == 0 ? wide(t.path.substr(8)) : L"", args;
+        if (appId.empty())  // 시작 메뉴의 그 항목(이름과 실행 파일이 같은 것)의 인자와 앱 ID
+            for (const App& a : startApps()) if (!a.packaged && a.name == t.label && lowerW(a.exe) == lowerW(wide(t.path))) { appId = a.id; args = a.args; break; }
         if (t.path.rfind("package:", 0) == 0) {
             ComScope com;
             const std::wstring file = L"shell:AppsFolder\\" + wide(t.path.substr(8));
@@ -563,9 +625,13 @@ private:
             if (!ShellExecuteExW(&s)) return {GetLastError() == ERROR_CANCELLED ? pc::Failure::NoPermission : pc::Failure::ExecFailed, "앱을 실행하지 못했어."};
             if (s.hProcess) { pid = GetProcessId(s.hProcess); CloseHandle(s.hProcess); }
         } else {
-            // 사용자 기본 환경으로, 인자 없이 실행 파일만 연다. CreateProcess 는 관리자 권한이 필요하면 UAC 창 없이 실패한다(740).
+            // 사용자 기본 환경으로, 시작 메뉴 바로 가기의 인자와 함께 연다. CreateProcess 는 관리자 권한이 필요하면 UAC 창 없이 실패한다(740).
             const std::wstring exe = wide(t.path), dir = exe.substr(0, exe.find_last_of(L"\\/"));
             std::wstring cmd = L"\"" + exe + L"\"";
+            if (!args.empty()) {
+                wchar_t full[4096]; const DWORD n = ExpandEnvironmentStringsW(args.c_str(), full, 4096);
+                cmd += L" " + (n && n <= 4096 ? std::wstring(full) : args);
+            }
             void* env = nullptr; HANDLE token = nullptr;
             if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token)) { if (!CreateEnvironmentBlock(&env, token, FALSE)) env = nullptr; CloseHandle(token); }
             STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_SHOWNORMAL;
@@ -578,15 +644,17 @@ private:
             AllowSetForegroundWindow(pid);
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         }
-        // 확인: 그 앱의 창이 새로 생겼거나(이미 켜져 있던 앱은) 그 앱의 창이 앞에 왔다.
+        // 확인: 그 앱의 창이 새로 생겼거나(이미 켜져 있던 앱은) 그 앱의 창이 앞에 왔다. 다른 실행 파일이 창을 띄우는 앱은 켠 프로세스의 자손이나 앱 ID 로 알아본다
+        ComScope com;
         const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
         do {
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
             const HWND fg = GetForegroundWindow();
             for (const auto& i : openWindows()) {
-                if (!(belongs(i, t) || (pid && i.w.pid == pid))) continue;
                 const bool fresh = !before.count(i.w.handle);
                 if (!fresh && reinterpret_cast<HWND>(i.w.handle) != fg) continue;
+                const bool kin = fresh && (i.w.pid == pid || (!belongs(i, t) && launchedBy(i.w.pid, pid, since)));
+                if (!launchedWindow(i, t, appId, fresh, kin, belongs(i, t) || kin ? L"" : windowAppId(reinterpret_cast<HWND>(i.w.handle)))) continue;
                 pc::Done d = fresh ? pc::told("새 창이 열린 것을 확인했어.", "") : pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
                 d.opened = windowTarget(i.w, t.label);
                 return d;

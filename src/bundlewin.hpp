@@ -45,6 +45,16 @@ inline bundles::Box target(const std::string& spot, const bundles::Box& work, co
 }
 inline bool fits(const bundles::Box& a, const RECT& b, long tol = 8) { return labs(a.left - b.left) <= tol && labs(a.top - b.top) <= tol && labs(a.right - b.right) <= tol && labs(a.bottom - b.bottom) <= tol; }
 
+// 그 창을 놓을 자리(보이는 테두리)와, 지금 그 자리에 있는가. 놓을 때와 나중에 다시 잴 때 같이 쓴다
+inline bundles::Box aim(HWND h, const std::string& spot, const bundles::Box& saved) {
+    return target(spot, spot == "saved" ? primary() : workOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)), saved);
+}
+inline bool sits(HWND h, const std::string& spot, const bundles::Box& want) {
+    const RECT got = frame(h);
+    // 최대화는 IsZoomed 이고 보이는 테두리가 작업 영역을 덮으면 된다(창마다 바깥으로 몇 픽셀 넘친다)
+    return spot == "max" ? IsZoomed(h) && got.left <= want.left + 8 && got.top <= want.top + 8 && got.right >= want.right - 8 && got.bottom >= want.bottom - 8 : fits(want, got);
+}
+
 // 창 하나를 놓고 다시 잰다. 응답 없는 창에 묶이지 않게 비동기로 보내고 최대 waitMs 동안 다시 잰다
 inline CommandContext::Placed place(const pc::Target& t, const std::string& spot, const bundles::Box& saved, int waitMs = 3000) {
     const PixelScope px;
@@ -57,8 +67,7 @@ inline CommandContext::Placed place(const pc::Target& t, const std::string& spot
         if (up) return {false, "관리자 권한으로 실행 중인 창이라 옮길 수 없어."};
     }
     if (spot == "saved" && bundles::width(saved) <= 0) return {false, "저장한 위치가 잘못돼서 옮기지 않았어."};
-    const bundles::Box work = spot == "saved" ? primary() : workOf(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST));
-    const bundles::Box want = target(spot, work, saved);
+    const bundles::Box want = aim(h, spot, saved);
     if (spot == "max") ShowWindowAsync(h, SW_MAXIMIZE);
     else {
         if (IsZoomed(h) || IsIconic(h)) ShowWindow(h, SW_RESTORE);
@@ -70,9 +79,7 @@ inline CommandContext::Placed place(const pc::Target& t, const std::string& spot
     bool ok = false;
     do {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        const RECT got = frame(h);
-        // 최대화는 IsZoomed 이고 보이는 테두리가 작업 영역을 덮으면 된다(창마다 바깥으로 몇 픽셀 넘친다)
-        ok = spot == "max" ? IsZoomed(h) && got.left <= want.left + 8 && got.top <= want.top + 8 && got.right >= want.right - 8 && got.bottom >= want.bottom - 8 : fits(want, got);
+        ok = sits(h, spot, want);
     } while (!ok && std::chrono::steady_clock::now() < end);
     const std::string where = spot == "left" ? "왼쪽 반" : spot == "right" ? "오른쪽 반" : spot == "max" ? "최대" : "저장한 위치";
     const bool moved = spot == "saved" && (want.left != saved.left || want.top != saved.top);
