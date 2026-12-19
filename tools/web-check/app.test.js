@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
+const { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -94,4 +94,13 @@ test("하는 일의 진행 한 줄을 보이고, 멈춤을 보내고, 끝나면 
   assert.strictEqual(seen.at(-1), "");
   const n = sent.length; await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(sent.length, n);  // 끝난 뒤에는 묻지 않는다
+});
+
+test("폴더 정리의 파일별 목록은 \"▼ \" 줄부터 접어 두고, 그 줄이 없으면 접지 않는다(Issue #142 §4-3)", () => {
+  assert.deepStrictEqual(foldText("문서 2개\n승인 대기\n▼ 파일별로 보기 (파일 2개)\n1. a.pdf → 문서\n2. b.pdf → 문서"),
+    { head: "문서 2개\n승인 대기", label: "파일별로 보기 (파일 2개)", body: "1. a.pdf → 문서\n2. b.pdf → 문서" });
+  assert.deepStrictEqual(foldText("▼ 그대로 둔 파일 (1개)\na.pdf — 바뀜"), { head: "", label: "그대로 둔 파일 (1개)", body: "a.pdf — 바뀜" });
+  assert.strictEqual(foldText("작업 완료: 창 전면화"), null);
+  assert.strictEqual(foldText("화살표 ▼ 가 가운데 있는 글"), null);
+  assert.strictEqual(foldText(undefined), null);
 });

@@ -10,6 +10,14 @@ function chatLines(j, who) {
   if (j.notice) out.push(["result", "시스템 안내", j.notice]);
   return out;
 }
+// 긴 목록을 접어 둘 안내 줄(Issue #142 §4-3 폴더 정리의 파일별 목록). "▼ "로 시작하는 줄부터 끝까지를 접는다. 없으면 null
+function foldText(text) {
+  if (typeof text !== "string") return null;
+  const at = text.startsWith("▼ ") ? 0 : text.indexOf("\n▼ ") + 1;
+  if (at === 0 && !text.startsWith("▼ ")) return null;
+  const rest = text.slice(at), cut = rest.indexOf("\n");
+  return { head: text.slice(0, at).replace(/\n$/, ""), label: (cut < 0 ? rest : rest.slice(0, cut)).slice(2), body: cut < 0 ? "" : rest.slice(cut + 1) };
+}
 // 웹 검색 답 아래에 붙일 출처(Issue #121 ④). 검색어 줄과 http(s) 주소 목록이다. 출처·검색어가 없으면 null.
 function sourceBlock(j) {
   const urls = (j.sources || []).filter((u) => typeof u === "string" && /^https?:\/\/\S+$/.test(u));
@@ -52,7 +60,7 @@ function jobWatcher(ask, view, every = 700) {
     stop() { return look("stop", run); },
   };
 }
-if (typeof module !== "undefined") module.exports = { chatLines, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -85,10 +93,17 @@ typeof document !== "undefined" && (() => {
     const w = document.createElement("span"); w.className = "speaker"; w.textContent = who;
     const t = document.createElement("time"); t.textContent = hhmm();
     head.append(w, t);
-    const p = document.createElement("p"); p.className = "speech"; p.textContent = text;
+    const fold = cls.startsWith("result") ? foldText(text) : null;
+    const p = document.createElement("p"); p.className = "speech"; p.textContent = fold ? fold.head : text;
     d.appendChild(head);
     if (scene) { const s = document.createElement("p"); s.className = "scene"; s.textContent = scene; d.appendChild(s); }  // 모델 글은 글자로만 넣는다
-    d.appendChild(p); log.appendChild(d);
+    if (!fold || fold.head) d.appendChild(p);
+    if (fold) {  // 파일별 목록은 접어 두고 누르면 펼친다
+      const box = document.createElement("details"), sum = document.createElement("summary"), body = document.createElement("p");
+      box.className = "fold"; sum.textContent = fold.label; body.className = "speech"; body.textContent = fold.body;
+      box.append(sum, body); d.appendChild(box);
+    }
+    log.appendChild(d);
     markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }

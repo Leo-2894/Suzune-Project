@@ -802,7 +802,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -1165,6 +1165,58 @@ static int run(int argc, char** argv) {
                 }
                 ++n; right += verdict == "성공";
                 rows += no + "\t" + cell(raw) + "\t" + cell(want) + "\t" + cell(got) + "\t" + verdict + "\t" + std::to_string(calls) + "\t" + std::to_string(ms) + "\n";
+            }
+            rows += "# 모델 " + model + ", 호출 " + std::to_string(used()) + "회, 결정 " + std::to_string(decides) + "회, 건너뜀 " + std::to_string(skipped) + "\n";
+            if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
+            std::printf("부탁 %u개, 맞음 %u개, 건너뜀 %u개\n호출 %u회\n", n, right, skipped, used());
+            return 0;
+        }
+        if (evalMode == "--tidy-eval-run") {  // 개발용(Issue #142 A3-05): 부탁마다 앱 그대로의 정리 만들기 결정(decideTidy, 형식 오류면 한 번 더)을 새로 한다. 폴더 읽기·옮기기 없음.
+            // 입력 한 줄 = "번호<TAB>문장<TAB>기대". 기대 = "폴더;type|month" 또는 "none". 지우라는 부탁은 앱처럼 모델 없이 거절한다(none, 호출 0). 결과 TSV(문장 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
+            auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
+            std::string lines;
+            if (!slurp(evalInput, lines)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(opt("budget"))); } catch (...) {}
+            if (budget < 1 || budget > 20) { std::printf("예산(--eval-budget 1~20)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            const unsigned start = chatgpt::requestCounter().load();
+            auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            auto cell = [](std::string x) { for (char& c : x) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return x; };
+            std::string rows = "번호\t문장\t기대\t실제\t판정\t결정\tms\n";
+            unsigned n = 0, right = 0, skipped = 0, decides = 0;
+            for (size_t at = 0; at < lines.size();) {
+                size_t e = lines.find('\n', at); if (e == std::string::npos) e = lines.size();
+                const std::string line = generator::trim(lines.substr(at, e - at)); at = e + 1;
+                const size_t t1 = line.find('\t'), t2 = t1 == std::string::npos ? std::string::npos : line.find('\t', t1 + 1);
+                if (line.empty() || line[0] == '#' || t2 == std::string::npos) continue;
+                const std::string no = line.substr(0, t1), raw = line.substr(t1 + 1, t2 - t1 - 1), want = generator::trim(line.substr(t2 + 1));
+                const dot::Classified c = dot::classify(raw);
+                std::string got;
+                int calls = 0; long long ms = 0;
+                if (c.kind != dot::Kind::Command || tidy::route(c.body) != tidy::Route::Make) got = "정리로 가지 않음";
+                else if (tidy::deletes(c.body)) got = "none";
+                else {
+                    if (used() + 2 > budget) { ++skipped; continue; }
+                    frame::Job job;
+                    std::string broke;
+                    const unsigned before = used();
+                    const auto t0 = std::chrono::steady_clock::now();
+                    job.run();
+                    const tidy::Ask a = decideTidy(gpt, job, c.body, broke);
+                    job.rest();
+                    ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+                    calls = static_cast<int>(used() - before); decides += calls;
+                    if (!broke.empty()) got = "연결 실패";
+                    else if (a.error) got = "형식 오류: " + a.why;
+                    else if (!a.cannot.empty()) got = "none";
+                    else got = a.folder + ";" + (a.by == tidy::By::Month ? "month" : "type");
+                }
+                bool ok = got == want;
+                if (!ok && want != "none" && got.find(';') != std::string::npos && want.find(';') != std::string::npos) {
+                    const std::string wf = pc::squash(want.substr(0, want.find(';'))), gf = pc::squash(got.substr(0, got.find(';')));
+                    ok = want.substr(want.find(';')) == got.substr(got.find(';')) && !wf.empty() && !gf.empty() && (wf.find(gf) != std::string::npos || gf.find(wf) != std::string::npos);
+                }
+                ++n; right += ok;
+                rows += no + "\t" + cell(raw) + "\t" + cell(want) + "\t" + cell(got) + "\t" + (ok ? "성공" : "실패") + "\t" + std::to_string(calls) + "\t" + std::to_string(ms) + "\n";
             }
             rows += "# 모델 " + model + ", 호출 " + std::to_string(used()) + "회, 결정 " + std::to_string(decides) + "회, 건너뜀 " + std::to_string(skipped) + "\n";
             if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
@@ -1795,6 +1847,15 @@ static int run(int argc, char** argv) {
         }
         cmd->bundlePc = b;
         if (!root.empty()) cmd->bundles.useFile(root / L"bundles.dat");
+    }
+    if (!mock || pcFake) {  // 폴더 정리와 되돌리기(Issue #142 §4-3). 1차의 파일 실행기로 옮긴다. 모의 모드(--pc-fake)는 데이터 폴더의 시험용 폴더만 "다운로드"로 본다. 기록은 사용자 폴더의 tidy-undo.dat 하나다
+        auto t = std::make_shared<CommandContext::TidyPc>();
+        if (mock && !root.empty()) {
+            std::error_code ec; fs::create_directories(root / "tidy-downloads", ec);
+            t->files = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"다운로드", L"downloads"}, (root / "tidy-downloads").wstring()}}, std::vector<std::wstring>{});
+        } else if (!mock) t->files = pcFiles;
+        if (!root.empty()) t->journal = root / L"tidy-undo.dat";
+        cmd->tidyPc = t;
     }
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();
