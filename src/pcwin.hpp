@@ -613,6 +613,7 @@ private:
         if (t.path.rfind("site:", 0) == 0) return openUrl(t.path.substr(5)) ? pc::Done{pc::Failure::None, "기본 브라우저로 첫 화면을 열었어."} : pc::Done{pc::Failure::ExecFailed, "브라우저를 열지 못했어."};
         std::set<unsigned long long> before;
         for (const auto& i : openWindows()) before.insert(i.w.handle);
+        const HWND front = GetForegroundWindow();  // 켜기 전에 앞에 있던 창은 "앞에 왔다"고 치지 않는다(새 창이 뜨기 전에 사용자 창을 잡지 않게)
         FILETIME since{}; GetSystemTimeAsFileTime(&since);
         DWORD pid = 0;
         std::wstring appId = t.path.rfind("package:", 0) == 0 ? wide(t.path.substr(8)) : L"", args;
@@ -652,7 +653,7 @@ private:
             const HWND fg = GetForegroundWindow();
             for (const auto& i : openWindows()) {
                 const bool fresh = !before.count(i.w.handle);
-                if (!fresh && reinterpret_cast<HWND>(i.w.handle) != fg) continue;
+                if (!fresh && (reinterpret_cast<HWND>(i.w.handle) != fg || fg == front)) continue;
                 const bool kin = fresh && (i.w.pid == pid || (!belongs(i, t) && launchedBy(i.w.pid, pid, since)));
                 if (!launchedWindow(i, t, appId, fresh, kin, belongs(i, t) || kin ? L"" : windowAppId(reinterpret_cast<HWND>(i.w.handle)))) continue;
                 pc::Done d = fresh ? pc::told("새 창이 열린 것을 확인했어.", "") : pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
