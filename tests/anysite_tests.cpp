@@ -16,6 +16,36 @@ struct Draw {
 static const Cell* find(const std::vector<List>& ls, const std::string& name) { for (const List& l : ls) for (const Cell& c : l.cells) if (c.name == name) return &c; return nullptr; }
 static double num(const Cell* c, What w) { const Value* v = c ? valueOf(*c, w) : nullptr; return v ? v->num : -1; }
 
+// 3겹 후보(v8 §3-3, §9 0-1c): 목록이 여럿이면 찾을 말과 필요한 값이 많이 든 차례로 최대 3개. 부탁이 없으면 값이 든 칸이 많은 차례. 메뉴 자리는 뒤로, 광고만 있는 묶음은 뺀다
+static Page shelf() {
+    Draw d; const int main = d.add(-1, Kind::Other, "", "", "main"), side = d.add(-1, Kind::Other, "", "", "complementary");
+    auto group = [&](int parent, int n, const std::string& name, const std::string& value, const std::string& unit, bool ad) {
+        const int g = d.add(parent, Kind::Other);
+        for (int i = 0; i < n; ++i) { const int c = d.add(g, Kind::Item); if (ad) d.text(c, "광고"); d.link(c, name + " " + std::to_string(i + 1) + "호", "/" + std::to_string(g) + "/" + std::to_string(i)); d.text(c, value + std::to_string(i + 1) + unit); }
+    };
+    group(main, 8, "지어낸 의자", "9,90", "원", false);           // 상품 8칸, 가격
+    group(main, 5, "지어낸 소식", "2026.12.1", "", false);       // 글 5칸, 날짜
+    group(side, 9, "지어낸 추천 의자", "8,80", "원", false);       // 메뉴 자리의 상품 9칸
+    group(main, 6, "지어낸 광고 의자", "7,70", "원", true);        // 모두 광고
+    return d.p;
+}
+static void candidatePick() {
+    const auto ls = readLists(shelf(), kDay);
+    auto title = [&](const Candidates& c, size_t k) { return k < c.lists.size() ? ls[static_cast<size_t>(c.lists[k])].cells[0].name : std::string(); };
+    const Candidates none = candidates(ls, Want{}, {});
+    check(none.lists.size() == 3 && title(none, 0) == "지어낸 의자 1호" && title(none, 1) == "지어낸 소식 1호" && title(none, 2) == "지어낸 추천 의자 1호", "부탁이 없으면 본문의 값이 든 목록부터, 메뉴 자리는 뒤, 광고만 있는 묶음은 뺌");
+    Want late; late.sort = What::Date; late.big = true;
+    const Candidates news = candidates(ls, late, {"소식"});
+    check(!news.lists.empty() && title(news, 0) == "지어낸 소식 1호", "찾을 말과 필요한 값이 든 목록이 먼저");
+    Want cheap; cheap.sort = What::Price;
+    const Candidates chair = candidates(ls, cheap, {"의자"});
+    check(chair.lists.size() == 2 && title(chair, 0) == "지어낸 의자 1호" && title(chair, 1) == "지어낸 추천 의자 1호", "필요한 값이 절반도 없는 목록은 후보가 아님");
+    check(candidates({}, Want{}, {}).lists.empty() && !candidates({}, Want{}, {}).unsure, "목록이 없으면 후보도 없음");
+    Draw d; for (int g = 0; g < 5; ++g) { const int box = d.add(-1, Kind::Other); for (int i = 0; i < 4; ++i) { const int c = d.add(box, Kind::Item); d.link(c, "지어낸 묶음" + std::to_string(g) + " 물건 " + std::to_string(i), "/b/" + std::to_string(g * 10 + i)); d.text(c, "1,00" + std::to_string(i) + "원"); } }
+    const auto same = readLists(d.p, kDay); const Candidates tie = candidates(same, Want{}, {});
+    check(same.size() == 5 && tie.lists.size() == 3 && tie.unsure, "넷째가 셋째와 비슷하면 앱이 차례를 정하지 못함(모델이 고를 자리)");
+}
+
 // 부탁 나누기(§3-1의 1): 모델의 답을 칸으로 읽고, 날짜·수는 앱이 계산한다. 꼴이 틀리면 실행하지 않는다
 static void askSplit() {
     const ask::Ask a = ask::parse("종류: 고르기\n사이트: 다나와\n찾을 말: 무선 마우스\n조건: 가격 이하 3만 원\n순서: 가격 작은 것\n개수: 3개\n빼기: 유선 | 패드\n설명: 무시한다", kDay);
@@ -46,6 +76,7 @@ static void askSplit() {
 
 int main() {
     askSplit();
+    candidatePick();
     {   // 상품: 옛 값, 배송비, 카드 값이 섞여도 지금 값을 고른다. 나뉜 글을 잇고, 광고를 알아본다
         Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");
         for (int i = 0; i < 6; ++i) {

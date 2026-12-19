@@ -392,6 +392,31 @@ inline int chooseList(const std::vector<List>& ls, const Want& w, const std::vec
     }
     std::sort(s.rbegin(), s.rend()); return s.empty() || (s.size() > 1 && s[1].first * 10 >= s[0].first * 8) ? -1 : s[0].second;
 }
+// 3겹 후보(v8 §3-3): 찾을 말과 필요한 값이 많이 든 차례로 최대 3개. 그다음은 값이 든 칸이 많은 차례. 메뉴 자리는 0.2배.
+// 광고·공지만 있는 묶음과 필요한 값이 절반도 없는 묶음은 후보가 아니다. unsure: 셋째와 넷째가 비슷해 앱이 차례를 못 정함(모델이 목록 이름과 첫 칸만 보고 고를 자리)
+struct Candidates { std::vector<int> lists; bool unsure = false; };
+inline Candidates candidates(const std::vector<List>& ls, const Want& w, const std::vector<std::string>& find, size_t most = 3) {
+    std::set<What> need; if (w.sort) need.insert(*w.sort); for (const Limit& x : w.limits) need.insert(x.what);
+    struct S { double ask, rich; int i; };
+    std::vector<S> s;
+    for (size_t i = 0; i < ls.size(); ++i) {
+        double n = 0, have = 0, words = 0, rich = 0;
+        for (const Cell& c : ls[i].cells) {
+            if (c.ad || c.notice) continue;
+            ++n; rich += !c.values.empty();
+            have += std::all_of(need.begin(), need.end(), [&](What x) { return valueOf(c, x) != nullptr; });
+            words += std::any_of(find.begin(), find.end(), [&](const std::string& x) { return wordIn(c.name, x); });
+        }
+        if (!n || (!need.empty() && have * 2 < n)) continue;
+        const double k = ls[i].side ? 0.2 : 1;
+        s.push_back({(have + 2 * words) * k, rich * k, static_cast<int>(i)});
+    }
+    std::stable_sort(s.begin(), s.end(), [](const S& a, const S& b) { return a.ask != b.ask ? a.ask > b.ask : a.rich > b.rich; });
+    Candidates o;
+    for (size_t k = 0; k < s.size() && k < most; ++k) o.lists.push_back(s[k].i);
+    if (s.size() > most) { const S& a = s[most - 1]; const S& b = s[most]; o.unsure = a.ask > 0 ? b.ask * 10 >= a.ask * 8 : b.rich * 10 >= a.rich * 8; }
+    return o;
+}
 inline bool inOrder(const List& l, What w, bool big, size_t first = 10) {  // 앞의 칸들이 정말 그 차례인가. 값이 없는 칸이 있으면 모르는 것이므로 아니다
     double last = big ? 1e300 : -1e300; size_t n = 0;
     for (const Cell& c : l.cells) { if (c.ad || c.notice) continue; const Value* v = valueOf(c, w); if (!v || (big ? v->num > last : v->num < last)) return false; last = v->num; if (++n == first) break; }
