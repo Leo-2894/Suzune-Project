@@ -111,6 +111,36 @@ static void onScreenR3() {
     for (size_t i = 0; i < want.size(); ++i) if (items[i].shown != want[i].second) { std::printf("  shown 이 다름: %s\n", want[i].first.c_str()); CHECK(false); }
 }
 
+// v8 §3-3 앞부분 일치: 화면의 상품 이름이 적어 둔 이름의 앞부분과 통째로 같고(낱말이 끊긴 자리까지), 그 칸의 화면 글에 값이 모두 있으면 쓴다. 이름은 화면의 것
+static void prefixMatch() {
+    meta::Found f = meta::read(ld(R"([
+        {"@type":"Product","name":"지어낸 무선 이어폰 프로 화이트","offers":{"price":"129000","priceCurrency":"KRW"},"aggregateRating":{"ratingValue":"4.7"}},
+        {"@type":"Product","name":"지어낸 블루투스 스피커 미니 블랙","offers":{"price":"59000","priceCurrency":"KRW"}},
+        {"@type":"Product","name":"지어낸 노트북거치대 실버","offers":{"price":"25000"}},
+        {"@type":"Product","name":"지어낸 키보드 텐키리스 그레이","offers":{"price":"88000"},"aggregateRating":{"ratingValue":"4.9"}},
+        {"@type":"Product","name":"지어낸 무선 이어폰 프로 블랙","offers":{"price":"129000","priceCurrency":"KRW"},"aggregateRating":{"ratingValue":"4.7"}},
+        {"@type":"Product","name":"가 나","offers":{"price":"1000"}},
+        {"@type":"NewsArticle","headline":"지어낸 소식 제목 속보","datePublished":"2026-12-19"}])"));
+    const std::vector<meta::ScreenCell> cells = {
+        {"지어낸 무선 이어폰 프로", "지어낸 무선 이어폰 프로 129,000원 별점 4.7 (1,204)"},       // 끝의 색만 다름, 값 모두 있음 → 씀
+        {"지어낸 블루투스 스피커 미니", "지어낸 블루투스 스피커 미니 49,000원"},               // 값이 다름 → 뺌
+        {"지어낸 노트북", "지어낸 노트북 25,000원"},                                           // 낱말 중간에서 끊김 → 뺌
+        {"지어낸 키보드 텐키리스", "지어낸 키보드 텐키리스 88,000원"},                          // 평점이 칸에 없음 → 뺌
+        {"가", "가 1,000원"},                                                                   // 한 글자 → 뺌
+        {"지어낸 소식 제목", "지어낸 소식 제목 2026-12-19"}};                                    // 상품이 아님 → 앞부분 일치를 쓰지 않음
+    meta::markShown(f.items, "");
+    meta::markPrefix(f.items, cells);
+    CHECK(f.items.size() == 7);
+    if (f.items.size() != 7) return;
+    CHECK(f.items[0].shown && f.items[0].prefix && f.items[0].name == "지어낸 무선 이어폰 프로" && f.items[0].listed == "지어낸 무선 이어폰 프로 화이트" && f.items[0].values.size() == 2);
+    for (size_t i = 1; i < 7; ++i) if (f.items[i].shown) { std::printf("  쓰면 안 됨: %s\n", f.items[i].name.c_str()); CHECK(false); }
+    CHECK(f.items[4].name == "지어낸 무선 이어폰 프로 블랙");  // 한 칸은 한 번만 쓴다: 같은 칸에 둘을 붙이지 않는다
+    CHECK(f.items[1].name == "지어낸 블루투스 스피커 미니 블랙" && !f.items[1].prefix);  // 쓰지 않은 칸은 이름을 바꾸지 않는다
+    meta::Found g = meta::read(ld(R"({"@type":"Product","name":"지어낸 무선 이어폰 프로","offers":{"price":"129000"}})"));
+    meta::markShown(g.items, "지어낸 무선 이어폰 프로 129,000원"); meta::markPrefix(g.items, cells);
+    CHECK(g.items.size() == 1 && g.items[0].shown && !g.items[0].prefix);  // 이름이 통째로 있으면 원래대로(앞부분 일치가 아님)
+}
+
 // ---- 가짜 서버(127.0.0.1) ----
 struct Fake {
     struct Resp { std::string text; int delayMs = 0; };
@@ -231,6 +261,7 @@ int main() {
     microdata();
     onScreen();
     onScreenR3();
+    prefixMatch();
     pages();
     if (failures) std::printf("%d failures\n", failures); else std::puts("ok");
     return failures ? 1 : 0;

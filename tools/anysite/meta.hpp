@@ -161,16 +161,16 @@ inline bool punct(unsigned long c) {
         (c >= 0x2000 && c <= 0x206F) || (c >= 0x3000 && c <= 0x303F) || c == 0x30FB ||
         (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20) || (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65);
 }
+inline unsigned long codeAt(const std::string& t, size_t i, size_t& n) {  // UTF-8 한 글자. n: 바이트 수
+    const unsigned char b = static_cast<unsigned char>(t[i]);
+    n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+    unsigned long c = n == 1 ? b : b & (0x3F >> (n - 1));
+    for (size_t k = 1; k < n && i + k < t.size(); ++k) c = (c << 6) | (static_cast<unsigned char>(t[i + k]) & 0x3F);
+    return c;
+}
 inline std::string key(const std::string& s) {
     const std::string t = lowerAscii(plainText(s)); std::string o;
-    for (size_t i = 0; i < t.size();) {
-        const unsigned char b = static_cast<unsigned char>(t[i]);
-        const size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
-        unsigned long c = n == 1 ? b : b & (0x3F >> (n - 1));
-        for (size_t k = 1; k < n && i + k < t.size(); ++k) c = (c << 6) | (static_cast<unsigned char>(t[i + k]) & 0x3F);
-        if (!isSpace(t[i]) && !punct(c)) o += t.substr(i, n);
-        i += n;
-    }
+    for (size_t i = 0, n = 1; i < t.size(); i += n) { const unsigned long c = codeAt(t, i, n); if (!isSpace(t[i]) && !punct(c)) o += t.substr(i, n); }
     return o;
 }
 
@@ -262,7 +262,7 @@ private:
 // ---- 사이트가 적어 둔 정보(schema.org) ----
 // 쓰는 것(§3-3 1겹): 상품 이름·가격·평점, 글 제목·날짜, 영상 제목·길이, 행사 이름·날짜. 값은 적힌 글 그대로 둔다
 struct Val { std::string what, text; };  // what: price, rating, date, end, length
-struct Item { std::string kind, name, url, from; std::vector<Val> values; bool shown = false; };  // kind: product, article, video, event. from: json-ld, microdata. shown: 이름이 화면 글에 있음
+struct Item { std::string kind, name, url, from; std::vector<Val> values; bool shown = false, prefix = false; std::string listed; };  // kind: product, article, video, event. from: json-ld, microdata. shown: 이름이 화면 글에 있음. prefix: 앞부분 일치로 씀(name 은 화면의 것, listed 는 적어 둔 것)
 struct Found {
     int blocks = 0, badBlocks = 0, mdItems = 0, unnamed = 0;  // JSON-LD 블록, 읽지 못한 블록, microdata 의 itemscope, 이름이 없어 뺀 것
     std::map<std::string, int> otherTypes;                    // 쓰지 않는 종류(@type)와 수
@@ -414,6 +414,44 @@ inline Found read(const std::string& h) {
 inline void markShown(std::vector<Item>& items, const std::string& screen) {
     const std::string s = key(screen);
     for (Item& it : items) { const std::string n = key(it.name); it.shown = chars(n) >= 2 && s.find(n) != std::string::npos; }
+}
+
+// v8 §3-3 앞부분 일치: 이름이 화면 글에 통째로 없는 상품만. 화면 칸의 이름이 적어 둔 이름의 앞부분과 통째로 같고(그 뒤가 빈칸이나 구두점),
+// 적어 둔 값(가격·평점)이 모두 그 칸의 화면 글에 있으면 쓴다. 이름은 화면의 것으로 바꾸고 적어 둔 끝은 버린다. 한 칸은 한 번만 쓴다
+struct ScreenCell { std::string name, text; };  // 화면 목록의 칸 하나: 이름과 그 칸의 화면 글 전부
+inline std::vector<double> numbersIn(const std::string& s) {  // 반쉼표를 뗀 수들
+    std::vector<double> o;
+    for (size_t i = 0; i < s.size();) {
+        if (!isDigit(s[i])) { ++i; continue; }
+        std::string d; while (i < s.size() && (isDigit(s[i]) || s[i] == ',' || (s[i] == '.' && i + 1 < s.size() && isDigit(s[i + 1])))) { if (s[i] != ',') d += s[i]; ++i; }
+        o.push_back(std::strtod(d.c_str(), nullptr));
+    }
+    return o;
+}
+inline bool valueIn(const Val& v, const std::string& cell) {  // 수는 수로(12,900원과 12900 KRW), 수가 없으면 글로
+    const std::vector<double> want = numbersIn(v.text);
+    if (want.empty()) return key(cell).find(key(v.text)) != std::string::npos;
+    const std::vector<double> have = numbersIn(cell);
+    return std::find(have.begin(), have.end(), want[0]) != have.end();
+}
+inline bool headOf(const std::string& listed, const std::string& shown) {  // shown 이 listed 의 앞부분과 통째로 같고 그 뒤가 낱말이 끊긴 자리인가
+    const std::string want = key(shown); if (chars(want) < 2) return false;
+    for (size_t i = 0, n = 1; i < listed.size(); i += n) {
+        const unsigned long c = codeAt(listed, i, n);
+        if (i && (isSpace(listed[i]) || punct(c)) && key(listed.substr(0, i)) == want) return !key(listed.substr(i)).empty();
+    }
+    return false;
+}
+inline void markPrefix(std::vector<Item>& items, const std::vector<ScreenCell>& cells) {
+    std::vector<char> used(cells.size(), 0);
+    for (Item& it : items) {
+        if (it.shown || it.kind != "product") continue;
+        for (size_t k = 0; k < cells.size(); ++k) {
+            if (used[k] || !headOf(it.name, cells[k].name)) continue;
+            if (!std::all_of(it.values.begin(), it.values.end(), [&](const Val& v) { return valueIn(v, cells[k].text); })) continue;
+            used[k] = 1; it.shown = it.prefix = true; it.listed = it.name; it.name = trim(plainText(cells[k].name)); break;
+        }
+    }
 }
 
 }  // namespace meta
