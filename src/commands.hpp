@@ -25,6 +25,7 @@
 #include "docs.hpp"
 #include "waits.hpp"
 #include "bundles.hpp"
+#include "tidy.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -193,6 +194,11 @@ struct CommandContext {
     std::optional<BundleAsk> bundleAsk;  // 저장·빼고 하기·지금 화면으로 만들기 승인을 기다리는 묶음(mu 로 보호)
     struct Active { std::string name; int volBefore = -1, volSet = -1, lightBefore = -1, lightSet = -1, timer = 0; };
     std::vector<Active> active;  // 실행 중인 묶음(mu 로 보호, 메모리에만)
+    // 폴더 정리와 되돌리기(Issue #142 §4-3). tidyPc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 옮기기는 1차의 파일 실행기, 기록은 journal 한 파일이다
+    struct TidyPc { std::shared_ptr<files::FileExecutor> files; std::filesystem::path journal; };
+    std::shared_ptr<TidyPc> tidyPc;
+    struct TidyAsk { long long gate = 0; enum Kind { Run, Skip } kind = Run; tidy::Scan scan; std::string words; std::vector<size_t> skip; };
+    std::optional<TidyAsk> tidyAsk;  // 승인을 기다리는 정리 계획(mu 로 보호). 승인 칸이 끝나도 남아 `.정리 3 빼고`로 다시 보일 수 있다
 };
 
 // 입력 하나나 승인 단추 하나를 처리하는 동안만 일의 시간이 간다
@@ -414,6 +420,7 @@ inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const
 inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
 inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
 inline std::string bundleEnd(CommandContext& ctx, const std::string& name, bool byTimer);
+inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket);
 inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket);
 inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
@@ -632,6 +639,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     const bundles::Route route = bundles::route(body);  // 작업 환경 묶음(#142 §4-2). 만들기·지금 화면·목록·지우기는 모델 없이 가른다
     if (route.kind != bundles::Route::None && route.kind != bundles::Route::Named) return bundleCommand(provider, ctx, body, route, ticket);
     if (waits::asks(body)) return waitCommand(provider, ctx, body, ticket);  // 기다렸다가 이어서 하기(#142 §4-1)
+    if (const tidy::Route t = tidy::route(body); t != tidy::Route::None) return tidyCommand(provider, ctx, body, t, ticket);  // 폴더 정리·되돌리기(#142 §4-3)
     if (route.kind == bundles::Route::Named) if (std::optional<ChatResult> b = bundleNamed(provider, ctx, body, route, ticket)) return *b;  // 저장한 이름이나 "~ 모드"만. 아니면 전처럼
     const std::string earlier = earlierLines(ctx);
     const std::shared_ptr<frame::Job> job = ctx.work();
@@ -877,9 +885,11 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
 // 읽은 자료가 있으면 그 자료로 답한다(Issue #121 ③④). 모두 /debug 와 다음 맥락에 남긴다. 이미 끝난 칸을 다시 누른 것은 새로 생긴 결과가 없어 남기지 않는다
 inline std::optional<ChatResult> waitAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline std::optional<ChatResult> bundleAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
+inline std::optional<ChatResult> tidyAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
     if (std::optional<ChatResult> w = waitAfter(provider, ctx, t)) return *w;
     if (std::optional<ChatResult> b = bundleAfter(provider, ctx, t)) return *b;
+    if (std::optional<ChatResult> d = tidyAfter(provider, ctx, t)) return *d;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -1710,4 +1720,135 @@ inline std::optional<ChatResult> bundleAfter(ChatProvider& provider, CommandCont
     std::string why;
     if (!ctx.bundles.put(a->b, why)) return tell(provider, ctx, ticket, pressed, why, {}, {}, {}, true);
     return tell(provider, ctx, ticket, pressed, "'" + a->b.name + "' 묶음을 저장했어. 이제 `." + a->b.name + " 시작`이라고 하면 묻지 않고 할게.", {}, {}, {}, true);
+}
+
+// ---- 폴더 정리와 되돌리기(Issue #142 §4-3) ----
+// 만들 때: 결정 1회(형식 오류면 한 번 더). 모델에는 부탁 글만 가고 파일 이름은 가지 않는다. 계획 전체에 한 번 승인받고 옮긴다(§5).
+// 실행·빼기·되돌리기는 모델 0회. 캐릭터가 말하는 글(said: 번역 호출로 간다)에는 파일 이름을 넣지 않고, 파일별 목록은 안내 줄에만 둔다
+inline tidy::Ask decideTidy(ChatProvider& provider, frame::Job& job, const std::string& body, std::string& fail, const std::function<void(const ChatResult&)>& got = {}) {
+    tidy::Ask a; a.error = true;
+    for (int tries = 0; a.error && tries < 2; ++tries) {
+        std::string note = tidy::instruction();
+        if (tries) note += "\nYour previous answer to this command was rejected (" + a.why + "). Answer again with every line corrected.";
+        job.show("정리할 폴더와 기준을 정하는 중이야");
+        ChatResult d;
+        try {
+            const auto r = job.call([&provider, note, body] { return provider.decide(note, body); });
+            if (!r) { fail = job.over() + " 아무것도 안 했어."; return a; }
+            d = *r;
+        } catch (const std::exception&) { d = {false, "명령을 정하는 중 오류가 났어."}; }
+        if (!d.ok) { fail = "연결에 문제가 생겨서 아무것도 안 했어."; return a; }
+        if (got) got(d);
+        a = tidy::parse(d.text);
+    }
+    return a;
+}
+constexpr const char* kTidyFold = "\n▼ 파일별로 보기";  // 화면은 이 줄부터를 접어 둔다(web/app.js foldText)
+inline std::string tidyList(const std::vector<std::string>& lines, const char* what) {
+    if (lines.empty()) return {};
+    std::string s = std::string(kTidyFold) + " (" + what + " " + std::to_string(lines.size()) + "개)";
+    for (const std::string& l : lines) s += "\n" + l;
+    return s;
+}
+inline ChatResult askTidy(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& words, const tidy::Scan& s, const std::vector<size_t>& skip, bool after) {
+    const size_t n = s.files.size() - skip.size();
+    const std::string by = s.by == tidy::By::Month ? "달별로" : "종류별로", skipped = tidy::skippedText(s);
+    const bool older = tidy::pending(ctx.tidyPc->journal, ctx.clock().now);
+    pc::Task g = ctx.tasks.hold("폴더 정리 승인", older ? "새로 정리하면 앞의 정리는 더는 되돌릴 수 없어." : "", {pc::Target{"파일 " + std::to_string(n) + "개를 '" + words + "' 안 하위 폴더로 옮기기", "", "", 0, 0}}, asked);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tidyAsk = CommandContext::TidyAsk{g.id, CommandContext::TidyAsk::Run, s, words, skip}; }
+    std::string said = "'" + words + "' 폴더의 파일 " + std::to_string(n) + "개를 " + by + " 나눌게: " + tidy::counts(s, skip) + ".";
+    if (!skipped.empty()) said += " " + skipped + ".";
+    if (!skip.empty()) said += " 뺀 " + std::to_string(skip.size()) + "개는 그대로 둬.";
+    if (s.more) said += " 한 번에 300개까지라 나머지 " + std::to_string(s.more) + "개는 이번에 끝난 뒤 한 번 더 부탁해 줘.";
+    said += " 아래 단추로 승인하면 같은 폴더 안 하위 폴더로 옮겨. 지우는 건 없고, 7일 안에 `.되돌려 줘`로 되돌릴 수 있어.";
+    std::vector<std::string> lines;
+    for (size_t i = 0; i < s.files.size(); ++i)
+        lines.push_back(std::to_string(i + 1) + ". " + files::utf8(s.files[i].name) + " → " + (std::find(skip.begin(), skip.end(), i) != skip.end() ? std::string("(뺌)") : files::utf8(s.files[i].group)));
+    const std::string head = "폴더: " + files::utf8(s.folder) + "\n" + tidy::counts(s, skip) + (skipped.empty() ? "" : "\n" + skipped);
+    const std::string shown = head + "\n뺄 파일이 있으면 `.정리 3 7 빼고`처럼 번호로 말해 줘.\n" + pc::resultText(g) + tidyList(lines, "파일");
+    return tell(provider, ctx, ticket, asked, said, shown, tidy::counts(s, skip) + "\n" + pc::resultText(g), pendingJson(g), after);  // /debug 에는 파일 이름을 남기지 않는다
+}
+inline ChatResult tidyGo(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const tidy::Scan& s, const std::vector<size_t>& skip) {
+    const std::shared_ptr<frame::Job> job = ctx.work();
+    job->more(tidy::kMoveMs);
+    tidy::Hooks h;
+    h.before = [&job](size_t at, size_t of) { if (std::string why = job->over(); !why.empty()) return why; job->show("정리 " + std::to_string(at + 1) + "/" + std::to_string(of) + " · 하위 폴더로 옮기는 중"); return std::string(); };
+    const tidy::Done d = tidy::run(*ctx.tidyPc->files, ctx.tidyPc->journal, s, skip, ctx.clock().now, h);
+    const size_t all = s.files.size() - skip.size();
+    std::string said;
+    if (d.fail.empty() && d.stopped.empty()) said = "파일 " + std::to_string(d.moved) + "개를 다 옮겼어.";
+    else {
+        said = std::to_string(all) + "개 중 " + std::to_string(d.moved) + "개 옮겼어.";
+        if (!d.fail.empty()) said += " 1개는 못 옮겼어(" + d.fail + ") 그래서 거기서 멈췄어.";
+        else said += " " + d.stopped;
+        said += " 남은 " + std::to_string(all - d.moved - (d.fail.empty() ? 0 : 1)) + "개는 그대로 뒀어.";
+    }
+    if (d.moved) said += " 되돌리려면 7일 안에 `.되돌려 줘`라고 해.";
+    const std::string shown = "옮김 " + std::to_string(d.moved) + "개" + (d.fail.empty() ? "" : ", 못 옮김 1개") + tidyList(d.lines, "결과");
+    return tell(provider, ctx, ticket, asked, said, shown, "옮김 " + std::to_string(d.moved) + "개" + (d.fail.empty() ? "" : ", 못 옮김 1개: " + d.fail), {}, true);
+}
+inline ChatResult tidyUndo(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked) {
+    const std::shared_ptr<frame::Job> job = ctx.work();
+    job->more(tidy::kMoveMs);
+    const tidy::Back b = tidy::undo(*ctx.tidyPc->files, ctx.tidyPc->journal, ctx.clock().now, [&job](size_t at, size_t of) {
+        if (std::string why = job->over(); !why.empty()) return why;
+        job->show("되돌리기 " + std::to_string(at + 1) + "/" + std::to_string(of) + " · 원래 자리로 옮기는 중"); return std::string();
+    });
+    if (b.none) return tell(provider, ctx, ticket, asked, "되돌릴 정리가 없어.");
+    if (!b.fail.empty()) return tell(provider, ctx, ticket, asked, b.fail);
+    std::string said = b.restored ? "파일 " + std::to_string(b.restored) + "개를 원래 자리로 되돌렸어." : std::string("되돌린 파일은 없어.");
+    if (b.already) said += " " + std::to_string(b.already) + "개는 이미 제자리에 있었어.";
+    if (!b.problems.empty()) said += " " + std::to_string(b.problems.size()) + "개는 건드리지 않고 그대로 뒀어. 까닭은 아래에 적었어.";
+    if (!b.stopped.empty()) said += " " + b.stopped + " `.되돌려 줘`라고 하면 남은 것을 이어서 되돌려.";
+    const std::string sum = "되돌림 " + std::to_string(b.restored) + "개, 그대로 둠 " + std::to_string(b.problems.size()) + "개";
+    return tell(provider, ctx, ticket, asked, said, sum + tidyList(b.problems, "그대로 둔 파일"), sum);
+}
+inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket) {
+    const std::string asked = "." + body;
+    auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, asked, said, shown, shown); };
+    if (!ctx.tidyPc || !ctx.tidyPc->files) return end("이 실행에서는 폴더 정리를 할 수 없어.");
+    if (route == tidy::Route::Undo) return tidyUndo(provider, ctx, ticket, asked);
+    if (route == tidy::Route::Drop) {
+        std::optional<CommandContext::TidyAsk> held;
+        { std::lock_guard<std::mutex> lk(ctx.mu); held = ctx.tidyAsk; }
+        if (!held) return end("뺄 정리 계획이 없어. 먼저 `.다운로드 폴더 정리해 줘`처럼 부탁해 줘.");
+        std::vector<size_t> skip = held->skip;
+        for (size_t n : tidy::dropped(body)) if (n >= 1 && n <= held->scan.files.size() && std::find(skip.begin(), skip.end(), n - 1) == skip.end()) skip.push_back(n - 1);
+        if (skip.size() == held->scan.files.size()) return end("다 빼면 옮길 파일이 없어서 정리하지 않을게.");
+        return askTidy(provider, ctx, ticket, asked, held->words, held->scan, skip, false);
+    }
+    if (tidy::deletes(body)) return end("파일은 지우지 않아. 정리는 같은 폴더 안 하위 폴더로 옮기기만 하고, `.되돌려 줘`로 되돌릴 수 있어.");
+    if (ctx.tidyPc->journal.empty()) return end("되돌리기 기록을 둘 곳이 없어서 정리하지 않아.");
+    std::string fail;
+    const tidy::Ask a = decideTidy(provider, *ctx.work(), body, fail, [&ctx](const ChatResult& d) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); });
+    if (!fail.empty()) return end(fail);
+    if (!a.cannot.empty()) return end(a.cannot.size() > 300 ? std::string("그건 폴더 정리로 할 수 없어.") : a.cannot);
+    if (a.error) return end("무슨 말인지 몰라서 정리하지 않았어. 다르게 말해 줘.");
+    if (!pc::targetIn(pc::squash(a.folder), pc::squash(body))) return end("부탁에 없는 폴더가 들어가서 정리하지 않았어. 폴더 이름을 같이 말해 줘.");
+    const tidy::Scan s = tidy::look(*ctx.tidyPc->files, a.folder, a.by);
+    if (!s.fail.empty()) return end("'" + a.folder + "': " + s.fail + " 그래서 정리하지 않았어.");
+    if (s.files.empty()) { const std::string k = tidy::skippedText(s); return end("'" + a.folder + "' 폴더 바로 안에 옮길 파일이 없어." + (k.empty() ? "" : " " + k + ".")); }
+    return askTidy(provider, ctx, ticket, asked, a.folder, s, {}, false);
+}
+inline std::optional<ChatResult> tidyAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    std::optional<CommandContext::TidyAsk> a;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (!ctx.tidyAsk || ctx.tidyAsk->gate != t.id || t.already || t.status == pc::Status::Pending) return std::nullopt;
+        a.swap(ctx.tidyAsk);
+    }
+    const unsigned ticket = ctx.dub.cancel();
+    const char* pressed = t.status == pc::Status::Cancelled ? kCancelled : kPressed;
+    if (t.status != pc::Status::Succeeded) return tell(provider, ctx, ticket, pressed, t.status == pc::Status::Expired ? "승인 시간이 지나서 아무것도 옮기지 않았어." : "알겠어, 아무것도 옮기지 않았어.", pc::resultText(t), pc::resultText(t), {}, true);
+    if (a->kind == CommandContext::TidyAsk::Skip) return tidyGo(provider, ctx, ticket, pressed, a->scan, a->skip);
+    // 실행 전 전체 검사(§3-1): 못 옮길 파일이 있으면 아무것도 옮기기 전에 알리고 빼고 할지 묻는다
+    const std::vector<std::string> why = tidy::check(a->scan);
+    std::vector<size_t> bad = a->skip; std::vector<std::string> lines;
+    for (size_t i = 0; i < why.size(); ++i)
+        if (!why[i].empty() && std::find(a->skip.begin(), a->skip.end(), i) == a->skip.end()) { bad.push_back(i); lines.push_back(std::to_string(i + 1) + ". " + files::utf8(a->scan.files[i].name) + " — " + why[i]); }
+    if (lines.empty()) return tidyGo(provider, ctx, ticket, pressed, a->scan, a->skip);
+    if (bad.size() == a->scan.files.size()) return tell(provider, ctx, ticket, pressed, "지금은 하나도 옮길 수 없어서 시작하지 않았어. 까닭은 아래에 적었어.", "아무것도 옮기지 않았어." + tidyList(lines, "못 옮길 파일"), "못 옮길 파일 " + std::to_string(lines.size()) + "개", {}, true);
+    pc::Task g = ctx.tasks.hold("정리 빼고 하기", "", {pc::Target{std::to_string(lines.size()) + "개 빼고 정리", "", "", 0, 0}}, pressed);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tidyAsk = CommandContext::TidyAsk{g.id, CommandContext::TidyAsk::Skip, a->scan, a->words, bad}; }
+    return tell(provider, ctx, ticket, pressed, std::to_string(a->scan.files.size() - a->skip.size()) + "개 중 " + std::to_string(lines.size()) + "개는 지금 옮길 수 없어. 빼고 할까? 아직 아무것도 옮기지 않았어.", pc::resultText(g) + tidyList(lines, "못 옮길 파일"), "못 옮길 파일 " + std::to_string(lines.size()) + "개\n" + pc::resultText(g), pendingJson(g), true);
 }

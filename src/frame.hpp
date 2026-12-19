@@ -40,6 +40,12 @@ public:
     bool count() { std::lock_guard<std::mutex> lk(mu_); if (calls_ >= kMaxCalls) return false; ++calls_; return true; }  // 모델 호출 하나를 적는다. 상한이면 false
     int calls() { std::lock_guard<std::mutex> lk(mu_); return calls_; }
     bool may(const std::string& action, const std::string& state) { std::lock_guard<std::mutex> lk(mu_); return ++did_[action + "\n" + state] <= kMaxSame; }  // 상태를 바꾸는 행동을 하기 전에 적는다
+    // 지금부터 ms 를 더 쓸 수 있게 한다(§3-6: 폴더 정리의 파일 이동은 5분). 한도를 줄이지는 않는다
+    void more(long long ms) {
+        std::lock_guard<std::mutex> lk(mu_);
+        const long long want = used_ + (on_ ? nowMs() - from_ : 0) + ms;
+        if (want > limit_) { limit_ = want; limitText_ = std::to_string(ms / 60000) + "분"; }
+    }
 
     // 다음 확인까지 쉰다. 멈추거나 시간이 다 되면 false
     bool nap(int ms) { for (; ms > 0 && over().empty(); ms -= 100) sleep((std::min)(ms, 100)); return over().empty(); }
@@ -75,11 +81,12 @@ public:
 private:
     std::string overLocked() const {
         if (stop_) return "네가 멈추라고 해서 여기서 멈췄어.";
-        if (used_ + (on_ ? nowMs() - from_ : 0) > kLimitMs) return "1분이 지나서 여기서 멈췄어.";
+        if (used_ + (on_ ? nowMs() - from_ : 0) > limit_) return limitText_ + "이 지나서 여기서 멈췄어.";
         return {};
     }
     std::mutex mu_;
-    bool on_ = false, stop_ = false; long long from_ = 0, used_ = 0, held_ = 0; int calls_ = 0;
+    bool on_ = false, stop_ = false; long long from_ = 0, used_ = 0, held_ = 0, limit_ = kLimitMs; int calls_ = 0;
+    std::string limitText_ = "1분";
     std::string line_; std::map<std::string, int> did_;
 };
 constexpr const char* kCallLimit = "모델을 부를 수 있는 횟수를 다 써서 여기서 멈췄어.";
