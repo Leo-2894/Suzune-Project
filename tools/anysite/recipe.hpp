@@ -18,24 +18,26 @@ struct Recipe { std::string site, screen, where, path, name; std::vector<Slot> v
 struct Read2 { List list; bool changed = false; };  // changed: 읽은 칸이 0개이거나 값 자리가 비어 모양이 바뀐 것으로 봄
 
 namespace recipe {
+inline std::string letters(const std::string& s) { std::string o; for (unsigned char c : s) if (std::isalnum(c) || c >= 0x80) o += static_cast<char>(std::tolower(c)); return o; }  // 소문자, 글자·숫자만
 // 주소 꼴: 호스트 + 경로 꼴 + 질의 열쇠. 바뀌는 자리(수나 %가 든 경로 조각, 질의 값)는 비운다. "a:b" 조각은 ":" 앞만 남긴다(문서 이름공간)
-inline std::string shapeOf(const std::string& url) {
+// find: 부탁의 찾을 말. 그 말과 같은 경로 조각(검색어를 경로에 넣는 사이트)도 비워, 찾은 말이 꼴에 남지 않는다(README "찾은 말은 담지 않는다")
+inline std::string shapeOf(const std::string& url, const std::vector<std::string>& find = {}) {
     const Url u = parse(url); if (!u.ok) return {};
     const size_t q = u.path.find('?'); const std::string path = u.path.substr(0, q), query = q == std::string::npos ? std::string() : u.path.substr(q + 1);
     std::string o = lower(u.host); size_t at = 0;
     while (at < path.size()) {
         size_t e = path.find('/', at); if (e == std::string::npos) e = path.size();
         const std::string seg = path.substr(at, e - at); at = e + 1; if (seg.empty()) continue;
-        const size_t colon = seg.find(':');
-        o += "/" + (colon != std::string::npos ? seg.substr(0, colon) + ":*" : seg.find_first_of("0123456789%") != std::string::npos ? std::string("*") : lower(seg));
+        const size_t colon = seg.find(':'); const bool asked = std::any_of(find.begin(), find.end(), [&](const std::string& w) { return !letters(w).empty() && letters(w) == letters(seg); });
+        o += "/" + (colon != std::string::npos ? seg.substr(0, colon) + ":*" : asked || seg.find_first_of("0123456789%") != std::string::npos ? std::string("*") : lower(seg));
     }
     std::set<std::string> keys; for (size_t a = 0; a < query.size();) { size_t e = query.find('&', a); if (e == std::string::npos) e = query.size(); const std::string kv = query.substr(a, e - a); a = e + 1; if (!kv.empty()) keys.insert(kv.substr(0, kv.find('='))); }
     std::string k; for (const std::string& x : keys) k += (k.empty() ? "?" : "&") + x + "=*";
     return o + k;
 }
 // 열린 주소가 배운 꼴에 맞는가: 호스트와 경로 꼴이 같고, 배운 질의 열쇠가 다 있다(쪽 번호처럼 더 붙은 열쇠는 된다). 맞으면 배운 열쇠 수, 아니면 -1
-inline int fits(const std::string& where, const std::string& url) {
-    const std::string got = shapeOf(url); if (where.empty() || got.empty()) return -1;
+inline int fits(const std::string& where, const std::string& url, const std::vector<std::string>& find = {}) {
+    const std::string got = shapeOf(url, find); if (where.empty() || got.empty()) return -1;
     const size_t a = where.find('?'), b = got.find('?'); if (where.substr(0, a) != got.substr(0, b)) return -1;
     if (a == std::string::npos) return 0;
     const std::string have = "&" + (b == std::string::npos ? std::string() : got.substr(b + 1)) + "&"; int n = 0;
@@ -87,8 +89,8 @@ template <class M> std::string most(const M& votes, size_t& count) { std::string
 }  // namespace recipe
 
 // 사용자가 "맞아"라고 한 목록에서 읽는 법을 뽑는다. 칸의 절반 넘게에서 같은 자리여야 남긴다
-inline Recipe learn(const Page& p, const List& l, const std::string& site, const std::string& screen) {
-    using namespace recipe; Recipe r; r.site = site; r.screen = screen; r.where = shapeOf(p.url); if (l.cells.empty()) return r;
+inline Recipe learn(const Page& p, const List& l, const std::string& site, const std::string& screen, const std::vector<std::string>& find = {}) {
+    using namespace recipe; Recipe r; r.site = site; r.screen = screen; r.where = shapeOf(p.url, find); if (l.cells.empty()) return r;
     const auto ps = paths(p); const auto end = ends(p);
     std::map<std::string, size_t> at, name; std::map<What, std::map<std::string, size_t>> slot; std::map<What, std::string> label;
     for (const Cell& c : l.cells) {
@@ -200,15 +202,16 @@ public:
     }
     bool save() const { return memfile::writeFile(file_, write(all_)); }
     // 열린 주소의 꼴에 맞는 읽는 법. 여럿이면 배운 질의 열쇠가 많은 것. 사이트 이름이나 화면 종류 낱말로는 찾지 않는다
-    const Recipe* find(const std::string& url) const { const Recipe* best = nullptr; int most = -1; for (const Recipe& r : all_) if (const int n = recipe::fits(r.where, url); n > most) { most = n; best = &r; } return best; }
-    // 같은 주소 꼴이면 바꾼다. 사이트마다 화면 종류는 kPerSite 개까지(v11 §3-3): 넘으면 넣지 않고 false
+    const Recipe* find(const std::string& url, const std::vector<std::string>& words = {}) const { const Recipe* best = nullptr; int most = -1; for (const Recipe& r : all_) if (const int n = recipe::fits(r.where, url, words); n > most) { most = n; best = &r; } return best; }
+    // 같은 주소 꼴이면 바꾼다. 화면 종류는 호스트(주소 꼴의 호스트)마다 kPerSite 개까지(v11 §3-3, B ⑦: 등록 도메인 하나를 두 곳이 함께 씀): 넘으면 넣지 않고 false
     bool put(const Recipe& r) {
         if (r.where.empty()) return false;
         for (Recipe& x : all_) if (x.where == r.where) { x = r; return true; }
-        if (std::count_if(all_.begin(), all_.end(), [&](const Recipe& x) { return x.site == r.site; }) >= kPerSite) return false;
+        if (std::count_if(all_.begin(), all_.end(), [&](const Recipe& x) { return hostOf(x.where) == hostOf(r.where); }) >= kPerSite) return false;
         all_.push_back(r); return true;
     }
     static constexpr int kPerSite = 3;
+    static std::string hostOf(const std::string& where) { return where.substr(0, where.find_first_of("/?")); }
 private:
     static constexpr size_t kMaxBytes = 256 * 1024;
     std::filesystem::path file_; std::vector<Recipe> all_;

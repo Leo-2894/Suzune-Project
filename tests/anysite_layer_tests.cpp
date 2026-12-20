@@ -165,7 +165,7 @@ static void recipeWhere() {
     Page nofit = shop("붉은"); nofit.url = "https://a.shop.example/event/1/list"; int asked = 0; Ask3 count; count.confirm = [&](const Shown&) { ++asked; return false; };
     const Outcome o = readScreen(nofit, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, count);
     check(o.layer != 2 && asked > 0, "꼴에 맞지 않는 주소는 3겹");
-    check(!book.put(learnAt("https://a.shop.example/rank", "순위")) && book.find("https://a.shop.example/rank") == nullptr, "사이트마다 화면 종류는 셋까지");
+    check(!book.put(learnAt("https://a.shop.example/rank", "순위")) && book.find("https://a.shop.example/rank") == nullptr, "호스트마다 화면 종류는 셋까지");
     check(book.put(learnAt("https://a.shop.example/board/99", "게시판")), "같은 꼴은 바꿔 넣음(넷째로 세지 않음)");
     Book two(file); two.put(learnAt("https://c.shop.example/find", "분류")); two.put(learnAt("https://c.shop.example/find?q=1", "검색 결과"));
     const Recipe* both = two.find("https://c.shop.example/find?q=x&page=2");
@@ -422,7 +422,43 @@ static void savedCheck() {
     check(saved::verdict(false, "열지 못함", "", other) == "저장 안 됨: 열지 못함", "저장하지 못한 화면");
 }
 
+// B 라운드 1 판정 ⑦·⑧과 찾은 말 비우기: 화면 종류는 호스트마다 셋, 같은 화면 종류 이름의 다른 꼴은 서로 지우지 않음, 찾은 말은 꼴에 남지 않음
+static void recipeHosts() {
+    const auto file = tempBook(L"suzune-anysite-hosts-test.dat"); Book book(file); book.load(); int in = 0;
+    for (const char* h : {"https://a.x.example", "https://b.x.example"}) for (const char* path : {"/list", "/rank", "/item/1"}) in += book.put(learnAt(std::string(h) + path, path));
+    check(in == 6 && book.find("https://a.x.example/rank") && book.find("https://b.x.example/item/7"), "같은 등록 도메인의 두 호스트에 셋씩, 여섯이 들어감");
+    check(!book.put(learnAt("https://a.x.example/board", "게시판")) && !book.put(learnAt("https://b.x.example/board", "게시판")), "한 호스트의 넷째는 거절");
+    Book same(file); same.load(); std::error_code ec; std::filesystem::remove(file, ec); same.load();
+    check(same.put(learnAt("https://s.shop.example/search?q=1", "검색 결과")) && same.put(learnAt("https://s.shop.example/find?k=1", "검색 결과")), "같은 화면 종류 이름의 다른 꼴 둘을 넣음");
+    const Recipe* s1 = same.find("https://s.shop.example/search?q=2"); const Recipe* s2 = same.find("https://s.shop.example/find?k=2");
+    check(s1 && s2 && s1 != s2 && s1->where == "s.shop.example/search?q=*" && s2->where == "s.shop.example/find?k=*", "같은 화면 종류 이름이어도 꼴이 다르면 서로 지우지 않음");
+
+    check(recipe::shapeOf("https://wiki.example/w/%EA%BA%BE") == "wiki.example/w/*", "%만 든 조각(수 없음)도 비움");
+    Page p = shop("푸른"); p.url = "https://e.shop.example/search/Blue-Pencil"; const auto ls = readLists(p, kDay); const List* l = named(ls, "푸른 연필 1호");
+    const Recipe r = l ? learn(p, *l, "shop.example", "검색 결과", {"blue pencil"}) : Recipe{};
+    check(r.where == "e.shop.example/search/*" && r.where.find("pencil") == std::string::npos, "찾을 말과 같은 경로 조각은 꼴에서 비움");
+    check(recipe::shapeOf("https://e.shop.example/search/eraser") == "e.shop.example/search/eraser" && recipe::shapeOf("https://e.shop.example/search/eraser", {"Eraser"}) == "e.shop.example/search/*", "찾을 말이 아닌 낱말 조각은 그대로");
+    Book words(file); words.load(); Ask3 yes; yes.confirm = [](const Shown&) { return true; };
+    const Outcome first = readScreen(p, kDay, "shop.example", "검색 결과", Want{}, {"blue pencil"}, words, true, yes);
+    Page q = shop("붉은"); q.url = "https://e.shop.example/search/eraser"; Ask3 no; no.confirm = [](const Shown&) { return false; };
+    const Outcome next = readScreen(q, kDay, "shop.example", "검색 결과", Want{}, {"eraser"}, words, true, no);
+    check(first.saved && next.layer == 2 && next.list.cells.size() == 6, "찾을 말이 다른 뒤 부탁도 같은 꼴로 2겹을 씀");
+
+    Recipe boxed = r; boxed.box = 0; boxed.boxes = 2; std::string line = write({boxed}); std::vector<Recipe> back;
+    check(parse(line, back) && back.size() == 1, "묶음 차례 0/2 는 읽음");
+    const size_t at = line.find("\t0/2\t"); if (at != std::string::npos) line.replace(at, 5, "\t2/2\t");
+    check(at != std::string::npos && !parse(line, back), "묶음 차례가 묶음 수보다 작지 않으면 파일을 받지 않음");
+
+    Book full(file); std::filesystem::remove(file, ec); full.load();
+    for (const char* path : {"/a", "/b", "/c"}) full.put(learnAt(std::string("https://f.shop.example") + path, path));
+    Page more = shop("푸른"); more.url = "https://f.shop.example/d";
+    const Outcome o = readScreen(more, kDay, "shop.example", "검색 결과", Want{}, {}, full, true, yes);
+    check(o.layer == 3 && !o.saved && std::find(o.said.begin(), o.said.end(), "이 사이트는 화면 종류를 더 배우지 못했어") != o.said.end(), "넷째 화면 종류를 넣지 못하면 더 배우지 못했다고 말함");
+    std::filesystem::remove(file, ec);
+}
+
 int main() {
+    recipeHosts();
     savedCheck();
     prefixScreen();
     recipeRead();

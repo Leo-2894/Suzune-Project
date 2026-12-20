@@ -49,7 +49,7 @@ inline bool slotsFor(const Recipe& r, const Want& w) {
 // 1겹은 페이지를 따로 받아야 해서 여기서 다루지 않는다. userAsked: 사용자가 이번에 시킨 일인가(화면이나 웹의 글로는 확인 칸을 띄우지 않는다)
 inline Outcome readScreen(const Page& p, const Today& t, const std::string& site, const std::string& screen, const Want& w, const std::vector<std::string>& find, Book& book, bool userAsked, const Ask3& ask) {
     Outcome o; const auto clock = [&] { return ask.now ? ask.now() : std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
-    if (const Recipe* r = book.find(p.url); r && !slotsFor(*r, w)) o.said.push_back("이 사이트 읽는 법에는 찾는 값의 자리가 없어");
+    if (const Recipe* r = book.find(p.url, find); r && !slotsFor(*r, w)) o.said.push_back("이 사이트 읽는 법에는 찾는 값의 자리가 없어");
     else if (r) {
         Read2 got = readWith(p, *r, t);
         if (!got.changed) { o.layer = 2; o.list = std::move(got.list); return o; }
@@ -67,8 +67,10 @@ inline Outcome readScreen(const Page& p, const Today& t, const std::string& site
         const List& l = ls[static_cast<size_t>(order[i])]; const long long t0 = clock();
         const bool yes = ask.confirm(showOf(l, w, static_cast<int>(i) + 1)); o.waitMs += clock() - t0; ++o.asked;
         if (!yes) continue;
-        const Recipe r = learn(p, l, site, screen); const Read2 self = readWith(p, r, t);
-        if (!self.changed) o.saved = book.put(r) && book.save();  // 같은 화면을 그 읽는 법으로 다시 읽어 맞을 때만 남긴다
+        const Recipe r = learn(p, l, site, screen, find); const Read2 self = readWith(p, r, t);
+        if (!self.changed) {  // 같은 화면을 그 읽는 법으로 다시 읽어 맞을 때만 남긴다
+            if (book.put(r)) o.saved = book.save(); else o.said.push_back("이 사이트는 화면 종류를 더 배우지 못했어");
+        }
         o.layer = 3; o.list = l; return o;
     }
     return cannot();
