@@ -46,7 +46,7 @@ static int realRun(const std::string& listFile, const std::string& answerFile, c
     struct Up { ~Up() { g_windows.restore(); } } up; std::printf("내려 둔 창 %zu개, 내려가지 않은 창 %d개\n", g_windows.count(), g_windows.failed);
     site::Book book(out / "recipes.dat"); if (!book.load()) { std::puts("읽는 법 파일을 풀지 못해. 시작하지 않았어."); return 3; }
     const bool fresh = !fs::exists(out / "result.tsv", ec); std::ofstream res(out / "result.tsv", std::ios::binary | std::ios::app);
-    if (fresh) res << "번호\t브라우저\t시작\t사이트\t겹\t물은 수\t호출\t칸\tms\t확인 기다림 ms\t열기만\t저장\t실패\t한 말\n";
+    if (fresh) res << "번호\t브라우저\t시작\t사이트\t겹\t물은 수\t호출\t칸\tms\t확인 기다림 ms\t열기만\t저장\t실패\t한 말\t알림\n";
     const std::set<std::string> past = [&] { std::set<std::string> o; std::stringstream ss(slurp(out / "result.tsv")); std::string l; std::getline(ss, l); while (std::getline(ss, l)) o.insert(l.substr(0, l.find('\t'))); return o; }();
     const site::Today day = today(); Desk desk; std::string halted; int no = 0; bool leftover = false;
     for (const trial::Job& j : rows) {
@@ -64,8 +64,8 @@ static int realRun(const std::string& listFile, const std::string& answerFile, c
         const auto a = answer.find(j.id); const std::time_t began = std::time(nullptr);
         trial::Row r = trial::one(t, gate, j, book, a == answer.end() ? std::vector<std::string>{} : a->second, day, keep);
         if (watch.tripped()) { r.fail = "시험 조건이 깨짐"; r.said = watch.why(); }
-        res << j.id << '\t' << j.browser << '\t' << began << '\t' << (r.site.empty() ? "-" : r.site) << '\t' << r.layer << '\t' << r.asked << '\t' << r.calls << '\t' << r.cells << '\t' << r.ms << '\t' << r.waitMs << '\t' << yes(r.opened) << '\t' << yes(r.saved) << '\t' << (r.fail.empty() ? "-" : r.fail) << '\t' << (r.said.empty() ? "-" : r.said) << '\n' << std::flush;
-        std::printf("%s 겹 %d, 물음 %d, 칸 %d, %lldms%s%s\n", j.id.c_str(), r.layer, r.asked, r.cells, r.ms, r.fail.empty() ? "" : ", ", r.fail.c_str()); std::fflush(stdout);
+        res << j.id << '\t' << j.browser << '\t' << began << '\t' << (r.site.empty() ? "-" : r.site) << '\t' << r.layer << '\t' << r.asked << '\t' << r.calls << '\t' << r.cells << '\t' << r.ms << '\t' << r.waitMs << '\t' << yes(r.opened) << '\t' << yes(r.saved) << '\t' << (r.fail.empty() ? "-" : r.fail) << '\t' << (r.said.empty() ? "-" : r.said) << '\t' << (r.note.empty() ? "-" : r.note) << '\n' << std::flush;
+        std::printf("%s 겹 %d, 물음 %d, 칸 %d, %lldms%s%s%s%s\n", j.id.c_str(), r.layer, r.asked, r.cells, r.ms, r.fail.empty() ? "" : ", ", r.fail.c_str(), r.note.empty() ? "" : ", ", r.note.c_str()); std::fflush(stdout);
         watch.cut({}); if (!b.close()) leftover = true;
         if (halted = broken(); !halted.empty()) break;
     }

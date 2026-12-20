@@ -174,10 +174,14 @@ static void confirmPick() {
 
 // 시험 도구의 한 부탁: 탭은 가짜(Eyes)로, 확인은 B가 정한 정답으로 답한다. 창·네트워크·모델 호출 없음
 struct FakeTab : Eyes {
-    std::map<std::string, Page> site; std::string at; int opened = 0, waits = 0; long long clock = 0;
+    std::map<std::string, Page> site; std::string at; int opened = 0, waits = 0, reads = 0; long long clock = 0;
+    std::function<size_t(int)> upto;  // 몇째 읽기에 앞에서 몇 요소까지 떠 있나. 비면 다 떠 있음
     bool open(const std::string& u) override { ++opened; at = u; return site.count(u) != 0; }
     See where(std::string& u) override { u = at; return See::Ok; }
-    See read(Page& p) override { if (waits > 0) { --waits; return See::Wait; } p = site[at]; p.url = at; return See::Ok; }
+    See read(Page& p) override {
+        if (waits > 0) { --waits; return See::Wait; }
+        p = site[at]; p.url = at; if (upto) p.nodes.resize((std::min)(p.nodes.size(), upto(reads))); ++reads; return See::Ok;
+    }
     bool press(size_t, bool) override { return false; }
     bool write(size_t, const std::string&) override { return false; }
     bool enter(size_t) override { return false; }
@@ -215,6 +219,26 @@ static void trialRun() {
     tab.waits = 1000; const trial::Row e = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
     check(e.fail == "읽지 못함" && tab.clock - 0 > 0 && e.ms <= 125000, "2분 안에 다 뜨지 않으면 읽지 못함");
     std::error_code ec; std::filesystem::remove(file, ec);
+}
+
+// 다 뜬 뒤에 읽는다: 요소 수가 한동안 그대로일 때까지 기다리고, 2분 상한에 닿으면 그때 화면을 읽되 다 뜨지 않았을 수 있다고 남긴다
+static void trialSettle() {
+    const auto file = tempBook(L"suzune-anysite-trial-settle-test.dat"); Book book(file); book.load();
+    FakeTab tab; tab.site["https://shop.example/list?q=2"] = board("붉은"); const size_t full = tab.site["https://shop.example/list?q=2"].nodes.size();
+    Gate gate; gate.robotsOf = [](const Url&) { return std::string(); };
+    std::string bj; const auto js = trial::jobs("T01\tedge\t검색 결과\thttps://shop.example/list?q=2\t-\t-\n", bj);
+    size_t kept = 0; auto keep = [&](const Page& p) { kept = p.nodes.size(); };
+    tab.upto = [](int k) { return static_cast<size_t>(k < 6 ? 1 + k * 2 : 100000); };  // 3초 동안 늘다가 멈춤
+    const trial::Row a = trial::one(tab, gate, js[0], book, {"붉은 소식 1"}, kDay, keep);
+    check(a.fail.empty() && kept == full && a.cells == 5 && a.note.empty() && a.ms >= 6000 && a.ms < 20000, "요소 수가 늘다가 멈추면 멈춘 뒤의 화면을 읽음");
+    std::error_code ec; std::filesystem::remove(file, ec); book.load();
+    tab.reads = 0; tab.upto = [full](int k) { return full - static_cast<size_t>(k % 2); };  // 끝내 안정되지 않음
+    const trial::Row b = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    check(b.fail.empty() && kept >= full - 1 && b.note == "다 뜨지 않았을 수 있음" && b.ms >= 120000 && b.ms <= 125000, "2분 안에 안정되지 않으면 그때 화면을 읽고 다 뜨지 않았을 수 있다고 남김");
+    tab.reads = 0; tab.upto = nullptr;
+    const trial::Row c = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    check(c.fail.empty() && kept == full && c.note.empty() && c.ms >= 3000 && c.ms < 5000, "처음부터 안정된 화면은 안정을 확인하는 만큼만 기다림");
+    std::filesystem::remove(file, ec);
 }
 
 // 처음 한 번 묻는 곳(검색·학습 로봇만 막은 곳)은 묻는 곳 목록의 허락 칸이 "예"인 사이트만 연다(v9 §3-3, §9). 창·네트워크 없음
@@ -274,6 +298,7 @@ int main() {
     confirmUnsaved();
     confirmPick();
     trialRun();
+    trialSettle();
     trialAsk();
     if (bad) { std::printf("%d개 실패\n", bad); return 1; }
     std::puts("모두 통과");

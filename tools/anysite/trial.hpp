@@ -9,8 +9,8 @@
 namespace trial {
 using namespace site;
 struct Job { std::string id, browser, screen, url; std::vector<std::string> find; Want want; };
-// fail: 비면 읽기까지 됨. said: 사용자에게 한 말(여럿이면 " / ")
-struct Row { std::string id, site, fail, said; int layer = 0, asked = 0, calls = 0, cells = 0; long long ms = 0, waitMs = 0; bool opened = false, saved = false; };
+// fail: 비면 읽기까지 됨. said: 사용자에게 한 말(여럿이면 " / "). note: 다 뜨지 않았을 수 있음 등 시험 기록
+struct Row { std::string id, site, fail, said, note; int layer = 0, asked = 0, calls = 0, cells = 0; long long ms = 0, waitMs = 0; bool opened = false, saved = false; };
 
 inline std::vector<std::string> fields(const std::string& l, char sep) { std::vector<std::string> f; for (size_t a = 0;;) { const size_t b = l.find(sep, a); f.push_back(l.substr(a, b - a)); if (b == std::string::npos) return f; a = b + 1; } }
 inline std::string trimEnd(std::string s) { while (!s.empty() && (s.back() == '\r' || s.back() == ' ')) s.pop_back(); return s; }
@@ -62,17 +62,24 @@ inline bool agrees(const Shown& s, const std::vector<std::string>& names) {  // 
     return false;
 }
 
-// capMs: 다 뜨기를 기다리는 상한. 확인을 기다린 시간(waitMs)은 ms 에서 뺀다
+// 다 뜸: 요소 수가 kStillMs 동안 그대로일 때. kGapMs 마다 다시 읽는다. 3초는 연습에서 덜 뜬 화면을 읽은 2~5초보다 길고, 2분 상한 안에서 40번 넘게 볼 수 있는 값
+constexpr long long kStillMs = 3000; constexpr int kGapMs = 500;
+// capMs: 다 뜨기를 기다리는 상한. 닿으면 그때 화면을 읽고 note 에 남긴다. 확인을 기다린 시간(waitMs)은 ms 에서 뺀다
 inline Row one(site::Eyes& eyes, Gate& gate, const Job& j, Book& book, const std::vector<std::string>& answer, const Today& t, const std::function<void(const Page&)>& keep, long long capMs = 120000) {
     Row r; r.id = j.id; const long long t0 = eyes.ms();
     const Verdict v = gate.see(j.url); if (v.place != Place::Normal) { r.fail = "가는 곳 규칙: " + v.why; return r; }
     if (!eyes.open(j.url)) { r.fail = "열지 못함"; return r; }
-    Page p; bool got = false;
-    while (!got && eyes.ms() - t0 < capMs) {
+    Page p; bool got = false, still = false; long long since = 0;
+    while (!still && eyes.ms() - t0 < capMs) {
         std::string u; if (eyes.where(u) == See::Ok) { const Verdict w = gate.see(u); if (w.place != Place::Normal) { r.fail = "가는 곳 규칙: " + w.why; r.ms = eyes.ms() - t0; return r; } }
-        got = eyes.read(p) == See::Ok && !p.nodes.empty(); if (!got) eyes.nap(500);
+        Page q; if (eyes.read(q) == See::Ok && !q.nodes.empty()) {
+            if (!got || q.nodes.size() != p.nodes.size()) since = eyes.ms();
+            p = std::move(q); got = true; still = eyes.ms() - since >= kStillMs;
+        }
+        if (!still) eyes.nap(kGapMs);
     }
     if (!got) { r.fail = "읽지 못함"; r.ms = eyes.ms() - t0; return r; }
+    if (!still) r.note = "다 뜨지 않았을 수 있음";
     keep(p); r.site = siteOf(parse(p.url).host);
     Ask3 a; a.confirm = [&](const Shown& s) { return agrees(s, answer); }; a.now = [&] { return eyes.ms(); };
     const Outcome o = readScreen(p, t, r.site, j.screen, j.want, j.find, book, true, a);
