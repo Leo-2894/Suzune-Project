@@ -5,6 +5,7 @@
 #include "../tools/anysite/trial.hpp"
 #include <sstream>
 #include "../tools/anysite/prefix.hpp"
+#include "../tools/anysite/saved.hpp"
 using namespace site;
 
 static int bad = 0;
@@ -391,7 +392,38 @@ static void prefixScreen() {
     check(prefix::shownText(p).find("1,200원") != std::string::npos, "보이는 글");
 }
 
+// 화면 종류 저장 뒤 쓸지(v11 §9): 두 화면이 다르고, 다 떴고, 배운 읽는 법으로 확인 화면에 칸이 나오고, 칸 이름이 절반 넘게 겹치지 않아야 쓴다
+static Page renamed(Page p, int from, const std::string& tag) {  // shop("푸른")의 from호부터 이름을 tag 로 바꾼다
+    for (Node& n : p.nodes) for (int i = from; i <= 6; ++i) { const std::string a = "푸른 연필 " + std::to_string(i) + "호"; if (n.name == a) n.name = tag + " 연필 " + std::to_string(i) + "호"; }
+    return p;
+}
+static void savedCheck() {
+    std::string b1; const auto ps = saved::pairs("# 머리\nS1\t가게\t검색 결과\thttps://shop.example/list?q=1\thttps://shop.example/list?q=2\n", b1);
+    check(b1.empty() && ps.size() == 1 && ps[0].screen == "검색 결과" && ps[0].check == "https://shop.example/list?q=2", "저장 목록: 번호, 곳, 화면 종류, 배우기·확인 주소");
+    std::string b2, b3, b4;
+    check(saved::pairs("S1\t가게\t검색 결과\thttps://shop.example/a\thttps://shop.example/a\n", b2).empty() && !b2.empty(), "두 주소가 같으면 틀림");
+    check(saved::pairs("S1\t가게\t검색 결과\thttps://shop.example/a\thttps://shop.example/b\nS1\t가게\t게시판\thttps://shop.example/c\thttps://shop.example/d\n", b3).empty() && !b3.empty(), "번호가 겹치면 틀림");
+    check(saved::pairs("S1\t가게\t검색 결과\t주소 아님\thttps://shop.example/b\n", b4).empty() && !b4.empty(), "주소가 틀리면 틀림");
+
+    Page a = shop("푸른"); a.url = "https://shop.example/list?q=1";
+    auto at = [](Page p) { p.url = "https://shop.example/list?q=2"; return p; };
+    const saved::Fit other = saved::best(a, at(shop("붉은")), kDay, "검색 결과");
+    check(other.list >= 0 && other.learned == 6 && other.cells == 6 && other.same == 0 && saved::verdict(false, "", "", other).empty(), "다른 내용의 같은 꼴 화면: 확인 칸 6, 겹침 0 → 씀");
+    const saved::Fit same = saved::best(a, at(shop("푸른")), kDay, "검색 결과");
+    check(same.cells == 6 && same.same == 6 && saved::verdict(false, "", "", same) == "배운 목록과 확인 화면의 칸 이름이 절반 넘게 겹침", "같은 내용을 두 번 저장: 겹침 6/6 → 쓰지 않음");
+    const saved::Fit half = saved::best(a, at(renamed(shop("푸른"), 4, "붉은")), kDay, "검색 결과");
+    check(half.same == 3 && saved::verdict(false, "", "", half).empty(), "겹침이 딱 절반(3/6)이면 씀");
+    const saved::Fit more = saved::best(a, at(renamed(shop("푸른"), 5, "붉은")), kDay, "검색 결과");
+    check(more.same == 4 && !saved::verdict(false, "", "", more).empty(), "절반을 넘으면(4/6) 쓰지 않음");
+    Draw d; d.text(-1, "목록 없음"); const saved::Fit none = saved::best(a, at(d.p), kDay, "검색 결과");
+    check(none.cells == 0 && saved::verdict(false, "", "", none) == "확인 화면에서 칸 0", "확인 화면에서 칸이 안 나오면 쓰지 않음");
+    check(saved::verdict(true, "", "", other) == "두 화면 파일이 같음(sha256 같음)", "두 파일이 같으면 쓰지 않음");
+    check(saved::verdict(false, "", "다 뜨지 않았을 수 있음", other) == "다 뜨지 않았을 수 있음", "다 뜨지 않았을 수 있음 알림이 있으면 쓰지 않음");
+    check(saved::verdict(false, "열지 못함", "", other) == "저장 안 됨: 열지 못함", "저장하지 못한 화면");
+}
+
 int main() {
+    savedCheck();
     prefixScreen();
     recipeRead();
     recipeTwoNames();

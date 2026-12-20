@@ -118,6 +118,7 @@ target_link_libraries(anysite_ask PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 s
 target_compile_options(anysite_ask PRIVATE /bigobj)
 add_executable(anysite_prefix EXCLUDE_FROM_ALL tools/anysite/prefix.cpp)  # 1겹 앞부분 일치를 저장 화면으로 재는 개발용 도구(제품 밖, 망 없음). tools/anysite/README.md
 add_executable(anysite_recipes EXCLUDE_FROM_ALL tools/anysite/recipes.cpp)  # 저장 화면으로 2겹 읽는 법을 만드는 개발용 도구(제품 밖, 망 없음). tools/anysite/README.md
+add_executable(anysite_saved EXCLUDE_FROM_ALL tools/anysite/saved.cpp)  # 화면 종류 저장(v11 §9) 전 판정과 저장 뒤 검사(제품 밖, 망·창 없음). tools/anysite/README.md
 add_executable(anysite_meta EXCLUDE_FROM_ALL tools/anysite/meta.cpp)  # 사이트가 적어 둔 정보를 재는 개발용 도구(제품 밖). tools/anysite/README.md
 target_link_libraries(anysite_meta PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 shell32 user32 crypt32 shlwapi xmllite dwmapi userenv normaliz)
 add_executable(docs_check EXCLUDE_FROM_ALL tools/docs-check/main.cpp)  # 지어낸 문서와 실제 모델로 재는 개발용 도구(제품·CI 밖). 짓는 법: tools/docs-check/README.md

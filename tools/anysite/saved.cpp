@@ -1,0 +1,75 @@
+// 화면 종류 저장(Issue #144 v11 §9) 준비와 저장 뒤 검사 도구. 망·창·모델이 없다. 목록과 화면은 저장소 밖에만 둔다. 쓰는 법: tools/anysite/README.md
+#define _CRT_SECURE_NO_WARNINGS
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include "prefix.hpp"
+#include "saved.hpp"
+
+static std::string slurp(const std::string& f) { std::ifstream in(std::filesystem::u8path(f), std::ios::binary); std::stringstream s; s << in.rdbuf(); return s.str(); }
+static std::vector<std::vector<std::string>> table(const std::string& tsv) {
+    std::vector<std::vector<std::string>> o; std::stringstream ss(tsv);
+    for (std::string l; std::getline(ss, l);) { while (!l.empty() && l.back() == '\r') l.pop_back(); if (l.empty()) continue; o.emplace_back(1); for (char c : l) if (c == '\t') o.back().emplace_back(); else o.back().back() += c; }
+    return o;
+}
+static size_t col(const std::vector<std::string>& head, const char* name) { for (size_t i = 0; i < head.size(); ++i) if (head[i] == name || head[i] == std::string("# ") + name) return i; return std::string::npos; }
+
+// 저장 전: 주소마다 §5-2 코드 규칙(robots.txt 는 받지 않는다), 라운드 5 판정 자료, 묻는 곳 허락. 허락 안의 것과 허락 밖의 것을 시험 도구 목록 꼴로 나눠 쓴다
+static int places(const std::string& listFile, const std::string& judged, const std::string& asks, const std::string& inFile, const std::string& outFile) {
+    std::string bad; const auto ps = saved::pairs(slurp(listFile), bad); if (ps.empty()) { std::printf("저장 목록이 틀림: %s\n", bad.c_str()); return 2; }
+    std::map<std::string, std::string> host;  // 라운드 5 에서 판정한 주소의 호스트 → 그때의 판정
+    std::set<std::string> allowed, askSite;   // 허락(Issue 7869111345)은 묻는 곳 목록의 주소 하나씩만이다
+    for (const auto& r : table(slurp(judged))) if (r.size() > 3 && r[0][0] != '#') host[site::parse(r[3]).host] = "그냥 됨";
+    for (const auto& r : table(slurp(asks))) if (r.size() > 3 && r[0][0] != '#') { host[site::parse(r[3]).host] = "처음 한 번 묻기"; allowed.insert(r[3]); askSite.insert(site::siteOf(site::parse(r[3]).host)); }
+    if (host.empty() || allowed.empty()) { std::puts("라운드 5 목록이나 묻는 곳 목록을 읽지 못함"); return 2; }
+    site::Gate gate;  // robotsOf 는 빈 글(받지 않음), inner 는 이름으로만 본다: 망 0
+    std::ofstream in(std::filesystem::u8path(inFile), std::ios::binary), out(std::filesystem::u8path(outFile), std::ios::binary);
+    std::printf("번호\t주소\t규칙 판정\t라운드 5 같은 호스트\t묻는 곳 허락\n"); int n = 0, never = 0, outside = 0, unknown = 0;
+    for (const saved::Pair& p : ps) for (int k = 0; k < 2; ++k) {
+        const std::string& url = k ? p.check : p.learn; const char* which = k ? "확인" : "배우기";
+        const site::Verdict v = gate.see(url); const site::Url u = site::parse(url); const auto h = host.find(u.host);
+        const bool ask = askSite.count(site::siteOf(u.host)) != 0, ok = !ask || allowed.count(url);
+        const char* place = v.place == site::Place::Normal ? "그냥 됨" : v.place == site::Place::Ask ? "처음 한 번 묻기" : v.place == site::Place::OpenOnly ? "열기만" : "가지 않음";
+        std::printf("%s\t%s\t%s%s%s\t%s\t%s\n", p.id.c_str(), which, place, v.why.empty() ? "" : ": ", v.why.c_str(), h == host.end() ? "자료 없음" : h->second.c_str(), ask ? (ok ? "허락 안" : "허락 밖") : "-");
+        ++n; unknown += h == host.end();
+        if (v.place != site::Place::Normal) { ++never; continue; }  // 열기만·가지 않음은 저장하지 않는다
+        if (!ok) ++outside;
+        (ok ? in : out) << p.id << (k ? "C" : "L") << "\tedge\t" << p.screen << '\t' << url << "\t-\t-\n";
+    }
+    std::printf("주소 %d개, 규칙에 걸림 %d, 묻는 곳 허락 밖 %d, 라운드 5 판정 자료 없는 호스트 %d\n", n, never, outside, unknown);
+    return in && out ? 0 : 1;
+}
+
+// 저장 뒤: 두 화면 파일이 다름, 알림 없음, 확인 칸이 0이 아님, 배운 목록과 칸 이름 겹침이 절반 이하
+static int check(const site::Today& t, const std::string& listFile, const std::string& dir) {
+    std::string bad; const auto ps = saved::pairs(slurp(listFile), bad); if (ps.empty()) { std::printf("저장 목록이 틀림: %s\n", bad.c_str()); return 2; }
+    const auto rows = table(slurp(dir + "/result.tsv")); if (rows.empty()) { std::puts("result.tsv 를 읽지 못함"); return 2; }
+    const size_t cid = col(rows[0], "번호"), cfail = col(rows[0], "실패"), cnote = col(rows[0], "알림");
+    if (cid == std::string::npos || cfail == std::string::npos || cnote == std::string::npos) { std::puts("result.tsv 에 번호·실패·알림 칸이 없음"); return 2; }
+    std::map<std::string, std::pair<std::string, std::string>> run;  // 번호 → 실패, 알림
+    for (size_t i = 1; i < rows.size(); ++i) if (rows[i].size() > (std::max)(cfail, cnote)) { auto dash = [](const std::string& s) { return s == "-" ? std::string() : s; }; run[rows[i][cid]] = {dash(rows[i][cfail]), dash(rows[i][cnote])}; }
+    std::printf("번호\t곳\t화면 종류\t목록\t배운 칸\t확인 칸\t겹친 이름\t결과\n"); int use = 0;
+    for (const saved::Pair& p : ps) {
+        std::string fail, note; site::Page a, b; std::string ta, tb;
+        for (const char* k : {"L", "C"}) {
+            const auto r = run.find(p.id + k); if (r == run.end()) { fail = p.id + k + " 결과 없음"; break; }
+            if (!r->second.first.empty()) fail = r->second.first; if (!r->second.second.empty()) note = r->second.second;
+        }
+        if (fail.empty()) {
+            ta = slurp(dir + "/pages/" + p.id + "L-1.txt"); tb = slurp(dir + "/pages/" + p.id + "C-1.txt");
+            std::istringstream ia(ta), ib(tb); if (!prefix::load(ia, a) || !prefix::load(ib, b)) fail = "화면 파일을 읽지 못함";
+        }
+        const saved::Fit f = fail.empty() ? saved::best(a, b, t, p.screen) : saved::Fit{};
+        const std::string why = saved::verdict(fail.empty() && ta == tb, fail, note, f); use += why.empty();
+        std::printf("%s\t%s\t%s\t%d\t%zu\t%zu\t%zu\t%s\n", p.id.c_str(), p.place.c_str(), p.screen.c_str(), f.list, f.learned, f.cells, f.same, why.empty() ? "씀" : why.c_str());
+    }
+    std::printf("씀 %d / %zu\n", use, ps.size());
+    return 0;
+}
+
+int main(int n, char** a) {
+    if (n == 7 && std::string(a[1]) == "--places") return places(a[2], a[3], a[4], a[5], a[6]);
+    site::Today t; if (n == 5 && std::string(a[1]) == "--check" && std::sscanf(a[2], "%d-%d-%d", &t.y, &t.m, &t.d) == 3) return check(t, a[3], a[4]);
+    std::fputs("anysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더>\n", stderr);
+    return 2;
+}
