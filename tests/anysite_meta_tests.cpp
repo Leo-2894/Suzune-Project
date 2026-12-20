@@ -288,7 +288,33 @@ static void places() {
     CHECK(!f.asked("/a") && !f.asked("/n/search?keyword=a"));  // 페이지는 받지 않는다
 }
 
+// v9 §3-3: 1겹은 받기 전에(넘겨받는 곳마다) §5-2 를 거친다. 처음 한 번 묻는 곳은 허락이 있을 때만 받는다. ItemList·ListItem 만 있는 정보는 쓰지 않는다
+static void consent() {
+    std::string robotsTxt = "User-agent: *\nAllow: /\n\nUser-agent: GPTBot\nDisallow: /\n";  // 학습 로봇만 막음: 묻기
+    Fake f([&](const std::string& path) -> Fake::Resp {
+        if (path == "/robots.txt") return ok(robotsTxt);
+        if (path == "/go") return status(302, "Location: /asked/1\r\n");
+        return ok(kPage);
+    });
+    web::Policy p; p.internal = [](const std::string& ip) { return ip != "127.0.0.1" && web::internalIp(ip); };
+    auto fresh = [&] { auto b = std::make_unique<web::RobotsBoth>(p); b->gate.inner = [](const site::Url&) { return false; }; return b; };
+    { auto b = fresh(); const web::Fetched x = b->fetch(f.base() + "/shop?q=a", false); SAME(x.why, "처음 한 번 묻는 곳: 허락 없음"); CHECK(!f.asked("/shop?q=a")); }
+    { auto b = fresh(); const web::Fetched x = b->fetch(f.base() + "/shop?q=b", true); SAME(x.why, ""); CHECK(f.asked("/shop?q=b") && x.html == kPage);
+      const web::Fetched y = b->fetch(f.base() + "/shop?q=c", false); SAME(y.why, "처음 한 번 묻는 곳: 허락 없음"); CHECK(!f.asked("/shop?q=c")); }  // 허락은 그 받기 한 번에만
+    robotsTxt = "User-agent: GPTBot\nDisallow: /asked\n";  // 그냥 되는 주소에서 묻는 주소로 넘겨받음: 넘겨받은 곳을 받기 전에 멈춤
+    { auto b = fresh(); const web::Fetched x = b->fetch(f.base() + "/go", false); SAME(x.why, "처음 한 번 묻는 곳: 허락 없음"); CHECK(f.asked("/go") && !f.asked("/asked/1")); }
+    robotsTxt = "User-agent: *\nAllow: /\n\nUser-agent: ChatGPT-User\nDisallow: /\n";  // 열기만 하는 곳은 허락이 있어도 받지 않음
+    { auto b = fresh(); const web::Fetched x = b->fetch(f.base() + "/open?q=a", true); SAME(x.why, "가는 곳 규칙: 로봇 안내"); CHECK(!f.asked("/open?q=a")); }
+    { auto b = fresh(); const web::Fetched x = b->fetch("https://www.coupang.com/np/search?q=a", true); SAME(x.why, "가는 곳 규칙: 외부 AI"); }
+    // 다나와 꼴: ItemList 와 ListItem(이름·주소·그림·순서)만 있으면 쓰는 칸이 없다
+    const std::string list = R"(<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"@type":"ListItem","position":1,"name":"지어낸 쥐 1호 푸른","url":"https://shop.example/1","image":"https://shop.example/1.jpg"},{"@type":"ListItem","position":2,"name":"지어낸 쥐 2호","url":"https://shop.example/2"}]}</script>)";
+    const meta::Found m = meta::read(list); CHECK(m.items.empty() && m.otherTypes.at("ItemList") == 1 && m.otherTypes.at("ListItem") == 2);
+    const meta::Found md = meta::read(R"(<ol itemscope itemtype="https://schema.org/ItemList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="url" href="/1"><span itemprop="name">지어낸 쥐 3호</span></a><meta itemprop="position" content="1"></li></ol>)");
+    CHECK(md.items.empty() && md.otherTypes.at("ListItem") == 1);
+}
+
 int main() {
+    consent();
     places();
     quotedAttributes();
     screen();

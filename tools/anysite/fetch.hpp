@@ -222,7 +222,8 @@ inline HttpResponse getOnce(const Url& u, long long ms, size_t maxBytes) {
 // 넘겨주기를 하나씩 따라가며 매번 호스트를 다시 검사한다. robots 는 그 주소의 robots.txt 를 볼지(robots.txt 자체를 받을 때는 보지 않는다)
 struct Got { HttpResponse r; std::string at, why; };
 class Robots;
-inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots);
+using Before = std::function<std::string(const Url&)>;  // 받기 전에 주소마다 보는 규칙(§5-2). 까닭이 비면 받는다
+inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots, const Before& before = {});
 class Robots {
 public:
     // 막은 까닭. 비면 읽어도 된다. state: 0 다 됨, 1 규칙대로, 2 다 막음(받지 못함: RFC 9309 의 "닿지 않음")
@@ -252,12 +253,13 @@ private:
     }
     std::mutex m_; std::map<std::string, Entry> seen_;
 };
-inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots) {
+inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots, const Before& before) {
     Got g;
     for (int hop = 0;; ++hop) {
         Url u;
         if (!parseUrl(url, u)) { g.why = "주소 형식이 이상함"; return g; }
         if (const std::string b = blocked(u.host, p); !b.empty()) { g.why = b; return g; }
+        if (before) if (const std::string b = before(u); !b.empty()) { g.why = b; return g; }
         if (robots) if (const std::string b = robots->allows(u, p, end); !b.empty()) { g.why = b; return g; }
         if (left(end) <= 0) { g.why = "시간 초과"; return g; }
         g.r = getOnce(u, left(end), maxBytes); g.at = url;
@@ -272,10 +274,10 @@ inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_
 
 // 한 주소의 HTML. why 가 비면 받았다. html 은 UTF-8 로 바꾼 것. at: 넘겨주기 뒤의 주소
 struct Fetched { std::string url, at, why, html; int status = 0; long long ms = 0; };
-inline Fetched fetch(const std::string& url, const Policy& p, Robots& robots) {
+inline Fetched fetch(const std::string& url, const Policy& p, Robots& robots, const Before& before = {}) {
     const auto t0 = Clock::now();
     Fetched f; f.url = url;
-    Got g = follow(url, p, t0 + std::chrono::milliseconds(p.pageMs), p.maxBytes, &robots);
+    Got g = follow(url, p, t0 + std::chrono::milliseconds(p.pageMs), p.maxBytes, &robots, before);
     f.at = g.at; f.status = g.r.status;
     auto done = [&](const std::string& why) { f.why = why; if (!why.empty()) f.html.clear(); f.ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count(); return f; };
     if (!g.why.empty()) return done(g.why);

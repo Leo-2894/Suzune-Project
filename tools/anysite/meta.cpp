@@ -1,5 +1,6 @@
 // 사이트가 적어 둔 정보(1겹)를 재는 개발용 도구(Issue #144 v6 순서 0-1b ②). 창과 모델 호출이 없다. 페이지와 결과는 저장소 밖(debug/)에만 둔다.
-// 받기: anysite_meta --fetch <주소 목록> <폴더>   목록은 한 줄에 "이름<탭>주소". 폴더에 <이름>.html 과 fetch.tsv 를 쓴다
+// 받기: anysite_meta --fetch <주소 목록> <폴더>   목록은 한 줄에 "이름<탭>주소[<탭>허락]". 폴더에 <이름>.html 과 fetch.tsv 를 쓴다
+//   받기 전에 주소마다(넘겨받는 곳도) §5-2 가는 곳을 본다(v9). 처음 한 번 묻는 곳은 셋째 칸이 "예"일 때만 받고, 아니면 받기 전에 멈춘다
 // 로봇: anysite_meta --robots <주소 목록>   주소마다 robots.txt 만 받아 1겹 받기(suzune·* 그룹, 사용자가 시킨 AI 이름 그룹)와 가는 곳(§5-2: 열기만·처음 한 번 묻기·그냥 됨)을 함께 판정한다. 페이지는 받지 않는다
 // 재기: anysite_meta --read <폴더> <결과.jsonl>   받아 둔 페이지만 읽는다(망을 쓰지 않는다). 화면 글은 같은 페이지의 그려지는 글로 갈음한다
 #define _CRT_SECURE_NO_WARNINGS
@@ -33,11 +34,11 @@ static std::string clean(std::string s) { for (char& c : s) if (c == '\t' || c =
 static int fetchAll(const std::string& list, const std::string& dir) {
     std::ofstream log(dir + "/fetch.tsv", std::ios::binary);
     log << "이름\t주소\t넘겨준 뒤\t상태\t이유\t바이트\tms\n";
-    web::Policy p; web::Robots robots; int got = 0, all = 0;
+    web::RobotsBoth both{web::Policy()}; int got = 0, all = 0;
     for (const auto& r : rows(list)) {
         if (r.size() < 2) continue;
         ++all;
-        const web::Fetched f = web::fetch(r[1], p, robots);  // 한 번에 한 곳씩(§5-4)
+        const web::Fetched f = both.fetch(r[1], r.size() > 2 && r[2] == "예");  // 한 번에 한 곳씩(§5-4)
         if (f.why.empty()) { std::ofstream(dir + "/" + r[0] + ".html", std::ios::binary) << f.html; ++got; }
         log << r[0] << '\t' << r[1] << '\t' << clean(f.at) << '\t' << f.status << '\t' << (f.why.empty() ? "받음" : f.why) << '\t' << f.html.size() << '\t' << f.ms << '\n';
         std::printf("%s\t%s\t%lld ms\n", r[0].c_str(), f.why.empty() ? "받음" : f.why.c_str(), f.ms);
