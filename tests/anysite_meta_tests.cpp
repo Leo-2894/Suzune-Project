@@ -306,6 +306,23 @@ static void places() {
     { web::Policy nameless = p; nameless.resolve = [](const std::string& h) { return h == "nohost.example" ? std::vector<std::string>{} : web::resolveAll(h); };
       web::RobotsBoth one(nameless); one.gate.inner = [](const site::Url&) { return false; };
       b = one.judge("http://nohost.example/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)"); SAME(b.fetch, "가는 곳 규칙: 로봇 안내(받지 못함)"); }
+    // 큰 robots.txt(v13 라운드 8, RFC 9309 2.5): 앞 512KiB 로 판정한다. 2MiB 도 넘어 앞부분을 얻지 못하면 받지 못함(열기만). 빈 robots.txt 는 규칙 없음 그대로
+    { const size_t K = 512u << 10; const std::string top = "User-agent: *\nDisallow: /\n";
+      auto pad = [](size_t n) { std::string t; while (t.size() + 81 <= n) t += "# " + std::string(78, '-') + "\n"; return t + std::string(n - t.size() - 1, '#') + "\n"; };  // 꼭 n 바이트의 주석 줄들
+      robotsCode = 200;
+      robotsTxt = top + pad(600u * 1024 - top.size()); b = both("/a"); SAME(word(b), "처음 한 번 묻기"); SAME(b.place.why, "로봇 안내"); SAME(b.fetch, "robots.txt가 막음");
+      robotsTxt = top + pad(500u * 1024 - top.size()); b = both("/a"); SAME(word(b), "처음 한 번 묻기"); SAME(b.fetch, "robots.txt가 막음");
+      robotsTxt = ""; b = both("/a"); SAME(word(b), "그냥 됨"); SAME(b.fetch, "");
+      const std::string lead = "User-agent: *\nDisallow: /private\n";
+      robotsTxt = lead + pad(K - lead.size()) + "Disallow: /\n"; b = both("/a"); SAME(word(b), "그냥 됨"); SAME(b.fetch, "");  // 경계 바로 뒤의 Disallow 는 보지 않는다
+      b = both("/private/1"); SAME(word(b), "처음 한 번 묻기"); SAME(b.fetch, "robots.txt가 막음");  // 앞부분의 규칙은 본다
+      robotsTxt = lead + pad(K - lead.size() - 13) + "Disallow: /pr" + "ivate2\n"; b = both("/promo"); SAME(word(b), "그냥 됨"); SAME(b.fetch, "");  // 경계에서 잘린 끝 줄은 버린다
+      robotsTxt = lead + std::string(K, '#'); b = both("/private/1"); SAME(word(b), "처음 한 번 묻기"); SAME(b.fetch, "robots.txt가 막음");  // 경계 앞에 온전한 줄이 있으면 그 줄로 판정
+      robotsTxt = std::string(K + 10, '#'); b = both("/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)");  // 앞 512KiB 에 온전한 줄이 없음
+      robotsTxt = "User-agent: *\nAllow: /\n" + pad((3u << 20) - 22); b = both("/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)"); SAME(b.fetch, "가는 곳 규칙: 로봇 안내(받지 못함)");  // 2MiB 넘음
+      CHECK(web::robotsHead("ab\ncd", 4) == std::optional<std::string>("ab\n") && web::robotsHead("ab\ncd", 9) == std::optional<std::string>("ab\ncd") && !web::robotsHead("abcdef", 3)
+            && web::robotsHead("abc\nd", 4) == std::optional<std::string>("abc\n"));
+      robotsTxt = "User-agent: *\nDisallow: /private\n"; }
     // 망 오류(답 없이 끊음)도 기억하지 않는다: 같은 판정기·같은 읽개로 다시 보면 다시 받는다
     { robotsCode = 0; web::RobotsBoth one(p); one.gate.inner = [](const site::Url&) { return false; };
       const int before = f.count("/robots.txt"); SAME(word(one.judge(f.base() + "/a")), "열기만");

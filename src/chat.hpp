@@ -539,6 +539,7 @@ struct HttpResponse {
     std::string body;
     long retryAfterSec = -1;  // Retry-After 헤더(초). 없거나 숫자가 아니면 -1
     std::string location;     // 3xx 의 Location 헤더(ASCII). 리디렉션은 따라가지 않는다
+    bool truncated = false;   // 본문이 상한을 넘어 비웠음(그때만 켠다)
 };
 
 struct HttpTransport {

@@ -110,7 +110,7 @@ private:
             DWORD avail = 0;
             if (!WinHttpQueryDataAvailable(req, &avail)) return fail(GetLastError());
             if (avail == 0) break;
-            if (out.body.size() + avail > target.maxBody) { out.body.clear(); return out; }  // 상한 초과: 빈 본문이 되어 응답 형식 오류로 처리된다
+            if (out.body.size() + avail > target.maxBody) { out.body.clear(); out.truncated = true; return out; }  // 상한 초과: 빈 본문이 되어 응답 형식 오류로 처리된다
             std::string chunk(avail, '\0'); DWORD got = 0;
             if (!(req = g->get(2))) { out.err = E::Timeout; out.status = 0; out.body.clear(); return out; }
             if (!WinHttpReadData(req, chunk.data(), avail, &got)) return fail(GetLastError());

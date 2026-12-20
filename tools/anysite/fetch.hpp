@@ -71,7 +71,7 @@ struct Policy {
     DWORD pageMs = 10000;            // 페이지 하나(§4-4)
     size_t maxBytes = 2u << 20;      // 받는 크기(§4-4)
     int maxHops = 3;                 // 넘겨주기(§4-4)
-    size_t maxRobotsBytes = 512u << 10;
+    size_t maxRobotsBytes = 512u << 10;  // robots.txt 는 앞 이만큼으로 판정한다(RFC 9309 2.5). 받기는 maxBytes 까지
 };
 // 호스트가 막혔으면 그 까닭. 비면 읽어도 된다. 풀지 못한 이름도 막는다(OpenJarvis 처럼 실패하면 닫는다)
 inline std::string blocked(std::string host, const Policy& p) {
@@ -225,18 +225,30 @@ struct Got { HttpResponse r; std::string at, why; };
 class Robots;
 using Before = std::function<std::string(const Url&)>;  // 받기 전에 주소마다 보는 규칙(§5-2). 까닭이 비면 받는다
 inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots, const Before& before = {});
+// robots.txt 의 판정할 앞부분(RFC 9309 2.5, v13 라운드 8). n 을 넘으면 앞 n 바이트에서 중간에 잘린 끝 줄을 버린다(잘린 "Disallow: /pr" 이 /promo 를 막지 않게).
+// 온전한 줄이 하나도 남지 않으면 받지 못함
+inline std::optional<std::string> robotsHead(std::string body, size_t n) {
+    if (body.size() <= n) return body;
+    const size_t nl = body.rfind('\n', n - 1);
+    if (nl == std::string::npos) return std::nullopt;
+    body.resize(nl + 1); return body;
+}
 class Robots {
 public:
-    // 그 곳의 robots.txt 글. 2xx 는 그 글, 4xx(없음)는 빈 글. 그 밖(5xx·망 오류·넘겨주기 실패)은 받지 못함(nullopt, RFC 9309 의 "닿지 않음")
+    // 그 곳의 robots.txt 글. 2xx 는 그 글(앞 maxRobotsBytes, robotsHead), 4xx(없음)는 빈 글. 그 밖(5xx·망 오류·넘겨주기 실패)은 받지 못함(nullopt, RFC 9309 의 "닿지 않음")
+    // 2xx 인데 maxBytes(2MiB)도 넘어 본문이 비었으면(HttpResponse::truncated) 앞부분을 얻지 못했으므로 받지 못함. 빈 robots.txt 는 그대로 규칙 없음
     // 받지 못함은 기억하지 않고 다음에 다시 받는다(v13 §5-2). 가는 곳 판정(safe.hpp Gate)도 이 글을 쓴다(robotsplace.hpp, 0-2 시험 도구)
     std::optional<std::string> read(const Url& u, const Policy& p, Clock::time_point end) {
         const std::string o = origin(u);
         { std::lock_guard<std::mutex> lk(m_); if (const auto it = seen_.find(o); it != seen_.end()) return it->second; }
-        const Got g = follow(o + "/robots.txt", p, end, p.maxRobotsBytes, nullptr);
+        const Got g = follow(o + "/robots.txt", p, end, p.maxBytes, nullptr);
         const bool got = g.why.empty() && g.r.err == HttpResponse::Err::None;
         if (!got || ((g.r.status < 200 || g.r.status >= 300) && (g.r.status < 400 || g.r.status >= 500))) return std::nullopt;
+        const bool ok2xx = g.r.status < 300;
+        const std::optional<std::string> head = ok2xx ? (g.r.truncated ? std::nullopt : robotsHead(g.r.body, p.maxRobotsBytes)) : std::optional<std::string>(std::string());
+        if (!head) return std::nullopt;
         std::lock_guard<std::mutex> lk(m_);
-        return seen_.emplace(o, g.r.status < 300 ? g.r.body : std::string()).first->second;
+        return seen_.emplace(o, *head).first->second;
     }
     // 막은 까닭. 비면 읽어도 된다. 받지 못했으면 다 막음
     std::string allows(const Url& u, const Policy& p, Clock::time_point end) {
