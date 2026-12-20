@@ -644,6 +644,7 @@ static void planMake() {
     check(!made[5].made && made[5].why == "나누기 실패" && made[5].splits == 1 && made[5].finds == 0, "나누기가 실패하면 멈춤");
     check(used == 9 && splitCalls == 6 && findCalls == 3 && asked[0] == "지어낸 가게/푸른 의자/pick", "호출 수 세는 자리: 부탁마다 나누기 1, 주소 찾기 1. 가짜 모델의 호출 수와 같음");
     for (const plan::Made& d : made) check(d.splits + d.finds <= plan::kPerAsk, "부탁마다 호출은 몫(4회) 안");
+    { const std::string t = plan::tsvOf(made); check(t.find("\tA7\t") == std::string::npos && t.find("\tprice 작은\t1\tprice <= 30000\t-\t-\n") != std::string::npos && t.find("\t-\t-\t-\t-\t-\n") != std::string::npos, "plan.tsv 나누기 칸: 가격 작은, 1개, 가격 3만 이하. 나누기 실패 줄은 -"); }
     used = 0; const auto capped = plan::make(ls, ps, book, m, kDay, 3, used);
     check(used == 3 && capped[0].made && capped[1].splits == 1 && capped[1].finds == 0 && capped[1].why == "호출 상한" && capped[2].splits == 0 && capped[5].why == "호출 상한", "호출 상한에 닿으면 그 뒤 부탁은 부르지 않음");
 
@@ -670,7 +671,7 @@ static void planResume() {
     const auto file = tempBook(L"suzune-anysite-resume-test.dat"); Book book(file); book.load(); book.put(learnAt("https://shop.example/list?q=1", "검색 결과"));
     int splitCalls = 0, findCalls = 0, connects = 0;
     plan::Model m;
-    m.split = [&](const std::string& t) { ++splitCalls; return t.find("글") != std::string::npos ? plan::Reply{true, "종류: 못함\n사이트: 지어낸 가게"} : plan::Reply{true, "종류: 고르기\n사이트: 지어낸 가게\n찾을 말: " + std::string(t.find("연필") != std::string::npos ? "연필" : "푸른 의자")}; };
+    m.split = [&](const std::string& t) { ++splitCalls; return t.find("글") != std::string::npos ? plan::Reply{true, "종류: 못함\n사이트: 지어낸 가게"} : plan::Reply{true, "종류: 고르기\n사이트: 지어낸 가게\n찾을 말: " + std::string(t.find("연필") != std::string::npos ? "연필" : "푸른 의자\n꼭: 다리\t넷\n빼기: 중고\n순서: 가격 큰 것\n개수: 2\n조건: 날짜 이상 2026-12-01")}; };
     m.find = [&](const std::string&, const std::string& q, const std::string&) { ++findCalls; return plan::Reply{true, "주소:\thttps://shop.example/list?q=" + std::string(q == "연필" ? "3" : "1") + "\r\n끝 \\ 표"}; };
     const auto connect = [&]() -> const plan::Model* { ++connects; return &m; };
     const auto ok = [] { return std::string(); };
@@ -680,7 +681,10 @@ static void planResume() {
     const plan::Got first = plan::obtain(ok, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", used);
     check(first.ready && first.why.empty() && !first.resumed && first.made.size() == 3 && used == 5 && connects == 1, "처음에는 연결을 열어 작업 목록을 만듦");
     const std::string tsv = plan::tsvOf(first.made), rec = plan::repliesOf(first.made, kDay, 120, "S");
-    check(tsv.rfind("번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\n", 0) == 0 && tsv.find("\t지어낸 가게\n") != std::string::npos, "plan.tsv 끝에 거름 칸");
+    check(tsv.rfind("번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\t순서\t개수\t조건\t들 말\t뺄 말\n", 0) == 0 && tsv.find("\t지어낸 가게\t") != std::string::npos, "plan.tsv 주소 뒤에 거름 칸, 그 뒤 나누기 칸 다섯");
+    { const std::string row = tsv.substr(tsv.find("C1\t")); const auto f = trial::fields(row.substr(0, row.find('\n')), '\t');
+      check(f.size() == 15 && f[10] == "price 큰" && f[11] == "2" && f[12] == "date >= 2026-12-01~2026-12-01" && f[13].find("다리") != std::string::npos && f[13].find('\t') == std::string::npos && f[14] == "중고", "나누기 결과(순서·개수·조건·들 말·뺄 말)가 칸에 그대로, 탭은 \\t 로");
+      const std::string none = tsv.substr(tsv.find("C2\t")); check(trial::fields(none.substr(0, none.find('\n')), '\t').size() == 15, "못 하는 일 줄도 칸 수가 같음"); }
     const int before = splitCalls + findCalls; int again = 0; const Today later{2026, 12, 18, 30};
     const plan::Got back = plan::obtain(ok, &tsv, &rec, ls, ps, book, connect, later, 3, "S", again);
     bool same = back.made.size() == first.made.size();
@@ -688,7 +692,7 @@ static void planResume() {
     check(back.resumed && back.why.empty() && again == 0 && splitCalls + findCalls == before && connects == 1 && same && back.made[0].job.url == "https://shop.example/list?q=1", "② plan.tsv 가 있으면 호출 0, 작업 번호·주소·찾을 말이 첫 것과 같음");
     auto refused = [&](const std::string* t, const std::string* r, const std::string& stamp) { int u = 0; const plan::Got g = plan::obtain(ok, t, r, ls, ps, book, connect, kDay, 120, stamp, u); return g.resumed && !g.why.empty() && g.made.empty() && u == 0 && connects == 1; };
     std::string moved = tsv; moved.replace(moved.find("q=1"), 3, "q=9");
-    std::string cut = tsv; cut.erase(cut.find("\t지어낸 가게\n"), std::string("\t지어낸 가게").size());
+    std::string cut = tsv; cut.erase(cut.find("\t지어낸 가게\t"), std::string("\t지어낸 가게").size());
     std::string lost = rec.substr(0, rec.rfind("C3\t"));
     std::string other = rec; other.replace(other.find("C2\t"), 3, "C9\t");
     // 부르지 않은 자리(C2 주소 찾기)에 답을 더해도, 뒤 부탁이 같은 답을 받아 plan.tsv 가 같게 나오는 경우: 남은 기록으로 거른다
@@ -716,7 +720,7 @@ static void planPlace() {
     check(made[1].made && made[1].place == plan::kNoPlace && made[1].job.url == "https://other.example/s?q=1", "곳 표에 없는 이름은 \"곳 표에 없음\", 찾은 첫 주소");
     check(!made[2].made && made[2].place == "가나 다라" && made[2].why == "그 사이트의 주소 없음", "곳 표 이름에 꼬리가 붙은 부탁 이름도 같은 곳으로 보고 거름");
     const std::string tsv = plan::tsvOf(made);
-    check(tsv.find("\twww.gana.example") == std::string::npos && tsv.find("\t가나 다라\n") != std::string::npos && tsv.find("\t곳 표에 없음\n") != std::string::npos, "plan.tsv 거름 칸");
+    check(tsv.find("\twww.gana.example") == std::string::npos && tsv.find("\t가나 다라\t") != std::string::npos && tsv.find("\t곳 표에 없음\t") != std::string::npos, "plan.tsv 거름 칸");
     std::error_code ec; std::filesystem::remove(file, ec);
 }
 

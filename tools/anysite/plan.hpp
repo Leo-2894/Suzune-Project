@@ -76,7 +76,8 @@ inline Want wantOf(const ask::Ask& a) {
 
 // 부탁 하나의 결과. made: 작업이 됨(job). why: 못 만든 까닭. splits·finds: 그 부탁에 쓴 호출. place: 거름(맞은 곳 표 이름, 없으면 "곳 표에 없음", 주소를 찾지 않았으면 빈 글)
 // said·found: 모델 답(이어 하기 기록에만 쓴다)
-struct Made { std::string id; bool made = false; std::string why, place; int splits = 0, finds = 0; Reply said, found; trial::Job job; };
+// parsed·split: 나누기 결과(꼴이 맞게 읽혔을 때). plan.tsv 의 나누기 칸에 적는다(채점 때 "나누기 틀림"을 본다)
+struct Made { std::string id; bool made = false, parsed = false; std::string why, place; int splits = 0, finds = 0; Reply said, found; ask::Ask split; trial::Job job; };
 constexpr const char* kNoPlace = "곳 표에 없음";
 // ⑭ 나눈 사이트 이름에 맞는 곳 표 줄: 정규화한 두 이름 가운데 한쪽이 다른 쪽을 품으면 같은 곳이다(부탁이 앞말을 빼거나 곳 표 이름에 꼬리가 붙은 경우).
 // 찾은 주소의 도메인으로 맞추지 않는 까닭: 그러면 부탁한 곳이 아닌 다른 곳 표 사이트의 주소도 "그 사이트의 것"으로 받는다
@@ -97,6 +98,7 @@ inline std::vector<Made> make(const std::vector<Line>& ls, const std::vector<Pla
         if (!s.ok) { stop("나누기 실패"); continue; }
         const ask::Ask a = ask::parse(s.text, t);
         if (!a.error.empty()) { stop("나누기 꼴 틀림"); continue; }
+        d.parsed = true; d.split = a;
         if (a.kind == "none") { stop("못 하는 일"); continue; }
         if (clean(a.site).empty()) { stop("사이트 없음"); continue; }  // 앱은 알맞은 곳을 권하고 묻는다(§3-2). 시험 도구는 묻지 않는다
         if (used >= budget) { stop("호출 상한"); continue; }
@@ -114,12 +116,20 @@ inline std::vector<Made> make(const std::vector<Line>& ls, const std::vector<Pla
     return o;
 }
 
+inline std::string esc(const std::string& s);
+// 나누기 칸 다섯: 순서(값 큰·작은), 개수, 조건(값 비교 수, 날짜는 처음~끝, 여럿이면 |), 들 말, 뺄 말(|). 없으면 -. 모델 글의 탭·줄바꿈은 \t·\n 으로 적는다
+inline std::string splitCols(const Made& d) {
+    if (!d.parsed) return "-\t-\t-\t-\t-";
+    const ask::Ask& a = d.split; const auto id = [](const std::string& w) { return esc(w); };
+    std::string conds; for (const ask::Cond& c : a.conds) { char n[32]; std::snprintf(n, sizeof n, "%.15g", c.value); conds += (conds.empty() ? "" : "|") + esc(c.what) + " " + esc(c.op) + " " + (c.what == "date" ? esc(c.from) + "~" + esc(c.to) : std::string(n)); }
+    return (a.orderWhat.empty() ? std::string("-") : esc(a.orderWhat) + (a.orderDir == "desc" ? " 큰" : " 작은")) + "\t" + std::to_string(a.count) + "\t" + (conds.empty() ? "-" : conds) + "\t" + trial::joinOf(a.must, "|", id) + "\t" + trial::joinOf(a.mustNot, "|", id);
+}
 // plan.tsv 글(B가 채점 때 본다). 거름 칸: 맞은 곳 표 이름(여럿이면 |), 곳 표에 없으면 "곳 표에 없음", 주소를 찾지 않았으면 -
 inline std::string tsvOf(const std::vector<Made>& v) {
-    std::string o = "번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\n";
+    std::string o = "번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\t순서\t개수\t조건\t들 말\t뺄 말\n";
     for (const Made& d : v)
         o += d.id + "\t" + (d.made ? "예" : "-") + "\t" + (d.why.empty() ? "-" : d.why) + "\t" + std::to_string(d.splits) + "\t" + std::to_string(d.finds) + "\t" + (d.made ? d.job.screen : "-") + "\t" + (d.made ? d.job.kind : "-") + "\t" +
-             trial::joinOf(d.job.find, "|", [](const std::string& w) { return w; }) + "\t" + (d.made ? d.job.url : "-") + "\t" + (d.place.empty() ? "-" : d.place) + "\n";
+             trial::joinOf(d.job.find, "|", [](const std::string& w) { return w; }) + "\t" + (d.made ? d.job.url : "-") + "\t" + (d.place.empty() ? "-" : d.place) + "\t" + splitCols(d) + "\n";
     return o;
 }
 
