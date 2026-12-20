@@ -93,12 +93,12 @@ static void recipeStore() {
     check(!parse(write({r}) + "깨진 줄\n", back) && back.empty(), "깨진 줄이 있으면 하나도 읽지 않음");
     wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); const std::filesystem::path file = std::filesystem::path(tmp) / L"suzune-anysite-layer-test.dat";
     std::error_code ec; std::filesystem::remove(file, ec);
-    Book b(file); check(b.load() && !b.find("shop.example", "검색 결과"), "파일이 없으면 빈 책");
+    Book b(file); check(b.load() && !b.find("https://shop.example/list"), "파일이 없으면 빈 책");
     b.put(r); check(b.save(), "암호화해 저장");
     std::string raw; { std::ifstream f(file, std::ios::binary); raw.assign(std::istreambuf_iterator<char>(f), {}); }
     check(!raw.empty() && raw.find("shop.example") == std::string::npos, "파일에 읽는 법이 맨글로 보이지 않음");
-    Book again(file); check(again.load() && again.find("shop.example", "검색 결과") && !again.find("shop.example", "게시판"), "다시 읽으면 같은 사이트·화면 종류만 찾음");
-    Recipe other = r; other.path += "/9"; again.put(other); check(again.find("shop.example", "검색 결과")->path == other.path, "같은 사이트·화면 종류는 새 것으로 바꿈");
+    Book again(file); check(again.load() && again.find("https://shop.example/list") && !again.find("https://shop.example/board/1"), "다시 읽으면 배운 주소 꼴만 찾음");
+    Recipe other = r; other.path += "/9"; again.put(other); check(again.find("https://shop.example/list")->path == other.path, "같은 주소 꼴은 새 것으로 바꿈");
     std::filesystem::remove(file, ec);
 }
 
@@ -122,20 +122,21 @@ static void confirmFlow() {
     check(o.layer == 3 && o.asked == 2 && seen.size() == 2 && !o.list.cells.empty() && o.list.cells[0].name == "푸른 소식 1", "아니야면 다음 후보, 맞아면 그 목록");
     check(!seen.empty() && seen[0].lines.size() == 3 && seen[0].lines[0] == "푸른 의자 1 / 9,901원" && seen[0].question == "이게 이름이랑 가격 맞아?", "첫 후보의 앞 3칸을 이름 / 값 꼴로 보이고 물음");
     check(o.waitMs == 2000 && o.calls == 0 && picks == 0, "확인을 기다린 시간은 따로 셈(2분 상한 밖). 차례를 정했으면 모델 0회");
-    check(o.saved && book.find("shop.example", "검색 결과") != nullptr, "맞아면 읽는 법을 2겹에 저장");
-    Book again(file); check(again.load() && again.find("shop.example", "검색 결과") != nullptr, "저장한 읽는 법이 파일에 남음");
+    check(o.saved && book.find("https://shop.example/list") != nullptr, "맞아면 읽는 법을 2겹에 저장");
+    Book again(file); check(again.load() && again.find("https://shop.example/list") != nullptr, "저장한 읽는 법이 파일에 남음");
     seen.clear();
     const Outcome two = readScreen(board("붉은"), kDay, "shop.example", "검색 결과", Want{}, {}, again, true, a);
     check(two.layer == 2 && two.asked == 0 && seen.empty() && two.list.cells.size() == 5 && two.list.cells[0].name == "붉은 소식 1", "같은 사이트의 같은 화면 종류는 다시 묻지 않음(W-15)");
-    const Outcome other = readScreen(board("붉은"), kDay, "shop.example", "게시판", Want{}, {}, again, true, a);
-    check(other.layer == 3 && other.asked == 2, "화면 종류가 다르면 다시 확인");
+    Page elsewhere = board("붉은"); elsewhere.url = "https://shop.example/board/3";
+    const Outcome other = readScreen(elsewhere, kDay, "shop.example", "게시판", Want{}, {}, again, true, a);
+    check(other.layer == 3 && other.asked == 2, "배운 주소 꼴이 아닌 화면은 다시 확인");
     std::error_code ec; std::filesystem::remove(file, ec);
 }
 static void confirmNo() {
     const auto file = tempBook(L"suzune-anysite-no-test.dat"); Book book(file); book.load(); int asked = 0;
     Ask3 a; a.confirm = [&](const Shown&) { ++asked; return false; };
     const Outcome o = readScreen(board("푸른"), kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a);
-    check(o.layer == 0 && o.opened && asked == 3 && o.list.cells.empty() && !book.find("shop.example", "검색 결과"), "3개 모두 아니야면 열어 주기만 하고 저장하지 않음");
+    check(o.layer == 0 && o.opened && asked == 3 && o.list.cells.empty() && !book.find("https://shop.example/list"), "3개 모두 아니야면 열어 주기만 하고 저장하지 않음");
     check(!o.said.empty() && o.said.back() == "이 사이트 목록은 아직 못 읽어", "아직 못 읽는다고 말함");
     asked = 0; const Outcome web = readScreen(board("푸른"), kDay, "shop.example", "검색 결과", Want{}, {}, book, false, a);
     check(asked == 0 && web.asked == 0 && web.opened && !web.said.empty() && web.said.back() == "이 사이트 목록은 아직 못 읽어", "사용자가 이번에 시킨 일이 아니면 확인 칸을 띄우지 않음");
@@ -143,6 +144,35 @@ static void confirmNo() {
     const Outcome none = readScreen(d.p, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a);
     check(asked == 0 && none.opened && none.said.back() == "이 사이트 목록은 아직 못 읽어", "후보가 없으면 묻지 않고 열어 주기만 함");
 }
+// 2겹 읽는 법은 배운 주소 꼴(호스트와 경로 꼴, 바뀌는 자리는 비움)로만 찾는다(v11 §3-3)
+static Recipe learnAt(const std::string& url, const std::string& screen) { Page p = shop("푸른"); p.url = url; const auto ls = readLists(p, kDay); const List* l = named(ls, "푸른 연필 1호"); return l ? learn(p, *l, siteOf(parse(url).host), screen) : Recipe{}; }
+static void recipeWhere() {
+    check(recipe::shapeOf("https://Shop.Example/board/300143/read?no=77&page=2#c") == "shop.example/board/*/read?no=*&page=*", "주소 꼴: 수가 든 경로 조각과 질의 값은 비움");
+    check(recipe::shapeOf("https://wiki.example/w/%EB%B6%84:%EA%B0%80") == "wiki.example/w/%EB%B6%84:*" && recipe::shapeOf("https://wiki.example/w/%EA%B0%80") == "wiki.example/w/*", "\"a:b\" 조각은 \":\" 앞만 남김");
+    const auto file = tempBook(L"suzune-anysite-where-test.dat"); Book book(file); book.load();
+    const Recipe a = learnAt("https://a.shop.example/search?q=%EC%97%B0%ED%95%84", "검색 결과");
+    check(a.where == "a.shop.example/search?q=*" && book.put(a), "배울 때 주소 꼴을 담음");
+    check(book.find("https://b.shop.example/search?q=x") == nullptr, "같은 등록 도메인의 다른 호스트에는 쓰지 않음");
+    Page other = shop("붉은"); other.url = "https://b.shop.example/search?q=x"; Ask3 no; no.confirm = [](const Shown&) { return false; };
+    check(readScreen(other, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, no).layer != 2, "다른 호스트의 화면은 2겹으로 읽지 않음");
+    check(book.find("https://a.shop.example/search?q=%EC%A7%80&page=3") == &*book.find("https://a.shop.example/search?q=y"), "검색어·쪽 번호만 다른 주소는 같은 꼴");
+    const Recipe list = learnAt("https://a.shop.example/board/12", "게시판"), item = learnAt("https://a.shop.example/item/9001", "상세");
+    check(book.put(list) && book.put(item), "같은 사이트에 화면 종류 셋");
+    const Recipe* f1 = book.find("https://a.shop.example/search?q=z"); const Recipe* f2 = book.find("https://a.shop.example/board/7?page=2"); const Recipe* f3 = book.find("https://a.shop.example/item/5");
+    check(f1 && f1->screen == "검색 결과" && f2 && f2->screen == "게시판" && f3 && f3->screen == "상세", "같은 호스트의 다른 경로 꼴은 각자의 읽는 법을 찾음");
+    check(book.find("https://a.shop.example/search") == nullptr && book.find("https://a.shop.example/board/7/edit") == nullptr && book.find("https://a.shop.example/") == nullptr, "꼴에 맞지 않는 주소는 찾지 않음(배운 질의 열쇠가 없음, 경로 조각 수가 다름)");
+    Page nofit = shop("붉은"); nofit.url = "https://a.shop.example/event/1/list"; int asked = 0; Ask3 count; count.confirm = [&](const Shown&) { ++asked; return false; };
+    const Outcome o = readScreen(nofit, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, count);
+    check(o.layer != 2 && asked > 0, "꼴에 맞지 않는 주소는 3겹");
+    check(!book.put(learnAt("https://a.shop.example/rank", "순위")) && book.find("https://a.shop.example/rank") == nullptr, "사이트마다 화면 종류는 셋까지");
+    check(book.put(learnAt("https://a.shop.example/board/99", "게시판")), "같은 꼴은 바꿔 넣음(넷째로 세지 않음)");
+    Book two(file); two.put(learnAt("https://c.shop.example/find", "분류")); two.put(learnAt("https://c.shop.example/find?q=1", "검색 결과"));
+    const Recipe* both = two.find("https://c.shop.example/find?q=x&page=2");
+    check(both && both->screen == "검색 결과" && two.find("https://c.shop.example/find")->screen == "분류", "둘 다 맞으면 배운 질의 열쇠가 많은 꼴");
+    std::vector<Recipe> back; check(parse(write({a, list}), back) && back.size() == 2 && back[0].where == a.where && back[1].where == list.where, "주소 꼴을 파일에 담고 다시 읽음");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
+
 // 같은 꼴의 묶음 셋(묶음마다 칸 수가 sizes). 칸: 이름 링크, 가격
 static Page groups(const std::string& tag, const std::vector<int>& sizes, bool blankFirst = false, int hidden = 0) {  // blankFirst: 첫 묶음 칸에 이름 링크가 없음. hidden: 앞에 숨은 같은 꼴 묶음(칸 수)
     Draw d; const int main = d.add(-1, Kind::Other, "", "", "main");
@@ -184,7 +214,7 @@ static void recipeOneBox() {
     const Recipe all = learn(a, cellsOf(a, {0, 1, 2}), "shop.example", "검색 결과");
     check(all.box == -1 && readWith(b, all, kDay).list.cells.size() == 18, "여러 묶음에 걸쳐 배운 목록은 꼴이 맞는 묶음을 다 읽음");
     std::vector<Recipe> back; check(parse(write({mid, all}), back) && back.size() == 2 && back[0].box == 1 && back[0].boxes == 3 && back[1].box == -1, "묶음 자리를 파일에 담고 다시 읽음");
-    check(!parse("suzune-anysite-recipe 2\nshop.example\t검색 결과\t1\t2#0\t1\t0\n", back) && back.empty(), "앞 꼴(묶음 수 없음) 파일은 읽지 않음");
+    check(!parse("suzune-anysite-recipe 3\nshop.example\t검색 결과\t1\t2#0\t1/3\t0\n", back) && back.empty(), "앞 꼴(묶음 수 없음) 파일은 읽지 않음");
 }
 
 // 부탁이 바라는 값(순서·조건)의 자리가 읽는 법에 없으면 2겹을 쓰지 않고 3겹으로 간다(B 판정 5절 ①). 값 종류로만 정한다
@@ -216,7 +246,7 @@ static void confirmChanged() {
     Ask3 a; a.confirm = [&](const Shown&) { ++asked; return true; };
     const Outcome o = readScreen(shop("붉은", true), kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a);
     check(!o.said.empty() && o.said.front() == "이 사이트 모양이 바뀐 것 같아" && o.layer == 3 && asked == 1, "읽는 법이 깨지면 모양이 바뀐 것 같다고 하고 3겹으로");
-    check(book.find("shop.example", "검색 결과") && readWith(shop("붉은", true), *book.find("shop.example", "검색 결과"), kDay).list.cells.size() == 6 && !readWith(shop("붉은", true), *book.find("shop.example", "검색 결과"), kDay).changed, "다시 맞아 한 읽는 법으로 바꿈");
+    check(book.find("https://shop.example/list") && readWith(shop("붉은", true), *book.find("https://shop.example/list"), kDay).list.cells.size() == 6 && !readWith(shop("붉은", true), *book.find("https://shop.example/list"), kDay).changed, "다시 맞아 한 읽는 법으로 바꿈");
 }
 static void confirmUnsaved() {  // 맞아 한 목록이라도, 뽑은 읽는 법으로 같은 화면을 다시 읽어 맞지 않으면 저장하지 않는다(다음에 또 물음)
     const auto file = tempBook(L"suzune-anysite-unsaved-test.dat"); Book book(file); book.load();
@@ -224,7 +254,7 @@ static void confirmUnsaved() {  // 맞아 한 목록이라도, 뽑은 읽는 법
     for (int i = 0; i < 5; ++i) { const int c = d.add(list, Kind::Item); d.link(c, "지어낸 글 " + std::to_string(i + 1), "/a/" + std::to_string(i)); d.text(c, "어제"); }  // 수가 없는 날짜: 값 자리로 다시 찾지 못한다
     Ask3 a; a.confirm = [](const Shown&) { return true; };
     const Outcome o = readScreen(d.p, kDay, "shop.example", "게시판", Want{}, {}, book, true, a);
-    check(o.layer == 3 && o.list.cells.size() == 5 && !o.saved && !book.find("shop.example", "게시판"), "다시 읽어 맞지 않는 읽는 법은 저장하지 않음");
+    check(o.layer == 3 && o.list.cells.size() == 5 && !o.saved && !book.find("https://shop.example/list"), "다시 읽어 맞지 않는 읽는 법은 저장하지 않음");
 }
 static void confirmPick() {
     const auto file = tempBook(L"suzune-anysite-pick-test.dat"); Book book(file); book.load();
@@ -282,7 +312,7 @@ static void trialRun() {
     trial::Job inner = js[1]; inner.url = "http://127.0.0.1/list"; const int before = tab.opened;
     const trial::Row c = trial::one(tab, gate, inner, book, {}, kDay, [&](const Page&) { ++kept; });
     check(!c.fail.empty() && tab.opened == before, "가는 곳 규칙이 막는 주소는 열지 않음");
-    trial::Job other = js[1]; other.screen = "게시판";
+    trial::Job other = js[1]; other.screen = "게시판"; other.url = "https://shop.example/board"; tab.site[other.url] = board("붉은");  // 배운 주소 꼴(/list?q=*)에 맞지 않는 주소
     const trial::Row d = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
     check(d.layer == 0 && d.opened && d.asked == 3 && d.said == "이 사이트 목록은 아직 못 읽어", "정답이 없음이면 3개 모두 아니야");
     tab.waits = 1000; const trial::Row e = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
@@ -369,6 +399,7 @@ int main() {
     recipeStore();
     confirmFlow();
     confirmNo();
+    recipeWhere();
     recipeOneBox();
     recipeNoSlot();
     confirmChanged();

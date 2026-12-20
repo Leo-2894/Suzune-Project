@@ -14,10 +14,34 @@
 namespace site {
 
 struct Slot { std::string path; What what = What::Count; std::string label; };  // path: 칸에서 그 글까지
-struct Recipe { std::string site, screen, path, name; std::vector<Slot> values; int box = -1, boxes = 0; };  // boxes: 배울 때 같은 경로 묶음 수(box 가 있을 때만). path: 문서에서 칸까지. name: 칸에서 이름 글까지. box: 배운 목록이 든 묶음(같은 경로 칸을 감싼 묶음 가운데 몇째, 문서 차례). -1 이면 여러 묶음에 걸친 목록이라 꼴이 맞는 묶음을 다 읽는다
+struct Recipe { std::string site, screen, where, path, name; std::vector<Slot> values; int box = -1, boxes = 0; };  // where: 배운 주소 꼴(shapeOf). boxes: 배울 때 같은 경로 묶음 수(box 가 있을 때만). path: 문서에서 칸까지. name: 칸에서 이름 글까지. box: 배운 목록이 든 묶음(같은 경로 칸을 감싼 묶음 가운데 몇째, 문서 차례). -1 이면 여러 묶음에 걸친 목록이라 꼴이 맞는 묶음을 다 읽는다
 struct Read2 { List list; bool changed = false; };  // changed: 읽은 칸이 0개이거나 값 자리가 비어 모양이 바뀐 것으로 봄
 
 namespace recipe {
+// 주소 꼴: 호스트 + 경로 꼴 + 질의 열쇠. 바뀌는 자리(수나 %가 든 경로 조각, 질의 값)는 비운다. "a:b" 조각은 ":" 앞만 남긴다(문서 이름공간)
+inline std::string shapeOf(const std::string& url) {
+    const Url u = parse(url); if (!u.ok) return {};
+    const size_t q = u.path.find('?'); const std::string path = u.path.substr(0, q), query = q == std::string::npos ? std::string() : u.path.substr(q + 1);
+    std::string o = lower(u.host); size_t at = 0;
+    while (at < path.size()) {
+        size_t e = path.find('/', at); if (e == std::string::npos) e = path.size();
+        const std::string seg = path.substr(at, e - at); at = e + 1; if (seg.empty()) continue;
+        const size_t colon = seg.find(':');
+        o += "/" + (colon != std::string::npos ? seg.substr(0, colon) + ":*" : seg.find_first_of("0123456789%") != std::string::npos ? std::string("*") : lower(seg));
+    }
+    std::set<std::string> keys; for (size_t a = 0; a < query.size();) { size_t e = query.find('&', a); if (e == std::string::npos) e = query.size(); const std::string kv = query.substr(a, e - a); a = e + 1; if (!kv.empty()) keys.insert(kv.substr(0, kv.find('='))); }
+    std::string k; for (const std::string& x : keys) k += (k.empty() ? "?" : "&") + x + "=*";
+    return o + k;
+}
+// 열린 주소가 배운 꼴에 맞는가: 호스트와 경로 꼴이 같고, 배운 질의 열쇠가 다 있다(쪽 번호처럼 더 붙은 열쇠는 된다). 맞으면 배운 열쇠 수, 아니면 -1
+inline int fits(const std::string& where, const std::string& url) {
+    const std::string got = shapeOf(url); if (where.empty() || got.empty()) return -1;
+    const size_t a = where.find('?'), b = got.find('?'); if (where.substr(0, a) != got.substr(0, b)) return -1;
+    if (a == std::string::npos) return 0;
+    const std::string have = "&" + (b == std::string::npos ? std::string() : got.substr(b + 1)) + "&"; int n = 0;
+    for (size_t at = a + 1; at < where.size();) { size_t e = where.find('&', at); if (e == std::string::npos) e = where.size(); if (have.find("&" + where.substr(at, e - at) + "&") == std::string::npos) return -1; ++n; at = e + 1; }
+    return n;
+}
 inline std::string tag(const Node& n) { return std::to_string(static_cast<int>(n.kind)) + (n.role.empty() ? "" : ":" + clean(n.role)); }
 inline std::vector<std::string> paths(const Page& p) {  // 문서에서 각 요소까지
     std::vector<std::string> o(p.nodes.size());
@@ -64,7 +88,7 @@ template <class M> std::string most(const M& votes, size_t& count) { std::string
 
 // 사용자가 "맞아"라고 한 목록에서 읽는 법을 뽑는다. 칸의 절반 넘게에서 같은 자리여야 남긴다
 inline Recipe learn(const Page& p, const List& l, const std::string& site, const std::string& screen) {
-    using namespace recipe; Recipe r; r.site = site; r.screen = screen; if (l.cells.empty()) return r;
+    using namespace recipe; Recipe r; r.site = site; r.screen = screen; r.where = shapeOf(p.url); if (l.cells.empty()) return r;
     const auto ps = paths(p); const auto end = ends(p);
     std::map<std::string, size_t> at, name; std::map<What, std::map<std::string, size_t>> slot; std::map<What, std::string> label;
     for (const Cell& c : l.cells) {
@@ -134,12 +158,12 @@ inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
     return o;
 }
 
-// ---- 파일 꼴: "suzune-anysite-recipe 3\n" 뒤에 읽는 법마다 한 줄. 칸은 탭으로 나눈다 ----
-// 사이트 \t 화면 종류 \t 칸 경로 \t 이름 자리 \t 묶음 자리/묶음 수(없으면 *) \t 값 수 \t (값 자리 \t 종류 \t 이름표) × 값 수. 앞 판(1·2)은 읽지 않는다
+// ---- 파일 꼴: "suzune-anysite-recipe 4\n" 뒤에 읽는 법마다 한 줄. 칸은 탭으로 나눈다 ----
+// 사이트 \t 화면 종류 \t 주소 꼴 \t 칸 경로 \t 이름 자리 \t 묶음 자리/묶음 수(없으면 *) \t 값 수 \t (값 자리 \t 종류 \t 이름표) × 값 수. 앞 판(1~3)은 읽지 않는다
 inline std::string write(const std::vector<Recipe>& rs) {
-    std::string s = "suzune-anysite-recipe 3\n";
+    std::string s = "suzune-anysite-recipe 4\n";
     for (const Recipe& r : rs) {
-        s += clean(r.site) + "\t" + clean(r.screen) + "\t" + r.path + "\t" + r.name + "\t" + (r.box < 0 ? std::string("*") : std::to_string(r.box) + "/" + std::to_string(r.boxes)) + "\t" + std::to_string(r.values.size());
+        s += clean(r.site) + "\t" + clean(r.screen) + "\t" + r.where + "\t" + r.path + "\t" + r.name + "\t" + (r.box < 0 ? std::string("*") : std::to_string(r.box) + "/" + std::to_string(r.boxes)) + "\t" + std::to_string(r.values.size());
         for (const Slot& v : r.values) s += "\t" + v.path + "\t" + whatName(v.what) + "\t" + clean(v.label);
         s += "\n";
     }
@@ -147,16 +171,18 @@ inline std::string write(const std::vector<Recipe>& rs) {
 }
 inline bool parse(const std::string& s, std::vector<Recipe>& out) {  // 한 줄이라도 틀리면 하나도 읽지 않는다
     out.clear(); std::stringstream ss(s); std::string line;
-    if (!std::getline(ss, line) || line != "suzune-anysite-recipe 3") return false;
+    if (!std::getline(ss, line) || line != "suzune-anysite-recipe 4") return false;
     auto what = [](const std::string& w, What& o) { for (int i = 0; i <= static_cast<int>(What::Count); ++i) if (w == whatName(static_cast<What>(i))) { o = static_cast<What>(i); return true; } return false; };
     while (std::getline(ss, line)) {
         std::vector<std::string> f; for (size_t a = 0;;) { const size_t b = line.find('\t', a); f.push_back(line.substr(a, b - a)); if (b == std::string::npos) break; a = b + 1; }
+        if (f.size() < 3 || f[2].empty()) { out.clear(); return false; }
+        const std::string where = f[2]; f.erase(f.begin() + 2);  // 아래는 주소 꼴 칸을 뺀 3판과 같다
         auto digits = [](const std::string& x) { return !x.empty() && x.size() <= 3 && x.find_first_not_of("0123456789") == std::string::npos; };
         if (f.size() < 6 || f[0].empty() || f[1].empty() || f[2].empty() || f[3].empty() || !digits(f[5])) { out.clear(); return false; }
         const size_t slash = f[4].find('/'); int box = -1, boxes = 0;
         if (f[4] != "*") { if (slash == std::string::npos || !digits(f[4].substr(0, slash)) || !digits(f[4].substr(slash + 1))) { out.clear(); return false; } box = std::atoi(f[4].c_str()); boxes = std::atoi(f[4].c_str() + slash + 1); if (box >= boxes) { out.clear(); return false; } }
         const size_t n = static_cast<size_t>(std::atoi(f[5].c_str())); if (f.size() != 6 + n * 3) { out.clear(); return false; }
-        Recipe r{f[0], f[1], f[2], f[3], {}, box, boxes};
+        Recipe r{f[0], f[1], where, f[2], f[3], {}, box, boxes};
         for (size_t i = 0; i < n; ++i) { Slot v{f[6 + i * 3], What::Count, f[8 + i * 3]}; if (v.path.empty() || !what(f[7 + i * 3], v.what)) { out.clear(); return false; } r.values.push_back(v); }
         out.push_back(std::move(r));
     }
@@ -173,8 +199,16 @@ public:
         return got == memfile::Read::Ok && parse(plain, all_);
     }
     bool save() const { return memfile::writeFile(file_, write(all_)); }
-    const Recipe* find(const std::string& site, const std::string& screen) const { for (const Recipe& r : all_) if (r.site == site && r.screen == screen) return &r; return nullptr; }
-    void put(const Recipe& r) { for (Recipe& x : all_) if (x.site == r.site && x.screen == r.screen) { x = r; return; } all_.push_back(r); }
+    // 열린 주소의 꼴에 맞는 읽는 법. 여럿이면 배운 질의 열쇠가 많은 것. 사이트 이름이나 화면 종류 낱말로는 찾지 않는다
+    const Recipe* find(const std::string& url) const { const Recipe* best = nullptr; int most = -1; for (const Recipe& r : all_) if (const int n = recipe::fits(r.where, url); n > most) { most = n; best = &r; } return best; }
+    // 같은 주소 꼴이면 바꾼다. 사이트마다 화면 종류는 kPerSite 개까지(v11 §3-3): 넘으면 넣지 않고 false
+    bool put(const Recipe& r) {
+        if (r.where.empty()) return false;
+        for (Recipe& x : all_) if (x.where == r.where) { x = r; return true; }
+        if (std::count_if(all_.begin(), all_.end(), [&](const Recipe& x) { return x.site == r.site; }) >= kPerSite) return false;
+        all_.push_back(r); return true;
+    }
+    static constexpr int kPerSite = 3;
 private:
     static constexpr size_t kMaxBytes = 256 * 1024;
     std::filesystem::path file_; std::vector<Recipe> all_;

@@ -36,7 +36,8 @@ int main(int n, char** a) {
         const char* why = r.path.empty() ? "칸 경로가 반 넘게 같지 않음" : r.name.empty() ? "이름 자리가 반 넘게 같지 않음" : got.changed ? "확인 화면에서 칸 0" : same * 2 <= want.size() ? "확인 화면에서 이름이 반 넘게 다름" : "";
         std::printf("%s\t%s\t%s\t%zu\t%s\t%zu\t%zu/%zu\t%zu\t%s\n", c[0].c_str(), host.c_str(), c[1].c_str(), lp[i].cells.size(), slots.empty() ? "-" : slots.c_str(), got.list.cells.size(), same, want.size(), full, *why ? why : "넣음");
         if (*why) { ++rejected; continue; }
-        book.put(r); all.push_back(r); ++made;
+        if (!book.put(r)) { std::printf("%s\t한 사이트에 화면 종류 %d개를 넘음\n", c[0].c_str(), site::Book::kPerSite); ++rejected; continue; }
+        all.push_back(r); ++made;
     }
     { std::ofstream out(std::filesystem::u8path(a[4]), std::ios::binary); out << site::write(all); }
     if (!book.save()) { std::fputs("읽는 법 파일을 쓰지 못함\n", stderr); return 1; }
