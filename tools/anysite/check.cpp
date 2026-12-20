@@ -22,9 +22,12 @@ static void killWindows(const Browser& b) {  // 시험이 띄운 브라우저를
 static const char* yes(bool b) { return b ? "예" : "-"; }
 static site::Today today() { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); return {l.tm_year + 1900, l.tm_mon + 1, l.tm_mday, l.tm_hour * 60 + l.tm_min}; }
 
-static int realRun(const std::string& listFile, const std::string& answerFile, const std::string& outDir, const std::string& until) {
+static int realRun(const std::string& listFile, const std::string& answerFile, const std::string& outDir, const std::string& until, const std::string& askFile) {
     std::string bad; const std::vector<trial::Job> rows = trial::jobs(slurp(fs::u8path(listFile)), bad);
     if (rows.empty()) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
+    // 처음 한 번 묻는 곳은 묻는 곳 목록(--asks)의 허락 칸이 "예"인 사이트만 연다. 없으면 묻는 곳은 하나도 열지 않는다
+    const std::set<std::string> allowed = askFile.empty() ? std::set<std::string>{} : trial::allowedSites(slurp(fs::u8path(askFile)), bad);
+    if (!askFile.empty() && !bad.empty()) { std::printf("묻는 곳 목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
     const auto answer = trial::answers(slurp(fs::u8path(answerFile)), bad); if (!bad.empty() || answerFile.empty()) { std::printf("정답 파일을 확인해: %s\n", bad.c_str()); return 2; }
     int hh = -1, mm = -1; std::time_t end = 0;
     if (sscanf_s(until.c_str(), "%d:%d", &hh, &mm) == 2 && hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); l.tm_hour = hh; l.tm_min = mm; l.tm_sec = 0; end = std::mktime(&l); if (end <= n) end += 86400; if (end - n > 3 * 3600) end = 0; }
@@ -53,7 +56,7 @@ static int realRun(const std::string& listFile, const std::string& answerFile, c
         const std::wstring exe = browserExe(j.browser); if (exe.empty()) { halted = j.browser + " 없음"; break; }
         desk.front(); Browser b(exe, 500 + ++no); struct Uncut { guard::InputWatch& w; ~Uncut() { w.cut({}); } } uncut{watch}; watch.cut([&b] { killWindows(b); });
         site::WinTab t; t.openWith = [&](const std::string& u) { return !watch.tripped() && dev.muted() == 1 && b.open(u); }; t.halt = [&] { return watch.tripped() || g_stop; }; t.mine = [&](HWND h) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); return b.mine(pid); };
-        site::Gate gate; gate.inner = site::innerHost; gate.robotsOf = [](const site::Url& u) { return site::fetchRobots(u, site::innerHost); };
+        site::Gate gate; gate.agreed = allowed; gate.inner = site::innerHost; gate.robotsOf = [](const site::Url& u) { return site::fetchRobots(u, site::innerHost); };
         int page = 0; auto keep = [&](const site::Page& p) {  // 화면은 저장 위치에만 둔다(규칙 9)
             std::ofstream f(out / "pages" / fs::u8path(j.id + "-" + std::to_string(++page) + ".txt"), std::ios::binary); f << p.url << '\n' << p.title << "\n[요소]\n";
             for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << x.click << '\t' << x.y << '\n'; }
@@ -77,10 +80,12 @@ int main(int argc, char** argv) {
     if (a.count("--restore") && !a["--out"].empty()) { g_windows.note = fs::u8path(a["--out"]) / "minimized.txt"; if (g_windows.load()) { g_windows.restore(); std::puts("내려 둔 창을 되돌렸어."); }
         g_muteNote = fs::u8path(a["--out"]) / "muted-by-check.txt"; std::error_code ec; if (!fs::exists(g_muteNote, ec)) { std::puts("되돌릴 것이 없어."); return 0; } g_unmute = true; restoreMute(); return 0; }
     if (a.count("--check")) {  // 창, 네트워크, 모델 호출 없이 목록과 정답 파일의 꼴만 본다
-        std::string bad, bad2; const auto r = trial::jobs(slurp(fs::u8path(a["--list"])), bad); const auto s = trial::answers(slurp(fs::u8path(a["--answers"])), bad2);
-        std::printf("부탁 %zu개%s%s, 정답 %zu개%s%s\n", r.size(), bad.empty() ? "" : ", 틀린 줄: ", bad.c_str(), s.size(), bad2.empty() ? "" : ", 틀린 줄: ", bad2.c_str()); return r.empty() || !bad2.empty() ? 1 : 0;
+        std::string bad, bad2, bad3; const auto r = trial::jobs(slurp(fs::u8path(a["--list"])), bad); const auto s = trial::answers(slurp(fs::u8path(a["--answers"])), bad2);
+        const auto k = a["--asks"].empty() ? std::set<std::string>{} : trial::allowedSites(slurp(fs::u8path(a["--asks"])), bad3);
+        std::printf("부탁 %zu개%s%s, 정답 %zu개%s%s, 허락한 묻는 곳 %zu곳%s%s\n", r.size(), bad.empty() ? "" : ", 틀린 줄: ", bad.c_str(), s.size(), bad2.empty() ? "" : ", 틀린 줄: ", bad2.c_str(), k.size(), bad3.empty() ? "" : ", 틀린 줄: ", bad3.c_str());
+        return r.empty() || !bad2.empty() || !bad3.empty() ? 1 : 0;
     }
-    if (a.count("--run")) return realRun(a["--list"], a["--answers"], a["--out"], a["--until"]);
+    if (a.count("--run")) return realRun(a["--list"], a["--answers"], a["--out"], a["--until"], a["--asks"]);
     std::puts("쓰는 법: tools/anysite/README.md"); return 2;
 }
 #pragma warning(pop)

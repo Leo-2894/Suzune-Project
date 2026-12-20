@@ -45,6 +45,18 @@ inline std::map<std::string, std::vector<std::string>> answers(const std::string
     }
     return o;
 }
+// 묻는 곳 목록(화면 저장 꼴, 머리 줄에 "주소"와 "허락" 칸): 허락 칸이 "예"인 줄의 사이트. 처음 한 번 묻는 곳은 여기서 허락한 사이트만 연다(v9)
+inline std::set<std::string> allowedSites(const std::string& tsv, std::string& bad) {
+    std::set<std::string> o; std::stringstream ss(tsv); bad.clear(); size_t at = std::string::npos, yes = std::string::npos;
+    for (std::string l; std::getline(ss, l);) {
+        l = trimEnd(l); if (clean(l).empty()) continue;
+        if (l[0] == '#') { const auto h = fields(l.substr(1), '\t'); for (size_t i = 0; i < h.size(); ++i) { if (clean(h[i]) == "주소") at = i; if (clean(h[i]) == "허락") yes = i; } continue; }
+        const auto f = fields(l, '\t');
+        if (at == std::string::npos || yes == std::string::npos || f.size() <= (std::max)(at, yes) || !parse(f[at]).ok) { bad = l; return {}; }
+        if (f[yes] == "예") o.insert(siteOf(parse(f[at]).host));
+    }
+    return o;
+}
 inline bool agrees(const Shown& s, const std::vector<std::string>& names) {  // 보인 칸의 이름이 정답의 이름과 통째로 같은가
     for (const std::string& l : s.lines) { const std::string name = l.substr(0, l.find(" / ")); for (const std::string& n : names) if (name == n) return true; }
     return false;

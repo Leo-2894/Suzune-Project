@@ -200,6 +200,30 @@ static void trialRun() {
     std::error_code ec; std::filesystem::remove(file, ec);
 }
 
+// 처음 한 번 묻는 곳(검색·학습 로봇만 막은 곳)은 묻는 곳 목록의 허락 칸이 "예"인 사이트만 연다(v9 §3-3, §9). 창·네트워크 없음
+static void trialAsk() {
+    std::string bad1;
+    const auto ok = trial::allowedSites("# 번호\t브라우저\t사이트\t주소\t부탁\t초\t허락\t답\t끝난 주소\t끝난 글\n"
+        "T04\tedge\t가게\thttps://www.blue.example/s?q=1\t목록 화면 저장\t1\t예\t못 함\t-\t-\n"
+        "T05\tedge\t가게\thttps://red.example/list\t목록 화면 저장\t1\t-\t못 함\t-\t-\n", bad1);
+    check(bad1.empty() && ok.size() == 1 && ok.count("blue.example"), "허락 칸이 예인 줄의 사이트만");
+    std::string bad2; check(trial::allowedSites("T04\tedge\thttps://www.blue.example/\n", bad2).empty() && !bad2.empty(), "허락 칸이 없는 목록은 틀림");
+    std::string bad3; trial::allowedSites("# 번호\t주소\t허락\nT04\t주소 아님\t예\n", bad3); check(!bad3.empty(), "주소가 틀린 줄이 있으면 틀림");
+
+    const auto file = tempBook(L"suzune-anysite-trial-ask-test.dat"); Book book(file); book.load();
+    FakeTab tab; tab.site["https://www.blue.example/s?q=1"] = board("푸른"); tab.site["https://red.example/list"] = board("붉은");
+    Gate gate; gate.robotsOf = [](const Url&) { return std::string("User-agent: *\nAllow: /\n\nUser-agent: GPTBot\nDisallow: /\n"); }; gate.agreed = ok;
+    std::string bj; const auto js = trial::jobs("T04\tedge\t검색 결과\thttps://www.blue.example/s?q=1\t-\t-\nT05\tedge\t검색 결과\thttps://red.example/list\t-\t-\n", bj);
+    const trial::Row a = trial::one(tab, gate, js[0], book, {"푸른 소식 1"}, kDay, [](const Page&) {});
+    check(a.fail.empty() && tab.opened == 1 && a.cells == 5, "허락한 묻는 곳은 연다");
+    const trial::Row b = trial::one(tab, gate, js[1], book, {"붉은 소식 1"}, kDay, [](const Page&) {});
+    check(b.fail == "가는 곳 규칙: 로봇 안내" && tab.opened == 1, "허락하지 않은 묻는 곳은 열지 않는다");
+    Gate open; open.robotsOf = [](const Url&) { return std::string("User-agent: ChatGPT-User\nDisallow: /\n"); }; open.agreed = ok;
+    const trial::Row c = trial::one(tab, open, js[0], book, {}, kDay, [](const Page&) {});
+    check(!c.fail.empty() && tab.opened == 1, "열기만 하는 곳은 허락이 있어도 열지 않는다");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
+
 // 1겹 앞부분 일치를 저장 화면으로 잰다(W-16): 화면 글에 통째로 있으면 그대로, 칸 이름이 앞부분이고 값이 칸에 있으면 앞부분 일치
 static void prefixScreen() {
     const std::string ld = "<script type=\"application/ld+json\">[{\"@type\":\"Product\",\"name\":\"푸른 연필 1호\",\"offers\":{\"price\":\"1200\"}},"
@@ -232,6 +256,7 @@ int main() {
     confirmUnsaved();
     confirmPick();
     trialRun();
+    trialAsk();
     if (bad) { std::printf("%d개 실패\n", bad); return 1; }
     std::puts("모두 통과");
     return 0;
