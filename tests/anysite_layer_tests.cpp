@@ -676,21 +676,21 @@ static void planResume() {
     const auto connect = [&]() -> const plan::Model* { ++connects; return &m; };
     const auto ok = [] { return std::string(); };
     int used = 0;
-    const plan::Got no = plan::obtain([] { return std::string(" 1분 안에 입력이 있었음."); }, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", used);
+    const plan::Got no = plan::obtain([] { return std::string(" 1분 안에 입력이 있었음."); }, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", "B", used);
     check(!no.ready && no.made.empty() && used == 0 && splitCalls + findCalls + connects == 0, "① 시작 확인에 걸리면 모델 호출 0(연결도 열지 않음)");
-    const plan::Got first = plan::obtain(ok, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", used);
+    const plan::Got first = plan::obtain(ok, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", "B", used);
     check(first.ready && first.why.empty() && !first.resumed && first.made.size() == 3 && used == 5 && connects == 1, "처음에는 연결을 열어 작업 목록을 만듦");
-    const std::string tsv = plan::tsvOf(first.made), rec = plan::repliesOf(first.made, kDay, 120, "S");
+    const std::string tsv = plan::tsvOf(first.made), rec = plan::repliesOf(first.made, kDay, 120, "S", "B");
     check(tsv.rfind("번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\t순서\t개수\t조건\t들 말\t뺄 말\n", 0) == 0 && tsv.find("\t지어낸 가게\t") != std::string::npos, "plan.tsv 주소 뒤에 거름 칸, 그 뒤 나누기 칸 다섯");
     { const std::string row = tsv.substr(tsv.find("C1\t")); const auto f = trial::fields(row.substr(0, row.find('\n')), '\t');
       check(f.size() == 15 && f[10] == "price 큰" && f[11] == "2" && f[12] == "date >= 2026-12-01~2026-12-01" && f[13].find("다리") != std::string::npos && f[13].find('\t') == std::string::npos && f[14] == "중고", "나누기 결과(순서·개수·조건·들 말·뺄 말)가 칸에 그대로, 탭은 \\t 로");
       const std::string none = tsv.substr(tsv.find("C2\t")); check(trial::fields(none.substr(0, none.find('\n')), '\t').size() == 15, "못 하는 일 줄도 칸 수가 같음"); }
     const int before = splitCalls + findCalls; int again = 0; const Today later{2026, 12, 18, 30};
-    const plan::Got back = plan::obtain(ok, &tsv, &rec, ls, ps, book, connect, later, 3, "S", again);
+    const plan::Got back = plan::obtain(ok, &tsv, &rec, ls, ps, book, connect, later, 3, "S", "B", again);
     bool same = back.made.size() == first.made.size();
     for (size_t i = 0; same && i < back.made.size(); ++i) { const trial::Job &x = back.made[i].job, &y = first.made[i].job; same = back.made[i].id == first.made[i].id && x.url == y.url && x.find == y.find && x.browser == y.browser && x.want.limits.size() == y.want.limits.size(); }
     check(back.resumed && back.why.empty() && again == 0 && splitCalls + findCalls == before && connects == 1 && same && back.made[0].job.url == "https://shop.example/list?q=1", "② plan.tsv 가 있으면 호출 0, 작업 번호·주소·찾을 말이 첫 것과 같음");
-    auto refused = [&](const std::string* t, const std::string* r, const std::string& stamp) { int u = 0; const plan::Got g = plan::obtain(ok, t, r, ls, ps, book, connect, kDay, 120, stamp, u); return g.resumed && !g.why.empty() && g.made.empty() && u == 0 && connects == 1; };
+    auto refused = [&](const std::string* t, const std::string* r, const std::string& stamp) { int u = 0; const plan::Got g = plan::obtain(ok, t, r, ls, ps, book, connect, kDay, 120, stamp, "B", u); return g.resumed && !g.why.empty() && g.made.empty() && u == 0 && connects == 1; };
     std::string moved = tsv; moved.replace(moved.find("q=1"), 3, "q=9");
     std::string cut = tsv; cut.erase(cut.find("\t지어낸 가게\t"), std::string("\t지어낸 가게").size());
     std::string lost = rec.substr(0, rec.rfind("C3\t"));
@@ -701,7 +701,48 @@ static void planResume() {
     check(refused(&moved, &rec, "S") && refused(&cut, &rec, "S"), "③ plan.tsv 의 주소를 바꾸거나 칸이 빠지면 시작하지 않음");
     check(refused(&tsv, nullptr, "S") && refused(&tsv, &lost, "S") && refused(&tsv, &rec, "T") && refused(&tsv, &other, "S") && refused(&tsv, &extra, "S"), "답 기록이 없거나 모자라거나, 번호가 다르거나, 부탁 파일·곳 표가 바뀌면 시작하지 않음");
     check(plan::unesc(plan::esc("가\t나\r\n\\t")) == "가\t나\r\n\\t" && plan::esc("가\t나\n").find_first_of("\t\n") == std::string::npos, "답 기록은 탭·줄바꿈을 한 칸에 담고 그대로 되읽음");
+    check(refused(&tsv, &rec, "S") == false && [&] { int u = 0; const plan::Got g = plan::obtain(ok, &tsv, &rec, ls, ps, book, connect, kDay, 120, "S", "C", u); return g.resumed && !g.why.empty() && g.made.empty() && u == 0; }(), "읽는 법 사본의 sha256 이 기록과 다르면 시작하지 않음");
     std::error_code ec; std::filesystem::remove(file, ec);
+}
+
+// B r4 3절 ⑮: 본시험 도중 3겹 "맞아"로 recipes.dat 에 읽는 법이 늘어도 같은 --out 으로 잇는다. 작업 목록은 만들 때 떠 둔 읽는 법 사본(plan-recipes.dat)으로 다시 만들어 견준다
+// 상대 날짜 조건(최근 7일)은 기록한 날로 다시 만들어야 같게 나온다(B 변이 H09). 가짜 모델만, 지어낸 가게만
+static void planOut() {
+    wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); const auto out = std::filesystem::path(tmp) / L"suzune-anysite-out-test"; std::error_code ec; std::filesystem::remove_all(out, ec); std::filesystem::create_directories(out, ec);
+    const auto bytes = [](const std::filesystem::path& f) { std::ifstream i(f, std::ios::binary); return std::string(std::istreambuf_iterator<char>(i), {}); };
+    const auto put = [](const std::filesystem::path& f, const std::string& s) { std::ofstream(f, std::ios::binary) << s; };
+    std::string b0; const auto ls = plan::lines("E1\tedge\t지어낸 가게에서 최근 7일 안의 푸른 의자\nE2\tchrome\t지어낸 가게에서 연필\n", b0);
+    std::string b1; const auto ps = plan::places("S1\t지어낸 가게\t검색 결과\thttps://shop.example/list?q=1\thttps://shop.example/list?q=2\n", b1);
+    { Book seed(out / "recipes.dat"); seed.load(); seed.put(learnAt("https://shop.example/list?q=1", "검색 결과")); seed.save(); }
+    int calls = 0, connects = 0; plan::Model m;
+    m.split = [&](const std::string& t) { ++calls; return plan::Reply{true, "종류: 고르기\n사이트: 지어낸 가게\n찾을 말: " + std::string(t.find("연필") != std::string::npos ? "연필" : "푸른 의자\n조건: 날짜 이상 최근 7일")}; };
+    m.find = [&](const std::string&, const std::string& q, const std::string&) { ++calls; return plan::Reply{true, "https://shop.example/" + std::string(q == "연필" ? "list?q=1" : "new/chair")}; };
+    const auto connect = [&]() -> const plan::Model* { ++connects; return &m; };
+    const auto ok = [] { return std::string(); };
+    const auto hash = [](const std::string& s) { return std::to_string(std::hash<std::string>{}(s)); };  // 시험용. 도구는 sha256
+    const Today made{2026, 12, 10, 600}, later{2026, 12, 14, 30};
+    int used = 0; const plan::Got first = plan::obtainAt(out, ok, ls, ps, connect, made, 120, "S", hash, used);
+    const std::string planTsv = bytes(out / "plan.tsv"), copy = bytes(out / plan::kPlanBook), head = bytes(out / plan::kReplies).substr(0, bytes(out / plan::kReplies).find('\n'));
+    check(first.why.empty() && !first.resumed && used == 4 && planTsv == plan::tsvOf(first.made) && !copy.empty() && copy == bytes(out / "recipes.dat"), "처음: 같은 --out 에 작업 목록·답 기록·읽는 법 사본을 씀");
+    check(trial::fields(head, '\t').size() == 8 && trial::fields(head, '\t')[7] == hash(copy), "답 기록 첫 줄 끝 칸에 읽는 법 사본의 sha256");
+    check(first.made[0].job.screen == plan::kNewScreen && first.made[1].job.screen == "검색 결과" && first.made[0].job.want.limits.size() == 1, "새 주소는 처음 보는 화면, 배운 주소는 그 종류. 최근 7일은 날짜 조건 하나");
+    { Book run(out / "recipes.dat"); run.load(); run.put(learnAt("https://shop.example/new/chair", "새 화면")); run.save(); }  // 본시험 3겹 "맞아"와 같은 길(put → save)
+    { Book run(out / "recipes.dat"); run.load(); const Recipe* r = run.find("https://shop.example/new/chair"); check(r && r->screen == "새 화면", "창을 띄운 실행은 recipes.dat 의 배운 것을 뒤 부탁에 씀"); }
+    int again = 0; const plan::Got back = plan::obtainAt(out, ok, ls, ps, connect, later, 3, "S", hash, again);
+    bool same = back.made.size() == first.made.size();
+    for (size_t i = 0; same && i < back.made.size(); ++i) {
+        const trial::Job &x = back.made[i].job, &y = first.made[i].job; same = back.made[i].id == first.made[i].id && x.url == y.url && x.find == y.find && x.want.limits.size() == y.want.limits.size();
+        for (size_t k = 0; same && k < x.want.limits.size(); ++k) same = x.want.limits[k].from == y.want.limits[k].from && x.want.limits[k].to == y.want.limits[k].to;
+    }
+    check(back.resumed && back.why.empty() && again == 0 && calls == 4 && connects == 1 && same && bytes(out / "plan.tsv") == planTsv, "④ recipes.dat 에 읽는 법을 저장한 뒤 같은 --out 으로 이으면 호출 0, 작업 번호·주소·찾을 말·날짜 조건이 같음");
+    const auto refused = [&] { int u = 0; const plan::Got g = plan::obtainAt(out, ok, ls, ps, connect, later, 120, "S", hash, u); return g.resumed && !g.why.empty() && g.made.empty() && u == 0 && connects == 1; };
+    put(out / plan::kPlanBook, copy + "x"); const bool changed = refused();
+    put(out / plan::kPlanBook, copy); { Book other(out / plan::kPlanBook); other.load(); other.put(learnAt("https://other.example/list?q=1", "검색 결과")); other.save(); } const bool swapped = refused();  // 풀리고 작업 목록도 같게 나오는 다른 사본
+    std::filesystem::remove(out / plan::kPlanBook, ec); const bool gone = refused();
+    put(out / plan::kPlanBook, copy); int u = 0; const bool back2 = plan::obtainAt(out, ok, ls, ps, connect, later, 120, "S", hash, u).why.empty();
+    check(changed && swapped && gone && back2, "⑤ 읽는 법 사본을 바꾸거나(풀리지 않게, 다른 읽는 법으로) 지우면 시작하지 않음(되돌리면 다시 이음)");
+    check(std::string(plan::kFindNote).find("모바일이 아닌 PC(데스크톱) 화면의 주소") != std::string::npos, "주소 찾기 요청은 PC(데스크톱) 화면의 주소를 요구함(실제 모델 길 확인 ①, 마더 결정)");
+    std::filesystem::remove_all(out, ec);
 }
 
 // B r3 ⑭: 곳 표 이름은 한쪽이 다른 쪽을 품으면 같은 곳. 거름 칸에 맞은 곳 표 이름 또는 "곳 표에 없음". G13: 찾을 말이 경로 조각인 주소의 화면 종류
@@ -736,6 +777,7 @@ static void planDates() {
 
 int main() {
     planResume();
+    planOut();
     planPlace();
     planDates();
     planMake();

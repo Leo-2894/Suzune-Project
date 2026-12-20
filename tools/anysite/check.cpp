@@ -51,11 +51,8 @@ static std::string pcReady() {
     return std::string(power ? "" : " 전원이 연결되지 않음.") + (lit ? "" : " 화면이 켜져 있지 않음.") + (idle ? "" : " 1분 안에 입력이 있었음.");
 }
 // 부탁 문장으로 작업 목록을 만든다(v11 §9). 모델은 gpt-6-luna 하나이고 부탁마다 나누기 1회, 주소 찾기(웹 검색) 1회. 결과는 <out>\plan.tsv 와 모델 답 기록 plan-replies.tsv(저장 위치에만)
-// 같은 --out 에 plan.tsv 가 있으면 모델을 부르지 않고 그 기록으로 이어 한다. ready: 시작 확인(--plan-only 는 창을 띄우지 않으므로 늘 됨). 끝 코드 0 이면 됨
+// 같은 --out 에 plan.tsv 가 있으면 모델을 부르지 않고 그 기록과 만들 때의 읽는 법 사본(plan-recipes.dat)으로 이어 한다(plan::obtainAt). ready: 시작 확인(--plan-only 는 창을 띄우지 않으므로 늘 됨). 끝 코드 0 이면 됨
 static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::Place>& ps, int budget, const std::string& stamp, const fs::path& out, const std::function<std::string()>& ready, std::vector<trial::Job>& rows, int& calls) {
-    site::Book book(out / "recipes.dat"); if (!book.load()) { std::puts("읽는 법 파일을 풀지 못해. 시작하지 않았어."); return 2; }
-    std::error_code ec; const bool have = fs::exists(out / "plan.tsv", ec), haveReplies = fs::exists(out / plan::kReplies, ec);
-    const std::string planText = have ? slurp(out / "plan.tsv") : std::string(), replies = haveReplies ? slurp(out / plan::kReplies) : std::string();
     std::optional<chatgpt::WinHttpWeb> web; std::optional<chatgpt::Auth> auth; std::optional<chatgpt::Provider> gpt; plan::Model m;
     const auto connect = [&]() -> const plan::Model* {  // 새로 만들 때만 연결을 연다
         web.emplace(); web->timeoutMs = 120000;
@@ -67,14 +64,10 @@ static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::P
         return &m;
     };
     const site::Today day = today(); const auto t0 = std::chrono::steady_clock::now();
-    const plan::Got g = plan::obtain(ready, have ? &planText : nullptr, haveReplies ? &replies : nullptr, ls, ps, book, connect, day, budget, stamp, calls);
+    const plan::Got g = plan::obtainAt(out, ready, ls, ps, connect, day, budget, stamp, [](const std::string& s) { return hex(chatgpt::sha256(s)); }, calls);
     const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (!g.ready) { std::printf("시작하지 않았어.%s 모델 호출 0\n", g.why.c_str()); return 3; }
     if (!g.why.empty()) { std::printf("시작하지 않았어: %s. 모델 호출 %d\n", g.why.c_str(), calls); return 2; }
-    if (!g.resumed) {  // 답 기록을 먼저 쓴다. plan.tsv 만 있고 기록이 없으면 이어 하지 않는다
-        std::ofstream(out / plan::kReplies, std::ios::binary) << plan::repliesOf(g.made, day, budget, stamp);
-        std::ofstream(out / "plan.tsv", std::ios::binary) << plan::tsvOf(g.made);
-    }
     for (const plan::Made& d : g.made) if (d.made) rows.push_back(d.job);
     std::printf("작업 %zu개 / 부탁 %zu개, 모델 호출 %d%s, 작업 목록 %.1f초\n", rows.size(), g.made.size(), calls, g.resumed ? "(만든 작업 목록을 이어 함)" : "", sec);
     return rows.empty() ? 2 : 0;
