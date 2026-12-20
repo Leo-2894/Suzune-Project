@@ -52,7 +52,7 @@ inline std::set<std::string> allowedSites(const std::string& tsv, std::string& b
         l = trimEnd(l); if (clean(l).empty()) continue;
         if (l[0] == '#') { const auto h = fields(l.substr(1), '\t'); for (size_t i = 0; i < h.size(); ++i) { if (clean(h[i]) == "주소") at = i; if (clean(h[i]) == "허락") yes = i; } continue; }
         const auto f = fields(l, '\t');
-        if (at == std::string::npos || yes == std::string::npos || f.size() <= (std::max)(at, yes) || !parse(f[at]).ok) { bad = l; return {}; }
+        if (f.size() <= (std::max)(at, yes) || !parse(f[at]).ok)  /* 머리 줄에 칸이 없으면 npos 라 늘 틀림 */ { bad = l; return {}; }
         if (f[yes] == "예") o.insert(siteOf(parse(f[at]).host));
     }
     return o;
