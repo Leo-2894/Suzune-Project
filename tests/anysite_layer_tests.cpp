@@ -176,12 +176,15 @@ static void recipeOneBox() {
     const Page ha = groups("푸른", {5, 6, 4}, false, 4), hb = groups("붉은", {7, 5, 6}, false, 3);
     const Recipe hmid = learn(ha, cellsOf(ha, {2}), "shop.example", "검색 결과"); const Read2 hr = readWith(hb, hmid, kDay);
     check(hmid.box == 1 && !hr.changed && hr.list.cells.size() == 5 && allIn(hr.list, "묶음1"), "앞에 숨은 같은 꼴 묶음이 있어도 배울 때와 읽을 때 보이는 묶음만 셈");
+    const Read2 added = readWith(groups("붉은", {3, 7, 5, 6}), mid, kDay), dropped = readWith(groups("붉은", {5, 6}), mid, kDay);
+    check(added.changed && added.list.cells.empty(), "앞에 같은 꼴 묶음이 더해지면 다른 묶음을 읽지 않고 모양 바뀜");
+    check(dropped.changed && dropped.list.cells.empty(), "앞의 같은 꼴 묶음이 빠져도 모양 바뀜");
     const Read2 fewer = readWith(groups("붉은", {7}), mid, kDay);
     check(fewer.changed && fewer.list.cells.empty(), "배운 자리의 묶음이 없으면 모양 바뀜");
     const Recipe all = learn(a, cellsOf(a, {0, 1, 2}), "shop.example", "검색 결과");
     check(all.box == -1 && readWith(b, all, kDay).list.cells.size() == 18, "여러 묶음에 걸쳐 배운 목록은 꼴이 맞는 묶음을 다 읽음");
-    std::vector<Recipe> back; check(parse(write({mid, all}), back) && back.size() == 2 && back[0].box == 1 && back[1].box == -1, "묶음 자리를 파일에 담고 다시 읽음");
-    check(!parse("suzune-anysite-recipe 1\nshop.example\t검색 결과\t1\t2#0\t0\n", back) && back.empty(), "앞 꼴(묶음 자리 없음) 파일은 읽지 않음");
+    std::vector<Recipe> back; check(parse(write({mid, all}), back) && back.size() == 2 && back[0].box == 1 && back[0].boxes == 3 && back[1].box == -1, "묶음 자리를 파일에 담고 다시 읽음");
+    check(!parse("suzune-anysite-recipe 2\nshop.example\t검색 결과\t1\t2#0\t1\t0\n", back) && back.empty(), "앞 꼴(묶음 수 없음) 파일은 읽지 않음");
 }
 
 // 부탁이 바라는 값(순서·조건)의 자리가 읽는 법에 없으면 2겹을 쓰지 않고 3겹으로 간다(B 판정 5절 ①). 값 종류로만 정한다
