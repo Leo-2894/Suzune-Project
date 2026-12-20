@@ -144,8 +144,10 @@ static void confirmNo() {
     check(asked == 0 && none.opened && none.said.back() == "이 사이트 목록은 아직 못 읽어", "후보가 없으면 묻지 않고 열어 주기만 함");
 }
 // 같은 꼴의 묶음 셋(묶음마다 칸 수가 sizes). 칸: 이름 링크, 가격
-static Page groups(const std::string& tag, const std::vector<int>& sizes, bool blankFirst = false) {  // blankFirst: 첫 묶음 칸에 이름 링크가 없음
+static Page groups(const std::string& tag, const std::vector<int>& sizes, bool blankFirst = false, int hidden = 0) {  // blankFirst: 첫 묶음 칸에 이름 링크가 없음. hidden: 앞에 숨은 같은 꼴 묶음(칸 수)
     Draw d; const int main = d.add(-1, Kind::Other, "", "", "main");
+    if (hidden > 0) { const int box = d.add(main, Kind::Other, "", "", "list"); for (int i = 0; i < hidden; ++i) { const int c = d.add(box, Kind::Item); d.link(c, tag + " 숨은 물건 " + std::to_string(i), "/h/" + std::to_string(i)); d.text(c, "9,900원"); }
+        for (size_t k = static_cast<size_t>(box); k < d.p.nodes.size(); ++k) d.p.nodes[k].shown = false; }
     for (size_t g = 0; g < sizes.size(); ++g) {
         const int box = d.add(main, Kind::Other, "", "", "list");
         for (int i = 0; i < sizes[g]; ++i) { const int c = d.add(box, Kind::Item); const std::string n = tag + " 묶음" + std::to_string(g) + " 물건 " + std::to_string(i); if (blankFirst && g == 0) { d.text(c, "-"); continue; } d.link(c, n, "/g" + std::to_string(g) + "/" + std::to_string(i)); d.text(c, std::to_string(g + 1) + "," + std::to_string(100 + i) + "원"); }
@@ -171,6 +173,9 @@ static void recipeOneBox() {
     check(!r.changed && r.list.cells.size() == 5 && allIn(r.list, "묶음1"), "둘째 화면에서도 배운 묶음의 칸만 읽음");
     const Read2 blank = readWith(groups("붉은", {7, 5, 6}, true), mid, kDay);
     check(!blank.changed && blank.list.cells.size() == 5 && allIn(blank.list, "묶음1"), "이름 없는 칸만 있는 묶음도 차례에 셈");
+    const Page ha = groups("푸른", {5, 6, 4}, false, 4), hb = groups("붉은", {7, 5, 6}, false, 3);
+    const Recipe hmid = learn(ha, cellsOf(ha, {2}), "shop.example", "검색 결과"); const Read2 hr = readWith(hb, hmid, kDay);
+    check(hmid.box == 1 && !hr.changed && hr.list.cells.size() == 5 && allIn(hr.list, "묶음1"), "앞에 숨은 같은 꼴 묶음이 있어도 배울 때와 읽을 때 보이는 묶음만 셈");
     const Read2 fewer = readWith(groups("붉은", {7}), mid, kDay);
     check(fewer.changed && fewer.list.cells.empty(), "배운 자리의 묶음이 없으면 모양 바뀜");
     const Recipe all = learn(a, cellsOf(a, {0, 1, 2}), "shop.example", "검색 결과");
@@ -192,6 +197,8 @@ static void recipeNoSlot() {
     check(o.layer != 2 && asked > 0 && !o.said.empty() && o.said.front() == "이 사이트 읽는 법에는 찾는 값의 자리가 없어", "가격 순서 부탁: 가격 자리 없는 읽는 법은 쓰지 않고 3겹으로");
     Want under; under.limits.push_back({What::Price, -1e18, 5000});
     check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", under, {}, book, true, a).layer != 2, "가격 조건 부탁도 2겹을 쓰지 않음");
+    Want two; two.limits.push_back({What::Reviews, 5, 1e18}); two.limits.push_back({What::Price, -1e18, 5000});
+    check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", two, {}, book, true, a).layer != 2, "조건 둘 가운데 둘째 자리만 없어도 2겹을 쓰지 않음");
     check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a).layer == 2, "값을 바라지 않는 부탁은 2겹 그대로");
     Want many; many.sort = What::Reviews;
     check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", many, {}, book, true, a).layer == 2, "읽는 법에 있는 값(리뷰 수)을 바라면 2겹 그대로");
@@ -234,8 +241,9 @@ static void confirmPick() {
 struct FakeTab : Eyes {
     std::map<std::string, Page> site; std::string at; int opened = 0, waits = 0, reads = 0; long long clock = 0;
     std::function<size_t(int)> upto;  // 몇째 읽기에 앞에서 몇 요소까지 떠 있나. 비면 다 떠 있음
+    std::string landed;  // 비지 않으면 연 뒤 탭이 이 주소로 넘어감(사이트가 넘긴 주소)
     bool open(const std::string& u) override { ++opened; at = u; return site.count(u) != 0; }
-    See where(std::string& u) override { u = at; return See::Ok; }
+    See where(std::string& u) override { u = landed.empty() ? at : landed; return See::Ok; }
     See read(Page& p) override {
         if (waits > 0) { --waits; return See::Wait; }
         p = site[at]; p.url = at; if (upto) p.nodes.resize((std::min)(p.nodes.size(), upto(reads))); ++reads; return See::Ok;
@@ -293,7 +301,13 @@ static void trialSettle() {
     tab.reads = 0; tab.upto = [full](int k) { return full - static_cast<size_t>(k % 2); };  // 끝내 안정되지 않음
     const trial::Row b = trial::one(tab, gate, js[0], book, {}, kDay, keep);
     check(b.fail.empty() && kept >= full - 1 && b.note == "다 뜨지 않았을 수 있음" && b.ms >= 120000 && b.ms <= 125000, "2분 안에 안정되지 않으면 그때 화면을 읽고 다 뜨지 않았을 수 있다고 남김");
-    tab.reads = 0; tab.upto = nullptr;
+    tab.reads = 0; tab.upto = [full](int k) { return k < 6 ? full : k == 6 ? full - 1 : full - 2; };  // 3초 동안 그대로이다가 줄고 멈춤
+    const trial::Row d = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    check(d.fail.empty() && kept == full - 2 && d.note.empty() && d.ms >= 6500, "요소 수가 줄어도 다시 재고, 줄어든 뒤 멈춘 화면을 읽음");
+    tab.reads = 0; tab.upto = nullptr; tab.landed = "http://127.0.0.1/list"; kept = 0;
+    const trial::Row e = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    check(e.fail.rfind("가는 곳 규칙: ", 0) == 0 && kept == 0 && e.layer == 0, "연 뒤 넘어간 주소가 막히는 곳이면 읽지 않고 멈춤");
+    tab.landed.clear();
     const trial::Row c = trial::one(tab, gate, js[0], book, {}, kDay, keep);
     check(c.fail.empty() && kept == full && c.note.empty() && c.ms >= 3000 && c.ms < 5000, "처음부터 안정된 화면은 안정을 확인하는 만큼만 기다림");
     std::filesystem::remove(file, ec);
