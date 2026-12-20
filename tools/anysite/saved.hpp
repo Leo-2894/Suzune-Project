@@ -21,21 +21,24 @@ inline std::vector<Pair> pairs(const std::string& tsv, std::string& bad) {
 }
 
 // learned: 배운 목록의 칸 수. cells: 그 읽는 법으로 확인 화면에서 읽은 칸(anysite_recipes 의 확인 칸). same: 그 가운데 배운 목록과 이름이 같은 칸
-struct Fit { int list = -1; size_t learned = 0, cells = 0, same = 0; };
+// seen: 확인 화면의 readLists 차례에서 읽은 칸과 이름이 가장 많이 같은 목록(anysite_recipes 고르기의 "그 화면의 목록 번호")
+struct Fit { int list = -1; size_t learned = 0, cells = 0, same = 0; int seen = -1; };
 inline bool fresh(const Fit& f) { return f.cells > 0 && f.same * 2 <= f.learned; }  // 겹침이 절반 이하여야 같은 내용을 두 번 저장한 것이 아니다
 // 배울 화면의 목록마다 읽는 법을 배워(anysite_recipes 와 같은 learn·readWith) 확인 화면을 읽는다.
 // 쓸 수 있는 목록(fresh) 가운데 확인 칸이 가장 많은 것. 없으면 확인 칸이 가장 많은 것을 돌려 왜 안 되는지 보이게 한다.
 // only: A가 고른 그 화면 종류의 본 목록 번호(readLists 차례). 주면 그 목록만 본다(B 권함 1: 곁 목록이 대신 뽑혀 씀이 되지 않게)
 inline Fit best(const site::Page& a, const site::Page& b, const site::Today& t, const std::string& screen, int only = -1) {
-    Fit top; const auto ls = site::readLists(a, t); const std::string host = site::siteOf(site::parse(a.url).host);
+    Fit top; const auto ls = site::readLists(a, t); const std::string host = site::siteOf(site::parse(a.url).host); std::set<std::string> read;
     for (size_t i = 0; i < ls.size(); ++i) {
         if (only >= 0 && static_cast<int>(i) != only) continue;
         const site::Recipe r = site::learn(a, ls[i], host, screen); if (r.path.empty() || r.name.empty()) continue;
         const site::Read2 got = site::readWith(b, r, t); if (got.changed) continue;
         std::set<std::string> mine; for (const site::Cell& c : ls[i].cells) mine.insert(c.name);
         Fit f{static_cast<int>(i), ls[i].cells.size(), got.list.cells.size(), 0}; for (const site::Cell& c : got.list.cells) f.same += mine.count(c.name);
-        if (top.list < 0 || fresh(f) > fresh(top) || (fresh(f) == fresh(top) && f.cells > top.cells)) top = f;
+        if (top.list < 0 || fresh(f) > fresh(top) || (fresh(f) == fresh(top) && f.cells > top.cells)) { top = f; read.clear(); for (const site::Cell& c : got.list.cells) read.insert(c.name); }
     }
+    const auto lb = site::readLists(b, t); size_t most = 0;
+    for (size_t k = 0; top.list >= 0 && k < lb.size(); ++k) { size_t n = 0; for (const site::Cell& c : lb[k].cells) n += read.count(c.name); if (n > most) { most = n; top.seen = static_cast<int>(k); } }
     return top;
 }
 // ⑩ 확인 화면이 같은 화면 종류인가: 확인 화면 도착 주소가 배울 화면 도착 주소의 꼴에 맞고(fits ≥ 0), 저장 목록의 다른 화면 종류 꼴(others: 그 배울 화면 도착 주소)이 더 잘 맞지 않는다

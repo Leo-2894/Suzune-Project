@@ -1,6 +1,7 @@
 #pragma once
 // 부탁 문장 → 작업 목록(Issue #144 v11 §9 "0-2 본시험의 흐름"). 부탁 나누기(0-1b ③, 모델) → 사이트 주소 찾기(§3-2의 3, 웹 검색 모델) → 배운 주소 꼴로 화면 종류 고르기를 잇는다.
 // 사람이 작업 목록을 손으로 쓰지 않는다. 모델은 Model 의 두 자리로만 부르고 부탁마다 호출 수를 센다(시험은 가짜를 넣는다). 0-2 시험 도구만 쓴다(제품 밖)
+#include <deque>
 #include <functional>
 #include "ask.hpp"
 #include "trial.hpp"
@@ -23,14 +24,14 @@ inline std::vector<Line> lines(const std::string& tsv, std::string& bad) {
     return o;
 }
 // 곳 표: 화면 종류 저장 목록(번호 \t 곳 \t 화면 종류 \t 배우기 주소 \t 확인 주소)의 곳 이름과 호스트. 웹 검색이 찾은 주소 가운데 그 사이트의 것만 쓰는 데 쓴다
-struct Place { std::string name, host; };
+struct Place { std::string name, host, label; };  // name: 정규화한 곳 이름. label: 곳 표에 적힌 그대로
 inline std::vector<Place> places(const std::string& tsv, std::string& bad) {
     std::vector<Place> o; std::stringstream ss(tsv); bad.clear(); int no = 0;
     for (std::string l; std::getline(ss, l);) {
         ++no; l = trial::trimEnd(l); if (clean(l).empty() || l[0] == '#') continue;
         const auto f = trial::fields(l, '\t'); const Url u = f.size() >= 4 ? parse(f[3]) : Url{};
         if (!u.ok || rules::norm(f[1]).empty()) { bad = std::to_string(no) + "째 줄: 꼴이 틀림"; return {}; }
-        o.push_back({rules::norm(f[1]), u.host});
+        o.push_back({rules::norm(f[1]), u.host, clean(f[1])});
     }
     return o;
 }
@@ -73,8 +74,17 @@ inline Want wantOf(const ask::Ask& a) {
     return w;
 }
 
-// 부탁 하나의 결과. made: 작업이 됨(job). why: 못 만든 까닭. splits·finds: 그 부탁에 쓴 호출
-struct Made { std::string id; bool made = false; std::string why; int splits = 0, finds = 0; trial::Job job; };
+// 부탁 하나의 결과. made: 작업이 됨(job). why: 못 만든 까닭. splits·finds: 그 부탁에 쓴 호출. place: 거름(맞은 곳 표 이름, 없으면 "곳 표에 없음", 주소를 찾지 않았으면 빈 글)
+// said·found: 모델 답(이어 하기 기록에만 쓴다)
+struct Made { std::string id; bool made = false; std::string why, place; int splits = 0, finds = 0; Reply said, found; trial::Job job; };
+constexpr const char* kNoPlace = "곳 표에 없음";
+// ⑭ 나눈 사이트 이름에 맞는 곳 표 줄: 정규화한 두 이름 가운데 한쪽이 다른 쪽을 품으면 같은 곳이다(부탁이 앞말을 빼거나 곳 표 이름에 꼬리가 붙은 경우).
+// 찾은 주소의 도메인으로 맞추지 않는 까닭: 그러면 부탁한 곳이 아닌 다른 곳 표 사이트의 주소도 "그 사이트의 것"으로 받는다
+inline std::vector<const Place*> placesOf(const std::vector<Place>& ps, const std::string& site) {
+    const std::string n = rules::norm(site); std::vector<const Place*> o;
+    for (const Place& p : ps) if (!n.empty() && (p.name.find(n) != std::string::npos || n.find(p.name) != std::string::npos)) o.push_back(&p);
+    return o;
+}
 constexpr const char* kNewScreen = "처음 보는 화면";  // 배운 주소 꼴에 맞는 것이 없을 때의 화면 종류(3겹으로 간다)
 
 // 부탁 파일의 차례 그대로 한 줄씩. 작업 번호는 부탁 번호 그대로다(답 규칙을 작업 번호로 찾는다). budget: 이 실행의 호출 상한, used: 지금까지 쓴 수(늘어난다)
@@ -83,16 +93,17 @@ inline std::vector<Made> make(const std::vector<Line>& ls, const std::vector<Pla
     for (const Line& l : ls) {
         Made d; d.id = l.id; auto stop = [&](const std::string& why) { d.why = why; o.push_back(d); };
         if (used >= budget) { stop("호출 상한"); continue; }
-        const Reply s = m.split(l.text); ++d.splits; ++used;
+        const Reply s = m.split(l.text); ++d.splits; ++used; d.said = s;
         if (!s.ok) { stop("나누기 실패"); continue; }
         const ask::Ask a = ask::parse(s.text, t);
         if (!a.error.empty()) { stop("나누기 꼴 틀림"); continue; }
         if (a.kind == "none") { stop("못 하는 일"); continue; }
         if (clean(a.site).empty()) { stop("사이트 없음"); continue; }  // 앱은 알맞은 곳을 권하고 묻는다(§3-2). 시험 도구는 묻지 않는다
         if (used >= budget) { stop("호출 상한"); continue; }
-        const Reply f = m.find(a.site, a.query, a.kind); ++d.finds; ++used;
+        const Reply f = m.find(a.site, a.query, a.kind); ++d.finds; ++used; d.found = f;
+        std::vector<std::string> hosts; for (const Place* p : placesOf(ps, a.site)) { hosts.push_back(siteOf(p->host)); if (("|" + d.place + "|").find("|" + p->label + "|") == std::string::npos) d.place += (d.place.empty() ? "" : "|") + p->label; }
+        if (d.place.empty()) d.place = kNoPlace;
         if (!f.ok) { stop("주소 찾기 실패"); continue; }
-        std::vector<std::string> hosts; for (const Place& p : ps) if (p.name == rules::norm(a.site)) hosts.push_back(siteOf(p.host));
         std::string url;  // 곳 표에 있는 사이트면 그 사이트(등록 도메인)의 주소만 쓴다
         for (const std::string& u : urlsIn(f.text)) if (hosts.empty() || std::find(hosts.begin(), hosts.end(), siteOf(parse(u).host)) != hosts.end()) { url = u; break; }
         if (url.empty()) { stop("그 사이트의 주소 없음"); continue; }
@@ -101,6 +112,58 @@ inline std::vector<Made> make(const std::vector<Line>& ls, const std::vector<Pla
         d.made = true; o.push_back(d);
     }
     return o;
+}
+
+// plan.tsv 글(B가 채점 때 본다). 거름 칸: 맞은 곳 표 이름(여럿이면 |), 곳 표에 없으면 "곳 표에 없음", 주소를 찾지 않았으면 -
+inline std::string tsvOf(const std::vector<Made>& v) {
+    std::string o = "번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\n";
+    for (const Made& d : v)
+        o += d.id + "\t" + (d.made ? "예" : "-") + "\t" + (d.why.empty() ? "-" : d.why) + "\t" + std::to_string(d.splits) + "\t" + std::to_string(d.finds) + "\t" + (d.made ? d.job.screen : "-") + "\t" + (d.made ? d.job.kind : "-") + "\t" +
+             trial::joinOf(d.job.find, "|", [](const std::string& w) { return w; }) + "\t" + (d.made ? d.job.url : "-") + "\t" + (d.place.empty() ? "-" : d.place) + "\n";
+    return o;
+}
+
+// ---- 멈춘 본시험 이어 하기(B r3 ⑬): 모델 답을 plan-replies.tsv 에 적어 두고, 다시 돌릴 때는 그 답으로 make 를 다시 돌린다(호출 0) ----
+constexpr const char* kReplies = "plan-replies.tsv";
+inline std::string esc(const std::string& s) { std::string o; for (char c : s) o += c == '\\' ? "\\\\" : c == '\t' ? "\\t" : c == '\n' ? "\\n" : c == '\r' ? "\\r" : std::string(1, c); return o; }
+inline std::string unesc(const std::string& s) {
+    std::string o; for (size_t i = 0; i < s.size(); ++i) { if (s[i] != '\\' || i + 1 == s.size()) { o += s[i]; continue; } const char n = s[++i]; o += n == 't' ? '\t' : n == 'n' ? '\n' : n == 'r' ? '\r' : n; }
+    return o;
+}
+// 첫 줄: 만든 날과 분, 호출 상한, stamp(부탁 파일과 곳 표의 sha256). 그 뒤 부탁마다: 번호 \t 나누기 답 \t 주소 찾기 답(부르지 않음 -, 실패, 답:글)
+inline std::string repliesOf(const std::vector<Made>& v, const Today& t, int budget, const std::string& stamp) {
+    const auto one = [](int called, const Reply& r) { return !called ? std::string("-") : r.ok ? "답:" + esc(r.text) : std::string("실패"); };
+    std::string o = "# 만든 때\t" + std::to_string(t.y) + "\t" + std::to_string(t.m) + "\t" + std::to_string(t.d) + "\t" + std::to_string(t.minute) + "\t" + std::to_string(budget) + "\t" + stamp + "\n";
+    for (const Made& d : v) o += d.id + "\t" + one(d.splits, d.said) + "\t" + one(d.finds, d.found) + "\n";
+    return o;
+}
+// 기록한 답으로 같은 작업 목록을 다시 만든다. 기록의 꼴이 틀리거나, 부탁 파일·곳 표가 바뀌었거나, 다시 만든 것이 plan.tsv 와 바이트까지 같지 않으면 bad(시작하지 않는다)
+inline std::vector<Made> resume(const std::string& planTsv, const std::string& replies, const std::vector<Line>& ls, const std::vector<Place>& ps, const Book& book, const std::string& stamp, std::string& bad) {
+    bad = "작업 목록 기록(plan-replies.tsv)의 꼴이 틀림";
+    std::stringstream ss(replies); std::string head; std::getline(ss, head); const auto h = trial::fields(head, '\t');
+    if (h.size() != 7 || h[0] != "# 만든 때") return {};
+    if (h[6] != stamp) { bad = "부탁 파일이나 곳 표가 작업 목록을 만들 때와 다름"; return {}; }
+    const Today t{std::atoi(h[1].c_str()), std::atoi(h[2].c_str()), std::atoi(h[3].c_str()), std::atoi(h[4].c_str())}; const int budget = std::atoi(h[5].c_str());
+    std::deque<Reply> sq, fq; size_t i = 0; const std::string tag = "답:";
+    const auto take = [&](const std::string& f, std::deque<Reply>& q) { if (f == "-") return true; if (f == "실패") { q.push_back({}); return true; } if (f.rfind(tag, 0) != 0) return false; q.push_back({true, unesc(f.substr(tag.size()))}); return true; };
+    for (std::string l; std::getline(ss, l); ++i) { const auto f = trial::fields(l, '\t'); if (f.size() != 3 || i >= ls.size() || f[0] != ls[i].id || !take(f[1], sq) || !take(f[2], fq)) return {}; }
+    if (i != ls.size()) return {};
+    const auto pop = [](std::deque<Reply>& q) { if (q.empty()) return Reply{}; Reply r = q.front(); q.pop_front(); return r; };
+    Model m; m.split = [&](const std::string&) { return pop(sq); }; m.find = [&](const std::string&, const std::string&, const std::string&) { return pop(fq); };
+    int used = 0; std::vector<Made> o = make(ls, ps, book, m, t, budget, used);
+    if (!sq.empty() || !fq.empty() || tsvOf(o) != planTsv) { bad = "작업 목록(plan.tsv)이 기록한 답으로 다시 만든 것과 다름"; return {}; }
+    bad.clear(); return o;
+}
+
+// 작업 목록 얻기. ready: 창이 필요 없는 시작 확인(비면 됨). 모델보다 먼저 본다. planTsv·replies: 같은 --out 의 두 파일(없으면 nullptr)
+// plan.tsv 가 있으면 모델을 부르지 않고 이어 한다. connect: 새로 만들 때만 부르는 모델(연결이 없으면 nullptr)
+struct Got { std::vector<Made> made; std::string why; bool ready = true, resumed = false; };
+inline Got obtain(const std::function<std::string()>& ready, const std::string* planTsv, const std::string* replies, const std::vector<Line>& ls, const std::vector<Place>& ps, const Book& book,
+                  const std::function<const Model*()>& connect, const Today& t, int budget, const std::string& stamp, int& used) {
+    Got g; g.why = ready(); if (!g.why.empty()) { g.ready = false; return g; }
+    if (planTsv) { g.resumed = true; if (!replies) g.why = "작업 목록 기록(plan-replies.tsv)이 없음"; else g.made = resume(*planTsv, *replies, ls, ps, book, stamp, g.why); return g; }
+    const Model* m = connect(); if (!m) { g.why = "ChatGPT 연결이 없음"; return g; }
+    g.made = make(ls, ps, book, *m, t, budget, used); return g;
 }
 
 }  // namespace plan

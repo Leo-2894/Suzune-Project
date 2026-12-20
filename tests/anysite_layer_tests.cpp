@@ -365,10 +365,15 @@ static void trialAsk() {
     const trial::Row a = trial::one(tab, gate, js[0], book, &kNews, kDay, [](const Page&) {});
     check(a.fail.empty() && tab.opened == 1 && a.cells == 5, "허락한 묻는 곳은 연다");
     const trial::Row b = trial::one(tab, gate, js[1], book, &kNews, kDay, [](const Page&) {});
-    check(b.fail == "가는 곳 규칙: 로봇 안내" && tab.opened == 1, "허락하지 않은 묻는 곳은 열지 않는다");
+    check(b.fail == "가는 곳 규칙: 로봇 안내(처음 한 번 묻기)" && tab.opened == 1, "허락하지 않은 묻는 곳은 열지 않는다");
     Gate open; open.robotsOf = [](const Url&) { return std::string("User-agent: ChatGPT-User\nDisallow: /\n"); }; open.agreed = ok;
     const trial::Row c = trial::one(tab, open, js[0], book, nullptr, kDay, [](const Page&) {});
     check(!c.fail.empty() && tab.opened == 1, "열기만 하는 곳은 허락이 있어도 열지 않는다");
+    // B 저장 R1: 로봇 안내의 판정 종류를 실패 글로 가른다. robots 글은 지어낸 것
+    Gate star; star.robotsOf = [](const Url&) { return std::string("User-agent: *\nDisallow: /s\n"); };
+    Gate user; user.robotsOf = [](const Url&) { return std::string("User-agent: Claude-User\nDisallow: /s\n"); };
+    const trial::Row d1 = trial::one(tab, star, js[0], book, nullptr, kDay, [](const Page&) {}), d2 = trial::one(tab, user, js[0], book, nullptr, kDay, [](const Page&) {});
+    check(d1.fail == "가는 곳 규칙: 로봇 안내(처음 한 번 묻기)" && d2.fail == "가는 곳 규칙: 로봇 안내(열기만)" && tab.opened == 1, "* 만 막음은 처음 한 번 묻기, Claude-User 를 막음은 열기만으로 실패 글이 다름");
     std::error_code ec; std::filesystem::remove(file, ec);
 }
 
@@ -410,6 +415,7 @@ static void savedCheck() {
     auto at = [](Page p) { p.url = "https://shop.example/list?q=2"; return p; };
     const saved::Fit other = saved::best(a, at(shop("붉은")), kDay, "검색 결과");
     check(other.list >= 0 && other.learned == 6 && other.cells == 6 && other.same == 0 && saved::verdict(false, "", "", other).empty(), "다른 내용의 같은 꼴 화면: 확인 칸 6, 겹침 0 → 씀");
+    { const auto lb = readLists(at(shop("붉은")), kDay); check(other.seen >= 0 && static_cast<size_t>(other.seen) < lb.size() && lb[static_cast<size_t>(other.seen)].cells[0].name == "붉은 연필 1호", "확인 화면에서 읽은 칸이 든 목록의 번호(고르기의 확인 목록)"); }
     const saved::Fit same = saved::best(a, at(shop("푸른")), kDay, "검색 결과");
     check(same.cells == 6 && same.same == 6 && saved::verdict(false, "", "", same) == "배운 목록과 확인 화면의 칸 이름이 절반 넘게 겹침", "같은 내용을 두 번 저장: 겹침 6/6 → 쓰지 않음");
     const saved::Fit half = saved::best(a, at(renamed(shop("푸른"), 4, "붉은")), kDay, "검색 결과");
@@ -428,6 +434,14 @@ static void savedCheck() {
     // 권함 1: 고른 본 목록만 본다. 권함 2: 겹침의 분모는 배운 칸 수
     const saved::Fit only = saved::best(a, at(shop("붉은")), kDay, "검색 결과", 99); check(only.list < 0 && only.cells == 0, "고른 목록 번호가 없으면 다른 목록으로 바꾸지 않음");
     check(saved::fresh({0, 6, 3, 3}) && !saved::fresh({0, 4, 8, 3}), "겹침은 배운 칸 수의 절반과 견줌(확인 칸 수와 다를 때)");
+    // B r3 권함 G16: 확인 주소가 자기 꼴과 다른 종류 꼴에 똑같이 맞으면 씀(더 잘 맞을 때만 안 씀)
+    check(saved::sameShape("https://shop.example/list?cat=1", "https://shop.example/list?cat=2", {"https://shop.example/list?cat=3"}), "다른 종류 꼴에 똑같이 맞으면 씀");
+    // B r3 권함 E11: 고르기를 주지 않고 목록이 여럿이면, 겹침이 절반 넘는 큰 목록보다 칸이 적어도 쓸 수 있는 목록을 고른다
+    Page wide = board("푸른"); wide.url = "https://shop.example/list?q=1";
+    Page next = board("푸른"); next.url = "https://shop.example/list?q=2"; for (Node& n : next.nodes) if (n.name.rfind("푸른 소식", 0) == 0) n.name = "붉은" + n.name.substr(std::string("푸른").size());
+    const saved::Fit pick = saved::best(wide, next, kDay, "게시판");
+    check(pick.list >= 0 && saved::fresh(pick) && pick.cells == 5 && saved::verdict(false, "", "", pick).empty(), "겹친 큰 목록(의자 6, 추천 7)보다 새 내용의 작은 목록(소식 5)을 고름");
+    { const auto lb = readLists(next, kDay); check(pick.seen >= 0 && lb[static_cast<size_t>(pick.seen)].cells[0].name == "붉은 소식 1", "고른 목록의 확인 목록 번호는 확인 화면의 소식 목록"); }
 }
 
 static void shapeLonger() { check(recipe::shapeOf("https://shop.example/s/smarttv", {"tv"}) == "shop.example/s/smarttv" && recipe::shapeOf("https://shop.example/s/tv", {"tv"}) == "shop.example/s/*", "찾을 말을 품은 더 긴 조각은 그대로 둠(권함 2)"); }
@@ -649,7 +663,77 @@ static void planMake() {
     std::filesystem::remove(file, ec);
 }
 
+// B r3 ⑬: 시작 확인은 모델보다 먼저, 같은 --out 의 작업 목록은 모델 없이 이어 한다. 가짜 모델만(실제 호출 0), 부탁은 지어낸 것
+static void planResume() {
+    std::string b0; const auto ls = plan::lines("C1\tedge\t지어낸 가게에서 푸른 의자\nC2\tchrome\t지어낸 가게에 글 써 줘\nC3\tedge\t지어낸 가게에서 연필\n", b0);
+    std::string b1; const auto ps = plan::places("S1\t지어낸 가게\t검색 결과\thttps://shop.example/list?q=1\thttps://shop.example/list?q=2\n", b1);
+    const auto file = tempBook(L"suzune-anysite-resume-test.dat"); Book book(file); book.load(); book.put(learnAt("https://shop.example/list?q=1", "검색 결과"));
+    int splitCalls = 0, findCalls = 0, connects = 0;
+    plan::Model m;
+    m.split = [&](const std::string& t) { ++splitCalls; return t.find("글") != std::string::npos ? plan::Reply{true, "종류: 못함\n사이트: 지어낸 가게"} : plan::Reply{true, "종류: 고르기\n사이트: 지어낸 가게\n찾을 말: " + std::string(t.find("연필") != std::string::npos ? "연필" : "푸른 의자")}; };
+    m.find = [&](const std::string&, const std::string& q, const std::string&) { ++findCalls; return plan::Reply{true, "주소:\thttps://shop.example/list?q=" + std::string(q == "연필" ? "3" : "1") + "\r\n끝 \\ 표"}; };
+    const auto connect = [&]() -> const plan::Model* { ++connects; return &m; };
+    const auto ok = [] { return std::string(); };
+    int used = 0;
+    const plan::Got no = plan::obtain([] { return std::string(" 1분 안에 입력이 있었음."); }, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", used);
+    check(!no.ready && no.made.empty() && used == 0 && splitCalls + findCalls + connects == 0, "① 시작 확인에 걸리면 모델 호출 0(연결도 열지 않음)");
+    const plan::Got first = plan::obtain(ok, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", used);
+    check(first.ready && first.why.empty() && !first.resumed && first.made.size() == 3 && used == 5 && connects == 1, "처음에는 연결을 열어 작업 목록을 만듦");
+    const std::string tsv = plan::tsvOf(first.made), rec = plan::repliesOf(first.made, kDay, 120, "S");
+    check(tsv.rfind("번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\n", 0) == 0 && tsv.find("\t지어낸 가게\n") != std::string::npos, "plan.tsv 끝에 거름 칸");
+    const int before = splitCalls + findCalls; int again = 0; const Today later{2026, 12, 18, 30};
+    const plan::Got back = plan::obtain(ok, &tsv, &rec, ls, ps, book, connect, later, 3, "S", again);
+    bool same = back.made.size() == first.made.size();
+    for (size_t i = 0; same && i < back.made.size(); ++i) { const trial::Job &x = back.made[i].job, &y = first.made[i].job; same = back.made[i].id == first.made[i].id && x.url == y.url && x.find == y.find && x.browser == y.browser && x.want.limits.size() == y.want.limits.size(); }
+    check(back.resumed && back.why.empty() && again == 0 && splitCalls + findCalls == before && connects == 1 && same && back.made[0].job.url == "https://shop.example/list?q=1", "② plan.tsv 가 있으면 호출 0, 작업 번호·주소·찾을 말이 첫 것과 같음");
+    auto refused = [&](const std::string* t, const std::string* r, const std::string& stamp) { int u = 0; const plan::Got g = plan::obtain(ok, t, r, ls, ps, book, connect, kDay, 120, stamp, u); return g.resumed && !g.why.empty() && g.made.empty() && u == 0 && connects == 1; };
+    std::string moved = tsv; moved.replace(moved.find("q=1"), 3, "q=9");
+    std::string cut = tsv; cut.erase(cut.find("\t지어낸 가게\n"), std::string("\t지어낸 가게").size());
+    std::string lost = rec.substr(0, rec.rfind("C3\t"));
+    std::string other = rec; other.replace(other.find("C2\t"), 3, "C9\t");
+    // 부르지 않은 자리(C2 주소 찾기)에 답을 더해도, 뒤 부탁이 같은 답을 받아 plan.tsv 가 같게 나오는 경우: 남은 기록으로 거른다
+    const size_t c3 = rec.find("C3\t"), c3find = rec.rfind('\t') + 1, c2end = rec.rfind("\t-\n", c3);
+    std::string extra = rec; extra.replace(c2end, 3, "\t" + rec.substr(c3find, rec.size() - 1 - c3find) + "\n");
+    check(refused(&moved, &rec, "S") && refused(&cut, &rec, "S"), "③ plan.tsv 의 주소를 바꾸거나 칸이 빠지면 시작하지 않음");
+    check(refused(&tsv, nullptr, "S") && refused(&tsv, &lost, "S") && refused(&tsv, &rec, "T") && refused(&tsv, &other, "S") && refused(&tsv, &extra, "S"), "답 기록이 없거나 모자라거나, 번호가 다르거나, 부탁 파일·곳 표가 바뀌면 시작하지 않음");
+    check(plan::unesc(plan::esc("가\t나\r\n\\t")) == "가\t나\r\n\\t" && plan::esc("가\t나\n").find_first_of("\t\n") == std::string::npos, "답 기록은 탭·줄바꿈을 한 칸에 담고 그대로 되읽음");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
+
+// B r3 ⑭: 곳 표 이름은 한쪽이 다른 쪽을 품으면 같은 곳. 거름 칸에 맞은 곳 표 이름 또는 "곳 표에 없음". G13: 찾을 말이 경로 조각인 주소의 화면 종류
+static void planPlace() {
+    std::string b0; const auto ls = plan::lines("D1\tedge\t다라에서 연필\nD2\tedge\t마바에서 연필\nD3\tedge\t가나다라몰에서 연필\n", b0);
+    std::string b1; const auto ps = plan::places("S1\t가나 다라\t찾기 결과\thttps://www.gana.example/search/%EC%A7%80\thttps://www.gana.example/search/%EC%97%B0\n", b1);
+    check(b1.empty() && ps.size() == 1 && ps[0].label == "가나 다라", "곳 표 이름은 적힌 그대로도 둠");
+    const auto file = tempBook(L"suzune-anysite-place-test.dat"); Book book(file); book.load(); book.put(learnAt("https://www.gana.example/search/%EC%A7%80", "찾기 결과"));
+    const std::map<std::string, std::string> site = {{"D1", "다라"}, {"D2", "마바 사아"}, {"D3", "가나다라몰"}};
+    plan::Model m;
+    m.split = [&](const std::string& t) { const char* id = t.rfind("다라", 0) == 0 ? "D1" : t.rfind("마바", 0) == 0 ? "D2" : "D3"; return plan::Reply{true, "종류: 고르기\n사이트: " + site.at(id) + "\n찾을 말: 연필"}; };
+    m.find = [&](const std::string& s, const std::string&, const std::string&) { return plan::Reply{true, s == "가나다라몰" ? "https://other.example/s?q=1" : "https://other.example/s?q=1 https://www.gana.example/search/연필"}; };
+    int used = 0; const auto made = plan::make(ls, ps, book, m, kDay, 120, used);
+    check(made[0].made && made[0].place == "가나 다라" && made[0].job.url == "https://www.gana.example/search/연필", "나눈 이름 다라가 곳 표 이름 가나 다라에 들면 거름이 켜져 다른 도메인 주소를 버림");
+    check(made[0].job.screen == "찾기 결과", "G13: 찾을 말이 경로 조각인 주소(/search/연필)는 배운 꼴 /search/* 의 화면 종류");
+    check(made[1].made && made[1].place == plan::kNoPlace && made[1].job.url == "https://other.example/s?q=1", "곳 표에 없는 이름은 \"곳 표에 없음\", 찾은 첫 주소");
+    check(!made[2].made && made[2].place == "가나 다라" && made[2].why == "그 사이트의 주소 없음", "곳 표 이름에 꼬리가 붙은 부탁 이름도 같은 곳으로 보고 거름");
+    const std::string tsv = plan::tsvOf(made);
+    check(tsv.find("\twww.gana.example") == std::string::npos && tsv.find("\t가나 다라\n") != std::string::npos && tsv.find("\t곳 표에 없음\n") != std::string::npos, "plan.tsv 거름 칸");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
+
+// B r3 권함 G19·G12: 시각이 있는 날짜 값(그날 14:00)은 "그날"(=)에 맞고 "그날 뒤"(>)에 맞지 않음. 그날 23:59 도 뒤가 아님
+static void planDates() {
+    ask::Ask on; ask::Cond c; c.what = "date"; c.op = "="; c.from = "2026-12-01"; c.to = "2026-12-01"; on.conds = {c};
+    ask::Ask after = on; after.conds[0].op = ">";
+    const double day = daysOf(2026, 12, 1) * 1440.0;
+    auto one = [](double minute) { List l; Cell x; x.name = "지어낸 글"; Value v; v.what = What::Date; v.num = minute; x.values.push_back(v); l.cells.push_back(x); return l; };
+    check(arrange(one(day + 840), plan::wantOf(on)).cells.size() == 1, "그날 14:00 은 그날(=)에 맞음");
+    check(arrange(one(day + 840), plan::wantOf(after)).cells.empty() && arrange(one(day + 1439), plan::wantOf(after)).cells.empty() && arrange(one(day + 1440), plan::wantOf(after)).cells.size() == 1, "그날 뒤(>)는 다음 날 0시부터");
+}
+
 int main() {
+    planResume();
+    planPlace();
+    planDates();
     planMake();
     shapeLonger();
     trialFollow();

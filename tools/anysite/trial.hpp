@@ -54,6 +54,8 @@ inline std::set<std::string> allowedSites(const std::string& tsv, std::string& b
     }
     return o;
 }
+// 가는 곳 규칙에 걸린 실패 글. 로봇 안내는 판정 종류까지 적는다(B 저장 R1): 검색·학습 로봇이나 * 만 막음 → 처음 한 번 묻기, 사용자가 시킨 AI 이름을 막음 → 열기만
+inline std::string ruleFail(const Verdict& v) { return "가는 곳 규칙: " + v.why + (v.why != "로봇 안내" ? "" : v.place == Place::Ask ? "(처음 한 번 묻기)" : "(열기만)"); }
 template <class T, class F> std::string joinOf(const std::vector<T>& v, const char* sep, F f) { std::string o; for (const T& x : v) o += (o.empty() ? "" : sep) + f(x); return o.empty() ? "-" : o; }
 // result.tsv 의 답 규칙 칸 넷: 물은 차례, 답, 맞은 조건(후보마다 "1+3", 하나도 없으면 0. 규칙이 없으면 "규칙 없음"), 규칙에 맞은 후보. 규칙 글과 화면 글은 넣지 않는다
 inline std::string cols(const Row& r) {
@@ -68,7 +70,7 @@ constexpr long long kStillMs = 3000; constexpr int kGapMs = 500;
 inline bool settle(site::Eyes& eyes, Gate& gate, long long t0, long long capMs, Page& p, std::string& fail, std::string& note) {
     bool got = false, still = false; long long since = 0;
     while (!still && eyes.ms() - t0 < capMs) {
-        std::string u; if (eyes.where(u) == See::Ok) { const Verdict w = gate.see(u); if (w.place != Place::Normal) { fail = "가는 곳 규칙: " + w.why; return false; } }
+        std::string u; if (eyes.where(u) == See::Ok) { const Verdict w = gate.see(u); if (w.place != Place::Normal) { fail = ruleFail(w); return false; } }
         Page q; if (eyes.read(q) == See::Ok && !q.nodes.empty()) {
             if (!got || q.nodes.size() != p.nodes.size()) since = eyes.ms();
             p = std::move(q); got = true; still = eyes.ms() - since >= kStillMs;
@@ -106,7 +108,7 @@ inline Follow follow(site::Eyes& eyes, Gate& gate, const Job& j, const List& l, 
     f.picked = joinOf(cs, ",", [&](const Cell* c) { return std::to_string(c - l.cells.data() + 1); });
     if (many) { f.done = "됨"; return f; }
     const Cell& c = *cs[0]; if (!parse(c.url).ok) { f.done = "고른 칸에 주소 없음"; return f; }
-    const Verdict v = gate.see(c.url); if (v.place != Place::Normal) { f.done = "가는 곳 규칙: " + v.why; return f; }
+    const Verdict v = gate.see(c.url); if (v.place != Place::Normal) { f.done = ruleFail(v); return f; }
     const long long t0 = eyes.ms(); if (!eyes.open(c.url)) { f.done = "열지 못함"; return f; }
     Page p; std::string fail, note; if (!settle(eyes, gate, t0, capMs, p, fail, note)) { f.done = fail; return f; }
     keep(p); std::string at = p.url; eyes.where(at);
@@ -130,7 +132,7 @@ inline Follow follow(site::Eyes& eyes, Gate& gate, const Job& j, const List& l, 
 // rule: 이 부탁의 답 규칙. 없으면(nullptr) 늘 아니야. 규칙이 둘 이상 후보에 맞으면 묻는 차례의 첫째에 맞아 하고, 맞은 후보를 모두 fitting 에 적는다
 inline Row one(site::Eyes& eyes, Gate& gate, const Job& j, Book& book, const rules::Rule* rule, const Today& t, const std::function<void(const Page&)>& keep, long long capMs = 120000) {
     Row r; r.id = j.id; const long long t0 = eyes.ms();
-    const Verdict v = gate.see(j.url); if (v.place != Place::Normal) { r.fail = "가는 곳 규칙: " + v.why; return r; }
+    const Verdict v = gate.see(j.url); if (v.place != Place::Normal) { r.fail = ruleFail(v); return r; }
     if (!eyes.open(j.url)) { r.fail = "열지 못함"; return r; }
     Page p; if (!settle(eyes, gate, t0, capMs, p, r.fail, r.note)) { r.ms = eyes.ms() - t0; return r; }
     keep(p); r.site = siteOf(parse(p.url).host);

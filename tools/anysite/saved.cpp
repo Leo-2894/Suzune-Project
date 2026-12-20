@@ -37,6 +37,7 @@ static int places(const std::string& listFile, const std::string& judged, const 
         (ok ? in : out) << p.id << (k ? "C" : "L") << "\tedge\t" << p.screen << '\t' << url << "\t-\t-\n";
     }
     std::printf("주소 %d개, 규칙에 걸림 %d, 묻는 곳 허락 밖 %d, 라운드 5 판정 자료 없는 주소 %d(호스트 %zu)\n", n, never, outside, unknown, unknownHosts.size());
+    std::puts("로봇 안내는 보지 않음(실행 때 판정: 시험 도구가 열기 전과 도착한 주소에서 robots.txt 를 받아 본다)");  // B 저장 R2
     return in && out ? 0 : 1;
 }
 
@@ -53,7 +54,7 @@ static int check(const site::Today& t, const std::string& listFile, const std::s
     if (cid == std::string::npos || cfail == std::string::npos || cnote == std::string::npos) { std::puts("result.tsv 에 번호·실패·알림 칸이 없음"); return 2; }
     std::map<std::string, std::pair<std::string, std::string>> run;  // 번호 → 실패, 알림
     for (size_t i = 1; i < rows.size(); ++i) if (rows[i].size() > (std::max)(cfail, cnote)) { auto dash = [](const std::string& s) { return s == "-" ? std::string() : s; }; run[rows[i][cid]] = {dash(rows[i][cfail]), dash(rows[i][cnote])}; }
-    std::printf("번호\t곳\t화면 종류\t목록\t배운 칸\t확인 칸\t겹친 이름\t결과\n"); int use = 0;
+    std::printf("번호\t곳\t화면 종류\t목록\t배운 칸\t확인 칸\t겹친 이름\t결과\t확인 목록\n"); int use = 0;  // 확인 목록: 고르기의 "그 화면의 목록 번호"
     for (const saved::Pair& p : ps) {
         std::string fail, note; site::Page a, b; std::string ta, tb;
         for (const char* k : {"L", "C"}) {
@@ -69,7 +70,7 @@ static int check(const site::Today& t, const std::string& listFile, const std::s
         const bool shape = !fail.empty() || saved::sameShape(a.url, b.url, others);
         const saved::Fit f = fail.empty() ? saved::best(a, b, t, p.screen, only) : saved::Fit{};
         const std::string why = saved::verdict(fail.empty() && ta == tb, fail, note, f, shape); use += why.empty();
-        std::printf("%s\t%s\t%s\t%d\t%zu\t%zu\t%zu\t%s\n", p.id.c_str(), p.place.c_str(), p.screen.c_str(), f.list, f.learned, f.cells, f.same, why.empty() ? "씀" : why.c_str());
+        std::printf("%s\t%s\t%s\t%d\t%zu\t%zu\t%zu\t%s\t%d\n", p.id.c_str(), p.place.c_str(), p.screen.c_str(), f.list, f.learned, f.cells, f.same, why.empty() ? "씀" : why.c_str(), f.seen);
     }
     std::printf("씀 %d / %zu\n", use, ps.size());
     return 0;

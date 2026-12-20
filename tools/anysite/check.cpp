@@ -43,26 +43,41 @@ static bool readText(std::map<std::string, std::string>& a, std::vector<plan::Li
     budget = std::atoi(a["--budget"].c_str()); if (budget < 1 || budget > 120) { std::puts("--budget(1~120)을 확인해."); return false; }
     std::printf("부탁 %zu개, 곳 표 %zu줄, 호출 상한 %d\n", ls.size(), ps.size(), budget); return true;
 }
-// 부탁 문장으로 작업 목록을 만든다(v11 §9). 모델은 gpt-6-luna 하나이고 부탁마다 나누기 1회, 주소 찾기(웹 검색) 1회. 결과는 <out>\plan.tsv(저장 위치에만)
-// shortcut: 다시 돌리면 호출이 겹치므로 plan.tsv 가 있으면 만들지 않는다. 멈춘 시험을 이어 하려면 작업 목록을 읽어 들이는 길을 더한다
-static bool makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::Place>& ps, int budget, const fs::path& out, std::vector<trial::Job>& rows, int& calls) {
-    std::error_code ec; if (fs::exists(out / "plan.tsv", ec)) { std::puts("작업 목록을 이미 만들었어(plan.tsv). 다시 부르지 않아. 새 --out 으로 해."); return false; }
-    site::Book book(out / "recipes.dat"); if (!book.load()) { std::puts("읽는 법 파일을 풀지 못해. 시작하지 않았어."); return false; }
-    chatgpt::WinHttpWeb web; web.timeoutMs = 120000;
-    wchar_t* appdata = nullptr; size_t len = 0; _wdupenv_s(&appdata, &len, L"APPDATA"); const fs::path root = fs::path(appdata ? appdata : L"") / L"Suzune"; free(appdata);
-    chatgpt::Auth auth(web, root / L"chatgpt.dat"); if (auth.state() != chatgpt::Auth::State::Stored) { std::puts("ChatGPT 연결이 없어. 시작하지 않았어."); return false; }
-    chatgpt::Provider gpt(auth, web, PersonaState(), [] { return std::string("gpt-6-luna"); });
-    plan::Model m;
-    m.split = [&](const std::string& text) { const ChatResult r = gpt.decide(ask::kNote, "부탁: " + text); return plan::Reply{r.ok, r.text}; };
-    m.find = [&](const std::string& s, const std::string& q, const std::string& k) { const ChatResult r = gpt.research(plan::kFindNote, "사이트: " + s + "\n찾을 말: " + (q.empty() ? "-" : q) + "\n종류: " + k); return plan::Reply{r.ok, r.text}; };
-    const std::vector<plan::Made> made = plan::make(ls, ps, book, m, today(), budget, calls);
-    std::ofstream f(out / "plan.tsv", std::ios::binary); f << "번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\n";
-    for (const plan::Made& d : made) {
-        f << d.id << '\t' << yes(d.made) << '\t' << (d.why.empty() ? "-" : d.why) << '\t' << d.splits << '\t' << d.finds << '\t' << (d.made ? d.job.screen : "-") << '\t' << (d.made ? d.job.kind : "-") << '\t'
-          << trial::joinOf(d.job.find, "|", [](const std::string& w) { return w; }) << '\t' << (d.made ? d.job.url : "-") << '\n';
-        if (d.made) rows.push_back(d.job);
+// 창이 필요 없는 시작 확인(재생, 소리 읽기, 전원, 화면, 1분 안의 입력 없음). 비면 됨. 작업 목록을 만들기 전과 창을 띄우기 전에 본다(B r3 ⑬)
+static std::string pcReady() {
+    syswin::WinDevices dev; std::vector<smtc::Session> now; const bool media = smtc::sessions(now); const int muted = dev.muted();
+    if (!media || muted < 0 || std::any_of(now.begin(), now.end(), [](const smtc::Session& s) { return s.playing; })) return " 다른 앱이 재생 중이거나 소리 상태를 읽지 못함.";
+    const bool power = plugged(), lit = (g_display >= 0 || watchDisplay()) && g_display == 1, idle = idleMs() >= 60000;
+    return std::string(power ? "" : " 전원이 연결되지 않음.") + (lit ? "" : " 화면이 켜져 있지 않음.") + (idle ? "" : " 1분 안에 입력이 있었음.");
+}
+// 부탁 문장으로 작업 목록을 만든다(v11 §9). 모델은 gpt-6-luna 하나이고 부탁마다 나누기 1회, 주소 찾기(웹 검색) 1회. 결과는 <out>\plan.tsv 와 모델 답 기록 plan-replies.tsv(저장 위치에만)
+// 같은 --out 에 plan.tsv 가 있으면 모델을 부르지 않고 그 기록으로 이어 한다. ready: 시작 확인(--plan-only 는 창을 띄우지 않으므로 늘 됨). 끝 코드 0 이면 됨
+static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::Place>& ps, int budget, const std::string& stamp, const fs::path& out, const std::function<std::string()>& ready, std::vector<trial::Job>& rows, int& calls) {
+    site::Book book(out / "recipes.dat"); if (!book.load()) { std::puts("읽는 법 파일을 풀지 못해. 시작하지 않았어."); return 2; }
+    std::error_code ec; const bool have = fs::exists(out / "plan.tsv", ec), haveReplies = fs::exists(out / plan::kReplies, ec);
+    const std::string planText = have ? slurp(out / "plan.tsv") : std::string(), replies = haveReplies ? slurp(out / plan::kReplies) : std::string();
+    std::optional<chatgpt::WinHttpWeb> web; std::optional<chatgpt::Auth> auth; std::optional<chatgpt::Provider> gpt; plan::Model m;
+    const auto connect = [&]() -> const plan::Model* {  // 새로 만들 때만 연결을 연다
+        web.emplace(); web->timeoutMs = 120000;
+        wchar_t* appdata = nullptr; size_t len = 0; _wdupenv_s(&appdata, &len, L"APPDATA"); const fs::path root = fs::path(appdata ? appdata : L"") / L"Suzune"; free(appdata);
+        auth.emplace(*web, root / L"chatgpt.dat"); if (auth->state() != chatgpt::Auth::State::Stored) return nullptr;
+        gpt.emplace(*auth, *web, PersonaState(), [] { return std::string("gpt-6-luna"); });
+        m.split = [&](const std::string& text) { const ChatResult r = gpt->decide(ask::kNote, "부탁: " + text); return plan::Reply{r.ok, r.text}; };
+        m.find = [&](const std::string& s, const std::string& q, const std::string& k) { const ChatResult r = gpt->research(plan::kFindNote, "사이트: " + s + "\n찾을 말: " + (q.empty() ? "-" : q) + "\n종류: " + k); return plan::Reply{r.ok, r.text}; };
+        return &m;
+    };
+    const site::Today day = today(); const auto t0 = std::chrono::steady_clock::now();
+    const plan::Got g = plan::obtain(ready, have ? &planText : nullptr, haveReplies ? &replies : nullptr, ls, ps, book, connect, day, budget, stamp, calls);
+    const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (!g.ready) { std::printf("시작하지 않았어.%s 모델 호출 0\n", g.why.c_str()); return 3; }
+    if (!g.why.empty()) { std::printf("시작하지 않았어: %s. 모델 호출 %d\n", g.why.c_str(), calls); return 2; }
+    if (!g.resumed) {  // 답 기록을 먼저 쓴다. plan.tsv 만 있고 기록이 없으면 이어 하지 않는다
+        std::ofstream(out / plan::kReplies, std::ios::binary) << plan::repliesOf(g.made, day, budget, stamp);
+        std::ofstream(out / "plan.tsv", std::ios::binary) << plan::tsvOf(g.made);
     }
-    std::printf("작업 %zu개 / 부탁 %zu개, 모델 호출 %d\n", rows.size(), made.size(), calls); return !rows.empty();
+    for (const plan::Made& d : g.made) if (d.made) rows.push_back(d.job);
+    std::printf("작업 %zu개 / 부탁 %zu개, 모델 호출 %d%s, 작업 목록 %.1f초\n", rows.size(), g.made.size(), calls, g.resumed ? "(만든 작업 목록을 이어 함)" : "", sec);
+    return rows.empty() ? 2 : 0;
 }
 
 static int realRun(std::map<std::string, std::string>& args) {
@@ -70,19 +85,25 @@ static int realRun(std::map<std::string, std::string>& args) {
     std::string bad; std::vector<trial::Job> rows; std::set<std::string> ids; int calls = 0, budget = 0; std::vector<plan::Line> ls; std::vector<plan::Place> ps;
     if (args["--text"].empty()) { rows = trial::jobs(slurp(fs::u8path(args["--list"])), bad); ids = idsOf(rows); if (rows.empty()) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; } }
     else { if (outDir.empty() || !readText(args, ls, ps, budget)) return 2; ids = idsOf(ls); }  // 답 규칙은 부탁 번호로 본다
+    const bool planOnly = args.count("--plan-only") != 0;  // 작업 목록만 만들고 창을 띄우지 않는다. 같은 --out 으로 --run 하면 호출 0으로 이어 한다
+    if (planOnly && args["--text"].empty()) { std::puts("--plan-only 는 --text 와 함께 써."); return 2; }
     // 처음 한 번 묻는 곳은 묻는 곳 목록(--asks)의 허락 칸이 "예"인 사이트만 연다. 없으면 묻는 곳은 하나도 열지 않는다
     const std::set<std::string> allowed = askFile.empty() ? std::set<std::string>{} : trial::allowedSites(slurp(fs::u8path(askFile)), bad);
     if (!askFile.empty() && !bad.empty()) { std::printf("묻는 곳 목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
     std::map<std::string, rules::Rule> rule; if (!loadRules(rulesFile, noRules, rule, ids)) return 2;
     int hh = -1, mm = -1; std::time_t end = 0;
     if (sscanf_s(until.c_str(), "%d:%d", &hh, &mm) == 2 && hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); l.tm_hour = hh; l.tm_min = mm; l.tm_sec = 0; end = std::mktime(&l); if (end <= n) end += 86400; if (end - n > 3 * 3600) end = 0; }
-    if (!end || outDir.empty()) { std::puts("--until(3시간 안), --out 을 확인해."); return 2; }
-    if (!args["--text"].empty()) { std::error_code ec0; fs::create_directories(fs::u8path(outDir), ec0); if (!makePlan(ls, ps, budget, fs::u8path(outDir), rows, calls)) return 2; }  // 모델 호출은 창을 띄우기 전에 끝낸다
+    if ((!end && !planOnly) || outDir.empty()) { std::puts("--until(3시간 안), --out 을 확인해."); return 2; }
+    if (!args["--text"].empty()) {  // 모델 호출은 시작 확인 뒤, 창을 띄우기 전에 끝낸다
+        std::error_code ec0; fs::create_directories(fs::u8path(outDir), ec0);
+        const std::string stamp = hex(chatgpt::sha256(slurp(fs::u8path(args["--text"])))) + "/" + hex(chatgpt::sha256(args["--sites"].empty() ? std::string() : slurp(fs::u8path(args["--sites"]))));
+        const auto ready = planOnly ? std::function<std::string()>([] { return std::string(); }) : std::function<std::string()>(pcReady);
+        if (const int c = makePlan(ls, ps, budget, stamp, fs::u8path(outDir), ready, rows, calls)) return c;
+        if (planOnly) return 0;
+    }
     const fs::path out = fs::u8path(outDir); std::error_code ec; fs::create_directories(out / "pages", ec); g_muteNote = out / "muted-by-check.txt";
-    syswin::WinDevices dev; const int muted = dev.muted(); std::vector<smtc::Session> now; const bool media = smtc::sessions(now);
-    if (!media || muted < 0 || std::any_of(now.begin(), now.end(), [](const smtc::Session& s) { return s.playing; })) { std::puts("다른 앱이 재생 중이거나 소리 상태를 읽지 못해. 시작하지 않았어."); return 3; }
-    const bool power = plugged(), lit = watchDisplay() && g_display == 1, idle = idleMs() >= 60000;
-    if (!power || !lit || !idle) { std::printf("시작하지 않았어.%s%s%s\n", power ? "" : " 전원이 연결되지 않음.", lit ? "" : " 화면이 켜져 있지 않음.", idle ? "" : " 1분 안에 입력이 있었음."); return 3; }
+    if (const std::string why = pcReady(); !why.empty()) { std::printf("시작하지 않았어.%s\n", why.c_str()); return 3; }  // 작업 목록을 만드는 동안 바뀌었을 수 있어 다시 본다
+    syswin::WinDevices dev; const int muted = dev.muted();
     SetConsoleCtrlHandler(onCtrl, TRUE);
     if (!muted) { if (!(std::ofstream(g_muteNote) << "1" << std::flush)) return 3; g_unmute = true; dev.setMuted(true); if (dev.muted() != 1) { std::puts("음소거하지 못해. 시작하지 않았어."); restoreMute(); return 3; } }
     struct Unmute { ~Unmute() { restoreMute(); } } unmute;
