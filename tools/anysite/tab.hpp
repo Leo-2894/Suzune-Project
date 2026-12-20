@@ -74,21 +74,6 @@ inline bool innerHost(const Url& u) {
     if (list) freeaddrinfo(list);
     WSACleanup(); return in;
 }
-// robots.txt. 다른 곳으로 보내면 5번까지 따라간다(RFC 9309 2.3.1.2). 없거나 읽지 못하면 빈 글
-inline std::string fetchRobots(const Url& from, const std::function<bool(const Url&)>& inner) {
-    Url u = from; u.path = "/robots.txt";
-    for (int i = 0; i < 6; ++i) {
-        if (inner(u)) return {};
-        WinHttpTransport::Target t; t.host = pcwin::wide(u.host); t.port = static_cast<INTERNET_PORT>(u.port); t.path = pcwin::wide(u.path); t.secure = u.scheme == "https"; t.timeoutMs = 8000;
-        const HttpResponse r = WinHttpTransport(t).request(L"GET", "", "");
-        if (r.status == 200) return r.body;
-        if (r.status < 300 || r.status >= 400 || r.location.empty()) return {};
-        const std::string to = r.location[0] == '/' ? u.scheme + "://" + u.host + ":" + std::to_string(u.port) + r.location : r.location;
-        if (!(u = parse(to)).ok) return {};
-    }
-    return {};
-}
-
 class WinTab : public Eyes {
 public:
     std::function<bool(const std::string& url)> openWith;                  // 새 탭으로 연다

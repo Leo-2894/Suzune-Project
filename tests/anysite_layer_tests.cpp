@@ -374,6 +374,15 @@ static void trialAsk() {
     Gate user; user.robotsOf = [](const Url&) { return std::string("User-agent: Claude-User\nDisallow: /s\n"); };
     const trial::Row d1 = trial::one(tab, star, js[0], book, nullptr, kDay, [](const Page&) {}), d2 = trial::one(tab, user, js[0], book, nullptr, kDay, [](const Page&) {});
     check(d1.fail == "가는 곳 규칙: 로봇 안내(처음 한 번 묻기)" && d2.fail == "가는 곳 규칙: 로봇 안내(열기만)" && tab.opened == 1, "* 만 막음은 처음 한 번 묻기, Claude-User 를 막음은 열기만으로 실패 글이 다름");
+    // v13 §5-2 받지 못했을 때: 5xx·망 오류(robotsOf 가 nullopt)면 사이트 전체를 거절로 보고 열기만. 기억하지 않아 다음 부탁에서 다시 읽는다
+    bool down = true; int read = 0; Gate flaky; flaky.robotsOf = [&](const Url&) -> std::optional<std::string> { ++read; if (down) return std::nullopt; return std::string("User-agent: *\nAllow: /\n"); };
+    const trial::Row e1 = trial::one(tab, flaky, js[0], book, nullptr, kDay, [](const Page&) {});
+    check(e1.fail == "가는 곳 규칙: 로봇 안내(받지 못함)" && e1.said == "사이트 안내를 읽지 못해서 열어 주기까지만 할게." && tab.opened == 1, "robots.txt 를 받지 못하면 열기만: 실패 글은 R1 둘과 다르고, 명세의 말을 함");
+    check(flaky.see("https://www.blue.example/a").why == "로봇 안내(받지 못함)" && read == 2, "받지 못함은 기억하지 않음: 다시 보면 다시 읽음");
+    down = false; const trial::Row e2 = trial::one(tab, flaky, js[0], book, nullptr, kDay, [](const Page&) {});
+    check(e2.fail.empty() && e2.said.find("사이트 안내") == std::string::npos && tab.opened == 2 && read == 3, "받지 못한 뒤 다음 부탁에서 200 이 오면 그 글로 판정해 연다");
+    Gate empty; empty.robotsOf = [](const Url&) { return std::string(); };
+    check(empty.see("https://www.blue.example/a").place == Place::Normal, "빈 글(4xx: 파일 없음)은 지금처럼 거절로 보지 않음");
     std::error_code ec; std::filesystem::remove(file, ec);
 }
 

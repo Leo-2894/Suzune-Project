@@ -14,6 +14,7 @@
 #pragma pop_macro("near")
 #include "guard.hpp"
 #include "tab.hpp"
+#include "robotsplace.hpp"  // 가는 곳 판정의 robots.txt 는 anysite_meta --robots 와 같은 받기(fetch.hpp Robots)
 
 static guard::Windows g_windows;
 static BOOL WINAPI onClose(DWORD e) { if (e != CTRL_C_EVENT && e != CTRL_BREAK_EVENT) g_windows.restore(); return FALSE; }  // 도구의 창을 닫아도 되돌린다
@@ -116,7 +117,7 @@ static int realRun(std::map<std::string, std::string>& args) {
         const std::wstring exe = browserExe(j.browser); if (exe.empty()) { halted = j.browser + " 없음"; break; }
         desk.front(); Browser b(exe, 500 + ++no); struct Uncut { guard::InputWatch& w; ~Uncut() { w.cut({}); } } uncut{watch}; watch.cut([&b] { killWindows(b); });
         site::WinTab t; t.openWith = [&](const std::string& u) { return !watch.tripped() && dev.muted() == 1 && b.open(u); }; t.halt = [&] { return watch.tripped() || g_stop; }; t.mine = [&](HWND h) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); return b.mine(pid); };
-        site::Gate gate; gate.agreed = allowed; gate.inner = site::innerHost; gate.robotsOf = [](const site::Url& u) { return site::fetchRobots(u, site::innerHost); };
+        web::RobotsBoth judge{web::Policy()}; site::Gate& gate = judge.gate; gate.agreed = allowed; gate.inner = site::innerHost;  // 부탁마다 새로: 받지 못함은 물론 받은 글도 다음 부탁에 넘기지 않는다
         int page = 0; auto keep = [&](const site::Page& p) {  // 화면은 저장 위치에만 둔다(규칙 9)
             std::ofstream f(out / "pages" / fs::u8path(j.id + "-" + std::to_string(++page) + ".txt"), std::ios::binary); f << p.url << '\n' << p.title << "\n[요소]\n";
             for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << x.click << '\t' << x.y << '\n'; }

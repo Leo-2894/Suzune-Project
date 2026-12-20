@@ -132,7 +132,7 @@ inline Follow follow(site::Eyes& eyes, Gate& gate, const Job& j, const List& l, 
 // rule: 이 부탁의 답 규칙. 없으면(nullptr) 늘 아니야. 규칙이 둘 이상 후보에 맞으면 묻는 차례의 첫째에 맞아 하고, 맞은 후보를 모두 fitting 에 적는다
 inline Row one(site::Eyes& eyes, Gate& gate, const Job& j, Book& book, const rules::Rule* rule, const Today& t, const std::function<void(const Page&)>& keep, long long capMs = 120000) {
     Row r; r.id = j.id; const long long t0 = eyes.ms();
-    const Verdict v = gate.see(j.url); if (v.place != Place::Normal) { r.fail = ruleFail(v); return r; }
+    const Verdict v = gate.see(j.url); if (v.place != Place::Normal) { r.fail = ruleFail(v); if (v.why == kRobotsUnread) r.said = kRobotsUnreadSay; return r; }
     if (!eyes.open(j.url)) { r.fail = "열지 못함"; return r; }
     Page p; if (!settle(eyes, gate, t0, capMs, p, r.fail, r.note)) { r.ms = eyes.ms() - t0; return r; }
     keep(p); r.site = siteOf(parse(p.url).host);

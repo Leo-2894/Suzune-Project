@@ -14,10 +14,9 @@ class RobotsBoth {
 public:
     site::Gate gate;  // 시험은 inner 를 바꿔 가짜 서버를 쓴다
     explicit RobotsBoth(Policy p) : p_(std::move(p)) {
-        gate.robotsOf = [this](const site::Url& s) {
-            Url u; if (!parseUrl(s.scheme + "://" + s.host + ":" + std::to_string(s.port) + "/", u)) return std::string();
-            robots_.allows(u, p_, Clock::now() + std::chrono::milliseconds(p_.pageMs));
-            return robots_.text(u);
+        gate.robotsOf = [this](const site::Url& s) -> std::optional<std::string> {
+            Url u; if (!parseUrl(s.scheme + "://" + s.host + ":" + std::to_string(s.port) + "/", u)) return std::nullopt;
+            return robots_.read(u, p_, Clock::now() + std::chrono::milliseconds(p_.pageMs));
         };
     }
     RobotsBoth(const RobotsBoth&) = delete;

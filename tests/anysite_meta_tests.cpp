@@ -258,7 +258,7 @@ static void pages() {
 static void places() {
     std::string robotsTxt; int robotsCode = 200;
     Fake f([&](const std::string& path) -> Fake::Resp {
-        if (path == "/robots.txt") return robotsCode == 200 ? ok(robotsTxt) : status(robotsCode);
+        if (path == "/robots.txt") return robotsCode == 200 ? ok(robotsTxt) : robotsCode == 0 ? Fake::Resp{""} : status(robotsCode);  // 0: 답 없이 끊음(망 오류)
         return ok(kPage);
     });
     web::Policy p; p.internal = [](const std::string& ip) { return ip != "127.0.0.1" && web::internalIp(ip); };
@@ -278,6 +278,18 @@ static void places() {
     b = both("/a"); SAME(b.fetch, ""); SAME(word(b), "그냥 됨");
     b = both("/private/1"); SAME(b.fetch, "robots.txt가 막음"); SAME(word(b), "처음 한 번 묻기");
     robotsCode = 404; b = both("/a"); SAME(b.fetch, ""); SAME(word(b), "그냥 됨");
+    // v13 §5-2 받지 못했을 때(RFC 9309 2.3.1.4): 5xx·망 오류는 사이트 전체 거절로 보고 열기만. 4xx(403 포함)는 지금처럼
+    robotsCode = 403; b = both("/a"); SAME(b.fetch, ""); SAME(word(b), "그냥 됨");
+    robotsCode = 500; b = both("/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)"); SAME(b.fetch, "가는 곳 규칙: 로봇 안내(받지 못함)");
+    robotsCode = 503; b = both("/a"); SAME(word(b), "열기만");
+    robotsCode = 0; b = both("/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)");
+    // 받지 못함은 기억하지 않는다: 같은 판정기로 다시 보면 다시 받고, 200 이 오면 그 글로 판정한다. 1겹 받기도 그때마다 다시 받는다
+    { robotsCode = 500; robotsTxt = "User-agent: *\nDisallow: /private\n"; web::RobotsBoth one(p); one.gate.inner = [](const site::Url&) { return false; };
+      const int before = f.count("/robots.txt"); SAME(web::placeWord(one.judge(f.base() + "/a").place.place), std::string("열기만"));
+      SAME(web::placeWord(one.judge(f.base() + "/a").place.place), std::string("열기만")); CHECK(f.count("/robots.txt") == before + 2);
+      web::Robots r; web::Url u; web::parseUrl(f.base() + "/a", u); SAME(r.allows(u, p, web::Clock::now() + std::chrono::seconds(5)), "robots.txt가 막음");
+      robotsCode = 200; SAME(r.allows(u, p, web::Clock::now() + std::chrono::seconds(5)), "");
+      SAME(web::placeWord(one.judge(f.base() + "/a").place.place), std::string("그냥 됨")); SAME(web::placeWord(one.judge(f.base() + "/private/1").place.place), std::string("처음 한 번 묻기")); }
     // robots.txt 는 한 주소에 한 번만 받는다(두 판정이 같은 글을 본다)
     robotsCode = 200; robotsTxt = "User-agent: GPTBot\nDisallow: /\n";
     { const int before = f.count("/robots.txt"); web::RobotsBoth one(p); one.gate.inner = [](const site::Url&) { return false; };

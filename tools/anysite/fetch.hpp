@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include "../../src/chatgpt.hpp"
 #include "../../src/docs.hpp"
@@ -226,32 +227,26 @@ using Before = std::function<std::string(const Url&)>;  // 받기 전에 주소�
 inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots, const Before& before = {});
 class Robots {
 public:
-    // 막은 까닭. 비면 읽어도 된다. state: 0 다 됨, 1 규칙대로, 2 다 막음(받지 못함: RFC 9309 의 "닿지 않음")
-    std::string allows(const Url& u, const Policy& p, Clock::time_point end) {
+    // 그 곳의 robots.txt 글. 2xx 는 그 글, 4xx(없음)는 빈 글. 그 밖(5xx·망 오류·넘겨주기 실패)은 받지 못함(nullopt, RFC 9309 의 "닿지 않음")
+    // 받지 못함은 기억하지 않고 다음에 다시 받는다(v13 §5-2). 가는 곳 판정(safe.hpp Gate)도 이 글을 쓴다(robotsplace.hpp, 0-2 시험 도구)
+    std::optional<std::string> read(const Url& u, const Policy& p, Clock::time_point end) {
         const std::string o = origin(u);
-        { std::lock_guard<std::mutex> lk(m_); if (const auto it = seen_.find(o); it != seen_.end()) return decide(it->second, u.path); }
+        { std::lock_guard<std::mutex> lk(m_); if (const auto it = seen_.find(o); it != seen_.end()) return it->second; }
         const Got g = follow(o + "/robots.txt", p, end, p.maxRobotsBytes, nullptr);
-        Entry e;
-        if (g.why.empty() && g.r.err == HttpResponse::Err::None && g.r.status >= 200 && g.r.status < 300) { e.state = 1; e.txt = g.r.body; }
-        else if (g.why.empty() && g.r.err == HttpResponse::Err::None && g.r.status >= 400 && g.r.status < 500) e.state = 0;
-        else e.state = 2;
+        const bool got = g.why.empty() && g.r.err == HttpResponse::Err::None;
+        if (!got || ((g.r.status < 200 || g.r.status >= 300) && (g.r.status < 400 || g.r.status >= 500))) return std::nullopt;
         std::lock_guard<std::mutex> lk(m_);
-        return decide(seen_.emplace(o, e).first->second, u.path);
+        return seen_.emplace(o, g.r.status < 300 ? g.r.body : std::string()).first->second;
     }
-    // allows 가 받아 둔 robots.txt 글. 받지 못했거나 4xx 였으면 빈 글
-    std::string text(const Url& u) {
-        std::lock_guard<std::mutex> lk(m_);
-        const auto it = seen_.find(origin(u));
-        return it != seen_.end() && it->second.state == 1 ? it->second.txt : std::string();
-    }
-private:
-    struct Entry { int state = 0; std::string txt; };
-    static std::string decide(const Entry& e, const std::string& path) {
-        if (e.state == 2 || (e.state == 1 && !robotsAllow(e.txt, path))) return "robots.txt가 막음";
-        if (e.state == 1 && aiUserRefused(e.txt, path)) return "robots.txt가 AI 비서를 막음";
+    // 막은 까닭. 비면 읽어도 된다. 받지 못했으면 다 막음
+    std::string allows(const Url& u, const Policy& p, Clock::time_point end) {
+        const std::optional<std::string> t = read(u, p, end);
+        if (!t || !robotsAllow(*t, u.path)) return "robots.txt가 막음";
+        if (aiUserRefused(*t, u.path)) return "robots.txt가 AI 비서를 막음";
         return "";
     }
-    std::mutex m_; std::map<std::string, Entry> seen_;
+private:
+    std::mutex m_; std::map<std::string, std::string> seen_;
 };
 inline Got follow(std::string url, const Policy& p, Clock::time_point end, size_t maxBytes, Robots* robots, const Before& before) {
     Got g;

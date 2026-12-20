@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <utility>
 #include "site.hpp"
@@ -86,11 +87,14 @@ inline Robots robots(const std::string& text, const std::string& path) {
 }
 
 enum class Place { Normal, Ask, OpenOnly, Never };
+// v13 §5-2 받지 못했을 때: robots.txt 를 5xx·망 오류로 받지 못하면 사이트 전체를 거절로 보고 열기만 한다(RFC 9309 2.3.1.4). 판정 까닭과 앱이 하는 말
+constexpr const char* kRobotsUnread = "로봇 안내(받지 못함)";
+constexpr const char* kRobotsUnreadSay = "사이트 안내를 읽지 못해서 열어 주기까지만 할게.";
 struct Verdict { Place place = Place::Normal; std::string why; };
 // 주소 하나를 §5-2 로 본다. 로봇 안내를 읽으러 가기 전에 다른 규칙을 먼저 본다
 class Gate {
 public:
-    std::function<std::string(const Url&)> robotsOf = [](const Url&) { return std::string(); };  // 그 호스트의 robots.txt. 읽지 못하면 빈 글이고 거절로 보지 않는다
+    std::function<std::optional<std::string>(const Url&)> robotsOf = [](const Url&) { return std::string(); };  // 그 호스트의 robots.txt. 4xx(없음)는 빈 글이고 거절로 보지 않는다. 5xx·망 오류는 nullopt
     std::function<bool(const Url&)> inner = [](const Url& u) { return innerName(u.host); };      // 내부망인가. tab.hpp 는 이름을 푼 주소도 본다
     std::set<std::string> agreed;  // 사용자가 "그래도 해"라고 한 사이트(siteOf)
     Verdict see(const std::string& url) {
@@ -99,7 +103,11 @@ public:
         for (const auto& o : openOnly()) if (under(u.host, o.host)) return {Place::OpenOnly, o.why};
         const std::string key = u.scheme + "://" + u.host + ":" + std::to_string(u.port);
         auto it = seen_.find(key);
-        if (it == seen_.end()) { const bool in = inner(u); it = seen_.emplace(key, std::make_pair(in, in ? std::string() : robotsOf(u))).first; }  // shortcut: 한 번 실행하는 동안만 기억한다, 하루 기억은 순서 1에서
+        if (it == seen_.end()) {  // shortcut: 한 번 실행하는 동안만 기억한다, 하루 기억은 순서 1에서
+            const bool in = inner(u); const std::optional<std::string> txt = in ? std::optional<std::string>(std::string()) : robotsOf(u);
+            if (!txt) return {Place::OpenOnly, kRobotsUnread};  // 받지 못함은 기억하지 않는다. 다음에 다시 읽는다(v13)
+            it = seen_.emplace(key, std::make_pair(in, *txt)).first;
+        }
         if (it->second.first) return {Place::Never, "내부망 주소"};
         const Robots r = robots(it->second.second, u.path);
         if (r == Robots::OpenOnly) return {Place::OpenOnly, "로봇 안내"};
