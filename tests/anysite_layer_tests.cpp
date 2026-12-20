@@ -52,6 +52,23 @@ static void recipeRead() {
     check(gone.changed && gone.list.cells.empty(), "칸을 하나도 못 찾으면 모양 바뀜");
 }
 
+// 이름이 그림 링크에도 있는 칸과 글 링크에만 있는 칸이 섞여도 이름 자리를 배운다(v9, 저장 화면에서 이름 자리가 반씩 나뉘던 꼴)
+static Page twoNames(const std::string& tag) {
+    Draw d; const int list = d.add(d.add(-1, Kind::Other, "", "", "main"), Kind::Other, "", "", "list");
+    for (int i = 0; i < 6; ++i) {
+        const int c = d.add(list, Kind::Item); const std::string n = tag + " 쥐 " + std::to_string(i + 1) + "호";
+        const int img = d.add(c, Kind::Link, i < 3 ? n : n + " 영상 보기", "https://shop.example/m/" + std::to_string(i)); d.add(img, Kind::Other, n, "", "img");
+        d.link(c, n, "/m/" + std::to_string(i)); d.text(c, std::to_string(i + 1) + ",900원");
+    }
+    return d.p;
+}
+static void recipeTwoNames() {
+    const Page p = twoNames("푸른"); List l;
+    for (size_t i = 0; i < p.nodes.size(); ++i) if (p.nodes[i].kind == Kind::Item) { Cell c; c.node = static_cast<int>(i); c.name = "푸른 쥐 " + std::to_string(l.cells.size() + 1) + "호"; l.cells.push_back(c); }
+    const Recipe r = learn(p, l, "shop.example", "검색 결과"); const Read2 next = readWith(twoNames("붉은"), r, kDay);
+    check(!r.name.empty() && !next.changed && next.list.cells.size() == 6 && next.list.cells[4].name == "붉은 쥐 5호", "이름이 두 자리에 있는 칸이 섞여도 이름 자리를 배움");
+}
+
 // 옆에 같은 꼴의 다른 목록이 있어도 섞지 않는다: 날짜는 가격 자리에 들지 않는다. 가격이 "9,901"과 "원"으로 나뉜 화면도 배운다
 static Page board(const std::string& tag);
 static void recipeSide() {
@@ -248,6 +265,7 @@ static void prefixScreen() {
 int main() {
     prefixScreen();
     recipeRead();
+    recipeTwoNames();
     recipeSide();
     recipeStore();
     confirmFlow();

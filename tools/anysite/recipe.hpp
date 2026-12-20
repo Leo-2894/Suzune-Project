@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include "list.hpp"  // windows.h 의 near 매크로보다 먼저
 #include "../../src/memory.hpp"
@@ -63,7 +64,9 @@ inline Recipe learn(const Page& p, const List& l, const std::string& site, const
     for (const Cell& c : l.cells) {
         if (c.node < 0 || static_cast<size_t>(c.node) >= p.nodes.size()) continue;
         ++at[ps[static_cast<size_t>(c.node)]];
-        for (int i = c.node; i < end[static_cast<size_t>(c.node)]; ++i) if (p.at(i).shown && clean(p.at(i).name) == c.name) { ++name[place(p, ps, c.node, i, false)]; break; }
+        // 이름이 그림 링크와 글 링크 둘에 있는 칸도 있다: 칸마다 이름이 있는 자리를 모두 한 표씩 세어 가장 많은 칸에 있는 자리를 고른다
+        std::set<std::string> here; for (int i = c.node; i < end[static_cast<size_t>(c.node)]; ++i) if (p.at(i).shown && clean(p.at(i).name) == c.name) here.insert(place(p, ps, c.node, i, false));
+        for (const std::string& h : here) ++name[h];
         for (const Value& v : c.values) {  // 값이 "9,901"+"원"처럼 나뉘어 있으면 앞의 수가 든 글을 자리로 본다
             static const std::regex lead("[0-9][0-9,.]*"); std::smatch m; const std::string first = std::regex_search(v.text, m, lead) ? m.str() : v.text;
             for (const std::string& want : {v.text, first}) {
