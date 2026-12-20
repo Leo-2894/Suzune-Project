@@ -24,10 +24,12 @@ inline std::vector<Pair> pairs(const std::string& tsv, std::string& bad) {
 struct Fit { int list = -1; size_t learned = 0, cells = 0, same = 0; };
 inline bool fresh(const Fit& f) { return f.cells > 0 && f.same * 2 <= f.learned; }  // 겹침이 절반 이하여야 같은 내용을 두 번 저장한 것이 아니다
 // 배울 화면의 목록마다 읽는 법을 배워(anysite_recipes 와 같은 learn·readWith) 확인 화면을 읽는다.
-// 쓸 수 있는 목록(fresh) 가운데 확인 칸이 가장 많은 것. 없으면 확인 칸이 가장 많은 것을 돌려 왜 안 되는지 보이게 한다
-inline Fit best(const site::Page& a, const site::Page& b, const site::Today& t, const std::string& screen) {
+// 쓸 수 있는 목록(fresh) 가운데 확인 칸이 가장 많은 것. 없으면 확인 칸이 가장 많은 것을 돌려 왜 안 되는지 보이게 한다.
+// only: A가 고른 그 화면 종류의 본 목록 번호(readLists 차례). 주면 그 목록만 본다(B 권함 1: 곁 목록이 대신 뽑혀 씀이 되지 않게)
+inline Fit best(const site::Page& a, const site::Page& b, const site::Today& t, const std::string& screen, int only = -1) {
     Fit top; const auto ls = site::readLists(a, t); const std::string host = site::siteOf(site::parse(a.url).host);
     for (size_t i = 0; i < ls.size(); ++i) {
+        if (only >= 0 && static_cast<int>(i) != only) continue;
         const site::Recipe r = site::learn(a, ls[i], host, screen); if (r.path.empty() || r.name.empty()) continue;
         const site::Read2 got = site::readWith(b, r, t); if (got.changed) continue;
         std::set<std::string> mine; for (const site::Cell& c : ls[i].cells) mine.insert(c.name);
@@ -36,11 +38,17 @@ inline Fit best(const site::Page& a, const site::Page& b, const site::Today& t, 
     }
     return top;
 }
-// 저장한 두 화면을 쓸지. 빈 글이면 쓴다. fail·note 는 시험 도구 result.tsv 의 실패·알림 칸("-"는 빈 것으로 넘긴다)
-inline std::string verdict(bool sameBytes, const std::string& fail, const std::string& note, const Fit& f) {
+// ⑩ 확인 화면이 같은 화면 종류인가: 확인 화면 도착 주소가 배울 화면 도착 주소의 꼴에 맞고(fits ≥ 0), 저장 목록의 다른 화면 종류 꼴(others: 그 배울 화면 도착 주소)이 더 잘 맞지 않는다
+inline bool sameShape(const std::string& learned, const std::string& checked, const std::vector<std::string>& others) {
+    const int mine = site::recipe::fits(site::recipe::shapeOf(learned), checked); if (mine < 0) return false;
+    return std::none_of(others.begin(), others.end(), [&](const std::string& o) { return site::recipe::fits(site::recipe::shapeOf(o), checked) > mine; });
+}
+// 저장한 두 화면을 쓸지. 빈 글이면 쓴다. fail·note 는 시험 도구 result.tsv 의 실패·알림 칸("-"는 빈 것으로 넘긴다). shape: sameShape
+inline std::string verdict(bool sameBytes, const std::string& fail, const std::string& note, const Fit& f, bool shape = true) {
     if (!fail.empty()) return "저장 안 됨: " + fail;
     if (sameBytes) return "두 화면 파일이 같음(sha256 같음)";
     if (!note.empty()) return note;
+    if (!shape) return "확인 화면의 주소 꼴이 다름";
     if (f.list < 0 || f.cells == 0) return "확인 화면에서 칸 0";
     if (!fresh(f)) return "배운 목록과 확인 화면의 칸 이름이 절반 넘게 겹침";
     return "";

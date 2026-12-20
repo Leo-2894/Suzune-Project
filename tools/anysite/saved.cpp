@@ -24,25 +24,30 @@ static int places(const std::string& listFile, const std::string& judged, const 
     if (host.empty() || allowed.empty()) { std::puts("라운드 5 목록이나 묻는 곳 목록을 읽지 못함"); return 2; }
     site::Gate gate;  // robotsOf 는 빈 글(받지 않음), inner 는 이름으로만 본다: 망 0
     std::ofstream in(std::filesystem::u8path(inFile), std::ios::binary), out(std::filesystem::u8path(outFile), std::ios::binary);
-    std::printf("번호\t주소\t규칙 판정\t라운드 5 같은 호스트\t묻는 곳 허락\n"); int n = 0, never = 0, outside = 0, unknown = 0;
+    std::printf("번호\t주소\t규칙 판정\t라운드 5 같은 호스트\t묻는 곳 허락\n"); int n = 0, never = 0, outside = 0, unknown = 0; std::set<std::string> unknownHosts;
     for (const saved::Pair& p : ps) for (int k = 0; k < 2; ++k) {
         const std::string& url = k ? p.check : p.learn; const char* which = k ? "확인" : "배우기";
         const site::Verdict v = gate.see(url); const site::Url u = site::parse(url); const auto h = host.find(u.host);
         const bool ask = askSite.count(site::siteOf(u.host)) != 0, ok = !ask || allowed.count(url);
         const char* place = v.place == site::Place::Normal ? "그냥 됨" : v.place == site::Place::Ask ? "처음 한 번 묻기" : v.place == site::Place::OpenOnly ? "열기만" : "가지 않음";
         std::printf("%s\t%s\t%s%s%s\t%s\t%s\n", p.id.c_str(), which, place, v.why.empty() ? "" : ": ", v.why.c_str(), h == host.end() ? "자료 없음" : h->second.c_str(), ask ? (ok ? "허락 안" : "허락 밖") : "-");
-        ++n; unknown += h == host.end();
+        ++n; if (h == host.end()) { ++unknown; unknownHosts.insert(u.host); }
         if (v.place != site::Place::Normal) { ++never; continue; }  // 열기만·가지 않음은 저장하지 않는다
         if (!ok) ++outside;
         (ok ? in : out) << p.id << (k ? "C" : "L") << "\tedge\t" << p.screen << '\t' << url << "\t-\t-\n";
     }
-    std::printf("주소 %d개, 규칙에 걸림 %d, 묻는 곳 허락 밖 %d, 라운드 5 판정 자료 없는 호스트 %d\n", n, never, outside, unknown);
+    std::printf("주소 %d개, 규칙에 걸림 %d, 묻는 곳 허락 밖 %d, 라운드 5 판정 자료 없는 주소 %d(호스트 %zu)\n", n, never, outside, unknown, unknownHosts.size());
     return in && out ? 0 : 1;
 }
 
-// 저장 뒤: 두 화면 파일이 다름, 알림 없음, 확인 칸이 0이 아님, 배운 목록과 칸 이름 겹침이 절반 이하
-static int check(const site::Today& t, const std::string& listFile, const std::string& dir) {
+static std::string firstLine(const std::string& s) { std::string l = s.substr(0, s.find('\n')); if (!l.empty() && l.back() == '\r') l.pop_back(); return l; }
+// 저장 뒤: 두 화면 파일이 다름, 알림 없음, 확인 화면의 주소 꼴이 같은 화면 종류(⑩), 확인 칸이 0이 아님, 배운 목록과 칸 이름 겹침이 절반 이하.
+// chooseFile(없어도 됨): anysite_recipes 의 고르기.tsv. "<번호>L-1.txt" 줄이 있으면 그 목록 번호만 본다(B 권함 1)
+static int check(const site::Today& t, const std::string& listFile, const std::string& dir, const std::string& chooseFile) {
     std::string bad; const auto ps = saved::pairs(slurp(listFile), bad); if (ps.empty()) { std::printf("저장 목록이 틀림: %s\n", bad.c_str()); return 2; }
+    std::map<std::string, int> chosen; if (!chooseFile.empty()) { const auto c = table(slurp(chooseFile)); if (c.empty()) { std::puts("고르기 파일을 읽지 못함"); return 2; } for (const auto& r : c) if (r.size() > 2 && r[0][0] != '#') chosen[r[0]] = std::atoi(r[2].c_str()); }
+    std::map<std::string, std::string> landed;  // 번호 → 배울 화면 도착 주소(화면 파일 첫 줄, 없으면 목록의 배우기 주소)
+    for (const saved::Pair& p : ps) { const std::string l = firstLine(slurp(dir + "/pages/" + p.id + "L-1.txt")); landed[p.id] = site::parse(l).ok ? l : p.learn; }
     const auto rows = table(slurp(dir + "/result.tsv")); if (rows.empty()) { std::puts("result.tsv 를 읽지 못함"); return 2; }
     const size_t cid = col(rows[0], "번호"), cfail = col(rows[0], "실패"), cnote = col(rows[0], "알림");
     if (cid == std::string::npos || cfail == std::string::npos || cnote == std::string::npos) { std::puts("result.tsv 에 번호·실패·알림 칸이 없음"); return 2; }
@@ -59,8 +64,11 @@ static int check(const site::Today& t, const std::string& listFile, const std::s
             ta = slurp(dir + "/pages/" + p.id + "L-1.txt"); tb = slurp(dir + "/pages/" + p.id + "C-1.txt");
             std::istringstream ia(ta), ib(tb); if (!prefix::load(ia, a) || !prefix::load(ib, b)) fail = "화면 파일을 읽지 못함";
         }
-        const saved::Fit f = fail.empty() ? saved::best(a, b, t, p.screen) : saved::Fit{};
-        const std::string why = saved::verdict(fail.empty() && ta == tb, fail, note, f); use += why.empty();
+        const auto pick = chosen.find(p.id + "L-1.txt"); const int only = pick == chosen.end() ? -1 : pick->second;
+        std::vector<std::string> others; for (const saved::Pair& o : ps) if (o.id != p.id) others.push_back(landed[o.id]);
+        const bool shape = !fail.empty() || saved::sameShape(a.url, b.url, others);
+        const saved::Fit f = fail.empty() ? saved::best(a, b, t, p.screen, only) : saved::Fit{};
+        const std::string why = saved::verdict(fail.empty() && ta == tb, fail, note, f, shape); use += why.empty();
         std::printf("%s\t%s\t%s\t%d\t%zu\t%zu\t%zu\t%s\n", p.id.c_str(), p.place.c_str(), p.screen.c_str(), f.list, f.learned, f.cells, f.same, why.empty() ? "씀" : why.c_str());
     }
     std::printf("씀 %d / %zu\n", use, ps.size());
@@ -69,7 +77,7 @@ static int check(const site::Today& t, const std::string& listFile, const std::s
 
 int main(int n, char** a) {
     if (n == 7 && std::string(a[1]) == "--places") return places(a[2], a[3], a[4], a[5], a[6]);
-    site::Today t; if (n == 5 && std::string(a[1]) == "--check" && std::sscanf(a[2], "%d-%d-%d", &t.y, &t.m, &t.d) == 3) return check(t, a[3], a[4]);
-    std::fputs("anysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더>\n", stderr);
+    site::Today t; if ((n == 5 || n == 6) && std::string(a[1]) == "--check" && std::sscanf(a[2], "%d-%d-%d", &t.y, &t.m, &t.d) == 3) return check(t, a[3], a[4], n == 6 ? a[5] : "");
+    std::fputs("anysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더> [<고르기.tsv>]\n", stderr);
     return 2;
 }

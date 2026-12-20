@@ -4,6 +4,7 @@
 // 꼴: tools/anysite/README.md 의 "3겹 확인의 답 규칙"
 #include <cmath>
 #include <map>
+#include <set>
 #include "layers.hpp"
 
 namespace rules {
@@ -67,9 +68,10 @@ inline bool condOf(const std::string& f, Cond& c) {
     }
     return false;
 }
-// 규칙 파일: 번호 \t 조건 \t 조건 ... 한 줄에 부탁 하나. # 으로 시작하는 줄은 건너뛴다. 한 줄이라도 틀리거나 규칙이 하나도 없으면 하나도 읽지 않는다(bad)
-inline std::map<std::string, Rule> read(const std::string& text, std::string& bad) {
-    std::map<std::string, Rule> o; std::stringstream ss(text); bad.clear(); int no = 0;
+// 규칙 파일: 번호 \t 조건 \t 조건 ... 한 줄에 부탁 하나. # 으로 시작하는 줄은 건너뛴다. 한 줄이라도 틀리거나 규칙이 하나도 없으면 하나도 읽지 않는다(bad).
+// 첫머리의 UTF-8 BOM은 뗀다. ids 를 주면 그 목록에 없는 번호의 규칙도 틀림이다(번호를 잘못 적은 규칙이 말없이 남지 않게)
+inline std::map<std::string, Rule> read(const std::string& text, std::string& bad, const std::set<std::string>* ids = nullptr) {
+    std::map<std::string, Rule> o; std::stringstream ss(text.rfind("\xEF\xBB\xBF", 0) == 0 ? text.substr(3) : text); bad.clear(); int no = 0;
     for (std::string l; std::getline(ss, l);) {
         ++no; while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
         if (l.empty() || l[0] == '#') continue;
@@ -77,6 +79,7 @@ inline std::map<std::string, Rule> read(const std::string& text, std::string& ba
         auto fail = [&](const std::string& why) { bad = std::to_string(no) + "째 줄: " + why; o.clear(); return o; };  // 규칙 글은 내지 않고 줄 번호만
         if (f.size() < 2 || f[0].empty()) return fail("번호와 조건이 없음");
         if (o.count(f[0])) return fail("번호가 겹침");
+        if (ids && !ids->count(f[0])) return fail("목록에 없는 번호");
         for (size_t i = 1; i < f.size(); ++i) { Cond c; if (!condOf(f[i], c)) return fail(std::to_string(i) + "째 조건의 꼴이 틀림"); r.conds.push_back(std::move(c)); }
         o[f[0]] = std::move(r);
     }
@@ -96,7 +99,10 @@ inline bool holds(const Cond& c, const Shown& s) {
         case Kind::Cells: return s.total >= c.n;
         case Kind::Range: {
             int seen = 0;
-            for (const Cell& x : s.cells) for (const Value& v : x.values) if (kindIs(v, c.whats[0])) { ++seen; if (v.num < c.lo || v.num > c.hi) return false; }
+            for (const Cell& x : s.cells) for (const Value& v : x.values) if (kindIs(v, c.whats[0])) {
+                ++seen; const bool in = v.what == What::Period ? v.num <= c.hi && v.end + 1439 >= c.lo : v.num >= c.lo && v.num <= c.hi;  // 기간은 범위와 겹치면 안(앱의 조건 거르기 arrange 와 같다)
+                if (!in) return false;
+            }
             return seen > 0;
         }
     }
