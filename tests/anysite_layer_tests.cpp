@@ -141,6 +141,26 @@ static void confirmNo() {
     const Outcome none = readScreen(d.p, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a);
     check(asked == 0 && none.opened && none.said.back() == "이 사이트 목록은 아직 못 읽어", "후보가 없으면 묻지 않고 열어 주기만 함");
 }
+// 부탁이 바라는 값(순서·조건)의 자리가 읽는 법에 없으면 2겹을 쓰지 않고 3겹으로 간다(B 판정 5절 ①). 값 종류로만 정한다
+static void recipeNoSlot() {
+    const auto file = tempBook(L"suzune-anysite-noslot-test.dat"); Book book(file); book.load();
+    const auto ls = readLists(shop("푸른"), kDay); const List* l = named(ls, "푸른 연필 1호"); if (!l) { check(false, "값 자리 없는 읽는 법 준비"); return; }
+    Recipe r = learn(shop("푸른"), *l, "shop.example", "검색 결과");
+    r.values.erase(std::remove_if(r.values.begin(), r.values.end(), [](const Slot& v) { return v.what == What::Price; }), r.values.end());
+    check(r.values.size() == 1 && r.values[0].what == What::Reviews, "가격 자리를 뺀 읽는 법(리뷰 수만)"); book.put(r);
+    int asked = 0; Ask3 a; a.confirm = [&](const Shown&) { ++asked; return false; };
+    Want cheap; cheap.sort = What::Price;
+    const Outcome o = readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", cheap, {}, book, true, a);
+    check(o.layer != 2 && asked > 0 && !o.said.empty() && o.said.front() == "이 사이트 읽는 법에는 찾는 값의 자리가 없어", "가격 순서 부탁: 가격 자리 없는 읽는 법은 쓰지 않고 3겹으로");
+    Want under; under.limits.push_back({What::Price, -1e18, 5000});
+    check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", under, {}, book, true, a).layer != 2, "가격 조건 부탁도 2겹을 쓰지 않음");
+    check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a).layer == 2, "값을 바라지 않는 부탁은 2겹 그대로");
+    Want many; many.sort = What::Reviews;
+    check(readScreen(shop("붉은"), kDay, "shop.example", "검색 결과", many, {}, book, true, a).layer == 2, "읽는 법에 있는 값(리뷰 수)을 바라면 2겹 그대로");
+    Recipe period; period.values.push_back({"x#0", What::Period, ""}); Want recent; recent.sort = What::Date;
+    check(slotsFor(period, recent) && !slotsFor(Recipe{}, recent), "날짜를 바라면 기간 자리로도 됨");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
 static void confirmChanged() {
     const auto file = tempBook(L"suzune-anysite-changed-test.dat"); Book book(file); book.load();
     const auto ls = readLists(shop("푸른"), kDay); const List* l = named(ls, "푸른 연필 1호"); if (!l) { check(false, "모양 바뀜 준비"); return; }
@@ -294,6 +314,7 @@ int main() {
     recipeStore();
     confirmFlow();
     confirmNo();
+    recipeNoSlot();
     confirmChanged();
     confirmUnsaved();
     confirmPick();

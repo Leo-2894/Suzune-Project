@@ -40,10 +40,17 @@ inline std::string menuOf(const std::vector<List>& ls, const std::vector<int>& a
     return m;
 }
 
+// 부탁이 바라는 값(순서·조건)마다 읽는 법에 그 종류의 자리가 있나. 날짜는 기간 자리로도 된다(valueOf 와 같게)
+inline bool slotsFor(const Recipe& r, const Want& w) {
+    auto has = [&](What x) { return std::any_of(r.values.begin(), r.values.end(), [&](const Slot& v) { return v.what == x || (x == What::Date && v.what == What::Period); }); };
+    if (w.sort && !has(*w.sort)) return false;
+    return std::all_of(w.limits.begin(), w.limits.end(), [&](const Limit& l) { return has(l.what); });
+}
 // 1겹은 페이지를 따로 받아야 해서 여기서 다루지 않는다. userAsked: 사용자가 이번에 시킨 일인가(화면이나 웹의 글로는 확인 칸을 띄우지 않는다)
 inline Outcome readScreen(const Page& p, const Today& t, const std::string& site, const std::string& screen, const Want& w, const std::vector<std::string>& find, Book& book, bool userAsked, const Ask3& ask) {
     Outcome o; const auto clock = [&] { return ask.now ? ask.now() : std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
-    if (const Recipe* r = book.find(site, screen)) {
+    if (const Recipe* r = book.find(site, screen); r && !slotsFor(*r, w)) o.said.push_back("이 사이트 읽는 법에는 찾는 값의 자리가 없어");
+    else if (r) {
         Read2 got = readWith(p, *r, t);
         if (!got.changed) { o.layer = 2; o.list = std::move(got.list); return o; }
         o.said.push_back("이 사이트 모양이 바뀐 것 같아");
