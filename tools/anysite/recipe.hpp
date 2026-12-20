@@ -15,7 +15,7 @@ namespace site {
 
 struct Slot { std::string path; What what = What::Count; std::string label; };  // path: 칸에서 그 글까지
 struct Recipe { std::string site, screen, where, path, name; std::vector<Slot> values; int box = -1, boxes = 0; };  // where: 배운 주소 꼴(shapeOf). boxes: 배울 때 같은 경로 묶음 수(box 가 있을 때만). path: 문서에서 칸까지. name: 칸에서 이름 글까지. box: 배운 목록이 든 묶음(같은 경로 칸을 감싼 묶음 가운데 몇째, 문서 차례). -1 이면 여러 묶음에 걸친 목록이라 꼴이 맞는 묶음을 다 읽는다
-struct Read2 { List list; bool changed = false; };  // changed: 읽은 칸이 0개이거나 값 자리가 비어 모양이 바뀐 것으로 봄
+struct Read2 { List list; bool changed = false; std::string why; };  // changed: 읽은 칸이 0개이거나 값 자리가 비어 모양이 바뀐 것으로 봄. why: "묶음 수 다름" 또는 "칸 0 또는 값 빔"
 
 namespace recipe {
 inline std::string letters(const std::string& s) { std::string o; for (unsigned char c : s) if (std::isalnum(c) || c >= 0x80) o += static_cast<char>(std::tolower(c)); return o; }  // 소문자, 글자·숫자만
@@ -133,7 +133,7 @@ inline std::optional<double> valueIn(const std::string& text, What w, const Toda
 // 읽는 법으로만 읽는다. 같은 경로의 칸을 감싼 묶음마다 보고, 칸의 절반 넘게에서 값 자리가 다 맞는 묶음만 읽는다(옆에 같은 꼴의 다른 목록이 있어도 섞지 않는다)
 // 묶음 자리(box)가 있으면 그 차례의 묶음만 보고, 묶음 수가 배울 때와 다르면 모양이 바뀐 것으로 본다. 맞는 묶음이 없으면(칸이 0개이거나 값 자리가 비면) 모양이 바뀐 것으로 본다
 inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
-    using namespace recipe; Read2 o; if (r.path.empty() || r.name.empty()) { o.changed = true; return o; }
+    using namespace recipe; Read2 o; o.why = "칸 0 또는 값 빔"; if (r.path.empty() || r.name.empty()) { o.changed = true; return o; }
     const auto ps = paths(p); const auto end = ends(p);
     auto linkOf = [&](int i) { for (; i >= 0; i = p.at(i).parent) if (p.at(i).kind == Kind::Link && parse(p.at(i).url).ok) return p.at(i).url; return std::string(); };
     struct Box { std::vector<Cell> cells; size_t full = 0; };
@@ -153,10 +153,10 @@ inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
         }
         b.full += got == r.values.size(); b.cells.push_back(std::move(c));
     }
-    if (r.box >= 0 && static_cast<int>(boxes.size()) != r.boxes) { o.changed = true; return o; }  // 같은 꼴 묶음이 더하거나 빠지면 차례가 밀려 다른 묶음을 읽는다
+    if (r.box >= 0 && !boxes.empty() && static_cast<int>(boxes.size()) != r.boxes) { o.changed = true; o.why = "묶음 수 다름"; return o; }  // 같은 꼴 묶음이 더하거나 빠지면 차례가 밀려 다른 묶음을 읽는다. 하나도 없으면 칸 0
     int n = 0;
     for (auto& b : boxes) if ((r.box < 0 || r.box == n++) && b.second.full * 2 > b.second.cells.size()) for (Cell& c : b.second.cells) { o.list.ads += c.ad; o.list.notices += c.notice; o.list.cells.push_back(std::move(c)); }
-    o.changed = o.list.cells.empty();
+    o.changed = o.list.cells.empty(); if (!o.changed) o.why.clear();
     return o;
 }
 

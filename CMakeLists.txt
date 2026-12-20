@@ -105,6 +105,7 @@ target_link_libraries(anysite_meta_tests PRIVATE ws2_32 bcrypt winhttp shell32 u
 add_test(NAME anysite_meta_tests COMMAND anysite_meta_tests)
 set_tests_properties(anysite_meta_tests PROPERTIES TIMEOUT 120)
 add_executable(anysite_layer_tests tests/anysite_layer_tests.cpp)  # 목록 읽기 2겹·3겹(Issue #144 v8 §3-3). 지어낸 화면만 쓴다
+target_link_libraries(anysite_layer_tests PRIVATE normaliz)  # 답 규칙의 NFC
 add_test(NAME anysite_layer_tests COMMAND anysite_layer_tests)
 set_tests_properties(anysite_layer_tests PROPERTIES TIMEOUT 60)
 add_executable(anysite_safe_tests tests/anysite_safe_tests.cpp)  # PR #145 에서 가져온 안전 판정·주소 판정·입력 감시 기준(Issue #144 v8 §9). 지어낸 이름만 쓴다

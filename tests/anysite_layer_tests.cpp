@@ -6,6 +6,7 @@
 #include <sstream>
 #include "../tools/anysite/prefix.hpp"
 #include "../tools/anysite/saved.hpp"
+#include "../tools/anysite/rules.hpp"
 using namespace site;
 
 static int bad = 0;
@@ -276,47 +277,46 @@ struct FakeTab : Eyes {
     std::map<std::string, Page> site; std::string at; int opened = 0, waits = 0, reads = 0; long long clock = 0;
     std::function<size_t(int)> upto;  // 몇째 읽기에 앞에서 몇 요소까지 떠 있나. 비면 다 떠 있음
     std::string landed;  // 비지 않으면 연 뒤 탭이 이 주소로 넘어감(사이트가 넘긴 주소)
-    bool open(const std::string& u) override { ++opened; at = u; return site.count(u) != 0; }
+    std::string play; std::set<std::string> autoplay; int pressed = 0;  // play: 재생 중인 것. autoplay: 열면 바로 재생되는 주소. 이름이 "재생"인 칸을 누르면 재생된다
+    bool open(const std::string& u) override { ++opened; at = u; play = autoplay.count(u) ? u : ""; return site.count(u) != 0; }
     See where(std::string& u) override { u = landed.empty() ? at : landed; return See::Ok; }
     See read(Page& p) override {
         if (waits > 0) { --waits; return See::Wait; }
         p = site[at]; p.url = at; if (upto) p.nodes.resize((std::min)(p.nodes.size(), upto(reads))); ++reads; return See::Ok;
     }
-    bool press(size_t, bool) override { return false; }
+    bool press(size_t i, bool) override { const Page& p = site[at]; if (i >= p.nodes.size()) return false; ++pressed; if (p.nodes[i].name == "재생") play = at; return true; }
     bool write(size_t, const std::string&) override { return false; }
     bool enter(size_t) override { return false; }
     bool choose(size_t, const std::string&) override { return false; }
     bool back() override { return false; }
     void scroll(size_t) override {}
-    std::string playing() override { return {}; }
+    std::string playing() override { return play; }
     long long ms() override { return clock; }
     void nap(int ms) override { clock += ms; }
 };
+static rules::Rule ruleOf(const std::string& conds) { std::string why; auto m = rules::read("X\t" + conds + "\n", why); return m.count("X") ? m["X"] : rules::Rule{}; }
+static const rules::Rule kNews = ruleOf("이름 1 소식"), kOdd = ruleOf("이름 1 엉뚱");
 static void trialRun() {
     std::string bad1;
     const auto js = trial::jobs("# 주석\nT01\tedge\t검색 결과\thttps://shop.example/list?q=1\t의자|소식\tprice 작은\nT02\tchrome\t검색 결과\thttps://shop.example/list?q=2\t-\t-\n", bad1);
     check(bad1.empty() && js.size() == 2 && js[0].find.size() == 2 && js[0].want.sort == What::Price && !js[0].want.big && js[1].find.empty() && !js[1].want.sort, "목록: 번호, 브라우저, 화면 종류, 주소, 찾을 말, 순서");
     std::string bad2; check(trial::jobs("T01\tfirefox\t검색 결과\thttps://shop.example/\t-\t-\n", bad2).empty() && !bad2.empty(), "틀린 줄이 있으면 하나도 하지 않음");
-    std::string bad3; const auto as = trial::answers("T01\t푸른 소식 1\nT03\t없음\n", bad3);
-    check(bad3.empty() && as.at("T01").size() == 1 && as.at("T03").empty(), "B의 정답: 맞는 목록의 첫 칸 이름, 없음");
-    Shown s; s.lines = {"푸른 소식 1 / 2026.12.11", "푸른 소식 2 / 2026.12.12"};
-    check(trial::agrees(s, {"푸른 소식 1"}) && !trial::agrees(s, {"푸른 소식"}) && !trial::agrees(s, {}), "정답의 이름이 보인 칸의 이름과 통째로 같을 때만 맞아");
 
     const auto file = tempBook(L"suzune-anysite-trial-test.dat"); Book book(file); book.load();
     FakeTab tab; tab.site["https://shop.example/list?q=1"] = board("푸른"); tab.site["https://shop.example/list?q=2"] = board("붉은"); tab.waits = 2;
     Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; int kept = 0;
-    const trial::Row a = trial::one(tab, gate, js[1], book, {"붉은 소식 1"}, kDay, [&](const Page&) { ++kept; });
-    check(a.fail.empty() && a.layer == 3 && a.asked == 2 && a.saved && a.cells == 5 && a.site == "shop.example" && kept == 1 && a.calls == 0, "처음: 다 뜰 때까지 기다려 읽고, B의 정답으로 확인받아 저장. 모델 0회");
+    const trial::Row a = trial::one(tab, gate, js[1], book, &kNews, kDay, [&](const Page&) { ++kept; });
+    check(a.fail.empty() && a.layer == 3 && a.asked == 2 && a.saved && a.cells == 5 && a.site == "shop.example" && kept == 1 && a.calls == 0, "처음: 다 뜰 때까지 기다려 읽고, 답 규칙으로 확인받아 저장. 모델 0회");
     trial::Job again = js[1]; again.url = "https://shop.example/list?q=1";
-    const trial::Row b = trial::one(tab, gate, again, book, {"엉뚱한 이름"}, kDay, [&](const Page&) { ++kept; });
+    const trial::Row b = trial::one(tab, gate, again, book, &kOdd, kDay, [&](const Page&) { ++kept; });
     check(b.fail.empty() && b.layer == 2 && b.asked == 0 && b.cells == 5, "같은 사이트·화면 종류의 두 번째 부탁은 묻지 않음");
     trial::Job inner = js[1]; inner.url = "http://127.0.0.1/list"; const int before = tab.opened;
-    const trial::Row c = trial::one(tab, gate, inner, book, {}, kDay, [&](const Page&) { ++kept; });
+    const trial::Row c = trial::one(tab, gate, inner, book, nullptr, kDay, [&](const Page&) { ++kept; });
     check(!c.fail.empty() && tab.opened == before, "가는 곳 규칙이 막는 주소는 열지 않음");
     trial::Job other = js[1]; other.screen = "게시판"; other.url = "https://shop.example/board"; tab.site[other.url] = board("붉은");  // 배운 주소 꼴(/list?q=*)에 맞지 않는 주소
-    const trial::Row d = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
-    check(d.layer == 0 && d.opened && d.asked == 3 && d.said == "이 사이트 목록은 아직 못 읽어", "정답이 없음이면 3개 모두 아니야");
-    tab.waits = 1000; const trial::Row e = trial::one(tab, gate, other, book, {}, kDay, [&](const Page&) { ++kept; });
+    const trial::Row d = trial::one(tab, gate, other, book, nullptr, kDay, [&](const Page&) { ++kept; });
+    check(d.layer == 0 && d.opened && d.asked == 3 && d.said == "이 사이트 목록은 아직 못 읽어", "규칙이 없는 부탁은 3개 모두 아니야");
+    tab.waits = 1000; const trial::Row e = trial::one(tab, gate, other, book, nullptr, kDay, [&](const Page&) { ++kept; });
     check(e.fail == "읽지 못함" && tab.clock - 0 > 0 && e.ms <= 125000, "2분 안에 다 뜨지 않으면 읽지 못함");
     std::error_code ec; std::filesystem::remove(file, ec);
 }
@@ -329,20 +329,20 @@ static void trialSettle() {
     std::string bj; const auto js = trial::jobs("T01\tedge\t검색 결과\thttps://shop.example/list?q=2\t-\t-\n", bj);
     size_t kept = 0; auto keep = [&](const Page& p) { kept = p.nodes.size(); };
     tab.upto = [](int k) { return static_cast<size_t>(k < 6 ? 1 + k * 2 : 100000); };  // 3초 동안 늘다가 멈춤
-    const trial::Row a = trial::one(tab, gate, js[0], book, {"붉은 소식 1"}, kDay, keep);
+    const trial::Row a = trial::one(tab, gate, js[0], book, &kNews, kDay, keep);
     check(a.fail.empty() && kept == full && a.cells == 5 && a.note.empty() && a.ms >= 6000 && a.ms < 20000, "요소 수가 늘다가 멈추면 멈춘 뒤의 화면을 읽음");
     std::error_code ec; std::filesystem::remove(file, ec); book.load();
     tab.reads = 0; tab.upto = [full](int k) { return full - static_cast<size_t>(k % 2); };  // 끝내 안정되지 않음
-    const trial::Row b = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    const trial::Row b = trial::one(tab, gate, js[0], book, nullptr, kDay, keep);
     check(b.fail.empty() && kept >= full - 1 && b.note == "다 뜨지 않았을 수 있음" && b.ms >= 120000 && b.ms <= 125000, "2분 안에 안정되지 않으면 그때 화면을 읽고 다 뜨지 않았을 수 있다고 남김");
     tab.reads = 0; tab.upto = [full](int k) { return k < 6 ? full : k == 6 ? full - 1 : full - 2; };  // 3초 동안 그대로이다가 줄고 멈춤
-    const trial::Row d = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    const trial::Row d = trial::one(tab, gate, js[0], book, nullptr, kDay, keep);
     check(d.fail.empty() && kept == full - 2 && d.note.empty() && d.ms >= 6500, "요소 수가 줄어도 다시 재고, 줄어든 뒤 멈춘 화면을 읽음");
     tab.reads = 0; tab.upto = nullptr; tab.landed = "http://127.0.0.1/list"; kept = 0;
-    const trial::Row e = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    const trial::Row e = trial::one(tab, gate, js[0], book, nullptr, kDay, keep);
     check(e.fail.rfind("가는 곳 규칙: ", 0) == 0 && kept == 0 && e.layer == 0, "연 뒤 넘어간 주소가 막히는 곳이면 읽지 않고 멈춤");
     tab.landed.clear();
-    const trial::Row c = trial::one(tab, gate, js[0], book, {}, kDay, keep);
+    const trial::Row c = trial::one(tab, gate, js[0], book, nullptr, kDay, keep);
     check(c.fail.empty() && kept == full && c.note.empty() && c.ms >= 3000 && c.ms < 5000, "처음부터 안정된 화면은 안정을 확인하는 만큼만 기다림");
     std::filesystem::remove(file, ec);
 }
@@ -361,12 +361,12 @@ static void trialAsk() {
     FakeTab tab; tab.site["https://www.blue.example/s?q=1"] = board("푸른"); tab.site["https://red.example/list"] = board("붉은");
     Gate gate; gate.robotsOf = [](const Url&) { return std::string("User-agent: *\nAllow: /\n\nUser-agent: GPTBot\nDisallow: /\n"); }; gate.agreed = ok;
     std::string bj; const auto js = trial::jobs("T04\tedge\t검색 결과\thttps://www.blue.example/s?q=1\t-\t-\nT05\tedge\t검색 결과\thttps://red.example/list\t-\t-\n", bj);
-    const trial::Row a = trial::one(tab, gate, js[0], book, {"푸른 소식 1"}, kDay, [](const Page&) {});
+    const trial::Row a = trial::one(tab, gate, js[0], book, &kNews, kDay, [](const Page&) {});
     check(a.fail.empty() && tab.opened == 1 && a.cells == 5, "허락한 묻는 곳은 연다");
-    const trial::Row b = trial::one(tab, gate, js[1], book, {"붉은 소식 1"}, kDay, [](const Page&) {});
+    const trial::Row b = trial::one(tab, gate, js[1], book, &kNews, kDay, [](const Page&) {});
     check(b.fail == "가는 곳 규칙: 로봇 안내" && tab.opened == 1, "허락하지 않은 묻는 곳은 열지 않는다");
     Gate open; open.robotsOf = [](const Url&) { return std::string("User-agent: ChatGPT-User\nDisallow: /\n"); }; open.agreed = ok;
-    const trial::Row c = trial::one(tab, open, js[0], book, {}, kDay, [](const Page&) {});
+    const trial::Row c = trial::one(tab, open, js[0], book, nullptr, kDay, [](const Page&) {});
     check(!c.fail.empty() && tab.opened == 1, "열기만 하는 곳은 허락이 있어도 열지 않는다");
     std::error_code ec; std::filesystem::remove(file, ec);
 }
@@ -457,7 +457,117 @@ static void recipeHosts() {
     std::filesystem::remove(file, ec);
 }
 
+// 3겹 확인의 답 규칙(v12 §9): B가 쓰는 규칙 파일을 읽어 보인 3칸에 적용한다. 규칙은 모두 지어낸 것이다
+static Cell cellOf(const std::string& name, std::vector<Value> vs = {}) { Cell c; c.name = name; c.values = std::move(vs); return c; }
+static Shown seenOf(std::vector<Cell> cells, int total) { Shown s; s.no = 1; s.cells = std::move(cells); s.total = total; return s; }
+static void answerRules() {
+    std::string why0;
+    const auto rs = rules::read("# 지어낸 규칙\nR1\t이름 2 의자|소파\t빼기 중고|대여\t값 3 price\t이름표 1 리뷰|후기\t칸수 5\t범위 price 1000 20000\nR2\t이름 1 Cafe\xCC\x81 라테\nR3\t값 1 date|period\t범위 date 2026-12-01 2026-12-31\n", why0);
+    check(why0.empty() && rs.size() == 3 && rs.at("R1").conds.size() == 6 && rs.at("R2").conds.size() == 1, "규칙 파일: 한 줄에 번호 하나와 조건 여럿");
+    const Value p1{What::Price, "9,901원", "", 9901, 9901}, p2{What::Price, "12,000원", "", 12000, 12000}, rv{What::Reviews, "(12)", "리뷰", 12, 12};
+    const Shown good = seenOf({cellOf("푸른 의자 1", {p1, rv}), cellOf("푸른 소파", {p2}), cellOf("탁자", {p1})}, 6);
+    const rules::Rule& r1 = rs.at("R1");
+    check(rules::met(r1, good) == std::vector<int>{1, 2, 3, 4, 5, 6} && rules::fits(r1, good), "조건 ①~⑥이 모두 맞으면 맞아");
+    auto only = [&](Shown s, int no, const char* what) { std::vector<int> want; for (int i = 1; i <= 6; ++i) if (i != no) want.push_back(i); check(rules::met(r1, s) == want && !rules::fits(r1, s), what); };
+    Shown s = good; s.cells[1].name = "푸른 탁자"; only(s, 1, "① 이름에 든 말이 N칸보다 적으면 그 조건만 틀림");
+    s = good; s.cells[2].name = "대여 탁자"; only(s, 2, "② 이름에 없어야 할 말이 한 칸에라도 있으면 틀림");
+    s = good; s.cells[2].values.clear(); only(s, 3, "③ 값 종류가 N칸보다 적으면 틀림");
+    s = good; s.cells[0].values[1].label = "별점"; only(s, 4, "④ 값 이름표에 든 말이 없으면 틀림");
+    s = good; s.total = 4; only(s, 5, "⑤ 후보 전체 칸 수가 하한보다 적으면 틀림");
+    s = good; s.cells[1].values[0].num = 25000; only(s, 6, "⑥ 보인 값 하나라도 범위 밖이면 틀림");
+    const rules::Rule two = ruleOf("이름표 2 리뷰|후기"); s = good; check(!rules::fits(two, s), "④ 이름표에 든 말이 N칸보다 적으면 틀림");
+    s.cells[1].values.push_back({What::Reviews, "(3)", "후기", 3, 3}); check(rules::fits(two, s), "④ N칸 이상의 값 이름표에 말 하나라도 있으면 맞음");
+    s = good; s.cells.resize(1); check(rules::met(r1, s) == std::vector<int>{2, 4, 5, 6}, "보인 칸이 N보다 적으면 칸 수 조건은 틀림");
+    const Shown cafe = seenOf({cellOf("[CAF\xC3\x89] 라테!")}, 1);
+    check(rules::fits(rs.at("R2"), cafe), "정규화: NFC, 소문자, 글자·숫자만(띄어쓰기·기호 무시)");
+    check(!rules::fits(rs.at("R2"), seenOf({cellOf("카페 모카")}, 1)), "정규화해도 다른 말은 틀림");
+    const Value d1{What::Date, "2026.12.11", "", static_cast<double>(daysOf(2026, 12, 11) * 1440), 0}, d2{What::Period, "12.31~1.2", "", static_cast<double>(daysOf(2026, 12, 31) * 1440 + 600), 0}, d3{What::Date, "2027.1.1", "", static_cast<double>(daysOf(2027, 1, 1) * 1440), 0};
+    check(rules::fits(rs.at("R3"), seenOf({cellOf("가", {d1}), cellOf("나", {d2})}, 2)), "③ 종류 목록은 하나라도, ⑥ 날짜 범위는 끝날 하루 전체를 넣음");
+    check(rules::met(rs.at("R3"), seenOf({cellOf("가", {d1}), cellOf("나", {d3})}, 2)) == std::vector<int>{1}, "⑥ 범위 밖 날짜");
+    for (const char* broken : {"", "# 주석만\n", "R1\n", "R1\t모양 3 의자\n", "R1\t이름 두 의자\n", "R1\t이름 4 의자\n", "R1\t이름 1 |\n", "R1\t값 1 money\n", "R1\t칸수 0\n",
+                               "R1\t범위 price - -\n", "R1\t범위 price 3 1\n", "R1\t범위 date 2026-13-01 -\n", "R1\t이름 1 의자\nR1\t칸수 3\n", "R1\t이름 1 의자\t\n"}) {
+        std::string why; check(rules::read(broken, why).empty() && !why.empty(), (std::string("틀린 규칙 파일은 하나도 읽지 않음: ") + broken).c_str());
+    }
+}
+
+// 답 규칙을 3겹 흐름에 잇는다: 묻는 차례대로 규칙을 적용하고, 맞는 첫 후보에 맞아. 결과에는 차례·답·맞은 조건 번호만 남는다(규칙 글·화면 글 없음)
+static void trialRules() {
+    const auto file = tempBook(L"suzune-anysite-trial-rules-test.dat"); Book book(file); book.load();
+    FakeTab tab; tab.site["https://shop.example/list?q=1"] = board("푸른"); tab.site["https://shop.example/list?q=2"] = board("붉은"); tab.site["https://shop.example/board"] = board("붉은");
+    Draw empty; empty.text(empty.add(-1, Kind::Other), "지어낸 빈 화면"); tab.site["https://shop.example/list?q=3"] = empty.p;
+    Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; auto keep = [](const Page&) {};
+    std::string bj; const auto js = trial::jobs("T01\tedge\t검색 결과\thttps://shop.example/list?q=1\t-\t-\nT02\tedge\t검색 결과\thttps://shop.example/list?q=2\t-\t-\n"
+        "T03\tedge\t게시판\thttps://shop.example/board\t-\t-\nT04\tedge\t검색 결과\thttps://shop.example/list?q=2\t-\tprice 작은\nT05\tedge\t검색 결과\thttps://shop.example/list?q=3\t-\t-\n", bj);
+    const rules::Rule news = ruleOf("값 3 date\t이름 2 소식\t칸수 5"), chairs = ruleOf("이름 1 의자");
+    const trial::Row a = trial::one(tab, gate, js[0], book, &news, kDay, keep);
+    check(a.layer == 3 && a.saved && a.asks.size() == 2 && !a.asks[0].yes && a.asks[1].yes && a.asks[1].no == 2, "규칙에 맞는 후보 하나: 앞 후보는 아니야, 맞는 후보에 맞아, 2겹에 저장");
+    check(trial::cols(a) == "1,2\t아니야,맞아\t3,1+2+3\t2" && a.miss2 == "맞는 꼴 없음", "결과 칸: 물은 차례, 답, 후보마다 맞은 조건, 규칙에 맞은 후보. 2겹을 못 쓴 까닭");
+    const trial::Row b = trial::one(tab, gate, js[1], book, &chairs, kDay, keep);
+    check(b.layer == 2 && b.asks.empty() && trial::cols(b) == "-\t-\t-\t-" && b.miss2.empty(), "저장된 읽는 법은 뒤 부탁에서 묻지 않고 씀");
+    const trial::Row c = trial::one(tab, gate, js[2], book, nullptr, kDay, keep);
+    check(c.layer == 0 && c.opened && c.asks.size() == 3 && trial::cols(c) == "1,2,3\t아니야,아니야,아니야\t규칙 없음\t-", "규칙이 없는 부탁은 늘 아니야");
+    const trial::Row d = trial::one(tab, gate, js[3], book, &news, kDay, keep);
+    check(d.miss2 == "값 자리 없음" && d.layer == 0, "2겹을 못 쓴 까닭: 값 자리 없음");
+    const trial::Row e = trial::one(tab, gate, js[4], book, &news, kDay, keep);
+    check(e.miss2 == "칸 0 또는 값 빔" && e.layer == 0, "2겹을 못 쓴 까닭: 칸 0 또는 값 빔");
+    std::error_code ec; std::filesystem::remove(file, ec); book.load();
+    const trial::Row f = trial::one(tab, gate, js[0], book, &chairs, kDay, keep);
+    check(f.layer == 3 && f.asks.size() == 1 && f.asks[0].yes && trial::cols(f) == "1\t맞아\t1\t1,3" && f.cells == 6, "규칙이 둘 이상 후보에 맞으면 묻는 차례의 첫째에 맞아, 맞은 후보를 모두 적음");
+    Recipe boxed = learnAt("https://shop.example/list?q=1", "검색 결과"); boxed.box = 0; boxed.boxes = 2;
+    check(readWith(shop("붉은"), boxed, kDay).why == "묶음 수 다름" && readWith(empty.p, learnAt("https://shop.example/list?q=1", "검색 결과"), kDay).why == "칸 0 또는 값 빔", "모양 바뀜의 까닭 둘");
+    std::filesystem::remove(file, ec); book.load(); book.put(boxed); Page p = shop("붉은"); p.url = "https://shop.example/list?q=4";
+    Ask3 no; no.confirm = [](const Shown&) { return false; };
+    check(readScreen(p, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, no).miss2 == "묶음 수 다름", "2겹을 못 쓴 까닭: 묶음 수 다름");
+    std::filesystem::remove(file, ec);
+}
+
+// "맞아"(또는 2겹) 다음의 일: 고른 칸 열기, 틀기, 끝 확인(v12 §9, §3-5). 누르는 것은 재생 단추 하나이고 안전 판정이 묻지 않는 것일 때만
+static Page item(const std::string& url, const std::string& title, bool button) { Draw d; d.p.url = url; d.p.title = title; const int m = d.add(-1, Kind::Other); d.add(m, Kind::Heading, title); if (button) { const int pl = d.add(m, Kind::Other); d.add(pl, Kind::Button, "재생"); d.add(pl, Kind::Button, "음소거"); } return d.p; }  // 재생 단추는 플레이어(미디어 단추 둘 이상) 안에서만 묻지 않는다(safe.hpp)
+static void trialFollow() {
+    FakeTab tab; Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; int kept = 0; auto keep = [&](const Page&) { ++kept; };
+    List l; for (int i = 1; i <= 4; ++i) { Cell c = cellOf("지어낸 영상 " + std::to_string(i), {{What::Views, "조회 " + std::to_string(i), "", static_cast<double>(i * 10), 0}}); c.url = "https://shop.example/v?id=" + std::to_string(i); l.cells.push_back(c); }
+    for (const Cell& c : l.cells) tab.site[c.url] = item(c.url, c.name, true);
+    trial::Job j; j.url = "https://shop.example/list"; j.want.sort = What::Views; j.want.big = true;
+    j.kind = "pick"; trial::Follow f = trial::follow(tab, gate, j, l, keep);
+    check(f.did == "열기" && f.picked == "4" && f.done == "됨" && tab.at == l.cells[3].url && kept == 1, "고르기(1개): 차례의 첫 칸을 열고 고른 것의 주소인지 확인, 화면 저장");
+    tab.landed = "https://shop.example/v?id=9"; f = trial::follow(tab, gate, j, l, keep); tab.landed.clear();
+    check(f.done == "고른 것의 주소가 아님", "넘어간 주소가 고른 것이 아니면 됐다고 하지 않음");
+    j.want.count = 3; const int opened = tab.opened; f = trial::follow(tab, gate, j, l, keep);
+    check(f.did == "보여 주기" && f.picked == "4,3,2" && f.done == "됨" && tab.opened == opened, "고르기(여럿): 열지 않고 차례대로 보여 줌");
+    j.want = Want{}; j.kind = "open"; j.find = {"영상 2"}; f = trial::follow(tab, gate, j, l, keep);
+    check(f.did == "열기" && f.picked == "2" && f.done == "됨", "이름으로 열기: 찾을 말이 든 칸을 열고 큰 제목에 이름이 있는지 확인");
+    tab.site[l.cells[1].url] = item(l.cells[1].url, "다른 글", false); f = trial::follow(tab, gate, j, l, keep);
+    check(f.done == "제목에 이름 없음", "제목에 이름이 없으면 됐다고 하지 않음");
+    j.find = {"없는 이름"}; f = trial::follow(tab, gate, j, l, keep); check(f.done == "맞는 칸 없음" && f.picked == "-", "찾을 말이 든 칸이 없으면 열지 않음");
+    j.find.clear(); j.kind = "play"; tab.pressed = 0; f = trial::follow(tab, gate, j, l, keep);
+    check(f.did == "틀기" && f.picked == "1" && f.done == "됨" && tab.pressed == 1, "틀기: 열고, 재생 중이 아니면 재생 단추를 한 번 눌러 재생 중인지 확인");
+    tab.autoplay.insert(l.cells[0].url); tab.pressed = 0; f = trial::follow(tab, gate, j, l, keep);
+    check(f.done == "됨" && tab.pressed == 0, "열자마자 재생되면 더 누르지 않음");
+    { Draw lone; lone.p.url = l.cells[0].url; lone.p.title = "지어낸 영상 1"; lone.add(lone.add(-1, Kind::Other), Kind::Button, "재생"); tab.autoplay.clear(); tab.site[l.cells[0].url] = lone.p; tab.pressed = 0; }
+    f = trial::follow(tab, gate, j, l, keep); check(f.done == "재생 중이 아님" && tab.pressed == 0, "플레이어 밖의 재생 단추는 안전 판정이 묻는 것이라 누르지 않음");
+    tab.site[l.cells[0].url] = item(l.cells[0].url, "지어낸 영상 1", false); f = trial::follow(tab, gate, j, l, keep);
+    check(f.done == "재생 중이 아님", "재생 단추가 없고 재생되지 않으면 됐다고 하지 않음");
+    j.kind = "tell"; f = trial::follow(tab, gate, j, l, keep); check(f.did == "알려 주기" && f.done == "이 도구는 하지 않음", "알려 주기는 이 도구가 하지 않음(모델이 줄을 고름)");
+    j.kind = "-"; f = trial::follow(tab, gate, j, l, keep); check(f.did == "-" && f.done == "-", "할 일이 없는 부탁(화면 저장)은 읽기까지만");
+    List blocked = l; blocked.cells[0].url = "http://127.0.0.1/v"; j.kind = "play"; const int before = tab.opened; f = trial::follow(tab, gate, j, blocked, keep);
+    check(f.done.rfind("가는 곳 규칙: ", 0) == 0 && tab.opened == before, "고른 칸의 주소도 가는 곳 규칙을 거침");
+
+    // 맞아 → 이어서 함: 목록 화면을 읽고 규칙으로 확인받은 뒤 고른 칸을 연다
+    const auto file = tempBook(L"suzune-anysite-trial-follow-test.dat"); Book book(file); book.load();
+    Page board1 = board("푸른"); board1.url = "https://shop.example/list?q=1"; tab.site[board1.url] = board1;
+    for (const List& x : readLists(board1, kDay)) for (const Cell& c : x.cells) tab.site[c.url] = item(c.url, c.name, false);
+    std::string bj; const auto js = trial::jobs("T01\tedge\t검색 결과\thttps://shop.example/list?q=1\t-\tprice 작은\tpick\n", bj); kept = 0;
+    const rules::Rule chairs = ruleOf("이름 1 의자\t값 1 price");
+    const trial::Row r = trial::one(tab, gate, js[0], book, &chairs, kDay, keep);
+    check(bj.empty() && js.size() == 1 && js[0].kind == "pick" && r.layer == 3 && r.saved && r.did == "열기" && r.picked == "1" && r.done == "됨" && kept == 2, "맞아면 고른 칸을 열고 끝을 확인, 목록과 연 화면을 저장");
+    std::string bk; check(trial::jobs("T01\tedge\t검색 결과\thttps://shop.example/list?q=1\t-\t-\tbuy\n", bk).empty() && !bk.empty(), "할 일 칸은 open·pick·latest·tell·play·- 만");
+    std::error_code ec; std::filesystem::remove(file, ec);
+}
+
 int main() {
+    trialFollow();
+    trialRules();
+    answerRules();
     recipeHosts();
     savedCheck();
     prefixScreen();
