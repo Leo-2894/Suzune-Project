@@ -3,6 +3,8 @@
 // 1. 문서 뿌리부터의 길과 속 꼴이 같은 요소가 4개 이상 되풀이되는 곳을 칸으로 본다.
 // 2. 겹치면 물건 하나를 온전히 담은 바깥쪽을 쓴다. 바깥쪽이 여러 물건을 담은 구역이면 안쪽을 쓴다.
 // 3. 칸마다 이름, 주소, 값을 뽑는다. 값의 뜻은 옆의 이름표, 표의 머리, 값의 꼴로만 정한다.
+// 4(v9 0-1e). 같은 꼴 칸이 이웃한 여러 묶음에 나뉘면 하나로 합친다: 넘기는 쪽("1 / 3"), 같은 표의 날짜 칸, 한 글자 색인 제목으로만 나뉜 것. 그 밖의 이웃 묶음은 v5대로 따로다.
+//    목록 항목(listitem)은 2칸부터 목록으로 본다. 값이 없는 목록도 메뉴 자리가 아니면 읽는다(이름으로 열기에 쓴다).
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -24,7 +26,7 @@ inline const char* whatName(What w) {
 // num: 견줄 수. 날짜는 1970년부터의 분, 길이는 초. end: 기간의 끝
 struct Value { What what = What::Count; std::string text, label; double num = 0, end = 0; };
 struct Cell { int node = -1; std::string name, url; std::vector<Value> values; bool ad = false, notice = false; };
-struct List { std::string title; std::vector<Cell> cells; int ads = 0, notices = 0; bool side = false; };  // side: 메뉴 자리에 있음
+struct List { std::string title; std::vector<Cell> cells; int ads = 0, notices = 0; bool side = false, joined = false; };  // side: 메뉴 자리에 있음. joined: 여러 묶음(넘기는 쪽·날짜 칸·색인)을 합친 목록
 struct Today { int y = 1970, m = 1, d = 1, minute = 0; };
 
 // ---- 수와 날짜 ----
@@ -98,7 +100,7 @@ public:
     Reader(const Page& p, const Today& t) : p_(p), t_(t) {}
     std::vector<List> read() {
         prepare(); std::vector<Found> all = repeats(); std::vector<Found> good;
-        for (Found& f : all) if (fill(f, {})) good.push_back(std::move(f));
+        for (Found& f : all) if (fill(f, {}, f.least)) good.push_back(std::move(f));
         std::stable_sort(good.begin(), good.end(), [&](const Found& a, const Found& b) { return depth_[u(a.at[0])] < depth_[u(b.at[0])]; });
         std::vector<char> taken(p_.nodes.size(), 0), gone(good.size(), 0); std::vector<size_t> keep;
         for (size_t i = 0; i < good.size(); ++i) {
@@ -113,13 +115,13 @@ public:
     }
 
 private:
-    struct Found { std::vector<int> at; List list; };
+    struct Found { std::vector<int> at; List list; size_t least = 4; bool bare = false, joined = false; };  // least: 목록으로 볼 가장 적은 칸 수. bare: 값이 없는 목록. joined: 여러 묶음을 합친 목록
     static bool digits(const std::string& s) { return s.find_first_of("0123456789") != std::string::npos; }
     static size_t u(int i) { return static_cast<size_t>(i); }
     const Node& n(int i) const { return p_.nodes[u(i)]; }
 
     void prepare() {
-        const size_t c = p_.nodes.size(); depth_.assign(c, 0); end_.assign(c, 0); way_.assign(c, 0); off_.assign(c, 0); texts_.assign(c, 0); kids_.assign(c, {});
+        const size_t c = p_.nodes.size(); depth_.assign(c, 0); end_.assign(c, 0); way_.assign(c, 0); off_.assign(c, 0); texts_.assign(c, 0); bare_.assign(c, 0); kids_.assign(c, {});
         for (size_t i = 0; i < c; ++i) {
             const Node& x = p_.nodes[i]; const std::string tag = std::to_string(static_cast<int>(x.kind)) + x.role; tag_.push_back(std::hash<std::string>{}(tag)); end_[i] = static_cast<int>(i) + 1;
             off_[i] = x.role == "radiogroup" || x.kind == Kind::Combo;
@@ -127,6 +129,7 @@ private:
         }
         for (size_t i = c; i-- > 0;) {
             const Node& x = p_.nodes[i]; if (x.kind == Kind::Text && x.shown && !clean(x.name).empty()) ++texts_[i];
+            if (x.kind == Kind::Link && x.shown && !texts_[i] && readable(clean(x.name))) { ++texts_[i]; bare_[i] = 1; }  // 글 없이 이름만 있는 링크
             if (x.parent >= 0) { const size_t a = u(x.parent); end_[a] = (std::max)(end_[a], end_[i]); texts_[a] += texts_[i]; }
         }
     }
@@ -149,7 +152,7 @@ private:
         std::map<size_t, std::vector<int>> same; std::vector<Found> out;
         for (size_t i = 0; i < p_.nodes.size(); ++i) if (!off_[i] && p_.nodes[i].shown && texts_[i] && texts_[i] <= 400 && p_.nodes[i].kind != Kind::Text) same[way_[i]].push_back(static_cast<int>(i));
         for (const auto& g : same) {
-            if (g.second.size() < 4) continue;
+            if (g.second.size() < 2) continue;
             std::vector<std::pair<std::set<size_t>, std::vector<int>>> kinds;
             for (int x : g.second) {
                 const std::set<size_t> s = shape(x); if (s.empty()) continue;
@@ -157,9 +160,35 @@ private:
                 if (k == kinds.end()) { kinds.push_back({s, {x}}); continue; }
                 k->second.push_back(x); if (s.size() > k->first.size()) k->first = s;
             }
-            for (auto& k : kinds) if (k.second.size() >= 4) split(k.second, out);
+            for (auto& k : kinds) if (k.second.size() >= 2) runs(k.second, out);
         }
         return out;
+    }
+    bool item(int x) const { return n(x).kind == Kind::Item || n(x).role == "listitem" || n(x).role == "article"; }
+    int up(int x, int most, bool (*is)(const Node&)) const { for (int k = 0; x >= 0 && k <= most; x = n(x).parent, ++k) if (is(n(x))) return x; return -1; }
+    static bool slide(const Node& x) { static const std::regex r("\\s*[0-9]+\\s*/\\s*[0-9]+\\s*"); return std::regex_match(clean(x.name), r); }  // 넘기는 쪽의 이름표 "1 / 3"
+    static bool gridCell(const Node& x) { return x.role == "gridcell" || x.role == "cell"; }
+    bool joinable(int a, int b) const {  // 다른 묶음에 든 이웃한 두 칸이 한 목록인가: 넘기는 쪽, 같은 표의 날짜 칸, 한 글자 색인 제목으로만 나뉨
+        const int pa = n(a).parent, pb = n(b).parent;
+        const int sa = up(pa, 3, slide), sb = up(pb, 3, slide); if (sa >= 0 && sb >= 0 && sa != sb && n(sa).parent == n(sb).parent) return true;
+        const int ca = up(pa, 3, gridCell), cb = up(pb, 3, gridCell); if (ca >= 0 && cb >= 0 && ca != cb && (n(ca).parent == n(cb).parent || n(n(ca).parent).parent == n(n(cb).parent).parent)) return true;
+        size_t heads = 0;
+        for (int i = end_[u(a)]; i < b; ++i) if (n(i).kind == Kind::Heading && n(i).shown) { const std::string t = clean(n(i).name); size_t chars = 0; for (char ch : t) chars += (static_cast<unsigned char>(ch) & 0xC0) != 0x80; if (chars > 1) return false; ++heads; }
+        return heads > 0;
+    }
+    void runs(const std::vector<int>& all, std::vector<Found>& out) const {  // 여러 묶음에 나뉜 한 목록은 합친다. 나머지는 v5 그대로 나눈다
+        std::vector<int> rest;
+        for (size_t from = 0; from < all.size();) {
+            size_t to = from + 1; bool joined = false;
+            while (to < all.size() && (n(all[to]).parent == n(all[to - 1]).parent || joinable(all[to - 1], all[to]))) { joined = joined || n(all[to]).parent != n(all[to - 1]).parent; ++to; }
+            const std::vector<int> run(all.begin() + static_cast<std::ptrdiff_t>(from), all.begin() + static_cast<std::ptrdiff_t>(to)); from = to;
+            if (joined) { Found f; f.at = run; f.joined = true; f.least = std::all_of(run.begin(), run.end(), [&](int x) { return item(x); }) ? 2 : 4; if (run.size() >= f.least) out.push_back(std::move(f)); }
+            else rest.insert(rest.end(), run.begin(), run.end());
+        }
+        const size_t before = out.size(); if (rest.size() >= 4) split(rest, out);
+        std::set<int> used; for (size_t k = before; k < out.size(); ++k) used.insert(out[k].at.begin(), out[k].at.end());
+        std::map<int, std::vector<int>> by; for (int x : rest) if (!used.count(x)) by[n(x).parent].push_back(x);
+        for (auto& g : by) if (g.second.size() >= 2 && g.second.size() < 4 && std::all_of(g.second.begin(), g.second.end(), [&](int x) { return item(x); })) { Found f; f.at = g.second; f.least = 2; out.push_back(std::move(f)); }  // 4칸보다 작은 목록 항목 묶음
     }
     void split(const std::vector<int>& all, std::vector<Found>& out) const {  // 같은 자리에 놓인 것끼리. 한 줄에 몇 개씩 놓인 것은 위의 자리에서 모은다
         std::vector<int> left = all;
@@ -178,11 +207,11 @@ private:
     bool section(const Found& f, const std::vector<Found>& all, size_t from) {  // 칸이 아니라 여러 칸을 담은 구역인가: 안의 목록이 칸마다 둘 이상이고, 그 이름들이 구역의 이름보다 길다
         std::vector<char> mine(p_.nodes.size(), 0); for (int x : f.at) mine[u(x)] = 1;
         for (size_t j = from + 1; j < all.size(); ++j) {
-            const Found& g = all[j]; if (depth_[u(g.at[0])] <= depth_[u(f.at[0])]) continue;
+            const Found& g = all[j]; if (depth_[u(g.at[0])] <= depth_[u(f.at[0])] || (g.bare && !g.joined)) continue;  // 값 없는 안쪽 목록은 여러 묶음(날짜 칸 등)을 합친 것일 때만 바깥을 구역으로 만든다. 칸 안의 링크·묶음끼리 모인 것이 칸을 쪼개지 않게
             std::vector<char> in(p_.nodes.size(), 0); size_t c = 0; std::set<int> hold; std::vector<size_t> inner, outer;
             for (const Cell& x : g.list.cells) { int a = x.node; while (a >= 0 && !mine[u(a)]) a = n(a).parent; if (a < 0) continue; ++c; hold.insert(a); in[u(x.node)] = 1; inner.push_back(x.name.size()); }
             if (c < hold.size() * 3 / 2 || c < 4 || hold.empty()) continue;
-            Found rest; rest.at.assign(hold.begin(), hold.end()); fill(rest, in); for (const Cell& x : rest.list.cells) outer.push_back(x.name.size());
+            Found rest; rest.at.assign(hold.begin(), hold.end()); fill(rest, in, 4); for (const Cell& x : rest.list.cells) outer.push_back(x.name.size());
             if (outer.size() * 2 < hold.size() || middle(outer) < middle(inner)) return true;
         }
         return false;
@@ -196,7 +225,8 @@ private:
             const Node& x = n(i); if (!x.shown) continue;
             if (n(i).role == "gridcell" || n(i).role == "cell") cell = i;
             std::string t = clean(x.name);
-            if (x.kind != Kind::Text) {  // 글로 따로 오지 않는 이름: 그림의 "평점 4.9점" 같은 것은 아래에 글이 없을 때만
+            if (bare_[u(i)]) {}  // 글 없이 이름만 있는 링크는 그 이름이 글이다
+            else if (x.kind != Kind::Text) {  // 글로 따로 오지 않는 이름: 그림의 "평점 4.9점" 같은 것은 아래에 글이 없을 때만
                 if (texts_[u(i)] || t.empty() || t.size() > 60 || x.kind == Kind::Check || x.kind == Kind::Radio || x.kind == Kind::Button || x.kind == Kind::Edit) continue;
                 if (!digits(t)) continue;
             }
@@ -288,14 +318,15 @@ private:
     std::string linkOf(int i) const { for (; i >= 0; i = n(i).parent) if (n(i).kind == Kind::Link) return n(i).url; return {}; }
     static bool real(const std::string& url) { return parse(url).ok; }
 
-    bool fill(Found& f, const std::vector<char>& skip) {
+    bool fill(Found& f, const std::vector<char>& skip, size_t least) {
         std::map<std::string, int> seen; f.list = {};  // 여러 칸에 되풀이되는 주소는 분류나 글쓴이 링크다
         for (int at : f.at) { std::set<std::string> one; for (int i = at; i < end_[u(at)]; ++i) if (n(i).kind == Kind::Link && real(n(i).url)) one.insert(noFragment(n(i).url)); for (const auto& x : one) ++seen[x]; }
         const int many = (std::max)(1, static_cast<int>(f.at.size()) / 5); size_t valued = 0; std::set<std::string> names;
         for (int at : f.at) { Cell c = cell(at, skip, seen, many); if (c.name.empty()) continue; names.insert(c.name); valued += std::any_of(c.values.begin(), c.values.end(), [](const Value& v) { return v.what != What::Rating && v.what != What::OldPrice; }); f.list.cells.push_back(std::move(c)); }
-        auto& cs = f.list.cells; if (cs.size() < 4 || cs.size() * 10 < f.at.size() * 6 || names.size() * 10 < cs.size() * 6 || valued * 2 < cs.size()) return false;
-        ranks(cs); for (const Cell& c : cs) { f.list.ads += c.ad; f.list.notices += c.notice; }
-        for (int a = f.at[0]; a >= 0; a = n(a).parent) f.list.side = f.list.side || n(a).role == "navigation" || n(a).role == "complementary" || n(a).role == "contentinfo";
+        bool top = false; for (int a = f.at[0]; a >= 0; a = n(a).parent) { f.list.side = f.list.side || n(a).role == "navigation" || n(a).role == "complementary" || n(a).role == "contentinfo"; top = top || n(a).role == "banner"; }
+        auto& cs = f.list.cells; f.bare = valued * 2 < cs.size(); const size_t open = static_cast<size_t>(std::count_if(cs.begin(), cs.end(), [&](const Cell& c) { return !c.url.empty() || item(c.node); }));
+        if (cs.size() < least || cs.size() * 10 < f.at.size() * 6 || names.size() * 10 < cs.size() * 6 || (f.bare && (f.list.side || top || open * 10 < cs.size() * 6))) return false;  // 값이 없는 목록은 메뉴 자리가 아니고 칸이 열 수 있는 것(주소나 목록 항목)일 때만
+        ranks(cs); f.list.joined = f.joined; for (const Cell& c : cs) { f.list.ads += c.ad; f.list.notices += c.notice; }
         for (int i = f.at[0]; i >= 0 && f.list.title.empty() && f.at[0] - i < 60; --i) if (n(i).kind == Kind::Heading && end_[u(i)] <= f.at[0]) f.list.title = clean(n(i).name);
         return true;
     }
@@ -315,14 +346,18 @@ private:
         auto off = [&](int i) { for (; i >= at; i = n(i).parent) if (!skip.empty() && skip[u(i)]) return true; return false; };
         std::string alt;  // 그림의 설명에도 있는 글이면 홍보 문구가 아니라 이름이다
         for (int i = at; i < end_[u(at)]; ++i) if (n(i).role == "img" && n(i).shown && !off(i)) { const std::string a = clean(n(i).name); for (const Piece& x : ps) if (n(x.node).kind == Kind::Text && x.text.size() >= 6 && x.text.size() > alt.size() && x.text.size() * 2 >= a.size() && a.find(x.text) != std::string::npos && plain(x.text)) alt = x.text; }
-        auto longest = [&](int from) { std::string best; for (int i = from; i < end_[u(from)]; ++i) if (n(i).kind == Kind::Text && n(i).shown) { const std::string t = clean(n(i).name); if (!alt.empty() && t == alt) return t; if (t.size() > best.size() && plain(t)) best = t; } return best; };
+        bool bareOk = false;  // 글 없이 이름만 있는 링크는 칸에 글이 있는 링크가 없을 때만 이름으로 쓴다
+        auto longest = [&](int from) { std::string best; for (int i = from; i < end_[u(from)]; ++i) if ((n(i).kind == Kind::Text || (bareOk && bare_[u(i)])) && n(i).shown) { const std::string t = clean(n(i).name); if (!alt.empty() && t == alt) return t; if (t.size() > best.size() && plain(t)) best = t; } return best; };
+        auto joined = [&](int from) { std::string o; for (int i = from; i < end_[u(from)]; ++i) if (n(i).kind == Kind::Text && n(i).shown) { const std::string t = clean(n(i).name); if (t.empty()) continue; if (!plain(t) || whole(t, cellrule::rank)) return std::string(); o += (o.empty() ? "" : " ") + t; } return o; };  // 이름 조각을 잇는다. 순위 같은 값 조각이 있으면 잇지 않는다
+        std::map<std::string, int> here; for (int i = at; i < end_[u(at)]; ++i) if (n(i).kind == Kind::Link && n(i).shown && !off(i) && real(n(i).url)) { const auto k = seen.find(noFragment(n(i).url)); if (k == seen.end() || k->second <= many) ++here[noFragment(n(i).url)]; }
+        std::string lead; int most = 1; for (const auto& h : here) if (h.second > most) { most = h.second; lead = h.first; } else if (h.second == most) lead.clear();  // 대표 링크: 그림·제목·가격이 함께 가리키는 곳. 둘이 같으면 정하지 않는다
         int from = -1; size_t size = 0;
         for (int i = at; i < end_[u(at)]; ++i) if (n(i).kind == Kind::Heading && n(i).shown && !off(i)) { const std::string t = clean(n(i).name); if (plain(t) && t.size() > size) { size = t.size(); from = i; c.name = t; } }
-        if (from < 0) for (int i = at; i < end_[u(at)]; ++i) if (n(i).kind == Kind::Link && n(i).shown && !off(i) && real(n(i).url)) {  // 제목이 없으면 이 칸에만 있는 주소로 가는 가장 긴 링크
-            const auto k = seen.find(noFragment(n(i).url)); if (k != seen.end() && k->second > many) continue;
+        for (int pass = 0; pass < 2 && from < 0; ++pass, bareOk = true) for (int i = at; i < end_[u(at)]; ++i) if (n(i).kind == Kind::Link && n(i).shown && !off(i) && real(n(i).url)) {  // 제목이 없으면 이 칸에만 있는 주소로 가는 가장 긴 링크
+            const auto k = seen.find(noFragment(n(i).url)); if ((k != seen.end() && k->second > many) || (!lead.empty() && noFragment(n(i).url) != lead)) continue;
             const std::string t = longest(i); if (t.size() > size || (!t.empty() && t == alt && c.name != alt)) { size = t.size(); from = i; c.name = t; }
         }
-        if (from >= 0 && n(from).kind == Kind::Link && clean(n(from).name).size() <= c.name.size() * 2 && !hit(n(from).name, cellrule::money) && c.name != alt && plain(clean(n(from).name))) c.name = clean(n(from).name);
+        if (from >= 0 && n(from).kind == Kind::Link && (clean(n(from).name).size() <= c.name.size() * 2 || clean(n(from).name) == joined(from)) && !hit(n(from).name, cellrule::money) && c.name != alt && plain(clean(n(from).name))) c.name = clean(n(from).name);
         if (from < 0) {  // 링크의 글이 없으면 그림의 설명과 같은 글, 그것도 없으면 첫 긴 글
             c.name = alt;
             for (const Piece& x : ps) if (c.name.empty() && x.text.size() >= 9 && plain(x.text)) c.name = x.text;
@@ -347,7 +382,7 @@ private:
     }
 
     const Page& p_; Today t_; mutable std::map<std::string, bool> plain_;  // plain_: 이름이 될 수 있는 글인지 본 것
-    std::vector<int> depth_, end_; std::vector<size_t> way_, tag_; std::vector<char> off_; std::vector<int> texts_; std::vector<std::vector<int>> kids_;
+    std::vector<int> depth_, end_; std::vector<size_t> way_, tag_; std::vector<char> off_, bare_; std::vector<int> texts_; std::vector<std::vector<int>> kids_;
 };
 inline std::vector<List> readLists(const Page& p, const Today& t) { return Reader(p, t).read(); }
 
@@ -397,7 +432,7 @@ inline int chooseList(const std::vector<List>& ls, const Want& w, const std::vec
 struct Candidates { std::vector<int> lists; bool unsure = false; };
 inline Candidates candidates(const std::vector<List>& ls, const Want& w, const std::vector<std::string>& find, size_t most = 3) {
     std::set<What> need; if (w.sort) need.insert(*w.sort); for (const Limit& x : w.limits) need.insert(x.what);
-    struct S { double ask, rich; int i; };
+    struct S { double ask, rich; bool titled; int i; };  // titled(v9): 값이 같으면 제목이 붙은 묶음이 먼저. 제목 없는 탭·메뉴보다 앞
     std::vector<S> s;
     for (size_t i = 0; i < ls.size(); ++i) {
         double n = 0, have = 0, words = 0, rich = 0;
@@ -408,10 +443,11 @@ inline Candidates candidates(const std::vector<List>& ls, const Want& w, const s
             words += std::any_of(find.begin(), find.end(), [&](const std::string& x) { return wordIn(c.name, x); });
         }
         if (!n || (!need.empty() && have * 2 < n)) continue;
+        if (need.empty() && rich * 2 < n && !ls[i].joined) have = 0;  // v9: 부탁이 값을 바라지 않아도 값이 없는 목록은 찾을 말로만 앞선다. 여러 묶음을 합친 목록은 그 자체로 목록이다
         const double k = ls[i].side ? 0.2 : 1;
-        s.push_back({(have + 2 * words) * k, rich * k, static_cast<int>(i)});
+        s.push_back({(have + 2 * words) * k, rich * k, !ls[i].title.empty(), static_cast<int>(i)});
     }
-    std::stable_sort(s.begin(), s.end(), [](const S& a, const S& b) { return a.ask != b.ask ? a.ask > b.ask : a.rich > b.rich; });
+    std::stable_sort(s.begin(), s.end(), [](const S& a, const S& b) { return a.ask != b.ask ? a.ask > b.ask : a.rich != b.rich ? a.rich > b.rich : a.titled > b.titled; });
     Candidates o;
     for (size_t k = 0; k < s.size() && k < most; ++k) o.lists.push_back(s[k].i);
     if (s.size() > most) { const S& a = s[most - 1]; const S& b = s[most]; o.unsure = a.ask > 0 ? b.ask * 10 >= a.ask * 8 : b.rich * 10 >= a.rich * 8; }

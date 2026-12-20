@@ -4,7 +4,7 @@
 using namespace site;
 
 static int bad = 0;
-static void check(bool ok, const char* what) { if (!ok) { ++bad; std::printf("실패: %s\n", what); } }
+static void check(bool ok, const char* what) { if (!ok) { ++bad; std::printf("실패: %s\n", what); std::fflush(stdout); } }
 static const Today kDay{2026, 12, 17, 600};  // 목요일
 
 struct Draw {
@@ -67,6 +67,94 @@ static void candidatePick() {
     check(same.size() == 5 && tie.lists.size() == 3 && tie.unsure, "넷째가 셋째와 비슷하면 앱이 차례를 정하지 못함(모델이 고를 자리)");
 }
 
+// 0-1e(v9 §9): 목록 찾기의 다섯 종류. 구조는 모두 지어낸 것이다
+static void findFix() {
+    {   // ① 칸 이름은 칸의 대표 링크(그림·제목·가격이 함께 가리키는 곳)에서. 더 긴 다른 링크 글(사용기 등)이 아니다
+        Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");
+        for (int i = 0; i < 5; ++i) {
+            const int c = d.add(list, Kind::Item), p = 100 + i; const std::string item = "/item/" + std::to_string(p);
+            d.add(d.add(c, Kind::Link, "", "https://shop.example" + item), Kind::Other, "지어낸 쥐 " + std::to_string(i) + "호", "", "img");
+            const int t = d.add(c, Kind::Link, "쥐 " + std::to_string(i) + "호 무선 유선 푸른", "https://shop.example" + item); d.text(t, "쥐 " + std::to_string(i) + "호"); d.text(t, "무선"); d.text(t, "유선"); d.text(t, "푸른");
+            d.text(c, "사용기"); d.link(c, "지어낸 사람이 오래 써 본 쥐 이야기 " + std::to_string(i) + "번째 글입니다", "/read/" + std::to_string(i));
+            d.link(c, std::to_string(20 + i) + ",900원", item);
+        }
+        const auto ls = readLists(d.p, kDay);
+        check(ls.size() == 1 && ls[0].cells.size() == 5 && ls[0].cells[2].name == "쥐 2호 무선 유선 푸른" && ls[0].cells[2].url == "https://shop.example/item/102" && num(&ls[0].cells[2], What::Price) == 22900, "칸 이름은 대표 링크의 글 전체, 다른 링크의 긴 글이 아님");
+    }
+    {   // ① 지키기: 영상 칸은 그림과 제목이 영상으로, 채널 그림과 이름이 채널로 간다. 이름은 영상 제목
+        Draw d; const int list = d.add(-1, Kind::Other, "", "", "list");
+        for (int i = 0; i < 5; ++i) {
+            const int c = d.add(list, Kind::Item); const std::string v = "/watch/" + std::to_string(i), ch = "/channel/" + std::to_string(i);
+            d.add(d.add(c, Kind::Link, "", "https://shop.example" + v), Kind::Other, "", "", "img"); d.link(c, "지어낸 영상의 꽤 긴 제목 " + std::to_string(i), v);
+            d.add(d.add(c, Kind::Link, "", "https://shop.example" + ch), Kind::Other, "", "", "img"); d.link(c, "지어낸 채널" + std::to_string(i), ch); d.text(c, "조회수 " + std::to_string(i + 1) + "만회");
+        }
+        const auto ls = readLists(d.p, kDay); check(ls.size() == 1 && ls[0].cells.size() == 5 && ls[0].cells[1].name == "지어낸 영상의 꽤 긴 제목 1" && ls[0].cells[1].url == "https://shop.example/watch/1", "영상 칸 이름은 채널이 아니라 영상 제목");
+    }
+    {   // ② 넘기는 쪽 셋에 나뉜 같은 목록은 하나로
+        Draw d; const int sec = d.add(-1, Kind::Other); d.text(d.add(sec, Kind::Heading, "지어낸 행사 모음"), "지어낸 행사 모음"); const int track = d.add(sec, Kind::Other);
+        for (int pg = 0; pg < 3; ++pg) { const int page = d.add(d.add(track, Kind::Other, std::to_string(pg + 1) + " / 3"), Kind::Other, "", "", "list"); for (int i = 0; i < 4; ++i) { const int c = d.add(page, Kind::Item); const int l = d.add(c, Kind::Link, "", "https://shop.example/ev/" + std::to_string(pg * 4 + i)); d.text(l, "지어낸 행사 " + std::to_string(pg * 4 + i) + "번"); d.text(l, "2026. 12. 1" + std::to_string(i) + ". ~ 2026. 12. 31."); } }
+        const auto ls = readLists(d.p, kDay); check(ls.size() == 1 && ls[0].cells.size() == 12 && ls[0].title == "지어낸 행사 모음", "넘기는 쪽 셋의 12칸을 한 목록으로");
+    }
+    {   // ③ 달력의 날짜 칸마다 나뉜 일정은 한 달 일정 하나로. 날짜 칸 줄은 목록이 아니다
+        Draw d; const int grid = d.add(-1, Kind::Other, "", "", "grid"), head = d.add(grid, Kind::Row, "", "", "row"); for (const char* h : {"일", "월", "화", "수", "목", "금", "토"}) d.text(d.add(head, Kind::Other, h, "", "columnheader"), h);
+        int day = 1, ev = 0;
+        for (int w = 0; w < 3; ++w) { const int row = d.add(grid, Kind::Row, "", "", "row"); for (int k = 0; k < 7; ++k, ++day) { const int cell = d.add(row, Kind::Other, "", "", "gridcell"); d.text(cell, std::to_string(day)); const int n = (day * 3) % 5; if (!n) continue; const int ul = d.add(cell, Kind::Other, "", "", "list"); for (int i = 0; i < n; ++i, ++ev) { const int l = d.add(d.add(ul, Kind::Item), Kind::Link, "", "https://shop.example/plan#n" + std::to_string(ev)); d.text(l, "공"); d.text(l, "지어낸 연주회 " + std::to_string(ev) + "회"); } } }
+        const auto ls = readLists(d.p, kDay); size_t most = 0; for (const List& l : ls) most = (std::max)(most, l.cells.size());
+        check(ls.size() == 1 && most == static_cast<size_t>(ev) && ls[0].cells[5].name == "지어낸 연주회 5회", "날짜 칸을 가로지르는 한 달 일정 하나");
+        const int box = d.add(-1, Kind::Other); for (int i = 0; i < 4; ++i) { const int c = d.add(box, Kind::Other); d.link(c, "지어낸 추천 공연 " + std::to_string(i), "/r/" + std::to_string(i)); d.text(c, "2026.12.2" + std::to_string(i)); }
+        const auto with = readLists(d.p, kDay); const Candidates c = candidates(with, Want{}, {});
+        check(with.size() == 2 && !c.lists.empty() && with[static_cast<size_t>(c.lists[0])].cells.size() == static_cast<size_t>(ev), "값이 없어도 합친 한 달 일정이 첫 후보");
+    }
+    {   // ④ 값이 거의 없는 목록(이름과 주소만, 글 없이 링크 이름만)도 읽는다. 제목이 붙은 묶음이 제목 없는 탭·메뉴보다 먼저
+        Draw d; const int top = d.add(-1, Kind::Other); for (int i = 0; i < 6; ++i) d.link(d.add(top, Kind::Other), "지어낸 탭 " + std::to_string(i), "/tab/" + std::to_string(i));
+        const int sec = d.add(-1, Kind::Other); d.text(d.add(sec, Kind::Heading, "지어낸 작품 순위"), "지어낸 작품 순위"); const int ul = d.add(sec, Kind::Other, "", "", "list");
+        for (int i = 0; i < 6; ++i) d.add(d.add(d.add(ul, Kind::Item), Kind::Link, "작품, 지어낸 이야기 " + std::to_string(i) + "편, 웹툰", "https://shop.example/work/" + std::to_string(i)), Kind::Other, "작품, 지어낸 이야기 " + std::to_string(i) + "편, 웹툰");
+        const int nav = d.add(-1, Kind::Other, "", "", "navigation"); for (int i = 0; i < 6; ++i) d.link(d.add(nav, Kind::Item), "메뉴 " + std::to_string(i), "/m/" + std::to_string(i));
+        const auto ls = readLists(d.p, kDay); const Cell* w = find(ls, "작품, 지어낸 이야기 3편, 웹툰");
+        check(w && w->url == "https://shop.example/work/3" && !find(ls, "메뉴 2"), "값이 없는 작품 목록은 읽고, 메뉴 자리의 것은 읽지 않음");
+        const Candidates c = candidates(ls, Want{}, {}); check(!c.lists.empty() && ls[static_cast<size_t>(c.lists[0])].title == "지어낸 작품 순위", "값이 없으면 제목이 붙은 묶음이 먼저");
+    }
+    {   // ⑤ 4칸보다 작은 묶음: 한 글자 색인 제목마다 나뉜 1칸짜리 목록 셋, 그 밑의 2칸
+        Draw d; const int body = d.add(-1, Kind::Other, "", "", "main"), sub = d.add(body, Kind::Other); d.text(d.add(sub, Kind::Heading, "지어낸 하위 분류"), "지어낸 하위 분류");
+        for (const char* k : {"ㄱ", "ㄴ", "ㅎ"}) { d.text(d.add(sub, Kind::Heading, k), k); const int c = d.add(d.add(d.add(sub, Kind::Other, "", "", "list"), Kind::Item), Kind::Other); d.add(c, Kind::Button, "펼치기"); d.link(c, std::string("지어낸 분류 ") + k, std::string("/c/") + k); d.text(d.add(c, Kind::Other), "(3 C)"); }
+        const int docs = d.add(body, Kind::Other); d.text(d.add(docs, Kind::Heading, "지어낸 문서 모음"), "지어낸 문서 모음");
+        for (const char* k : {"ㅇ", "ㅈ"}) { d.text(d.add(docs, Kind::Heading, k), k); const int c = d.add(d.add(docs, Kind::Other, "", "", "list"), Kind::Item); d.text(c, "•"); d.link(c, std::string("지어낸 문서 ") + k, std::string("/d/") + k); }
+        const auto ls = readLists(d.p, kDay); bool three = false, two = false; for (const List& l : ls) { three = three || (l.cells.size() == 3 && l.cells[0].name == "지어낸 분류 ㄱ"); two = two || (l.cells.size() == 2 && l.cells[1].name == "지어낸 문서 ㅈ"); }
+        check(three && two, "색인 제목으로 나뉜 3칸과 2칸 목록");
+        Draw e; const int sec = e.add(-1, Kind::Other); e.text(e.add(sec, Kind::Heading, "지어낸 구역 이름"), "지어낸 구역 이름"); const int ul = e.add(sec, Kind::Other, "", "", "list"); for (int i = 0; i < 3; ++i) e.link(e.add(ul, Kind::Item), "지어낸 글 " + std::to_string(i), "/g/" + std::to_string(i));
+        const int box = e.add(-1, Kind::Other); for (int i = 0; i < 3; ++i) { const int c = e.add(box, Kind::Other); e.link(c, "지어낸 칸 " + std::to_string(i), "/k/" + std::to_string(i)); e.text(c, std::to_string(i + 1) + ",000원"); }
+        Draw g; const int top = g.add(-1, Kind::Other); for (int s = 0; s < 2; ++s) { g.text(g.add(top, Kind::Heading, "지어낸 묶음 이름 " + std::to_string(s)), "지어낸 묶음 이름 " + std::to_string(s)); const int gl = g.add(top, Kind::Other, "", "", "list"); for (int i = 0; i < 4; ++i) { const int c = g.add(gl, Kind::Item); g.link(c, "지어낸 것 " + std::to_string(s * 4 + i), "/t/" + std::to_string(s * 4 + i)); g.text(c, std::to_string(i + 1) + ",000원"); } }
+        const auto apart = readLists(g.p, kDay); check(apart.size() == 2 && apart[0].cells.size() == 4 && apart[1].cells.size() == 4, "긴 제목 사이의 4칸 목록 둘은 따로");
+        const auto three3 = readLists(e.p, kDay); check(three3.size() == 1 && three3[0].cells.size() == 3 && three3[0].cells[0].name == "지어낸 글 0", "목록 항목 3칸은 읽고, 항목이 아닌 3칸 묶음은 읽지 않음(v5 그대로)");
+    }
+}
+
+// 0-1e 지키기: 고치다 맞던 화면을 망친 네 모양(모두 지어낸 구조). 맞던 목록과 이름이 그대로여야 한다
+static void findKeep() {
+    {   // 칸 안의 작은 묶음(제목·글쓴이·동영상 링크)끼리 값 없는 목록이 되어 바깥 칸을 쪼개지 않는다. 그림 링크의 긴 이름표보다 제목 글이 이름
+        Draw d; const int ul = d.add(-1, Kind::Other, "", "", "list");
+        for (int i = 0; i < 5; ++i) {
+            const int c = d.add(ul, Kind::Item); const std::string r = "/recipe/" + std::to_string(i);
+            d.add(d.add(d.add(c, Kind::Other), Kind::Link, "지어낸 요리 " + std::to_string(i) + " 큰 그림 동영상 보기 단추", "https://shop.example" + r), Kind::Other, "", "", "img");
+            d.link(d.add(c, Kind::Other), "지어낸 요리 " + std::to_string(i), r); d.link(d.add(c, Kind::Other), "지어낸 사람" + std::to_string(i), "/who/" + std::to_string(i));
+            d.text(c, "★"); d.text(c, "4." + std::to_string(i)); d.text(c, "(" + std::to_string(i + 3) + ")"); d.text(c, "조회수 1,2" + std::to_string(i) + "4");
+        }
+        const auto ls = readLists(d.p, kDay); const Cell* c = find(ls, "지어낸 요리 3");
+        check(ls.size() == 1 && ls[0].cells.size() == 5 && c && num(c, What::Views) == 1234, "값이 든 칸 목록이 그대로, 이름은 제목 글");
+    }
+    {   // 부탁이 없으면 값이 든 목록이 더 큰 값 없는 메뉴보다 먼저
+        Draw d; const int menu = d.add(-1, Kind::Other); for (int i = 0; i < 12; ++i) d.link(d.add(menu, Kind::Other), "지어낸 분야 " + std::to_string(i), "/s/" + std::to_string(i));
+        const int news = d.add(-1, Kind::Other); for (int i = 0; i < 5; ++i) { const int c = d.add(news, Kind::Other); d.link(c, "지어낸 기사 제목 " + std::to_string(i), "/n/" + std::to_string(i)); d.text(c, "2026.12.1" + std::to_string(i)); }
+        const auto ls = readLists(d.p, kDay); const Candidates c = candidates(ls, Want{}, {});
+        check(!c.lists.empty() && ls[static_cast<size_t>(c.lists[0])].cells[0].name == "지어낸 기사 제목 0", "값이 든 기사 목록이 첫 후보");
+    }
+    {   // 이름 조각을 이을 때 순위 조각은 넣지 않는다
+        Draw d; const int ul = d.add(-1, Kind::Other, "", "", "list");
+        for (int i = 0; i < 5; ++i) { const int l = d.add(d.add(ul, Kind::Item), Kind::Link, std::to_string(i + 1) + "위 방송 " + std::to_string(i) + " 신규 자막 더빙", "https://shop.example/p/" + std::to_string(i)); d.text(l, std::to_string(i + 1) + "위"); d.text(l, "방송 " + std::to_string(i)); for (const char* w : {"신규", "자막", "더빙"}) d.text(l, w); }
+        const auto ls = readLists(d.p, kDay); const Cell* c = find(ls, "방송 2"); check(c && num(c, What::Rank) == 3, "순위 조각이 있으면 이름 조각을 잇지 않고, 순위는 값");
+    }
+}
+
 // 부탁 나누기(§3-1의 1): 모델의 답을 칸으로 읽고, 날짜·수는 앱이 계산한다. 꼴이 틀리면 실행하지 않는다
 static void askSplit() {
     const ask::Ask a = ask::parse("종류: 고르기\n사이트: 다나와\n찾을 말: 무선 마우스\n조건: 가격 이하 3만 원\n순서: 가격 작은 것\n개수: 3개\n빼기: 유선 | 패드\n설명: 무시한다", kDay);
@@ -96,6 +184,8 @@ static void askSplit() {
 }
 
 int main() {
+    findFix();
+    findKeep();
     askSplit();
     askFix();
     candidatePick();
