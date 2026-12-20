@@ -751,6 +751,20 @@ static void planOut() {
     put(out / plan::kPlanBook, copy); int u = 0; const bool back2 = plan::obtainAt(out, ok, ls, ps, connect, later, 120, "S", hash, u).why.empty();
     check(changed && swapped && gone && back2, "⑤ 읽는 법 사본을 바꾸거나(풀리지 않게, 다른 읽는 법으로) 지우면 시작하지 않음(되돌리면 다시 이음)");
     check(std::string(plan::kFindNote).find("모바일이 아닌 PC(데스크톱) 화면의 주소") != std::string::npos, "주소 찾기 요청은 PC(데스크톱) 화면의 주소를 요구함(실제 모델 길 확인 ①, 마더 결정)");
+    // B r5 J06·J08(라운드 7): 처음 만들 때 recipes.dat 을 풀지 못하거나 작업 목록을 만들지 못하면 모델을 부르지 않거나 아무 파일도 쓰지 않는다
+    const auto none = [&] { return !std::filesystem::exists(out / "plan.tsv") && !std::filesystem::exists(out / plan::kPlanBook) && !std::filesystem::exists(out / plan::kReplies); };
+    std::filesystem::remove_all(out, ec); std::filesystem::create_directories(out, ec);
+    put(out / "recipes.dat", "풀리지 않는 글"); calls = 0; connects = 0; int j6 = 0; const plan::Got unread = plan::obtainAt(out, ok, ls, ps, connect, made, 120, "S", hash, j6);
+    check(unread.why == "읽는 법 파일을 풀지 못함" && unread.made.empty() && j6 == 0 && calls == 0 && connects == 0 && none() && bytes(out / "recipes.dat") == "풀리지 않는 글", "J06 처음 만들 때 recipes.dat 을 풀지 못하면 연결·모델을 부르지 않고 끝나고 아무것도 쓰지 않음");
+    std::filesystem::remove(out / "recipes.dat", ec); int j8 = 0; const plan::Got cut = plan::obtainAt(out, ok, ls, ps, [] { return static_cast<const plan::Model*>(nullptr); }, made, 120, "S", hash, j8);
+    check(!cut.why.empty() && cut.made.empty() && j8 == 0 && calls == 0 && none(), "J08 작업 목록을 만들지 못하면(연결 없음) 사본·답 기록·plan.tsv 를 쓰지 않음");
+    int j8b = 0; const plan::Got stop = plan::obtainAt(out, [] { return std::string("시작 확인 실패"); }, ls, ps, connect, made, 120, "S", hash, j8b);
+    check(!stop.why.empty() && j8b == 0 && connects == 0 && none(), "J08 시작 확인에서 멈춰도 아무것도 쓰지 않음");
+    // recipes.dat 이 없을 때 처음 만들면 사본은 0바이트이고, 그 사본을 지워도 빈 책으로 이어 한다(README)
+    int e0 = 0; const plan::Got empty = plan::obtainAt(out, ok, ls, ps, connect, made, 120, "S", hash, e0);
+    const bool zero = empty.why.empty() && std::filesystem::exists(out / plan::kPlanBook) && bytes(out / plan::kPlanBook).empty();
+    std::filesystem::remove(out / plan::kPlanBook, ec); int e1 = 0; const plan::Got e2 = plan::obtainAt(out, ok, ls, ps, connect, later, 120, "S", hash, e1);
+    check(zero && e2.resumed && e2.why.empty() && e1 == 0, "recipes.dat 없이 처음 만들면 사본은 0바이트, 그 사본을 지워도 이어 함");
     std::filesystem::remove_all(out, ec);
 }
 

@@ -256,9 +256,13 @@ static void pages() {
 
 // §5-2 와 1겹 받기를 같은 robots.txt 로 함께 낸다. 저장 준비의 "허용"과 저장 도구의 "로봇 안내"가 엇갈린 경우(검색·학습 로봇만 막음)를 담는다
 static void places() {
-    std::string robotsTxt; int robotsCode = 200;
+    std::string robotsTxt; int robotsCode = 200, robotsDelay = 0, robotsHops = 0;
     Fake f([&](const std::string& path) -> Fake::Resp {
-        if (path == "/robots.txt") return robotsCode == 200 ? ok(robotsTxt) : robotsCode == 0 ? Fake::Resp{""} : status(robotsCode);  // 0: 답 없이 끊음(망 오류)
+        if (path == "/robots.txt") {
+            if (robotsHops) return status(302, "Location: /rh" + std::to_string(robotsHops - 1) + "\r\n");  // robots.txt 의 넘겨주기 robotsHops 번
+            return robotsCode == 200 ? Fake::Resp{ok(robotsTxt).text, robotsDelay} : robotsCode == 0 ? Fake::Resp{""} : status(robotsCode);  // 0: 답 없이 끊음(망 오류)
+        }
+        if (path.rfind("/rh", 0) == 0) { const int n = std::atoi(path.c_str() + 3); return n ? status(302, "Location: /rh" + std::to_string(n - 1) + "\r\n") : ok(robotsTxt); }
         return ok(kPage);
     });
     web::Policy p; p.internal = [](const std::string& ip) { return ip != "127.0.0.1" && web::internalIp(ip); };
@@ -290,6 +294,26 @@ static void places() {
       web::Robots r; web::Url u; web::parseUrl(f.base() + "/a", u); SAME(r.allows(u, p, web::Clock::now() + std::chrono::seconds(5)), "robots.txt가 막음");
       robotsCode = 200; SAME(r.allows(u, p, web::Clock::now() + std::chrono::seconds(5)), "");
       SAME(web::placeWord(one.judge(f.base() + "/a").place.place), std::string("그냥 됨")); SAME(web::placeWord(one.judge(f.base() + "/private/1").place.place), std::string("처음 한 번 묻기")); }
+    // 받지 못함의 경계(라운드 7): 시간 초과, 넘겨주기 4번, 이름을 풀지 못함은 열기만. 넘겨주기 3번까지는 그 글로 판정한다
+    robotsCode = 200; robotsTxt = "User-agent: *\nDisallow: /private\n";
+    { web::Policy quick = p; quick.pageMs = 800; robotsDelay = 2500; web::RobotsBoth one(quick); one.gate.inner = [](const site::Url&) { return false; };
+      const auto t0 = web::Clock::now(); b = one.judge(f.base() + "/a"); robotsDelay = 0;
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(web::Clock::now() - t0).count();
+      SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)"); SAME(b.fetch, "가는 곳 규칙: 로봇 안내(받지 못함)"); CHECK(ms < 2000); }
+    robotsHops = 3; b = both("/private/1"); SAME(word(b), "처음 한 번 묻기"); SAME(b.fetch, "robots.txt가 막음");
+    robotsHops = 4; b = both("/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)"); SAME(b.fetch, "가는 곳 규칙: 로봇 안내(받지 못함)");
+    robotsHops = 0;
+    { web::Policy nameless = p; nameless.resolve = [](const std::string& h) { return h == "nohost.example" ? std::vector<std::string>{} : web::resolveAll(h); };
+      web::RobotsBoth one(nameless); one.gate.inner = [](const site::Url&) { return false; };
+      b = one.judge("http://nohost.example/a"); SAME(word(b), "열기만"); SAME(b.place.why, "로봇 안내(받지 못함)"); SAME(b.fetch, "가는 곳 규칙: 로봇 안내(받지 못함)"); }
+    // 망 오류(답 없이 끊음)도 기억하지 않는다: 같은 판정기·같은 읽개로 다시 보면 다시 받는다
+    { robotsCode = 0; web::RobotsBoth one(p); one.gate.inner = [](const site::Url&) { return false; };
+      const int before = f.count("/robots.txt"); SAME(word(one.judge(f.base() + "/a")), "열기만");
+      web::Robots r; web::Url u, v; web::parseUrl(f.base() + "/a", u); web::parseUrl(f.base() + "/private/1", v);
+      SAME(r.allows(u, p, web::Clock::now() + std::chrono::seconds(5)), "robots.txt가 막음");
+      robotsCode = 200; SAME(r.allows(u, p, web::Clock::now() + std::chrono::seconds(5)), ""); SAME(r.allows(v, p, web::Clock::now() + std::chrono::seconds(5)), "robots.txt가 막음");
+      SAME(word(one.judge(f.base() + "/a")), "그냥 됨"); SAME(word(one.judge(f.base() + "/private/1")), "처음 한 번 묻기");
+      CHECK(f.count("/robots.txt") == before + 4); }  // 끊긴 둘 + 다시 받은 둘(r 과 one 이 따로 받고, 받은 글은 기억한다)
     // robots.txt 는 한 주소에 한 번만 받는다(두 판정이 같은 글을 본다)
     robotsCode = 200; robotsTxt = "User-agent: GPTBot\nDisallow: /\n";
     { const int before = f.count("/robots.txt"); web::RobotsBoth one(p); one.gate.inner = [](const site::Url&) { return false; };
