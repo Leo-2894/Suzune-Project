@@ -1,5 +1,7 @@
 // 목록 읽기의 2겹(저장된 읽는 법)과 3겹(한 번 확인)(Issue #144 v8 §3-3). 화면은 모두 지어낸 것이다. 창, 네트워크, 모델 호출이 없다.
 #include <cstdio>
+#include <map>
+#include <set>
 #include "../tools/anysite/trial.hpp"
 #include <sstream>
 #include "../tools/anysite/prefix.hpp"
@@ -141,6 +143,42 @@ static void confirmNo() {
     const Outcome none = readScreen(d.p, kDay, "shop.example", "검색 결과", Want{}, {}, book, true, a);
     check(asked == 0 && none.opened && none.said.back() == "이 사이트 목록은 아직 못 읽어", "후보가 없으면 묻지 않고 열어 주기만 함");
 }
+// 같은 꼴의 묶음 셋(묶음마다 칸 수가 sizes). 칸: 이름 링크, 가격
+static Page groups(const std::string& tag, const std::vector<int>& sizes, bool blankFirst = false) {  // blankFirst: 첫 묶음 칸에 이름 링크가 없음
+    Draw d; const int main = d.add(-1, Kind::Other, "", "", "main");
+    for (size_t g = 0; g < sizes.size(); ++g) {
+        const int box = d.add(main, Kind::Other, "", "", "list");
+        for (int i = 0; i < sizes[g]; ++i) { const int c = d.add(box, Kind::Item); const std::string n = tag + " 묶음" + std::to_string(g) + " 물건 " + std::to_string(i); if (blankFirst && g == 0) { d.text(c, "-"); continue; } d.link(c, n, "/g" + std::to_string(g) + "/" + std::to_string(i)); d.text(c, std::to_string(g + 1) + "," + std::to_string(100 + i) + "원"); }
+    }
+    return d.p;
+}
+static List cellsOf(const Page& p, const std::set<int>& which) {  // 고른 묶음(차례)의 칸으로 지은 목록: 사용자가 "맞아"한 목록 자리
+    List l; std::map<int, int> nth;
+    for (size_t k = 0; k < p.nodes.size(); ++k) {
+        if (p.nodes[k].kind != Kind::Item) continue; const int box = p.nodes[k].parent; if (!nth.count(box)) { const int n = static_cast<int>(nth.size()); nth[box] = n; }
+        if (!which.count(nth[box])) continue;
+        Cell c; c.node = static_cast<int>(k); c.name = p.nodes[k + 1].name; const std::string price = p.nodes[k + 3].name; c.values.push_back({What::Price, price, "", 1, 1}); l.cells.push_back(c);
+    }
+    return l;
+}
+static bool allIn(const List& l, const std::string& word) { return !l.cells.empty() && std::all_of(l.cells.begin(), l.cells.end(), [&](const Cell& c) { return c.name.find(word) != std::string::npos; }); }
+// 같은 경로에 같은 꼴의 다른 묶음이 있으면 배운 묶음만 읽는다(B 판정 5절 ②). 여러 묶음에 걸쳐 배운 목록은 꼴이 맞는 묶음을 다 읽는다
+static void recipeOneBox() {
+    const Page a = groups("푸른", {5, 6, 4}), b = groups("붉은", {7, 5, 6});
+    const Recipe mid = learn(a, cellsOf(a, {1}), "shop.example", "검색 결과");
+    check(!mid.path.empty() && mid.box == 1, "배운 묶음의 자리(같은 경로 묶음 가운데 둘째)를 담음");
+    const Read2 r = readWith(b, mid, kDay);
+    check(!r.changed && r.list.cells.size() == 5 && allIn(r.list, "묶음1"), "둘째 화면에서도 배운 묶음의 칸만 읽음");
+    const Read2 blank = readWith(groups("붉은", {7, 5, 6}, true), mid, kDay);
+    check(!blank.changed && blank.list.cells.size() == 5 && allIn(blank.list, "묶음1"), "이름 없는 칸만 있는 묶음도 차례에 셈");
+    const Read2 fewer = readWith(groups("붉은", {7}), mid, kDay);
+    check(fewer.changed && fewer.list.cells.empty(), "배운 자리의 묶음이 없으면 모양 바뀜");
+    const Recipe all = learn(a, cellsOf(a, {0, 1, 2}), "shop.example", "검색 결과");
+    check(all.box == -1 && readWith(b, all, kDay).list.cells.size() == 18, "여러 묶음에 걸쳐 배운 목록은 꼴이 맞는 묶음을 다 읽음");
+    std::vector<Recipe> back; check(parse(write({mid, all}), back) && back.size() == 2 && back[0].box == 1 && back[1].box == -1, "묶음 자리를 파일에 담고 다시 읽음");
+    check(!parse("suzune-anysite-recipe 1\nshop.example\t검색 결과\t1\t2#0\t0\n", back) && back.empty(), "앞 꼴(묶음 자리 없음) 파일은 읽지 않음");
+}
+
 // 부탁이 바라는 값(순서·조건)의 자리가 읽는 법에 없으면 2겹을 쓰지 않고 3겹으로 간다(B 판정 5절 ①). 값 종류로만 정한다
 static void recipeNoSlot() {
     const auto file = tempBook(L"suzune-anysite-noslot-test.dat"); Book book(file); book.load();
@@ -314,6 +352,7 @@ int main() {
     recipeStore();
     confirmFlow();
     confirmNo();
+    recipeOneBox();
     recipeNoSlot();
     confirmChanged();
     confirmUnsaved();

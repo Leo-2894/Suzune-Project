@@ -14,7 +14,7 @@
 namespace site {
 
 struct Slot { std::string path; What what = What::Count; std::string label; };  // path: 칸에서 그 글까지
-struct Recipe { std::string site, screen, path, name; std::vector<Slot> values; };  // path: 문서에서 칸까지. name: 칸에서 이름 글까지
+struct Recipe { std::string site, screen, path, name; std::vector<Slot> values; int box = -1; };  // path: 문서에서 칸까지. name: 칸에서 이름 글까지. box: 배운 목록이 든 묶음(같은 경로 칸을 감싼 묶음 가운데 몇째, 문서 차례). -1 이면 여러 묶음에 걸친 목록이라 꼴이 맞는 묶음을 다 읽는다
 struct Read2 { List list; bool changed = false; };  // changed: 읽은 칸이 0개이거나 값 자리가 비어 모양이 바뀐 것으로 봄
 
 namespace recipe {
@@ -53,6 +53,12 @@ inline std::string labelWord(const std::string& s) {  // 이름표는 일반 낱
     for (const std::regex* r : {&comments, &views, &likes, &viewers, &reviews, &rating, &when, &length, &old, &ship, &rent, &card, &save}) if (hit(l, *r)) return clean(s);
     return {};
 }
+// 같은 경로의 보이는 칸을 감싼 묶음마다 차례(문서 차례). 배울 때와 읽을 때 같은 것으로 센다
+inline std::map<int, int> boxOrder(const Page& p, const std::vector<std::string>& ps, const std::string& path) {
+    std::map<int, int> o; for (size_t k = 0; k < p.nodes.size(); ++k) if (ps[k] == path && p.nodes[k].shown) o.emplace(p.nodes[k].parent, 0);
+    int n = 0; for (auto& b : o) b.second = n++;  // 부모 번호 차례가 문서 차례다
+    return o;
+}
 template <class M> std::string most(const M& votes, size_t& count) { std::string best; count = 0; for (const auto& v : votes) if (v.second > count) { count = v.second; best = v.first; } return best; }
 }  // namespace recipe
 
@@ -78,6 +84,9 @@ inline Recipe learn(const Page& p, const List& l, const std::string& site, const
     }
     const size_t half = l.cells.size() / 2 + 1; size_t n = 0;
     r.path = most(at, n); if (n < half) { r.path.clear(); return r; }
+    // 배운 칸이 한 묶음에만 있으면 그 묶음의 자리를 담는다. 같은 꼴의 다른 묶음(다른 상품 묶음 등)은 읽지 않는다
+    std::set<int> mine; for (const Cell& c : l.cells) if (c.node >= 0 && static_cast<size_t>(c.node) < p.nodes.size() && ps[static_cast<size_t>(c.node)] == r.path) mine.insert(p.at(c.node).parent);
+    const auto order = boxOrder(p, ps, r.path); if (mine.size() == 1 && order.count(*mine.begin())) r.box = order.at(*mine.begin());
     r.name = most(name, n); if (n < half) { r.name.clear(); return r; }
     for (const auto& s : slot) { const std::string w = most(s.second, n); if (n >= half) r.values.push_back({w, s.first, label[s.first]}); }
     return r;
@@ -96,7 +105,7 @@ inline std::optional<double> valueIn(const std::string& text, What w, const Toda
 }  // namespace recipe
 
 // 읽는 법으로만 읽는다. 같은 경로의 칸을 감싼 묶음마다 보고, 칸의 절반 넘게에서 값 자리가 다 맞는 묶음만 읽는다(옆에 같은 꼴의 다른 목록이 있어도 섞지 않는다)
-// 맞는 묶음이 없으면(칸이 0개이거나 값 자리가 비면) 모양이 바뀐 것으로 본다
+// 묶음 자리(box)가 있으면 그 차례의 묶음만 본다. 맞는 묶음이 없으면(칸이 0개이거나 값 자리가 비면) 모양이 바뀐 것으로 본다
 inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
     using namespace recipe; Read2 o; if (r.path.empty() || r.name.empty()) { o.changed = true; return o; }
     const auto ps = paths(p); const auto end = ends(p);
@@ -105,6 +114,7 @@ inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
     std::map<int, Box> boxes;
     for (size_t k = 0; k < p.nodes.size(); ++k) {
         const int at = static_cast<int>(k); if (ps[k] != r.path || !p.nodes[k].shown) continue;
+        Box& b = boxes[p.nodes[k].parent];  // 이름이 없는 칸만 있는 묶음도 차례에 센다(boxOrder 와 같게)
         const int nm = recipe::find(p, ps, end, at, r.name, false); if (nm < 0) continue;
         Cell c; c.node = at; c.name = clean(p.at(nm).name); c.url = linkOf(nm);
         for (int i = at; i < end[k] && c.url.empty(); ++i) if (p.at(i).kind == Kind::Link && parse(p.at(i).url).ok) c.url = p.at(i).url;
@@ -115,19 +125,20 @@ inline Read2 readWith(const Page& p, const Recipe& r, const Today& t) {
             const std::string text = clean(p.at(v).name); const auto num = valueIn(text, sl.what, t); if (!num) continue;
             c.values.push_back({sl.what, text, sl.label, *num, *num}); ++got;
         }
-        Box& b = boxes[p.nodes[k].parent]; b.full += got == r.values.size(); b.cells.push_back(std::move(c));
+        b.full += got == r.values.size(); b.cells.push_back(std::move(c));
     }
-    for (auto& b : boxes) if (b.second.full * 2 > b.second.cells.size()) for (Cell& c : b.second.cells) { o.list.ads += c.ad; o.list.notices += c.notice; o.list.cells.push_back(std::move(c)); }
+    int n = 0;
+    for (auto& b : boxes) if ((r.box < 0 || r.box == n++) && b.second.full * 2 > b.second.cells.size()) for (Cell& c : b.second.cells) { o.list.ads += c.ad; o.list.notices += c.notice; o.list.cells.push_back(std::move(c)); }
     o.changed = o.list.cells.empty();
     return o;
 }
 
-// ---- 파일 꼴: "suzune-anysite-recipe 1\n" 뒤에 읽는 법마다 한 줄. 칸은 탭으로 나눈다 ----
-// 사이트 \t 화면 종류 \t 칸 경로 \t 이름 자리 \t 값 수 \t (값 자리 \t 종류 \t 이름표) × 값 수
+// ---- 파일 꼴: "suzune-anysite-recipe 2\n" 뒤에 읽는 법마다 한 줄. 칸은 탭으로 나눈다 ----
+// 사이트 \t 화면 종류 \t 칸 경로 \t 이름 자리 \t 묶음 자리(없으면 *) \t 값 수 \t (값 자리 \t 종류 \t 이름표) × 값 수. 1판(묶음 자리 없음)은 읽지 않는다
 inline std::string write(const std::vector<Recipe>& rs) {
-    std::string s = "suzune-anysite-recipe 1\n";
+    std::string s = "suzune-anysite-recipe 2\n";
     for (const Recipe& r : rs) {
-        s += clean(r.site) + "\t" + clean(r.screen) + "\t" + r.path + "\t" + r.name + "\t" + std::to_string(r.values.size());
+        s += clean(r.site) + "\t" + clean(r.screen) + "\t" + r.path + "\t" + r.name + "\t" + (r.box < 0 ? std::string("*") : std::to_string(r.box)) + "\t" + std::to_string(r.values.size());
         for (const Slot& v : r.values) s += "\t" + v.path + "\t" + whatName(v.what) + "\t" + clean(v.label);
         s += "\n";
     }
@@ -135,14 +146,15 @@ inline std::string write(const std::vector<Recipe>& rs) {
 }
 inline bool parse(const std::string& s, std::vector<Recipe>& out) {  // 한 줄이라도 틀리면 하나도 읽지 않는다
     out.clear(); std::stringstream ss(s); std::string line;
-    if (!std::getline(ss, line) || line != "suzune-anysite-recipe 1") return false;
+    if (!std::getline(ss, line) || line != "suzune-anysite-recipe 2") return false;
     auto what = [](const std::string& w, What& o) { for (int i = 0; i <= static_cast<int>(What::Count); ++i) if (w == whatName(static_cast<What>(i))) { o = static_cast<What>(i); return true; } return false; };
     while (std::getline(ss, line)) {
         std::vector<std::string> f; for (size_t a = 0;;) { const size_t b = line.find('\t', a); f.push_back(line.substr(a, b - a)); if (b == std::string::npos) break; a = b + 1; }
-        if (f.size() < 5 || f[0].empty() || f[1].empty() || f[2].empty() || f[3].empty() || f[4].empty() || f[4].size() > 2 || f[4].find_first_not_of("0123456789") != std::string::npos) { out.clear(); return false; }
-        const size_t n = static_cast<size_t>(std::atoi(f[4].c_str())); if (f.size() != 5 + n * 3) { out.clear(); return false; }
-        Recipe r{f[0], f[1], f[2], f[3], {}};
-        for (size_t i = 0; i < n; ++i) { Slot v{f[5 + i * 3], What::Count, f[7 + i * 3]}; if (v.path.empty() || !what(f[6 + i * 3], v.what)) { out.clear(); return false; } r.values.push_back(v); }
+        auto digits = [](const std::string& x) { return !x.empty() && x.size() <= 3 && x.find_first_not_of("0123456789") == std::string::npos; };
+        if (f.size() < 6 || f[0].empty() || f[1].empty() || f[2].empty() || f[3].empty() || (f[4] != "*" && !digits(f[4])) || !digits(f[5])) { out.clear(); return false; }
+        const size_t n = static_cast<size_t>(std::atoi(f[5].c_str())); if (f.size() != 6 + n * 3) { out.clear(); return false; }
+        Recipe r{f[0], f[1], f[2], f[3], {}, f[4] == "*" ? -1 : std::atoi(f[4].c_str())};
+        for (size_t i = 0; i < n; ++i) { Slot v{f[6 + i * 3], What::Count, f[8 + i * 3]}; if (v.path.empty() || !what(f[7 + i * 3], v.what)) { out.clear(); return false; } r.values.push_back(v); }
         out.push_back(std::move(r));
     }
     return true;
