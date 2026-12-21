@@ -1987,6 +1987,16 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     const std::optional<ChatResult> d = placeCall(job, c, env, "무슨 화면인지 정하는 중이야", [&provider, note, body] { return provider.decide(note, body); }, why);
     if (!d) { c.way = Choice::Broken; c.said = (why.empty() ? std::string("연결에 문제가 생겼어.") : why) + " 아무것도 열지 않았어."; return c; }
     c.q = places::parseSplit(d->text);
+    if (shady) {  // 부탁의 꼴(searchInside)은 이미 맞다. 나누기에서는 찾을 말과 순서만 쓰고, 막을 곳이나 아님으로 뒤집지 않는다(R5-1). 여는 것은 부른 그 사이트의 검색(문서) 주소뿐이다
+        const places::Site at = *places::siteNamed(called->alias);
+        const bool other = !c.q.error && !c.q.name.empty() && places::norm(body).find(places::norm(c.q.name)) == std::string::npos;  // 부탁에 없는 곳을 적었다
+        const bool blank = !c.q.error && c.q.kind == "화면" && c.q.never.empty() && c.q.word.empty();
+        places::Split q; q.kind = "화면"; q.name = at.name; if (!c.q.error) { q.word = c.q.word; q.order = c.q.order; q.then = c.q.then; }
+        if (places::norm(q.word).empty() || places::vague(q.word) || places::siteNamed(q.word)) q.word = places::wordInside(body);
+        const places::Row* row = other || blank || !places::service(body, at).empty() ? nullptr : places::choose(at, q);
+        if (!row || std::string(row->url).find(places::kSlot) == std::string::npos || places::norm(q.word).empty()) return never(kind);
+        c.q = q;
+    }
     const std::vector<std::string> both = places::sitesIn(body);
     bool two = both.size() > 1;  // 사이트를 둘 넘게 말했다: 화면 하나만 열고 못 한다고 말한다. 있던 길로 넘기면 모델을 2회 넘게 부른다
     if (!c.q.error) {
@@ -2008,10 +2018,6 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
         }
     }
     if (!site && places::norm(body).find(places::norm(c.q.name)) == std::string::npos) c.q.name.clear();  // 부탁에 없는 이름은 쓰지 않는다
-    if (shady) {  // 목록에 있는 그 사이트의 검색(문서) 주소를 열 때만이다. 나누기가 아님이라고 했거나 막을 곳을 적었으면 막는다
-        const places::Row* row = site && !site->rows.empty() && c.q.kind != "아님" && c.q.never.empty() && places::service(body, *site).empty() ? places::choose(*site, c.q) : nullptr;
-        if (!row || std::string(row->url).find(places::kSlot) == std::string::npos || site->name != places::siteNamed(called->alias)->name) return never(kind);
-    }
     if (!site) {
         if (!c.q.never.empty()) return never(kind);
         if (c.q.kind == "아님") return c;

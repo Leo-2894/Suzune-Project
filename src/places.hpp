@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <regex>
@@ -284,11 +285,26 @@ inline bool searchInside(const std::string& body) {
     const std::string before = dot::trim(body.substr(0, c->from)), after = body.substr((std::min)(c->to, body.size()));
     for (const char* j : {"랑", "하고", "과", "와", "나", "도"}) if (ends(before, j)) return false;
     if (!c->at && !before.empty()) return false;
+    if (const auto w = bundles::words(after); !c->at && !w.empty()) {  // "네이버 쇼핑이랑 ○○ 찾아 줘", "네이버 쇼핑과 ○○ 찾아 줘"
+        if (ends(w[0], "랑") || ends(w[0], "하고")) return false;
+        for (const char* j : {"과", "와", "도"}) if (ends(w[0], j) && siteNamed(c->alias + " " + w[0].substr(0, w[0].size() - 3))) return false;
+    }
     const std::string s = pc::squash(before + " " + after);
     size_t at = std::string::npos; for (const char* v : {"찾", "검색", "골라"}) if (const size_t p = s.rfind(v); p != std::string::npos && (at == std::string::npos || p > at)) at = p;
     const size_t doc = rowOf(*site, kDoc) ? s.rfind("문서") : std::string::npos;
     if (!(at != std::string::npos && std::regex_match(s.substr(at), find)) && !(doc != std::string::npos && std::regex_match(s.substr(doc), read))) return false;
     return !std::regex_search(before + " " + after, place);
+}
+
+// 그 부탁의 찾을 말("쿠팡에서 제일 싼 레플리카 좀 찾아 줘" → 레플리카). 나누기가 찾을 말을 적지 않았을 때만 쓴다(R5-1)
+inline std::string wordInside(const std::string& body) {
+    const auto c = siteIn(body); if (!c) return {};
+    std::string s = dot::trim(body.substr(0, c->from)) + " " + dot::trim(body.substr((std::min)(c->to, body.size())));
+    size_t at = std::string::npos; for (const char* v : {"찾", "검색", "골라"}) if (const size_t p = s.rfind(v); p != std::string::npos && (at == std::string::npos || p > at)) at = p;
+    s = cutEnds(s.substr(0, at == std::string::npos ? s.rfind("문서") : at), {" 좀", "를", " 문서"});
+    if (ends(s, "을") && say::finalSound(s.substr(0, s.size() - 3))) s.resize(s.size() - 3);  // "가방을"의 을은 떼고 "마을"의 을은 둔다
+    static const std::regex order("^(?:(?:제일|가장) )?(?:싼|저렴한|비싼|최신|인기 있는) ");
+    return std::regex_replace(dot::trim(s), order, "");
 }
 
 // 한 부탁에서 함께 부른 아는 사이트들(나온 차례). "○○에서"나 "○○랑·과·," 꼴만 센다: "네이버에서 쿠팡 검색해 줘"의 쿠팡은 찾을 말이다
@@ -328,7 +344,9 @@ inline bool chore(const std::string& phrase) {  // 사이트를 여는 것과 �
     return !w.empty() && (std::regex_match(w.back(), last) || std::all_of(w.begin(), w.end(), [](const std::string& x) { return std::regex_match(x, word); }));
 }
 inline Several several(std::string body, const std::function<bool(const std::string&)>& local) {
-    static const std::set<std::string> filler = {"줘", "주고", "줄래", "줄래요", "주세요", "주라", "봐", "볼래", "좀", "해", "해줘", "하고", "둘", "둘다", "셋", "셋다", "다", "모두", "전부", "같이", "함께", "한꺼번에", "한번에", "한", "번에", "동시에", "각각", "나란히", "그리고", "또", "그다음", "그다음에", "다음에", "먼저", "이제", "지금", "빨리", "얼른", "말고", "대신", "첫", "화면", "화면을", "홈", "메인", "웹사이트", "페이지", "새", "탭", "탭에", "탭으로", "창으로", "하나씩", "다시", "놔", "나서", "나", "내가", "스즈네", "아까", "방금", "말한", "오늘", "오늘은"};
+    static const std::set<std::string> filler = {"줘", "주고", "줄래", "줄래요", "주세요", "주라", "봐", "볼래", "좀", "해", "해줘", "하고", "둘", "둘다", "셋", "셋다", "다", "모두", "전부", "같이", "함께", "한꺼번에", "한번에", "한", "번에", "동시에", "각각", "나란히", "그리고", "또", "그다음", "그다음에", "다음에", "먼저", "이제", "지금", "빨리", "얼른", "말고", "대신", "첫", "화면", "화면을", "홈", "메인", "웹사이트", "페이지", "새", "탭", "탭에", "탭으로", "창으로", "하나씩", "다시", "놔", "나서", "바로", "창", "창에", "두", "세", "개", "줄", "수", "있어", "볼까", "보자", "나", "내가", "스즈네", "아까", "방금", "말한", "오늘", "오늘은"};
+    static const std::regex browser("(?:크롬|chrome|엣지|edge|웨일|whale|파이어폭스|firefox|브라우저|인터넷)(?:으로|로|에서|에)");
+    std::string said;  // 여는 방법으로 말한 것. opens 를 볼 때 뺀다
     static const std::vector<std::string> join = {"이랑", "랑", "하고", "과", "와"}, josa = {"이랑", "랑", "하고", "과", "와", "도", "을", "를", "은", "는", "에도", "에", "으로", "로"};
     static const auto verb = [](const std::string& w) { for (const char* v : {"열어", "열고", "열기", "열자", "열지", "띄워", "띄우", "켜", "보여", "들어가", "접속", "실행", "틀어", "틀고"}) if (w.rfind(v, 0) == 0) return true; return w == "가" || w == "가고" || w == "가자" || w == "가줘"; };
     for (const char* mark : {"/", "·", ",", "&"}) for (size_t p = 0; (p = body.find(mark, p)) != std::string::npos; p += 3) body.replace(p, std::char_traits<char>::length(mark), " + ");
@@ -346,6 +364,7 @@ inline Several several(std::string body, const std::function<bool(const std::str
         if (used) { i += used; continue; }
         std::string w = v[i++];
         if (w == "+") { apart = open = true; continue; }
+        if (std::regex_match(pc::lowerAscii(w), browser)) { said += w; continue; }  // "크롬으로": 여는 방법이지 그 사이트 안의 화면이 아니다
         if (filler.count(w) || verb(w)) {
             if ((w == "말고" || w == "대신") && onSite && !r.names.empty()) r.names.pop_back();  // "네이버 말고 구글"의 네이버는 열 것이 아니다
             verbs = verbs || verb(w); apart = apart || w == "그리고" || ends(w, "고"); open = true; continue;
@@ -356,7 +375,7 @@ inline Several several(std::string body, const std::function<bool(const std::str
         if (cut) apart = open = true;
     }
     r.sites = sites.size();
-    std::string s = pc::squash(body); bool known = true;
+    std::string s = pc::squash(body); bool known = true; if (const size_t p = s.find(pc::squash(said)); !said.empty() && p != std::string::npos) s.erase(p, pc::squash(said).size());
     for (const std::string& o : others) { const bool c = chore(o); if (c) { const std::string t = pc::squash(o); if (const size_t p = s.find(t); p != std::string::npos) s.erase(p, t.size()); } else known = known && local && (local(o) || std::any_of(josa.begin(), josa.end(), [&](const std::string& j) { return ends(o, j) && o.size() > j.size() && local(o.substr(0, o.size() - j.size())); })); }  // "메모장도 켜 줘"
     r.opens = verbs && !hasAny(s, {"에서", "비교", "견", "골라", "고르", "고를", "추천", "찾", "검색", "알려", "어디", "어느", "뭐", "무슨", "무엇", "중에", "아무", "차이", "싼", "최저가", "보다", "나은", "좋은", "요약", "읽어", "재생"});
     r.clear = known && std::all_of(r.names.begin(), r.names.end(), [](const Want& n) { return n.with.empty(); });
@@ -365,13 +384,18 @@ inline Several several(std::string body, const std::function<bool(const std::str
 }
 
 // 모델이 적은 주소가 부탁에 나온 목록의 사이트를 가리키면 그 사이트의 목록 주소로 바꾼다(R4-1). 모델은 옛 주소나 같은 곳의 다른 주소를 자주 적는다. 정할 수 없으면 그대로 둔다(placePlan 이 처음 보는 곳으로 본다).
-// 1. 목록의 주소와 같다. 2. 사이트 이름 자리의 글자가 같다(sooplive.co.kr, gmail.com). 3. 모르는 말이 하나도 없고 남은 주소와 남은 사이트의 수가 같다(글자로는 알 수 없는 옛 주소)
+// 1. 목록의 주소와 같다. 2. 사이트 이름 자리의 글자가 같거나 옛 이름이다(sooplive.co.kr, gmail.com, afreecatv.com). 3. 모르는 말이 하나도 없고 남은 주소와 남은 사이트의 수가 같다(글자로는 알 수 없는 주소)
+// 사이트 이름 뒤의 모르는 말은 끝말("후딱")일 수도, 그 안의 화면("방송국")일 수도 있다. 그때는 모델이 첫 화면의 주소를 적었을 때만 목록의 첫 화면으로 바꾼다: 말한 화면을 첫 화면으로 바꿔치기하지 않는다
 inline void settle(std::vector<std::string>& urls, const Several& asked) {
+    static const std::map<std::string, std::string> old = {{"afreecatv", "SOOP"}, {"afreeca", "SOOP"}, {"kakaopage", "카카오페이지"}, {"youtu", "유튜브"}};  // 지금 이름과 글자가 다른 도메인
+    auto base = [](const std::string& url) { const std::string h = bare(hostOf(url)); return h.rfind("m.", 0) == 0 ? h.substr(2) : h; };
+    auto front = [&](const std::string& u) { static const std::regex top("[a-z]+://[^/?#]+/?(?:(?:index|main|home|default)[^/?#]*/?)?(?:[?#].*)?"); return base(u) == siteOf(base(u)) && std::regex_match(u, top); };
     auto label = [](const std::string& url) { const std::string s = siteOf(hostOf(url)); return s.substr(0, s.find('.')); };
     auto page = [](const Want& n) -> std::string { if (n.with.empty()) return n.site.home; for (const Row* r : n.site.rows) if (plainList(*r) && listed(*r, n.with)) return r->url; return {}; };  // 그 안의 모르는 화면이면 빈 글
     auto kin = [&](const std::string& u, const Site& s) {  // 0: 상관없다, 1: 같은 회사로 보인다(google.co.kr 과 지메일), 2: 부르는 이름과 같다, 3: 첫 화면과 같은 곳이다
-        if (bare(hostOf(u)) == bare(hostOf(s.home))) return 3;
+        if (base(u) == base(s.home)) return 3;
         const std::string l = label(u);
+        if (const auto it = old.find(l); it != old.end() && it->second == s.name) return 2;
         for (const Row* r : s.rows) for (const std::string& n : split(r->sites, "|")) if (l == norm(n)) return 2;
         for (const pc::Site& x : pc::kSites()) if (s.name == x.name) for (const char* w : x.words) if (l == w) return 2;
         return l == label(s.home) ? 1 : 0;
@@ -383,8 +407,9 @@ inline void settle(std::vector<std::string>& urls, const Several& asked) {
         if (!u || !n) continue;
         const std::string p = page(*n);
         if (need == 4 ? p.empty() || sameKey(*u) != sameKey(p) : kin(*u, n->site) < need) continue;
-        const auto& in = n->site.domains;
-        if (!p.empty() && !(shared && std::any_of(in.begin(), in.end(), [&](const std::string& d) { return under(hostOf(*u), d); }))) *u = p;
+        const auto& ds = n->site.domains;
+        const bool in = std::any_of(ds.begin(), ds.end(), [&](const std::string& d) { return under(hostOf(*u), d); });
+        if (front(*u) && p.empty() ? !in || kin(*u, n->site) == 3 : !p.empty() && (!shared || !in || (front(*u) && kin(*u, n->site) == 3))) *u = p.empty() ? n->site.home : p;
         u = nullptr; n = nullptr;
     }
     open.erase(std::remove(open.begin(), open.end(), nullptr), open.end()); left.erase(std::remove(left.begin(), left.end(), nullptr), left.end());

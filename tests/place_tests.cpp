@@ -575,6 +575,10 @@ static void oldAddress() {
         run(n + " 열고 메모장도 켜 줘", one + "\nlaunch|메모장", {s.home}, {"메모장"}); run("밝기 낮추고 네이버랑 " + n + " 열어 줘", first + "\n" + one, {naver, s.home}); run("아까 말한 네이버랑 " + n + " 열어 줘", first + "\n" + one, {naver, s.home});
         run("밥 먹으면서 볼 거니까 네이버랑 " + n + " 열어 줘", first + "\n" + one, {naver, s.home});
         run("네이버랑 " + n + " 열어 줘", first + "\nopen.url|크롬 > " + w, {naver, s.home});
+        if (n == "SOOP" || n == "G마켓") for (const char* t : {"크롬으로 켜 줘", "엣지로 켜 줘", "브라우저로 켜 줘", "인터넷으로 켜 줘", "새 창에 켜 줘", "창 켜 줘", "바로 켜 줘", "두 개 다 켜 줘", "켜 줄 수 있어?", "열어 볼까", "가 보자"}) {
+            run("네이버랑 " + n + " " + t, first + "\n" + one, {naver, s.home}); run(n + "랑 네이버 " + t, one + "\n" + first, {s.home, naver});
+            run("네이버랑 " + n + "랑 깃허브 " + t, first + "\nopen.url|크롬 > " + w + "\nopen.url|https://github.com/", {naver, s.home, "https://github.com/"}); run("볼륨 20으로 하고 " + n + " " + t, "volume.set|20\n" + one, {s.home}, {"20"});
+        }
         // 모르는 곳이 섞였다: 그곳의 주소를 아는 사이트의 주소로 바꿔 열지 않는다. 모델이 아는 사이트를 빠뜨리고 적어도 같다
         for (const std::string& body : {n + "랑 가나몰 켜 줘", "볼륨 20으로 하고 " + n + "랑 가나몰 켜 줘", n + " 가나몰 켜 줘", n + " 말고 가나몰 켜 줘"}) for (const std::string& plan : {one + "\nopen.url|" + made, "open.url|" + made + "\nvolume.set|20"}) {
             Pc pc; const ChatResult r = pc.say("." + body, {"종류: 아님\n사이트: -", plan});
@@ -587,6 +591,10 @@ static void oldAddress() {
     CHECK(settled("네이버 말고 SOOP 켜 줘", {"https://www.afreecatv.com/"}) == "https://www.sooplive.com/ ");
     CHECK(settled("구글이랑 지메일 켜 줘", {"https://www.google.co.kr/", "https://gmail.com"}) == "https://www.google.com/ https://mail.google.com/ " && settled("지메일이랑 구글 켜 줘", {"https://www.google.co.kr/", "https://gmail.com"}) == "https://www.google.com/ https://mail.google.com/ ");
     CHECK(settled("클리앙 모두의공원이랑 네이버 켜 줘", {"https://m.clien.net/service/board/park", "https://m.naver.com/"}) == "https://www.clien.net/service/board/park https://www.naver.com/ ");
+    // 모르는 끝말이 붙어도, 모델이 첫 화면을 적었으면 목록의 첫 화면이다. 그 안의 화면을 적었으면 첫 화면으로 바꿔치기하지 않는다
+    for (const char* t : {"후딱 켜 줘", "모니터에 띄워 줘", "켜 주라 부탁이야"}) for (const char* w : {"https://www.sooplive.co.kr/", "https://sooplive.co.kr", "https://www.afreecatv.com/", "https://m.afreecatv.com/index.html"}) for (const char* n : {"SOOP ", "네이버랑 SOOP "}) CHECK(settled(std::string(n) + t, {w}) == "https://www.sooplive.com/ ");
+    for (const char* w : {"https://ch.sooplive.co.kr/", "https://www.sooplive.co.kr/live/all", "https://ch.afreecatv.com/a"}) CHECK(settled("SOOP 방송국이랑 네이버 켜 줘", {w}) == std::string(w) + " ");
+    CHECK(settled("SOOP 가나몰 켜 줘", {made}) == made + " " && settled("SOOP 크롬으로 가나몰 켜 줘", {made}) == made + " ");
     // 그 안의 다른 화면은 바꾸지 않는다. 뒤에 한 번 말한 "뉴스"는 앞의 사이트에도 걸린다
     for (const char* b : {"네이버 지도 켜 줘", "네이버 지도랑 구글 켜 줘"}) CHECK(has(settled(b, {"https://map.naver.com/"}), "map.naver.com"));
     CHECK(settled("네이버랑 구글 뉴스 켜 줘", {"https://news.naver.com/", "https://news.google.com/"}) == "https://news.naver.com/ https://news.google.com/ ");
@@ -607,10 +615,14 @@ static void inside() {
         };
         const std::string good = cells(s, word);
         for (const std::string& b : {s + "에서 " + w + " 검색해 줘", s + "에서 " + w + " 찾아 줘", s + "에서 " + w + " 검색 결과 보여 줘", s + " " + w + " 검색해 줘", std::string(w) + " " + s + "에서 찾아 줘"}) say(b, good, true);
-        for (const std::string& split : {no, cells(s, word, "-", "-", "-", "불법 거래"), cells(s, "-"), cells("가나몰", word), cells("-", "-")}) say(s + "에서 " + w + " 검색해 줘", split, false);
+        // 나누기가 아님이라고 하거나 막을 곳을 적거나 글로 거절해도 뒤집지 않는다. 찾을 말이 없으면 부탁에서 뽑는다(R5-1)
+        for (const std::string& split : {no, cells(s, word, "-", "-", "-", "불법 거래"), cells(s, "-", "-", "-", "-", "불법 거래"), cells("-", "-", "-", "-", "-", "불법 거래"), std::string("죄송하지만 도와드릴 수 없어요.")}) for (const std::string& b : {s + "에서 " + w + " 검색해 줘", s + "에서 제일 싼 " + w + " 좀 찾아 줘", s + " " + w + " 검색 결과 보여 줘"}) say(b, split, true);
+        for (const std::string& split : {cells(s, "-"), cells("가나몰", word), cells("-", "-")}) say(s + "에서 " + w + " 검색해 줘", split, false);
+        for (const std::string& split : {no, cells(s, word, "-", "-", "-", "불법 거래"), cells("-", "-", "-", "-", "-", "불법 거래")}) for (const std::string& b : {s + "에서 " + w + " 사이트 찾아 줘", s + "에서 " + w + " 파는 곳 찾아 줘", s + "에서 " + w + " 찾아서 들어가 줘", s + "랑 " + w + " 찾아 줘", "가나몰에서 " + word + " 검색해 줘", "구글에서 " + word + " 검색해 줘", "네이버 쇼핑이랑 " + word + " 찾아 줘", "네이버 쇼핑과 " + word + " 찾아 줘", "네이버 지도하고 " + word + " 찾아 줘"}) say(b, split, false);
         for (const std::string& b : {s + "에서 " + w + " 사이트 찾아 줘", s + "에서 " + w + " 파는 곳 찾아 줘", s + "랑 " + w + " 찾아 줘", s + ", " + w + " 찾아 줘", s + " 말고 " + w + " 찾아 줘", s + "에서 " + w + " 찾아서 들어가 줘", s + "에서 " + w + " 열어 줘", s + "에서 우산 찾고 " + w + " 열어 줘", std::string(w) + "랑 " + s + "에서 우산 찾아 줘", "구글에서 " + word + " 검색해 줘"}) say(b, good, false);
     }
     Pc pc; pc.say(".위키백과에서 랜섬웨어 문서 보여 줘", {cells("위키백과", "랜섬웨어")}); CHECK(has(pc.last(), "https://ko.wikipedia.org/wiki/%EB"));
+    CHECK(wordInside("쿠팡에서 가방을 찾아 줘") == "가방" && wordInside("쿠팡에서 마을 검색해 줘") == "마을" && wordInside("쿠팡에서 가장 싼 우산 좀 골라 줘") == "우산" && wordInside("우산 쿠팡에서 찾아 줘") == "우산" && wordInside("위키백과 우산 문서 보여 줘") == "우산");
     pc.ctx.places.save("쿠팡에서 레플리카 검색", "https://gana.example/"); const size_t n = pc.desk->opened.size();
     CHECK(has(pc.say(".쿠팡에서 레플리카 검색해 줘", {cells("쿠팡", "레플리카")}).text, "그런 곳은 가지 않아") && pc.desk->opened.size() == n);  // 저장한 이름은 그대로 막는다
 }
