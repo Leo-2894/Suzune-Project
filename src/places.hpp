@@ -627,7 +627,9 @@ inline Screen screen(const std::string& name, const std::string& words, const st
     const auto pass = [&] { r.kind = mine ? Screen::Read : Screen::None; return r; };
     std::string said, word = dot::trim(words), wrote;  // said: 모델이 적은 사이트
     bool query = false;  // 모델이 검색 주소를 통째로 적었다
-    if (link) { wrote = pc::urlOf(words); if (pc::addressIn(wrote, input)) return r; word.clear(); query = searchUrl(wrote, word); }
+    if (link) { wrote = pc::urlOf(words); if (pc::addressIn(wrote, input)) return r; word.clear(); query = searchUrl(wrote, word);
+        for (const Row& x : rows()) if (std::string(x.url).find(kSlot) != std::string::npos && under(hostOf(wrote), siteOf(hostOf(x.url)))) { said = firstName(x.sites); break; }
+    }
     else if (const size_t gt = word.rfind('>'); gt != std::string::npos) { said = dot::trim(word.substr(0, gt)); word = dot::trim(word.substr(gt + 1)); }
     r.q.word = word;
     // 부탁한 문장: 앞의 다른 일을 하지 말라고 한 문장은 뺀다. 찾을 말 속의 "취소"나 "안"은 부정이 아니다
@@ -657,7 +659,7 @@ inline Screen screen(const std::string& name, const std::string& words, const st
     if (!form) {  // 검색 화면을 열어 달라는 말이 없다. 묻는 말이면 답하고, 모델이 먼저 하자고 한 것이면 묻는다
         if (mine && !no && (rest.find('?') != std::string::npos || hasAny(rest, {"찾", "검색"}))) return pass();
         if (!mine && !query) return r;
-        if (link) { site.reset(); for (const Row& x : rows()) if (std::string(x.url).find(kSlot) != std::string::npos && under(hostOf(wrote), siteOf(hostOf(x.url)))) { site = siteNamed(firstName(x.sites)); break; } if (!site) return r; }
+        if (link && !(site = siteNamed(said))) return r;
     }
     if (site && !service(s, *site).empty()) return pass();  // "네이버 지도에서 …"
     if (!c && !said.empty() && !siteNamed(said) && !hasAny(norm(said), {"구글", "google", "브라우저", "인터넷", "웹", "이미지"}) && norm(input).find(norm(said)) != std::string::npos) return pass();  // 목록에 없는 사이트를 말했다

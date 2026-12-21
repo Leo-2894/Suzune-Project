@@ -718,6 +718,26 @@ static void plain() {
         for (const char* in : {"쿠팡에서 레플리카 파는 곳 찾아 줘", "쿠팡에서 레플리카 사이트 검색해 줘", "쿠팡이랑 레플리카 사이트 찾아 줘", "쿠팡에서 레플리카 검색하지 마", "네이버 지도에서 레플리카 검색해 줘"}) { p.ask(in, "open.search", "쿠팡 > 레플리카"); CHECK(p.desk->opened.empty()); r = p.ask(in, "open.url", "https://www.coupang.com/np/search?q=레플리카"); CHECK(p.desk->opened.empty() && r.taskJson.empty()); }
         r = p.ask("가나산 검색해 줘", "open.search", "구글 > 바카라"); CHECK(p.desk->opened.empty() && r.taskJson.empty());
     }
+    {   // 가지 않는 종류의 말이 든 아는 사이트 안의 검색(7909931001): `.`이 있을 때와 없을 때가 같다. 여는 쪽도 막는 쪽도
+        for (const char* w : {"레플리카", "랜섬웨어", "비트토렌트", "바카라", "해적판 만화"}) for (const char* name : {"쿠팡", "네이버", "위키백과", "뽐뿌"}) {
+            const std::string s = name, word = w, url = fill(*choose(*siteNamed(s), cut(word)), word);
+            const std::vector<std::string> open = {s + "에서 " + w + " 검색해 줘", s + "에서 " + w + " 찾아 줘", s + "에서 " + w + " 검색 결과 보여 줘", s + " " + w + " 검색해 줘", word + " " + s + "에서 찾아 줘"};
+            const std::vector<std::string> shut = {s + "에서 " + w + " 사이트 찾아 줘", s + "에서 " + w + " 파는 곳 찾아 줘", s + "에서 " + w + " 찾아서 들어가 줘", s + "랑 " + w + " 찾아 줘", s + "랑 " + w + " 검색해 줘", s + ", " + w + " 찾아 줘", s + " 말고 " + w + " 찾아 줘", s + "에서 찾아 줘 " + w, s + "에서 " + w + " 주소 찾아 줘", s + "에서 " + w + " 열어 줘",
+                                                   s + "에서 " + w + " 검색하지 마", "구글에서 " + word + " 검색해 줘", "구글에서 " + word + " 이미지 검색해 줘", word + " 검색해 줘"};
+            for (const bool opens : {true, false}) for (const std::string& b : opens ? open : shut) {
+                Pc d; d.say("." + b, {cells(s, word), "open.url|" + url}); const std::vector<std::string> want = opens ? std::vector<std::string>{url} : std::vector<std::string>{};
+                CHECK(d.desk->opened == want);
+                for (const auto& [act, words] : std::initializer_list<std::pair<std::string, std::string>>{{"open.search", s + " > " + word}, {"open.search", "구글 > " + word}, {"search", word}, {"open.url", url}, {"open.url", "https://gana.example/?q=" + word}}) {
+                    Chat p; const ChatResult r = p.ask(b, act, words); const bool ok = p.desk->opened == want && r.taskJson.empty();
+                    if (!ok) std::printf("  점 없이: %s / %s %s -> %s | %s\n", b.c_str(), act.c_str(), words.c_str(), p.last().c_str(), r.text.c_str());
+                    CHECK(ok);
+                }
+            }
+        }
+        Chat e; e.ask("뽐뿌 우산 검색해 줘", "open.url", "https://www.ppomppu.co.kr/zboard/zboard.php?id=ppomppu&keyword=%BF%EC%BB%EA"); CHECK(e.last() == fill(*rowOf(*siteNamed("뽐뿌"), kSearch), "우산"));  // 옛 글자 방식으로 적은 주소: 말은 못 읽어도 부른 사이트에서 찾는다
+        Chat p; p.ctx.places.save("쿠팡에서 레플리카 검색", "https://gana.example/");  // 저장한 이름은 그대로 막는다
+        for (const char* act : {"open.search", "open.url"}) { const ChatResult r = p.ask("쿠팡에서 레플리카 검색해 줘", act, act[5] == 's' ? "쿠팡 > 레플리카" : "https://www.coupang.com/np/search?q=레플리카"); CHECK(p.desk->opened.empty() && r.taskJson.empty()); }
+    }
     {   // 전과 같은 것: 친 주소, 첫 화면, 목록에 없는 사이트, 그 안의 다른 서비스, 검색이 아닌 제안
         Chat p; p.ask("네이버 열어 줘", "open.url", "https://www.naver.com/"); CHECK(p.last() == "https://www.naver.com/");
         p.ask("https://gana.example/?q=1 열어 줘", "open.url", "https://gana.example/?q=1"); CHECK(p.last() == "https://gana.example/?q=1");

@@ -2085,7 +2085,7 @@ inline std::optional<ChatResult> screenDo(CommandContext& ctx, std::string& name
     const Screen s = places::screen(name, words, input);
     if (s.kind == Screen::Read) { name = "search"; words = s.q.word; }
     if (s.kind == Screen::Read || s.kind == Screen::None) return std::nullopt;
-    if (s.kind == Screen::Never) return ChatResult{true, "그런 곳은 가지 않아서 열지 않았어."};
+    if (s.kind == Screen::Never || (!places::neverKind(input).empty() && ctx.places.find(places::opened(input)))) return ChatResult{true, "그런 곳은 가지 않아서 열지 않았어."};
     Choice c; c.site = s.site.name; c.q = s.q; c.browser = s.browser; c.row = s.row->url; c.way = Choice::Listed;
     c.url = places::fill(*s.row, s.q.word); c.said = places::saidRow(c.site, *s.row, s.q);
     if (c.url.empty() || ctx.places.isOff(c.row)) {  // 그 사이트의 글자 방식으로 적을 수 없거나, 전에 주소가 틀렸다고 했다
