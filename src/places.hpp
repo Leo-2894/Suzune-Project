@@ -267,10 +267,28 @@ inline std::optional<Called> siteIn(const std::string& body) {
 // 모델이 적은 주소가 아는 곳인가: 아는 사이트의 첫 화면이거나, 부탁에 이름이 나온 아는 사이트 안의 주소다. 아니면 처음 보는 곳이다(R3-1)
 inline bool familiar(const std::string& url, const std::string& body) {
     const std::string u = files::normalUrl(url), host = hostOf(u), said = norm(body);
-    auto is = [&](const std::string& alias, const std::string& page, bool home) { const std::string n = norm(alias); return (home && sameKey(u) == sameKey(page)) || (n.size() > 3 && said.find(n) != std::string::npos && under(host, siteOf(hostOf(page)))); };
+    auto is = [&](const std::string& alias, const std::string& page, bool home) { const std::string n = norm(alias); return (home && sameKey(u) == sameKey(page)) || ((n.size() > 3 || static_cast<unsigned char>(n[0]) < 0x80) && said.find(n) != std::string::npos && under(host, siteOf(hostOf(page)))); };
     for (const pc::Site& s : pc::kSites()) for (const char* w : s.words) if (is(w, s.url, true)) return true;
     for (const Row& r : rows()) for (const std::string& n : split(r.sites, "|")) if (is(n, r.url, std::string(r.list) == kHome)) return true;
     return false;
+}
+
+inline const Row* rowOf(const Site& s, const std::string& list) { for (const Row* r : s.rows) if (list == r->list) return r; return nullptr; }
+// 가지 않는 종류의 말이 들었어도, 목록에 있는 사이트 안에서 그 말을 찾아 달라는 부탁인가("쿠팡에서 레플리카 검색해 줘", 사용자 결정 7909931001). 여는 주소는 decidePlace 가 그 사이트의 검색 주소인지 다시 본다.
+// 애매하면 아니다: 찾을 것이 사이트나 파는 곳이거나, 찾은 것을 열어 달라거나, 아는 사이트와 나란히 말했거나, 다른 일이 섞였다
+inline bool searchInside(const std::string& body) {
+    const auto c = siteIn(body); const auto site = c ? siteNamed(c->alias) : std::nullopt;
+    if (!site || site->rows.empty() || dot::pieces(body) > 1) return false;
+    static const std::regex find("(?:찾|검색|골라)(?:아|해|서|을|를|좀|줘|줄래|주라|주세요|봐|볼래|보여|요|결과|화면|(?:결과|화면)(?:을|를)?(?:열어|띄워))*[.!?~]*"), read("문서(?:를|좀)?(?:찾아|검색해|보여|열어|띄워)(?:줘|줄래|주세요|봐)?[.!?~]*");
+    static const std::regex place("사이트|홈페이지|누리집|게시판|카페|커뮤니티|채널|곳|(?:는|은|던) 데(?:를|가|로| |$)|주소|링크|업체|총판|파는|판매|구매|구입|거래|의뢰|대행|말고|대신|그리고|·|[,/&]");
+    const std::string before = dot::trim(body.substr(0, c->from)), after = body.substr((std::min)(c->to, body.size()));
+    for (const char* j : {"랑", "하고", "과", "와", "나", "도"}) if (ends(before, j)) return false;
+    if (!c->at && !before.empty()) return false;
+    const std::string s = pc::squash(before + " " + after);
+    size_t at = std::string::npos; for (const char* v : {"찾", "검색", "골라"}) if (const size_t p = s.rfind(v); p != std::string::npos && (at == std::string::npos || p > at)) at = p;
+    const size_t doc = rowOf(*site, kDoc) ? s.rfind("문서") : std::string::npos;
+    if (!(at != std::string::npos && std::regex_match(s.substr(at), find)) && !(doc != std::string::npos && std::regex_match(s.substr(doc), read))) return false;
+    return !std::regex_search(before + " " + after, place);
 }
 
 // 한 부탁에서 함께 부른 아는 사이트들(나온 차례). "○○에서"나 "○○랑·과·," 꼴만 센다: "네이버에서 쿠팡 검색해 줘"의 쿠팡은 찾을 말이다
@@ -290,43 +308,91 @@ inline std::vector<std::string> sitesIn(std::string body) {
     return out;
 }
 
+inline bool plainList(const Row& r) { const std::string l = r.list; return l != kSearch && l != kCheap && l != kFresh && l != kDoc && l != kHome; }
+inline std::string listWord(const std::string& s) { return norm(cutEnds(s, {"게시판", "목록", "페이지", "화면", "메뉴", "코너", "분류", "카테고리", "기사", "뉴스", "섹션"})); }
+inline bool listed(const Row& r, const std::string& name) {
+    const std::string k = listWord(name), full = norm(name);
+    for (const std::string& n : split(r.list, "|")) if (n != "*" && ((!full.empty() && norm(n) == full) || (!k.empty() && listWord(n) == k))) return true;
+    return false;
+}
+
 // 여럿을 그냥 열어 달라는 말("네이버랑 구글 열어 줘")인가. 사이트에서 볼 것이 없으므로 이 기능이 아니라 있던 여러 단계 길이 맡는다(R2-1).
-// sites: 부른 아는 사이트 수. plain: 사이트 이름, 여는 말, 잇는 말, 따로 말한 이 PC의 앱뿐이다. opens: 모르는 말이 섞였어도 여는 말이 있고, 고르거나 찾거나 견주는 말은 없다
-struct Several { size_t sites = 0; bool plain = false, opens = false; };
+// sites: 부른 아는 사이트 수. plain: 사이트 이름, 여는 말, 잇는 말, 따로 말한 이 PC의 앱과 볼륨 같은 다른 일뿐이다. opens: 모르는 말이 섞였어도 여는 말이 있고, 고르거나 찾거나 견주는 말은 없다
+// names: 열어 달라고 부른 사이트(나온 차례)와 이름 뒤에 붙여 말한 것("네이버 지도"의 지도). clear: 모르는 말이 하나도 없다(settle 이 쓴다, R4-1)
+struct Want { Site site; std::string with; };
+struct Several { size_t sites = 0; bool plain = false, opens = false, clear = false; std::vector<Want> names; };
+inline bool chore(const std::string& phrase) {  // 사이트를 여는 것과 상관없는 다른 일이나 딴말인가("볼륨 20으로", "밝기 낮추고", "5분 뒤에 빵 꺼내라고 알려", "심심한데")
+    static const std::regex word("(?:볼륨|소리|음량|밝기|음소거|알림|알람|타이머)(?:을|를|은|는|도)?|[0-9]+(?:%|퍼센트|프로|분|초|시간)?(?:으로|로|만|에|뒤에)?|(?:줄이|줄여|낮추|낮춰|내리|내려|올리|올려|높이|높여|키우|키워|끄|꺼|맞추|맞춰|설정|조절)(?:고|서|해|하고)?|크게|작게|조금|뒤에|후에");
+    static const std::regex last("(?:알려|깨워)|.*(?:니까|면서|는데|한데|인데|라서)");
+    const auto w = bundles::words(phrase);
+    return !w.empty() && (std::regex_match(w.back(), last) || std::all_of(w.begin(), w.end(), [](const std::string& x) { return std::regex_match(x, word); }));
+}
 inline Several several(std::string body, const std::function<bool(const std::string&)>& local) {
-    static const std::set<std::string> filler = {"줘", "줄래", "줄래요", "주세요", "주라", "봐", "볼래", "좀", "해", "해줘", "하고", "둘", "둘다", "셋", "셋다", "다", "모두", "전부", "같이", "함께", "한꺼번에", "한번에", "한", "번에", "동시에", "각각", "나란히", "그리고", "또", "그다음", "그다음에", "다음에", "먼저", "이제", "지금", "빨리", "얼른", "말고", "대신", "첫", "화면", "화면을", "홈", "메인", "웹사이트", "페이지", "새", "탭", "탭에", "탭으로", "창으로", "하나씩", "다시", "놔", "나서", "나", "내가", "스즈네"};
+    static const std::set<std::string> filler = {"줘", "주고", "줄래", "줄래요", "주세요", "주라", "봐", "볼래", "좀", "해", "해줘", "하고", "둘", "둘다", "셋", "셋다", "다", "모두", "전부", "같이", "함께", "한꺼번에", "한번에", "한", "번에", "동시에", "각각", "나란히", "그리고", "또", "그다음", "그다음에", "다음에", "먼저", "이제", "지금", "빨리", "얼른", "말고", "대신", "첫", "화면", "화면을", "홈", "메인", "웹사이트", "페이지", "새", "탭", "탭에", "탭으로", "창으로", "하나씩", "다시", "놔", "나서", "나", "내가", "스즈네", "아까", "방금", "말한", "오늘", "오늘은"};
     static const std::vector<std::string> join = {"이랑", "랑", "하고", "과", "와"}, josa = {"이랑", "랑", "하고", "과", "와", "도", "을", "를", "은", "는", "에도", "에", "으로", "로"};
-    static const auto verb = [](const std::string& w) { for (const char* v : {"열어", "열고", "열기", "열자", "열지", "띄워", "띄우", "켜", "보여", "들어가", "접속"}) if (w.rfind(v, 0) == 0) return true; return false; };
+    static const auto verb = [](const std::string& w) { for (const char* v : {"열어", "열고", "열기", "열자", "열지", "띄워", "띄우", "켜", "보여", "들어가", "접속", "실행", "틀어", "틀고"}) if (w.rfind(v, 0) == 0) return true; return w == "가" || w == "가고" || w == "가자" || w == "가줘"; };
     for (const char* mark : {"/", "·", ",", "&"}) for (size_t p = 0; (p = body.find(mark, p)) != std::string::npos; p += 3) body.replace(p, std::char_traits<char>::length(mark), " + ");
     std::vector<std::string> v;
     for (const std::string& w : bundles::words(body)) if (const std::string x = cutEnds(w, {".", "!", "?", "~"}); !x.empty()) v.push_back(x);
-    std::set<std::string> sites; std::vector<std::string> others; bool apart = true, open = true, verbs = false, loose = false;  // open: 앞의 모르는 말이 이어지지 않는다
+    Several r; std::set<std::string> sites; std::vector<std::string> others; bool apart = true, open = true, verbs = false, onSite = false;  // open: 앞의 모르는 말이 이어지지 않는다. onSite: 바로 앞에 부른 것이 사이트다
     for (size_t i = 0; i < v.size();) {
         size_t used = 0;
         for (size_t n = (std::min)(size_t{3}, v.size() - i); n && !used; --n) {  // "유튜브 뮤직", "네이버 사이트"처럼 띄어 쓴 이름은 긴 것부터
             std::string name; for (size_t k = 0; k < n; ++k) name += (k ? " " : "") + v[i + k];
             std::optional<Site> s = siteNamed(name); std::string tail;
             for (const std::string& j : josa) if (!s && ends(name, j) && name.size() > j.size()) if ((s = siteNamed(name.substr(0, name.size() - j.size())))) tail = j;
-            if (s) { sites.insert(s->name); used = n; apart = std::find(join.begin(), join.end(), tail) != join.end(); open = true; }
+            if (s) { sites.insert(s->name); r.names.push_back({*s, {}}); used = n; apart = std::find(join.begin(), join.end(), tail) != join.end(); open = onSite = true; }
         }
         if (used) { i += used; continue; }
         std::string w = v[i++];
         if (w == "+") { apart = open = true; continue; }
-        if (filler.count(w) || verb(w)) { verbs = verbs || verb(w); apart = apart || w == "그리고" || ends(w, "고"); open = true; continue; }
+        if (filler.count(w) || verb(w)) {
+            if ((w == "말고" || w == "대신") && onSite && !r.names.empty()) r.names.pop_back();  // "네이버 말고 구글"의 네이버는 열 것이 아니다
+            verbs = verbs || verb(w); apart = apart || w == "그리고" || ends(w, "고"); open = true; continue;
+        }
         bool cut = false; for (const std::string& j : join) if (ends(w, j) && w.size() > j.size()) { w.resize(w.size() - j.size()); cut = true; break; }
-        if (open) { loose = loose || !apart; others.push_back(w); } else others.back() += " " + w;  // "네이버 계산기"의 계산기는 이 PC의 앱이 아니라 네이버의 화면이다
-        apart = open = cut;
+        if (onSite && !apart && !r.names.empty()) { std::string& t = r.names.back().with; t += (t.empty() ? "" : " ") + w; open = false; }  // "네이버 계산기"의 계산기는 이 PC의 앱이 아니라 네이버의 화면이다
+        else { if (open) others.push_back(w); else others.back() += " " + w; onSite = open = false; }
+        if (cut) apart = open = true;
     }
-    Several r; r.sites = sites.size();
-    const std::string s = pc::squash(body);
-    r.opens = verbs && !hasAny(s, {"에서", "비교", "견", "골라", "고르", "고를", "추천", "찾", "검색", "알려", "어디", "어느", "뭐", "무슨", "무엇", "중에", "아무", "차이", "싼", "최저가", "보다", "나은", "좋은", "요약", "읽어", "틀어", "재생"});
-    r.plain = !sites.empty() && sites.size() + others.size() > 1 && !loose && (others.empty() || (r.opens && local && std::all_of(others.begin(), others.end(), local)));
+    r.sites = sites.size();
+    std::string s = pc::squash(body); bool known = true;
+    for (const std::string& o : others) { const bool c = chore(o); if (c) { const std::string t = pc::squash(o); if (const size_t p = s.find(t); p != std::string::npos) s.erase(p, t.size()); } else known = known && local && (local(o) || std::any_of(josa.begin(), josa.end(), [&](const std::string& j) { return ends(o, j) && o.size() > j.size() && local(o.substr(0, o.size() - j.size())); })); }  // "메모장도 켜 줘"
+    r.opens = verbs && !hasAny(s, {"에서", "비교", "견", "골라", "고르", "고를", "추천", "찾", "검색", "알려", "어디", "어느", "뭐", "무슨", "무엇", "중에", "아무", "차이", "싼", "최저가", "보다", "나은", "좋은", "요약", "읽어", "재생"});
+    r.clear = known && std::all_of(r.names.begin(), r.names.end(), [](const Want& n) { return n.with.empty(); });
+    r.plain = !sites.empty() && sites.size() + others.size() > 1 && r.clear && (others.empty() || r.opens);
     return r;
+}
+
+// 모델이 적은 주소가 부탁에 나온 목록의 사이트를 가리키면 그 사이트의 목록 주소로 바꾼다(R4-1). 모델은 옛 주소나 같은 곳의 다른 주소를 자주 적는다. 정할 수 없으면 그대로 둔다(placePlan 이 처음 보는 곳으로 본다).
+// 1. 목록의 주소와 같다. 2. 사이트 이름 자리의 글자가 같다(sooplive.co.kr, gmail.com). 3. 모르는 말이 하나도 없고 남은 주소와 남은 사이트의 수가 같다(글자로는 알 수 없는 옛 주소)
+inline void settle(std::vector<std::string>& urls, const Several& asked) {
+    auto label = [](const std::string& url) { const std::string s = siteOf(hostOf(url)); return s.substr(0, s.find('.')); };
+    auto page = [](const Want& n) -> std::string { if (n.with.empty()) return n.site.home; for (const Row* r : n.site.rows) if (plainList(*r) && listed(*r, n.with)) return r->url; return {}; };  // 그 안의 모르는 화면이면 빈 글
+    auto kin = [&](const std::string& u, const Site& s) {  // 0: 상관없다, 1: 같은 회사로 보인다(google.co.kr 과 지메일), 2: 부르는 이름과 같다, 3: 첫 화면과 같은 곳이다
+        if (bare(hostOf(u)) == bare(hostOf(s.home))) return 3;
+        const std::string l = label(u);
+        for (const Row* r : s.rows) for (const std::string& n : split(r->sites, "|")) if (l == norm(n)) return 2;
+        for (const pc::Site& x : pc::kSites()) if (s.name == x.name) for (const char* w : x.words) if (l == w) return 2;
+        return l == label(s.home) ? 1 : 0;
+    };
+    const bool shared = std::any_of(asked.names.begin(), asked.names.end(), [&](const Want& n) { return page(n).empty(); });  // "네이버랑 구글 뉴스"의 뉴스는 네이버에도 걸린다: 그 사이트 안의 주소면 바꾸지 않는다
+    std::vector<const Want*> left; for (const Want& n : asked.names) left.push_back(&n);
+    std::vector<std::string*> open; for (std::string& u : urls) open.push_back(&u);
+    for (const int need : {4, 3, 2, 1}) for (std::string*& u : open) for (const Want*& n : left) {
+        if (!u || !n) continue;
+        const std::string p = page(*n);
+        if (need == 4 ? p.empty() || sameKey(*u) != sameKey(p) : kin(*u, n->site) < need) continue;
+        const auto& in = n->site.domains;
+        if (!p.empty() && !(shared && std::any_of(in.begin(), in.end(), [&](const std::string& d) { return under(hostOf(*u), d); }))) *u = p;
+        u = nullptr; n = nullptr;
+    }
+    open.erase(std::remove(open.begin(), open.end(), nullptr), open.end()); left.erase(std::remove(left.begin(), left.end(), nullptr), left.end());
+    if (asked.clear && open.size() == left.size() && std::all_of(open.begin(), open.end(), [](const std::string* u) { return refusal(*u).empty(); })) for (size_t i = 0; i < open.size(); ++i) *open[i] = left[i]->site.home;
 }
 
 // ---- 부탁 나누기(§3-1의 1) ----
 struct Split { bool error = false; std::string kind, name, word, list, order, then, never; std::vector<std::string> suggest; };
-inline bool plainList(const Row& r) { const std::string l = r.list; return l != kSearch && l != kCheap && l != kFresh && l != kDoc && l != kHome; }
 inline bool star(const Row& r) { return r.list[0] == '*'; }
 inline std::string listName(const Row& r) { const auto n = split(r.list, "|"); return n[0] == "*" && n.size() > 1 ? n[1] : n[0]; }
 inline std::string splitNote() {
@@ -369,7 +435,6 @@ inline Split parseSplit(const std::string& answer) {
 }
 
 // ---- 길 고르기(§3-1의 2) ----
-inline std::string listWord(const std::string& s) { return norm(cutEnds(s, {"게시판", "목록", "페이지", "화면", "메뉴", "코너", "분류", "카테고리", "기사", "뉴스", "섹션"})); }
 inline bool rankWord(const std::string& s) { return hasAny(pc::lowerAscii(s), {"순위", "인기", "랭킹", "베스트", "best", "top", "차트"}); }
 inline bool vague(const std::string& word) {  // 검색창에 넣을 말이 아니라 목록에 든 것을 두루 부르는 말
     static const std::set<std::string> v = {"프로그램", "작품", "글", "게시글", "게시물", "기사", "뉴스", "영상", "동영상", "방송", "상품", "제품", "물건", "웹툰", "만화", "드라마", "영화", "예능", "레시피", "요리", "행사", "축제", "것", "거", "목록", "순위", "인기", "최신", "화면", "페이지", "사이트", "콘텐츠"};
@@ -377,12 +442,6 @@ inline bool vague(const std::string& word) {  // 검색창에 넣을 말이 아�
     while (in >> w) { any = true; if (!v.count(norm(w))) return false; }
     return any;
 }
-inline bool listed(const Row& r, const std::string& name) {
-    const std::string k = listWord(name), full = norm(name);
-    for (const std::string& n : split(r.list, "|")) if (n != "*" && ((!full.empty() && norm(n) == full) || (!k.empty() && listWord(n) == k))) return true;
-    return false;
-}
-inline const Row* rowOf(const Site& s, const std::string& list) { for (const Row* r : s.rows) if (list == r->list) return r; return nullptr; }
 
 // 목록의 사이트에서 부탁에 맞는 줄. 없으면 nullptr 이고, 그때만 웹 검색으로 간다.
 // 0-3b 에서 샌 까닭: 모델이 순위를 목록 이름이 아니라 순서 칸에, 막연한 말을 찾을 말 칸에 적으면 목록 줄을 못 골랐다. 그래서 순위는 어느 칸에 있어도 순위 목록으로 보고, 막연한 말은 찾을 말로 치지 않는다

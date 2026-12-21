@@ -436,7 +436,7 @@ inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const
 inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket);
 inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls);
 inline std::string savedUrl(CommandContext& ctx, const std::string& name);
-inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket);
+inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket);
 inline std::string siteUnfit(CommandContext& ctx, pc::Action a, const std::string& words, const std::string& body);
 inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
@@ -1978,7 +1978,8 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     if (!called && !places::neverKind(body).empty() && places::toSite(body) && !(env.local && env.local(places::opened(body)))) return never(kind);  // 모델에 보내지 않는다
     if (r.kind == Route::Home) { c = placeFor(provider, job, store, places::siteNamed(r.name), c, env); c.said = r.name + " 첫 화면을 열었어."; return c; }
     if (r.kind != Route::Ask || (!r.sure && env.local && env.local(r.name))) return c;
-    if (!places::neverKind(body).empty()) return never(kind);  // 아는 사이트와 함께 말했어도, 나누기의 답이 무엇이든 같다(R3-1)
+    const bool shady = !places::neverKind(body).empty();
+    if (shady && !places::searchInside(body)) return never(kind);  // 아는 사이트와 함께 말했어도, 나누기의 답이 무엇이든 같다(R3-1). 그 사이트 안에서 찾는 말만 아니다
     const places::Several many = places::several(body, env.local);
     if (many.plain) return c;  // 여럿을 그냥 열어 달라는 말은 나누기를 부르지 않고 있던 여러 단계 길로 간다(R2-1)
     std::string why;
@@ -2007,6 +2008,10 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
         }
     }
     if (!site && places::norm(body).find(places::norm(c.q.name)) == std::string::npos) c.q.name.clear();  // 부탁에 없는 이름은 쓰지 않는다
+    if (shady) {  // 목록에 있는 그 사이트의 검색(문서) 주소를 열 때만이다. 나누기가 아님이라고 했거나 막을 곳을 적었으면 막는다
+        const places::Row* row = site && !site->rows.empty() && c.q.kind != "아님" && c.q.never.empty() && places::service(body, *site).empty() ? places::choose(*site, c.q) : nullptr;
+        if (!row || std::string(row->url).find(places::kSlot) == std::string::npos || site->name != places::siteNamed(called->alias)->name) return never(kind);
+    }
     if (!site) {
         if (!c.q.never.empty()) return never(kind);
         if (c.q.kind == "아님") return c;
@@ -2069,14 +2074,24 @@ inline ChatResult placeDo(ChatProvider& provider, CommandContext& ctx, unsigned 
 // 있던 `.` 길의 계획에서 사이트를 여는 단계를, 묻거나 열기 전에 본다(R3-1). 말투가 아니라 모델이 정한 동작을 보므로 어떤 말로 부탁해도 같다. 괜찮으면 빈 값이다.
 // 1. 가지 않는 종류의 말이 든 부탁이면 계획을 통째로 하지 않는다. 2. 모델이 기억으로 적은 처음 보는 주소는 쓰지 않는다: 부를 수 있는 호출이 남았으면 웹 검색으로 찾아 판정하고, 아니면 열지 않고 말한다.
 // 사용자가 친 주소(앞 대화 포함), 아는 곳의 주소, 읽은 자료에서 온 주소(`@N`, 늘 승인)는 전과 같다
-inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket) {
+inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket) {
     const std::string asked = "." + body;
     for (const dot::Step& s : steps) if (const std::string no = siteUnfit(ctx, pc::actionOf(s.action), s.words, body); !no.empty()) return tell(provider, ctx, ticket, asked, no + " 그래서 열지 않았어.");
     if (!ctx.placePc) return std::nullopt;
+    const auto typed = [&](const std::string& url) { return pc::addressIn(url, body) || pc::addressIn(url, earlier); };
+    std::vector<std::string> urls; std::vector<dot::Step*> at; std::string rest;  // rest: 사이트를 여는 것이 아닌 단계의 대상
+    for (dot::Step& s : steps) {
+        const std::string url = pc::urlOf(s.words);
+        if (pc::actionOf(s.action) != pc::Action::OpenUrl) rest += places::norm(s.words) + "\n";
+        else if (!files::normalUrl(url).empty() && !typed(url)) { urls.push_back(files::normalUrl(url)); at.push_back(&s); }
+    }
+    const std::vector<std::string> wrote = urls; const PlaceEnv env = placeEnv(ctx);
+    if (!urls.empty()) places::settle(urls, places::several(body, [&](const std::string& n) { return rest.find(places::norm(n)) != std::string::npos || env.local(n); }));
+    for (size_t i = 0; i < urls.size(); ++i) if (urls[i] != wrote[i]) at[i]->words.replace(at[i]->words.rfind(pc::urlOf(at[i]->words)), std::string::npos, urls[i]);  // "크롬 > "은 그대로 둔다
     for (const dot::Step& s : steps) {
         const std::string url = pc::urlOf(s.words);
         if (pc::actionOf(s.action) != pc::Action::OpenUrl || files::normalUrl(url).empty()) continue;  // 꼴이 틀린 주소는 여는 자리가 까닭을 말한다. `@N`은 주소가 아니다
-        if (pc::addressIn(url, body) || pc::addressIn(url, earlier) || places::familiar(url, body)) continue;
+        if (typed(url) || places::familiar(url, body)) continue;
         if (const std::string no = places::refusal(url, ctx.placePc->inner); !no.empty()) {  // 막는 주소가 낀 계획은 묻지도 않는다
             if (steps.size() == 1) continue;  // 여는 자리(seek)가 묻지 않고 까닭을 말한다
             return tell(provider, ctx, ticket, asked, no + " 그래서 아무것도 하지 않았어.");
@@ -2086,7 +2101,7 @@ inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContex
             return tell(provider, ctx, ticket, asked, std::string("처음 보는 곳이라 주소를 확인하지 못해서 열지 않았어.") + (steps.size() > 1 ? " 같이 부탁한 것도 하지 않았어." : "") + " 그곳만 따로 `.○○ 열어 줘`라고 하거나 주소를 적어 줘.");
         if (const std::string broken = ctx.places.problem(); !broken.empty()) return tell(provider, ctx, ticket, asked, broken);
         places::Choice c; c.q.name = name;
-        return placeDo(provider, ctx, ticket, asked, placeFor(provider, *ctx.work(), ctx.places, places::siteNamed(name), c, placeEnv(ctx)), false);
+        return placeDo(provider, ctx, ticket, asked, placeFor(provider, *ctx.work(), ctx.places, places::siteNamed(name), c, env), false);
     }
     return std::nullopt;
 }

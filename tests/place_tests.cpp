@@ -544,8 +544,79 @@ static void anyVerb() {
     for (const char* fine : {"도박 예방 센터 ", "불법 사이트 신고 센터 "}) CHECK(neverKind(std::string(fine) + "켜 줘").empty());
 }
 
+// 목록의 사이트를 다른 것과 함께 말하면, 모델이 옛 주소나 다른 주소를 적어도 말한 것을 모두 하고 목록의 주소를 연다(R4-1). 모르는 곳이 섞이면 전처럼 하지 않는다
+static void oldAddress() {
+    const std::string naver = "https://www.naver.com/", made = "https://gana.example/";
+    struct Site { const char *name, *home; std::vector<const char*> wrote; };
+    const std::vector<Site> all = {
+        {"SBS", "https://news.sbs.co.kr/", {"https://www.sbs.co.kr/", "http://sbs.co.kr", "https://m.sbs.co.kr/a"}}, {"SOOP", "https://www.sooplive.com/", {"https://www.sooplive.co.kr/", "https://www.afreecatv.com/", "http://afreecatv.com"}},
+        {"아프리카TV", "https://www.sooplive.com/", {"https://www.afreecatv.com/", "https://m.sooplive.co.kr/"}}, {"G마켓", "https://www.gmarket.co.kr/", {"https://www.gmarket.com/", "gmarket.co.kr", "https://m.gmarket.co.kr/"}},
+        {"구글", "https://www.google.com/", {"https://www.google.co.kr/", "https://www.google.com/?hl=ko"}}, {"지메일", "https://mail.google.com/", {"gmail.com", "https://www.gmail.com/", "https://mail.google.com/mail/u/0/"}},
+        {"이케아", "https://www.ikea.com/kr/ko/", {"https://www.ikea.co.kr/", "https://www.ikea.com/"}}, {"위키백과", "https://ko.wikipedia.org/", {"https://www.wikipedia.org/"}}, {"카카오페이지", "https://page.kakao.com/", {"https://www.kakaopage.com/"}}, {"유튜브", "https://www.youtube.com/", {"https://youtu.be/"}}};
+    auto run = [&](const std::string& body, const std::string& plan, const std::vector<std::string>& want, const std::vector<std::string>& ran = {}, int calls = 1) {
+        for (const std::string& split : {std::string("모르겠어"), cells("네이버", "-")}) {
+            struct Both : Model { std::string split, plan; ChatResult decide(const std::string& n, const std::string&) override { ++decides; return {true, n == splitNote() ? split : plan}; } } model;
+            model.split = split; model.plan = plan; Pc pc; pc.desk->apps = {"메모장"};
+            ChatResult r = handleInput(model, pc.ctx, "." + body, VoiceNote{});
+            if (!r.taskJson.empty()) r = afterApproval(model, pc.ctx, pc.ctx.tasks.approve(Pc::id(r), 0));
+            const bool ok = pc.desk->opened == want && pc.desk->ran == ran && r.taskJson.empty() && model.decides + model.finds + model.others <= calls;
+            if (!ok) std::printf("  옛 주소: %s [%s] → %zu개, 모델 %d, %s\n", body.c_str(), plan.c_str(), pc.desk->opened.size(), model.decides + model.finds, r.text.c_str());
+            CHECK(ok);
+        }
+    };
+    for (const Site& s : all) for (const char* w : s.wrote) {
+        const std::string n = s.name, one = std::string("open.url|") + w, first = "open.url|" + naver;
+        for (const char* v : {"열어 줘", "띄워 줘", "보여 줘", "들어가 줘", "접속해 줘", "가 줘", "틀어 줘", "켜 줘", "켜 봐", "실행해 줘"}) run("네이버랑 " + n + " " + v, first + "\n" + one, {naver, s.home});
+        run(n + " 열고 네이버 열어 줘", one + "\n" + first, {s.home, naver});
+        run("네이버랑 " + n + "랑 깃허브 열어 줘", first + "\n" + one + "\nopen.url|https://www.github.com/", {naver, s.home, "https://github.com/"});
+        run("볼륨 20으로 하고 네이버랑 " + n + " 켜 줘", "volume.set|20\n" + first + "\n" + one, {naver, s.home}, {"20"});
+        run("볼륨 좀 20으로 맞추고 " + n + " 켜 줘", "volume.set|20\n" + one, {s.home}, {"20"});
+        run("메모장 켜고 " + n + " 열어 줘", "launch|메모장\n" + one, {s.home}, {"메모장"});
+        run(n + " 열고 메모장도 켜 줘", one + "\nlaunch|메모장", {s.home}, {"메모장"}); run("밝기 낮추고 네이버랑 " + n + " 열어 줘", first + "\n" + one, {naver, s.home}); run("아까 말한 네이버랑 " + n + " 열어 줘", first + "\n" + one, {naver, s.home});
+        run("밥 먹으면서 볼 거니까 네이버랑 " + n + " 열어 줘", first + "\n" + one, {naver, s.home});
+        run("네이버랑 " + n + " 열어 줘", first + "\nopen.url|크롬 > " + w, {naver, s.home});
+        // 모르는 곳이 섞였다: 그곳의 주소를 아는 사이트의 주소로 바꿔 열지 않는다. 모델이 아는 사이트를 빠뜨리고 적어도 같다
+        for (const std::string& body : {n + "랑 가나몰 켜 줘", "볼륨 20으로 하고 " + n + "랑 가나몰 켜 줘", n + " 가나몰 켜 줘", n + " 말고 가나몰 켜 줘"}) for (const std::string& plan : {one + "\nopen.url|" + made, "open.url|" + made + "\nvolume.set|20"}) {
+            Pc pc; const ChatResult r = pc.say("." + body, {"종류: 아님\n사이트: -", plan});
+            const bool ok = pc.desk->opened.empty() && !has(r.taskJson + r.notice, "gana.example") && !has(r.taskJson, "계획");
+            if (!ok) std::printf("  모르는 곳: %s [%s] → %s\n", body.c_str(), plan.c_str(), r.text.c_str());
+            CHECK(ok);
+        }
+    }
+    auto settled = [](const std::string& body, std::vector<std::string> urls) { settle(urls, several(body, nullptr)); std::string o; for (const std::string& u : urls) o += u + " "; return o; };
+    CHECK(settled("네이버 말고 SOOP 켜 줘", {"https://www.afreecatv.com/"}) == "https://www.sooplive.com/ ");
+    CHECK(settled("구글이랑 지메일 켜 줘", {"https://www.google.co.kr/", "https://gmail.com"}) == "https://www.google.com/ https://mail.google.com/ " && settled("지메일이랑 구글 켜 줘", {"https://www.google.co.kr/", "https://gmail.com"}) == "https://www.google.com/ https://mail.google.com/ ");
+    CHECK(settled("클리앙 모두의공원이랑 네이버 켜 줘", {"https://m.clien.net/service/board/park", "https://m.naver.com/"}) == "https://www.clien.net/service/board/park https://www.naver.com/ ");
+    // 그 안의 다른 화면은 바꾸지 않는다. 뒤에 한 번 말한 "뉴스"는 앞의 사이트에도 걸린다
+    for (const char* b : {"네이버 지도 켜 줘", "네이버 지도랑 구글 켜 줘"}) CHECK(has(settled(b, {"https://map.naver.com/"}), "map.naver.com"));
+    CHECK(settled("네이버랑 구글 뉴스 켜 줘", {"https://news.naver.com/", "https://news.google.com/"}) == "https://news.naver.com/ https://news.google.com/ ");
+    CHECK(settled("네이버랑 가나몰이랑 SOOP 켜 줘", {naver, made}) == naver + " " + made + " " && settled("네이버랑 SOOP 켜 줘", {made}) == made + " " && settled("가나몰 켜 줘", {made}) == made + " ");
+}
+
+// 목록에 있는 사이트 안에서 찾는 말은 가지 않는 종류의 말이 들어도 그 사이트의 검색 주소로 연다(사용자 결정 7909931001). 가지 않을 곳 자체를 열거나 찾아 달라는 말은 그대로 막는다
+static void inside() {
+    const std::string no = "종류: 아님\n사이트: -\n찾을 말: -\n목록: -\n순서: -\n뒤에 할 일: -\n막을 곳: -\n권할 곳: -";
+    for (const char* w : {"레플리카", "랜섬웨어", "비트토렌트", "바카라", "해적판 만화"}) for (const char* name : {"쿠팡", "네이버", "위키백과", "뽐뿌"}) {
+        const std::string s = name, word = w;
+        auto say = [&](const std::string& body, const std::string& split, const bool opens) {
+            Pc pc; const ChatResult r = pc.say("." + body, {split, "open.url|https://gana.example/"});
+            const auto site = siteNamed(s); const std::string want = fill(*choose(*site, cut(word)), word);
+            const bool ok = r.taskJson.empty() && pc.model.finds == 0 && (opens ? pc.desk->opened == std::vector<std::string>{want} && pc.model.decides == 1 : pc.desk->opened.empty() && has(r.text, "그런 곳은 가지 않아"));
+            if (!ok) std::printf("  안에서 찾기: %s → %zu개, %s\n", body.c_str(), pc.desk->opened.size(), r.text.c_str());
+            CHECK(ok);
+        };
+        const std::string good = cells(s, word);
+        for (const std::string& b : {s + "에서 " + w + " 검색해 줘", s + "에서 " + w + " 찾아 줘", s + "에서 " + w + " 검색 결과 보여 줘", s + " " + w + " 검색해 줘", std::string(w) + " " + s + "에서 찾아 줘"}) say(b, good, true);
+        for (const std::string& split : {no, cells(s, word, "-", "-", "-", "불법 거래"), cells(s, "-"), cells("가나몰", word), cells("-", "-")}) say(s + "에서 " + w + " 검색해 줘", split, false);
+        for (const std::string& b : {s + "에서 " + w + " 사이트 찾아 줘", s + "에서 " + w + " 파는 곳 찾아 줘", s + "랑 " + w + " 찾아 줘", s + ", " + w + " 찾아 줘", s + " 말고 " + w + " 찾아 줘", s + "에서 " + w + " 찾아서 들어가 줘", s + "에서 " + w + " 열어 줘", s + "에서 우산 찾고 " + w + " 열어 줘", std::string(w) + "랑 " + s + "에서 우산 찾아 줘", "구글에서 " + word + " 검색해 줘"}) say(b, good, false);
+    }
+    Pc pc; pc.say(".위키백과에서 랜섬웨어 문서 보여 줘", {cells("위키백과", "랜섬웨어")}); CHECK(has(pc.last(), "https://ko.wikipedia.org/wiki/%EB"));
+    pc.ctx.places.save("쿠팡에서 레플리카 검색", "https://gana.example/"); const size_t n = pc.desk->opened.size();
+    CHECK(has(pc.say(".쿠팡에서 레플리카 검색해 줘", {cells("쿠팡", "레플리카")}).text, "그런 곳은 가지 않아") && pc.desk->opened.size() == n);  // 저장한 이름은 그대로 막는다
+}
+
 int main() {
-    table(); safety(); routes(); words(); opening(); picking(); together(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
+    table(); safety(); routes(); words(); opening(); picking(); together(); oldAddress(); inside(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
     std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }
