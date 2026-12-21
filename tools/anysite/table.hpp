@@ -105,7 +105,7 @@ inline std::string fill(const std::vector<Row>& t, const std::string& words, std
 
 // ---- 표의 읽는 법으로 읽기(§3-3 2겹)와 답에서 빼기(§3-4 v15) ----
 struct Item : Cell { std::string text, out; int units = 0; };  // text: 칸의 글 전부. out: 뺀 까닭(비면 답 후보). units: 버린 단위 가격
-struct Got { std::vector<Item> items; bool changed = false; std::string why; int ads = 0, notices = 0, units = 0; };  // changed: 칸이 0이거나 필요한 값이 반 넘게 빔. 다른 읽기로 넘어가지 않는다
+struct Got { std::vector<Item> items, other; bool changed = false; std::string why; int ads = 0, notices = 0, units = 0; };  // other: 읽지 않은 묶음의 칸과 이름 없는 칸(까닭은 out. 줄마다 재는 도구가 모두 낸다). changed: 칸이 0이거나 필요한 값이 반 넘게 빔. 다른 읽기로 넘어가지 않는다
 
 inline std::string squeezed(const std::string& s) { std::string o; for (char c : lower(clean(s))) if (c != ' ') o += c; return o; }
 inline bool adMark(const std::string& s) { static const std::set<std::string> k = {"광고표기", "광고상품", "광고안내", "광고영역", "ad표시", "광고ad"}; return adText(s) || k.count(squeezed(s)) != 0; }
@@ -162,8 +162,8 @@ inline Got read(const Page& p, const Row& r, const Today& t, bool wantNotice = f
             const int stop = end[static_cast<size_t>(at)]; Item c; c.node = at; int nm = -1;
             if (where.back() == '+') { const std::string under = where.substr(0, where.size() - 1); for (int i : leaf) if (i >= at && i < stop && (below(ps, at, i) + "/").rfind(under + "/", 0) == 0) { if (nm < 0) nm = i; c.name += (c.name.empty() ? "" : " ") + clean(p.at(i).name); } }
             else if (nm = recipe::find(p, ps, end, at, where, false); nm >= 0) c.name = clean(p.at(nm).name);
-            if (nm < 0) continue;
-            if (piece) { const auto parts = split(c.name, ","); if (piece > parts.size()) continue; c.name = clean(parts[piece - 1]); }
+            const auto nameless = [&] { c.out = "이름 없음"; o.other.push_back(c); }; if (nm < 0) { nameless(); continue; }
+            if (piece) { const auto parts = split(c.name, ","); if (piece > parts.size()) { nameless(); continue; } c.name = clean(parts[piece - 1]); }
             for (int i = nm; i >= at && c.url.empty(); i = p.at(i).parent) if (p.at(i).kind == Kind::Link && site::parse(p.at(i).url).ok) c.url = p.at(i).url;
             for (int i = at; i < stop && c.url.empty(); ++i) if (p.at(i).kind == Kind::Link && site::parse(p.at(i).url).ok) c.url = p.at(i).url;
             std::vector<int> in; for (auto k = std::lower_bound(leaf.begin(), leaf.end(), at); k != leaf.end() && *k < stop; ++k) in.push_back(*k);
@@ -188,8 +188,8 @@ inline Got read(const Page& p, const Row& r, const Today& t, bool wantNotice = f
             c.out = c.ad ? (ad ? "광고 묶음" : "광고 칸") : c.notice && !wantNotice ? "공지" : have ? "" : c.units ? "단위 가격뿐" : "값 없음";
             cs.push_back(std::move(c));
         }
-        any = any || count > 0; if (full * 2 <= count) continue;
-        if (r.box && ++filled != r.box) continue;
+        any = any || count > 0; const char* skip = full * 2 <= count ? "값이 빈 묶음" : r.box && ++filled != r.box ? "다른 묶음" : nullptr;
+        if (skip) { for (Item& c : cs) { c.out = skip; o.other.push_back(std::move(c)); } continue; }
         for (Item& c : cs) { o.ads += c.ad; o.notices += !c.ad && c.out == "공지"; o.units += c.units; o.items.push_back(std::move(c)); }
     }
     o.changed = o.items.empty(); o.why = !o.changed ? "" : any ? "필요한 값이 빔" : "칸 0"; return o;
@@ -239,12 +239,22 @@ inline bool sameSite(const Row& r, const std::string& site, std::string& rest) {
     for (const std::string& x : placesIn(r.sites)) if (!x.empty() && n.rfind(x, 0) == 0 && x.size() >= best) { best = x.size(); any = true; rest = n.substr(best); }
     if (plain.count(rest)) rest.clear(); return any;
 }
+// 기간으로 고르는 정해진 목록(행사): 목록 이름을 뗀 나머지 말과 문장의 "○○에서"·시도 이름은 칸에서 확인할 조건이다. 칸에 없으면 확인하지 못한 것으로 남긴다(다른 값의 목록은 찾을 말 그대로)
+inline bool festive(const Row& r) { return r.what == What::Period && r.url.find(kWord) == std::string::npos; }
+inline bool listName(const Row& r, const std::string& word) { const auto l = placesIn(r.list); return std::find(l.begin(), l.end(), rules::norm(word)) != l.end(); }
+inline std::vector<std::string> whereSaid(const Row& r, const std::string& query, const std::string& text) {
+    static const std::set<std::string> areas = {"서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"}, plain = {"중", "그중", "가운데", "여기", "거기", "사이트", "홈페이지", "앱", "목록", "화면"};
+    std::vector<std::string> o; const auto add = [&](const std::string& w) { if (!w.empty() && !listName(r, w) && std::find(o.begin(), o.end(), w) == o.end()) o.push_back(w); };
+    for (const std::string& w : wordsOf(query)) add(w);
+    for (const std::string& w : wordsOf(text)) { std::string x = w, rest; const std::string tail = "에서"; const bool at = w.size() > tail.size() && ask::endsWith(w, tail); if (at) x = w.substr(0, w.size() - tail.size()); if (areas.count(x) || (at && !plain.count(x) && !sameSite(r, x, rest))) add(x); }
+    return o;
+}
 inline bool sameWhat(What a, What b) { auto k = [](What w) { return w == What::Period ? What::Date : w; }; return k(a) == k(b); }
 // 그 일이 표에 있으면 그 줄, 없으면 nullptr. 견줄 값은 모두 같은 화면의 줄로 표에 있어야 한다(B가 확인한 값만 쓴다)
 inline const Row* choose(const std::vector<Row>& t, const ask::Ask& a, const std::string& text) {
     std::vector<What> need; What w; if (!a.orderWhat.empty()) { if (!rules::whatOf(a.orderWhat, w)) return nullptr; need.push_back(w); } for (const ask::Cond& c : a.conds) { if (!rules::whatOf(c.what, w)) return nullptr; need.push_back(w); }
     const bool order = a.kind == "pick" || a.kind == "latest"; const std::string lang = editionOf(text + " " + a.site), q = rules::norm(a.query);
-    const auto listed = [&](const Row& r, const std::string& name) { const auto l = placesIn(r.list); return std::find(l.begin(), l.end(), name.empty() ? "*" : name) != l.end(); };
+    const auto listed = [&](const Row& r, const std::string& name) { if (festive(r) && !name.empty()) { const auto w = wordsOf(a.query); if (std::any_of(w.begin(), w.end(), [&](const std::string& x) { return listName(r, x); })) return true; } const auto l = placesIn(r.list); return std::find(l.begin(), l.end(), name.empty() ? "*" : name) != l.end(); };
     const bool place = std::any_of(t.begin(), t.end(), [&](const Row& r) { std::string rest; return r.url.find(kWord) == std::string::npos && !r.learned.empty() && !q.empty() && sameSite(r, a.site, rest) && listed(r, q); });  // 찾을 말이 정해진 목록의 이름
     for (int pass = 0; pass < 2; ++pass) for (const Row& r : t) {  // 찾을 말로 여는 줄을 먼저, 정해진 목록에서 말로 거르는 것은 다음
         std::string rest; if (r.learned.empty() || !sameSite(r, a.site, rest)) continue;
@@ -259,10 +269,11 @@ inline const Row* choose(const std::vector<Row>& t, const ask::Ask& a, const std
 inline std::string addressFor(const Row& r, const ask::Ask& a) { return address(r, r.url.find(kWord) == std::string::npos ? "" : a.query); }
 
 // ---- 말한 조건(§3-5 v15) ----
-struct Need { std::vector<std::string> words; std::set<Size> sizes; std::string lang; bool notice = false; };
+struct Need { std::vector<std::string> words, where; std::set<Size> sizes; std::string lang; bool notice = false; };
 inline Need needOf(const Row& r, const ask::Ask& a, const std::string& text) {
     Need n; n.lang = editionOf(text + " " + a.site); n.sizes = measures(text, false); for (const std::string& s : {a.query, [&] { std::string m; for (const std::string& x : a.must) m += x + " "; return m; }()}) { const auto k = measures(s, true); n.sizes.insert(k.begin(), k.end()); }
     static const std::regex notice("공지|이벤트|안내\\s*(?:글|문|사항)"); n.notice = hit(text + " " + a.query, notice);
+    if (festive(r)) { n.where = whereSaid(r, a.query, text); return n; }
     const auto l = placesIn(r.list); if (r.byUrl || std::find(l.begin(), l.end(), rules::norm(a.query)) != l.end()) return n;  // 목록 이름은 찾을 말이 아니다
     std::string q = lower(a.query), left; std::smatch m;  // 수와 단위는 sizes 로 본다
     while (std::regex_search(q, m, measure)) { const std::string all = q; const size_t at = static_cast<size_t>(m.position()); left += all.substr(0, at) + (unitAt(all, m, at) ? " " : m.str()); q = m.suffix(); }

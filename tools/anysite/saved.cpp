@@ -88,20 +88,24 @@ static int fill(const std::string& tableFile, const std::string& words, const st
 static int readRows(const site::Today& t, const std::string& tableFile, const std::string& listFile, const std::string& outFile) {
     std::string bad; const auto rows = sheet::parse(slurp(tableFile), bad); if (rows.empty()) { std::printf("표가 틀림: %s\n", bad.c_str()); return 2; }
     const auto todo = table(slurp(listFile)); std::ofstream out(std::filesystem::u8path(outFile), std::ios::binary); int wrong = todo.empty();
-    out << "줄\t화면\t칸\t이름\t주소\t값(여럿이면 모두)\t뺀 까닭\t버린 단위 가격\t상세 주소 꼴\n"; std::printf("줄\t화면\t주소 꼴\t읽은 칸\t답 후보\t광고\t공지\t단위 가격뿐\t값 없음\t버린 단위 가격\t상세 주소 꼴 아님\t결과\n");
+    out << "줄\t화면\t요소\t칸\t답 후보\t이름\t주소\t값(종류=수 [원래 글] <이름표>, 여럿이면 | 로)\t뺀 까닭\t버린 단위 가격\t상세 주소 꼴\n"; std::printf("줄\t화면\t주소 꼴\t모든 칸\t읽은 칸\t답 후보\t광고\t공지\t단위 가격뿐\t값 없음\t버린 단위 가격\t상세 주소 꼴 아님\t결과\n");
     for (const auto& f : todo) {
         if (f[0][0] == '#') continue;
         const auto r = std::find_if(rows.begin(), rows.end(), [&](const sheet::Row& x) { return x.id == f[0]; }); site::Page p; std::istringstream in(f.size() == 2 ? slurp(f[1]) : std::string());
         if (r == rows.end() || !prefix::load(in, p)) { std::printf("%s\t표에 없는 번호이거나 화면을 읽지 못함\n", f[0].c_str()); ++wrong; continue; }
         const std::string file = std::filesystem::u8path(f[1]).filename().u8string(); const bool at = site::recipe::fits(r->landed.empty() ? site::recipe::shapeOf(sheet::replaced(r->url, sheet::kWord, "%20")) : r->landed, p.url) >= 0;
-        if (r->path.empty()) { std::printf("%s\t%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", r->id.c_str(), file.c_str(), at ? "맞음" : "다름", r->learned.empty() ? "아직 배우지 않은 줄" : "목록을 읽지 않는 줄"); continue; }
-        const sheet::Got g = sheet::read(p, *r, t); std::map<std::string, int> why; int no = 0, other = 0;
-        for (const sheet::Item& c : g.items) {
-            ++why[c.out]; std::string v; for (const site::Value& x : c.values) { char b[40]; std::snprintf(b, sizeof b, "%.15g", x.num); v += (v.empty() ? "" : " | ") + std::string(site::whatName(x.what)) + "=" + b + " [" + x.text + "]"; }
-            const bool detail = r->detail.empty() || sheet::isDetail(*r, c.url); other += c.out.empty() && !detail;
-            out << r->id << '\t' << file << '\t' << ++no << '\t' << c.name << '\t' << (c.url.empty() ? "-" : c.url) << '\t' << (v.empty() ? "-" : v) << '\t' << (c.out.empty() ? "-" : c.out) << '\t' << c.units << '\t' << (r->detail.empty() ? "-" : detail ? "맞음" : "다름") << '\n';
+        if (r->path.empty()) { std::printf("%s\t%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", r->id.c_str(), file.c_str(), at ? "맞음" : "다름", r->learned.empty() ? "아직 배우지 않은 줄" : "목록을 읽지 않는 줄"); continue; }
+        const sheet::Got g = sheet::read(p, *r, t); std::map<std::string, int> why; int other = 0, cand = 0; const int no = static_cast<int>(g.items.size()), all = no + static_cast<int>(g.other.size());
+        std::vector<std::pair<const sheet::Item*, int>> cells;  // 칸 번호는 읽은 칸에만 있다(시험 도구의 "고른 칸"과 같은 번호). 뺀 묶음의 칸도 화면 차례로 모두 낸다
+        for (int i = 0; i < no; ++i) cells.push_back({&g.items[static_cast<size_t>(i)], i + 1}); for (const sheet::Item& c : g.other) cells.push_back({&c, 0});
+        std::sort(cells.begin(), cells.end(), [](const auto& x, const auto& y) { return x.first->node < y.first->node; });
+        for (const auto& [cell, k] : cells) {
+            const sheet::Item& c = *cell; ++why[c.out]; std::string v;
+            for (const site::Value& x : c.values) { char b[40]; std::snprintf(b, sizeof b, "%.15g", x.num); std::string label; for (const site::Slot& sl : r->slots) if (sl.what == x.what && x.label.find(sl.label) != std::string::npos) { label = sl.label; break; } v += (v.empty() ? "" : " | ") + std::string(site::whatName(x.what)) + "=" + b + " [" + x.text + "] <" + (label.empty() ? "-" : label) + ">"; }
+            const bool detail = r->detail.empty() || sheet::isDetail(*r, c.url), yes = c.out.empty() && detail; other += c.out.empty() && !detail; cand += yes;
+            out << r->id << '\t' << file << '\t' << c.node << '\t' << (k ? std::to_string(k) : "-") << '\t' << (yes ? "예" : "-") << '\t' << (c.name.empty() ? "-" : c.name) << '\t' << (c.url.empty() ? "-" : c.url) << '\t' << (v.empty() ? "-" : v) << '\t' << (!c.out.empty() ? c.out : detail ? "-" : "다른 종류의 화면") << '\t' << c.units << '\t' << (r->detail.empty() ? "-" : detail ? "맞음" : "다름") << '\n';
         }
-        std::printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r->id.c_str(), file.c_str(), at ? "맞음" : "다름", no, why[""], g.ads, g.notices, why["단위 가격뿐"], why["값 없음"], g.units, other, g.changed ? ("모양이 바뀜: " + g.why).c_str() : "읽음");
+        std::printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r->id.c_str(), file.c_str(), at ? "맞음" : "다름", all, no, cand, g.ads, g.notices, why["단위 가격뿐"], why["값 없음"], g.units, other, g.changed ? ("모양이 바뀜: " + g.why).c_str() : "읽음");
     }
     return !out ? 1 : wrong ? 2 : 0;
 }

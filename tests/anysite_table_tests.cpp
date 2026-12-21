@@ -92,6 +92,9 @@ static void tableChanged() {
     // 값이 있는 묶음만 읽고, 몇째 묶음인지 표가 고른다
     Draw e; const int m = e.add(-1, Kind::Other); const int menu = e.list(m); e.item(menu, "처음으로", {}); e.item(menu, "고객센터", {}); const int one = e.list(m); e.item(one, "가", {"1위"}); e.item(one, "나", {"2위"}); const int two = e.list(m); e.item(two, "다", {"1위"}); e.item(two, "라", {"2위"});
     const auto r1 = sheet::read(e.p, row("최신", "순위", "9#0;rank;", "0/0:list/10:listitem", "2"), kDay); check(kept(r1) == 2 && r1.items[0].name == "다", "값이 찬 묶음 가운데 둘째");
+    d.item(b, "", {"900원"});
+    const auto why = [](const sheet::Got& x) { std::map<std::string, int> o; for (const auto& c : x.items) ++o[c.out]; for (const auto& c : x.other) ++o[c.out]; return o; };
+    check(why(r1) == std::map<std::string, int>({{"", 2}, {"값이 빈 묶음", 2}, {"다른 묶음", 2}}), "뺀 묶음의 칸도 까닭과 함께 모두 남김"); const auto w2 = why(sheet::read(d.p, row("고르기", "가격", "9#0;price;"), kDay)); check(w2.at("값이 빈 묶음") == 4 && w2.at("이름 없음") == 1, "모양이 바뀌었을 때와 이름 없는 칸도 남김");
     check(kept(sheet::read(e.p, row("최신", "순위", "9#0;rank;"), kDay)) == 4, "묶음 * 는 값이 찬 묶음 모두");
 }
 // §3-4 답에서 빼는 것
@@ -222,6 +225,15 @@ static void tableGo() {
     FakeTab wiki; const std::string w = "https://ko.wiki.example/doc/%EA%B7%A4", open3 = "종류: 열기\n사이트: 모두백과\n찾을 말: 귤"; wiki.site[w] = doc("모두백과", "귤"); check(trip(wiki, open3, "모두백과 한국어판 귤").r.done == "됐다", "바로 열기: 큰 제목과 언어판 확인");
     wiki.land[w] = "https://wiki.example/doc/1"; const Trip lang = trip(wiki, open3, "모두백과 한국어판 귤"); check(lang.r.done == "여기까지" && lang.said("언어판"), "언어판: 도착한 주소가 그 언어판이 아니면 여기까지");
     wiki.land.clear(); wiki.site[w] = doc("모두백과", "배"); check(trip(wiki, open3, "").r.done == "여기까지", "바로 열기: 큰 제목이 다르면 여기까지");
+    wiki.site[w] = doc("모두백과", "귤"); { Page& q = wiki.site[w]; Node x; x.parent = 0; x.kind = Kind::Text; x.name = "모두백과:동음이의어 문서"; q.nodes.push_back(x); x.name = "다른 뜻에 대해서는 귤 (동음이의) 문서를 참고하십시오."; q.nodes.push_back(x); check(trip(wiki, open3, "").r.done == "됐다", "바로 열기: 다른 뜻을 알려 주는 줄이 있는 보통 문서는 됨");
+      x.name = "이 문서는 이름이 같은 것을 모은"; q.nodes.push_back(x); x.name = "동음이의어 문서"; q.nodes.push_back(x); x.name = "입니다."; q.nodes.push_back(x); const Trip t2 = trip(wiki, open3, ""); check(t2.r.done == "여기까지" && t2.said("뜻이 여럿"), "바로 열기: 동음이의 문서는 됐다고 하지 않음"); }
+    wiki.site[w] = doc("모두백과", "귤"); { Node x; x.parent = 0; x.kind = Kind::Text; x.name = "모두백과에 이 이름의 문서가 없습니다."; wiki.site[w].nodes.push_back(x); const Trip t3 = trip(wiki, open3, ""); check(t3.r.done == "여기까지" && t3.said("없는 화면"), "바로 열기: 큰 제목이 같아도 없는 문서는 됐다고 하지 않음"); }
+    // 정해진 목록: 견준 범위와 칸에 없는 지역
+    { std::string why; const auto t = sheet::parse(kHead + named(line("A06-1", "고르기", "기간", "https://fest.example/main", "UTF-8", "-", "0:list/10:listitem\t1#0\t*\t9#0;period;"), "잔치마당", "*|행사|축제"), why); auto r = t.at(0); r.detail.clear(); Draw x; x.p.url = "https://fest.example/main"; const int bx = x.list(-1); x.item(bx, "눈 잔치", {"2026. 12. 18. ~ 2026. 12. 27."}, "1"); x.item(bx, "빛 잔치", {"2026. 12. 1. ~ 2027. 1. 3.", "가온시"}, "2");
+      FakeTab f; f.site[x.p.url] = x.p; const auto at = [&](const std::string& q, const std::string& text) { trial::Job j; j.text = text; j.ask = ask::parse("종류: 고르기\n사이트: 잔치마당\n찾을 말: " + q + "\n조건: 날짜 같음 오늘\n개수: 2", kDay); const sheet::Row* c = sheet::choose({r}, j.ask, text); if (!c) return std::string("표에 없음"); j.row = "A06-1"; j.url = r.url; Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; return go::one(f, gate, j, {r}, kDay, [](const Page&) {}).said; };
+      const std::string all = at("행사", "잔치마당에서 오늘 하는 행사 2개"); check(all.rfind("됐어", 0) == 0 && all.find("그 화면에 나온 2칸") != std::string::npos, "정해진 목록: 견준 범위를 그 화면에 나온 것이라고 말함");
+      for (const auto& say : {at("행사", "잔치마당에서 나루시에서 오늘 하는 행사 2개"), at("나루시 행사", ""), at("행사", "잔치마당 부산 행사 2개")}) check(say.find("여기까지") != std::string::npos && say.find("눈 잔치") != std::string::npos && say.find("칸에 없는 조건") != std::string::npos, "정해진 목록: 칸에 없는 지역은 나누기가 놓쳐도 확인하지 못한 것으로 남기고, 읽은 것은 보여 줌");
+      const std::string one = at("가온시 축제", ""); check(one.find("빛 잔치") != std::string::npos && one.find("눈 잔치") == std::string::npos && one.find("칸에 없는 조건") == std::string::npos, "정해진 목록: 칸에 지역이 있으면 그것으로 거름"); }
     // 게시판의 공지, 틀기
     FakeTab bo; Draw n; const std::string bu = "https://board.example/list?id=free"; const int b3 = n.list(-1); n.item(b3, "규칙", {"공지", "09:00", "900"}, "1"); n.item(b3, "점심", {"09:10", "30"}, "2"); n.item(b3, "저녁", {"09:20", "20"}, "3"); n.p.url = bu; bo.site[bu] = n.p; for (int i = 1; i < 4; ++i) bo.site[item(i)] = doc("마당", "글");
     const std::string hot = "종류: 고르기\n사이트: 지어낸 마당\n찾을 말: 자유마당\n순서: 조회 큰 것"; check(trip(bo, hot, "자유마당에서 조회 많은 글").opened.back() == item(2), "게시판: 공지는 답이 아님"); check(trip(bo, hot, "자유마당 공지 가운데 조회 많은 것").opened.back() == item(1), "게시판: 공지를 달라고 하면 공지에서 고름");
