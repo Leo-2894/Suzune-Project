@@ -1,4 +1,5 @@
 // 되는 일 표(Issue #144 v15 §3-6-1)와 표로 가는 길. 표·주소·화면은 모두 지어낸 것이다. 창, 네트워크, 모델 호출이 없다.
+#include <chrono>
 #include <cstdio>
 #include "../tools/anysite/go.hpp"
 using namespace site;
@@ -187,11 +188,15 @@ struct FakeTab : Eyes {
     void nap(int ms) override { clock += ms; }
 };
 static Page doc(const std::string& title, const std::string& heading) { Page p; p.title = title; Node m; m.kind = Kind::Other; p.nodes.push_back(m); Node h; h.kind = Kind::Heading; h.parent = 0; h.name = heading; p.nodes.push_back(h); return p; }
-struct Trip { trial::Row r; std::vector<std::string> opened; int kept = 0; bool said(const char* s) const { return r.said.find(s) != std::string::npos; } };
-static Trip trip(FakeTab& tab, const std::string& reply, const std::string& text) {
+struct Trip { trial::Row r; std::vector<std::string> opened, asked; int kept = 0; bool said(const char* s) const { return r.said.find(s) != std::string::npos; } };
+static std::string every(const std::string&) { return "1,2,3,4,5,6,7,8,9,10,11,12"; }  // 보여 준 것이 모두 맞다고 하는 가짜 모델(수는 trip 이 후보 수로 자른다)
+static Trip trip(FakeTab& tab, const std::string& reply, const std::string& text, const std::function<std::string(const std::string&)>& model = every) {
     static const auto t = sample(); trial::Job j; j.id = "T"; j.text = text; j.ask = ask::parse(reply, kDay); const sheet::Row* r = sheet::choose(t, j.ask, text);
     if (r) { j.row = r->id; j.url = sheet::addressFor(*r, j.ask); } else j.url = "https://shop.example/else";
-    Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; Trip o; tab.opened.clear(); o.r = go::one(tab, gate, j, t, kDay, [&](const Page&) { ++o.kept; }); o.opened = tab.opened; return o;
+    Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; Trip o; tab.opened.clear(); const go::Judge judge = [&](const std::string& note, const std::string& input) {
+        o.asked.push_back(input); check(note == go::kKindNote, "종류 확인: 정한 말로만 물음"); std::string a = model(input); if (a == every("")) { a.clear(); for (int i = 1; input.find("\n" + std::to_string(i) + ". ") != std::string::npos; ++i) a += (i > 1 ? "," : "") + std::to_string(i); }
+        return plan::Reply{a != "실패", a}; };
+    o.r = go::one(tab, gate, j, t, kDay, [&](const Page&) { ++o.kept; }, judge); o.opened = tab.opened; return o;
 }
 static std::string item(int n) { return "https://shop.example/item/" + std::to_string(n); }
 static void tableGo() {
@@ -206,12 +211,22 @@ static void tableGo() {
     const Trip miss = trip(tab, pick, "가짜몰에서 제일 싼 귤 20kg"); check(miss.r.done == "여기까지" && miss.said("여기까지 열었어") && miss.said("수와 단위") && !miss.said("됐어") && miss.opened.size() == 1, "하기: 나누기가 놓친 수와 단위도 문장에서 찾아 확인하고, 없으면 여기까지");
     const Trip none = trip(tab, "종류: 고르기\n사이트: 가짜몰\n찾을 말: 귤\n순서: 가격 작은 것\n조건: 가격 미만 5원", ""); check(none.r.done == "여기까지" && none.said("값 조건"), "하기: 값 조건에 맞는 칸이 없으면 여기까지");
     const Trip two = trip(tab, pick + "\n개수: 2", ""); check(two.r.done == "됐다" && two.opened.size() == 1 && two.r.picked == "4,2", "하기: 여럿이면 차례대로 보여 주기"); const Trip many = trip(tab, pick + "\n개수: 9", ""); check(many.r.done == "여기까지" && many.said("개수"), "하기: 말한 개수를 못 채우면 됐다고 하지 않음");
+    // 종류 확인: 값 차례로 보여 주고 번호만 받는다. 고르기는 앱이 한다
+    { const auto say = [](const char* a) { return [a](const std::string&) { return std::string(a); }; };
+      check(a.asked.size() == 1 && a.r.calls == 1 && a.asked[0].find("가짜몰에서 제일 싼 귤") != std::string::npos && a.asked[0].find("\n1. 귤 2kg") < a.asked[0].find("\n2. 귤 15kg") && a.asked[0].find("\n3. 귤 5kg") != std::string::npos && a.asked[0].find("\n4. ") == std::string::npos && a.asked[0].find("광고") == std::string::npos, "종류 확인: 부탁과 조건을 채운 칸만 값 차례로 한 번 물음");
+      const Trip second = trip(tab, pick, "", say("3, 2")); check(second.r.done == "됐다" && second.opened.back() == item(2) && second.r.picked == "2" && !second.said("귤 2kg"), "종류 확인: 맞다고 한 것 가운데 가장 싼 것은 앱이 고름(답의 차례를 따르지 않음)");
+      const Trip no = trip(tab, pick, "", say("없음")); check(no.r.done == "여기까지" && no.said("맞는 종류") && !no.said("됐어") && no.opened.size() == 1, "종류 확인: 맞는 것이 없으면 아무것도 열지 않고 여기까지");
+      for (const char* odd : {"실패", "", "4", "0", "1,4", "1번", "귤 2kg", "-1", "1 그리고 2", "없음 1", "99999999999"}) { const Trip x = trip(tab, pick, "", say(odd)); check(x.r.done == "여기까지" && x.said("종류가 맞는지") && x.said("귤 2kg") && x.opened.size() == 1 && x.asked.size() == 1, odd); }
+      const Trip few = trip(tab, pick + "\n개수: 2", "", say("2")); check(few.r.done == "여기까지" && few.said("개수") && few.r.picked == "2", "종류 확인: 맞는 것이 말한 개수보다 적으면 됐다고 하지 않음");
+      Draw x; x.p.url = found; const int bx = x.list(-1); for (int i = 1; i <= 14; ++i) x.item(bx, "귤 " + std::to_string(i) + "호", {std::to_string(i) + ",000원", std::string(600, 'x')}, std::to_string(i)); FakeTab big; big.site[found] = x.p; big.site[item(12)] = doc("가짜몰", "귤");
+      const Trip t12 = trip(big, pick, "", say("12")); check(t12.r.done == "됐다" && t12.opened.back() == item(12) && t12.asked[0].find("\n12. 귤 12호") != std::string::npos && t12.asked[0].find("\n13. ") == std::string::npos && t12.asked[0].size() < 6000, "종류 확인: 앞의 12칸까지만, 칸마다 글을 줄여 보임");
+      check(trip(big, pick, "", say("13")).r.done == "여기까지", "종류 확인: 보여 주지 않은 번호는 받지 않음"); }
     { Draw x; x.p.url = found; const int bx = x.list(-1); x.item(bx, "배 상자", {"1,000원"}, "4"); x.item(bx, "제주 상자", {"과일 / 귤", "3,000원"}, "1"); FakeTab other; other.site[found] = x.p; other.site[item(1)] = other.site[item(4)] = doc("가짜몰", "상자"); const Trip c = trip(other, pick, ""); check(c.r.done == "됐다" && c.opened.back() == item(1), "고르기: 찾을 말은 칸의 글 어디에 있어도 됨, 없으면 답이 아님"); }
     { Draw x; const int bx = x.list(-1); x.item(bx, "쌀", {"10kg", "30,000원", "20kg", "55,000원"}, "1"); x.item(bx, "쌀 20kg", {"57,000원"}, "4"); auto rr = sample()[0]; rr.slots = {{"9#*", What::Price, ""}}; const auto items = sheet::read(x.p, rr, kDay).items; const auto a1 = ask::parse("종류: 고르기\n사이트: 가짜몰\n찾을 말: 쌀 20kg\n순서: 가격 작은 것", kDay);
       const auto f = go::pick(items, rr, sheet::needOf(rr, a1, ""), plan::wantOf(a1)); check(f.v.size() == 2 && f.v[0].shown->num == 55000 && f.v[1].shown->num == 57000, "고르기: 용량마다 값이 있으면 말한 용량의 값으로 견줌"); }
     // 열기: 큰 제목, 화면 종류, 도착한 주소
     const std::string open = "종류: 열기\n사이트: 가짜몰\n찾을 말: 귤 2kg"; const std::string f2 = sheet::addressFor(sample()[0], ask::parse(open, kDay)); tab.site[f2] = d.p;
-    check(trip(tab, open, "").r.done == "됐다", "열기: 큰 제목에 이름과 수·단위가 있음"); tab.site[item(4)] = doc("가짜몰", "귤 12kg"); const Trip head = trip(tab, open, ""); check(head.r.done == "여기까지" && head.said("큰 제목"), "열기: 큰 제목이 다르면 여기까지"); tab.site[item(4)] = doc("가짜몰", "귤 2kg");
+    check(trip(tab, open, "").asked.empty(), "종류 확인: 열기는 이름과 큰 제목으로 확인하므로 묻지 않음"); check(trip(tab, open, "").r.done == "됐다", "열기: 큰 제목에 이름과 수·단위가 있음"); tab.site[item(4)] = doc("가짜몰", "귤 12kg"); const Trip head = trip(tab, open, ""); check(head.r.done == "여기까지" && head.said("큰 제목"), "열기: 큰 제목이 다르면 여기까지"); tab.site[item(4)] = doc("가짜몰", "귤 2kg");
     tab.land[item(4)] = "https://shop.example/clip/4"; const Trip moved = trip(tab, open, ""); check(moved.r.done == "여기까지" && moved.said("화면 종류"), "열기: 다른 종류의 화면으로 넘어가면 여기까지"); tab.land.clear();
     { Draw x; x.p.url = found; const int bx = x.list(-1); x.item(bx, "배 상자", {"귤 과 함께 산 것"}, "4"); FakeTab other; other.site[found] = x.p; other.site[item(4)] = doc("가짜몰", "귤"); const Trip c = trip(other, "종류: 열기\n사이트: 가짜몰\n찾을 말: 귤", ""); check(c.r.done == "여기까지" && c.opened.size() == 1 && c.said("찾을 말"), "열기: 이름에 찾을 말이 있는 칸만 엶"); }
     const Trip tell = trip(tab, "종류: 알려주기\n사이트: 가짜몰\n찾을 말: 귤 2kg\n알아낼 것: 원산지", ""); check(tell.r.done == "여기까지" && tell.opened.back() == item(4) && tell.said("알아낼 것"), "알려주기: 화면까지만 가고 됐다고 하지 않음");
@@ -230,13 +245,14 @@ static void tableGo() {
     wiki.site[w] = doc("모두백과", "귤"); { Node x; x.parent = 0; x.kind = Kind::Text; x.name = "모두백과에 이 이름의 문서가 없습니다."; wiki.site[w].nodes.push_back(x); const Trip t3 = trip(wiki, open3, ""); check(t3.r.done == "여기까지" && t3.said("없는 화면"), "바로 열기: 큰 제목이 같아도 없는 문서는 됐다고 하지 않음"); }
     // 정해진 목록: 견준 범위와 칸에 없는 지역
     { std::string why; const auto t = sheet::parse(kHead + named(line("A06-1", "고르기", "기간", "https://fest.example/main", "UTF-8", "-", "0:list/10:listitem\t1#0\t*\t9#0;period;"), "잔치마당", "*|행사|축제"), why); auto r = t.at(0); r.detail.clear(); Draw x; x.p.url = "https://fest.example/main"; const int bx = x.list(-1); x.item(bx, "눈 잔치", {"2026. 12. 18. ~ 2026. 12. 27."}, "1"); x.item(bx, "빛 잔치", {"2026. 12. 1. ~ 2027. 1. 3.", "가온시"}, "2");
-      FakeTab f; f.site[x.p.url] = x.p; const auto at = [&](const std::string& q, const std::string& text) { trial::Job j; j.text = text; j.ask = ask::parse("종류: 고르기\n사이트: 잔치마당\n찾을 말: " + q + "\n조건: 날짜 같음 오늘\n개수: 2", kDay); const sheet::Row* c = sheet::choose({r}, j.ask, text); if (!c) return std::string("표에 없음"); j.row = "A06-1"; j.url = r.url; Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; return go::one(f, gate, j, {r}, kDay, [](const Page&) {}).said; };
+      FakeTab f; f.site[x.p.url] = x.p; const auto at = [&](const std::string& q, const std::string& text) { trial::Job j; j.text = text; j.ask = ask::parse("종류: 고르기\n사이트: 잔치마당\n찾을 말: " + q + "\n조건: 날짜 같음 오늘\n개수: 2", kDay); const sheet::Row* c = sheet::choose({r}, j.ask, text); if (!c) return std::string("표에 없음"); j.row = "A06-1"; j.url = r.url; Gate gate; gate.robotsOf = [](const Url&) { return std::string(); }; return go::one(f, gate, j, {r}, kDay, [](const Page&) {}, nullptr).said; };
       const std::string all = at("행사", "잔치마당에서 오늘 하는 행사 2개"); check(all.rfind("됐어", 0) == 0 && all.find("그 화면에 나온 2칸") != std::string::npos, "정해진 목록: 견준 범위를 그 화면에 나온 것이라고 말함");
       for (const auto& say : {at("행사", "잔치마당에서 나루시에서 오늘 하는 행사 2개"), at("나루시 행사", ""), at("행사", "잔치마당 부산 행사 2개")}) check(say.find("여기까지") != std::string::npos && say.find("눈 잔치") != std::string::npos && say.find("칸에 없는 조건") != std::string::npos, "정해진 목록: 칸에 없는 지역은 나누기가 놓쳐도 확인하지 못한 것으로 남기고, 읽은 것은 보여 줌");
       const std::string one = at("가온시 축제", ""); check(one.find("빛 잔치") != std::string::npos && one.find("눈 잔치") == std::string::npos && one.find("칸에 없는 조건") == std::string::npos, "정해진 목록: 칸에 지역이 있으면 그것으로 거름"); }
     // 게시판의 공지, 틀기
     FakeTab bo; Draw n; const std::string bu = "https://board.example/list?id=free"; const int b3 = n.list(-1); n.item(b3, "규칙", {"공지", "09:00", "900"}, "1"); n.item(b3, "점심", {"09:10", "30"}, "2"); n.item(b3, "저녁", {"09:20", "20"}, "3"); n.p.url = bu; bo.site[bu] = n.p; for (int i = 1; i < 4; ++i) bo.site[item(i)] = doc("마당", "글");
     const std::string hot = "종류: 고르기\n사이트: 지어낸 마당\n찾을 말: 자유마당\n순서: 조회 큰 것"; check(trip(bo, hot, "자유마당에서 조회 많은 글").opened.back() == item(2), "게시판: 공지는 답이 아님"); check(trip(bo, hot, "자유마당 공지 가운데 조회 많은 것").opened.back() == item(1), "게시판: 공지를 달라고 하면 공지에서 고름");
+    check(trip(bo, hot, "").asked.empty(), "종류 확인: 찾을 말이 목록 이름뿐이면 묻지 않음");
     { const sheet::Row tag = sample()[7], plain = [] { auto r = sample()[7]; r.byUrl = false; return r; }(); Draw y; y.item(y.list(-1), "오늘 방송", {"10명"}, "1"); const auto items = sheet::read(y.p, tag, kDay).items; const auto a1 = ask::parse("종류: 틀기\n사이트: 생방송국\n찾을 말: 노래", kDay);
       check(go::pick(items, tag, sheet::needOf(tag, a1, ""), plan::wantOf(a1)).v.size() == 1 && go::pick(items, plain, sheet::needOf(plain, a1, ""), plan::wantOf(a1)).miss == "찾을 말", "꼬리표 화면: 표가 그렇다고 적은 줄만 칸이 아니라 도착한 주소로 찾을 말을 확인");
       sheet::Row e2 = tag; check(sheet::wordInUrl(e2, "https://live.example/tag?t=%eb%85%b8%eb%9e%98", "노래") && sheet::wordInUrl(e2, "https://live.example/tag?t=노래", "노래") && !sheet::wordInUrl(e2, "https://live.example/tag?t=%EC%B6%A4", "노래"), "꼬리표 화면: 도착한 주소의 말"); }
@@ -256,6 +272,13 @@ static void tablePlan() {
     used = 0; const auto c = plan::make(ls, {}, none, m, kDay, 2, used, &t); check(used == 2 && c[0].made && !c[1].made && c[1].why == "호출 상한" && c[2].why == "호출 상한", "호출 상한: 전체에 닿으면 더 부르지 않음");
     used = 59; plan::make(ls, {}, none, m, kDay, 500, used, &t); check(used == 60 && plan::kTotal == 60, "호출 상한: 상한을 크게 줘도 전체 60회를 넘지 않음");
     int all = 0; plan::Calls one{all, 60}; int n = 0; while (n < 9 && one.take()) ++n; check(n == 3 && all == 3 && one.mine == 3, "호출 상한: 부탁 하나에 3회");
+    // 창을 띄운 뒤의 호출(종류 확인)도 작업 목록에 쓴 호출과 함께 세고, 멈췄다 이어 해도 이어서 센다
+    { const auto file = std::filesystem::temp_directory_path() / ("suzune-calls-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tsv"); plan::Made p1, p2, p3; p1.id = "P1"; p1.splits = p1.finds = 1; p2.id = "P2"; p2.splits = 1; p3.id = "P3"; p3.splits = 1; const std::vector<plan::Made> made = {p1, p2, p3};
+      { go::Tally w(file, made, 6); check(w.used() == 4 && w.take("P1", "물음\t하나\n둘") && !w.take("P1", "x") && w.used() == 5, "종류 확인 세기: 작업 목록의 호출을 더해 부탁마다 3회"); w.reply("P1", {true, "1\n2"}); }
+      { go::Tally w(file, made, 6); check(w.used() == 5 && !w.take("P1", "x") && w.take("P2", "x") && !w.take("P3", "x") && w.used() == 6, "종류 확인 세기: 다시 켜도 앞의 호출을 세고 전체 상한에서 막음"); }
+      { go::Tally w(file, made, 500); int k = 0; for (int i = 0; i < 99; ++i) k += w.take("Q" + std::to_string(i), "x"); check(k == 54 && w.used() == 60, "종류 확인 세기: 전체 60회"); }
+      { go::Tally w(std::filesystem::temp_directory_path() / "suzune-no-such-dir" / "calls.tsv", made, 60); check(!w.take("P2", "x") && w.used() == 4, "종류 확인 세기: 적을 수 없으면 부르지 않음"); }
+      std::error_code ec; std::filesystem::remove(file, ec); }
     check(plan::tsvOf(v).find("\t표 줄\n") != std::string::npos && plan::tsvOf(v).find("\tA01-1\n") != std::string::npos, "작업 목록에 표 줄 번호를 적음");
 }
 
