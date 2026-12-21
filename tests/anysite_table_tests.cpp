@@ -171,6 +171,25 @@ static void tableChoose() {
     std::string why; auto late = sheet::parse(kHead + named(line("A01-1", "열기", "-", "https://shop.example/find?q={말}"), "가짜몰", "-"), why); late[0].learned.clear(); check(rowOf(late, "종류: 열기\n사이트: 가짜몰\n찾을 말: 귤", "") == "-", "표 고르기: 아직 배우지 않은 줄은 쓰지 않음");
 }
 
+// 정해진 목록의 줄이 표에서 빠진 뒤: 그 목록의 부탁이 같은 사이트의 검색 줄로 가지 않는다(#144 v15 0-3b 준비)
+static void tableSpot() {
+    std::string why; const std::string find = "https://board.example/find?q={말}", news = "https://news.example/find?q={말}";
+    const auto t = sheet::parse(kHead + named(line("A02-8", "고르기", "조회", find, "UTF-8", "-", kBoard), "지어낸 마당", "-") + named(line("A02-9", "최신", "날짜", find, "UTF-8", "-", kBoard), "지어낸 마당", "-")
+        + named(line("A03-8", "열기", "-", news, "UTF-8", "-", "0:list/10:listitem\t1#0\t*\t-"), "새소식", "-") + named(line("A03-9", "최신", "날짜", news, "UTF-8", "-", kBoard), "새소식", "-")
+        + named(line("A02-1", "고르기", "조회", "https://board.example/list?id=talk", "UTF-8", "-", kBoard), "지어낸 마당", "수다 게시판")
+        + line("A01-1", "고르기", "가격", "https://shop.example/find?q={말}", "UTF-8", "-", kList) + named(line("A04-1", "열기", "-", "https://ko.wiki.example/doc/{말}", "UTF-8", "-", "-\t-\t*\t-"), "모두백과", "-"), why);
+    check(t.size() == 7, ("자리 이름 표: " + why).c_str());
+    const auto go = [&](const char* kind, const char* site, const char* q, const char* order) { return rowOf(t, std::string("종류: ") + kind + "\n사이트: " + site + "\n찾을 말: " + q + (*order ? std::string("\n순서: ") + order : ""), ""); };
+    const char *hot = "조회 큰 것", *late = "날짜 큰 것";
+    for (const char* q : {"자유 게시판", "마당게시판", "마당게시판 연필", "글", "인기 글", "새 게시글", "최신 게시물"}) check(go("고르기", "지어낸 마당", q, hot) == "-" && go("최신", "지어낸 마당", q, late) == "-", (std::string("자리 이름은 검색하지 않음: ") + q).c_str());
+    for (const char* q : {"경제면", "스포츠 섹션", "최신 기사", "뉴스"}) check(go("최신", "새소식", q, late) == "-" && go("열기", "새소식", q, "") == "-", (std::string("신문의 면은 검색하지 않음: ") + q).c_str());
+    for (const char* q : {"경제", "경제 뉴스", "정치 최신 기사"}) check(go("열기", "새소식", q, "") == "-" && go("최신", "새소식", q, late) == "A03-9", (std::string("분야 이름은 열 이름이 아니지만 고르기의 찾을 말은 됨: ") + q).c_str());
+    for (const char* q : {"연필", "글쓰기 연필", "뉴스룸", "게시판지기"}) check(go("고르기", "지어낸 마당", q, hot) == "A02-8", (std::string("보통 말은 검색함: ") + q).c_str());
+    check(go("열기", "새소식", "경제 전망 발표", "") == "A03-8" && go("열기", "새소식", "냉면", "") == "A03-8", "이름의 일부가 분야나 면이어도 검색함");
+    check(go("고르기", "지어낸 마당", "수다 게시판", hot) == "A02-1", "표에 있는 게시판은 그 줄로 감");
+    check(go("고르기", "가짜몰", "벽걸이 게시판", "가격 작은 것") == "A01-1" && go("열기", "모두백과", "뉴스", "") == "A04-1" && go("열기", "모두백과", "전자 게시판", "") == "A04-1", "물건을 파는 곳과 이름으로 문서를 여는 곳은 그대로 검색함");
+}
+
 // ---- 표의 줄로 하기: 탭은 가짜 ----
 struct FakeTab : Eyes {
     std::map<std::string, Page> site; std::map<std::string, std::string> land; std::string at, play; std::vector<std::string> opened; std::set<std::string> autoplay; long long clock = 0;
@@ -314,7 +333,7 @@ int main() {
     tableExclude();
     tableMeasure();
     tablePlaces();
-    tableChoose();
+    tableChoose(); tableSpot();
     tableGo(); tableSend();
     tablePlan();
     if (bad) { std::printf("%d개 실패\n", bad); return 1; }

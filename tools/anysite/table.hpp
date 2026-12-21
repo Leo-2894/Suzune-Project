@@ -250,6 +250,14 @@ inline std::vector<std::string> whereSaid(const Row& r, const std::string& query
     return o;
 }
 inline bool sameWhat(What a, What b) { auto k = [](What w) { return w == What::Period ? What::Date : w; }; return k(a) == k(b); }
+// 찾을 말이 찾을 이름이 아니라 그 사이트의 자리(게시판, 신문의 면)나 "최신 글" 같은 말인가. 그 자리의 줄이 표에 없으면 표에 없는 일이고, 그 말로 검색하면 다른 일을 한 것이 된다
+// 게시판을 물건으로 파는 가게(가격이 있는 줄)와 이름으로 문서를 바로 여는 줄은 보지 않는다. shortcut: 흔한 말만 안다. "모두의 광장"처럼 이름만으로 자리인지 모르는 것은 검색으로 간다
+inline bool spot(const Row& r, const ask::Ask& a) {
+    if (r.path.empty() || std::any_of(r.slots.begin(), r.slots.end(), [](const Slot& s) { return s.what == What::Price; })) return false;
+    static const std::regex plain("(?:최신|최근|인기|오늘|새)?(?:글|게시글|게시물|기사|뉴스|소식)|(?:정치|경제|사회|국제|문화|연예|스포츠|오피니언)(?:면|란|섹션)"), name("(?:정치|경제|사회|국제|문화|연예|스포츠|오피니언)(?:면|란|섹션)?(?:최신|최근|인기|오늘|새)?(?:글|기사|뉴스|소식)?");  // name: 고르기에서는 찾을 말일 수 있어 열기만
+    const auto w = wordsOf(a.query); const std::string q = rules::norm(a.query);
+    return std::any_of(w.begin(), w.end(), [](const std::string& x) { return ask::endsWith(x, "게시판"); }) || std::regex_match(q, plain) || (a.kind == "open" && std::regex_match(q, name));
+}
 // 그 일이 표에 있으면 그 줄, 없으면 nullptr. 견줄 값은 모두 같은 화면의 줄로 표에 있어야 한다(B가 확인한 값만 쓴다)
 inline const Row* choose(const std::vector<Row>& t, const ask::Ask& a, const std::string& text) {
     std::vector<What> need; What w; if (!a.orderWhat.empty()) { if (!rules::whatOf(a.orderWhat, w)) return nullptr; need.push_back(w); } for (const ask::Cond& c : a.conds) { if (!rules::whatOf(c.what, w)) return nullptr; need.push_back(w); }
@@ -262,7 +270,7 @@ inline const Row* choose(const std::vector<Row>& t, const ask::Ask& a, const std
         if (!std::all_of(need.begin(), need.end(), [&](What n) { return std::any_of(t.begin(), t.end(), [&](const Row& x) { return x.url == r.url && !x.learned.empty() && sameWhat(x.what, n); }); })) continue;
         if (!lang.empty() && !inEdition(r.url, lang)) continue;
         const bool word = r.url.find(kWord) != std::string::npos;
-        if (pass == 0 ? word && !place && !q.empty() && (rest.empty() || listed(r, rest)) && !address(r, a.query).empty() : !word && (rest.empty() ? listed(r, q) : listed(r, rest))) return &r;
+        if (pass == 0 ? word && !place && !q.empty() && !spot(r, a) && (rest.empty() || listed(r, rest)) && !address(r, a.query).empty() : !word && (rest.empty() ? listed(r, q) : listed(r, rest))) return &r;
     }
     return nullptr;
 }
