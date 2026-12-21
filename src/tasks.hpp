@@ -671,12 +671,17 @@ inline std::string instruction(const Executor& e) {
            "- 실행할지, 승인이 필요한지, 성공했는지는 앱이 정하고 알린다. 대사에서 '열었어', '찾았어'처럼 결과를 단정하지 않고, 승인을 대신 받거나 승인됐다고 말하지 않는다.";
 }
 
+// 이 동작이 사이트를 여는가: 주소 열기이거나, 앱 실행인데 대상이 정해 둔 사이트다(pcwin 의 "site:주소")
+inline bool opensSite(Action a, const Found& f) { return a == Action::OpenUrl || (a == Action::Launch && std::any_of(f.items.begin(), f.items.end(), [](const Target& t) { return t.path.rfind("site:", 0) == 0; })); }
+
 // 작업 기록과 승인. 모든 함수는 여러 스레드에서 불러도 된다. 실행(Executor::run)은 잠금 밖에서 한다.
 class TaskBook {
 public:
     std::function<long long()> nowMs = [] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
 
     std::function<std::string(const std::string& url)> blocked;  // 열면 안 되는 주소의 까닭(되면 빈 글, #144 §5). 주소를 여는 길은 모두 여기를 지난다(seek). 서버 시작 전에 한 번 넣는다
+
+    std::function<std::string(const std::string& input, const std::string& url)> unfit;  // 부탁의 말만으로 가지 않을 곳인가(까닭, 아니면 빈 글). 사이트를 여는 제안은 승인 칸을 만들기 전에 모두 여기를 지난다(propose, #144 R3-1)
 
     void use(std::shared_ptr<Executor> e) { std::lock_guard<std::mutex> lk(mu_); exec_ = e ? std::move(e) : std::make_shared<Executor>(); }
     std::string prompt() { std::lock_guard<std::mutex> lk(mu_); return instruction(*exec_); }
@@ -703,6 +708,7 @@ public:
             return keep(deny(t, Status::Rejected, Failure::Unsupported, appSoundWhy(t.action)));  // PC 전체 소리를 대신 바꾸지 않는다
         }
         Found f = seek(*exec, t.action, ownWords ? input : t.words);
+        if (unfit && f.fail == Failure::None && opensSite(t.action, f)) if (const std::string why = unfit(input, t.action == Action::OpenUrl ? urlOf(t.words) : std::string()); !why.empty()) f = {Failure::Blocked, why, {}};
         lk.lock();
         if (f.fail != Failure::None) return keep(deny(t, Status::Failed, f.fail, f.why));
         if (f.items.empty()) return keep(deny(t, Status::Failed, Failure::NoTarget, "대상을 찾지 못했어."));

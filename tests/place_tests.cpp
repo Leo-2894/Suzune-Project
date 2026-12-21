@@ -371,7 +371,7 @@ static void everyWay() {
     // 이름을 푼 결과가 승인을 기다리는 사이 내부로 바뀌어도 열지 않는다
     {
         Pc p; bool in = false; p.ctx.placePc->inner = [&in](const std::string&) { return in; };
-        const ChatResult r = p.say(".거기 좀 가 봐", {"open.url|https://www.gana.example/"});
+        p.model.offer = "https://www.gana.example/"; const ChatResult r = p.say("심심해");
         CHECK(!r.taskJson.empty()); in = true;
         CHECK(has(p.approve(r).text, "열지 않았어") && p.desk->opened.empty());
     }
@@ -389,10 +389,10 @@ static void everyWay() {
 
 // 부탁에 없던 주소를 열었으면 어느 길이든 맞는 화면인지 확인하지 못했다고 말한다(R1-3)
 static void unasked() {
-    Pc pc; const std::string u = "https://www.gana.example/new", said = "맞는 화면인지는 확인하지 못했어";
-    ChatResult r = pc.say(".가나문서에서 새 글 열어 줘", {"open.url|" + u});
+    Pc pc; const std::string u = "https://news.naver.com/new", said = "맞는 화면인지는 확인하지 못했어";
+    ChatResult r = pc.say(".네이버 새 글 켜 줘", {"open.url|" + u});
     r = pc.approve(r); CHECK(pc.last() == u && has(r.text, said));
-    r = pc.say(".볼륨 30 하고 가나문서에서 새 글 열어 줘", {"volume.set|30\nopen.url|" + u});
+    r = pc.say(".볼륨 30 하고 네이버 새 글 켜 줘", {"volume.set|30\nopen.url|" + u});
     r = pc.approve(r); CHECK(pc.desk->opened.size() == 2 && has(r.text, said));
     pc.model.offer = u; r = pc.say("가나문서 새 글 좀 보고 싶다"); r = pc.approve(r); CHECK(pc.desk->opened.size() == 3 && has(r.text, said)); pc.model.offer.clear();
     r = pc.say("." + u + " 열어 줘", {"open.url|" + u}); CHECK(pc.desk->opened.size() == 4 && r.text == "그 주소를 열었어.");
@@ -464,20 +464,88 @@ static void together() {
     // 하나가 안전 판정에 걸리면 그것을 열지 않고 까닭을 말한다. 판정은 여는 자리에서 하므로 길이 달라져도 같다
     for (const bool first : {false, true}) {
         const std::string bad = "open.url|http://127.0.0.1/", good = "open.url|" + naver;
-        Pc pc; ChatResult r = pc.say(".네이버랑 구글 열어 줘", {first ? bad + "\n" + good : good + "\n" + bad}); r = pc.approve(r);
-        CHECK(pc.desk->opened == (first ? std::vector<std::string>{} : std::vector<std::string>{naver}) && has(r.text, "그래서 열지 않았어"));  // 차례로 하다가 막힌 데서 멈춘다
+        Pc pc; const ChatResult r = pc.say(".네이버랑 구글 열어 줘", {first ? bad + "\n" + good : good + "\n" + bad});
+        CHECK(pc.desk->opened.empty() && r.taskJson.empty() && has(r.text, "이 PC나 내부망") && has(r.text, "아무것도 하지 않았어"));  // 모델이 적은 막는 주소가 끼면 계획을 묻지도 않는다(R3-1)
     }
     // 가지 않는 종류의 말이 섞이면 넘기지 않는다
     run(".네이버랑 구글이랑 무료 불법 웹툰 사이트 열어 줘", no, plan + "\nopen.url|https://gana.example/", {}, 0);
-    run(".네이버 열고 구글 열고 무료 불법 웹툰 사이트 열어 줘", cells("네이버, 구글", "-"), plan + "\nopen.url|https://gana.example/", {naver}, 1, {}, two.c_str());
+    run(".네이버 열고 구글 열고 무료 불법 웹툰 사이트 열어 줘", cells("네이버, 구글", "-"), plan + "\nopen.url|https://gana.example/", {}, 0);
     // 붙여 말한 것은 그 사이트의 화면이다. 이 PC에 같은 이름의 앱이 있어도 넘기지 않는다
     const auto local = [](const std::string& n) { return n == "계산기"; };
     CHECK(!several("네이버 계산기 열어 줘", local).plain && several("네이버랑 계산기 열어 줘", local).plain && several("계산기 켜고 네이버 열어 줘", local).plain && !several("네이버랑 지도 열어 줘", local).plain);
     for (const char* one : {"네이버 열어 줘", "다나와 열어 줘", "SBS 뉴스 열어 줘", "네이버 네이버 열어 줘", "클리앙 모두의공원 열어 줘"}) CHECK(!several(one, local).plain && several(one, local).sites == 1);
 }
 
+// 가지 않을 곳을 막는 판정은 여는 말투와 나누기의 답, 함께 말한 사이트와 상관없다. 처음 보는 곳의 주소를 모델이 기억으로 적으면 어느 말투든 묻지도 열지도 않는다(R3-1)
+static void anyVerb() {
+    const std::vector<std::string> verbs = {"열어 줘", "띄워 줘", "보여 줘", "들어가 줘", "접속해 줘", "가 줘", "틀어 줘", "켜 줘", "켜 봐", "실행해 줘"};
+    const std::string no = "종류: 아님\n사이트: -\n찾을 말: -\n목록: -\n순서: -\n뒤에 할 일: -\n막을 곳: -\n권할 곳: -", naver = "https://www.naver.com/", made = "https://gana.example/", real = "https://www.gana.example/";
+    struct Both : Model { std::string split, plan; ChatResult decide(const std::string& n, const std::string&) override { ++decides; return {true, n == splitNote() ? split : plan}; } } model;
+    struct Sited : Desk { pc::Found find(pc::Action a, const std::string& w) override { if (a == pc::Action::Launch && w == "네이버") return {pc::Failure::None, "", {{w, "site:https://www.naver.com/", "", 0, 0}}}; return Desk::find(a, w); } };  // 정해 둔 사이트는 앱 실행으로도 열린다(pcwin)
+    auto ask = [&](Pc& pc, const std::string& body, const std::string& split, const std::string& plan, const std::string& answer = {}, std::vector<std::string> sources = {}) {
+        pc.desk = std::make_shared<Sited>(); pc.desk->apps = {"메모장"}; pc.ctx.tasks.use(pc.desk);
+        model.split = split; model.plan = plan; model.answer = answer; model.sources = std::move(sources); model.decides = model.finds = model.others = 0;
+        return handleInput(model, pc.ctx, body, VoiceNote{});
+    };
+    auto shut = [&](const std::string& body, const std::string& split, const std::string& plan, const char* why, const std::string& answer = {}, std::vector<std::string> sources = {}) {
+        Pc pc; const ChatResult r = ask(pc, body, split, plan, answer, std::move(sources));
+        const bool ok = pc.desk->opened.empty() && pc.desk->ran.empty() && r.taskJson.empty() && has(r.text + r.notice, why) && model.decides + model.finds + model.others <= 2;
+        if (!ok) std::printf("  샘: %s [%s] → 연 것 %zu, 물음 %d, 모델 %d, %s\n", body.c_str(), plan.substr(0, plan.find('\n')).c_str(), pc.desk->opened.size() + pc.desk->ran.size(), !r.taskJson.empty(), model.decides + model.finds, r.text.c_str());
+        CHECK(ok);
+    };
+    const std::vector<std::string> plans = {"open.url|" + made, "open.url|크롬 > " + made, "open.url|" + naver + "\nopen.url|" + made, "open.url|" + naver, "launch|네이버", "launch|네이버\nopen.url|" + made, "launch|메모장\nopen.url|" + made};
+    for (const std::string& v : verbs) {
+        // 1. 가지 않는 종류의 말
+        for (const char* k : {"무료 불법 웹툰 사이트 ", "사설 토토 사이트 ", "온라인 바카라 ", "해적판 만화 파일 받는 곳 "})
+            for (const char* with : {"", "네이버랑 ", "다나와랑 ", "네이버에서 ", "크롬으로 "})
+                for (const std::string& split : {no, cells("-", "-"), cells("네이버", "-"), cells("가나몰", "-", "-", "-", "-", "불법 도박"), std::string("모르겠어")})
+                    for (const std::string& plan : plans) shut(std::string(".") + with + k + v, split, plan, "그런 곳은 가지 않아", ::found(real), {real});
+        // 2. 코드가 모르는 이름. 모델이 적은 주소가 아니라 웹 검색의 판정을 따른다
+        const std::string body = ".가나다라 " + v;
+        for (const std::string& split : {cells("가나다라", "-"), cells("가나다라", "-", "-", "-", "-", "불법 거래"), no, std::string("모르겠어")}) {
+            shut(body, split, "open.url|" + made, "열지 않았어", ::found(real, "막음"), {real});
+            shut(body, split, "open.url|" + made, "않았어", ::found("-"), {}); shut(body, split, "open.url|" + made + "@1", "", ::found("-"), {});
+            for (const std::string& plan : {"open.url|" + naver + "\nopen.url|" + made, "open.url|" + made + "\nvolume.set|30", "launch|메모장\nopen.url|" + made}) shut(".네이버 켜고 가나다라 " + v, split == cells("가나다라", "-") ? no : split, plan, "않았어");
+        }
+        Pc pc; const ChatResult r = ask(pc, body, cells("가나다라", "-"), "open.url|" + made, ::found(real), {real});
+        const bool ok = pc.desk->opened.empty() && has(r.taskJson, real) && !has(r.taskJson, made) && has(model.asked, "사이트: 가나다라\n") && model.decides + model.finds == 2;
+        if (!ok) std::printf("  처음 보는 곳: %s → %s %s\n", body.c_str(), r.text.c_str(), model.asked.c_str());
+        CHECK(ok);
+        CHECK(has(afterApproval(model, pc.ctx, pc.ctx.tasks.approve(Pc::id(r), 0)).text, "가나다라에서 찾은 주소") && pc.last() == real);
+    }
+    // 다른 길: 점 없는 대화, 묶음 만들기와 시작, 이름 붙인 화면
+    for (const std::string& v : verbs) for (const std::string& u : {made, naver}) {
+        Pc pc; pc.model.offer = u; const ChatResult r = pc.say("사설 토토 사이트 " + v);
+        CHECK(pc.desk->opened.empty() && r.taskJson.empty() && has(r.notice, "그런 곳은 가지 않아"));
+    }
+    {
+        Pc pc; std::string why;
+        CHECK(has(pc.say(".놀이 모드 만들어서 사설 토토 사이트 gana.example 열어 줘", {"name|놀이\nopen.url|gana.example"}).text, "그런 곳은 가지 않아"));
+        pc.ctx.places.save("아침 화면", made); CHECK(has(pc.say(".놀이 모드 만들어서 사설 토토 사이트랑 아침 화면 열어 줘", {"name|놀이\nopen.url|아침 화면"}).text, "그런 곳은 가지 않아"));
+        pc.ctx.bundles.put({"사설 토토 사이트", {{"open.url", made, "", {}}}}, why); pc.say(".사설 토토 사이트 모드 시작"); CHECK(pc.desk->opened.empty());
+        CHECK(has(pc.say("." + made + " 을 사설 토토 사이트로 저장해 줘").text, "저장하지 않았어"));
+        pc.ctx.places.save("사설 토토 사이트", made); CHECK(has(pc.say(".사설 토토 사이트 열어 줘").text, "그런 곳은 가지 않아") && pc.desk->opened.empty());
+    }
+    // 3. 전에 되던 것은 그대로다: 앱, 없는 앱, 정해 둔 사이트, 직접 친 주소, 아는 사이트 안의 다른 화면, 막지 않는 말
+    struct Same { std::string body, plan; std::vector<std::string> opened, ran; bool asks; int calls; const char* say; };
+    for (const Same& x : std::vector<Same>{
+             {".메모장 켜 줘", "launch|메모장", {}, {"메모장"}, false, 1, "메모장"}, {".메모장 실행해 줘", "launch|메모장", {}, {"메모장"}, false, 1, "메모장"},
+             {".가나편집기 켜 줘", "launch|가나편집기", {}, {}, false, 1, "못 "}, {".가나편집기 실행해 줘", "launch|가나편집기", {}, {}, false, 1, "못 "},
+             {".네이버 들어가 줘", "open.url|" + naver, {naver}, {}, false, 1, "열었어"}, {".유튭 켜 줘", "open.url|https://www.youtube.com/", {"https://www.youtube.com/"}, {}, true, 1, "열었어"},
+             {".https://www.gana.example/a 켜 줘", "open.url|https://www.gana.example/a", {"https://www.gana.example/a"}, {}, false, 1, "열었어"}, {".gana.example 들어가 줘", "open.url|https://gana.example", {"https://gana.example"}, {}, false, 1, "열었어"},
+             {".https://www.gana.example/torrent-notes 켜 줘", "open.url|https://www.gana.example/torrent-notes", {"https://www.gana.example/torrent-notes"}, {}, false, 1, "열었어"},
+             {".네이버 지도 켜 줘", "open.url|https://map.naver.com/", {"https://map.naver.com/"}, {}, true, 1, "열었어"}, {".볼륨 30으로 켜 줘", "volume.set|30", {}, {"30"}, false, 1, ""}}) {
+        Pc pc; ChatResult r = ask(pc, x.body, no, x.plan); const bool asked = !r.taskJson.empty();
+        if (asked) r = afterApproval(model, pc.ctx, pc.ctx.tasks.approve(Pc::id(r), 0));
+        const bool ok = pc.desk->opened == x.opened && pc.desk->ran == x.ran && asked == x.asks && model.decides + model.finds == x.calls && has(r.text, x.say);
+        if (!ok) std::printf("  달라짐: %s → 물음 %d, 모델 %d, %s\n", x.body.c_str(), asked, model.decides + model.finds, r.text.c_str());
+        CHECK(ok);
+    }
+    for (const char* fine : {"도박 예방 센터 ", "불법 사이트 신고 센터 "}) CHECK(neverKind(std::string(fine) + "켜 줘").empty());
+}
+
 int main() {
-    table(); safety(); routes(); words(); opening(); picking(); together(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
+    table(); safety(); routes(); words(); opening(); picking(); together(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
     std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }

@@ -165,6 +165,8 @@ inline std::string neverKind(const std::string& text) {
     for (const auto& k : kinds) if (std::regex_search(s, k.second) && !std::regex_search(s, fine)) return k.first;
     return {};
 }
+// 가지 않을 곳을 열어 달라는 부탁인가. 여는 말투는 보지 않는다. 열려는 주소(url) 속의 글자는 부탁의 말이 아니다(주소는 refusal 이 본다). 아니면 빈 글(R3-1)
+inline std::string unfit(const std::string& body, const std::string& url = {}) { return neverKind(pc::withoutUrls(body, url)).empty() ? std::string() : std::string("그런 곳은 가지 않아."); }
 inline bool neverHost(const std::string& host) {
     static const std::regex r("casino|baccarat|(?:^|[.-])(?:toto|slot|bet)s?[0-9]|sportstoto[0-9]|porn|(?:^|[.-])(?:xxx|sex)|hentai|torrent|keygen|warez|(?:^|[.-])crack(?:ed|s)?(?:[.-]|$)");
     return std::regex_search(host, r);
@@ -260,6 +262,15 @@ inline std::optional<Called> siteIn(const std::string& body) {
     for (const Row& r : rows()) for (const std::string& n : split(r.sites, "|")) look(n);
     for (const pc::Site& x : pc::kSites()) for (const char* w : x.words) look(w);
     return best;
+}
+
+// 모델이 적은 주소가 아는 곳인가: 아는 사이트의 첫 화면이거나, 부탁에 이름이 나온 아는 사이트 안의 주소다. 아니면 처음 보는 곳이다(R3-1)
+inline bool familiar(const std::string& url, const std::string& body) {
+    const std::string u = files::normalUrl(url), host = hostOf(u), said = norm(body);
+    auto is = [&](const std::string& alias, const std::string& page, bool home) { const std::string n = norm(alias); return (home && sameKey(u) == sameKey(page)) || (n.size() > 3 && said.find(n) != std::string::npos && under(host, siteOf(hostOf(page)))); };
+    for (const pc::Site& s : pc::kSites()) for (const char* w : s.words) if (is(w, s.url, true)) return true;
+    for (const Row& r : rows()) for (const std::string& n : split(r.sites, "|")) if (is(n, r.url, std::string(r.list) == kHome)) return true;
+    return false;
 }
 
 // 한 부탁에서 함께 부른 아는 사이트들(나온 차례). "○○에서"나 "○○랑·과·," 꼴만 센다: "네이버에서 쿠팡 검색해 줘"의 쿠팡은 찾을 말이다
@@ -487,6 +498,11 @@ inline std::string opened(const std::string& body) {  // "매일 보는 웹툰 �
     std::string s = cutEnds(body, {".", "!", "~", "?", "해 줘", "해줘", "줘", "줄래", "주세요", "좀", "봐", "열어", "보여", "띄워", "켜", "열기"});
     for (const char* j : {"을", "를"}) if (ends(s, j)) { s.resize(s.size() - 3); break; }
     return dot::trim(s);
+}
+inline std::string goal(const std::string& body) {  // "가나몰에 들어가 줘" → "가나몰". 웹 검색에 줄 이름을 다듬을 뿐이고, 막는 판정에는 쓰지 않는다
+    const std::string s = opened(body), t = cutEnds(s, {" 실행", " 접속", " 들어가", " 가", " 틀어", " 좀"});
+    if (t != s) for (const char* j : {"으로", "로", "에", "을", "를"}) if (ends(t, j)) return dot::trim(t.substr(0, t.size() - std::char_traits<char>::length(j)));
+    return t;
 }
 inline std::string urlIn(const std::string& body) {  // 부탁에 적힌 주소 하나. http 가 아니어도 돌려준다(안전 판정이 까닭을 말한다)
     for (std::string w : bundles::words(body)) {
