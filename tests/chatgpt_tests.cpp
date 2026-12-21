@@ -352,6 +352,10 @@ int main() {
                 CHECK(sb.get("tools") && sb.get("tools")->items.size() == 1 && sb.get("tools")->items[0].str("type") == "web_search" && sb.str("instructions") == kSearchInstruction);
                 CHECK(sb.get("input")->items.size() == 1 && sb.get("input")->items[0].str("content") == "서울 날씨 검색해 줘");
                 CHECK(!has(sent[1], "기억비밀55") && !has(sent[1], "이전대화비밀66") && !has(sent[1], "인격 글") && !has(sent[1], "[작업 형식]"));
+                // 화면 주소 찾기(Issue #144): 지시와 사이트·찾을 말만 보내고, 검색 결과의 주소 목록을 함께 달라고 한다. 이것이 없으면 답의 주소를 견줄 것이 없어 하나도 열지 못한다
+                sent.clear(); found = web->find("찾기 지시", "사이트: 가나도서관");
+                CHECK(json::parse(sent[0], sb) && found.ok && found.sources == wantSources && sb.str("instructions") == "찾기 지시" && sb.get("include") && sb.get("include")->items.size() == 1 && sb.get("include")->items[0].s == "web_search_call.action.sources");
+                CHECK(sb.get("input")->items.size() == 1 && sb.get("input")->items[0].str("content") == "사이트: 가나도서관" && !has(sent[0], "기억비밀55") && !has(sent[0], "이전대화비밀66") && !has(sent[0], "인격 글"));
                 // 웹 결과가 든 대화 호출: developer 메시지로 그 요청에만, 도구 없음, 기억 후보 버림, 다음 요청에는 표시만
                 rig.web.routes["http://api.test/responses"] = [&](const Req& q2) { sent.push_back(q2.body); return ok(okStream(say[std::min(sent.size(), say.size()) - 1])); };
                 sent.clear(); say = {std::string(answercase::kPlain) + "\n[mem:new] 웹 기억", answercase::kPlain};
@@ -1272,6 +1276,9 @@ int main() {
         std::string text; ResponseMeta m; Fail f;
         CHECK(chatgpt::readStream(okStream("가나다라"), 200, text, m, f) && text == "가나다라");
         CHECK(chatgpt::readStream("data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\ndata: {\"type\":\"response.completed\"}\n\n", 200, text, m, f) && text == "a");  // LF 구분
+        CHECK(!m.refused && chatgpt::readStream(sse({R"({"type":"response.refusal.delta","delta":"no"})", R"({"type":"response.completed"})"}), 200, text, m, f) && text.empty() && m.refused);  // 거절은 표시만 한다(#144)
+        m = {}; CHECK(!chatgpt::readStream(sse({R"({"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}})"}), 200, text, m, f) && m.refused);
+        m = {};
         CHECK(!chatgpt::readStream(sse({R"({"type":"error","code":"rate_limit_exceeded"})"}), 200, text, m, f) && f.reason == "response_failed" && f.code == "rate_limit_exceeded");
         // Issue #119 R1-2: 개발용 덤프가 응답 원문에서 모델이 쓴 검색어를 순서대로, 중복 없이 뽑는다
         const std::string searched = sse({R"({"type":"response.output_item.done","item":{"type":"web_search_call","action":{"type":"search","query":"星街 wiki","queries":["星街 wiki","b q"]}}})",

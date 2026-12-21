@@ -39,6 +39,7 @@ struct Desk : pc::Executor {
         if (w.find("없는") != std::string::npos) return {pc::Failure::NoTarget, "그런 대상을 찾지 못했어.", {}};
         if (a == pc::Action::Focus && w.find("메모장") != std::string::npos) return {pc::Failure::None, "", {{"메모장 1", "notepad.exe", "가", 21, 1}, {"메모장 2", "notepad.exe", "나", 22, 2}}};
         if (a == pc::Action::Focus) return {pc::Failure::None, "", {{w, "chrome.exe", "다", 31, 3}}};
+        if (a == pc::Action::Launch && w == "네이버") return {pc::Failure::None, "", {{w, "site:https://www.naver.com/", "", 0, 0}}};  // 정해 둔 사이트(pcwin)
         return {pc::Failure::None, "", {{w, w.find('\\') == std::string::npos ? "D:\\" + w : w, "", 0, 0}}};
     }
     pc::Done run(pc::Action a, const pc::Target& t) override {
@@ -306,6 +307,7 @@ int main() {
     {  // 사용자 입력에 없는 대상(모델이 지어낸 앱)은 받지 않는다. 확인이 필요한 일도
         Pc pc; pc.f->files["a.zip.crdownload"] = {1, 1};
         CHECK(has(pc.say(".다운로드 끝나면 메모장 켜 줘", {"when|download|\nlaunch|크롬"}).text, "부탁에 없는 대상"));
+        CHECK(has(pc.say(".다운로드 끝나면 네이버랑 사설 토토 사이트 켜 줘", {"when|download|\nlaunch|네이버"}).text, "그런 곳은 가지 않아"));  // #144 R3-1
         CHECK(has(pc.say(".다운로드 끝나면 바탕화면으로 옮겨 줘", {"when|download|\nfile.move|@wait > 바탕화면"}).text, "확인이 필요한 일"));
         CHECK(pc.ctx.waits.list().empty() && pc.desk->ran.empty());
     }

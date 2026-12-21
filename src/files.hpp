@@ -85,6 +85,8 @@ inline bool validName(const std::wstring& n) {
 // 로컬에 없는 OneDrive 파일(온라인 전용): 열기만 하고 복사·이동은 "지원 안 함"
 inline bool onlineOnly(DWORD a) { return (a & (0x00400000 /*RECALL_ON_DATA_ACCESS*/ | 0x00040000 /*RECALL_ON_OPEN*/ | FILE_ATTRIBUTE_OFFLINE)) != 0; }
 
+// normalUrl 이 못 읽은 주소의 까닭. http 인데 꼴 때문에 못 연 것을 "http 만 연다"고 하지 않는다
+inline const char* badUrl(const std::string& s) { return pc::lowerAscii(s).find("http") == std::string::npos ? "http·https 주소만 열어." : "확인할 수 없는 꼴로 적힌 주소야(대괄호 숫자 주소, @, 한글 이름 같은 것)."; }
 // §2 웹 주소: http·https 만. 해석한 뒤 다시 조립한 값만 쓴다(빈칸·따옴표·꺾쇠·역슬래시·사용자 정보·비ASCII 호스트는 거부). 실패면 빈 문자열
 inline std::string normalUrl(std::string s) {
     const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
@@ -340,7 +342,7 @@ struct FileExecutor : pc::Executor {
             label = L" · " + trimW(w.substr(0, gt));
         }
         const std::string u = normalUrl(utf8(trimW(url)));
-        if (u.empty()) return {Failure::Unsupported, "http·https 주소만 열어.", {}};
+        if (u.empty()) return {Failure::Unsupported, badUrl(utf8(url)), {}};
         pc::Target t{u + utf8(label), u, utf8(exe), 0, 0};
         return {Failure::None, "", {t}};
     }

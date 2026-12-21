@@ -20,6 +20,7 @@ struct ResponseMeta {
     std::string guard;      // 입력 검사가 감지한 패턴 이름(쉼표 구분). 이름뿐이고 입력 원문은 담지 않는다. 없으면 빈 문자열
     std::string time;       // 응답 시각. 명령 처리 계층이 채운다
     unsigned extraCalls = 0;  // 답 점검의 다시 받기로 더 부른 수(0 또는 1, Issue #93)
+    bool refused = false;     // 모델이나 서버가 내용 때문에 답을 거절했다(거절 이벤트, content_filter)
 };
 
 // 이번 실행에서 성공한 모델 응답의 토큰 합계(상태 오버레이용, 메모리에만 있다). 응답에 값이 없으면 그 항목은 합산하지 않고 missing 으로 센다.
@@ -208,6 +209,8 @@ struct ChatProvider {
     virtual ChatResult replyScreen(const std::string&, const std::string&) { return {false, "이 연결에서는 창 읽기를 쓸 수 없어."}; }
     // 웹 검색 한 번(인격·기억·맥락 없음). 성공이면 text 는 검색 결과 요약, sources·queries 는 출처와 검색어다. 기본은 검색을 지원하지 않는다(Ollama).
     virtual ChatResult search(const std::string&) { return {false, kNoWebSearch}; }
+    // 웹 검색으로 화면 주소 찾기 한 번(Issue #144 §3-1). note 는 places::kFindNote, input 은 사이트 이름과 찾을 말뿐이다. 성공이면 text 는 모델이 낸 그대로, sources 는 검색 결과의 주소다.
+    virtual ChatResult find(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
     // 웹 결과가 든 대화 호출 한 번. replyScreen 과 같고 표시만 웹 자료다.
     virtual ChatResult replyWeb(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
     // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 없이 note(개발자 지시)만 붙인 대화 호출 한 번. 화면·웹 자료와 도구는 붙이지 않는다.

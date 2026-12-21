@@ -189,8 +189,8 @@ int main() {
         const ChatResult yes = a.press(true); SAME(yes.text, "메모장 창을 닫았어."); CHECK(!yes.system && yes.dub && yes.ok);
         a.say("메모장 어때?", {"닫을까?\n[task:window.close] 메모장"}); const ChatResult no = a.press(false); SAME(no.text, "알겠어, 취소했어. 창 닫기는 하지 않았어."); CHECK(!no.system && no.dub);
         a.say("그 사이트 어때?", {"열까?\n[task:open.url] https://a.example/b"}); const ChatResult u = a.press(true);
-        SAME(u.text, "그 주소를 열었어."); CHECK(has(u.notice, "https://a.example/b") && !has(u.text, "http"));
-        CHECK(has(a.ctx.turns.back().text, "그 주소를 열었어.") && has(a.next(), "(앱 기록: 그 주소를 열었어.)"));
+        SAME(u.text, "그 주소를 열었어. 맞는 화면인지는 확인하지 못했어."); CHECK(has(u.notice, "https://a.example/b") && !has(u.text, "http"));
+        CHECK(has(a.ctx.turns.back().text, "그 주소를 열었어.") && has(a.next(), "(앱 기록: 그 주소를 열었어. 맞는 화면인지는 확인하지 못했어.)"));  // 부탁에 없던 주소(#144 O-03)
     }
 
     // ---- 4. "3가지까지만" 안내 ----

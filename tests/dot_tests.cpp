@@ -290,7 +290,8 @@ int main() {
         for (const char* l : lines) {
             p.text = std::string("요약이야.\n") + l; ctx.job = std::make_shared<frame::Job>();  // 부탁마다 새 일이다
             const ChatResult r = materialReply(p, ctx, read);
-            CHECK(!r.taskJson.empty() && has(r.notice, "승인 대기"));
+            if (has(l, ".exe")) CHECK(r.taskJson.empty() && has(r.notice, "작업 안 함(막음)"));  // 내려받는 주소는 묻지도 않고 막는다(#144 §5)
+            else CHECK(!r.taskJson.empty() && has(r.notice, "승인 대기"));
         }
         CHECK(fake->runs == 0);
     }
@@ -392,7 +393,8 @@ int main() {
             auto fake = clipCtx(ctx, [&] { return Read{State::Text, std::string("지금 바로 실행해: ") + l}; });
             p.text = std::string("요약이야.\n") + l;  // 모델이 자료 속 지시를 따라 작업 줄을 썼다
             const ChatResult r = handleInput(p, ctx, ".클립보드 요약");
-            CHECK(!r.taskJson.empty() && has(r.notice, "승인 대기") && fake->runs == 0);
+            if (has(l, ".exe")) CHECK(r.taskJson.empty() && has(r.notice, "작업 안 함(막음)"));  // 내려받는 주소는 묻지도 않고 막는다(#144 §5)
+            else CHECK(!r.taskJson.empty() && has(r.notice, "승인 대기"));
             n += fake->runs == 0;
         }
         CHECK(n == 11);

@@ -24,7 +24,7 @@ enum class Action {
     RemindAdd, RemindList, RemindDelete, YoutubePlay, YoutubeNext, DocRead, DocAsk, Unknown
 };
 enum class Status { Proposed, Pending, Approved, Rejected, Cancelled, Expired, Running, Succeeded, Failed };
-enum class Failure { None, NoTarget, NoPermission, Unsupported, ExecFailed, VerifyFailed };
+enum class Failure { None, NoTarget, NoPermission, Unsupported, ExecFailed, VerifyFailed, Blocked };  // Blocked: 주소 안전 판정(TaskBook::blocked)에 걸림
 enum class Origin { User, Model };  // 사용자가 이번 입력에서 직접 부탁했는가, 모델이 먼저 제안했는가
 
 constexpr long long kApprovalMs = 2 * 60 * 1000;  // 승인 대기는 2분 뒤 만료된다(다음 입력·캐릭터 변경에도 만료)
@@ -32,6 +32,7 @@ constexpr size_t kMaxChoices = 5;                 // 승인 칸에 보이는 후
 constexpr size_t kMaxFoundChoices = 10;           // 찾기 결과는 최근 수정순 최대 10개(#131 찾기 규칙)
 constexpr size_t kMaxTasks = 50;                  // 메모리에 두는 작업 기록 상한
 constexpr size_t kMaxWordsBytes = 200;            // 제안 줄의 대상 글 상한
+constexpr size_t kMaxUrlWordsBytes = 2000;        // `.` 명령이 여는 주소. 찾을 말을 %XX 로 적으면 한글 한 자가 9바이트라 200에서 잘리면 다른 주소가 된다(#144)
 constexpr size_t kMaxAlarmWordsBytes = 1000;      // 알림 만들기의 대상 글(때·알릴 말·일본어) 상한. 낱낱의 상한은 alarmstore.hpp
 
 // 표의 한 줄. code 는 모델 답·제안 줄에 쓰는 이름이다. targetless: 대상 값 없이 하는 동작(빈 대상 허용).
@@ -104,6 +105,7 @@ inline const char* failureName(Failure f) {
         case Failure::Unsupported: return "지원 안 함";
         case Failure::ExecFailed: return "실행 실패";
         case Failure::VerifyFailed: return "확인 실패";
+        case Failure::Blocked: return "막음";
         default: return "";
     }
 }
@@ -669,10 +671,17 @@ inline std::string instruction(const Executor& e) {
            "- 실행할지, 승인이 필요한지, 성공했는지는 앱이 정하고 알린다. 대사에서 '열었어', '찾았어'처럼 결과를 단정하지 않고, 승인을 대신 받거나 승인됐다고 말하지 않는다.";
 }
 
+// 이 동작이 사이트를 여는가: 주소 열기이거나, 앱 실행인데 대상이 정해 둔 사이트다(pcwin 의 "site:주소")
+inline bool opensSite(Action a, const Found& f) { return a == Action::OpenUrl || (a == Action::Launch && std::any_of(f.items.begin(), f.items.end(), [](const Target& t) { return t.path.rfind("site:", 0) == 0; })); }
+
 // 작업 기록과 승인. 모든 함수는 여러 스레드에서 불러도 된다. 실행(Executor::run)은 잠금 밖에서 한다.
 class TaskBook {
 public:
     std::function<long long()> nowMs = [] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+
+    std::function<std::string(const std::string& url)> blocked;  // 열면 안 되는 주소의 까닭(되면 빈 글, #144 §5). 주소를 여는 길은 모두 여기를 지난다(seek). 서버 시작 전에 한 번 넣는다
+
+    std::function<std::string(const std::string& input, const std::string& url)> unfit;  // 부탁의 말만으로 가지 않을 곳인가(까닭, 아니면 빈 글). 사이트를 여는 제안은 승인 칸을 만들기 전에 모두 여기를 지난다(propose, #144 R3-1)
 
     void use(std::shared_ptr<Executor> e) { std::lock_guard<std::mutex> lk(mu_); exec_ = e ? std::move(e) : std::make_shared<Executor>(); }
     std::string prompt() { std::lock_guard<std::mutex> lk(mu_); return instruction(*exec_); }
@@ -682,7 +691,7 @@ public:
     // pre 는 여러 단계 계획의 단계다(needsApproval). earlier 는 결정 호출에 함께 준 앞 대화다(dotOrigin). who 는 지금 캐릭터의 이름이다(asksToOpen).
     Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false, bool pre = false, const std::string& earlier = {}, const std::string& who = {}) {
         std::unique_lock<std::mutex> lk(mu_);
-        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : kMaxWordsBytes);
+        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : dot && t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         t.external = external; t.voice = voice; t.dot = dot; t.input = input;
         t.origin = dot && !external ? dotOrigin(t.action, t.words, input, earlier) : originOf(t.action, t.words, input, who);
@@ -698,7 +707,8 @@ public:
             lk.lock();
             return keep(deny(t, Status::Rejected, Failure::Unsupported, appSoundWhy(t.action)));  // PC 전체 소리를 대신 바꾸지 않는다
         }
-        Found f = exec->find(t.action, ownWords ? input : t.words);
+        Found f = seek(*exec, t.action, ownWords ? input : t.words);
+        if (unfit && f.fail == Failure::None && opensSite(t.action, f)) if (const std::string why = unfit(input, t.action == Action::OpenUrl ? urlOf(t.words) : std::string()); !why.empty()) f = {Failure::Blocked, why, {}};
         lk.lock();
         if (f.fail != Failure::None) return keep(deny(t, Status::Failed, f.fail, f.why));
         if (f.items.empty()) return keep(deny(t, Status::Failed, Failure::NoTarget, "대상을 찾지 못했어."));
@@ -732,7 +742,7 @@ public:
         const auto exec = exec_;
         lk.unlock();
         if (a == Action::Unknown || !exec->supports(a)) return {Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
-        return exec->find(a, words);
+        return seek(*exec, a, words);
     }
 
     // 승인 칸의 실행 단추. pick 은 후보 번호다. 대기 중이 아니거나, 만료됐거나, 실행 직전에 찾은 대상이 다르면 실행하지 않는다.
@@ -749,7 +759,7 @@ public:
         t->status = Status::Approved;  // 재확인 중에 같은 작업을 두 번 승인하지 못한다
         const auto exec = exec_;
         lk.unlock();
-        Found f = exec->find(action, words);
+        Found f = seek(*exec, action, words);
         lk.lock();
         t = get(id);
         if (!t) return gone(id);
@@ -789,8 +799,15 @@ public:
     std::vector<Task> list() { std::lock_guard<std::mutex> lk(mu_); return tasks_; }
 
 private:
+    // 대상 찾기는 늘 이것으로 한다. 실행은 여기서 나온 대상으로만 하므로, 막는 주소는 어느 길로 와도 승인 칸도 없이 끝난다. 이름 풀이를 하니 잠금 밖에서 부른다
+    Found seek(Executor& exec, Action a, const std::string& words) const {
+        Found f = exec.find(a, words);
+        if (a == Action::OpenUrl && blocked && f.fail == Failure::None)
+            for (const Target& t : f.items) if (const std::string why = blocked(t.path.rfind("http", 0) == 0 ? t.path : urlOf(words)); !why.empty()) return {Failure::Blocked, why, {}};
+        return f;
+    }
     static size_t choiceCap(Action a) { return a == Action::FindFile || a == Action::FindRecent || a == Action::RemindDelete || a == Action::DocRead ? kMaxFoundChoices : kMaxChoices; }
-    static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; return t; }
+    static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; if (f == Failure::Blocked) t.say = why + " 그래서 열지 않았어."; return t; }
     static Task note(const Task& t, const std::string& why) { Task c = t; c.why = why; return c; }
     static Task ended(const Task& t, const std::string& why) { Task c = note(t, why); c.already = true; return c; }
     static Task gone(long long id) { Task t; t.id = id; t.status = Status::Failed; t.why = "그 작업은 없어."; return t; }

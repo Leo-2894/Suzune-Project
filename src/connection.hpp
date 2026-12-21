@@ -77,6 +77,11 @@ public:
         if (!p) return {false, failure()};
         return p->search(request);
     }
+    ChatResult find(const std::string& note, const std::string& input) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->find(note, input);
+    }
     ChatResult replyWeb(const std::string& input, const std::string& web) override {
         ChatProvider* p = current();
         if (!p) return {false, failure()};
