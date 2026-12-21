@@ -938,8 +938,9 @@ static int run(int argc, char** argv) {
         if (text.empty() || evalOut.empty() || budget < 0 || budget > 80) { std::printf("입력 파일이나 --eval-out 이 없거나 예산(--eval-budget 0~80)이 올바르지 않아.\n호출 0회\n"); return 2; }
         const placeeval::Done d = placeeval::run(real, text, budget, placewin::inner);
         std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc); o << d.rows; o.close();
+        std::ofstream s(std::filesystem::u8path(evalOut + ".sent.txt"), std::ios::binary | std::ios::trunc); s << d.sent; s.close();  // 모델에 보낸 글 전부(O-06)
         std::printf("부탁 %d개, 연 것 %d개, 묻는 것 %d개, 건너뜀 %d개\n호출 %d회\n", d.asked, d.opened, d.held, d.skipped, d.calls);
-        return o ? 0 : 1;
+        return o && s ? 0 : 1;
     };
     if (evalMode == "--open-eval-run" && evalExtra["budget"] == "0") return openEval(nullptr);  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     if (evalMode == "--bundle-place-run") {  // 개발용(Issue #142 A3-04): 실제 앱을 묶음 실행 그대로(bundleStart: 실행 전 검사, 이미 열린 창 쓰기, 실행, 놓기, 다시 재기) 하나씩 열고 놓는다. 모델 호출 0.

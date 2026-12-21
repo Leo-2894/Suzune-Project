@@ -20,6 +20,7 @@ struct ResponseMeta {
     std::string guard;      // 입력 검사가 감지한 패턴 이름(쉼표 구분). 이름뿐이고 입력 원문은 담지 않는다. 없으면 빈 문자열
     std::string time;       // 응답 시각. 명령 처리 계층이 채운다
     unsigned extraCalls = 0;  // 답 점검의 다시 받기로 더 부른 수(0 또는 1, Issue #93)
+    bool refused = false;     // 모델이나 서버가 내용 때문에 답을 거절했다(거절 이벤트, content_filter)
 };
 
 // 이번 실행에서 성공한 모델 응답의 토큰 합계(상태 오버레이용, 메모리에만 있다). 응답에 값이 없으면 그 항목은 합산하지 않고 missing 으로 센다.

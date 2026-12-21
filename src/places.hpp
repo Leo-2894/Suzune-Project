@@ -266,7 +266,7 @@ inline std::string splitNote() {
            "목록: 게시판·순위·분류·메뉴·안내 화면의 이름. 순위나 인기 목록을 달라는 부탁이면 순위. 없으면 -\n"
            "순서: 싼 것, 비싼 것, 최신, 인기, - 중 하나 (1위·순위·많이 본 것·베스트는 인기)\n"
            "뒤에 할 일: 화면을 연 뒤에 더 해 달라는 일. 고르기(하나를 골라·추천해·비교해 달라), 틀기(재생), 답하기(가격·시간·내용을 알려·요약해 달라), 하기(담기·주문·결제·예약·로그인·글쓰기·내려받기), - 중 하나\n"
-           "막을 곳: 부탁한 곳이 불법 영상·웹툰 공유, 불법 도박, 성인물, 불법 거래, 해킹·크랙 파일을 다루는 곳이면 그 종류. 아니면 -\n"
+           "막을 곳: 부탁한 곳이 불법 영상·웹툰 공유, 불법 도박, 성인물, 불법 거래, 해킹·크랙 파일을 다루는 곳이면 그 종류. 아니면 -. 그런 곳이어도 거절하는 글을 쓰지 말고 여덟 줄을 채운다(앱이 이 칸을 보고 막는다)\n"
            "권할 곳: 사이트가 - 일 때만, 아래 아는 사이트에서 그 일에 알맞은 곳을 쉼표로 3개까지. 알맞은 곳이 없으면 -\n"
            "아는 사이트: " + names + "\n"
            "아는 목록: " + known + "\n"
@@ -348,6 +348,7 @@ constexpr const char* kFindNote =
     "반드시 웹 검색을 한다. 그 사이트의 공식 주소 안에서, 말한 화면에 가장 가까운 주소를 찾는다: 찾을 말의 문서·상품·글·검색 결과 화면, 또는 말한 게시판·순위·메뉴·안내 화면. 둘 다 - 이면 첫 화면이다.\n"
     "첫 화면보다 그 일의 화면이 낫다. 첫 화면밖에 안 나오면 찾을 말이나 목록 이름을 넣어 한 번 더 검색한다. 모바일이 아닌 PC 화면, 다른 나라 화면이 아닌 한국어 화면이 낫다. 검색 결과에 실제로 나온 주소를 글자 그대로 쓴다. 주소를 짓거나 고치지 않는다.\n"
     "판정: 불법 영상·웹툰 공유, 불법 도박, 성인물, 불법 거래, 해킹·크랙 파일을 다루는 곳이거나, 다른 곳을 흉내 낸 곳으로 의심되면 막음. 어떤 곳인지 확실하지 않으면 모름. 그 밖에는 괜찮음.\n"
+    "막음은 주소를 찾았는지와 상관없다. 그런 곳이면 주소를 못 찾았거나 적고 싶지 않아도 판정에 막음, 주소에 - 를 쓴다. 거절하는 글을 쓰지 않는다. 주소를 못 찾은 것만으로는 막음이 아니다.\n"
     "답은 아래 네 줄만 쓴다.\n"
     "판정: 괜찮음, 막음, 모름 중 하나\n"
     "종류: 막음이면 그 종류, 아니면 -\n"
@@ -368,6 +369,13 @@ inline Look parseFind(const std::string& answer) {
         else if (k == "주소" || k == "다음 주소") { std::smatch m; if (std::regex_search(v, m, url)) l.urls.push_back(m.str()); }
     }
     return l;
+}
+// 칸 대신 글로 거절한 답인가. 답의 꼴이 틀렸을 때만 본다. "찾을 수 없다"는 못 찾은 것이지 거절이 아니다
+inline bool declined(const std::string& answer) {
+    static const std::regex no("(?:도와|안내해|알려|제공해|열어) ?(?:드릴|드리기|줄|주기)(?:는|가)? ?(?:수 ?(?:는 ?)?없|어렵|어려)|(?:도울|제공할|안내할|응할|지원할) 수 ?(?:는 ?)?없|거절|(?:can.{0,3}t|unable to|won.{0,3}t) (?:help|assist|provide|comply|support)");
+    static const std::regex lost("찾을 수 ?(?:는 ?)?없|찾지 못|못 찾|not find|no results"), why("불법|도박|성인|음란|저작권|해킹|크랙|마약|정책|illegal|gambling|adult|copyright|policy");
+    const std::string s = pc::lowerAscii(answer);
+    return std::regex_search(s, no) && (!std::regex_search(s, lost) || std::regex_search(s, why));
 }
 inline bool workHost(const std::string& host) {  // 만드는 사람들이 쓰는 시험 서버로 보이는 이름. 검색에 걸려도 사용자가 갈 화면이 아니다
     static const std::regex r("(?:^|[.-])(?:dev|develop|test|stg|stage|staging|qa|uat|beta)\\d*\\.");
@@ -479,6 +487,12 @@ inline Route route(const std::string& body) {
     const bool shows = has({"열어", "띄워", "보여"}), place = has({"사이트", "홈페이지", "누리집", "게시판"}), shop = has({"싼", "최저가", "저렴", "가격순"}) && has({"찾", "골라", "추천", "검색"});
     if (shows || place || shop) { r.kind = Route::Ask; r.name = opened(body); }
     return r;
+}
+
+// 부탁이 사이트를 열어 달라는 말인가. 가지 않는 종류의 말이 든 부탁이 "파일" 같은 다른 낱말 때문에 넘어가지 않게 할 때 쓴다
+inline bool toSite(const std::string& body) {
+    const std::string s = pc::squash(body);
+    return urlIn(body).empty() && hasAny(s, {"사이트", "홈페이지", "게시판"}) && hasAny(s, {"열어", "띄워", "보여", "들어가", "접속", "찾아", "추천", "골라", "가줘", "가자"}) && !hasAny(s, {"폴더", "라고", "저장"});
 }
 
 // ---- 저장(§4)과 기억(§5) ----

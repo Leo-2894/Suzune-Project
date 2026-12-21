@@ -1894,6 +1894,7 @@ inline std::optional<ChatResult> placeCall(frame::Job& job, places::Choice& c, c
         d = *r;
     } catch (const std::exception&) { d = {false, "주소를 정하는 중 오류가 났어."}; }
     ++c.calls;
+    if (!d.ok && d.meta.refused) { d.ok = true; d.text.clear(); }  // 내용 때문에 거절한 것은 연결 문제가 아니다
     if (!d.ok) { why = d.text == kNoWebSearch ? std::string() : std::string("연결에 문제가 생겼어."); if (d.text == kNoWebSearch) --c.calls; return std::nullopt; }
     if (env.got) env.got(d);
     return d;
@@ -1925,7 +1926,8 @@ inline places::Choice placeFor(ChatProvider& provider, frame::Job& job, places::
     if (d) {
         const places::Look l = places::parseFind(d->text);
         c.look = l.verdict + ", 답한 주소 " + std::to_string(l.urls.size()) + ", 검색 주소 " + std::to_string(d->sources.size());
-        if (l.verdict == "막음") { c.way = Choice::Blocked; c.said = say::eun(c.site) + " 가지 않기로 한 종류의 곳으로 보여서 열지 않았어."; return c; }
+        const bool never = l.verdict == "막음" || (!site && ((l.verdict.empty() && (d->meta.refused || places::declined(d->text))) || std::any_of(l.urls.begin(), l.urls.end(), [](const std::string& u) { return places::neverHost(places::hostOf(u)); })));  // 주소를 찾았는지와 상관없이 먼저 가른다. 못 찾은 것과 섞지 않는다(결정 7902150182)
+        if (never) { c.way = Choice::Blocked; c.said = say::eun(c.site) + " 가지 않기로 한 종류의 곳으로 보여서 열지 않았어."; return c; }
         c.url = places::found(l, d->sources, site ? site->domains : std::vector<std::string>{});
         if (!c.url.empty()) {
             if (const std::string no = places::refusal(c.url, env.inner); !no.empty()) { c.way = Choice::Blocked; c.said = no + " 그래서 열지 않았어."; return c; }
@@ -1954,7 +1956,11 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
         c.said = no.empty() ? "'" + s->name + "' 화면을 열었어." : no + " 그래서 '" + s->name + "' 화면을 열지 않았어.";
         return c;
     }
+    const auto never = [&c](const char* said) { c.way = Choice::Blocked; c.said = said; return c; };
+    const char *kind = "그런 곳은 가지 않아서 열지 않았어.", *looks = "가지 않기로 한 종류의 곳으로 보여서 열지 않았어.";
+    const auto called = places::siteIn(body);
     const Route r = places::route(body);
+    if (!called && !places::neverKind(body).empty() && places::toSite(body) && !(env.local && env.local(places::opened(body)))) return never(kind);  // 모델에 보내지 않는다
     if (r.kind == Route::Home) { c = placeFor(provider, job, store, places::siteNamed(r.name), c, env); c.said = r.name + " 첫 화면을 열었어."; return c; }
     if (r.kind != Route::Ask || (!r.sure && env.local && env.local(r.name))) return c;
     std::string why;
@@ -1962,8 +1968,8 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     const std::optional<ChatResult> d = placeCall(job, c, env, "무슨 화면인지 정하는 중이야", [&provider, note, body] { return provider.decide(note, body); }, why);
     if (!d) { c.way = Choice::Broken; c.said = (why.empty() ? std::string("연결에 문제가 생겼어.") : why) + " 아무것도 열지 않았어."; return c; }
     c.q = places::parseSplit(d->text);
+    if (c.q.error && !called && (d->meta.refused || places::declined(d->text))) return never(looks);
     if (c.q.error) { c.way = Choice::Unclear; c.said = "무슨 화면인지 잘 모르겠어. 사이트 이름과 찾을 말을 다시 말해 줘. 아무것도 열지 않았어."; return c; }
-    const auto called = places::siteIn(body);
     std::optional<places::Site> site = places::siteNamed(c.q.name);
     if (!site && called) {
         const std::string alias = pc::lowerAscii(called->alias), said = pc::lowerAscii(c.q.name);
@@ -1975,9 +1981,7 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     }
     if (!site && places::norm(body).find(places::norm(c.q.name)) == std::string::npos) c.q.name.clear();  // 부탁에 없는 이름은 쓰지 않는다
     if (!site) {
-        std::string kind = places::neverKind(body);
-        if (kind.empty()) kind = c.q.never;
-        if (!kind.empty()) { c.way = Choice::Blocked; c.said = "그런 곳은 가지 않아서 열지 않았어."; return c; }
+        if (!places::neverKind(body).empty() || !c.q.never.empty()) return never(kind);
         if (c.q.kind == "아님") return c;
         if (c.q.name.empty()) {
             if (c.q.suggest.empty()) return c;  // 권할 곳이 없으면 전처럼 넘긴다

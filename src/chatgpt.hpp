@@ -585,6 +585,7 @@ inline bool readStream(const std::string& body, int status, std::string& text, R
         if (data.empty() || !json::parse(data, ev)) continue;
         const std::string type = ev.str("type");
         if (type == "response.output_text.delta" && ev.isString("delta")) text += ev.str("delta");
+        else if (type == "response.refusal.delta" || type == "response.refusal.done") meta.refused = true;
         else if (type == "response.completed") {
             if (const json::Value* r = ev.get("response")) if (const json::Value* u = r->get("usage")) {
                 if (const json::Value* in = u->get("input_tokens"); in && in->type == json::Value::Type::Number) meta.promptEvalCount = static_cast<long long>(in->n);
@@ -597,7 +598,7 @@ inline bool readStream(const std::string& body, int status, std::string& text, R
             fail = {"response_failed", e ? safe(e->str("code")) : std::string(), status}; return false;
         } else if (type == "response.incomplete") {
             const json::Value* r = ev.get("response"); const json::Value* d = r ? r->get("incomplete_details") : nullptr;
-            fail = {"response_incomplete", d ? safe(d->str("reason")) : std::string(), status}; return false;
+            fail = {"response_incomplete", d ? safe(d->str("reason")) : std::string(), status}; meta.refused = fail.code == "content_filter"; return false;
         } else if (type == "error") {
             std::string code = safe(ev.str("code"));
             if (code.empty()) if (const json::Value* e = ev.get("error")) code = safe(e->str("code"));
@@ -822,7 +823,7 @@ private:
         if (onResponse) onResponse(r.body);
         if (raw) *raw = r.body;
         std::string text; ResponseMeta meta;
-        if (!readStream(r.body, r.status, text, meta, f)) return failed(f);
+        if (!readStream(r.body, r.status, text, meta, f)) { ChatResult no = failed(f); no.meta.refused = meta.refused; return no; }
         text = printable(text); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
     }

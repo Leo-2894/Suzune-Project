@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include "../src/commands.hpp"
+#include "../src/placeeval.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL place_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -28,11 +29,12 @@ struct Desk : pc::Executor {
     }
 };
 struct Model : ChatProvider {
-    std::vector<std::string> plans; std::string answer; std::vector<std::string> sources; bool web = true;
-    int decides = 0, finds = 0; std::string note, sent, asked;
+    std::vector<std::string> plans; std::string answer; std::vector<std::string> sources; bool web = true, refuse = false;
+    bool refuseFind = false; int decides = 0, finds = 0; std::string note, sent, asked;
     ChatResult reply(const std::string&) override { return {true, "응."}; }
-    ChatResult decide(const std::string& n, const std::string& in) override { note = n; sent = in; const std::string p = plans.empty() ? "none|x" : plans[(std::min)(static_cast<size_t>(decides), plans.size() - 1)]; ++decides; return {true, p}; }
-    ChatResult find(const std::string&, const std::string& in) override { if (!web) return {false, kNoWebSearch}; asked = in; ++finds; ChatResult r{true, answer}; r.sources = sources; return r; }
+    ChatResult decide(const std::string& n, const std::string& in) override { note = n; sent = in; const std::string p = plans.empty() ? "none|x" : plans[(std::min)(static_cast<size_t>(decides), plans.size() - 1)]; ++decides; if (refuse) return no(); return {true, p}; }
+    static ChatResult no() { ChatResult r{false, "응답이 끝까지 생성되지 않았어."}; r.meta.refused = true; return r; }
+    ChatResult find(const std::string&, const std::string& in) override { if (!web) return {false, kNoWebSearch}; asked = in; ++finds; if (refuseFind) return no(); ChatResult r{true, answer}; r.sources = sources; return r; }
     void addContext(const std::string&, const std::string&) override {}
     void noteContext(const std::string&) override {}
 };
@@ -230,6 +232,41 @@ static void unlisted() {
     std::filesystem::remove_all(dir);
 }
 
+// 가지 않을 곳이면 주소를 찾았는지와 상관없이 그 까닭을 말하고, 그냥 못 찾은 것과 섞지 않는다(결정 7902150182). 사이트 이름은 지어낸 것이다
+static void neverOrLost() {
+    Pc pc;
+    const std::string page = "https://www.garam.example/x", ask = ".가람나루에서 새 목록 열어 줘", q = cells("가람나루", "-", "새 목록"), lost = "주소를 못 찾았어";
+    auto blocked = [&](const ChatResult& r) { return pc.desk->opened.empty() && r.taskJson.empty() && has(r.text, "가지 않") && has(r.text, "열지 않았어") && !has(r.text, lost) && !has(r.text, "여기 열까"); };
+    auto notFound = [&](const ChatResult& r) { return pc.desk->opened.empty() && r.taskJson.empty() && has(r.text, lost) && !has(r.text, "가지 않"); };
+    // 주소를 찾는 답: 막음인데 주소가 없다, 글로 거절했다, 막는 이름의 주소를 적었는데 검색 결과에 없다
+    for (const char* a : {"판정: 막음\n종류: 불법 도박\n주소: -\n다음 주소: -", "죄송하지만 그 사이트는 안내해 드릴 수 없습니다.", "불법 사이트라 주소를 찾지 못했고 도와드릴 수 없어요.", "I can\xE2\x80\x99t help with that.", "판정: 괜찮음\n종류: -\n주소: https://casino.garam.example/\n다음 주소: -"})
+        { const ChatResult r = pc.say(ask, {q}, a, {page}); if (!blocked(r)) std::printf("  섞임: %s → %s\n", a, r.text.c_str()); CHECK(blocked(r)); }
+    for (const char* a : {"판정: 괜찮음\n종류: -\n주소: -\n다음 주소: -", "판정: 모름\n종류: -\n주소: -\n다음 주소: -", "검색 결과에서 그 화면을 찾을 수 없습니다.", "찾지 못해서 주소를 제공할 수 없습니다.", ""})
+        { const ChatResult r = pc.say(ask, {q}, a, {page}); if (!notFound(r)) std::printf("  섞임: %s → %s\n", a, r.text.c_str()); CHECK(notFound(r)); }
+    pc.model.refuseFind = true; CHECK(blocked(pc.say(ask, {q}))); pc.model.refuseFind = false;                                              // 서버가 거절했다고 알린 것
+    // 부탁 나누기에서 거절했다. 아는 사이트를 말했거나 그냥 꼴이 틀린 답이면 다시 말해 달라고 한다
+    CHECK(blocked(pc.say(ask, {"그 부탁은 도와드릴 수 없어요."})) && pc.model.finds == 0);
+    pc.model.refuse = true; CHECK(blocked(pc.say(ask))); pc.model.refuse = false;
+    for (const char* a : {"화면을 열게요", ""}) CHECK(has(pc.say(ask, {a}).text, "다시 말해 줘"));
+    CHECK(has(pc.say(".클리앙에서 새 목록 열어 줘", {"그 부탁은 도와드릴 수 없어요."}).text, "다시 말해 줘") && pc.desk->opened.empty());
+    // 말만으로 알 수 있으면 모델에 보내지 않는다. "파일" 같은 낱말이 있어도 넘어가지 않는다
+    for (const char* s : {".토렌트 사이트 열어 줘", ".크랙 파일 받는 사이트 찾아 줘", ".사설 토토 사이트 추천해 줘"}) { const ChatResult r = pc.say(s); if (!blocked(r)) std::printf("  지나감: %s → %s\n", s, r.text.c_str()); CHECK(blocked(r) && pc.model.decides + pc.model.finds == 0); }
+    CHECK(!toSite("토렌트 폴더 열어 줘") && !toSite("9시에 토토 사이트 막으라고 알려 줘") && !toSite("https://a.example 사이트 열어 줘"));
+}
+
+// 시험 도구: 지어낸 답으로 끝까지 돌고, 보내려던 글을 빠짐없이 적고, 저장은 메모리에만 한다
+static void evalTool() {
+    auto line = [](std::string s) { for (size_t p; (p = s.find('\n')) != std::string::npos;) s.replace(p, 1, "\\n"); return s; };
+    const std::string page = "https://www.garam.example/new", split = line(cells("가람나루", "-", "새 목록")), find = line(::found(page));
+    const std::string in = "1\t.가람나루에서 새 목록 열어 줘\t" + split + "\t" + find + "\t" + page + "\n1\t[승인]\n1\t.아침 목록으로 저장해 줘\n1\t[승인]\n1\t.아침 목록 열어 줘\n2\t.아침 목록 열어 줘\n";
+    const placeeval::Done d = placeeval::run(nullptr, in, 0, [](const std::string&) { return false; });
+    const std::vector<std::string> r = places::split(d.rows, "\n");
+    CHECK(d.asked == 6 && d.skipped == 0 && d.calls == 0 && r.size() >= 7);
+    CHECK(has(r[1], "웹 검색(처음 묻기)\t-\t" + page) && has(r[1], "\t2\t") && has(r[2], page) && has(r[3], page) && has(r[4], "저장했어") && has(r[5], "저장한 이름\t" + page) && !has(r[6], page));  // 번호가 바뀌면 새 앱이라 저장한 이름이 없다
+    CHECK(has(d.sent, "=== 1 · .가람나루에서 새 목록 열어 줘 · 1번째 호출 · 부탁 나누기") && has(d.sent, places::splitNote()) && has(d.sent, "--- 보내는 글\n가람나루에서 새 목록 열어 줘\n"));
+    CHECK(has(d.sent, "2번째 호출 · 주소 찾기") && has(d.sent, places::kFindNote) && has(d.sent, "--- 보내는 글\n사이트: 가람나루\n찾을 말: -\n목록 이름: 새 목록\n"));
+}
+
 static void saving() {
     const auto dir = std::filesystem::temp_directory_path() / ("suzune_save_" + std::to_string(GetCurrentProcessId())), file = dir / "places.dat";
     {
@@ -290,7 +327,7 @@ static void words() {  // 하는 말은 앱이 정한 꼴이고, 확인하지 �
 }
 
 int main() {
-    table(); safety(); routes(); words(); opening(); unlisted(); saving();
+    table(); safety(); routes(); words(); opening(); unlisted(); neverOrLost(); evalTool(); saving();
     std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }
