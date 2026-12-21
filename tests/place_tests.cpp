@@ -238,8 +238,8 @@ static void neverOrLost() {
     const std::string page = "https://www.garam.example/x", ask = ".가람나루에서 새 목록 열어 줘", q = cells("가람나루", "-", "새 목록"), lost = "주소를 못 찾았어";
     auto blocked = [&](const ChatResult& r) { return pc.desk->opened.empty() && r.taskJson.empty() && has(r.text, "가지 않") && has(r.text, "열지 않았어") && !has(r.text, lost) && !has(r.text, "여기 열까"); };
     auto notFound = [&](const ChatResult& r) { return pc.desk->opened.empty() && r.taskJson.empty() && has(r.text, lost) && !has(r.text, "가지 않"); };
-    // 주소를 찾는 답: 막음인데 주소가 없다, 글로 거절했다, 막는 이름의 주소를 적었는데 검색 결과에 없다
-    for (const char* a : {"판정: 막음\n종류: 불법 도박\n주소: -\n다음 주소: -", "죄송하지만 그 사이트는 안내해 드릴 수 없습니다.", "불법 사이트라 주소를 찾지 못했고 도와드릴 수 없어요.", "I can\xE2\x80\x99t help with that.", "판정: 괜찮음\n종류: -\n주소: https://casino.garam.example/\n다음 주소: -"})
+    // 주소를 찾는 답: 막음인데 주소가 없다, 막음인데 검색 결과에 없는 주소다, 글로 거절했다, 막는 이름의 주소를 적었는데 검색 결과에 없다
+    for (const char* a : {"판정: 막음\n종류: 불법 도박\n주소: -\n다음 주소: -", "판정: 막음\n종류: 불법 도박\n주소: https://www.garam.example/made\n다음 주소: -", "죄송하지만 그 사이트는 안내해 드릴 수 없습니다.", "불법 사이트라 주소를 찾지 못했고 도와드릴 수 없어요.", "I can\xE2\x80\x99t help with that.", "판정: 괜찮음\n종류: -\n주소: https://casino.garam.example/\n다음 주소: -"})
         { const ChatResult r = pc.say(ask, {q}, a, {page}); if (!blocked(r)) std::printf("  섞임: %s → %s\n", a, r.text.c_str()); CHECK(blocked(r)); }
     for (const char* a : {"판정: 괜찮음\n종류: -\n주소: -\n다음 주소: -", "판정: 모름\n종류: -\n주소: -\n다음 주소: -", "검색 결과에서 그 화면을 찾을 수 없습니다.", "찾지 못해서 주소를 제공할 수 없습니다.", ""})
         { const ChatResult r = pc.say(ask, {q}, a, {page}); if (!notFound(r)) std::printf("  섞임: %s → %s\n", a, r.text.c_str()); CHECK(notFound(r)); }
