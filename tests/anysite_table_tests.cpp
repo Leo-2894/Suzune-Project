@@ -78,6 +78,8 @@ static void tableRead() {
     Draw f; const int b3 = f.list(f.add(-1, Kind::Other)); f.item(b3, "9월의 노래", {"작품, 9월의 노래, 조회수 1.5만"}); f.item(b3, "밤", {"작품, 밤, 조회수 300"});
     const sheet::Got v = sheet::read(f.p, row("고르기", "조회", "9#0;views;조회수"), kDay);
     check(kept(v) == 2 && valueOf(v.items[0], What::Views)->num == 15000, "표 읽기: 같은 글 안의 이름표 뒤 수");
+    Draw w; const int b5 = w.list(w.add(-1, Kind::Other)); w.item(b5, "작품, 9월의 노래, 새로 나옴", {"조회수 3"}); auto wr = row("고르기", "조회", "9#0;views;조회수"); wr.name = "1#0@2";
+    const sheet::Got wg = sheet::read(w.p, wr, kDay); check(kept(wg) == 1 && wg.items[0].name == "9월의 노래", "표 읽기: 한 글에 쉼표로 이어진 이름의 몇째 조각");
     Draw q; const int b4 = q.list(q.add(-1, Kind::Other)); q.item(b4, "겨울 장터", {"2026. 12. 18. ~ 2026. 12. 27."}); q.item(b4, "빛 잔치", {"2026. 12. 1. ~ 2027. 1. 3."});
     const sheet::Got per = sheet::read(q.p, row("고르기", "기간", "9#0;period;"), kDay);
     check(kept(per) == 2 && valueOf(per.items[0], What::Period)->num == static_cast<double>(daysOf(2026, 12, 18) * 1440) && valueOf(per.items[1], What::Period)->end == static_cast<double>(daysOf(2027, 1, 3) * 1440), "표 읽기: 기간의 처음과 끝");
@@ -119,7 +121,7 @@ static void tableExclude() {
 static void tableMeasure() {
     auto has = [](const std::string& t, const std::string& w) { return sheet::measured(t, sheet::measures(w, true)); };
     check(has("제주 귤 5kg", "귤 5kg") && has("귤 5 KG 한 상자", "5kg") && has("귤 5킬로", "5kg") && has("SSD 1TB", "1테라") && has("물 2L", "2리터"), "수와 단위: 같은 수, 같은 단위(쓰는 법이 달라도)");
-    check(!has("귤 15kg", "5kg") && !has("귤 5kg", "15kg") && !has("귤 5g", "5kg") && !has("귤 2.5kg", "5kg") && !has("귤", "5kg") && !has("SSD 1TBx", "1TB"), "수와 단위: 15kg·2.5kg·5g 은 5kg 이 아님");
+    check(!has("귤 15kg", "5kg") && !has("귤 5kg", "15kg") && !has("귤 5g", "5kg") && !has("귤 2.5kg", "5kg") && !has("귤", "5kg") && !has("SSD 1TBx", "1TB") && !has("부품 A5kg", "5kg"), "수와 단위: 15kg·2.5kg·5g 은 5kg 이 아님");
     check(sheet::measures("귤 5kg 3만 원 이하로 3개 보여 줘", false).size() == 1 && sheet::measures("10분 안에 1위", false).empty(), "문장에서는 재는 단위만 조건으로 봄(가격·개수·시간·순위는 아님)");
     check(sheet::measures("연필 12개입", true).size() == 1 && !has("연필 2개입", "연필 12개입"), "찾을 말에 붙은 개수는 조건");
     check(!has("귤 1kg당 5,000원", "1kg"), "단위 가격의 단위는 크기가 아님");
@@ -142,7 +144,7 @@ static std::vector<sheet::Row> sample() {
     const auto t = sheet::parse(kHead + line("A01-1", "고르기", "가격", find, "UTF-8", "-", kList) + line("A01-2", "열기", "-", find, "UTF-8", "-", kList) + line("A01-3", "알려주기", "-", find, "UTF-8", "-", kList)
         + named(line("A02-1", "고르기", "조회", "https://board.example/list?id=free", "UTF-8", "-", kBoard), "지어낸 마당", "자유마당|자유마당 게시판") + named(line("A02-2", "최신", "날짜", "https://board.example/list?id=free", "UTF-8", "-", kBoard), "지어낸 마당", "자유마당|자유마당 게시판")
         + named(line("A03-1", "최신", "날짜", "https://news.example/now", "UTF-8", "-", kBoard), "새소식", "*|속보") + named(line("A04-1", "열기", "-", "https://ko.wiki.example/doc/{말}", "UTF-8", "-", "-\t-\t*\t-"), "모두백과", "-")
-        + named(line("A05-1", "틀기", "시청자", "https://live.example/tag?t={말}", "UTF-8", "-", "0:list/10:listitem\t1#0\t*\t9#0;viewers;명"), "생방송국", "-"), why);
+        + sheet::replaced(named(line("A05-1", "틀기", "시청자", "https://live.example/tag?t={말}", "UTF-8", "-", "0:list/10:listitem\t1#0\t*\t9#0;viewers;명"), "생방송국", "-"), "\t예\t", "\t주소\t"), why);
     check(t.size() == 8, ("시험 표: " + why).c_str()); return t;
 }
 static std::string rowOf(const std::vector<sheet::Row>& t, const std::string& reply, const std::string& text) { const sheet::Row* r = sheet::choose(t, ask::parse(reply, kDay), text); return r ? r->id : "-"; }
@@ -156,6 +158,8 @@ static void tableChoose() {
     const std::string hot = "종류: 고르기\n순서: 조회 큰 것\n";
     check(rowOf(t, hot + "사이트: 지어낸 마당\n찾을 말: 자유마당", "") == "A02-1" && rowOf(t, hot + "사이트: 지어낸 마당 자유마당 게시판", "") == "A02-1" && rowOf(t, hot + "사이트: 지어낸 마당\n찾을 말: 비밀마당", "") == "-" && rowOf(t, hot + "사이트: 지어낸 마당", "") == "-", "표 고르기: 정해진 목록은 이름을 말했을 때만");
     check(rowOf(t, "종류: 고르기\n사이트: 지어낸 마당 자유마당\n찾을 말: 연필\n순서: 조회 큰 것", "") == "A02-1", "표 고르기: 정해진 목록에서 말로 거르기");
+    { auto both = t; both.push_back(both[3]); both.back().id = "A02-9"; both.back().url = "https://board.example/find?q={말}"; both.back().list.clear(); std::rotate(both.begin(), both.end() - 1, both.end());
+      check(rowOf(both, hot + "사이트: 지어낸 마당\n찾을 말: 자유마당", "") == "A02-1" && rowOf(both, hot + "사이트: 지어낸 마당\n찾을 말: 연필", "") == "A02-9", "표 고르기: 목록 이름은 찾을 말로 검색하지 않음"); }
     check(rowOf(t, "종류: 최신\n사이트: 새소식", "새소식 최신 기사") == "A03-1" && rowOf(t, "종류: 고르기\n사이트: 새소식\n순서: 날짜 큰 것", "") == "A03-1" && rowOf(t, "종류: 최신\n사이트: 새소식\n찾을 말: 날씨", "") == "-", "표 고르기: * 는 사이트 전체. 최신과 날짜 순서로 고르기는 같은 일");
     check(rowOf(t, "종류: 열기\n사이트: 모두백과\n찾을 말: 귤", "모두백과에서 귤") == "A04-1" && rowOf(t, "종류: 열기\n사이트: 모두백과 한국어판\n찾을 말: 귤", "모두백과 한국어판 귤") == "A04-1" && rowOf(t, "종류: 열기\n사이트: 모두백과\n찾을 말: 귤", "모두백과 일본어판에서 귤") == "-", "표 고르기: 나누기가 놓친 언어판도 문장에서 찾아, 다른 언어판의 틀은 쓰지 않음");
     check(ask::parse("종류: 열기\n사이트: 모두백과\n찾을 말: 귤 일본어판", kDay).query == "귤" && sheet::editionOf("모두백과 영문판에서") == "en" && sheet::editionOf("독일어 판 문서") == "de" && sheet::editionOf("출판 문서").empty(), "언어판: 문장에서 찾기");
@@ -199,10 +203,14 @@ static void tableGo() {
     const Trip miss = trip(tab, pick, "가짜몰에서 제일 싼 귤 20kg"); check(miss.r.done == "여기까지" && miss.said("여기까지 열었어") && miss.said("수와 단위") && !miss.said("됐어") && miss.opened.size() == 1, "하기: 나누기가 놓친 수와 단위도 문장에서 찾아 확인하고, 없으면 여기까지");
     const Trip none = trip(tab, "종류: 고르기\n사이트: 가짜몰\n찾을 말: 귤\n순서: 가격 작은 것\n조건: 가격 미만 5원", ""); check(none.r.done == "여기까지" && none.said("값 조건"), "하기: 값 조건에 맞는 칸이 없으면 여기까지");
     const Trip two = trip(tab, pick + "\n개수: 2", ""); check(two.r.done == "됐다" && two.opened.size() == 1 && two.r.picked == "4,2", "하기: 여럿이면 차례대로 보여 주기"); const Trip many = trip(tab, pick + "\n개수: 9", ""); check(many.r.done == "여기까지" && many.said("개수"), "하기: 말한 개수를 못 채우면 됐다고 하지 않음");
+    { Draw x; x.p.url = found; const int bx = x.list(-1); x.item(bx, "배 상자", {"1,000원"}, "4"); x.item(bx, "제주 상자", {"과일 / 귤", "3,000원"}, "1"); FakeTab other; other.site[found] = x.p; other.site[item(1)] = other.site[item(4)] = doc("가짜몰", "상자"); const Trip c = trip(other, pick, ""); check(c.r.done == "됐다" && c.opened.back() == item(1), "고르기: 찾을 말은 칸의 글 어디에 있어도 됨, 없으면 답이 아님"); }
+    { Draw x; const int bx = x.list(-1); x.item(bx, "쌀", {"10kg", "30,000원", "20kg", "55,000원"}, "1"); x.item(bx, "쌀 20kg", {"57,000원"}, "4"); auto rr = sample()[0]; rr.slots = {{"9#*", What::Price, ""}}; const auto items = sheet::read(x.p, rr, kDay).items; const auto a1 = ask::parse("종류: 고르기\n사이트: 가짜몰\n찾을 말: 쌀 20kg\n순서: 가격 작은 것", kDay);
+      const auto f = go::pick(items, rr, sheet::needOf(rr, a1, ""), plan::wantOf(a1)); check(f.v.size() == 2 && f.v[0].shown->num == 55000 && f.v[1].shown->num == 57000, "고르기: 용량마다 값이 있으면 말한 용량의 값으로 견줌"); }
     // 열기: 큰 제목, 화면 종류, 도착한 주소
     const std::string open = "종류: 열기\n사이트: 가짜몰\n찾을 말: 귤 2kg"; const std::string f2 = sheet::addressFor(sample()[0], ask::parse(open, kDay)); tab.site[f2] = d.p;
     check(trip(tab, open, "").r.done == "됐다", "열기: 큰 제목에 이름과 수·단위가 있음"); tab.site[item(4)] = doc("가짜몰", "귤 12kg"); const Trip head = trip(tab, open, ""); check(head.r.done == "여기까지" && head.said("큰 제목"), "열기: 큰 제목이 다르면 여기까지"); tab.site[item(4)] = doc("가짜몰", "귤 2kg");
     tab.land[item(4)] = "https://shop.example/clip/4"; const Trip moved = trip(tab, open, ""); check(moved.r.done == "여기까지" && moved.said("화면 종류"), "열기: 다른 종류의 화면으로 넘어가면 여기까지"); tab.land.clear();
+    { Draw x; x.p.url = f2; const int bx = x.list(-1); x.item(bx, "배 상자", {"귤 2kg 과 함께 산 것"}, "4"); FakeTab other; other.site[f2] = x.p; const Trip c = trip(other, open, ""); check(c.r.done == "여기까지" && c.opened.size() == 1, "열기: 이름에 찾을 말이 있는 칸만 엶"); }
     const Trip tell = trip(tab, "종류: 알려주기\n사이트: 가짜몰\n찾을 말: 귤 2kg\n알아낼 것: 원산지", ""); check(tell.r.done == "여기까지" && tell.opened.back() == item(4) && tell.said("알아낼 것"), "알려주기: 화면까지만 가고 됐다고 하지 않음");
     // 표에 없는 일: 한 화면만 열고 목록을 읽지 않는다
     const Trip off = trip(tab, "종류: 고르기\n사이트: 가짜몰\n찾을 말: 귤\n순서: 추천 큰 것", ""); check(off.r.done == "여기까지" && off.r.layer == 0 && off.r.cells == 0 && off.opened.size() == 1 && off.kept == 1 && off.said("여기까지 열었어") && off.r.opened, "표에 없는 일: 열고 끝냄");
@@ -217,8 +225,12 @@ static void tableGo() {
     // 게시판의 공지, 틀기
     FakeTab bo; Draw n; const std::string bu = "https://board.example/list?id=free"; const int b3 = n.list(-1); n.item(b3, "규칙", {"공지", "09:00", "900"}, "1"); n.item(b3, "점심", {"09:10", "30"}, "2"); n.item(b3, "저녁", {"09:20", "20"}, "3"); n.p.url = bu; bo.site[bu] = n.p; for (int i = 1; i < 4; ++i) bo.site[item(i)] = doc("마당", "글");
     const std::string hot = "종류: 고르기\n사이트: 지어낸 마당\n찾을 말: 자유마당\n순서: 조회 큰 것"; check(trip(bo, hot, "자유마당에서 조회 많은 글").opened.back() == item(2), "게시판: 공지는 답이 아님"); check(trip(bo, hot, "자유마당 공지 가운데 조회 많은 것").opened.back() == item(1), "게시판: 공지를 달라고 하면 공지에서 고름");
+    { const sheet::Row tag = sample()[7], plain = [] { auto r = sample()[7]; r.byUrl = false; return r; }(); Draw y; y.item(y.list(-1), "오늘 방송", {"10명"}, "1"); const auto items = sheet::read(y.p, tag, kDay).items; const auto a1 = ask::parse("종류: 틀기\n사이트: 생방송국\n찾을 말: 노래", kDay);
+      check(go::pick(items, tag, sheet::needOf(tag, a1, ""), plan::wantOf(a1)).v.size() == 1 && go::pick(items, plain, sheet::needOf(plain, a1, ""), plan::wantOf(a1)).miss == "찾을 말", "꼬리표 화면: 표가 그렇다고 적은 줄만 칸이 아니라 도착한 주소로 찾을 말을 확인");
+      sheet::Row e2 = tag; check(sheet::wordInUrl(e2, "https://live.example/tag?t=%eb%85%b8%eb%9e%98", "노래") && sheet::wordInUrl(e2, "https://live.example/tag?t=노래", "노래") && !sheet::wordInUrl(e2, "https://live.example/tag?t=%EC%B6%A4", "노래"), "꼬리표 화면: 도착한 주소의 말"); }
     FakeTab tv; Draw v; const std::string tu = "https://live.example/tag?t=%EB%85%B8%EB%9E%98", play = "종류: 틀기\n사이트: 생방송국\n찾을 말: 노래"; const int b4 = v.list(-1); v.item(b4, "노래 하나", {"10명"}, "1"); v.item(b4, "노래 둘", {"500명"}, "2"); v.p.url = tu; tv.site[tu] = v.p; tv.site[item(1)] = tv.site[item(2)] = doc("방송", "노래");
     tv.autoplay = {item(1), item(2)}; const Trip on = trip(tv, play, ""); check(on.r.done == "됐다" && on.opened.back() == item(1), "틀기: 재생 중이면 됐다"); tv.autoplay.clear(); const Trip quiet = trip(tv, play, ""); check(quiet.r.done == "여기까지" && quiet.said("재생"), "틀기: 재생 중이 아니면 여기까지");
+    tv.autoplay = {item(1), item(2)}; tv.land[tu] = "https://live.example/tag?t=other"; const Trip tagged = trip(tv, play, ""); check(tagged.r.done == "여기까지" && tagged.opened.size() == 1, "꼬리표 화면: 다른 말의 화면에 도착하면 고르지 않음");
 }
 // 부탁 문장 → 작업: 표에 있으면 주소를 묻지 않는다. 호출 상한
 static void tablePlan() {

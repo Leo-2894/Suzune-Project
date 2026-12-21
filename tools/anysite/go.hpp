@@ -25,7 +25,7 @@ inline const Value* valueFor(const Item& c, What w, const Want& want, const std:
 // 읽은 칸 → 말한 조건을 모두 채운 것을 차례대로. 조건을 하나씩 걸어, 후보가 없어진 자리를 miss 에 남긴다
 inline Found pick(const std::vector<Item>& items, const sheet::Row& r, const Need& need, const Want& want) {
     Found f; std::vector<Cand> v; for (const Item& c : items) if (c.out.empty()) v.push_back({&c, nullptr});
-    f.seen = static_cast<int>(v.size()); const bool goods = std::any_of(r.slots.begin(), r.slots.end(), [](const Slot& s) { return s.what == What::Price; }), exact = goods || r.kind == "open" || r.kind == "tell";
+    f.seen = static_cast<int>(v.size()); const bool exact = r.kind == "open" || r.kind == "tell";
     const auto keep = [&](const char* what, const std::function<bool(Cand&)>& ok) { if (v.empty()) return; std::vector<Cand> o; for (Cand c : v) if (ok(c)) o.push_back(c); v = std::move(o); if (v.empty()) f.miss = what; };
     if (need.notice) keep("공지·이벤트", [](Cand& c) { return c.cell->notice || c.cell->name.find("공지") != std::string::npos || c.cell->name.find("이벤트") != std::string::npos; });
     keep("찾을 말", [&](Cand& c) { return std::all_of(need.words.begin(), need.words.end(), [&](const std::string& w) { return wordIn(c.cell->name, w) || (!exact && wordIn(c.cell->text, w)); }); });
@@ -61,7 +61,7 @@ inline trial::Row one(site::Eyes& eyes, Gate& gate, const trial::Job& j, const s
         if (!std::all_of(need.words.begin(), need.words.end(), [&](const std::string& w) { return n.find(rules::norm(w)) != std::string::npos; }) || !sheet::measured(h, need.sizes)) miss.push_back("큰 제목의 이름");
     };
     r.layer = 2; r.did = j.ask.kind == "tell" ? "알려 주기(화면까지)" : j.ask.kind == "play" ? "틀기" : "열기";
-    if (!sheet::arrived(*row, at, j.ask.query)) { miss.push_back("화면 종류"); lang(); return end(); }
+    if (!sheet::arrived(*row, at, j.ask.query) || (row->byUrl && !sheet::wordInUrl(*row, at, j.ask.query))) { miss.push_back("화면 종류"); lang(); return end(); }
     if (row->path.empty()) { heading(); lang(); if (j.ask.kind == "tell") miss.push_back("알아낼 것"); return end(); }  // 문서를 바로 여는 줄
     const sheet::Got g = sheet::read(p, *row, t, need.notice); r.cells = static_cast<int>(g.items.size());
     r.note += (r.note.empty() ? "" : ", ") + ("뺀 칸 광고 " + std::to_string(g.ads) + " 공지 " + std::to_string(g.notices)) + ", 버린 단위 가격 " + std::to_string(g.units);

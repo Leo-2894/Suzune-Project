@@ -2,8 +2,8 @@
 // 되는 일 표(Issue #144 v15 §3-6-1): 자료다. 사이트 이름을 아는 코드는 없다. 표 파일과 그 안의 이름·주소는 저장소 밖에만 둔다.
 // 파일: 첫 줄 "suzune-anysite-table 2". # 줄은 건너뛴다. 한 줄 19칸(탭), 없는 칸은 -:
 //   번호, 사이트(부르는 이름을 | 로), 목록 이름(정해진 목록의 이름을 | 로. * 는 그 사이트 전체), 할 일(열기·고르기·최신·알려주기·틀기), 값(가격·댓글·조회·추천·시청자·리뷰·평점·날짜·기간·길이·순위),
-//   주소 틀({말} 자리), 글자(UTF-8·EUC-KR), 찾을 말 자리(예·-), 쪽 자리(주소 뒤에 붙이는 틀, {쪽}), 도착 주소 꼴(주소 틀과 다른 주소로 넘어갈 때만), 상세 주소 꼴(둘 다 recipe::shapeOf 꼴), 배운 날, 배운 화면, 판정(평소·묻기), 까닭,
-//   칸 경로, 이름 자리(경로#몇째, 또는 경로+ : 그 아래 글을 이음), 묶음(* 또는 몇째), 값 자리(경로#몇째;종류;이름표 를 || 로 이음. 몇째: 앞에서 0부터, 뒤에서 -1부터, * 는 모두(색·용량마다 값이 있는 칸). 같은 종류가 둘이면 앞의 것부터)
+//   주소 틀({말} 자리), 글자(UTF-8·EUC-KR), 찾을 말 자리(예·-, 주소: 그 말의 것만 모은 꼬리표 화면이라 칸에 말이 없어도 도착한 주소로 확인), 쪽 자리(주소 뒤에 붙이는 틀, {쪽}), 도착 주소 꼴(주소 틀과 다른 주소로 넘어갈 때만), 상세 주소 꼴(둘 다 recipe::shapeOf 꼴), 배운 날, 배운 화면, 판정(평소·묻기), 까닭,
+//   칸 경로, 이름 자리(경로#몇째, 또는 경로+ : 그 아래 글을 이음. 끝에 @2 처럼 @수 를 붙이면 쉼표로 나눈 그 조각), 묶음(* 또는 몇째), 값 자리(경로#몇째;종류;이름표 를 || 로 이음. 몇째: 앞에서 0부터, 뒤에서 -1부터, * 는 모두(색·용량마다 값이 있는 칸). 같은 종류가 둘이면 앞의 것부터)
 #include <map>
 #include "ask.hpp"
 #include "rules.hpp"
@@ -12,7 +12,7 @@
 namespace sheet {
 using namespace site;
 
-struct Row { std::string id, kind, sites, list, url, landed, page, detail, learned, screen, why, path, name; What what = What::Count; bool euc = false, ask = false; int box = 0; std::vector<Slot> slots; };  // what: Count 면 견줄 값 없음. box: 0 이면 *
+struct Row { std::string id, kind, sites, list, url, landed, page, detail, learned, screen, why, path, name; What what = What::Count; bool euc = false, ask = false, byUrl = false; int box = 0; std::vector<Slot> slots; };  // what: Count 면 견줄 값 없음. box: 0 이면 *
 inline std::vector<std::string> split(const std::string& l, const std::string& sep) { std::vector<std::string> f; for (size_t a = 0;;) { const size_t b = l.find(sep, a); f.push_back(l.substr(a, b - a)); if (b == std::string::npos) return f; a = b + sep.size(); } }
 inline std::string replaced(std::string s, const std::string& mark, const std::string& with) { const size_t a = s.find(mark); if (a != std::string::npos) s.replace(a, mark.size(), with); return s; }
 constexpr const char* kWord = "{말}"; constexpr const char* kPage = "{쪽}";
@@ -33,7 +33,7 @@ inline std::vector<Row> parse(const std::string& tsv, std::string& bad) {
         r.sites = f[1]; r.list = at(2); r.landed = at(9); if (rules::norm(r.sites).empty()) return wrong("사이트 이름이 없음");
         const auto k = kinds.find(f[3]); if (k == kinds.end()) return wrong("모르는 할 일"); r.kind = k->second;
         if (f[4] != "-") { const auto w = whats.find(f[4]); if (w == whats.end()) return wrong("모르는 값"); r.what = w->second; }
-        r.url = f[5]; const bool word = r.url.find(kWord) != std::string::npos; if (!site::parse(r.url).ok || word != (f[7] == "예")) return wrong("주소 틀이 틀림"); if (!word && r.list.empty()) return wrong("찾을 말 자리가 없으면 목록 이름이 있어야 함");
+        r.url = f[5]; const bool word = r.url.find(kWord) != std::string::npos; if (!site::parse(r.url).ok || word != (f[7] == "예" || f[7] == "주소")) return wrong("주소 틀이 틀림"); r.byUrl = f[7] == "주소"; if (!word && r.list.empty()) return wrong("찾을 말 자리가 없으면 목록 이름이 있어야 함");
         if (f[6] != "UTF-8" && f[6] != "EUC-KR") return wrong("모르는 글자 방식"); r.euc = f[6] == "EUC-KR";
         r.page = at(8); if (!r.page.empty() && r.page.find(kPage) == std::string::npos) return wrong("쪽 자리가 틀림");
         r.detail = at(10); r.learned = at(11); r.screen = at(12); if (f[13] != "평소" && f[13] != "묻기") return wrong("모르는 판정"); r.ask = f[13] == "묻기"; r.why = at(14);
@@ -78,6 +78,7 @@ inline bool arrived(const Row& r, const std::string& url, const std::string& wor
     std::vector<std::string> find = wordsOf(word); if (find.size() > 1) find.push_back(clean(word));
     return recipe::fits(r.landed.empty() ? recipe::shapeOf(replaced(r.url, kWord, encoded(word, r.euc)), find) : r.landed, url, find) >= 0;
 }
+inline bool wordInUrl(const Row& r, const std::string& url, const std::string& word) { const std::string u = lower(url); return u.find("=" + lower(encoded(clean(word), r.euc))) != std::string::npos || u.find("=" + lower(clean(word))) != std::string::npos; }
 inline bool isDetail(const Row& r, const std::string& url) {  // * 자리는 무엇이든 된다(글자로만 된 이름도). 질의는 적힌 열쇠가 다 있으면 된다
     const Url u = site::parse(url); if (!u.ok || r.detail.empty()) return false;
     const auto cut = [](const std::string& s, bool query) { const size_t q = s.find('?'); return query ? q == std::string::npos ? std::string() : s.substr(q + 1) : s.substr(0, q); };
@@ -140,6 +141,7 @@ inline std::optional<Value> valueAt(const std::string& text, const std::string& 
 }
 inline Got read(const Page& p, const Row& r, const Today& t, bool wantNotice = false) {
     using namespace recipe; Got o; o.why = "칸 0"; o.changed = true; if (r.path.empty()) return o;
+    const size_t cut = r.name.rfind('@'); const std::string where = r.name.substr(0, cut); const size_t piece = cut == std::string::npos ? 0 : static_cast<size_t>(std::atoi(r.name.c_str() + cut + 1));
     const auto ps = paths(p); const auto end = ends(p); const int n = static_cast<int>(p.nodes.size());
     auto said = [&](int i) { return p.at(i).shown && !clean(p.at(i).name).empty(); };
     std::vector<int> leaf; std::vector<char> holds(p.nodes.size(), 0);  // holds: 아래에 보이는 글이 있음(그 요소의 글은 아래 글의 되풀이)
@@ -158,9 +160,10 @@ inline Got read(const Page& p, const Row& r, const Today& t, bool wantNotice = f
         std::vector<Item> cs; size_t full = 0, count = 0; const bool ad = adBox(b.first);
         for (int at : b.second) {
             const int stop = end[static_cast<size_t>(at)]; Item c; c.node = at; int nm = -1;
-            if (r.name.back() == '+') { const std::string under = r.name.substr(0, r.name.size() - 1); for (int i : leaf) if (i >= at && i < stop && (below(ps, at, i) + "/").rfind(under + "/", 0) == 0) { if (nm < 0) nm = i; c.name += (c.name.empty() ? "" : " ") + clean(p.at(i).name); } }
-            else if (nm = recipe::find(p, ps, end, at, r.name, false); nm >= 0) c.name = clean(p.at(nm).name);
+            if (where.back() == '+') { const std::string under = where.substr(0, where.size() - 1); for (int i : leaf) if (i >= at && i < stop && (below(ps, at, i) + "/").rfind(under + "/", 0) == 0) { if (nm < 0) nm = i; c.name += (c.name.empty() ? "" : " ") + clean(p.at(i).name); } }
+            else if (nm = recipe::find(p, ps, end, at, where, false); nm >= 0) c.name = clean(p.at(nm).name);
             if (nm < 0) continue;
+            if (piece) { const auto parts = split(c.name, ","); if (piece > parts.size()) continue; c.name = clean(parts[piece - 1]); }
             for (int i = nm; i >= at && c.url.empty(); i = p.at(i).parent) if (p.at(i).kind == Kind::Link && site::parse(p.at(i).url).ok) c.url = p.at(i).url;
             for (int i = at; i < stop && c.url.empty(); ++i) if (p.at(i).kind == Kind::Link && site::parse(p.at(i).url).ok) c.url = p.at(i).url;
             std::vector<int> in; for (auto k = std::lower_bound(leaf.begin(), leaf.end(), at); k != leaf.end() && *k < stop; ++k) in.push_back(*k);
@@ -242,13 +245,14 @@ inline const Row* choose(const std::vector<Row>& t, const ask::Ask& a, const std
     std::vector<What> need; What w; if (!a.orderWhat.empty()) { if (!rules::whatOf(a.orderWhat, w)) return nullptr; need.push_back(w); } for (const ask::Cond& c : a.conds) { if (!rules::whatOf(c.what, w)) return nullptr; need.push_back(w); }
     const bool order = a.kind == "pick" || a.kind == "latest"; const std::string lang = editionOf(text + " " + a.site), q = rules::norm(a.query);
     const auto listed = [&](const Row& r, const std::string& name) { const auto l = placesIn(r.list); return std::find(l.begin(), l.end(), name.empty() ? "*" : name) != l.end(); };
+    const bool place = std::any_of(t.begin(), t.end(), [&](const Row& r) { std::string rest; return r.url.find(kWord) == std::string::npos && !r.learned.empty() && !q.empty() && sameSite(r, a.site, rest) && listed(r, q); });  // 찾을 말이 정해진 목록의 이름
     for (int pass = 0; pass < 2; ++pass) for (const Row& r : t) {  // 찾을 말로 여는 줄을 먼저, 정해진 목록에서 말로 거르는 것은 다음
         std::string rest; if (r.learned.empty() || !sameSite(r, a.site, rest)) continue;
         if (order && !need.empty() ? !((r.kind == "pick" || r.kind == "latest") && sameWhat(r.what, need[0])) : order ? r.kind != "open" : r.kind != a.kind) continue;
         if (!std::all_of(need.begin(), need.end(), [&](What n) { return std::any_of(t.begin(), t.end(), [&](const Row& x) { return x.url == r.url && !x.learned.empty() && sameWhat(x.what, n); }); })) continue;
         if (!lang.empty() && !inEdition(r.url, lang)) continue;
         const bool word = r.url.find(kWord) != std::string::npos;
-        if (pass == 0 ? word && !q.empty() && (rest.empty() || listed(r, rest)) && !address(r, a.query).empty() : !word && (rest.empty() ? listed(r, q) : listed(r, rest))) return &r;
+        if (pass == 0 ? word && !place && !q.empty() && (rest.empty() || listed(r, rest)) && !address(r, a.query).empty() : !word && (rest.empty() ? listed(r, q) : listed(r, rest))) return &r;
     }
     return nullptr;
 }
@@ -259,7 +263,7 @@ struct Need { std::vector<std::string> words; std::set<Size> sizes; std::string 
 inline Need needOf(const Row& r, const ask::Ask& a, const std::string& text) {
     Need n; n.lang = editionOf(text + " " + a.site); n.sizes = measures(text, false); for (const std::string& s : {a.query, [&] { std::string m; for (const std::string& x : a.must) m += x + " "; return m; }()}) { const auto k = measures(s, true); n.sizes.insert(k.begin(), k.end()); }
     static const std::regex notice("공지|이벤트|안내\\s*(?:글|문|사항)"); n.notice = hit(text + " " + a.query, notice);
-    const auto l = placesIn(r.list); if (std::find(l.begin(), l.end(), rules::norm(a.query)) != l.end()) return n;  // 목록 이름은 찾을 말이 아니다
+    const auto l = placesIn(r.list); if (r.byUrl || std::find(l.begin(), l.end(), rules::norm(a.query)) != l.end()) return n;  // 목록 이름은 찾을 말이 아니다
     std::string q = lower(a.query), left; std::smatch m;  // 수와 단위는 sizes 로 본다
     while (std::regex_search(q, m, measure)) { const std::string all = q; const size_t at = static_cast<size_t>(m.position()); left += all.substr(0, at) + (unitAt(all, m, at) ? " " : m.str()); q = m.suffix(); }
     n.words = wordsOf(left + q); return n;
