@@ -84,10 +84,33 @@ static int fill(const std::string& tableFile, const std::string& words, const st
     std::ofstream out(std::filesystem::u8path(outFile), std::ios::binary); out << jobs; std::printf("표 %zu줄, 저장할 화면 %d개\n", t.size(), static_cast<int>(std::count(jobs.begin(), jobs.end(), '\n'))); return out ? 0 : 1;
 }
 
+// v15 0-3a: 표의 줄마다 저장 화면을 읽어 칸·이름·값과 뺀 것·까닭을 낸다(B의 줄 확인). 목록 한 줄: <줄 번호> \t <화면 파일>. 칸마다의 결과는 파일에만, 화면에는 줄마다의 수만 낸다
+static int readRows(const site::Today& t, const std::string& tableFile, const std::string& listFile, const std::string& outFile) {
+    std::string bad; const auto rows = sheet::parse(slurp(tableFile), bad); if (rows.empty()) { std::printf("표가 틀림: %s\n", bad.c_str()); return 2; }
+    const auto todo = table(slurp(listFile)); std::ofstream out(std::filesystem::u8path(outFile), std::ios::binary); int wrong = todo.empty();
+    out << "줄\t화면\t칸\t이름\t주소\t값(여럿이면 모두)\t뺀 까닭\t버린 단위 가격\t상세 주소 꼴\n"; std::printf("줄\t화면\t주소 꼴\t읽은 칸\t답 후보\t광고\t공지\t단위 가격뿐\t값 없음\t버린 단위 가격\t상세 주소 꼴 아님\t결과\n");
+    for (const auto& f : todo) {
+        if (f[0][0] == '#') continue;
+        const auto r = std::find_if(rows.begin(), rows.end(), [&](const sheet::Row& x) { return x.id == f[0]; }); site::Page p; std::istringstream in(f.size() == 2 ? slurp(f[1]) : std::string());
+        if (r == rows.end() || !prefix::load(in, p)) { std::printf("%s\t표에 없는 번호이거나 화면을 읽지 못함\n", f[0].c_str()); ++wrong; continue; }
+        const std::string file = std::filesystem::u8path(f[1]).filename().u8string(); const bool at = site::recipe::fits(r->landed.empty() ? site::recipe::shapeOf(sheet::replaced(r->url, sheet::kWord, "%20")) : r->landed, p.url) >= 0;
+        if (r->path.empty()) { std::printf("%s\t%s\t%s\t-\t-\t-\t-\t-\t-\t-\t-\t%s\n", r->id.c_str(), file.c_str(), at ? "맞음" : "다름", r->learned.empty() ? "아직 배우지 않은 줄" : "목록을 읽지 않는 줄"); continue; }
+        const sheet::Got g = sheet::read(p, *r, t); std::map<std::string, int> why; int no = 0, other = 0;
+        for (const sheet::Item& c : g.items) {
+            ++why[c.out]; std::string v; for (const site::Value& x : c.values) { char b[40]; std::snprintf(b, sizeof b, "%.15g", x.num); v += (v.empty() ? "" : " | ") + std::string(site::whatName(x.what)) + "=" + b + " [" + x.text + "]"; }
+            const bool detail = r->detail.empty() || sheet::isDetail(*r, c.url); other += c.out.empty() && !detail;
+            out << r->id << '\t' << file << '\t' << ++no << '\t' << c.name << '\t' << (c.url.empty() ? "-" : c.url) << '\t' << (v.empty() ? "-" : v) << '\t' << (c.out.empty() ? "-" : c.out) << '\t' << c.units << '\t' << (r->detail.empty() ? "-" : detail ? "맞음" : "다름") << '\n';
+        }
+        std::printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", r->id.c_str(), file.c_str(), at ? "맞음" : "다름", no, why[""], g.ads, g.notices, why["단위 가격뿐"], why["값 없음"], g.units, other, g.changed ? ("모양이 바뀜: " + g.why).c_str() : "읽음");
+    }
+    return !out ? 1 : wrong ? 2 : 0;
+}
+
 int main(int n, char** a) {
     if (n == 5 && std::string(a[1]) == "--fill") return fill(a[2], a[3], a[4]);
     if (n == 7 && std::string(a[1]) == "--places") return places(a[2], a[3], a[4], a[5], a[6]);
     site::Today t; if ((n == 5 || n == 6) && std::string(a[1]) == "--check" && std::sscanf(a[2], "%d-%d-%d", &t.y, &t.m, &t.d) == 3) return check(t, a[3], a[4], n == 6 ? a[5] : "");
-    std::fputs("anysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더> [<고르기.tsv>]\nanysite_saved --fill <되는 일 표> <말 파일> <저장할 부탁.tsv>\n", stderr);
+    if (n == 6 && std::string(a[1]) == "--read" && std::sscanf(a[2], "%d-%d-%d", &t.y, &t.m, &t.d) == 3) return readRows(t, a[3], a[4], a[5]);
+    std::fputs("anysite_saved --read <오늘> <되는 일 표> <줄과 화면.tsv> <칸마다.tsv>\nanysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더> [<고르기.tsv>]\nanysite_saved --fill <되는 일 표> <말 파일> <저장할 부탁.tsv>\n", stderr);
     return 2;
 }
