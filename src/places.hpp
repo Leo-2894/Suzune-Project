@@ -279,6 +279,40 @@ inline std::vector<std::string> sitesIn(std::string body) {
     return out;
 }
 
+// 여럿을 그냥 열어 달라는 말("네이버랑 구글 열어 줘")인가. 사이트에서 볼 것이 없으므로 이 기능이 아니라 있던 여러 단계 길이 맡는다(R2-1).
+// sites: 부른 아는 사이트 수. plain: 사이트 이름, 여는 말, 잇는 말, 따로 말한 이 PC의 앱뿐이다. opens: 모르는 말이 섞였어도 여는 말이 있고, 고르거나 찾거나 견주는 말은 없다
+struct Several { size_t sites = 0; bool plain = false, opens = false; };
+inline Several several(std::string body, const std::function<bool(const std::string&)>& local) {
+    static const std::set<std::string> filler = {"줘", "줄래", "줄래요", "주세요", "주라", "봐", "볼래", "좀", "해", "해줘", "하고", "둘", "둘다", "셋", "셋다", "다", "모두", "전부", "같이", "함께", "한꺼번에", "한번에", "한", "번에", "동시에", "각각", "나란히", "그리고", "또", "그다음", "그다음에", "다음에", "먼저", "이제", "지금", "빨리", "얼른", "말고", "대신", "첫", "화면", "화면을", "홈", "메인", "웹사이트", "페이지", "새", "탭", "탭에", "탭으로", "창으로", "하나씩", "다시", "놔", "나서", "나", "내가", "스즈네"};
+    static const std::vector<std::string> join = {"이랑", "랑", "하고", "과", "와"}, josa = {"이랑", "랑", "하고", "과", "와", "도", "을", "를", "은", "는", "에도", "에", "으로", "로"};
+    static const auto verb = [](const std::string& w) { for (const char* v : {"열어", "열고", "열기", "열자", "열지", "띄워", "띄우", "켜", "보여", "들어가", "접속"}) if (w.rfind(v, 0) == 0) return true; return false; };
+    for (const char* mark : {"/", "·", ",", "&"}) for (size_t p = 0; (p = body.find(mark, p)) != std::string::npos; p += 3) body.replace(p, std::char_traits<char>::length(mark), " + ");
+    std::vector<std::string> v;
+    for (const std::string& w : bundles::words(body)) if (const std::string x = cutEnds(w, {".", "!", "?", "~"}); !x.empty()) v.push_back(x);
+    std::set<std::string> sites; std::vector<std::string> others; bool apart = true, open = true, verbs = false, loose = false;  // open: 앞의 모르는 말이 이어지지 않는다
+    for (size_t i = 0; i < v.size();) {
+        size_t used = 0;
+        for (size_t n = (std::min)(size_t{3}, v.size() - i); n && !used; --n) {  // "유튜브 뮤직", "네이버 사이트"처럼 띄어 쓴 이름은 긴 것부터
+            std::string name; for (size_t k = 0; k < n; ++k) name += (k ? " " : "") + v[i + k];
+            std::optional<Site> s = siteNamed(name); std::string tail;
+            for (const std::string& j : josa) if (!s && ends(name, j) && name.size() > j.size()) if ((s = siteNamed(name.substr(0, name.size() - j.size())))) tail = j;
+            if (s) { sites.insert(s->name); used = n; apart = std::find(join.begin(), join.end(), tail) != join.end(); open = true; }
+        }
+        if (used) { i += used; continue; }
+        std::string w = v[i++];
+        if (w == "+") { apart = open = true; continue; }
+        if (filler.count(w) || verb(w)) { verbs = verbs || verb(w); apart = apart || w == "그리고" || ends(w, "고"); open = true; continue; }
+        bool cut = false; for (const std::string& j : join) if (ends(w, j) && w.size() > j.size()) { w.resize(w.size() - j.size()); cut = true; break; }
+        if (open) { loose = loose || !apart; others.push_back(w); } else others.back() += " " + w;  // "네이버 계산기"의 계산기는 이 PC의 앱이 아니라 네이버의 화면이다
+        apart = open = cut;
+    }
+    Several r; r.sites = sites.size();
+    const std::string s = pc::squash(body);
+    r.opens = verbs && !hasAny(s, {"에서", "비교", "견", "골라", "고르", "고를", "추천", "찾", "검색", "알려", "어디", "어느", "뭐", "무슨", "무엇", "중에", "아무", "차이", "싼", "최저가", "보다", "나은", "좋은", "요약", "읽어", "틀어", "재생"});
+    r.plain = !sites.empty() && sites.size() + others.size() > 1 && !loose && (others.empty() || (r.opens && local && std::all_of(others.begin(), others.end(), local)));
+    return r;
+}
+
 // ---- 부탁 나누기(§3-1의 1) ----
 struct Split { bool error = false; std::string kind, name, word, list, order, then, never; std::vector<std::string> suggest; };
 inline bool plainList(const Row& r) { const std::string l = r.list; return l != kSearch && l != kCheap && l != kFresh && l != kDoc && l != kHome; }

@@ -1966,6 +1966,8 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     if (!called && !places::neverKind(body).empty() && places::toSite(body) && !(env.local && env.local(places::opened(body)))) return never(kind);  // 모델에 보내지 않는다
     if (r.kind == Route::Home) { c = placeFor(provider, job, store, places::siteNamed(r.name), c, env); c.said = r.name + " 첫 화면을 열었어."; return c; }
     if (r.kind != Route::Ask || (!r.sure && env.local && env.local(r.name))) return c;
+    const places::Several many = places::several(body, env.local);
+    if (many.plain) return c;  // 여럿을 그냥 열어 달라는 말은 나누기를 부르지 않고 있던 여러 단계 길로 간다(R2-1)
     std::string why;
     const std::string note = places::splitNote();
     const std::optional<ChatResult> d = placeCall(job, c, env, "무슨 화면인지 정하는 중이야", [&provider, note, body] { return provider.decide(note, body); }, why);
@@ -1974,7 +1976,9 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     const std::vector<std::string> both = places::sitesIn(body);
     bool two = both.size() > 1;  // 사이트를 둘 넘게 말했다: 화면 하나만 열고 못 한다고 말한다. 있던 길로 넘기면 모델을 2회 넘게 부른다
     if (!c.q.error) {
-        for (const std::string& n : places::split(c.q.name, ",")) if (n.size() < c.q.name.size() && !places::norm(n).empty() && places::norm(body).find(places::norm(n)) != std::string::npos) { c.q.name = dot::trim(n); two = true; break; }
+        const auto names = places::split(c.q.name, ",");  // 다른 말이 섞였어도 사이트에서 볼 것이 없고 모르는 곳이 없으면 같은 길이다
+        if ((many.sites > 1 || names.size() > 1) && many.opens && places::neverKind(body).empty() && (c.q.word.empty() || places::siteNamed(c.q.word)) && c.q.list.empty() && c.q.never.empty() && std::all_of(names.begin(), names.end(), [&](const std::string& n) { return places::norm(n).empty() || places::siteNamed(n) || (env.local && env.local(dot::trim(n))); })) return c;
+        for (const std::string& n : names) if (n.size() < c.q.name.size() && !places::norm(n).empty() && places::norm(body).find(places::norm(n)) != std::string::npos) { c.q.name = dot::trim(n); two = true; break; }
         if (both.size() > 1 && !places::siteNamed(c.q.name)) c.q.name = both[0];
         if (two) c.q.kind = "화면";
     }

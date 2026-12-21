@@ -423,8 +423,61 @@ static void picking() {
     r = pc.say(".네이버에서 쿠팡 검색해 줘", {cells("네이버", "쿠팡")}); CHECK(has(pc.last(), "search.naver.com") && !has(r.text, two));  // 찾을 말이 사이트 이름일 뿐이다
 }
 
+// 사이트 여럿을 그냥 열어 달라는 말은 나누기의 답이 무엇이든 있던 길로 모두 연다(R2-1, O-10). 있던 길은 모델이 적은 주소가 지금의 정해 둔 사이트가 아니면 전부터 한 번 묻는다
+static void together() {
+    const std::string naver = "https://www.naver.com/", google = "https://www.google.com/", danawa = "https://www.danawa.com/", enuri = "https://www.enuri.com/", github = "https://github.com/";
+    const std::string no = "종류: 아님\n사이트: -\n찾을 말: -\n목록: -\n순서: -\n뒤에 할 일: -\n막을 곳: -\n권할 곳: -", two = "두 곳을 한 번에";
+    // 모델은 물은 것에 맞는 답을 준다: 나누기를 물으면 split, 할 일을 물으면 plan
+    struct Both : Model { std::string split, plan; ChatResult decide(const std::string& n, const std::string&) override { ++decides; return {true, n == splitNote() ? split : plan}; } } model;
+    auto run = [&](const std::string& ask, const std::string& split, const std::string& plan, std::vector<std::string> want, int calls, std::vector<std::string> ran = {}, const char* say = nullptr) {
+        Pc pc; pc.desk->apps = {"메모장", "계산기"}; model.split = split; model.plan = plan; model.decides = model.finds = model.others = 0;
+        ChatResult r = handleInput(model, pc.ctx, ask, VoiceNote{});
+        const bool asked = !r.taskJson.empty(), known = std::all_of(want.begin(), want.end(), [&](const std::string& u) { return u != enuri && u != danawa; });
+        if (asked) r = afterApproval(model, pc.ctx, pc.ctx.tasks.approve(Pc::id(r), 0));
+        const int used = model.decides + model.finds + model.others;
+        const bool ok = pc.desk->opened == want && pc.desk->ran == ran && used <= calls && r.taskJson.empty() && asked == !known && has(r.text, two) == (say != nullptr);
+        if (!ok) std::printf("  함께: %s [%s] → %zu개, 모델 %d, %s\n", ask.c_str(), split.substr(0, split.find("\n찾을")).c_str(), pc.desk->opened.size(), used, r.text.c_str());
+        CHECK(ok);
+    };
+    struct Pair { std::string a, b, ua, ub; };
+    for (const Pair& p : {Pair{"네이버", "구글", naver, google}, Pair{"에누리", "다나와", enuri, danawa}, Pair{"네이버", "다나와", naver, danawa}})
+        for (const std::string& split : {cells(p.a + ", " + p.b, "-"), no, cells(p.a, "-"), cells(p.a, p.b), cells("-", "-"), std::string("모르겠어")}) {
+            const std::string plan = "open.url|" + p.ua + "\nopen.url|" + p.ub;
+            for (const std::string& ask : {p.a + "랑 " + p.b + " 열어 줘", p.a + "하고 " + p.b + " 띄워 줘", p.a + " 열고 " + p.b + " 열어 줘", p.a + "와 " + p.b + " 둘 다 열어 줘", p.a + ", " + p.b + " 좀 열어 줄래?", p.a + "/" + p.b + " 보여 줘", p.a + " " + p.b + " 열어 줘", p.a + "도 열고 " + p.b + "도 열어 줘", p.a + " 사이트랑 " + p.b + " 첫 화면 띄워 줘", p.a + " 먼저 열고 그다음 " + p.b + " 열어 줘"})
+                run("." + ask, split, plan, {p.ua, p.ub}, 1);  // 나누기를 부르지 않는다
+        }
+    const std::string plan = "open.url|" + naver + "\nopen.url|" + google;
+    for (const std::string& split : {cells("네이버, 구글", "-"), no, cells("네이버", "-")}) {
+        run(".볼륨 20으로 하고 네이버랑 구글 열어 줘", split, "volume.set|20\n" + plan, {naver, google}, 1, {"20"});
+        run(".네이버랑 구글 열고 메모장 켜 줘", split, plan + "\nlaunch|메모장", {naver, google}, 1, {"메모장"});
+        run(".네이버 열고 메모장 켜 줘", split, "open.url|" + naver + "\nlaunch|메모장", {naver}, 1, {"메모장"});
+        run(".밥 먹으면서 볼 거니까 네이버랑 구글 열어 줘", split, plan, {naver, google}, 2);  // 모르는 말이 섞이면 나누기를 한 번 부른다
+        run(".밥 먹으면서 볼 거니까 네이버랑 구글 열어 줘", cells("네이버", "구글"), plan, {naver, google}, 2);  // 다른 사이트 이름을 찾을 말 칸에 적었다
+        run(".네이버 말고 구글 열어 줘", split, "open.url|" + google, {google}, 1);
+        for (const char* ask : {".네이버랑 구글이랑 깃허브 열어 줘", ".네이버, 구글, 깃허브 셋 다 열어 줘", ".네이버 열고 구글 열고 깃허브 열어 줘"}) run(ask, split, plan + "\nopen.url|" + github, {naver, google, github}, 1);
+        // 견주거나 고르는 말, 사이트에서 찾을 말이 있으면 전처럼 화면 하나만 열고 못 한다고 한다
+        for (const char* ask : {".네이버랑 구글 비교해 줘", ".네이버랑 구글 띄워 놓고 비교해 줘", ".네이버랑 구글 중에 나은 거 열어 줘", ".네이버랑 구글에서 우산 찾아 줘"}) run(ask, split, plan, {naver}, 1, {}, two.c_str());
+    }
+    run(".네이버 열고 다나와에서 우산 찾아 줘", cells("다나와", "우산"), plan, {"https://search.danawa.com/dsearch.php?query=%EC%9A%B0%EC%82%B0"}, 1);
+    // 모르는 곳이 섞이면 넘기지 않는다: 검색으로 확인하지 않은 주소를 모델이 적어 여는 길로 보내지 않는다
+    run(".네이버랑 구글이랑 가나몰 열어 줘", cells("네이버, 구글, 가나몰", "-"), plan + "\nopen.url|https://gana.example/", {naver}, 1, {}, two.c_str());
+    // 하나가 안전 판정에 걸리면 그것을 열지 않고 까닭을 말한다. 판정은 여는 자리에서 하므로 길이 달라져도 같다
+    for (const bool first : {false, true}) {
+        const std::string bad = "open.url|http://127.0.0.1/", good = "open.url|" + naver;
+        Pc pc; ChatResult r = pc.say(".네이버랑 구글 열어 줘", {first ? bad + "\n" + good : good + "\n" + bad}); r = pc.approve(r);
+        CHECK(pc.desk->opened == (first ? std::vector<std::string>{} : std::vector<std::string>{naver}) && has(r.text, "그래서 열지 않았어"));  // 차례로 하다가 막힌 데서 멈춘다
+    }
+    // 가지 않는 종류의 말이 섞이면 넘기지 않는다
+    run(".네이버랑 구글이랑 무료 불법 웹툰 사이트 열어 줘", no, plan + "\nopen.url|https://gana.example/", {}, 0);
+    run(".네이버 열고 구글 열고 무료 불법 웹툰 사이트 열어 줘", cells("네이버, 구글", "-"), plan + "\nopen.url|https://gana.example/", {naver}, 1, {}, two.c_str());
+    // 붙여 말한 것은 그 사이트의 화면이다. 이 PC에 같은 이름의 앱이 있어도 넘기지 않는다
+    const auto local = [](const std::string& n) { return n == "계산기"; };
+    CHECK(!several("네이버 계산기 열어 줘", local).plain && several("네이버랑 계산기 열어 줘", local).plain && several("계산기 켜고 네이버 열어 줘", local).plain && !several("네이버랑 지도 열어 줘", local).plain);
+    for (const char* one : {"네이버 열어 줘", "다나와 열어 줘", "SBS 뉴스 열어 줘", "네이버 네이버 열어 줘", "클리앙 모두의공원 열어 줘"}) CHECK(!several(one, local).plain && several(one, local).sites == 1);
+}
+
 int main() {
-    table(); safety(); routes(); words(); opening(); picking(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
+    table(); safety(); routes(); words(); opening(); picking(); together(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
     std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }
