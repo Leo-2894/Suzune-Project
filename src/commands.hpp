@@ -26,6 +26,7 @@
 #include "waits.hpp"
 #include "bundles.hpp"
 #include "tidy.hpp"
+#include "places.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -198,6 +199,16 @@ struct CommandContext {
     struct TidyPc { std::shared_ptr<files::FileExecutor> files; std::filesystem::path journal; };
     std::shared_ptr<TidyPc> tidyPc;
     struct TidyAsk { long long gate = 0; enum Kind { Run, Skip } kind = Run; tidy::Scan scan; std::string words; std::vector<size_t> skip; };
+    // 말한 화면 열어 주기(Issue #144 v17). placePc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 저장은 places(캐릭터와 상관없이 하나)
+    struct PlacePc { std::function<bool(const std::string& host)> inner; };  // inner: 이름을 풀면 이 PC·내부망 주소인가
+    std::shared_ptr<PlacePc> placePc;
+    places::Store places;
+    struct PlaceLast { std::string site, url, row; };
+    PlaceLast placeLast;  // 방금 이 기능이 연 화면(mu 로 보호, 메모리에만). 이름 붙이기와 "주소 틀렸어"가 쓴다
+    struct PlaceAsk { long long gate = 0; places::Choice c; std::string name, url; };  // name 이 있으면 저장 승인이다
+    places::Choice::Way placeWay = places::Choice::Pass;  // 마지막 부탁에서 고른 길. 시험 도구(placeeval.hpp)가 읽는다
+    std::string placeLook;
+    std::optional<PlaceAsk> placeAsk;  // 저장·처음 가는 곳·사이트 고르기 승인을 기다리는 것(mu 로 보호)
     std::optional<TidyAsk> tidyAsk;  // 승인을 기다리는 정리 계획(mu 로 보호). 승인 칸이 끝나도 남아 `.정리 3 빼고`로 다시 보일 수 있다
 };
 
@@ -422,6 +433,8 @@ inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandCont
 inline std::string bundleEnd(CommandContext& ctx, const std::string& name, bool byTimer);
 inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket);
 inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket);
+inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls);
+inline std::string savedUrl(CommandContext& ctx, const std::string& name, std::string& why);
 inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
 // /debug 기록에 한 턴을 더하고 그 번호를 돌려준다. 말 걸기 시간과 토큰은 건드리지 않는다(`.` 명령·승인 칸의 결과). ctx.mu 를 잡고 부른다
@@ -641,6 +654,8 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     if (waits::asks(body)) return waitCommand(provider, ctx, body, ticket);  // 기다렸다가 이어서 하기(#142 §4-1)
     if (const tidy::Route t = tidy::route(body); t != tidy::Route::None) return tidyCommand(provider, ctx, body, t, ticket);  // 폴더 정리·되돌리기(#142 §4-3)
     if (route.kind == bundles::Route::Named) if (std::optional<ChatResult> b = bundleNamed(provider, ctx, body, route, ticket)) return *b;  // 저장한 이름이나 "~ 모드"만. 아니면 전처럼
+    int spent = 0;  // 화면 열어 주기(#144)가 아닌 것으로 밝혀질 때까지 쓴 호출
+    if (ctx.placePc) if (std::optional<ChatResult> p = placeCommand(provider, ctx, body, ticket, spent)) return *p;
     const std::string earlier = earlierLines(ctx);
     const std::shared_ptr<frame::Job> job = ctx.work();
     dot::Plan plan;
@@ -655,7 +670,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     const bool docOpen = ctx.tasks.supports(pc::Action::DocAsk) && ctx.tasks.look(pc::Action::DocAsk, body).fail == pc::Failure::None;
     if (query.empty() && docOpen && docs::follows(body)) plan.steps.push_back({"doc.ask", body.substr(0, pc::kMaxWordsBytes)});
     else if (query.empty()) plan = dot::quick(body);
-    for (int tries = 0; (plan.error || plan.steps.empty()) && tries < 2; ++tries) {  // 형식 오류는 무엇이 틀렸는지 알리고 한 번만 다시 묻는다
+    for (int tries = spent; (plan.error || plan.steps.empty()) && tries < 2; ++tries) {  // 형식 오류는 무엇이 틀렸는지 알리고 한 번만 다시 묻는다
         std::string note = dot::instruction(alarms::todayText(ctx.clock().now), docOpen);
         if (plan.error) note += "\nYour previous answer to this command was rejected (" + plan.why + "). Answer again with every line corrected.";
         ChatResult d;
@@ -886,10 +901,12 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
 inline std::optional<ChatResult> waitAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline std::optional<ChatResult> bundleAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline std::optional<ChatResult> tidyAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
+inline std::optional<ChatResult> placeAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
     if (std::optional<ChatResult> w = waitAfter(provider, ctx, t)) return *w;
     if (std::optional<ChatResult> b = bundleAfter(provider, ctx, t)) return *b;
     if (std::optional<ChatResult> d = tidyAfter(provider, ctx, t)) return *d;
+    if (std::optional<ChatResult> o = placeAfter(provider, ctx, t)) return *o;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -1484,10 +1501,10 @@ inline std::string bundleLines(const bundles::Bundle& b) {
 }
 inline const char* itemAction(const std::string& kind) { return kind == "volume" ? "volume.set" : kind == "brightness" ? "brightness.set" : kind.c_str(); }
 // 결정 호출. 측정(--bundle-eval-run)도 이 함수를 그대로 쓴다
-inline bundles::Plan decideBundle(ChatProvider& provider, frame::Job& job, const std::string& body, std::string& fail, const std::function<void(const ChatResult&)>& got = {}) {
+inline bundles::Plan decideBundle(ChatProvider& provider, frame::Job& job, const std::string& body, std::string& fail, const std::function<void(const ChatResult&)>& got = {}, const std::string& saved = {}) {
     bundles::Plan p; p.error = true;
     for (int tries = 0; p.error && tries < 2; ++tries) {
-        std::string note = bundles::instruction();
+        std::string note = bundles::instruction() + saved;
         if (tries) note += "\nYour previous answer to this command was rejected (" + p.why + "). Answer again with every line corrected.";
         job.show("묶음에 담을 것을 정하는 중이야");
         ChatResult d;
@@ -1554,8 +1571,9 @@ inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, con
         return end(ctx.bundles.remove(route.name, why) ? "'" + route.name + "' 묶음을 지웠어." : why);
     }
     if (route.kind == bundles::Route::Capture) return captureBundle(provider, ctx, ticket, asked, route.name, bundles::dropped(body), false);
-    std::string fail;
-    const bundles::Plan p = decideBundle(provider, *ctx.work(), body, fail, [&ctx](const ChatResult& d) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); });
+    std::string fail, saved;
+    for (const places::Saved& s : ctx.places.all().saved) if (places::norm(body).find(places::key(s.name)) != std::string::npos) saved += "\nThe user has a saved web page named \"" + s.name + "\". To open it use `open.url|" + s.name + "`.";  // 부탁에 나온 저장한 화면(#144 §4). 주소는 보내지 않는다
+    const bundles::Plan p = decideBundle(provider, *ctx.work(), body, fail, [&ctx](const ChatResult& d) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); }, saved);
     if (!fail.empty()) return end(fail);
     if (!p.cannot.empty()) return end(p.cannot.size() > 300 ? std::string("그건 묶음으로 만들 수 없어.") : p.cannot);
     if (p.error) return end("무슨 말인지 몰라서 묶음을 만들지 않았어. 다르게 말해 줘.");
@@ -1564,6 +1582,7 @@ inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, con
     if (bundles::reserved(p.name)) return end(say::eun(p.name) + " 이미 있는 명령과 겹쳐서 묶음 이름으로 받지 않아. 다른 이름으로 말해 줘.");
     bundles::Bundle b{p.name, {}};
     for (bundles::Item it : p.items) {  // 지금 할 수 있는지 미리 본다. 대상은 사용자가 친 것만
+        if (it.kind == "open.url") if (const auto s = ctx.places.find(it.target)) { it.target = s->name; b.items.push_back(it); continue; }  // 저장한 화면(#144 §4)
         const pc::Action a = pc::actionOf(itemAction(it.kind));
         if (it.kind == "timer") { if (!ctx.waitPc) return end("이 실행에서는 타이머를 쓸 수 없어서 만들지 않았어."); b.items.push_back(it); continue; }
         if (!ctx.tasks.supports(a)) return end(say::eun(pc::actionName(a)) + " 이 PC에서 아직 못 해서 만들지 않았어.");
@@ -1617,7 +1636,9 @@ inline ChatResult bundleGo(ChatProvider& provider, CommandContext& ctx, unsigned
             const bool sound = it.kind == "volume", light = it.kind == "brightness";
             if (sound && act.volBefore < 0 && w->volume) act.volBefore = w->volume();
             if (light && act.lightBefore < 0 && w->brightness) act.lightBefore = w->brightness();
-            const pc::Task t = ctx.tasks.propose(itemAction(it.kind), it.target, input, false, false, true, true);
+            const std::string page = it.kind == "open.url" ? savedUrl(ctx, it.target, why) : std::string();  // 저장한 화면이면 그 주소. 실행할 때마다 안전 판정을 거친다
+            if (!why.empty()) { missed.push_back(it.target); lines.push_back("✗ " + itemText(it) + " — " + why); continue; }
+            const pc::Task t = ctx.tasks.propose(itemAction(it.kind), page.empty() ? it.target : page, page.empty() ? input : page, false, false, true, true);
             if (t.status == pc::Status::Pending) { ctx.tasks.cancel(t.id); why = "확인이 필요해져서 하지 않았어."; }
             else { ok = t.status == pc::Status::Succeeded; why = t.why.substr(0, t.why.find('\n')); }
             if (ok && sound && w->volume) act.volSet = w->volume();
@@ -1652,6 +1673,8 @@ inline ChatResult bundleStart(ChatProvider& provider, CommandContext& ctx, unsig
             const pc::Found open = ctx.tasks.look(pc::Action::Focus, it.target);
             if (open.fail == pc::Failure::NoPermission) why = "관리자 권한으로 실행 중인 창이라 옮길 수 없어.";
             else if (open.fail != pc::Failure::None || open.items.empty()) { const pc::Found f = ctx.tasks.look(pc::Action::Launch, it.target); if (f.fail != pc::Failure::None || f.items.empty()) why = f.why.empty() ? "앱을 찾지 못했어." : f.why.substr(0, f.why.find('\n')); }
+        } else if (it.kind == "open.url") {
+            if (savedUrl(ctx, it.target, why).empty() && why.empty() && files::normalUrl(it.target).empty()) why = "저장한 화면을 찾지 못했어.";
         } else if (it.kind == "open.folder" || it.kind == "open.file") {
             const pc::Found f = ctx.tasks.look(pc::actionOf(it.kind), it.target);
             if (f.fail != pc::Failure::None || f.items.empty()) why = f.why.empty() ? "찾지 못했어." : f.why.substr(0, f.why.find('\n'));
@@ -1851,4 +1874,275 @@ inline std::optional<ChatResult> tidyAfter(ChatProvider& provider, CommandContex
     pc::Task g = ctx.tasks.hold("정리 빼고 하기", "", {pc::Target{std::to_string(lines.size()) + "개 빼고 정리", "", "", 0, 0}}, pressed);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tidyAsk = CommandContext::TidyAsk{g.id, CommandContext::TidyAsk::Skip, a->scan, a->words, bad}; }
     return tell(provider, ctx, ticket, pressed, std::to_string(a->scan.files.size() - a->skip.size()) + "개 중 " + std::to_string(lines.size()) + "개는 지금 옮길 수 없어. 빼고 할까? 아직 아무것도 옮기지 않았어.", pc::resultText(g) + tidyList(lines, "못 옮길 파일"), "못 옮길 파일 " + std::to_string(lines.size()) + "개\n" + pc::resultText(g), pendingJson(g), true);
+}
+
+// ---- 말한 화면을 기본 브라우저로 열어 주기(Issue #144 v17 §3~§5) ----
+// 모델은 부탁마다 최대 2회: 부탁 나누기 1회, 주소 목록에 없을 때만 웹 검색 1회. 저장한 이름과 사이트 이름만 말한 것은 0회다.
+// 앱은 사이트의 화면을 받지도 읽지도 않는다. 여는 것은 있던 주소 열기(open.url)이고, 한 부탁에 한 화면만 연다.
+struct PlaceEnv {
+    std::function<bool(const std::string&)> local;  // 이 PC에 그 이름의 앱·창·파일·폴더가 있는가(있으면 넘긴다)
+    std::function<bool(const std::string&)> inner;  // 이름을 풀면 이 PC·내부망인가
+    std::function<void(const ChatResult&)> got;     // 모델 답의 토큰을 센다
+};
+// 모델 한 번. 연결이 안 되거나 한도에 걸리면 빈 값이고 why 에 까닭을 적는다
+inline std::optional<ChatResult> placeCall(frame::Job& job, places::Choice& c, const PlaceEnv& env, const std::string& line, const std::function<ChatResult()>& fn, std::string& why) {
+    job.show(line);
+    ChatResult d;
+    try {
+        const auto r = job.call(fn);
+        if (!r) { why = job.over(); return std::nullopt; }
+        d = *r;
+    } catch (const std::exception&) { d = {false, "주소를 정하는 중 오류가 났어."}; }
+    ++c.calls;
+    if (!d.ok) { why = d.text == kNoWebSearch ? std::string() : std::string("연결에 문제가 생겼어."); if (d.text == kNoWebSearch) --c.calls; return std::nullopt; }
+    if (env.got) env.got(d);
+    return d;
+}
+// 사이트가 정해진 뒤: 주소 목록 → 웹 검색 → 첫 화면(§3-1의 2). site 가 비면 목록에 없는 곳이고 이름은 c.q.name 이다
+inline places::Choice placeFor(ChatProvider& provider, frame::Job& job, places::Store& store, const std::optional<places::Site>& site, places::Choice c, const PlaceEnv& env, const std::string& service = {}) {
+    using places::Choice;
+    const places::Split& q = c.q;
+    c.site = site ? site->name : q.name;
+    auto home = [&](const std::string& said) { c.way = Choice::Home; c.url = site->home; c.row.clear(); c.said = said + (q.then.empty() || q.then == "고르기" ? "" : places::tail(q)); return c; };
+    const bool empty = q.word.empty() && q.list.empty() && q.order.empty();
+    const std::string first = c.site + " 첫 화면을 열었어.", more = first + " 찾을 말이나 게시판 이름을 같이 말하면 그 화면을 열게.";
+    auto listed = [&]() -> std::optional<Choice> {  // 주소 목록에서 정한다. 맞는 줄이 없으면 빈 값
+        const places::Row* r = places::choose(*site, q);
+        if (r && std::string(r->list) != places::kHome) {
+            if (store.isOff(r->url)) return home("전에 주소가 틀렸다고 해서 " + first);
+            c.url = places::fill(*r, q.word); c.row = r->url;
+            if (!c.url.empty() && places::refusal(c.url).empty()) { c.way = Choice::Listed; c.said = places::saidRow(c.site, *r, q); return c; }
+            return home(more);  // 찾을 말에 글자가 없거나 그 사이트의 글자 방식으로 적을 수 없다
+        }
+        if (r || empty) return home(more);
+        return std::nullopt;
+    };
+    if (site && service.empty()) if (const auto l = listed()) return *l;
+    const std::string where = service.empty() ? c.site : c.site + " " + service;  // "네이버 지도"처럼 그 안의 다른 서비스
+    std::string why;
+    const std::string ask = places::findAsk(where, q);
+    const std::optional<ChatResult> d = placeCall(job, c, env, "주소를 찾는 중이야", [&provider, ask] { return provider.find(places::kFindNote, ask); }, why);
+    if (d) {
+        const places::Look l = places::parseFind(d->text);
+        c.look = l.verdict + ", 답한 주소 " + std::to_string(l.urls.size()) + ", 검색 주소 " + std::to_string(d->sources.size());
+        if (l.verdict == "막음") { c.way = Choice::Blocked; c.said = say::eun(c.site) + " 가지 않기로 한 종류의 곳으로 보여서 열지 않았어."; return c; }
+        c.url = places::found(l, d->sources, site ? site->domains : std::vector<std::string>{});
+        if (!c.url.empty()) {
+            if (const std::string no = places::refusal(c.url, env.inner); !no.empty()) { c.way = Choice::Blocked; c.said = no + " 그래서 열지 않았어."; return c; }
+            if (!site && l.verdict != "괜찮음") { c.way = Choice::Blocked; c.said = "어떤 곳인지 확실하지 않아서 열지 않았어."; return c; }
+            c.said = where + "에서 찾은 주소를 열었어. 맞는 화면인지는 확인하지 못했어." + places::tail(q);
+            const std::optional<bool> before = site ? std::optional<bool>(true) : store.answer(places::hostOf(c.url));
+            if (before && !*before) { c.way = Choice::Blocked; c.said = "전에 열지 않겠다고 한 곳이라 열지 않았어. `." + c.site + " 허락해 줘`라고 하면 다음에 다시 물을게."; return c; }
+            c.way = before ? Choice::Web : Choice::Consent;
+            return c;
+        }
+    }
+    if (site && !service.empty()) if (const auto l = listed()) return *l;  // 못 찾으면 그 사이트의 검색 화면
+    if (site) return home("말한 화면의 주소를 못 찾아서 " + first + " 나머지는 직접 골라 줘.");
+    c.way = d || why.empty() ? Choice::NotFound : Choice::Broken;
+    c.said = d ? "주소를 못 찾았어. 아무것도 열지 않았어." : why.empty() ? "목록에 없는 사이트의 주소는 ChatGPT 연결에서만 찾을 수 있어. 아무것도 열지 않았어." : why + " 아무것도 열지 않았어.";
+    return c;
+}
+// `.` 명령 하나의 결정. 열지 않는다. 제품(placeCommand)과 시험 도구(--open-eval-run)가 같은 함수를 쓴다
+inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, places::Store& store, const std::string& body, const PlaceEnv& env) {
+    using places::Choice; using places::Route;
+    Choice c;
+    if (const auto s = store.find(places::opened(body))) {  // 저장한 이름이 먼저다(모델 0회). 저장한 화면도 안전 판정을 거친다
+        c.site = s->name; c.url = s->url;
+        const std::string no = places::refusal(s->url, env.inner);
+        c.way = no.empty() ? Choice::Saved : Choice::Blocked;
+        c.said = no.empty() ? "'" + s->name + "' 화면을 열었어." : no + " 그래서 '" + s->name + "' 화면을 열지 않았어.";
+        return c;
+    }
+    const Route r = places::route(body);
+    if (r.kind == Route::Home) { c = placeFor(provider, job, store, places::siteNamed(r.name), c, env); c.said = r.name + " 첫 화면을 열었어."; return c; }
+    if (r.kind != Route::Ask || (!r.sure && env.local && env.local(r.name))) return c;
+    std::string why;
+    const std::string note = places::splitNote();
+    const std::optional<ChatResult> d = placeCall(job, c, env, "무슨 화면인지 정하는 중이야", [&provider, note, body] { return provider.decide(note, body); }, why);
+    if (!d) { c.way = Choice::Broken; c.said = (why.empty() ? std::string("연결에 문제가 생겼어.") : why) + " 아무것도 열지 않았어."; return c; }
+    c.q = places::parseSplit(d->text);
+    if (c.q.error) { c.way = Choice::Unclear; c.said = "무슨 화면인지 잘 모르겠어. 사이트 이름과 찾을 말을 다시 말해 줘. 아무것도 열지 않았어."; return c; }
+    const auto called = places::siteIn(body);
+    std::optional<places::Site> site = places::siteNamed(c.q.name);
+    if (!site && called) {
+        const std::string alias = pc::lowerAscii(called->alias), said = pc::lowerAscii(c.q.name);
+        if (said.empty()) site = places::siteNamed(called->alias);
+        else if (said.rfind(alias + " ", 0) == 0) {  // "○○ 자유게시판"을 통째로 사이트 칸에 적었다: 뒤의 말은 목록 이름이다
+            site = places::siteNamed(called->alias);
+            if (c.q.list.empty()) c.q.list = dot::trim(c.q.name.substr(alias.size()));
+        }
+    }
+    if (!site && places::norm(body).find(places::norm(c.q.name)) == std::string::npos) c.q.name.clear();  // 부탁에 없는 이름은 쓰지 않는다
+    if (!site) {
+        std::string kind = places::neverKind(body);
+        if (kind.empty()) kind = c.q.never;
+        if (!kind.empty()) { c.way = Choice::Blocked; c.said = "그런 곳은 가지 않아서 열지 않았어."; return c; }
+        if (c.q.kind == "아님") return c;
+        if (c.q.name.empty()) {
+            if (c.q.suggest.empty()) return c;  // 권할 곳이 없으면 전처럼 넘긴다
+            c.way = Choice::Suggest; c.suggest = c.q.suggest;
+            std::string names; for (const auto& n : c.suggest) names += (names.empty() ? "" : ", ") + n;
+            c.said = "어느 사이트에서 볼까? " + say::eun(names) + " 어때? 아직 아무것도 열지 않았어.";
+            return c;
+        }
+    } else if (c.q.kind == "아님") return c;
+    return placeFor(provider, job, store, site, c, env, site ? places::service(body, *site) : std::string());
+}
+// 저장한 이름을 주소로 바꾸고 안전 판정까지 한다(묶음에서 쓴다). 저장한 이름이 아니면 빈 글이고 why 도 비어 있다
+inline std::string savedUrl(CommandContext& ctx, const std::string& name, std::string& why) {
+    const auto s = ctx.places.find(name);
+    if (!s) return {};
+    why = places::refusal(s->url, ctx.placePc ? ctx.placePc->inner : std::function<bool(const std::string&)>());
+    return why.empty() ? s->url : std::string();
+}
+inline std::string placeRo(const std::string& name) { const int f = say::finalSound(name); return "'" + name + "'" + (f && f != 8 ? "으로" : "로"); }
+// 결정한 주소를 연다. 못 열었으면 까닭을 돌려준다
+inline std::string openPlace(CommandContext& ctx, const places::Choice& c) {
+    ctx.work()->show("화면을 여는 중이야");
+    const pc::Task t = ctx.tasks.propose("open.url", c.url, c.url, false, false, true, true);
+    if (t.status == pc::Status::Pending) { ctx.tasks.cancel(t.id); return "확인이 필요해져서 열지 않았어."; }
+    if (t.status != pc::Status::Succeeded) return "브라우저를 열지 못했어. " + t.why.substr(0, t.why.find('\n'));
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    ctx.placeLast = {c.site, c.url, c.row};
+    return {};
+}
+inline PlaceEnv placeEnv(CommandContext& ctx) {
+    PlaceEnv e;
+    e.inner = ctx.placePc->inner;
+    e.got = [&ctx](const ChatResult& d) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); };
+    e.local = [&ctx](const std::string& name) {
+        for (const pc::Action a : {pc::Action::Launch, pc::Action::Focus, pc::Action::OpenFile, pc::Action::OpenFolder}) {
+            const pc::Found f = ctx.tasks.look(a, name);
+            if (f.fail != pc::Failure::NoTarget && f.fail != pc::Failure::Unsupported) return true;
+        }
+        return false;
+    };
+    return e;
+}
+// 결정한 것을 하고 말한다: 열거나, 처음 가는 곳이면 묻거나, 사이트를 권한다
+inline ChatResult placeDo(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const places::Choice& c, bool after) {
+    using places::Choice;
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.placeWay = c.way; ctx.placeLook = c.look; }
+    auto hold = [&](const std::string& name, std::vector<pc::Target> choices, const std::string& said) {
+        const pc::Task g = ctx.tasks.hold(name, "", std::move(choices), asked);
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.placeAsk = CommandContext::PlaceAsk{g.id, c, {}, {}}; }
+        return tell(provider, ctx, ticket, asked, said, pc::resultText(g), {}, pendingJson(g), after);
+    };
+    if (places::opens(c.way)) {
+        const std::string why = openPlace(ctx, c);
+        return tell(provider, ctx, ticket, asked, why.empty() ? c.said : why, "주소: " + c.url, "길: " + std::string(places::wayName(c.way)), {}, after);
+    }
+    if (c.way == Choice::Consent) return hold("처음 가는 사이트", {pc::Target{c.site + " 열기", c.url, "", 0, 0}}, say::eun(c.site) + " 처음 여는 곳이야. 아래 주소를 보고, 맞으면 눌러 줘. 여기 열까?");
+    if (c.way == Choice::Suggest) { std::vector<pc::Target> v; for (const auto& n : c.suggest) v.push_back({n, "", "", 0, 0}); return hold("사이트 고르기", v, c.said); }
+    return tell(provider, ctx, ticket, asked, c.said, {}, {}, {}, after);
+}
+// `.` 명령에서 이 기능의 말이면 답하고, 아니면 빈 값(전처럼 넘긴다). calls 는 그사이 쓴 모델 호출이다
+inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls) {
+    using places::Route;
+    const std::string asked = "." + body;
+    auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, asked, said, shown); };
+    const Route r = places::route(body);
+    const std::string broken = ctx.places.problem();
+    if (r.kind == Route::Save || r.kind == Route::List || r.kind == Route::Delete || r.kind == Route::Wrong || r.kind == Route::On || r.kind == Route::Allowed || r.kind == Route::Forget) {
+        CommandContext::PlaceLast last;
+        { std::lock_guard<std::mutex> lk(ctx.mu); last = ctx.placeLast; }
+        const places::Data d = ctx.places.all();
+        if (r.kind == Route::Save) {
+            const std::string typed = places::urlIn(body), url = typed.empty() ? last.url : typed;
+            if (!r.sure && url.empty()) return std::nullopt;
+            if (!broken.empty()) return end(broken);
+            if (url.empty()) return end("어느 화면인지 모르겠어. 저장할 화면의 주소를 같이 알려 줘. 예: `.https://example.com 을 매일 보는 웹툰으로 저장해 줘`");
+            if (const std::string bad = places::badName(r.name); !bad.empty()) return end(bad);
+            if (ctx.bundles.find(r.name)) return end("같은 이름의 묶음이 있어. 다른 이름으로 말해 줘.");
+            if (url.size() > places::kMaxUrlBytes) return end("주소가 너무 길어서 저장하지 않았어.");
+            if (const std::string no = places::refusal(url, ctx.placePc->inner); !no.empty()) return end(no + " 그래서 저장하지 않았어.");
+            const bool replace = ctx.places.find(r.name).has_value();
+            const std::string clean = files::normalUrl(url);
+            const pc::Task g = ctx.tasks.hold("화면 저장 승인", replace ? "같은 이름으로 저장한 화면을 이 주소로 바꿔." : "", {pc::Target{"'" + r.name + "' " + (replace ? "바꿔 저장" : "저장"), clean, "", 0, 0}}, asked);
+            { std::lock_guard<std::mutex> lk(ctx.mu); ctx.placeAsk = CommandContext::PlaceAsk{g.id, {}, r.name, clean}; }
+            return tell(provider, ctx, ticket, asked, (typed.empty() ? "방금 내가 연 주소를 " : "그 주소를 ") + placeRo(r.name) + " 저장할까? 아래에서 이름과 주소를 보고 눌러 줘." + (typed.empty() ? " 브라우저에서 다른 화면으로 옮겼으면 그 주소를 같이 알려 줘." : ""), pc::resultText(g), {}, pendingJson(g));
+        }
+        if (r.kind == Route::Delete) {
+            if (!r.sure && !ctx.places.find(r.name)) return std::nullopt;
+            const std::string k = places::key(r.name);
+            const std::string why = ctx.places.change([&](places::Data& x) -> std::string {
+                const auto at = std::find_if(x.saved.begin(), x.saved.end(), [&](const places::Saved& s) { return places::key(s.name) == k; });
+                if (k.empty() || at == x.saved.end()) return "그 이름으로 저장한 화면이 없어. `.저장한 화면`으로 이름을 볼 수 있어.";
+                x.saved.erase(at); return {};
+            });
+            return end(why.empty() ? "저장한 화면 '" + r.name + "'" + (say::finalSound(r.name) ? "을" : "를") + " 지웠어." : why);
+        }
+        if (!broken.empty()) return end(broken);
+        if (r.kind == Route::List) {
+            if (d.saved.empty()) return end("저장한 화면이 없어.", "예: 화면을 연 뒤 `.매일 보는 웹툰으로 저장해 줘`");
+            std::string shown = "저장한 화면 " + std::to_string(d.saved.size()) + "개:";
+            for (const auto& s : d.saved) shown += "\n· " + s.name + " — " + s.url;
+            return end("저장한 화면이 " + std::to_string(d.saved.size()) + "개야. 목록은 아래에 적었어.", shown + "\n열기: `." + d.saved[0].name + " 열어 줘`, 지우기: `." + d.saved[0].name + " 지워 줘`");
+        }
+        if (r.kind == Route::Allowed) {
+            if (d.answers.empty()) return end("처음 여는 곳이라 물어본 사이트가 아직 없어.");
+            std::string shown;
+            for (const auto& a : d.answers) shown += (shown.empty() ? "" : "\n") + std::string("· ") + a.name + " (" + a.host + ") — " + (a.yes ? "열어도 됨" : "열지 않음");
+            return end("물어본 사이트가 " + std::to_string(d.answers.size()) + "곳이야. 목록은 아래에 적었어.", shown + "\n취소: `." + d.answers[0].name + " 허락 취소해 줘`");
+        }
+        if (r.kind == Route::Forget) {
+            const std::string k = places::norm(r.name);
+            const std::string why = ctx.places.change([&](places::Data& x) -> std::string {
+                const size_t n = x.answers.size();
+                x.answers.erase(std::remove_if(x.answers.begin(), x.answers.end(), [&](const places::Answer& a) { return places::norm(a.name) == k || places::norm(a.host) == k; }), x.answers.end());
+                return x.answers.size() == n ? "그 이름으로 기억한 사이트가 없어. `.허락한 사이트`로 볼 수 있어." : "";
+            });
+            return end(why.empty() ? r.name + "의 대답을 지웠어. 다음에 열 때 다시 물을게." : why);
+        }
+        if (r.kind == Route::Wrong) {
+            if (last.url.empty()) return end("방금 내가 연 화면이 없어서 끌 주소가 없어.");
+            if (last.row.empty()) return end("방금 연 건 주소 목록에 있는 게 아니라서 끌 줄이 없어. 맞는 주소를 알고 있으면 이름을 붙여 저장해 줘.");
+            const std::string why = ctx.places.change([&](places::Data& x) -> std::string { if (std::find(x.off.begin(), x.off.end(), last.row) == x.off.end()) x.off.push_back(last.row); return {}; });
+            return end(why.empty() ? "알겠어. 그 주소는 끄고, 다음부터 " + last.site + " 첫 화면을 열게. 다시 켜려면 `." + last.site + " 주소 다시 켜 줘`라고 해." : why);
+        }
+        const auto site = places::siteNamed(r.name);  // 다시 켜기
+        if (!site) return end("어느 사이트의 주소를 다시 켤지 같이 말해 줘. 예: `.에누리 주소 다시 켜 줘`");
+        size_t on = 0;
+        const std::string why = ctx.places.change([&](places::Data& x) -> std::string {
+            for (const places::Row* row : site->rows) { const auto e = std::remove(x.off.begin(), x.off.end(), std::string(row->url)); on += static_cast<size_t>(x.off.end() - e); x.off.erase(e, x.off.end()); }
+            return {};
+        });
+        return end(!why.empty() ? why : on ? site->name + "의 꺼 둔 주소를 다시 켰어." : site->name + "에는 꺼 둔 주소가 없어.");
+    }
+    const places::Choice c = decidePlace(provider, *ctx.work(), ctx.places, body, placeEnv(ctx));
+    calls = c.calls;
+    if (c.way == places::Choice::Pass) return std::nullopt;
+    if (!broken.empty()) return end(broken);  // 끈 줄과 대답을 읽지 못하면 열지 않는다
+    return placeDo(provider, ctx, ticket, asked, c, false);
+}
+inline std::optional<ChatResult> placeAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    using places::Choice;
+    std::optional<CommandContext::PlaceAsk> a;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (!ctx.placeAsk || ctx.placeAsk->gate != t.id || t.already || t.status == pc::Status::Pending) return std::nullopt;
+        a.swap(ctx.placeAsk);
+    }
+    const unsigned ticket = ctx.dub.cancel();
+    const char* pressed = t.status == pc::Status::Cancelled ? kCancelled : kPressed;
+    auto end = [&](const std::string& said) { return tell(provider, ctx, ticket, pressed, said, pc::resultText(t), {}, {}, true); };
+    if (t.status != pc::Status::Succeeded) {
+        if (t.status == pc::Status::Cancelled && a->c.way == Choice::Consent && ctx.places.remember(places::hostOf(a->c.url), a->c.site, false).empty())
+            return end("알겠어, 열지 않았어. 다음에도 열지 않을게. 마음이 바뀌면 `." + a->c.site + " 허락해 줘`라고 해.");
+        return end(t.status == pc::Status::Expired ? "승인 시간이 지나서 아무것도 하지 않았어." : "알겠어, 아무것도 하지 않았어.");
+    }
+    if (!a->name.empty()) {
+        const std::string why = ctx.places.save(a->name, a->url);
+        return end(why.empty() ? placeRo(a->name) + " 저장했어. 이제 `." + a->name + " 열어 줘`라고 하면 열게." : why);
+    }
+    if (a->c.way == Choice::Suggest) {
+        a->c.q.name = t.target.label;
+        return placeDo(provider, ctx, ticket, pressed, placeFor(provider, *ctx.work(), ctx.places, places::siteNamed(t.target.label), a->c, placeEnv(ctx)), true);
+    }
+    if (const std::string no = places::refusal(a->c.url, ctx.placePc->inner); !no.empty()) return end(no + " 그래서 열지 않았어.");
+    const std::string kept = ctx.places.remember(places::hostOf(a->c.url), a->c.site, true);
+    a->c.way = Choice::Web;
+    if (!kept.empty()) a->c.said += " 대답은 기억하지 못했어. " + kept;
+    return placeDo(provider, ctx, ticket, pressed, a->c, true);
 }

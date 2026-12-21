@@ -208,6 +208,8 @@ struct ChatProvider {
     virtual ChatResult replyScreen(const std::string&, const std::string&) { return {false, "이 연결에서는 창 읽기를 쓸 수 없어."}; }
     // 웹 검색 한 번(인격·기억·맥락 없음). 성공이면 text 는 검색 결과 요약, sources·queries 는 출처와 검색어다. 기본은 검색을 지원하지 않는다(Ollama).
     virtual ChatResult search(const std::string&) { return {false, kNoWebSearch}; }
+    // 웹 검색으로 화면 주소 찾기 한 번(Issue #144 §3-1). note 는 places::kFindNote, input 은 사이트 이름과 찾을 말뿐이다. 성공이면 text 는 모델이 낸 그대로, sources 는 검색 결과의 주소다.
+    virtual ChatResult find(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
     // 웹 결과가 든 대화 호출 한 번. replyScreen 과 같고 표시만 웹 자료다.
     virtual ChatResult replyWeb(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
     // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 없이 note(개발자 지시)만 붙인 대화 호출 한 번. 화면·웹 자료와 도구는 붙이지 않는다.

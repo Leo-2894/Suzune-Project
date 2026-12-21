@@ -714,6 +714,15 @@ public:
         SecureZeroMemory(raw.data(), raw.size());
         return r;
     }
+    // 화면 주소 찾기(Issue #144 §3-1): 웹 검색 도구를 붙인 요청 한 번. 인격·기억·맥락은 넣지 않는다. 검색 결과의 주소 목록을 함께 받고(include) 자르지 않는다. 답의 주소가 그 안에 있는지 앱이 견준다
+    ChatResult find(const std::string& note, const std::string& input) override {
+        std::string raw;
+        ChatResult r = call(note, "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],\"include\":[\"web_search_call.action.sources\"],", &raw);
+        if (!r.ok) return r;
+        r.sources = searchSources(raw); r.queries = searchQueries(raw);
+        SecureZeroMemory(raw.data(), raw.size());
+        return r;
+    }
     // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 자리 없이 note 를 개발자 지시로 넣는다. 맥락에는 (지시, 답) 쌍으로 남아 사용자가 답하면 이어진다
     ChatResult talk(const std::string& note) override {
         ChatResult r = send(note, {}, std::string(), false, true);

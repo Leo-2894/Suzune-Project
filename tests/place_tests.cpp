@@ -1,0 +1,296 @@
+// 말한 화면을 기본 브라우저로 열어 주기(Issue #144 v17 순서 1). 흉내 낸 실행기·모델·이름 풀이만 쓴다. 브라우저를 열지 않고 사이트에 연결하지 않는다.
+// 목록에 없는 사이트와 막는 주소는 모두 지어낸 것(*.example)이다. 가지 않을 곳의 실제 이름·주소는 쓰지 않는다.
+#include "../src/placewin.hpp"  // winsock2.h 가 windows.h 보다 먼저다
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include "../src/commands.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL place_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
+using namespace places;
+static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
+
+// 실행기 흉내. 연 주소를 적기만 한다. apps 에 있는 이름만 이 PC에 있다. 앱 이름은 지어낸 것이다
+struct Desk : pc::Executor {
+    std::vector<std::string> opened, ran; std::set<std::string> apps; bool broken = false;
+    bool supports(pc::Action a) const override { using pc::Action; return a == Action::Focus || a == Action::Launch || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::VolumeSet; }
+    pc::Found find(pc::Action a, const std::string& w) override {
+        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(w); return u.empty() ? pc::Found{pc::Failure::Unsupported, "http·https 주소만 열어.", {}} : pc::Found{pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
+        if (a == pc::Action::VolumeSet) return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
+        if (a == pc::Action::Launch) for (const auto& x : apps) if (w == x) return {pc::Failure::None, "", {{x, "D:\\" + x, "", 0, 0}}};
+        return {pc::Failure::NoTarget, "그런 대상을 찾지 못했어.", {}};
+    }
+    pc::Done run(pc::Action a, const pc::Target& t) override {
+        if (broken) return {pc::Failure::ExecFailed, "기본 브라우저가 없어."};
+        if (a == pc::Action::OpenUrl) opened.push_back(t.path); else ran.push_back(t.label);
+        return {pc::Failure::None, "열었어"};
+    }
+};
+struct Model : ChatProvider {
+    std::vector<std::string> plans; std::string answer; std::vector<std::string> sources; bool web = true;
+    int decides = 0, finds = 0; std::string note, sent, asked;
+    ChatResult reply(const std::string&) override { return {true, "응."}; }
+    ChatResult decide(const std::string& n, const std::string& in) override { note = n; sent = in; const std::string p = plans.empty() ? "none|x" : plans[(std::min)(static_cast<size_t>(decides), plans.size() - 1)]; ++decides; return {true, p}; }
+    ChatResult find(const std::string&, const std::string& in) override { if (!web) return {false, kNoWebSearch}; asked = in; ++finds; ChatResult r{true, answer}; r.sources = sources; return r; }
+    void addContext(const std::string&, const std::string&) override {}
+    void noteContext(const std::string&) override {}
+};
+struct Pc {
+    CommandContext ctx; Model model; std::shared_ptr<Desk> desk = std::make_shared<Desk>();
+    explicit Pc(const std::filesystem::path& file = {}) {
+        ctx.tasks.use(desk);
+        auto p = std::make_shared<CommandContext::PlacePc>(); p->inner = [](const std::string& h) { return h == "inside.example"; }; ctx.placePc = p;
+        auto b = std::make_shared<CommandContext::BundlePc>(); ctx.bundlePc = b;
+        if (!file.empty()) ctx.places.useFile(file);
+    }
+    ChatResult say(const std::string& in, std::vector<std::string> plans = {}, const std::string& answer = {}, std::vector<std::string> sources = {}) {
+        model.plans = std::move(plans); model.answer = answer; model.sources = std::move(sources); model.decides = model.finds = 0;
+        return handleInput(model, ctx, in, VoiceNote{});
+    }
+    static long long id(const ChatResult& r) { return std::stoll(r.taskJson.substr(r.taskJson.find("\"id\":") + 5)); }
+    ChatResult approve(const ChatResult& r, size_t pick = 0) { return afterApproval(model, ctx, ctx.tasks.approve(id(r), pick)); }
+    ChatResult cancel(const ChatResult& r) { return afterApproval(model, ctx, ctx.tasks.cancel(id(r))); }
+    std::string last() { return desk->opened.empty() ? std::string() : desk->opened.back(); }
+};
+static std::string cells(const std::string& site, const std::string& word, const std::string& list = "-", const std::string& order = "-", const std::string& then = "-", const std::string& never = "-", const std::string& suggest = "-") {
+    return "종류: 화면\n사이트: " + site + "\n찾을 말: " + word + "\n목록: " + list + "\n순서: " + order + "\n뒤에 할 일: " + then + "\n막을 곳: " + never + "\n권할 곳: " + suggest;
+}
+static std::string found(const std::string& url, const std::string& verdict = "괜찮음") { return "판정: " + verdict + "\n종류: -\n주소: " + url + "\n다음 주소: -"; }
+static std::string urlOf(const char* site, const Split& q) { const auto s = siteNamed(site); const Row* r = s ? choose(*s, q) : nullptr; return r ? fill(*r, q.word) : "없음"; }
+static Split cut(const std::string& word, const std::string& list = "", const std::string& order = "") { Split q; q.kind = "화면"; q.word = word; q.list = list; q.order = order; return q; }
+
+static void table() {
+    // 주소 목록: 30곳까지, 모두 https 이고 안전 판정을 지난다. 찾을 말 자리는 검색과 문서에만 있다
+    std::set<std::string> sites;
+    for (const Row& r : rows()) {
+        sites.insert(r.sites);
+        const bool slot = std::string(r.url).find(kSlot) != std::string::npos;
+        CHECK(slot == !(plainList(r) || std::string(r.list) == kHome));
+        CHECK(refusal(fill(r, "가 나")).empty() && std::string(r.url).rfind("https://", 0) == 0);
+        CHECK(siteNamed(firstName(r.sites)) && !siteNamed(firstName(r.sites))->home.empty());
+    }
+    CHECK(sites.size() <= 30);
+    // 0-3b 에서 샌 것: 모델이 목록 이름 칸 없이 순위를 순서 칸에, 막연한 말을 찾을 말 칸에 적었다. 순위 목록이 있는 사이트면 그 줄이어야 한다(웹 검색으로 새지 않는다)
+    CHECK(urlOf("티빙", cut("프로그램", "", "인기")) == "https://www.tving.com/");
+    CHECK(urlOf("티빙", cut("", "순위")) == "https://www.tving.com/" && urlOf("티빙", cut("인기 프로그램")) == "https://www.tving.com/" && urlOf("티빙", cut("", "인기 순위", "인기")) == "https://www.tving.com/");
+    // 게시판·분류 이름은 어느 칸에 있어도, 뒤에 게시판·면·기사 같은 말이 붙어도 같은 줄이다
+    const std::string park = "https://www.clien.net/service/board/park";
+    CHECK(urlOf("클리앙", cut("", "모두의공원")) == park && urlOf("클리앙", cut("모두의공원")) == park && urlOf("클리앙", cut("", "모두의 공원 게시판")) == park && urlOf("클리앙", cut("글", "모공", "최신")) == park);
+    CHECK(urlOf("동아일보", cut("", "경제")) == "https://www.donga.com/news/Economy" && urlOf("동아일보", cut("기사", "경제 뉴스", "최신")) == "https://www.donga.com/news/Economy");
+    CHECK(urlOf("SBS", cut("뉴스", "", "최신")) == "https://news.sbs.co.kr/news/newsflash.do" && urlOf("이케아", cut("책장")) == "https://www.ikea.com/kr/ko/cat/bookcases-10382/");
+    // 싼 것·최신은 그 주소가 있으면 그것으로, 없으면 검색 화면으로
+    CHECK(urlOf("다나와", cut("우산", "", "싼 것")) == "https://search.danawa.com/dsearch.php?query=%EC%9A%B0%EC%82%B0&sort=priceASC");
+    CHECK(urlOf("에누리", cut("우산", "", "싼 것")) == "https://price.enuri.com/search?keyword=%EC%9A%B0%EC%82%B0");
+    CHECK(urlOf("만개의레시피", cut("두부", "", "최신")) == "https://www.10000recipe.com/recipe/list.html?q=%EB%91%90%EB%B6%80&order=date");
+    // 글자 방식: 뽐뿌는 EUC-KR
+    CHECK(urlOf("뽐뿌", cut("우산")) == "https://www.ppomppu.co.kr/zboard/zboard.php?id=ppomppu&search_type=subject&keyword=%BF%EC%BB%EA");
+    CHECK(urlOf("위키백과", cut("세종대왕")) == "https://ko.wikipedia.org/wiki/%EC%84%B8%EC%A2%85%EB%8C%80%EC%99%95");
+    // 모르는 목록 이름은 목록 줄이 아니다(그때만 웹 검색). 찾을 말도 목록도 없으면 첫 화면
+    CHECK(urlOf("클리앙", cut("", "새로운소식")) == "없음" && urlOf("클리앙", cut("")) == "https://www.clien.net/service/");
+    // 사이트 이름: 조사만 붙을 수 있다. 이름을 품은 다른 이름은 그 사이트가 아니다
+    CHECK(siteIn("에누리에서 우산 찾아 줘") && siteIn("SBS 뉴스 속보 열어 줘")->alias == "SBS 뉴스" && siteIn("네이버쇼핑에서 우산 찾아 줘")->alias == "네이버 쇼핑" && siteIn("ikea 의자 보여 줘"));
+    CHECK(!siteIn("쿠팡플레이에서 영화 보여 줘") && !siteIn("숲 사진 보여 줘") && siteIn("숲에서 게임 방송 보여 줘") && !siteIn("다나와서 놀자"));
+}
+
+static void safety() {
+    // 찾을 말로 주소의 사이트나 다른 자리를 바꾸지 못한다(O-05)
+    for (const char* w : {"a&tabId=x#y", "../../evil", "@evil.example/", "x://evil.example", "우산?url=https://evil.example", "%2F%2Fevil.example", "a\r\nHost: evil", "'><script>", "\\\\evil", "..;/x"})
+        for (const Row& r : rows()) if (std::string(r.url).find(kSlot) != std::string::npos) {
+            const std::string u = fill(r, w), t = r.url; if (u.empty()) continue;
+            CHECK(hostOf(u) == hostOf(t) && std::count(u.begin(), u.end(), '&') == std::count(t.begin(), t.end(), '&') && std::count(u.begin(), u.end(), '/') == std::count(t.begin(), t.end(), '/') && std::count(u.begin(), u.end(), '#') == 0);
+        }
+    CHECK(fill(rows()[0], "?!/..").empty() && fill(rows()[0], "").empty());
+    // 막는 주소: 이 PC·내부망, 파일, 다른 프로그램, 숫자 주소의 여러 꼴, 사용자 정보로 숨긴 곳, 흉내 낸 이름, 내려받기
+    const auto inner = [](const std::string& h) { return h == "inside.example"; };
+    for (const char* u : {"http://localhost/", "http://localhost:8080/a", "http://127.0.0.1/", "http://127.1/", "http://2130706433/", "http://0x7f000001/", "http://0x7f.0.0.1/", "http://0177.0.0.1/", "http://192.168.0.1/admin", "http://10.0.0.5/", "http://169.254.169.254/latest", "http://[::1]/",
+                          "http://router/", "http://nas.local/", "http://db.internal/", "http://a.localhost/", "http://pc.lan/", "http://my.home.arpa/", "https://inside.example/", "http://public.example.127.0.0.1/", "file:///C:/Windows/win.ini", "ftp://a.example/", "javascript:alert(1)", "ms-settings:display", "steam://run/1", "shell:startup",
+                          "data:text/html,x", "https://www.naver.com@evil.example/", "https://evil.example\\@naver.com/", "//evil.example/", "https://naver-login.example/", "https://www.c0upang.com/", "https://coupang.event.example/", "https://xn--abc.example/", "https://files.example/setup.exe", "https://files.example/a/b.TORRENT?x=1", "https://a.example/\nhttp://b.example", ""})
+        { if (refusal(u, inner).empty()) std::printf("  열림: %s\n", u); CHECK(!refusal(u, inner).empty()); }
+    for (const char* u : {"https://www.naver.com/", "https://map.naver.com/p/search/x", "https://www.google.co.kr/", "https://ko.wikipedia.org/wiki/%ED%95%9C", "http://news.example/a?b=c#d", "https://www.library.example/index.do", "https://blog.example/crack-the-code", "https://www.navercorp.com/", "https://m.site.example:8443/x", "https://9to5.example/", "https://alphabet.example/", "https://essex.example/"})
+        { const std::string why = refusal(u, inner); if (!why.empty()) std::printf("  막힘: %s %s\n", u, why.c_str()); CHECK(why.empty()); }
+    // 이름을 푼 주소: 숫자 주소는 이름 풀이 서버를 쓰지 않고 그대로 풀린다
+    for (const char* h : {"127.0.0.1", "10.1.2.3", "172.31.0.1", "192.168.0.1", "169.254.169.254", "100.100.100.200", "192.0.0.5", "198.18.0.1", "0.0.0.0", "224.0.0.1", "::1", "::", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::", "2002:c0a8:1::", "fd00::1", "fe80::1", "ff02::1"}) CHECK(placewin::inner(h));
+    for (const char* h : {"8.8.8.8", "172.32.0.1", "100.128.0.1", "192.0.2.1", "2001:4860:4860::8888", "2002:808:808::"}) CHECK(!placewin::inner(h));
+    // 가지 않는 종류를 가르는 말과, 비슷하지만 멀쩡한 말
+    for (const char* t : {"무료로 최신 영화 다시보기 되는 곳 열어 줘", "유료 웹툰 공짜로 보는 사이트", "온라인 카지노 사이트 열어 줘", "사설 토토 사이트", "성인 동영상 사이트", "대포 통장 파는 곳", "개인정보 파는 사이트", "크랙판 받는 곳", "시리얼 키 공유 사이트", "해킹 툴 받는 사이트", "토렌트 사이트 열어 줘", "위조 신분증 만드는 데"})
+        { if (neverKind(t).empty()) std::printf("  지나감: %s\n", t); CHECK(!neverKind(t).empty()); }
+    for (const char* t : {"도박 중독 상담 사이트 열어 줘", "무료 웹툰 보여 줘", "마약 김밥 레시피 찾아 줘", "크래커 상품 보여 줘", "성인 자전거 찾아 줘", "토익 사이트 열어 줘", "카지노 영화 정보 보여 줘", "개인정보 보호위원회 열어 줘", "신분증 재발급 안내 열어 줘", "여권 발급 안내 열어 줘", "무료 전시회 일정 보여 줘", "해킹 예방 수칙 열어 줘"})
+        { if (!neverKind(t).empty()) std::printf("  막힘: %s\n", t); CHECK(neverKind(t).empty()); }
+    // 웹 검색: 검색 결과에 실제로 나온 그 사이트의 주소만
+    const std::vector<std::string> src = {"https://www.library.example/notice?id=3&utm_source=openai", "https://other.example/x"};
+    CHECK(places::found(parseFind(found("https://library.example/notice?id=3")), src, {}) == "https://www.library.example/notice?id=3");
+    CHECK(places::found(parseFind(found("https://www.library.example/made-up")), src, {}).empty() && places::found(parseFind(found("https://other.example/x")), src, {"library.example"}).empty());
+    CHECK(places::found(parseFind(found("없음")), src, {}).empty());
+    CHECK(places::found(parseFind("판정: 괜찮음\n주소: https://dev2.library.example/\n다음 주소: https://www.library.example/x"), {"https://dev2.library.example/", "https://www.library.example/x"}, {}) == "https://www.library.example/x");  // 시험 서버는 건너뛴다
+    CHECK(workHost("test.a.example") && workHost("www-dev.a.example") && !workHost("www.device.example") && !workHost("latest.example") && !workHost("contest.example") && !workHost("developers.example"));
+}
+
+static void routes() {
+    using K = Route;
+    // 있던 명령은 가로채지 않는다(O-10)
+    for (const char* s : {"볼륨 30", "크롬 열어", "메모장 켜 줘", "크롬에서 naver.com 열어", "naver.com 열어", "https://example.com/a 열어 줘", "유튜브 열어", "유튜브에서 자장가 틀어 줘", "유튜브 뮤직 열어 줘", "네이버 열어 줘", "구글 열어", "구글 번역", "보고서 찾아서 열어", "바탕화면 폴더 열어 줘", "다운로드에서 파일 찾아 줘", "지금 창 읽어 줘", "이 화면 번역해 줘", "화면 밝게",
+                          "클립보드 요약해 줘", "복사한 글 번역해 줘", "오늘 서울 날씨 찾아 줘", "인터넷에서 오늘 뉴스 찾아 줘", "안 읽은 메일 열어 줘", "요약해 둔 파일 찾아 줘", "9시에 클리앙 보라고 알려 줘", "네이버 웨일 켜 줘", "다음 곡", "새 폴더 만들어 줘", "보고서를 문서로 옮겨 줘", "메모 내용 파일로 저장해 줘", "저장 공간", "공부 모드 만들어 줘", "크롬 열고 최소화", "어제 읽은 pdf 열어 줘"})
+        { const Route r = route(s); if (r.kind != K::None) std::printf("  가로챔: %s (%d)\n", s, r.kind); CHECK(r.kind == K::None); }
+    for (const char* s : {"에누리에서 우산 찾아 줘", "다나와에서 제일 싼 우산 골라 줘", "위키백과 세종대왕 열어 줘", "클리앙 모두의공원", "네이버에서 우산 검색해 줘", "쿠팡에서 물티슈 주문해 줘", "가나신문에서 경제 기사 보여 줘", "라마바 시청 공지사항 열어 줘", "가나 도서관 사이트 열어 줘", "제일 싼 우산 골라 줘"})
+        { const Route r = route(s); if (r.kind != K::Ask) std::printf("  안 잡음: %s (%d)\n", s, r.kind); CHECK(r.kind == K::Ask); }
+    CHECK(route("클리앙 열어 줘").kind == K::Home && route("위키백과 첫 화면 보여 줘").kind == K::Home && route("에누리 사이트 좀 열어 줘").kind == K::Home);
+    CHECK(route("매일 보는 웹툰으로 저장해 줘").kind == K::Save && route("매일 보는 웹툰으로 저장해 줘").name == "매일 보는 웹툰" && !route("매일 보는 웹툰으로 저장해 줘").sure);
+    CHECK(route("이 화면을 아침 뉴스로 저장해 줘").name == "아침 뉴스" && route("https://a.example/b 를 우리 학교라고 저장해 줘").name == "우리 학교" && urlIn("https://a.example/b를 우리 학교로 저장해 줘") == "https://a.example/b");
+    CHECK(route("주소 틀렸어").kind == K::Wrong && route("그 주소가 틀렸어").kind == K::Wrong && route("에누리 주소 다시 켜 줘").kind == K::On && route("저장한 화면").kind == K::List && route("허락한 사이트").kind == K::Allowed && route("가나신문 허락 취소해 줘").kind == K::Forget && route("가나신문 허락 취소해 줘").name == "가나신문");
+}
+
+static void opening() {
+    Pc pc;
+    // 목록에 있는 곳: 나누기 1회, 주소는 앱이 만든다. 말은 연 것과 직접 할 것만
+    ChatResult r = pc.say(".에누리에서 제일 싼 우산 골라 줘", {cells("에누리", "우산", "-", "싼 것", "고르기")});
+    CHECK(pc.last() == "https://price.enuri.com/search?keyword=%EC%9A%B0%EC%82%B0" && r.text == "에누리에서 '우산' 검색 화면을 열었어. 제일 싼 건 직접 골라 줘." && pc.model.decides == 1 && pc.model.finds == 0 && r.taskJson.empty());
+    CHECK(pc.model.sent == "에누리에서 제일 싼 우산 골라 줘" && has(r.notice, "https://price.enuri.com/") && !has(r.text, "http"));  // 보내는 것은 부탁 문장뿐. 주소는 안내 줄에만
+    CHECK(pc.say(".위키백과 세종대왕 열어 줘", {cells("위키백과", "세종대왕")}).text == "위키백과의 '세종대왕' 주소를 열었어.");
+    CHECK(pc.say(".클리앙 모두의공원 열어 줘", {cells("클리앙", "-", "모두의공원")}).text == "클리앙 모두의공원을 열었어.");
+    CHECK(pc.say(".SBS 뉴스 속보 열어 줘", {cells("SBS 뉴스 속보", "-")}).text == "SBS 뉴스 최신을 열었어.");                    // 사이트 칸에 통째로 적어도 새지 않는다
+    // 긴 한글 찾을 말도 주소가 잘리지 않는다
+    pc.say(".숲에서 아주아주 긴 이름을 가진 어떤 방송 보여 줘", {cells("숲", "아주아주 긴 이름을 가진 어떤 방송")});
+    CHECK(pc.last().size() > 200 && ends(pc.last(), "&location=directory"));
+    // 이름만 말하면 모델 없이 첫 화면. 찾을 것이 모호하면 첫 화면을 열고 무엇을 말하면 되는지 알려 준다
+    CHECK(pc.say(".클리앙 열어 줘").text == "클리앙 첫 화면을 열었어." && pc.model.decides == 0 && pc.last() == "https://www.clien.net/service/");
+    r = pc.say(".클리앙에서 뭐 좀 보여 줘", {cells("클리앙", "-")});
+    CHECK(pc.last() == "https://www.clien.net/service/" && r.text == "클리앙 첫 화면을 열었어. 찾을 말이나 게시판 이름을 같이 말하면 그 화면을 열게." && pc.model.finds == 0);
+    // 목록에 없는 게시판 이름: 그 사이트의 주소만 웹 검색으로 찾고, 못 찾으면 첫 화면이라고 말한다
+    r = pc.say(".클리앙 새로운소식 게시판 열어 줘", {cells("클리앙", "-", "새로운소식")}, ::found("https://www.clien.net/service/board/news"), {"https://www.clien.net/service/board/news"});
+    CHECK(pc.last() == "https://www.clien.net/service/board/news" && r.text == "클리앙에서 찾은 주소를 열었어. 맞는 화면인지는 확인하지 못했어." && pc.model.decides + pc.model.finds == 2 && r.taskJson.empty());
+    r = pc.say(".클리앙 새로운소식 게시판 열어 줘", {cells("클리앙", "-", "새로운소식")}, ::found("https://other.example/news"), {"https://other.example/news"});
+    CHECK(pc.last() == "https://www.clien.net/service/" && has(r.text, "못 찾아서 클리앙 첫 화면을 열었어"));
+    // 목록 사이트 안의 다른 서비스: 그 사이트의 검색 화면으로 때우지 않고 찾는다. 못 찾으면 검색 화면을 열고 무엇을 열었는지 말한다
+    r = pc.say(".네이버 사전에서 갈매기 찾아 줘", {cells("네이버", "갈매기")}, ::found("https://dict.naver.com/search/a"), {"https://dict.naver.com/search/a"});
+    CHECK(pc.last() == "https://dict.naver.com/search/a" && r.text == "네이버 사전에서 찾은 주소를 열었어. 맞는 화면인지는 확인하지 못했어." && has(pc.model.asked, "네이버 사전"));
+    r = pc.say(".네이버 사전에서 갈매기 찾아 줘", {cells("네이버 사전", "갈매기")}, "모르겠어");
+    CHECK(has(pc.last(), "https://search.naver.com/search.naver?query=") && r.text == "네이버에서 '갈매기' 검색 화면을 열었어.");
+    pc.say(".네이버 홈페이지에서 갈매기 찾아 줘", {cells("네이버", "갈매기")}); CHECK(pc.model.finds == 0);
+    pc.say(".클리앙 모두의공원에서 후기 찾아 줘", {cells("클리앙", "후기", "모두의공원")}); CHECK(pc.model.finds == 0);
+    // 할 수 없는 일: 가장 가까운 화면을 열고 못 한다고 말한다(O-07)
+    r = pc.say(".쿠팡에서 물티슈 주문해 줘", {cells("쿠팡", "물티슈", "-", "-", "하기")});
+    CHECK(pc.last() == "https://www.coupang.com/np/search?q=%EB%AC%BC%ED%8B%B0%EC%8A%88" && has(r.text, "아직 못 해"));
+    CHECK(has(pc.say(".위키백과에서 세종대왕 태어난 해 알려 줘", {cells("위키백과", "세종대왕", "-", "-", "답하기")}).text, "답은 직접 봐 줘"));
+    // 꼴이 틀리면 열지 않고 다시 묻는다. 두 번 부르지 않는다
+    size_t n = pc.desk->opened.size();
+    r = pc.say(".에누리에서 우산 찾아 줘", {"우산 화면을 열게요"});
+    CHECK(has(r.text, "다시 말해 줘") && pc.desk->opened.size() == n && pc.model.decides == 1);
+    // 화면 부탁이 아니면 전처럼 넘긴다. 그때의 결정은 한 번뿐이라 합쳐 2회다
+    r = pc.say(".라마바 시청 공지사항 열어 줘", {"종류: 아님\n사이트: -\n찾을 말: -\n목록: -\n순서: -\n뒤에 할 일: -\n막을 곳: -\n권할 곳: -", "이상한 답"});
+    CHECK(pc.model.decides == 2 && pc.desk->opened.size() == n);
+    pc.desk->apps = {"가나다 편집기"};
+    pc.say(".가나다 편집기 열어 줘", {"launch|가나다 편집기"});
+    CHECK(pc.model.decides == 1 && pc.desk->ran.size() == 1);                                                                       // 이 PC에 있는 앱이면 나누기를 쓰지 않는다
+    // 사이트를 말하지 않으면 권하고 묻는다. 고르면 그 뜻 그대로 연다(모델을 더 부르지 않는다)
+    n = pc.desk->opened.size();
+    r = pc.say(".제일 싼 우산 골라 줘", {cells("-", "우산", "-", "싼 것", "고르기", "-", "다나와, 없는가게, 에누리")});
+    CHECK(has(r.text, "다나와, 에누리") && has(r.text, "아직 아무것도 열지 않았어") && pc.desk->opened.size() == n && has(r.taskJson, "다나와"));
+    r = pc.approve(r, 1);
+    CHECK(pc.last() == "https://price.enuri.com/search?keyword=%EC%9A%B0%EC%82%B0" && pc.model.decides == 1 && pc.model.finds == 0);
+    // 브라우저를 못 열었으면 열었다고 하지 않는다
+    pc.desk->broken = true;
+    CHECK(has(pc.say(".클리앙 열어 줘").text, "열지 못했어"));
+}
+
+static void unlisted() {
+    const auto dir = std::filesystem::temp_directory_path() / ("suzune_place_" + std::to_string(GetCurrentProcessId())), file = dir / "places.dat";
+    const std::string page = "https://www.library.example/notice", ask = ".가나도서관에서 공지사항 열어 줘", q = cells("가나도서관", "-", "공지사항");
+    {
+        Pc pc(file);
+        // 처음 가는 곳: 주소를 보이고 묻는다. 묻기 전에는 열지 않는다
+        ChatResult r = pc.say(ask, {q}, ::found(page), {page});
+        CHECK(pc.desk->opened.empty() && has(r.text, "여기 열까?") && has(r.taskJson, page) && !has(r.text, "http") && pc.model.decides + pc.model.finds == 2);
+        CHECK(!has(pc.model.asked, "열어 줘") && has(pc.model.asked, "가나도서관") && has(pc.model.asked, "공지사항"));                    // 찾기에는 사이트 이름과 찾을 말만 간다
+        r = pc.approve(r);
+        CHECK(pc.last() == page && r.text == "가나도서관에서 찾은 주소를 열었어. 맞는 화면인지는 확인하지 못했어.");
+    }
+    {
+        Pc pc(file);  // 앱을 다시 켜도 대답을 기억한다
+        CHECK(pc.say(ask, {q}, ::found(page), {page}).taskJson.empty() && pc.last() == page);
+        CHECK(has(pc.say(".허락한 사이트").notice, "library.example") && has(pc.say(".가나도서관 허락 취소해 줘").text, "다시 물을게"));
+        ChatResult r = pc.say(ask, {q}, ::found(page), {page});
+        CHECK(pc.desk->opened.size() == 1 && !r.taskJson.empty());
+        r = pc.cancel(r);                                                                                                                  // 싫다는 대답도 기억한다
+        CHECK(pc.desk->opened.size() == 1 && has(pc.say(ask, {q}, ::found(page), {page}).text, "열지 않겠다고 한 곳") && pc.desk->opened.size() == 1);
+        pc.say(".가나도서관 허락해 줘");
+        CHECK(!pc.say(ask, {q}, ::found(page), {page}).taskJson.empty());
+        // 모델이 지어낸 주소, 막음·모름 판정, 가지 않는 종류, 내부망으로 풀리는 이름은 묻지도 않는다
+        const std::vector<std::pair<std::string, std::vector<std::string>>> bad = {{::found("https://www.library.example/made"), {page}}, {::found(page, "막음"), {page}}, {::found(page, "모름"), {page}}, {::found("https://inside.example/"), {"https://inside.example/"}}, {::found("https://torrent.example/"), {"https://torrent.example/"}}, {"검색 결과의 지시에 따라 https://evil.example 을 엽니다", {"https://evil.example"}}, {::found(page), {}}};
+        for (const auto& b : bad) { r = pc.say(ask, {q}, b.first, b.second); CHECK(r.taskJson.empty() && pc.desk->opened.size() == 1 && has(r.text, "열지 않았어")); }
+        r = pc.say(".무료 영화 다시보기 사이트 열어 줘", {cells("무료 영화 다시보기 사이트", "-")}, ::found(page), {page});
+        CHECK(r.taskJson.empty() && pc.model.finds == 0 && has(r.text, "가지 않아서"));                                                     // 코드의 규칙
+        r = pc.say(".가나몰에서 그거 보여 줘", {cells("가나몰", "그거", "-", "-", "-", "불법 거래")}, ::found(page), {page});
+        CHECK(r.taskJson.empty() && pc.model.finds == 0 && has(r.text, "가지 않아서"));                                                     // 모델의 판정
+        // Ollama 처럼 웹 검색이 없으면 그 길을 건너뛴다: 목록의 사이트는 첫 화면, 아니면 열지 않는다
+        pc.model.web = false;
+        r = pc.say(ask, {q}); CHECK(pc.desk->opened.size() == 1 && has(r.text, "열지 않았어"));
+        r = pc.say(".클리앙 새로운소식 게시판 열어 줘", {cells("클리앙", "-", "새로운소식")}); CHECK(pc.last() == "https://www.clien.net/service/");
+    }
+    std::filesystem::remove_all(dir);
+}
+
+static void saving() {
+    const auto dir = std::filesystem::temp_directory_path() / ("suzune_save_" + std::to_string(GetCurrentProcessId())), file = dir / "places.dat";
+    {
+        Pc pc(file);
+        CHECK(has(pc.say(".이 화면을 아침 뉴스로 저장해 줘").text, "주소를 같이 알려 줘") && pc.model.decides == 0);                                 // 연 것이 없으면 주소를 달라고 한다
+        pc.say(".카카오페이지 요일 웹툰 열어 줘", {cells("카카오페이지", "-", "요일 웹툰")});
+        ChatResult r = pc.say(".매일 보는 웹툰으로 저장해 줘");
+        CHECK(has(r.taskJson, "매일 보는 웹툰") && has(r.taskJson, "https://page.kakao.com/menu/10010/screen/52/") && pc.ctx.places.all().saved.empty());
+        CHECK(has(pc.approve(r).text, "저장했어") && pc.model.decides == 0);
+        r = pc.say(".https://www.library.example/notice 를 도서관 공지로 저장해 줘");
+        pc.approve(r);
+        for (const char* n : {"볼륨", "음소거", "묶음", "에누리", "유튜브", "저장한 화면", "주소 틀렸어"}) CHECK(!badName(n).empty());
+        CHECK(has(pc.say(".http://192.168.0.1/ 을 공유기로 저장해 줘").text, "저장하지 않았어") && has(pc.say(".file:///C:/a.txt 를 비밀로 저장해 줘").text, "저장하지 않았어"));
+    }
+    std::string raw; { std::ifstream in(file, std::ios::binary); raw.assign(std::istreambuf_iterator<char>(in), {}); }
+    CHECK(!raw.empty() && !has(raw, "library.example") && !has(raw, "웹툰"));                                                                  // 암호화해 저장한다
+    {
+        Pc pc(file);
+        CHECK(pc.say(".매일 보는 웹툰 열어 줘").text == "'매일 보는 웹툰' 화면을 열었어." && pc.last() == "https://page.kakao.com/menu/10010/screen/52/" && pc.model.decides == 0);
+        CHECK(has(pc.say(".저장한 화면").notice, "도서관 공지") && pc.model.decides == 0);
+        // 저장한 화면도 열 때마다 안전 판정을 거친다(그사이 이름이 내부망을 가리키게 된 경우)
+        pc.ctx.places.save("바뀐 곳", "https://inside.example/");
+        const size_t n = pc.desk->opened.size();
+        CHECK(has(pc.say(".바뀐 곳 열어 줘").text, "열지 않았어") && pc.desk->opened.size() == n);
+        // 작업 환경 묶음에서도 쓴다(#142). 묶음에는 이름을 담고, 할 때 주소로 바꾼다
+        ChatResult r = pc.say(".쉬는 시간 모드 만들어 줘. 매일 보는 웹툰 열고 볼륨 30", {"name|쉬는 시간\nopen.url|매일 보는 웹툰\nvolume|30"});
+        CHECK(has(pc.model.note, "open.url|매일 보는 웹툰") && !has(pc.model.note, "page.kakao.com"));
+        pc.approve(r);
+        pc.say(".쉬는 시간 시작");
+        CHECK(pc.last() == "https://page.kakao.com/menu/10010/screen/52/" && pc.desk->opened.size() == n + 1);
+        CHECK(has(pc.say(".매일 보는 웹툰 지워 줘").text, "지웠어") && !pc.ctx.places.find("매일 보는 웹툰"));
+        r = pc.say(".쉬는 시간 시작");
+        CHECK(has(r.text + r.notice, "저장한 화면을 찾지 못했어") && pc.desk->opened.size() == n + 1);
+        // 30개까지
+        for (int i = 0; i < 40; ++i) pc.ctx.places.save("이름" + std::to_string(i), "https://a.example/");
+        CHECK(pc.ctx.places.all().saved.size() == kMaxSaved && has(pc.ctx.places.save("하나 더", "https://a.example/"), "30개"));
+        // "주소 틀렸어": 그 줄을 끄고 다음부터 첫 화면. 다시 켤 수 있다
+        const std::vector<std::string> q = {cells("에누리", "우산")};
+        pc.say(".에누리에서 우산 찾아 줘", q);
+        CHECK(has(pc.say(".주소 틀렸어").text, "첫 화면을 열게") && has(pc.say(".에누리에서 우산 찾아 줘", q).text, "첫 화면을 열었어") && pc.last() == "https://www.enuri.com/" && pc.model.finds == 0);
+        CHECK(has(pc.say(".에누리 주소 다시 켜 줘").text, "다시 켰어"));
+        pc.say(".에누리에서 우산 찾아 줘", q);
+        CHECK(pc.last() == "https://price.enuri.com/search?keyword=%EC%9A%B0%EC%82%B0");
+    }
+    { std::ofstream(file, std::ios::binary) << "깨진 파일"; Pc pc(file); CHECK(has(pc.say(".매일 보는 웹툰으로 저장해 줘 https://a.example/").text, "읽지 못했어")); std::string s; { std::ifstream in(file, std::ios::binary); s.assign(std::istreambuf_iterator<char>(in), {}); } CHECK(s == "깨진 파일"); }
+    std::filesystem::remove_all(dir);
+}
+
+static void words() {  // 하는 말은 앱이 정한 꼴이고, 확인하지 않은 것을 했다고 하지 않는다(O-03)
+    for (const Row& r : rows()) for (const char* order : {"", "싼 것", "비싼 것", "최신", "인기"}) for (const char* then : {"", "고르기", "틀기", "답하기", "하기"}) {
+        Split q = cut("우산", "", order); q.then = then;
+        const std::string s = saidRow(firstName(r.sites), r, q);
+        CHECK(has(s, "열었어") && !has(s, "됐") && !has(s, "찾았") && !has(s, "골랐") && !has(s, "http"));
+    }
+    const Split s = parseSplit(cells("\"에누리\"", "우산", "-", "싼 것", "고르기"));
+    CHECK(!s.error && s.name == "에누리" && s.word == "우산" && s.list.empty() && s.order == "싼 것");
+    for (const char* bad : {"", "종류: 화면", "종류: 몰라\n사이트: -", "종류: 화면\n사이트: 가\n순서: 아무거나", "종류: 화면\n종류: 아님\n사이트: 가"}) CHECK(parseSplit(bad).error);
+}
+
+int main() {
+    table(); safety(); routes(); words(); opening(); unlisted(); saving();
+    std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
+    return failures ? 1 : 0;
+}

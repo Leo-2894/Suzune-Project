@@ -23,6 +23,8 @@
 #include "files.hpp"
 #include "waitwin.hpp"
 #include "bundlewin.hpp"
+#include "placewin.hpp"
+#include "placeeval.hpp"
 #include "clipboard.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
@@ -802,7 +804,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -928,6 +930,18 @@ static int run(int argc, char** argv) {
         }
         return 0;
     }
+    // 화면 열어 주기 측정(Issue #144 v17): 브라우저를 열지 않는다. 결과(부탁 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
+    const auto openEval = [&](ChatProvider* real) {
+        std::ifstream f(std::filesystem::u8path(evalInput), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(f)), {});
+        int budget = 0; try { budget = std::stoi(evalExtra["budget"]); } catch (...) {}
+        if (text.empty() || evalOut.empty() || budget < 0 || budget > 80) { std::printf("입력 파일이나 --eval-out 이 없거나 예산(--eval-budget 0~80)이 올바르지 않아.\n호출 0회\n"); return 2; }
+        const placeeval::Done d = placeeval::run(real, text, budget, placewin::inner);
+        std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc); o << d.rows; o.close();
+        std::printf("부탁 %d개, 연 것 %d개, 묻는 것 %d개, 건너뜀 %d개\n호출 %d회\n", d.asked, d.opened, d.held, d.skipped, d.calls);
+        return o ? 0 : 1;
+    };
+    if (evalMode == "--open-eval-run" && evalExtra["budget"] == "0") return openEval(nullptr);  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     if (evalMode == "--bundle-place-run") {  // 개발용(Issue #142 A3-04): 실제 앱을 묶음 실행 그대로(bundleStart: 실행 전 검사, 이미 열린 창 쓰기, 실행, 놓기, 다시 재기) 하나씩 열고 놓는다. 모델 호출 0.
         // 창을 띄우고 옮기므로 사용자가 허락한 시간에만 돌린다. 입력 한 줄 = "앱 이름<TAB>자리(left|right|max|saved)<TAB>저장한 위치 l,t,r,b(saved 만)". 결과(앱 이름 포함)는 --eval-out 에만, 콘솔에는 숫자만
         std::ifstream f(std::filesystem::u8path(evalInput), std::ios::binary);
@@ -1171,6 +1185,7 @@ static int run(int argc, char** argv) {
             std::printf("부탁 %u개, 맞음 %u개, 건너뜀 %u개\n호출 %u회\n", n, right, skipped, used());
             return 0;
         }
+        if (evalMode == "--open-eval-run") return openEval(&gpt);
         if (evalMode == "--tidy-eval-run") {  // 개발용(Issue #142 A3-05): 부탁마다 앱 그대로의 정리 만들기 결정(decideTidy, 형식 오류면 한 번 더)을 새로 한다. 폴더 읽기·옮기기 없음.
             // 입력 한 줄 = "번호<TAB>문장<TAB>기대". 기대 = "폴더;type|month" 또는 "none". 지우라는 부탁은 앱처럼 모델 없이 거절한다(none, 호출 0). 결과 TSV(문장 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
@@ -1856,6 +1871,11 @@ static int run(int argc, char** argv) {
         } else if (!mock) t->files = pcFiles;
         if (!root.empty()) t->journal = root / L"tidy-undo.dat";
         cmd->tidyPc = t;
+    }
+    if (!mock || pcFake) {  // 말한 화면을 기본 브라우저로 열어 주기(Issue #144 v17). 모의 모드(--pc-fake)는 이름 풀이도 하지 않는다. 저장은 사용자 폴더(모의 모드는 --data-dir)의 places.dat 하나다
+        cmd->placePc = std::make_shared<CommandContext::PlacePc>();
+        if (!mock) cmd->placePc->inner = placewin::inner;
+        if (!root.empty()) cmd->places.useFile(root / L"places.dat");
     }
     const auto chatNotes = [cmd] {  // 기억 지시·기억 뒤에 작업 제안 형식(지원하는 동작이 있을 때만)
         const std::string m = cmd->memory.prompt(), t = cmd->tasks.prompt();

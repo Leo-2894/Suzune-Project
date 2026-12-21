@@ -32,6 +32,7 @@ constexpr size_t kMaxChoices = 5;                 // 승인 칸에 보이는 후
 constexpr size_t kMaxFoundChoices = 10;           // 찾기 결과는 최근 수정순 최대 10개(#131 찾기 규칙)
 constexpr size_t kMaxTasks = 50;                  // 메모리에 두는 작업 기록 상한
 constexpr size_t kMaxWordsBytes = 200;            // 제안 줄의 대상 글 상한
+constexpr size_t kMaxUrlWordsBytes = 2000;        // `.` 명령이 여는 주소. 찾을 말을 %XX 로 적으면 한글 한 자가 9바이트라 200에서 잘리면 다른 주소가 된다(#144)
 constexpr size_t kMaxAlarmWordsBytes = 1000;      // 알림 만들기의 대상 글(때·알릴 말·일본어) 상한. 낱낱의 상한은 alarmstore.hpp
 
 // 표의 한 줄. code 는 모델 답·제안 줄에 쓰는 이름이다. targetless: 대상 값 없이 하는 동작(빈 대상 허용).
@@ -682,7 +683,7 @@ public:
     // pre 는 여러 단계 계획의 단계다(needsApproval). earlier 는 결정 호출에 함께 준 앞 대화다(dotOrigin). who 는 지금 캐릭터의 이름이다(asksToOpen).
     Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false, bool pre = false, const std::string& earlier = {}, const std::string& who = {}) {
         std::unique_lock<std::mutex> lk(mu_);
-        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : kMaxWordsBytes);
+        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : dot && t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         t.external = external; t.voice = voice; t.dot = dot; t.input = input;
         t.origin = dot && !external ? dotOrigin(t.action, t.words, input, earlier) : originOf(t.action, t.words, input, who);

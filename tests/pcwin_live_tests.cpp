@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include "../src/pcwin.hpp"
+#include "../src/files.hpp"
 
 using namespace pcwin;
 
@@ -179,16 +180,18 @@ static bool secretChecks(WinExecutor& exec, const std::string& which) {
 }
 
 // 출처 열기 시험(#126 범위 0-5): 제품의 openUrl 로 로컬 주소를 열고, 기본 브라우저가 그 주소를 실제로 불러오는지(요청이 오는지) 본다.
-static bool sourceCheck(bool closeNew) {
+// place 이면 화면 열어 주기(#144)의 길(FileExecutor 의 주소 열기)로, 한글을 %XX 로 적은 긴 주소가 한 글자도 바뀌지 않고 가는지 본다.
+static bool sourceCheck(bool closeNew, bool place = false) {
     WSADATA wsa; if (WSAStartup(MAKEWORD(2, 2), &wsa)) return false;
     const SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); int len = sizeof(a);
     if (l == INVALID_SOCKET || bind(l, reinterpret_cast<sockaddr*>(&a), sizeof(a)) || listen(l, 4) || getsockname(l, reinterpret_cast<sockaddr*>(&a), &len)) { std::printf("  [source] 시험 서버를 열지 못함\n"); return false; }
-    const std::string path = "/suzune-source-test-" + std::to_string(GetCurrentProcessId());
+    const std::string path = "/suzune-source-test-" + std::to_string(GetCurrentProcessId()) + (place ? "?id=a&keyword=" + [] { std::string s; for (int i = 0; i < 60; ++i) s += "%EC%9A%B0"; return s; }() + "&sort=priceASC" : std::string());
     const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + path;
     std::set<unsigned long long> before;
     for (const auto& i : openWindows()) before.insert(i.w.handle);
-    const bool opened = openUrl(url);
+    files::FileExecutor fx(nullptr, {}, {});
+    const bool opened = place ? fx.run(pc::Action::OpenUrl, {url, url, "", 0, 0}).fail == pc::Failure::None : openUrl(url);
     bool hit = false;
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     while (opened && !hit && std::chrono::steady_clock::now() < end) {
@@ -205,7 +208,7 @@ static bool sourceCheck(bool closeNew) {
         closesocket(c);
     }
     closesocket(l); WSACleanup();
-    std::printf("  [source] 출처 주소 기본 브라우저로 열기: %s (열기 %s, 요청 %s)\n", opened && hit ? "통과" : "실패", opened ? "됨" : "안 됨", hit ? "받음" : "없음");
+    std::printf("  [source] %s 기본 브라우저로 열기: %s (열기 %s, 요청 %s)\n", place ? "긴 한글 주소를" : "출처 주소", opened && hit ? "통과" : "실패", opened ? "됨" : "안 됨", hit ? "받음" : "없음");
     if (closeNew) {  // CI 전용: 시험 전에 없던 창을 닫는다
         Sleep(2000);
         for (const auto& i : openWindows()) if (!before.count(i.w.handle)) PostMessageW(reinterpret_cast<HWND>(i.w.handle), WM_CLOSE, 0, 0);
@@ -226,6 +229,7 @@ int main(int argc, char** argv) {
         int bad = 0;
         if (!env("SUZUNE_PC_SECRET").empty() && !secretChecks(exec, env("SUZUNE_PC_SECRET"))) ++bad;
         if (!env("SUZUNE_PC_SOURCE").empty() && !sourceCheck(env("SUZUNE_PC_SOURCE") == "close")) ++bad;
+        if (!env("SUZUNE_PC_SOURCE").empty() && !sourceCheck(env("SUZUNE_PC_SOURCE") == "close", true)) ++bad;
         if (extraOnly) { std::printf(bad ? "pcwin_live_tests --extra: %d failures\n" : "pcwin_live_tests --extra ok\n", bad); return bad ? 1 : 0; }
         if (bad) { std::printf("pcwin_live_tests: 암호 칸·출처 열기 %d failures\n", bad); return 1; }
     }
