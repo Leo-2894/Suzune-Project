@@ -154,7 +154,26 @@ inline const Site* siteFor(const std::string& words) {
 }
 // 앱 실행의 대상: 시작 메뉴의 앱이 먼저, 없으면 사이트(경로 "site:주소"). 순수 함수, 시험 대상
 // 사이트 표의 이름이면 같은 줄의 이름과 정확히 같은 앱만 본다: "네이버 웨일"은 네이버가 아니고 "YouTube"는 유튜브다
+// 대상이 "말한 이름 > 원래 이름"이면(#155 §5) 말한 이름으로 먼저 찾고, 없으면 원래 이름으로 시작 메뉴에서 찾는다. 원래 이름은 모델이 적은 것이라 정확히 같은 앱 하나일 때만 바로 켜고, 나머지는 묻는다(unsure)
+inline bool undoing(const std::string& name) { const std::string n = pc::squash(name); for (const char* k : {"제거", "삭제", "초기화", "uninstall", "reset"}) if (n.find(k) != std::string::npos) return true; return false; }
 inline pc::Found launchTargets(const std::string& words, const std::vector<App>& apps, const std::function<bool(const std::wstring&)>& needsAdmin) {
+    if (const size_t gt = words.find('>'); gt != std::string::npos) {
+        const std::string real = pc::squash(words.substr(gt + 1));
+        pc::Found f = launchTargets(pc::saidName(words), apps, needsAdmin);
+        if (real.empty() || f.fail == pc::Failure::NoPermission || pc::opensSite(pc::Action::Launch, f)) return f;
+        std::vector<App> hits = matchKeys({real}, apps, false);
+        if (hits.empty() && real.size() >= 4) for (const App& a : apps) if (const std::string n = pc::squash(a.name); n.size() >= 4 && real.find(n) != std::string::npos) hits.push_back(a);  // 모델이 회사 이름까지 적었다("Microsoft Excel")
+        const bool same = hits.size() == 1 && pc::squash(hits[0].name) == real;
+        if (f.fail == pc::Failure::None) {  // 말한 이름이 일부만 같은 앱 하나인데 원래 이름과 꼭 같은 앱이 따로 있으면 어느 것인지 모른다: 둘을 보이고 묻는다
+            const auto keys = keysFor(pc::saidName(words));
+            if (!same || f.items.size() != 1 || f.items[0].path == appPath(hits[0]) || std::find(keys.begin(), keys.end(), pc::squash(f.items[0].label)) != keys.end()) return f;
+        }
+        if (hits.empty()) return f;
+        pc::Found g; for (const App& x : hits) if (x.packaged || !needsAdmin(x.exe)) g.items.push_back({x.name, appPath(x), "", 0, 0, "", false, !same || undoing(x.name)});
+        if (g.items.empty()) return {pc::Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아.", {}};
+        if (f.fail == pc::Failure::None) g.items.push_back(f.items[0]);
+        return g;
+    }
     const Site* s = siteFor(words);
     const auto hits = s ? matchKeys({s->words.begin(), s->words.end()}, apps, true) : matchApps(words, apps);
     if (hits.empty()) {

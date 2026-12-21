@@ -126,7 +126,7 @@ int main() {
         for (const char* ok : {".음소거", ".시각", ".화면 밝게", ".화면 어둡게", ".저장 공간", ".충전 상태", ".앞 곡"})
             CHECK(st(std::string(ok) == ".음소거" ? "mute" : std::string(ok) == ".시각" ? "sys.time" : std::string(ok) == ".화면 밝게" ? "brightness.up" : std::string(ok) == ".화면 어둡게" ? "brightness.down"
                      : std::string(ok) == ".저장 공간" ? "sys.disk" : std::string(ok) == ".충전 상태" ? "sys.battery" : "media.prev", "", ok, false, false, true) == Status::Succeeded);
-        // §3 보완 N1: `.` 없는 입력은 부탁하는 꼴일 때만 직접 시킴. 동작 낱말만 있는 말은 승인을 묻는다
+        // §3 보완 N1: `.` 없는 입력은 부탁하는 꼴일 때만 직접 시킴. #155 §3-1은 소리·밝기·재생·창 크기에서 이것을 풀었다: 말끝의 꼴은 보지 않고 동작 낱말만 본다
         CHECK(st("volume.up", "", "볼륨 좀 올려 줘") == Status::Succeeded);
         CHECK(st("window.min", "크롬", "크롬 창 최소화해 줘") == Status::Succeeded);
         CHECK(st("media.next", "", "다음 곡 넘겨라") == Status::Succeeded);
@@ -135,7 +135,10 @@ int main() {
         CHECK(st("sys.battery", "", "배터리 몇 퍼센트야") == Status::Succeeded);
         for (const char* chat : {"요즘 볼륨이 너무 크게 나오더라", "음소거 기능이 있으면 좋겠다", "다음 곡은 뭐가 나올까", "밝기가 눈부셔서 힘들었어", "볼륨 30이면 적당한가?"})
             CHECK(st(has(chat, "음소거") ? "mute" : has(chat, "다음") ? "media.next" : has(chat, "밝기") ? "brightness.down" : has(chat, "30") ? "volume.set" : "volume.down",
-                     has(chat, "30") ? "30" : "", chat) == Status::Pending);
+                     has(chat, "30") ? "30" : "", chat) == Status::Succeeded);  // 잡담에 이런 제안을 내지 않는 것은 모델의 몫이다(#155 S-03)
+        CHECK(st("window.max", "", "지금 보는 창 꽉 차게 키워 줘") == Status::Succeeded && st("window.max", "", "소리 좀 키워 줘") == Status::Rejected && st("window.close", "", "이 창 닫아 줘") == Status::Rejected);  // 비운 대상은 "이 창"이라고 말했을 때만 지금 창이다
+        CHECK(st("media.toggle", "", "노래 좀 꺼 줘") == Status::Succeeded && st("mute", "", "소리 좀 꺼 줄래") == Status::Succeeded);
+        for (const char* chat : {"요즘 노래가 너무 크게 나오더라", "이거 너무 시끄러워"}) CHECK(st("brightness.up", "", chat) == Status::Pending);  // 동작 낱말이 없으면 묻는다
         CHECK(st("window.close", "메모장", "메모장 창 닫는 거 깜빡했네") == Status::Pending);
         CHECK(st("sys.time", "", "지금 몇 시인지 모르겠지만 졸려") == Status::Pending);
         CHECK(st("sys.battery", "", "배터리가 금방 닳아서 걱정이야") == Status::Pending);
@@ -143,8 +146,7 @@ int main() {
         // PR #134 F1: 어간 앞 "안·못" 부정과 "-아해/-어해" 평서문은 부탁이 아니다. 모델이 작업을 내도 승인을 묻는다
         {
             const int before = fake->runs;
-            for (const char* no : {"음소거 안 해", "볼륨 안 올려", "볼륨 못 올려", "메모장 창 안 닫아", "메모장 창 못 닫아", "다음 곡 좋아해", "음악 재생하는 거 싫어해", "화면 밝게 하는 거 좋아해",
-                                   "다음 곡 좋아해요", "볼륨 안 올려요"})
+            for (const char* no : {"음소거 안 해", "볼륨 안 올려", "볼륨 못 올려", "메모장 창 안 닫아", "메모장 창 못 닫아", "음악 재생하는 거 싫어해", "볼륨 안 올려요"})
                 CHECK(st(has(no, "음소거") ? "mute" : has(no, "닫") ? "window.close" : has(no, "다음") ? "media.next" : has(no, "음악") ? "media.toggle" : has(no, "밝게") ? "brightness.up" : "volume.up",
                          has(no, "닫") ? "메모장" : "", no) == Status::Pending);
             CHECK(fake->runs == before);

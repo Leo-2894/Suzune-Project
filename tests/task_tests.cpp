@@ -289,7 +289,7 @@ int main() {
         ChatResult refused = handleInput(ol, o, "/search 오늘 날씨");
         CHECK(oh.bodies.empty() && has(refused.text, "지원 안 함") && has(refused.text, "이 연결에서는 웹 검색을 쓸 수 없어"));
         oh.content = "찾아볼게.\n[task:search] 오늘 날씨";
-        ChatResult talk = handleInput(ol, o, "오늘 날씨 검색해 줘");
+        ChatResult talk = handleInput(ol, o, "오늘 날씨 알아봐 줘");  // "검색해 줘"는 화면을 연다(#155 §4, place_tests)
         CHECK(oh.bodies.size() == 1 && talk.ok && talk.text == "찾아볼게." && has(talk.notice, "이 연결에서는 웹 검색을 쓸 수 없어"));
 
         // 대화 부탁(Ollama 공급자의 요청 본문으로 확인): 검색 실행 뒤 웹 자료가 든 대화 호출은 도구 없이 그 한 번에만 웹 자료를 넣는다
@@ -305,8 +305,8 @@ int main() {
         live.memoryPrompt = [&c] { return c.tasks.prompt() + c.memory.prompt(); };
         h.content = "예전 얘기야."; handleInput(sp, c, "이전대화비밀 얘기 기억해");
         h.content = "찾아볼게.\n[task:search] 서울 날씨 이전대화비밀";
-        ChatResult asked = handleInput(sp, c, "서울 날씨 검색해 줘");
-        CHECK(sp.asked.size() == 1 && sp.asked[0] == "서울 날씨 검색해 줘");  // 검색 요청은 이번 요청 글뿐(모델이 다듬은 글·맥락·기억 없음)
+        ChatResult asked = handleInput(sp, c, "서울 날씨 알아봐 줘");
+        CHECK(sp.asked.size() == 1 && sp.asked[0] == "서울 날씨 알아봐 줘");  // 검색 요청은 이번 요청 글뿐(모델이 다듬은 글·맥락·기억 없음)
         CHECK(asked.ok && asked.sources.size() == 2 && h.bodies.size() == 3 && has(h.bodies[2], "웹비밀77") && !has(h.bodies[2], "\"tools\""));
         // R1-1: 검색 결과로 한 답에 같은 검색 제안이 다시 붙어 와도 승인 칸이 생기지 않는다(검색 뒤 검색)
         CHECK(asked.taskJson.empty() && !has(asked.notice, "승인 대기") && c.tasks.list().size() == 1);
@@ -352,6 +352,20 @@ int main() {
             CHECK(originOf(Action::Launch, has(s, "크롬") ? "크롬" : "메모장", s) == Origin::Model);
         }
         CHECK(asksToRun("안방 크롬 열어") && asksToRun("안내 창 켜"));  // 낱말 속 "안"은 부정이 아니다
+        // #155 §3-1: 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다. 같은 일이나 같은 대상, 뒤에 붙인 거절은 그대로 부정이다
+        for (const char* s : {"그건 하지 마. 크롬 열어 줘", "그건 하지 마 크롬 열어 줘", "그건 하지 마, 크롬 열어 줘", "아니 됐어. 크롬 열어 줘"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::User);
+        for (const char* s : {"크롬 열지 마. 크롬 말이야, 그거 열어", "크롬 열어 줘. 아니다 열지 마", "크롬 열어 줘. 하지 마", "그건 하지 마. 크롬 무거워"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::Model);
+        CHECK(originOf(Action::OpenUrl, "https://www.naver.com/", "그건 하지 마. 네이버 열어 줘") == Origin::User && originOf(Action::OpenUrl, "https://www.naver.com/", "네이버 열지 마. 그냥 열어 줘") == Origin::Model);
+        for (const char* s : {"그건 하지 마. 볼륨 올려 줘", "그건 됐어. 볼륨 좀 크게", "비 오니까 창문 열지 마! 볼륨 올려"}) CHECK(originOf(Action::VolumeUp, "", s) == Origin::User);
+        for (const char* s : {"볼륨 올리지 마. 볼륨 얘기 그만해", "볼륨 올려 줘. 아니다 하지 마", "볼륨 안 올려도 돼", "볼륨 올릴 필요 없어", "볼륨 올리는 거 싫어", "소리 키우지 말고 그냥 둬"}) CHECK(originOf(Action::VolumeUp, "", s) == Origin::Model);
+        for (const char* s : {"그건 하지 마. 메모장 창 닫아 줘"}) CHECK(originOf(Action::WindowClose, "메모장", s) == Origin::Model);  // 창 닫기와 파일 정리는 전과 같다
+        CHECK(originOf(Action::VolumeSet, "50", "소리 절반으로 줄여 줘") == Origin::User && originOf(Action::VolumeSet, "80", "소리 절반으로 줄여 줘") == Origin::Model && originOf(Action::VolumeSet, "100", "볼륨 좀 키워 줘") == Origin::Model);
+        CHECK(originOf(Action::WindowMin, "지금 창", "이 창 좀 내려 줄 수 있어?") == Origin::User && originOf(Action::WindowMin, "지금 창", "크롬 창 내려 줘") == Origin::Model && originOf(Action::WindowMin, "메모장", "크롬 창 내려 줘") == Origin::Model);
+        for (const char* s : {"창고 정리하다가 물 내려왔어", "창문 좀 내려 줘", "창피해서 얼굴 내려다봤어"}) CHECK(originOf(Action::WindowMin, "지금 창", s) == Origin::Model);
+        CHECK(originOf(Action::WindowMin, "지금 창", "창 좀 내려 줘") == Origin::User && originOf(Action::VolumeUp, "", "볼륨 그대로 둬") == Origin::Model && !refuses("검색 결과 어떻게 됐어?") && refuses("이제 됐어"));
+        // #155 §5: 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 되지만, 말한 이름은 입력에 있어야 한다
+        CHECK(originOf(Action::Launch, "피씨 매니저 > PC Manager", "피씨 매니저 켜 줘") == Origin::User && originOf(Action::Launch, "계산기 > Calculator", "피씨 매니저 켜 줘") == Origin::Model && originOf(Action::Launch, "> PC Manager", "피씨 매니저 켜 줘") == Origin::Model);
+        CHECK(dotOrigin(Action::Launch, "피씨 매니저 > PC Manager", "피씨 매니저 켜 줘") == Origin::User && dotOrigin(Action::Launch, "계산기 > Calculator", "피씨 매니저 켜 줘") == Origin::Model);
     }
 
     // ---- PC-12 기반: 승인 칸은 투명 모드에서 숨기지 않고, 동작·대상을 읽을 수 있다 ----

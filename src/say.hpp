@@ -47,7 +47,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
     auto kind = [](const std::string& s, const std::string& k) { return s.empty() ? "그 " + k : pc::endsWith(s, k) ? s : s + " " + k; };  // "크롬" → "크롬 창"
     const std::string win = eul(kind(one, "창")) + " ", level = one.empty() || one.find_first_not_of("0123456789%") != std::string::npos ? std::string() : ro(one) + " ";
     switch (a) {
-        case Action::Launch: return {eul(or_(one, app.empty() ? "그 앱" : app.c_str())) + " ", "열었어", "못 열었어", "열까?", "여는"};
+        case Action::Launch: return {eul(gt != std::string::npos && !app.empty() ? app : or_(one, app.empty() ? "그 앱" : app.c_str())) + " ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::Focus: return {win + "앞으로 ", "가져왔어", "못 가져왔어", "가져올까?", "가져오는"};
         case Action::WindowMin: return {win, "내렸어", "못 내렸어", "내릴까?", "내리는"};
         case Action::WindowMax: return {win + "크게 ", "키웠어", "못 키웠어", "키울까?", "키우는"};

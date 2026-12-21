@@ -291,6 +291,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         s += std::string("- ") + r.code + " : " + r.name;
         if (r.action == pc::Action::VolumeSet || r.action == pc::Action::BrightnessSet) s += " (target: number 0-100)";
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
+        else if (r.action == pc::Action::Launch) s += " (target: always `the app name as the user wrote it > the app's original name`, e.g. `피씨 매니저 > PC Manager`; only the user's name if you do not know the original name)";
         else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";
         else if (r.action == pc::Action::FileMkdir) s += " (target: `parent folder > new folder name`)";
         else if (r.action == pc::Action::FileNew) s += " (target: `folder > file name as the user wrote it`. Makes an empty .txt file only, never with content)";
@@ -309,7 +310,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
     }
     if (!today.empty()) s += "Today is " + today + ".\n";
     s += docOpen ? "A document is open now: a question about its content, or a request to summarize it again, is `doc.ask`.\n" : "No document is open now: do not use `doc.ask` unless `doc.read` comes before it.\n";
-    return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
+    return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬 > Google Chrome\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
                "복사한 문장 중국어로 번역 =>\nclip.translate|\n11시 반에 빵 꺼내라고 알려줘 =>\nremind.add|11:30 > 빵 꺼내기 > パンを出す\n평일 저녁 6시에 스트레칭하라고 알려줘 =>\nremind.add|weekday pm 6:00 > 스트레칭 > ストレッチ\n매일 아침 8시에 화분 물 줬는지 챙겨 줘 =>\nremind.add|daily am 8:00 > 화분 물 주기 > 花に水をやる\n메모장에 받아 적어 =>\nnone|창 안에 글을 쓰는 일은 아직 못 해|\n크롬으로 네이버 켜 =>\nopen.url|chrome > https://www.naver.com/\n문서에 장보기 파일 하나 만들어 =>\nfile.new|문서 > 장보기\n유튜브에서 요리왕 채널 김치찌개 영상 틀고 볼륨 20 =>\nyoutube.play|김치찌개 > 요리왕\nvolume.set|20\n유튜브에 산들바람 채널 거 아무거나 틀어 =>\nyoutube.play|산들바람 > 산들바람\n재생목록에서 세 번째 곡 틀어 =>\nnone|재생목록에서 곡을 고르는 건 아직 못 해|media.next";
 }
 

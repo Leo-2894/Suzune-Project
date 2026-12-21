@@ -257,9 +257,13 @@ int main() {
             CHECK(has(conn.handle("/api/connection/provider", "chatgpt", code), "\"provider\":\"chatgpt\"") && code == 200);
             CHECK(!conn.reply("안녕").ok && has(conn.reply("안녕").text, "모델 미선택") && rig.web.count("http://api.test/responses") == 0);  // 고르기 전에는 보내지 않는다
             const std::string listed = conn.handle("/api/connection/models", "", code);
-            CHECK(has(listed, R"("models":["fake-model-a","fake-model-b"])") && has(listed, R"("recommendedModel":"fake-model-a")") && has(listed, R"("model":"")"));
+            CHECK(has(listed, R"("models":["fake-model-a","fake-model-b"])") && has(listed, R"("recommendedModel":"")") && has(listed, R"("model":"")"));  // 시험한 모델이 목록에 없으면 아무 데도 권장을 붙이지 않는다(#155 §6)
             conn.handle("/api/connection/model", "not-listed", code); CHECK(code == 400);
             conn.handle("/api/connection/model", "fake-model-b", code); CHECK(code == 200 && conn.model() == "fake-model-b");
+            // #155 §6: 시험한 모델이 있으면 차례와 상관없이 그것에만 권장. 이미 고른 모델은 바뀌지 않는다
+            rig.web.routes["http://api.test/models"] = [](const Req&) { return ok(R"({"models":[{"slug":"fake-model-a","visibility":"list"},{"slug":"gpt-6-luna","visibility":"list"},{"slug":"fake-model-b","visibility":"list"}]})"); };
+            const std::string tested = conn.handle("/api/connection/models", "", code);
+            CHECK(has(tested, R"("models":["fake-model-a","gpt-6-luna","fake-model-b"])") && has(tested, R"("recommendedModel":"gpt-6-luna")") && has(tested, R"("model":"fake-model-b")") && conn.model() == "fake-model-b");
         }
         CHECK(characters::readSetting(rig.settings, "provider") == "chatgpt" && characters::readSetting(rig.settings, "model") == "fake-model-b");
         std::string id; CHECK(characters::readSelection(rig.settings, id) == characters::Saved::Ok && id == "suzune");  // 캐릭터 선택과 독립

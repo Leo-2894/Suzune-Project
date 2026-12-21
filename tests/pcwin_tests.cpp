@@ -38,6 +38,31 @@ int main() {
         CHECK(first("유튜브", withApp) == "유튜브=C:\\yt\\yt.exe");
         CHECK(launchTargets("유튜브", withApp, [](const std::wstring&) { return true; }).fail == pc::Failure::NoPermission);  // 같은 이름의 앱을 못 열면 사이트로 바꾸지 않는다
         CHECK(kSites().size() <= 10);
+    }
+    {   // 말한 이름 > 원래 이름(#155 §5). 앱 이름은 지어낸 것이다. "연 것"은 바로, "묻기"는 승인 칸
+        const auto app = [](const char* n) { App a; a.name = n; a.exe = wide(std::string("C:\\") + n + ".exe"); return a; };
+        const auto go = [&](const char* w, std::vector<App> menu, const wchar_t* admin = L"-") {
+            const pc::Found f = launchTargets(w, menu, [&](const std::wstring& e) { return e.find(admin) != std::wstring::npos; });
+            if (f.fail != pc::Failure::None) return std::string(pc::failureName(f.fail));
+            pc::Task t; t.origin = pc::Origin::User; t.action = pc::Action::Launch; t.choices = f.items; std::string s = pc::needsApproval(t) ? "묻기" : "바로";
+            for (const auto& x : f.items) s += "|" + x.label;
+            return s;
+        };
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager"), app("Other")}) == "바로|Gana Manager" && go("가나 매니저 > gana  manager", {app("Gana Manager")}) == "바로|Gana Manager");
+        CHECK(go("가나 매니저", {app("Gana Manager")}) == "대상 없음" && go("가나 매니저 > Gana Manager", {app("Other")}) == "대상 없음" && go("가나 매니저 >", {app("Gana Manager")}) == "대상 없음");
+        CHECK(go("가나 매니저 > Gana Manager", {app("가나 매니저"), app("Gana Manager")}) == "바로|가나 매니저");                       // 말한 이름이 먼저다
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager Pro")}) == "묻기|Gana Manager Pro");                                 // 일부만 같다
+        CHECK(go("가나 매니저 > Dara Gana Manager", {app("Gana Manager")}) == "묻기|Gana Manager");
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager Pro"), app("Gana Manager Lite")}) == "묻기|Gana Manager Pro|Gana Manager Lite");
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager"), app("Gana Manager Uninstall")}) == "바로|Gana Manager");
+        for (const char* bad : {"Gana Manager 제거", "Gana 삭제", "Gana 초기화", "Uninstall Gana", "Gana Reset"}) CHECK(go((std::string("가나 > ") + bad).c_str(), {app(bad)}) == std::string("묻기|") + bad);
+        CHECK(go("가나 > Gana", {app("가나 뷰어"), app("Gana")}) == "묻기|Gana|가나 뷰어" && go("가나 > Gana", {app("가나 뷰어")}) == "바로|가나 뷰어");  // 말한 이름은 일부만, 원래 이름은 꼭 같은 다른 앱: 어느 것인지 모른다
+        CHECK(go("가나 > Gana", {app("Gana")}, L"Gana") == "권한 부족" && go("크롬 > Google Chrome", ko) == "바로|Google Chrome");
+        CHECK(go("유튜브 > YouTube", {app("Gana")}) == "바로|유튜브");
+        pc::Task t; t.action = pc::Action::Launch; t.status = pc::Status::Succeeded; t.target.label = "Gana Manager"; t.words = "가나 매니저 > Gana Manager"; t.input = "가나 매니저 켜 줘";
+        CHECK(say::result(t) == "Gana Manager을 열었어." && pc::shownWords(t.action, t.words) == "가나 매니저");                       // 켠 앱의 이름을 말한다
+    }
+    {
         for (const Site& s : kSites()) { CHECK(std::string(s.url).rfind("https://", 0) == 0); for (const char* x : s.words) CHECK(pc::squash(x) == x && siteFor(x) == &s); }
         // 승인 판정은 앱 실행과 같다: 부탁한 이름이면 바로, 모델이 먼저 고르면 묻는다
         CHECK(pc::originOf(pc::Action::Launch, "유튜브", "유튜브 열어 줘") == pc::Origin::User && pc::originOf(pc::Action::Launch, "유튜브", "심심해") == pc::Origin::Model);

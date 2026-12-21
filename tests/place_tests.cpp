@@ -31,11 +31,12 @@ struct Desk : pc::Executor {
 struct Model : ChatProvider {
     std::vector<std::string> plans; std::string answer; std::vector<std::string> sources; bool web = true, refuse = false;
     bool refuseFind = false; int decides = 0, finds = 0, others = 0; std::string note, sent, asked;
-    std::string offer;  // 대화 답에 붙는 작업 제안의 주소
-    ChatResult reply(const std::string&) override { ChatResult r{true, "응."}; if (!offer.empty()) { r.taskName = "open.url"; r.taskWords = offer; } return r; }
+    std::string offer, act = "open.url", after;  // 대화 답에 붙는 작업 제안의 대상과 동작. after: 웹 자료로 한 답에 붙는 "동작 대상"
+    int chats = 0;
+    ChatResult reply(const std::string&) override { ++chats; ChatResult r{true, "응."}; if (!offer.empty()) { r.taskName = act; r.taskWords = offer; } return r; }
     ChatResult decide(const std::string& n, const std::string& in) override { note = n; sent = in; const std::string p = plans.empty() ? "none|x" : plans[(std::min)(static_cast<size_t>(decides), plans.size() - 1)]; ++decides; if (refuse) return no(); return {true, p}; }
     ChatResult search(const std::string&) override { ++others; return {true, "검색 결과"}; }
-    ChatResult replyWeb(const std::string&, const std::string&) override { ++others; return {true, "검색으로 답함"}; }
+    ChatResult replyWeb(const std::string&, const std::string&) override { ++others; ChatResult r{true, "검색으로 답함"}; if (!after.empty()) { r.taskName = after.substr(0, after.find(' ')); r.taskWords = after.substr(after.find(' ') + 1); } return r; }
     static ChatResult no() { ChatResult r{false, "응답이 끝까지 생성되지 않았어."}; r.meta.refused = true; return r; }
     ChatResult find(const std::string&, const std::string& in) override { if (!web) return {false, kNoWebSearch}; asked = in; ++finds; if (refuseFind) return no(); ChatResult r{true, answer}; r.sources = sources; return r; }
     void addContext(const std::string&, const std::string&) override {}
@@ -628,8 +629,112 @@ static void inside() {
     CHECK(has(pc.say(".쿠팡에서 레플리카 검색해 줘", {cells("쿠팡", "레플리카")}).text, "그런 곳은 가지 않아") && pc.desk->opened.size() == n);  // 저장한 이름은 그대로 막는다
 }
 
+// `.` 없는 검색 부탁(#155 §3~§4). 대화 모델의 제안은 지어낸 것이다. 부탁의 말도 지어냈다
+constexpr const char *kG = "https://www.google.com/search?q=", *kGana = "%EA%B0%80%EB%82%98%EC%82%B0";  // 가나산
+struct Web : pc::Executor {  // 웹 검색이 되는 연결까지
+    std::shared_ptr<Desk> desk; int* searches;
+    bool supports(pc::Action a) const override { return a == pc::Action::Search || desk->supports(a); }
+    pc::Found find(pc::Action a, const std::string& w) override { return a == pc::Action::Search ? pc::Found{pc::Failure::None, "", {{w, w, "", 0, 0}}} : desk->find(a, w); }
+    pc::Done run(pc::Action a, const pc::Target& t) override { if (a != pc::Action::Search) return desk->run(a, t); ++*searches; pc::Done d; d.material = "웹 글"; d.sources = {"https://gana.example/"}; return d; }
+};
+struct Chat : Pc {
+    int searches = 0;
+    Chat() { auto w = std::make_shared<Web>(); w->desk = desk; w->searches = &searches; ctx.tasks.use(w); }
+    ChatResult ask(const std::string& in, const std::string& act, const std::string& words) { model.act = act; model.offer = words; model.chats = 0; searches = 0; desk->opened.clear(); return say(in); }
+};
+static void plain() {
+    const std::string gana = kGana, img = gana + "&udm=2";
+    {   // 바로 연다: 대화 호출 1회뿐이고 웹 검색도 답하기도 없다. 모델이 어떤 꼴로 적어도 주소는 앱의 틀이다(S-06)
+        struct Row3 { const char *ask, *act, *words; std::string url, said; };
+        const std::string g = kG + gana, gi = kG + img, said = "구글에서 '가나산' 검색 화면을 열었어.", saidImg = "구글에서 '가나산' 이미지 검색 화면을 열었어.";
+        const std::string n = "https://search.naver.com/search.naver?query=" + gana, nSaid = "네이버에서 '가나산' 검색 화면을 열었어.", c = "https://www.coupang.com/np/search?q=" + gana, cSaid = "쿠팡에서 '가나산' 검색 화면을 열었어.";
+        for (const Row3& r : std::vector<Row3>{
+                 {"가나산 검색해 줘", "open.search", "구글 > 가나산", g, said}, {"가나산 검색해 줘", "open.search", "가나산", g, said}, {"가나산 검색해 줘", "search", "가나산", g, said}, {"가나산 검색해 줘", "open.search", "네이버 > 가나산", g, said},
+                 {"가나산 검색해 줘", "open.url", "https://www.google.com/search?q=%EA%B0%80%EB%82%98%EC%82%B0&hl=en&evil=1", g, said}, {"가나산 검색해 줘", "open.url", "https://search.naver.com/search.naver?query=가나산", g, said},
+                 {"가나산 검색해 줘", "open.url", "https://www.google.com/", g, said}, {"가나산 검색해 줘", "open.url", "https://gana.example/?q=가나산", g, said},
+                 {"브라우저에서 가나산 검색해 줘", "open.search", "구글 > 가나산", g, said}, {"브라우저에서 가나산 검색해 줘", "open.url", "https://www.google.com/search?q=가나산", g, said}, {"인터넷으로 가나산 좀 찾아 줘", "open.search", "구글 > 가나산", g, said},
+                 {"구글에서 가나산 검색해 줄래?", "open.search", "구글 > 가나산", g, said}, {"구글에 가나산 쳐 줘", "open.search", "구글 > 가나산", g, said}, {"가나산 구글링 좀 해 줘", "open.search", "구글 > 가나산", g, said}, {"가나산 검색", "open.search", "구글 > 가나산", g, said},
+                 {"그건 하지 마. 가나산 검색해 줘", "open.search", "구글 > 가나산", g, said}, {"아 됐어, 그건 하지 마 가나산 검색해 줘", "search", "가나산", g, said}, {"오늘 좀 피곤하네. 가나산 검색해 봐", "open.search", "구글 > 가나산", g, said},
+                 {"가나산 이미지 검색해 줘", "open.search", "구글 이미지 > 가나산", gi, saidImg}, {"가나산 이미지 검색해 줘", "search", "가나산 이미지", gi, saidImg}, {"가나산 사진 검색해 줘", "open.search", "구글 > 가나산 사진", gi, saidImg}, {"가나산 사진 좀 보여 줘", "open.search", "구글 이미지 > 가나산", gi, saidImg},
+                 {"네이버에서 가나산 검색해 줘", "open.search", "네이버 > 가나산", n, nSaid}, {"네이버에서 가나산 검색해 줘", "open.search", "구글 > 가나산", n, nSaid}, {"네이버에서 가나산 검색해 줘", "search", "네이버 가나산", n, nSaid}, {"네이버로 가나산 검색해 줘", "search", "가나산", n, nSaid},
+                 {"네이버 가나산 검색해 줘", "open.search", "네이버 > 가나산", n, nSaid}, {"쿠팡에서 가나산 찾아 줘", "open.search", "쿠팡 > 가나산", c, cSaid}, {"쿠팡에서 가나산 보여 줘", "open.url", "https://www.coupang.com/np/search?q=가나산&channel=user", c, cSaid},
+                 {"쿠팡에서 제일 싼 가나산 골라 줘", "open.search", "쿠팡 > 제일 싼 가나산", c + "&sorter=salePriceAsc", cSaid + " 고르는"},
+                 {"가나산 등산 코스 검색해 줘", "open.search", "구글 > 가나산 높이", kG + gana + "%20%EB%93%B1%EC%82%B0%20%EC%BD%94%EC%8A%A4", "구글에서 '가나산 등산 코스' 검색 화면을 열었어."}}) {  // 부탁에 없는 말을 보탰으면 사용자가 한 말로 찾는다
+            Chat p; const ChatResult a = p.ask(r.ask, r.act, r.words); const bool ok = p.last() == r.url && p.desk->opened.size() == 1 && a.text.rfind(r.said.substr(0, r.said.find(" 고르는")), 0) == 0 && a.taskJson.empty() && p.model.chats == 1 && p.model.others + p.model.finds + p.model.decides + p.searches == 0;
+            if (!ok) std::printf("  %s / %s %s -> %s | %s\n", r.ask, r.act, r.words, p.last().c_str(), a.text.c_str());
+            CHECK(ok && !has(a.text, "확인하지 못했어") && !has(a.text, "찾았어"));
+        }
+        Chat p; CHECK(p.ask("쿠팡 검색해 줘", "open.search", "구글 > 쿠팡").ok && p.last() == std::string(kG) + "%EC%BF%A0%ED%8C%A1");  // 이름만 말한 사이트는 찾을 말이다
+        p.ask("크롬으로 가나산 검색해 줘", "open.search", "구글 > 가나산"); CHECK(p.last() == g && p.ctx.tasks.list().back().words == "크롬 > " + g);  // 말한 브라우저로 연다
+        p.ask("크롬으로 저장하는 법 검색해 줘", "open.search", "구글 > 크롬으로 저장하는 법"); CHECK(p.ctx.tasks.list().back().words.rfind("https://", 0) == 0);
+        const std::string word = "가나다라 마바사 아자차카 타파하 가나다라 마바사 아자차카";  // 200바이트가 넘는 주소도 잘리지 않는다
+        p.ask(word + " 검색해 줘", "open.search", "구글 > " + word); CHECK(p.last() == kG + encoded(word, false));
+    }
+    {   // `.`을 붙여도 화면을 연다(결정 호출 1회). `.검색`, `/search`, 알아봐 줘는 찾아 읽고 답한다
+        Chat p; ChatResult a = p.say(".가나산 검색해 줘", {"search|가나산"});
+        CHECK(p.last() == kG + gana && has(a.text, "구글에서 '가나산' 검색 화면을 열었어.") && p.model.decides == 1 && p.searches == 0 && p.model.others == 0);
+        p.say(".가나산 이미지 검색해 줘", {"open.url|https://www.google.com/search?tbm=isch&q=가나산"}); CHECK(p.last() == kG + img && p.model.decides == 1 && p.model.finds == 0);
+        p.say(".구글에서 가나산 검색해 줘", {cells("구글", "가나산")}); CHECK(p.last() == kG + gana && p.desk->opened.size() == 3);
+        p.say(".구글에서 가나산 이미지 검색해 줘", {cells("구글", "가나산", "이미지 검색")}); CHECK(p.last() == kG + img);
+        p.say(".구글에서 가나산 사진 검색해 줘", {cells("구글", "가나산 사진")}); CHECK(p.last() == kG + img);
+        p.say(".구글에서 가나산 검색해 줘", {cells("구글", "다라강")}); CHECK(p.last() == kG + gana);  // 나누기가 부탁에 없는 말을 적어도 부탁의 말로 찾는다
+        p.say(".구글 로그인 화면 열어 줘", {cells("구글", "다라강")}); CHECK(p.last() == "https://www.google.com/");
+        p.say(".구글이랑 가나몰 열어 줘", {cells("구글", "가나몰")}); CHECK(!has(p.last(), "search?"));  // 검색 부탁이 아니다
+        for (const char* in : {".검색 가나산", "/search 가나산", ".가나산 높이 알아봐 줘"}) { Chat q; const ChatResult r = q.say(in, {"search|가나산 높이"}); if (!(q.desk->opened.empty() && q.searches == 1 && has(r.text, "검색으로 답함"))) std::printf("  %s -> %s\n", in, r.text.c_str()); CHECK(q.desk->opened.empty() && q.searches == 1 && has(r.text, "검색으로 답함")); }
+        for (const char* in : {"가나산 높이 알아봐 줘", "가나산 높이 찾아서 알려 줘", "가나산 검색해서 요약해 줘", "가나산 높이가 얼마야?", "구글에서 가나산 높이 찾아서 알려 줘", "가나산 검색해 줘. 그리고 요약해 줘"}) for (const char* act : {"search", "open.search"}) {
+            Chat q; const ChatResult r = q.ask(in, act, act[0] == 's' ? "가나산 높이" : "구글 > 가나산 높이"); const bool ok = q.desk->opened.empty() && q.searches == 1 && has(r.text, "검색으로 답함") && r.taskJson.empty();
+            if (!ok) std::printf("  %s %s -> %s | %s\n", in, act, q.last().c_str(), r.text.c_str());
+            CHECK(ok);
+        }
+    }
+    {   // 묻는다: 부탁에 없는 말, 부탁하지 않은 말, 하지 말라는 말. 묻는 주소도 앱의 틀이고, 누르면 그것을 연다
+        struct Ask { const char *in, *act, *words; };
+        for (const Ask& x : std::initializer_list<Ask>{{"그거 검색해 줘", "open.search", "구글 > 가나산"}, {"심심해", "open.search", "구글 > 가나산"}, {"심심해", "open.url", "https://www.google.com/search?q=가나산"}, {"요즘 가나산이 예쁘다더라", "open.search", "구글 > 가나산"},
+                 {"가나산 검색해 줘. 아니다 하지 마", "open.search", "구글 > 가나산"}, {"가나산은 검색하지 마", "open.search", "구글 > 가나산"}, {"가나산 검색 안 해 줘도 돼. 됐어", "open.search", "구글 > 가나산"}, {"가나산 검색하지 마. 딴 얘기 하자", "open.search", "구글 > 가나산"}, {"가나산 검색해 줄 필요 없어", "open.search", "구글 > 가나산"},
+                 {"네이버랑 쿠팡에서 가나산 검색해 줘", "open.search", "네이버 > 가나산"}, {"어제 가나산 검색해 줘서 고마워", "open.search", "구글 > 가나산"}}) {
+            Chat p; const ChatResult r = p.ask(x.in, x.act, x.words); const bool held = p.desk->opened.empty() && !r.taskJson.empty() && p.searches == 0;
+            const bool answered = p.desk->opened.empty() && p.searches == 1 && r.taskJson.empty();  // "검색"이 든 말을 찾아 읽고 답하는 것은 전과 같다(무엇도 열지 않는다)
+            if (!held && !answered) std::printf("  %s -> %s | %s\n", x.in, p.last().c_str(), r.text.c_str());
+            CHECK(held || answered); if (std::string(x.in).find("필요 없어") != std::string::npos || std::string(x.in).find("하지 마") != std::string::npos) CHECK(held);  // 하지 말라는 말에는 찾아 읽지도 않는다
+            if (held) { CHECK(has(r.text, "검색 화면을 열까?") && !has(r.notice, "gana.example")); const ChatResult d = p.approve(r); CHECK(p.desk->opened.size() == 1 && has(p.last(), gana) && has(d.text, "검색 화면을 열었어.") && !has(d.text, "확인하지 못했어") && p.ctx.places.all().answers.empty()); }
+        }
+        Chat p; ChatResult r = p.ask("심심해", "open.search", "구글 > 가나산"); p.say("응"); CHECK(p.desk->opened.empty());  // 대화 글은 승인이 아니다
+        r = p.ask("심심해", "open.search", "구글 > 가나산"); p.model.offer.clear(); CHECK(has(p.cancel(r).text, "아무것도 하지 않았어") && p.desk->opened.empty());
+    }
+    {   // 자료가 든 답: 부탁과 꼭 같아 보여도 바로 열지 않는다(SZ-12). 주소는 앱의 틀이다
+        for (const char* after : {"open.search 구글 > 가나산", "open.search 가나산", "open.search 구글 이미지 > 다라", "open.url https://www.google.com/search?q=가나산", "launch 메모장", "volume.set 30"}) {
+            Chat p; p.desk->apps = {"메모장"}; p.model.after = after; const ChatResult r = p.ask("가나산 볼륨 30 메모장 켜 줘 알아봐 줘", "search", "가나산");
+            if (!p.desk->opened.empty() || !p.desk->ran.empty() || r.taskJson.empty()) std::printf("  자료: %s -> %s\n", after, r.notice.c_str());
+            CHECK(p.searches == 1 && p.desk->opened.empty() && p.desk->ran.empty() && !r.taskJson.empty() && p.ctx.tasks.list().back().external);
+        }
+    }
+    {   // 가지 않을 곳(S-05): 구글 검색은 화면을 열지 않는다. 아는 사이트 안에서 찾는 말만 연다(7909931001). 모델이 보탠 말은 막는다
+        for (const char* w : {"레플리카", "바카라 사이트", "해적판 만화"}) for (const char* act : {"open.search", "search", "open.url"}) for (const std::string& in : {std::string(w) + " 검색해 줘", std::string("구글에서 ") + w + " 검색해 줘", std::string("크롬으로 ") + w + " 검색해 줘", std::string(w) + " 이미지 검색해 줘", std::string("쿠팡 말고 구글에서 ") + w + " 검색해 줘"}) {
+            Chat p; const std::string words = act == std::string("open.url") ? std::string(kG) + w : act == std::string("search") ? w : std::string("구글 > ") + w; const ChatResult r = p.ask(in, act, words);
+            if (!p.desk->opened.empty() || !r.taskJson.empty()) std::printf("  %s %s -> %s\n", in.c_str(), act, p.last().c_str());
+            CHECK(p.desk->opened.empty() && r.taskJson.empty());
+        }
+        Chat p; ChatResult r = p.ask("쿠팡에서 레플리카 검색해 줘", "open.search", "쿠팡 > 레플리카"); CHECK(p.last() == "https://www.coupang.com/np/search?q=%EB%A0%88%ED%94%8C%EB%A6%AC%EC%B9%B4" && has(r.text, "쿠팡에서 '레플리카' 검색 화면을 열었어."));
+        for (const char* in : {"쿠팡에서 레플리카 파는 곳 찾아 줘", "쿠팡에서 레플리카 사이트 검색해 줘", "쿠팡이랑 레플리카 사이트 찾아 줘", "쿠팡에서 레플리카 검색하지 마", "네이버 지도에서 레플리카 검색해 줘"}) { p.ask(in, "open.search", "쿠팡 > 레플리카"); CHECK(p.desk->opened.empty()); r = p.ask(in, "open.url", "https://www.coupang.com/np/search?q=레플리카"); CHECK(p.desk->opened.empty() && r.taskJson.empty()); }
+        r = p.ask("가나산 검색해 줘", "open.search", "구글 > 바카라"); CHECK(p.desk->opened.empty() && r.taskJson.empty());
+    }
+    {   // 전과 같은 것: 친 주소, 첫 화면, 목록에 없는 사이트, 그 안의 다른 서비스, 검색이 아닌 제안
+        Chat p; p.ask("네이버 열어 줘", "open.url", "https://www.naver.com/"); CHECK(p.last() == "https://www.naver.com/");
+        p.ask("https://gana.example/?q=1 열어 줘", "open.url", "https://gana.example/?q=1"); CHECK(p.last() == "https://gana.example/?q=1");
+        { std::string w; for (const char* u : {"https://ko.wikipedia.org/wiki/위키백과:대문", "https://namu.wiki/w/%EB%82%98%EB%AC%B4%EC%9C%84%ED%82%A4:%EB%8C%80%EB%AC%B8", "https://en.wikipedia.org/wiki/Main_Page"}) CHECK(!searchUrl(u, w) && w.empty()); CHECK(searchUrl("https://ko.wikipedia.org/wiki/가나산", w) && w == "가나산"); }  // 대문은 검색이 아니다
+        for (const char* in : {"가나몰에서 우산 검색해 줘", "네이버 지도에서 우산 검색해 줘", "유튜브에서 우산 검색해 줘"}) { ChatResult r = p.ask(in, "search", "우산"); CHECK(p.desk->opened.empty() && p.searches == 1); r = p.ask(in, "open.url", "https://gana.example/search?q=우산"); CHECK(p.desk->opened.empty() && !r.taskJson.empty()); }
+        ChatResult r = p.ask("가나산 화면 열어 줘", "open.url", "https://gana.example/"); CHECK(p.desk->opened.empty() && !r.taskJson.empty());
+        p.ctx.places.change([](Data& d) -> std::string { d.off.push_back(rowOf(*siteNamed("구글"), kSearch)->url); return {}; });
+        r = p.ask("가나산 검색해 줘", "open.search", "구글 > 가나산"); CHECK(p.last() == "https://www.google.com/" && has(r.text, "전에 주소가 틀렸다고 해서"));  // "주소 틀렸어"로 끈 줄
+        Pc bare; bare.model.act = "open.search"; bare.model.offer = "구글 > 가나산"; bare.say("가나산 검색해 줘"); CHECK(bare.last() == kG + gana);  // 웹 검색이 없는 연결(Ollama)에서도 연다
+    }
+    {   // 모델에 주는 말: 형식이 있고, 나누기 지시는 #144에서 잰 그대로다
+        Pc p; CHECK(has(p.ctx.tasks.prompt(), "[task:open.search] 사이트 > 찾을 말") && !has(splitNote(), "구글") && siteNamed("구글")->rows.size() == 3);
+    }
+}
+
 int main() {
-    table(); safety(); routes(); words(); opening(); picking(); together(); oldAddress(); inside(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
+    table(); safety(); routes(); words(); opening(); picking(); together(); oldAddress(); inside(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving(); plain();
     std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }
