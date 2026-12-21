@@ -653,7 +653,7 @@ static void planMake() {
     check(!made[5].made && made[5].why == "나누기 실패" && made[5].splits == 1 && made[5].finds == 0, "나누기가 실패하면 멈춤");
     check(used == 9 && splitCalls == 6 && findCalls == 3 && asked[0] == "지어낸 가게/푸른 의자/pick", "호출 수 세는 자리: 부탁마다 나누기 1, 주소 찾기 1. 가짜 모델의 호출 수와 같음");
     for (const plan::Made& d : made) check(d.splits + d.finds <= plan::kPerAsk, "부탁마다 호출은 몫(4회) 안");
-    { const std::string t = plan::tsvOf(made); check(t.find("\tA7\t") == std::string::npos && t.find("\tprice 작은\t1\tprice <= 30000\t-\t-\n") != std::string::npos && t.find("\t-\t-\t-\t-\t-\n") != std::string::npos, "plan.tsv 나누기 칸: 가격 작은, 1개, 가격 3만 이하. 나누기 실패 줄은 -"); }
+    { const std::string t = plan::tsvOf(made); check(t.find("\tA7\t") == std::string::npos && t.find("\tprice 작은\t1\tprice <= 30000\t-\t-\t-\n") != std::string::npos && t.find("\t-\t-\t-\t-\t-\t-\n") != std::string::npos, "plan.tsv 나누기 칸: 가격 작은, 1개, 가격 3만 이하. 나누기 실패 줄은 -"); }
     used = 0; const auto capped = plan::make(ls, ps, book, m, kDay, 3, used);
     check(used == 3 && capped[0].made && capped[1].splits == 1 && capped[1].finds == 0 && capped[1].why == "호출 상한" && capped[2].splits == 0 && capped[5].why == "호출 상한", "호출 상한에 닿으면 그 뒤 부탁은 부르지 않음");
 
@@ -690,10 +690,10 @@ static void planResume() {
     const plan::Got first = plan::obtain(ok, nullptr, nullptr, ls, ps, book, connect, kDay, 120, "S", "B", used);
     check(first.ready && first.why.empty() && !first.resumed && first.made.size() == 3 && used == 5 && connects == 1, "처음에는 연결을 열어 작업 목록을 만듦");
     const std::string tsv = plan::tsvOf(first.made), rec = plan::repliesOf(first.made, kDay, 120, "S", "B");
-    check(tsv.rfind("번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\t순서\t개수\t조건\t들 말\t뺄 말\n", 0) == 0 && tsv.find("\t지어낸 가게\t") != std::string::npos, "plan.tsv 주소 뒤에 거름 칸, 그 뒤 나누기 칸 다섯");
+    check(tsv.rfind("번호\t됨\t못 만든 까닭\t나누기 호출\t주소 찾기 호출\t화면 종류\t할 일\t찾을 말\t주소\t거름\t순서\t개수\t조건\t들 말\t뺄 말\t표 줄\n", 0) == 0 && tsv.find("\t지어낸 가게\t") != std::string::npos, "plan.tsv 주소 뒤에 거름 칸, 그 뒤 나누기 칸 다섯");
     { const std::string row = tsv.substr(tsv.find("C1\t")); const auto f = trial::fields(row.substr(0, row.find('\n')), '\t');
-      check(f.size() == 15 && f[10] == "price 큰" && f[11] == "2" && f[12] == "date >= 2026-12-01~2026-12-01" && f[13].find("다리") != std::string::npos && f[13].find('\t') == std::string::npos && f[14] == "중고", "나누기 결과(순서·개수·조건·들 말·뺄 말)가 칸에 그대로, 탭은 \\t 로");
-      const std::string none = tsv.substr(tsv.find("C2\t")); check(trial::fields(none.substr(0, none.find('\n')), '\t').size() == 15, "못 하는 일 줄도 칸 수가 같음"); }
+      check(f.size() == 16 && f[10] == "price 큰" && f[11] == "2" && f[12] == "date >= 2026-12-01~2026-12-01" && f[13].find("다리") != std::string::npos && f[13].find('\t') == std::string::npos && f[14] == "중고", "나누기 결과(순서·개수·조건·들 말·뺄 말)가 칸에 그대로, 탭은 \\t 로");
+      const std::string none = tsv.substr(tsv.find("C2\t")); check(trial::fields(none.substr(0, none.find('\n')), '\t').size() == 16, "못 하는 일 줄도 칸 수가 같음"); }
     const int before = splitCalls + findCalls; int again = 0; const Today later{2026, 12, 18, 30};
     const plan::Got back = plan::obtain(ok, &tsv, &rec, ls, ps, book, connect, later, 3, "S", "B", again);
     bool same = back.made.size() == first.made.size();

@@ -131,7 +131,7 @@ inline std::optional<Value> valueAt(const std::string& text, const std::string& 
     case What::Rank: if (std::regex_search(text, m, rank)) v.num = std::atof((m[1].matched ? m[1] : m[2]).str().c_str()); else if (whole(text, std::regex("[0-9]{1,3}"))) v.num = std::atof(text.c_str()); else return std::nullopt; break;
     case What::Length: v.num = secondsOf(text); if (v.num <= 0) return std::nullopt; break;
     default: {
-        const size_t l = sl.label.empty() ? std::string::npos : text.find(sl.label); const std::string s = l == std::string::npos ? text : text.substr(l);
+        const size_t l = sl.label.empty() ? std::string::npos : text.find(sl.label); const std::string s = l == std::string::npos || text.find_first_of("0123456789", l) == std::string::npos ? text : text.substr(l);  // "조회수 300"은 뒤, "300명"은 앞의 수
         static const std::regex notCount("[0-9]{1,2}:[0-9]{2}|[0-9]\\s*[./-]\\s*[0-9]+\\s*[./-]\\s*[0-9]|^[0-9]{1,2}[/-][0-9]{1,2}$|[0-9]\\s-\\s[0-9]");  // 시각, 날짜, 추천-비추천
         const size_t d = s.find_first_of("0123456789"); if (d == std::string::npos || hit(clean(s), notCount)) return std::nullopt;
         v.num = numberOf(s.substr(d));
@@ -194,20 +194,75 @@ inline Got read(const Page& p, const Row& r, const Today& t, bool wantNotice = f
 
 // ---- 부탁의 수와 단위(§3-4 v15): 같은 수와 같은 단위가 있을 때만 맞다 ----
 // counted: 개·매·구 같은 세는 단위도 본다(찾을 말에 붙은 것). 문장 전체에서는 "3개 보여 줘"가 섞이므로 재는 단위만 본다. 가격·시간·날짜·순위 단위는 조건으로 따로 다룬다
+inline const std::regex measure("([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(킬로그램|킬로|그램|리터|밀리리터|센티미터|센티|미터|테라바이트|테라|기가바이트|기가|인치|㎏|㎖|㎝|㎜|kg|mg|g|ml|l|cm|mm|m|tb|gb|mb|mah|w|hz|inch|개입|개|매입|매|구|장|팩|포|병|캔|롤|봉|인용|인분|평|단|켤레)");
+inline bool unitAt(const std::string& l, const std::smatch& m, size_t at) {  // 앞뒤에 영문·숫자가 붙으면 이름의 일부다("S24g", "1tbx"). "100g당"은 단위 가격의 단위다
+    const size_t after = at + static_cast<size_t>(m.length()); auto an = [&](size_t i) { return i < l.size() && std::isalnum(static_cast<unsigned char>(l[i])); };
+    return !(at > 0 && (an(at - 1) || l[at - 1] == '.')) && !(static_cast<unsigned char>(m[2].str().back()) < 0x80 && an(after)) && l.compare(after, 3, "당") != 0;
+}
 inline std::set<std::pair<double, std::string>> measures(const std::string& s, bool counted) {
-    static const std::regex r("([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*(킬로그램|킬로|그램|리터|밀리리터|센티미터|센티|미터|테라바이트|테라|기가바이트|기가|인치|㎏|㎖|㎝|㎜|kg|mg|g|ml|l|cm|mm|m|tb|gb|mb|mah|w|hz|inch|개입|개|매입|매|구|장|팩|포|병|캔|롤|봉|인용|인분|평|단|켤레)");
     static const std::map<std::string, std::string> same = {{"킬로그램", "kg"}, {"킬로", "kg"}, {"㎏", "kg"}, {"그램", "g"}, {"리터", "l"}, {"밀리리터", "ml"}, {"㎖", "ml"}, {"센티미터", "cm"}, {"센티", "cm"}, {"㎝", "cm"}, {"㎜", "mm"}, {"미터", "m"}, {"테라바이트", "tb"}, {"테라", "tb"}, {"기가바이트", "gb"}, {"기가", "gb"}, {"inch", "인치"}, {"개입", "개"}, {"매입", "매"}};
     static const std::set<std::string> count = {"개", "매", "구", "장", "팩", "포", "병", "캔", "롤", "봉", "인용", "인분", "평", "단", "켤레"};
     std::set<std::pair<double, std::string>> o; const std::string l = lower(s);
-    for (std::sregex_iterator i(l.begin(), l.end(), r), e; i != e; ++i) {
-        std::string u = (*i)[2]; const size_t after = static_cast<size_t>(i->position() + i->length());
-        if (static_cast<unsigned char>(u.back()) < 0x80 && after < l.size() && std::isalnum(static_cast<unsigned char>(l[after]))) continue;  // "1tbx"
-        if (l.compare(after, 3, "당") == 0) continue;  // 단위 가격의 단위
+    for (std::sregex_iterator i(l.begin(), l.end(), measure), e; i != e; ++i) {
+        std::string u = (*i)[2]; if (!unitAt(l, *i, static_cast<size_t>(i->position()))) continue;
         if (const auto k = same.find(u); k != same.end()) u = k->second; if (!counted && count.count(u)) continue;
         std::string n = (*i)[1]; n.erase(std::remove(n.begin(), n.end(), ','), n.end()); o.insert({std::atof(n.c_str()), u});
     }
     return o;
 }
 inline bool measured(const std::string& text, const std::set<std::pair<double, std::string>>& need) { const auto have = measures(text, true); return std::includes(have.begin(), have.end(), need.begin(), need.end()); }
+
+// ---- 부탁 → 표의 줄 ----
+using Size = std::pair<double, std::string>;
+// 문장에 든 "○○어판"(§3-5 v15: 나누기가 담지 못해도 앱이 조건으로 더한다): 말과 언어 부호
+inline std::pair<std::string, std::string> edition(const std::string& text) {
+    static const std::map<std::string, std::string> code = {{"한국어", "ko"}, {"조선어", "ko"}, {"일본어", "ja"}, {"영어", "en"}, {"중국어", "zh"}, {"프랑스어", "fr"}, {"독일어", "de"}, {"스페인어", "es"}, {"러시아어", "ru"}, {"이탈리아어", "it"}, {"포르투갈어", "pt"}, {"베트남어", "vi"}, {"태국어", "th"}, {"아랍어", "ar"},
+        {"인도네시아어", "id"}, {"말레이어", "ms"}, {"네덜란드어", "nl"}, {"튀르키예어", "tr"}, {"터키어", "tr"}, {"라틴어", "la"}, {"힌디어", "hi"}, {"그리스어", "el"}, {"폴란드어", "pl"}, {"스웨덴어", "sv"}, {"우크라이나어", "uk"}, {"몽골어", "mn"}, {"히브리어", "he"}, {"페르시아어", "fa"}, {"영문", "en"}, {"한글", "ko"}, {"국문", "ko"}};
+    for (const auto& c : code) for (const char* tail : {"판", " 판"}) if (text.find(c.first + tail) != std::string::npos) return {c.first + "판", c.second};
+    return {};
+}
+inline std::string editionOf(const std::string& text) { return edition(text).second; }
+// shortcut: 도착한 주소의 이름·경로·질의 값에 언어 부호가 있을 때만 확인된 것으로 본다. 주소에 드러나지 않는 사이트는 "확인 못 함"이 된다
+inline bool inEdition(const std::string& url, const std::string& code) {
+    const Url u = site::parse(url); std::string w; if (!u.ok) return false;
+    for (char c : lower(u.host + u.path) + "/") { if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') { w += c; continue; } if (w == code || w.rfind(code + "-", 0) == 0 || w.rfind(code + "_", 0) == 0) return true; w.clear(); }
+    return false;
+}
+inline std::vector<std::string> placesIn(const std::string& names) { std::vector<std::string> o; for (const std::string& n : split(names, "|")) o.push_back(n == "*" ? n : rules::norm(n)); return o; }
+// 부른 이름이 그 줄의 사이트인가. rest: 이름 뒤에 남은 말(게시판 이름). 품기만 해서는 같은 곳이 아니다("가게랜드"는 "가게"가 아님): 남은 말은 부르는 쪽에서 목록 이름과 맞는지 본다
+inline bool sameSite(const Row& r, const std::string& site, std::string& rest) {
+    static const std::set<std::string> plain = {"", "사이트", "홈페이지", "웹사이트", "앱"};
+    std::string said = ask::dropEdition(site); if (const auto e = edition(site); !e.first.empty()) said = replaced(said, e.first, ""); const std::string n = rules::norm(said); size_t best = 0; bool any = false;
+    for (const std::string& x : placesIn(r.sites)) if (!x.empty() && n.rfind(x, 0) == 0 && x.size() >= best) { best = x.size(); any = true; rest = n.substr(best); }
+    if (plain.count(rest)) rest.clear(); return any;
+}
+inline bool sameWhat(What a, What b) { auto k = [](What w) { return w == What::Period ? What::Date : w; }; return k(a) == k(b); }
+// 그 일이 표에 있으면 그 줄, 없으면 nullptr. 견줄 값은 모두 같은 화면의 줄로 표에 있어야 한다(B가 확인한 값만 쓴다)
+inline const Row* choose(const std::vector<Row>& t, const ask::Ask& a, const std::string& text) {
+    std::vector<What> need; What w; if (!a.orderWhat.empty()) { if (!rules::whatOf(a.orderWhat, w)) return nullptr; need.push_back(w); } for (const ask::Cond& c : a.conds) { if (!rules::whatOf(c.what, w)) return nullptr; need.push_back(w); }
+    const bool order = a.kind == "pick" || a.kind == "latest"; const std::string lang = editionOf(text + " " + a.site), q = rules::norm(a.query);
+    const auto listed = [&](const Row& r, const std::string& name) { const auto l = placesIn(r.list); return std::find(l.begin(), l.end(), name.empty() ? "*" : name) != l.end(); };
+    for (int pass = 0; pass < 2; ++pass) for (const Row& r : t) {  // 찾을 말로 여는 줄을 먼저, 정해진 목록에서 말로 거르는 것은 다음
+        std::string rest; if (r.learned.empty() || !sameSite(r, a.site, rest)) continue;
+        if (order && !need.empty() ? !((r.kind == "pick" || r.kind == "latest") && sameWhat(r.what, need[0])) : order ? r.kind != "open" : r.kind != a.kind) continue;
+        if (!std::all_of(need.begin(), need.end(), [&](What n) { return std::any_of(t.begin(), t.end(), [&](const Row& x) { return x.url == r.url && !x.learned.empty() && sameWhat(x.what, n); }); })) continue;
+        if (!lang.empty() && !inEdition(r.url, lang)) continue;
+        const bool word = r.url.find(kWord) != std::string::npos;
+        if (pass == 0 ? word && !q.empty() && (rest.empty() || listed(r, rest)) && !address(r, a.query).empty() : !word && (rest.empty() ? listed(r, q) : listed(r, rest))) return &r;
+    }
+    return nullptr;
+}
+inline std::string addressFor(const Row& r, const ask::Ask& a) { return address(r, r.url.find(kWord) == std::string::npos ? "" : a.query); }
+
+// ---- 말한 조건(§3-5 v15) ----
+struct Need { std::vector<std::string> words; std::set<Size> sizes; std::string lang; bool notice = false; };
+inline Need needOf(const Row& r, const ask::Ask& a, const std::string& text) {
+    Need n; n.lang = editionOf(text + " " + a.site); n.sizes = measures(text, false); for (const std::string& s : {a.query, [&] { std::string m; for (const std::string& x : a.must) m += x + " "; return m; }()}) { const auto k = measures(s, true); n.sizes.insert(k.begin(), k.end()); }
+    static const std::regex notice("공지|이벤트|안내\\s*(?:글|문|사항)"); n.notice = hit(text + " " + a.query, notice);
+    const auto l = placesIn(r.list); if (std::find(l.begin(), l.end(), rules::norm(a.query)) != l.end()) return n;  // 목록 이름은 찾을 말이 아니다
+    std::string q = lower(a.query), left; std::smatch m;  // 수와 단위는 sizes 로 본다
+    while (std::regex_search(q, m, measure)) { const std::string all = q; const size_t at = static_cast<size_t>(m.position()); left += all.substr(0, at) + (unitAt(all, m, at) ? " " : m.str()); q = m.suffix(); }
+    n.words = wordsOf(left + q); return n;
+}
 
 }  // namespace sheet

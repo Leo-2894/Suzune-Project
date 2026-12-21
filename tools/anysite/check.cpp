@@ -11,6 +11,7 @@
 #undef near  // windows.h 의 빈 매크로가 list.hpp 의 낱말을 지운다
 #include "trial.hpp"  // safe.hpp 의 bare 보다 list.hpp 를 먼저 읽는다
 #include "plan.hpp"
+#include "go.hpp"
 #pragma pop_macro("near")
 #include "guard.hpp"
 #include "tab.hpp"
@@ -37,12 +38,13 @@ static bool loadRules(const std::string& file, bool none, std::map<std::string, 
 }
 
 template <class T> static std::set<std::string> idsOf(const std::vector<T>& v) { std::set<std::string> o; for (const T& x : v) o.insert(x.id); return o; }
-// 부탁 파일(--text)과 곳 표(--sites, 없어도 됨)를 읽는다. 호출 상한(--budget)은 1~120(v6 §10 본시험 몫)
-static bool readText(std::map<std::string, std::string>& a, std::vector<plan::Line>& ls, std::vector<plan::Place>& ps, int& budget) {
+// 부탁 파일(--text), 되는 일 표(--table, 꼭), 곳 표(--sites, 없어도 됨)를 읽는다. 부탁 문장으로 도는 길은 표로만 한다: 3겹으로 가지 않는다(v15). 호출 상한(--budget)은 1~60(0-3b)
+static bool readText(std::map<std::string, std::string>& a, std::vector<plan::Line>& ls, std::vector<plan::Place>& ps, std::vector<sheet::Row>& table, int& budget) {
     std::string bad; ls = plan::lines(slurp(fs::u8path(a["--text"])), bad); if (ls.empty()) { std::printf("부탁 파일의 형식이 틀렸어: %s\n", bad.c_str()); return false; }
     if (!a["--sites"].empty()) { ps = plan::places(slurp(fs::u8path(a["--sites"])), bad); if (!bad.empty() || ps.empty()) { std::printf("곳 표의 형식이 틀렸어: %s\n", bad.c_str()); return false; } }
-    budget = std::atoi(a["--budget"].c_str()); if (budget < 1 || budget > 120) { std::puts("--budget(1~120)을 확인해."); return false; }
-    std::printf("부탁 %zu개, 곳 표 %zu줄, 호출 상한 %d\n", ls.size(), ps.size(), budget); return true;
+    const std::string raw = a["--table"].empty() ? std::string() : slurp(fs::u8path(a["--table"])); table = sheet::parse(raw, bad); if (table.empty()) { std::printf("되는 일 표(--table)를 읽지 못했어: %s\n", bad.c_str()); return false; }
+    budget = std::atoi(a["--budget"].c_str()); if (budget < 1 || budget > plan::kTotal) { std::printf("--budget(1~%d)을 확인해.\n", plan::kTotal); return false; }
+    std::printf("부탁 %zu개, 되는 일 표 %zu줄(sha256 %s), 곳 표 %zu줄, 호출 상한 %d(부탁마다 %d)\n", ls.size(), table.size(), hex(chatgpt::sha256(raw)).c_str(), ps.size(), budget, plan::kPerAsk); return true;
 }
 // 창이 필요 없는 시작 확인(재생, 소리 읽기, 전원, 화면, 1분 안의 입력 없음). 비면 됨. 작업 목록을 만들기 전과 창을 띄우기 전에 본다(B r3 ⑬)
 static std::string pcReady() {
@@ -53,7 +55,7 @@ static std::string pcReady() {
 }
 // 부탁 문장으로 작업 목록을 만든다(v11 §9). 모델은 gpt-6-luna 하나이고 부탁마다 나누기 1회, 주소 찾기(웹 검색) 1회. 결과는 <out>\plan.tsv 와 모델 답 기록 plan-replies.tsv(저장 위치에만)
 // 같은 --out 에 plan.tsv 가 있으면 모델을 부르지 않고 그 기록과 만들 때의 읽는 법 사본(plan-recipes.dat)으로 이어 한다(plan::obtainAt). ready: 시작 확인(--plan-only 는 창을 띄우지 않으므로 늘 됨). 끝 코드 0 이면 됨
-static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::Place>& ps, int budget, const std::string& stamp, const fs::path& out, const std::function<std::string()>& ready, std::vector<trial::Job>& rows, int& calls) {
+static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::Place>& ps, const std::vector<sheet::Row>& table, int budget, const std::string& stamp, const fs::path& out, const std::function<std::string()>& ready, std::vector<trial::Job>& rows, int& calls) {
     std::optional<chatgpt::WinHttpWeb> web; std::optional<chatgpt::Auth> auth; std::optional<chatgpt::Provider> gpt; plan::Model m;
     const auto connect = [&]() -> const plan::Model* {  // 새로 만들 때만 연결을 연다
         web.emplace(); web->timeoutMs = 120000;
@@ -65,7 +67,7 @@ static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::P
         return &m;
     };
     const site::Today day = today(); const auto t0 = std::chrono::steady_clock::now();
-    const plan::Got g = plan::obtainAt(out, ready, ls, ps, connect, day, budget, stamp, [](const std::string& s) { return hex(chatgpt::sha256(s)); }, calls);
+    const plan::Got g = plan::obtainAt(out, ready, ls, ps, connect, day, budget, stamp, [](const std::string& s) { return hex(chatgpt::sha256(s)); }, calls, &table);
     const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (!g.ready) { std::printf("시작하지 않았어.%s 모델 호출 0\n", g.why.c_str()); return 3; }
     if (!g.why.empty()) { std::printf("시작하지 않았어: %s. 모델 호출 %d\n", g.why.c_str(), calls); return 2; }
@@ -76,23 +78,23 @@ static int makePlan(const std::vector<plan::Line>& ls, const std::vector<plan::P
 
 static int realRun(std::map<std::string, std::string>& args) {
     const std::string rulesFile = args["--rules"], outDir = args["--out"], until = args["--until"], askFile = args["--asks"]; const bool noRules = args.count("--no-rules") != 0;
-    std::string bad; std::vector<trial::Job> rows; std::set<std::string> ids; int calls = 0, budget = 0; std::vector<plan::Line> ls; std::vector<plan::Place> ps;
+    std::string bad; std::vector<trial::Job> rows; std::set<std::string> ids; int calls = 0, budget = 0; std::vector<plan::Line> ls; std::vector<plan::Place> ps; std::vector<sheet::Row> table;
     if (args["--text"].empty()) { rows = trial::jobs(slurp(fs::u8path(args["--list"])), bad); ids = idsOf(rows); if (rows.empty()) { std::printf("목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; } }
-    else { if (outDir.empty() || !readText(args, ls, ps, budget)) return 2; ids = idsOf(ls); }  // 답 규칙은 부탁 번호로 본다
+    else { if (outDir.empty() || !readText(args, ls, ps, table, budget)) return 2; ids = idsOf(ls); }
     const bool planOnly = args.count("--plan-only") != 0;  // 작업 목록만 만들고 창을 띄우지 않는다. 같은 --out 으로 --run 하면 호출 0으로 이어 한다
     if (planOnly && args["--text"].empty()) { std::puts("--plan-only 는 --text 와 함께 써."); return 2; }
     // 처음 한 번 묻는 곳은 묻는 곳 목록(--asks)의 허락 칸이 "예"인 사이트만 연다. 없으면 묻는 곳은 하나도 열지 않는다
     const std::set<std::string> allowed = askFile.empty() ? std::set<std::string>{} : trial::allowedSites(slurp(fs::u8path(askFile)), bad);
     if (!askFile.empty() && !bad.empty()) { std::printf("묻는 곳 목록의 형식이 틀렸어: %s\n", bad.c_str()); return 2; }
-    std::map<std::string, rules::Rule> rule; if (!loadRules(rulesFile, noRules, rule, ids)) return 2;
+    std::map<std::string, rules::Rule> rule; if (args["--text"].empty() && !loadRules(rulesFile, noRules, rule, ids)) return 2;  // 표로 하는 길에는 확인이 없어 답 규칙도 없다
     int hh = -1, mm = -1; std::time_t end = 0;
     if (sscanf_s(until.c_str(), "%d:%d", &hh, &mm) == 2 && hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { const std::time_t n = std::time(nullptr); std::tm l{}; localtime_s(&l, &n); l.tm_hour = hh; l.tm_min = mm; l.tm_sec = 0; end = std::mktime(&l); if (end <= n) end += 86400; if (end - n > 3 * 3600) end = 0; }
     if ((!end && !planOnly) || outDir.empty()) { std::puts("--until(3시간 안), --out 을 확인해."); return 2; }
     if (!args["--text"].empty()) {  // 모델 호출은 시작 확인 뒤, 창을 띄우기 전에 끝낸다
         std::error_code ec0; fs::create_directories(fs::u8path(outDir), ec0);
-        const std::string stamp = hex(chatgpt::sha256(slurp(fs::u8path(args["--text"])))) + "/" + hex(chatgpt::sha256(args["--sites"].empty() ? std::string() : slurp(fs::u8path(args["--sites"]))));
+        const std::string stamp = hex(chatgpt::sha256(slurp(fs::u8path(args["--text"])))) + "/" + hex(chatgpt::sha256(args["--sites"].empty() ? std::string() : slurp(fs::u8path(args["--sites"])))) + "/" + hex(chatgpt::sha256(slurp(fs::u8path(args["--table"]))));
         const auto ready = planOnly ? std::function<std::string()>([] { return std::string(); }) : std::function<std::string()>(pcReady);
-        if (const int c = makePlan(ls, ps, budget, stamp, fs::u8path(outDir), ready, rows, calls)) return c;
+        if (const int c = makePlan(ls, ps, table, budget, stamp, fs::u8path(outDir), ready, rows, calls)) return c;
         if (planOnly) return 0;
     }
     const fs::path out = fs::u8path(outDir); std::error_code ec; fs::create_directories(out / "pages", ec); g_muteNote = out / "muted-by-check.txt";
@@ -123,7 +125,7 @@ static int realRun(std::map<std::string, std::string>& args) {
             for (size_t i = 0; i < p.nodes.size(); ++i) { const site::Node& x = p.nodes[i]; f << i << '\t' << x.parent << '\t' << static_cast<int>(x.kind) << '\t' << x.role << '\t' << site::clean(x.name) << '\t' << site::clean(x.url.empty() ? x.value : x.url) << '\t' << x.enabled << x.on << x.shown << x.click << '\t' << x.y << '\n'; }
         };
         const auto a = rule.find(j.id); const std::time_t began = std::time(nullptr);
-        trial::Row r = trial::one(t, gate, j, book, a == rule.end() ? nullptr : &a->second, day, keep); many += r.fitting.size() > 1;
+        trial::Row r = !table.empty() ? go::one(t, gate, j, table, day, keep) : trial::one(t, gate, j, book, a == rule.end() ? nullptr : &a->second, day, keep); many += r.fitting.size() > 1;
         if (watch.tripped()) { r.fail = "시험 조건이 깨짐"; r.said = watch.why(); }
         res << j.id << '\t' << j.browser << '\t' << began << '\t' << (r.site.empty() ? "-" : r.site) << '\t' << r.layer << '\t' << (r.miss2.empty() ? "-" : r.miss2) << '\t' << r.asked << '\t' << trial::cols(r) << '\t' << r.calls << '\t' << r.cells << '\t' << r.ms << '\t' << r.waitMs << '\t' << yes(r.opened) << '\t' << yes(r.saved) << '\t' << r.did << '\t' << r.picked << '\t' << r.done << '\t' << (r.fail.empty() ? "-" : r.fail) << '\t' << (r.said.empty() ? "-" : r.said) << '\t' << (r.note.empty() ? "-" : r.note) << '\n' << std::flush;
         std::printf("%s 겹 %d, 물음 %d, 칸 %d, %lldms%s%s%s%s\n", j.id.c_str(), r.layer, r.asked, r.cells, r.ms, r.fail.empty() ? "" : ", ", r.fail.c_str(), r.note.empty() ? "" : ", ", r.note.c_str()); std::fflush(stdout);
@@ -141,7 +143,7 @@ int main(int argc, char** argv) {
     if (a.count("--restore") && !a["--out"].empty()) { g_windows.note = fs::u8path(a["--out"]) / "minimized.txt"; if (g_windows.load()) { g_windows.restore(); std::puts("내려 둔 창을 되돌렸어."); }
         g_muteNote = fs::u8path(a["--out"]) / "muted-by-check.txt"; std::error_code ec; if (!fs::exists(g_muteNote, ec)) { std::puts("되돌릴 것이 없어."); return 0; } g_unmute = true; restoreMute(); return 0; }
     if (a.count("--check")) {  // 창, 네트워크, 모델 호출 없이 목록과 답 규칙 파일의 꼴만 본다
-        if (!a["--text"].empty()) { std::vector<plan::Line> ls; std::vector<plan::Place> ps; int budget = 0; std::map<std::string, rules::Rule> rule; return readText(a, ls, ps, budget) && loadRules(a["--rules"], a.count("--no-rules") != 0, rule, idsOf(ls)) ? 0 : 1; }
+        if (!a["--text"].empty()) { std::vector<plan::Line> ls; std::vector<plan::Place> ps; std::vector<sheet::Row> table; int budget = 0; return readText(a, ls, ps, table, budget) ? 0 : 1; }
         std::string bad, bad3; const auto r = trial::jobs(slurp(fs::u8path(a["--list"])), bad);
         const auto k = a["--asks"].empty() ? std::set<std::string>{} : trial::allowedSites(slurp(fs::u8path(a["--asks"])), bad3);
         std::printf("부탁 %zu개%s%s, 허락한 묻는 곳 %zu곳%s%s\n", r.size(), bad.empty() ? "" : ", 틀린 줄: ", bad.c_str(), k.size(), bad3.empty() ? "" : ", 틀린 줄: ", bad3.c_str());

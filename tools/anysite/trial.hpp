@@ -2,6 +2,7 @@
 // 0-2 시험 도구의 부탁 하나(Issue #144 v8 §9). 창 없이 시험하려고 탭은 Eyes 로만 다룬다(실제 탭은 tab.hpp 의 WinTab).
 // 하는 일: 가는 곳 규칙 → 열기 → 다 뜰 때까지 기다려 읽기 → 화면 저장 → 2겹·3겹 읽기. 누르지 않고 쓰지 않는다. 모델은 부르지 않는다.
 // 3겹의 확인에는 B가 시험 전에 정한 답 규칙(rules.hpp)으로 답한다(v12). 차례를 못 정할 때 모델이 고르는 자리는 비워 두어 앱의 차례 그대로 간다.
+#include "ask.hpp"
 #include "eyes.hpp"
 #include "layers.hpp"
 #include "rules.hpp"
@@ -10,7 +11,8 @@
 namespace trial {
 using namespace site;
 // kind: 읽은 뒤 할 일(부탁 나누기의 종류 open·pick·latest·tell·play, 없으면 "-": 읽기까지만)
-struct Job { std::string id, browser, screen, url, kind = "-"; std::vector<std::string> find; Want want; };
+// row: 되는 일 표의 줄(비면 표에 없는 일). text·ask: 부탁 문장과 나눈 칸(v15, go.hpp 가 쓴다)
+struct Job { std::string id, browser, screen, url, kind = "-"; std::vector<std::string> find; Want want; std::string row, text; ask::Ask ask; };
 // 물은 후보 하나: 묻는 차례(1부터), 답, 맞은 조건 번호
 struct Asked { int no = 0; bool yes = false; std::vector<int> met; };
 // fail: 비면 읽기까지 됨. said: 사용자에게 한 말(여럿이면 " / "). note: 다 뜨지 않았을 수 있음 등 시험 기록
@@ -92,6 +94,14 @@ inline bool sameAddress(const std::string& chosen, const std::string& landed) {
 }
 // shortcut: 재생 단추는 이름(정규화)으로만 알아본다. 사이트마다 다른 이름이 나오면 늘린다
 inline bool playWord(const std::string& name) { static const std::set<std::string> k = {"재생", "재생하기", "동영상재생", "영상재생", "play", "playvideo"}; return k.count(rules::norm(name)) != 0; }
+inline std::string headsOf(const Page& p) { std::string o = p.title; for (const Node& n : p.nodes) if (n.kind == Kind::Heading) o += " " + n.name; return o; }
+// 재생 중인지 10초 보고, 아니면 안전 판정이 묻지 않는 재생 단추를 한 번만 누르고 다시 10초 본다
+inline bool playNow(site::Eyes& eyes, const Page& p) {
+    auto wait = [&] { for (int k = 0; k < 20; ++k) { if (!eyes.playing().empty()) return true; eyes.nap(kGapMs); } return false; };
+    if (wait()) return true;
+    for (size_t i = 0; i < p.nodes.size(); ++i) if ((p.nodes[i].kind == Kind::Button || p.nodes[i].click) && p.nodes[i].enabled && playWord(p.nodes[i].name) && judge(p, i) == Safe::Free) return eyes.press(i, false) && wait();
+    return false;
+}
 struct Follow { std::string did = "-", picked = "-", done = "-"; };
 // 읽은 목록에서 할 일을 잇는다(§3-5 끝 확인). open: 찾을 말이 다 든 첫 칸을 열고 제목·큰 제목에 그 말이 있나. pick·latest: 차례의 앞 칸(1개면 열고 고른 것의 주소인가, 여럿이면 열지 않고 보여 줌).
 // play: 차례의 첫 칸을 열고 재생 중인가(아니면 안전 판정이 묻지 않는 재생 단추를 한 번만 누름). tell: 모델이 줄을 고르는 일이라 하지 않는다. 연 화면도 keep 으로 저장한다
@@ -114,17 +124,10 @@ inline Follow follow(site::Eyes& eyes, Gate& gate, const Job& j, const List& l, 
     keep(p); std::string at = p.url; eyes.where(at);
     if (!sameAddress(c.url, at)) { f.done = "고른 것의 주소가 아님"; return f; }
     if (j.kind == "open") {
-        std::string heads = p.title; for (const Node& n : p.nodes) if (n.kind == Kind::Heading) heads += " " + n.name;
-        const std::string h = rules::norm(heads); const bool named = std::all_of(j.find.begin(), j.find.end(), [&](const std::string& w) { return h.find(rules::norm(w)) != std::string::npos; });
+        const std::string h = rules::norm(headsOf(p)); const bool named = std::all_of(j.find.begin(), j.find.end(), [&](const std::string& w) { return h.find(rules::norm(w)) != std::string::npos; });
         f.done = named ? "됨" : "제목에 이름 없음"; return f;
     }
-    if (j.kind == "play") {
-        auto wait = [&] { for (int k = 0; k < 20; ++k) { if (!eyes.playing().empty()) return true; eyes.nap(kGapMs); } return false; };  // 10초
-        bool on = wait();
-        for (size_t i = 0; !on && i < p.nodes.size(); ++i)
-            if ((p.nodes[i].kind == Kind::Button || p.nodes[i].click) && p.nodes[i].enabled && playWord(p.nodes[i].name) && judge(p, i) == Safe::Free) { on = eyes.press(i, false) && wait(); break; }
-        f.done = on ? "됨" : "재생 중이 아님"; return f;
-    }
+    if (j.kind == "play") { f.done = playNow(eyes, p) ? "됨" : "재생 중이 아님"; return f; }
     f.done = "됨"; return f;
 }
 
