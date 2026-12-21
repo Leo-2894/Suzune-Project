@@ -1990,10 +1990,9 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     if (shady) {  // 부탁의 꼴(searchInside)은 이미 맞다. 나누기에서는 찾을 말과 순서만 쓰고, 막을 곳이나 아님으로 뒤집지 않는다(R5-1). 여는 것은 부른 그 사이트의 검색(문서) 주소뿐이다
         const places::Site at = *places::siteNamed(called->alias);
         const bool other = !c.q.error && !c.q.name.empty() && places::norm(body).find(places::norm(c.q.name)) == std::string::npos;  // 부탁에 없는 곳을 적었다
-        const bool blank = !c.q.error && c.q.kind == "화면" && c.q.never.empty() && c.q.word.empty();
         places::Split q; q.kind = "화면"; q.name = at.name; if (!c.q.error) { q.word = c.q.word; q.order = c.q.order; q.then = c.q.then; }
         if (places::norm(q.word).empty() || places::vague(q.word) || places::siteNamed(q.word)) q.word = places::wordInside(body);
-        const places::Row* row = other || blank || !places::service(body, at).empty() ? nullptr : places::choose(at, q);
+        const places::Row* row = other || !places::service(body, at).empty() ? nullptr : places::choose(at, q);
         if (!row || std::string(row->url).find(places::kSlot) == std::string::npos || places::norm(q.word).empty()) return never(kind);
         c.q = q;
     }
