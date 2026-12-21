@@ -2,6 +2,7 @@
 // 되는 일 표로 하는 부탁 하나(Issue #144 v15 §3-2~§3-5). 표에 있으면 그 줄의 읽는 법으로만 읽고, 없으면 화면을 열어 주고 끝낸다. 3겹으로 가지 않는다. 모델에게는 고른 것의 종류가 맞는지만 한 번 묻는다(§3-1의 5).
 // 말한 조건을 모두 화면에서 확인했을 때만 "됐어"라고 한다. 하나라도 못 하면 "여기까지 열었어"와 확인하지 못한 것을 말한다.
 #include "plan.hpp"
+#include "../../src/memory.hpp"  // maskNumbers
 
 namespace go {
 using namespace site; using sheet::Item; using sheet::Need;
@@ -49,9 +50,25 @@ constexpr const char* kKindNote =
     "가격, 수, 날짜, 차례, 개수는 앱이 이미 확인했다. 비싸거나 싸다는 까닭으로 빼지 않는다. 확실하지 않으면 고르지 않는다.\n"
     "답은 번호만 쉼표로 나눠 한 줄로 쓴다(예: 1,3). 맞는 칸이 없으면 \"없음\"이라고 쓴다. 다른 말은 쓰지 않는다.";
 using Judge = std::function<plan::Reply(const std::string& note, const std::string& input)>;  // 부르지 못했으면(상한, 연결) ok 가 아니다
+// §5-3 모델에 보내기 전에 카드·계좌·전화번호·메일 모양을 가린다. 10자리 이상은 앱의 maskNumbers 그대로, 여기서는 그것이 못 잡는 모양만 더한다: 9자리 이하이거나 점·괄호로 나눈 전화번호, 점으로 나눈 카드 번호, 메일
+// shortcut: 모양만 본다. 10자리 이상의 상품 번호와, 빈칸을 사이에 두고 10자리를 넘는 이웃한 수(번호와 조회 수 등)도 가려지고(여러 요소로 나뉜 카드 번호를 놓치지 않는 쪽을 고름. 값은 앱이 이미 확인했다), 빈칸으로만 나눈 9자리 이하 전화번호와 전각 숫자는 못 잡는다. 제품에 넣을 때 앱의 가리기와 하나로 합친다
+inline std::string hide(const std::string& text) {
+    static const std::regex numbers("(^|[^0-9])(0\\d{1,2}[).-] ?\\d{3,4}[.-]\\d{4}|(?:15(?:22|33|44|66|77|88|99)|16(?:00|44|61|66|68|70|88)|18(?:00|11|33|55|77|99))-\\d{4}(?![A-Za-z])|\\d{4}\\.\\d{4}\\.\\d{4}\\.\\d{4})(?![0-9-])");
+    const std::string m = maskNumbers(text); std::string s = m, o; size_t at = 0;
+    for (std::sregex_iterator i(m.begin(), m.end(), numbers), e; i != e; ++i) for (size_t k = static_cast<size_t>(i->position(2)), z = k + static_cast<size_t>(i->length(2)); k < z; ++k) if (s[k] >= '0' && s[k] <= '9') s[k] = '*';
+    const auto part = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_' || c == '+' || c == '%' || c == '*'; };
+    for (size_t a = s.find('@'); a != std::string::npos; a = s.find('@', a + 1)) {
+        size_t b = a, z = a + 1; while (b > at && part(s[b - 1])) --b; while (z < s.size() && part(s[z])) ++z;
+        const size_t dot = s.find('.', a + 1); if (b == a || dot >= z || dot == a + 1 || dot + 1 >= z) continue;
+        o += s.substr(at, b - at) + "***@***"; at = z; a = z - 1;
+    }
+    return o + s.substr(at);
+}
+// 모델에 보내는 글은 여기 한 곳에서만 만든다. sent: 칸 하나에서 보내는 것(이름과 칸의 글). 줄이기 전에 가린다(잘린 번호가 남지 않게)
+inline std::string sent(const Cand& c) { return cut(hide(clean(c.cell->name)), 200) + " | " + cut(hide(clean(c.cell->text)), 200); }
 inline std::string kindInput(const trial::Job& j, const std::vector<Cand>& v) {
-    std::string o = "부탁: " + clean(j.text) + "\n찾는 것: " + clean(j.ask.query) + "\n칸:"; int i = 0;
-    for (const Cand& c : v) o += "\n" + std::to_string(++i) + ". " + cut(clean(c.cell->name), 200) + " | " + cut(clean(c.cell->text), 200);
+    std::string o = "부탁: " + hide(clean(j.text)) + "\n찾는 것: " + hide(clean(j.ask.query)) + "\n칸:"; int i = 0;
+    for (const Cand& c : v) o += "\n" + std::to_string(++i) + ". " + sent(c);
     return o;
 }
 // 답 → 맞는 번호(1~n). 번호와 쉼표·빈칸만, 또는 "없음"만 받는다. 다른 말이 섞이거나 보여 주지 않은 번호가 하나라도 있으면 답 전체를 쓰지 않는다
