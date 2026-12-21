@@ -210,7 +210,7 @@ static void tableGo() {
     const std::string open = "종류: 열기\n사이트: 가짜몰\n찾을 말: 귤 2kg"; const std::string f2 = sheet::addressFor(sample()[0], ask::parse(open, kDay)); tab.site[f2] = d.p;
     check(trip(tab, open, "").r.done == "됐다", "열기: 큰 제목에 이름과 수·단위가 있음"); tab.site[item(4)] = doc("가짜몰", "귤 12kg"); const Trip head = trip(tab, open, ""); check(head.r.done == "여기까지" && head.said("큰 제목"), "열기: 큰 제목이 다르면 여기까지"); tab.site[item(4)] = doc("가짜몰", "귤 2kg");
     tab.land[item(4)] = "https://shop.example/clip/4"; const Trip moved = trip(tab, open, ""); check(moved.r.done == "여기까지" && moved.said("화면 종류"), "열기: 다른 종류의 화면으로 넘어가면 여기까지"); tab.land.clear();
-    { Draw x; x.p.url = f2; const int bx = x.list(-1); x.item(bx, "배 상자", {"귤 2kg 과 함께 산 것"}, "4"); FakeTab other; other.site[f2] = x.p; const Trip c = trip(other, open, ""); check(c.r.done == "여기까지" && c.opened.size() == 1, "열기: 이름에 찾을 말이 있는 칸만 엶"); }
+    { Draw x; x.p.url = found; const int bx = x.list(-1); x.item(bx, "배 상자", {"귤 과 함께 산 것"}, "4"); FakeTab other; other.site[found] = x.p; other.site[item(4)] = doc("가짜몰", "귤"); const Trip c = trip(other, "종류: 열기\n사이트: 가짜몰\n찾을 말: 귤", ""); check(c.r.done == "여기까지" && c.opened.size() == 1 && c.said("찾을 말"), "열기: 이름에 찾을 말이 있는 칸만 엶"); }
     const Trip tell = trip(tab, "종류: 알려주기\n사이트: 가짜몰\n찾을 말: 귤 2kg\n알아낼 것: 원산지", ""); check(tell.r.done == "여기까지" && tell.opened.back() == item(4) && tell.said("알아낼 것"), "알려주기: 화면까지만 가고 됐다고 하지 않음");
     // 표에 없는 일: 한 화면만 열고 목록을 읽지 않는다
     const Trip off = trip(tab, "종류: 고르기\n사이트: 가짜몰\n찾을 말: 귤\n순서: 추천 큰 것", ""); check(off.r.done == "여기까지" && off.r.layer == 0 && off.r.cells == 0 && off.opened.size() == 1 && off.kept == 1 && off.said("여기까지 열었어") && off.r.opened, "표에 없는 일: 열고 끝냄");
