@@ -108,6 +108,10 @@ add_executable(anysite_layer_tests tests/anysite_layer_tests.cpp)  # 목록 읽�
 target_link_libraries(anysite_layer_tests PRIVATE normaliz)  # 답 규칙의 NFC
 add_test(NAME anysite_layer_tests COMMAND anysite_layer_tests)
 set_tests_properties(anysite_layer_tests PROPERTIES TIMEOUT 60)
+add_executable(anysite_table_tests tests/anysite_table_tests.cpp)  # 되는 일 표와 v15 규칙(Issue #144 v15 §3-4~§3-6-1). 지어낸 표와 화면만 쓴다
+target_link_libraries(anysite_table_tests PRIVATE normaliz)
+add_test(NAME anysite_table_tests COMMAND anysite_table_tests)
+set_tests_properties(anysite_table_tests PROPERTIES TIMEOUT 60)
 add_executable(anysite_safe_tests tests/anysite_safe_tests.cpp)  # PR #145 에서 가져온 안전 판정·주소 판정·입력 감시 기준(Issue #144 v8 §9). 지어낸 이름만 쓴다
 add_test(NAME anysite_safe_tests COMMAND anysite_safe_tests)
 set_tests_properties(anysite_safe_tests PROPERTIES TIMEOUT 60)

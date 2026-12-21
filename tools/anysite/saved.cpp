@@ -5,6 +5,7 @@
 #include <map>
 #include "prefix.hpp"
 #include "saved.hpp"
+#include "table.hpp"
 
 static std::string slurp(const std::string& f) { std::ifstream in(std::filesystem::u8path(f), std::ios::binary); std::stringstream s; s << in.rdbuf(); return s.str(); }
 static std::vector<std::vector<std::string>> table(const std::string& tsv) {
@@ -76,9 +77,17 @@ static int check(const site::Today& t, const std::string& listFile, const std::s
     return 0;
 }
 
+// v15 0-3a: 되는 일 표의 주소 틀에 말을 넣어 저장 목록을 만든다. A 와 B 가 각자 자기 말 파일로 만들고 서로 보지 않는다. 화면에는 수만 낸다
+static int fill(const std::string& tableFile, const std::string& words, const std::string& outFile) {
+    std::string bad; const auto t = sheet::parse(slurp(tableFile), bad); if (t.empty()) { std::printf("표가 틀림: %s\n", bad.c_str()); return 2; }
+    const std::string jobs = sheet::fill(t, slurp(words), bad); if (jobs.empty()) { std::printf("말 파일이 틀림: %s\n", bad.c_str()); return 2; }
+    std::ofstream out(std::filesystem::u8path(outFile), std::ios::binary); out << jobs; std::printf("표 %zu줄, 저장할 화면 %d개\n", t.size(), static_cast<int>(std::count(jobs.begin(), jobs.end(), '\n'))); return out ? 0 : 1;
+}
+
 int main(int n, char** a) {
+    if (n == 5 && std::string(a[1]) == "--fill") return fill(a[2], a[3], a[4]);
     if (n == 7 && std::string(a[1]) == "--places") return places(a[2], a[3], a[4], a[5], a[6]);
     site::Today t; if ((n == 5 || n == 6) && std::string(a[1]) == "--check" && std::sscanf(a[2], "%d-%d-%d", &t.y, &t.m, &t.d) == 3) return check(t, a[3], a[4], n == 6 ? a[5] : "");
-    std::fputs("anysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더> [<고르기.tsv>]\n", stderr);
+    std::fputs("anysite_saved --places <저장 목록> <라운드 5 목록> <묻는 곳 목록> <저장할 부탁.tsv> <허락 밖 부탁.tsv>\nanysite_saved --check <오늘> <저장 목록> <저장 폴더> [<고르기.tsv>]\nanysite_saved --fill <되는 일 표> <말 파일> <저장할 부탁.tsv>\n", stderr);
     return 2;
 }
