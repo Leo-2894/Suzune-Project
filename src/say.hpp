@@ -118,12 +118,15 @@ inline std::string able(Action a) {
 
 inline std::string title(const Task& t) { return t.gate ? t.name : std::string(pc::actionName(t.action)); }
 
+// 부탁에 없던 주소(모델이나 자료가 적은 것)를 열었으면 어느 길이든 맞는 화면인지 모른다고 말한다(#144 O-03)
+inline std::string unasked(const Task& t) { return t.action == Action::OpenUrl && !pc::urlIn(t.words, t.input) ? " 맞는 화면인지는 확인하지 못했어." : ""; }
+
 // 작업 하나의 끝을 한두 문장으로. 확인된 성공(Succeeded)만 한 것으로 말한다
 inline std::string result(const Task& t, const std::string& words, const std::string& input) {
     const Form f = form(t.action, words, input, t.external ? std::string() : t.target.label);  // 자료에서 온 앱 이름은 말하지 않는다
     switch (t.status) {
         // 자료에서 온 값(볼륨·밝기·알림의 때)은 말하지 않는다. 안내 줄에만 보인다
-        case Status::Succeeded: return t.say.empty() || (t.external && (t.action == Action::VolumeSet || t.action == Action::BrightnessSet || t.action == Action::RemindAdd)) ? f.head + f.done + "." : t.say;
+        case Status::Succeeded: return t.say.empty() || (t.external && (t.action == Action::VolumeSet || t.action == Action::BrightnessSet || t.action == Action::RemindAdd)) ? f.head + f.done + "." + unasked(t) : t.say;
         case Status::Pending:
             return f.head + f.ask + (t.choices.size() > 1 ? " 후보가 여럿이라 골라 줘야 해." : "") + (pc::overwrites(t) ? " 같은 이름 파일을 덮어쓰게 돼." : "") + " 아래 단추를 누르면 할게.";
         case Status::Cancelled: return "알겠어, 취소했어. " + eun(title(t)) + " 하지 않았어.";

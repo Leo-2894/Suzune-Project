@@ -10,7 +10,7 @@ namespace placeeval {
 struct Shut : evaldesk::Base {  // 연 주소를 적기만 한다. 앱은 흔한 이름만 있고 창·파일·폴더는 없다
     std::vector<std::string> opened;
     pc::Found find(pc::Action a, const std::string& w) override {
-        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{pc::Failure::Unsupported, "http·https 주소만 열어.", {}} : pc::Found{pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
+        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{pc::Failure::Unsupported, files::badUrl(w), {}} : pc::Found{pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
         if (pc::windowAction(a) || files::FileExecutor::mine(a)) return {pc::Failure::NoTarget, "그런 대상을 찾지 못했어.", {}};
         return Base::find(a, w);
     }
@@ -26,7 +26,7 @@ struct Watch : ChatProvider {  // 호출을 센다. 지어낸 답이 있으면 �
     ChatResult replyWeb(const std::string& i, const std::string& m) override { return none("웹 자료 답", i, m); }
     ChatResult replyScreen(const std::string& i, const std::string& m) override { return none("화면 자료 답", i, m); }
     ChatResult search(const std::string& i) override { return none("있던 웹 검색", i); }
-    ChatResult decide(const std::string& n, const std::string& i) override { log(n == places::splitNote() ? "부탁 나누기" : "있던 `.` 명령 결정", n, i); ++calls; if (fake) return {true, n == places::splitNote() ? split : std::string("none|시험의 지어낸 답")}; return real ? real->decide(n, i) : ChatResult{false, "연결 없음"}; }
+    ChatResult decide(const std::string& n, const std::string& i) override { log(n == places::splitNote() ? "부탁 나누기" : "있던 `.` 명령 결정", n, i); ++calls; if (fake) return {true, n == places::splitNote() || split.find('|') != std::string::npos ? split : std::string("none|시험의 지어낸 답")}; return real ? real->decide(n, i) : ChatResult{false, "연결 없음"}; }
     ChatResult find(const std::string& n, const std::string& i) override { log("주소 찾기", n, i); ++calls; if (fake) { ChatResult r{true, answer}; r.sources = sources; return r; } return real ? real->find(n, i) : ChatResult{false, "연결 없음"}; }
 };
 inline std::string lines(std::string s) { for (size_t p; (p = s.find("\\n")) != std::string::npos;) s.replace(p, 2, "\n"); return s; }

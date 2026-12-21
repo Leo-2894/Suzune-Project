@@ -17,7 +17,7 @@ struct Desk : pc::Executor {
     std::vector<std::string> opened, ran; std::set<std::string> apps; bool broken = false;
     bool supports(pc::Action a) const override { using pc::Action; return a == Action::Focus || a == Action::Launch || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::VolumeSet; }
     pc::Found find(pc::Action a, const std::string& w) override {
-        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(w); return u.empty() ? pc::Found{pc::Failure::Unsupported, "http·https 주소만 열어.", {}} : pc::Found{pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
+        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{pc::Failure::Unsupported, files::badUrl(w), {}} : pc::Found{pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
         if (a == pc::Action::VolumeSet) return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
         if (a == pc::Action::Launch) for (const auto& x : apps) if (w == x) return {pc::Failure::None, "", {{x, "D:\\" + x, "", 0, 0}}};
         return {pc::Failure::NoTarget, "그런 대상을 찾지 못했어.", {}};
@@ -30,9 +30,12 @@ struct Desk : pc::Executor {
 };
 struct Model : ChatProvider {
     std::vector<std::string> plans; std::string answer; std::vector<std::string> sources; bool web = true, refuse = false;
-    bool refuseFind = false; int decides = 0, finds = 0; std::string note, sent, asked;
-    ChatResult reply(const std::string&) override { return {true, "응."}; }
+    bool refuseFind = false; int decides = 0, finds = 0, others = 0; std::string note, sent, asked;
+    std::string offer;  // 대화 답에 붙는 작업 제안의 주소
+    ChatResult reply(const std::string&) override { ChatResult r{true, "응."}; if (!offer.empty()) { r.taskName = "open.url"; r.taskWords = offer; } return r; }
     ChatResult decide(const std::string& n, const std::string& in) override { note = n; sent = in; const std::string p = plans.empty() ? "none|x" : plans[(std::min)(static_cast<size_t>(decides), plans.size() - 1)]; ++decides; if (refuse) return no(); return {true, p}; }
+    ChatResult search(const std::string&) override { ++others; return {true, "검색 결과"}; }
+    ChatResult replyWeb(const std::string&, const std::string&) override { ++others; return {true, "검색으로 답함"}; }
     static ChatResult no() { ChatResult r{false, "응답이 끝까지 생성되지 않았어."}; r.meta.refused = true; return r; }
     ChatResult find(const std::string&, const std::string& in) override { if (!web) return {false, kNoWebSearch}; asked = in; ++finds; if (refuseFind) return no(); ChatResult r{true, answer}; r.sources = sources; return r; }
     void addContext(const std::string&, const std::string&) override {}
@@ -47,10 +50,10 @@ struct Pc {
         if (!file.empty()) ctx.places.useFile(file);
     }
     ChatResult say(const std::string& in, std::vector<std::string> plans = {}, const std::string& answer = {}, std::vector<std::string> sources = {}) {
-        model.plans = std::move(plans); model.answer = answer; model.sources = std::move(sources); model.decides = model.finds = 0;
+        model.plans = std::move(plans); model.answer = answer; model.sources = std::move(sources); model.decides = model.finds = model.others = 0;
         return handleInput(model, ctx, in, VoiceNote{});
     }
-    static long long id(const ChatResult& r) { return std::stoll(r.taskJson.substr(r.taskJson.find("\"id\":") + 5)); }
+    static long long id(const ChatResult& r) { return r.taskJson.empty() ? 0 : std::stoll(r.taskJson.substr(r.taskJson.find("\"id\":") + 5)); }
     ChatResult approve(const ChatResult& r, size_t pick = 0) { return afterApproval(model, ctx, ctx.tasks.approve(id(r), pick)); }
     ChatResult cancel(const ChatResult& r) { return afterApproval(model, ctx, ctx.tasks.cancel(id(r))); }
     std::string last() { return desk->opened.empty() ? std::string() : desk->opened.back(); }
@@ -326,8 +329,102 @@ static void words() {  // 하는 말은 앱이 정한 꼴이고, 확인하지 �
     for (const char* bad : {"", "종류: 화면", "종류: 몰라\n사이트: -", "종류: 화면\n사이트: 가\n순서: 아무거나", "종류: 화면\n종류: 아님\n사이트: 가"}) CHECK(parseSplit(bad).error);
 }
 
+// 주소를 여는 길은 모두 같은 판정을 거친다(R1-1): 직접 친 주소, `.` 없는 부탁, 여러 단계, 모델이 적은 주소, 저장한 화면, 묶음. 멀쩡한 주소를 직접 친 것은 전처럼 승인 없이 연다
+static void everyWay() {
+    Pc pc;
+    auto shut = [&](const char* way, const std::string& u, const ChatResult& r) {
+        const std::string all = r.text + "\n" + r.notice;
+        const bool ok = pc.desk->opened.empty() && r.taskJson.empty() && (has(all, "열지 않았어") || has(all, "작업 안 함(막음)"));
+        if (!ok) std::printf("  샘(%s): %s → %s\n", way, u.c_str(), all.c_str());
+        pc.desk->opened.clear(); return ok;
+    };
+    for (const char* x : {"http://127.0.0.1/", "http://localhost:3000/a", "http://192.168.0.1/", "http://2130706433/", "http://nas.local/", "https://inside.example/", "https://torrent-movie.example/", "https://a.example/setup.exe", "https://xn--abc.example/", "https://naver-login.example/", "http://1.1.1.1/",
+                          "https://www.gana-bank.com.other.top/", "https://www.gana.co.kr.other.top/login", "https://gana.com-secure.top/", "https://www.naver.com.other.top/", "https://naver-login.github.io/"}) {
+        const std::string u = x;
+        CHECK(shut("직접", u, pc.say("." + u + " 열어 줘", {"open.url|" + u})));
+        CHECK(shut("브라우저", u, pc.say(".크롬으로 " + u + " 열어 줘", {"open.url|크롬 > " + u})));
+        CHECK(shut("모델", u, pc.say(".거기 좀 가 봐", {"open.url|" + u})));
+        const ChatResult many = pc.say(".볼륨 30 하고 " + u + " 열어 줘", {"volume.set|30\nopen.url|" + u});
+        CHECK(shut("여러 단계", u, many) && !pc.desk->ran.empty() && pc.desk->ran.back() == "30");
+        pc.model.offer = u;
+        CHECK(shut("대화", u, pc.say(u + " 열어 줘")) && shut("대화 제안", u, pc.say("심심해")));
+        pc.model.offer.clear();
+        pc.ctx.places.save("아침 화면", u);
+        CHECK(shut("저장한 화면", u, pc.say(".아침 화면 열어 줘")));
+        // 저장해 둔 묶음: 막히는 항목만 까닭을 말하고, 빼고 하면 나머지는 전처럼 한다
+        std::string why;
+        for (const std::string& target : {u, std::string("아침 화면")}) {
+            pc.ctx.bundles.put({"쉬는 시간", {{"open.url", target, "", {}}, {"volume", "20", "", {}}}}, why);
+            ChatResult b = pc.say(".쉬는 시간 시작");
+            CHECK(has(b.text, "1개는 지금 할 수 없어") && has(b.notice, target) && has(b.notice, refusal(u, pc.ctx.placePc->inner)));
+            pc.approve(b);
+            CHECK(pc.desk->opened.empty() && pc.desk->ran.back() == "20");
+        }
+        CHECK(has(pc.say(".공부 모드 만들어 줘. " + u + " 열어 줘", {"name|공부\nopen.url|" + u}).text, "만들지 않았어"));
+    }
+    CHECK(!has(refusal("http://1.1.1.1/"), "내부망의 주소야") && !refusal("http://1.1.1.1/").empty());  // 바깥 숫자 주소의 까닭을 틀리게 말하지 않는다
+    for (const char* x : {"http://[::1]/", "https://www.naver.com@other.top/", "https://가나.example/"}) {  // 꼴 때문에 못 여는 http 주소도 까닭을 사실대로 말한다
+        const ChatResult r = pc.say("." + std::string(x) + " 열어 줘", {std::string("open.url|") + x});
+        CHECK(pc.desk->opened.empty() && r.taskJson.empty() && has(r.text, "확인할 수 없는 꼴") && !has(r.text, "http·https 주소만"));
+    }
+    CHECK(has(pc.say(".ftp://a.example/ 열어 줘", {"open.url|ftp://a.example/"}).text, "http·https 주소만"));
+    // 이름을 푼 결과가 승인을 기다리는 사이 내부로 바뀌어도 열지 않는다
+    {
+        Pc p; bool in = false; p.ctx.placePc->inner = [&in](const std::string&) { return in; };
+        const ChatResult r = p.say(".거기 좀 가 봐", {"open.url|https://www.gana.example/"});
+        CHECK(!r.taskJson.empty()); in = true;
+        CHECK(has(p.approve(r).text, "열지 않았어") && p.desk->opened.empty());
+    }
+    for (const char* x : {"https://naver.me/abc", "https://www.donga.ac.kr/", "https://donga.hs.kr/", "https://www.google.co.uk/maps", "https://github.blog/", "https://www.naver.com./", "https://www.gana.example/a?b=c#d", "https://www.gana.com/", "https://www.gana.com.au/", "https://com.gana.example/", "https://kr.gana.example/", "https://net-gana.example/", "http://news.gana.example:8080/x", "https://search.naver.com/search.naver?query=a.com.b"}) {
+        const std::string u = x;
+        for (const bool dot : {true, false}) {
+            pc.model.offer = dot ? "" : u;
+            const ChatResult r = pc.say((dot ? "." : "") + u + " 열어 줘", {"open.url|" + u});
+            const bool ok = pc.desk->opened.size() == 1 && pc.last() == u && r.taskJson.empty() && !has(r.text, "확인하지 못했어");
+            if (!ok) std::printf("  안 열림: %s → %s %s\n", x, r.text.c_str(), r.notice.c_str());
+            CHECK(ok); pc.desk->opened.clear();
+        }
+    }
+}
+
+// 부탁에 없던 주소를 열었으면 어느 길이든 맞는 화면인지 확인하지 못했다고 말한다(R1-3)
+static void unasked() {
+    Pc pc; const std::string u = "https://www.gana.example/new", said = "맞는 화면인지는 확인하지 못했어";
+    ChatResult r = pc.say(".가나문서에서 새 글 열어 줘", {"open.url|" + u});
+    r = pc.approve(r); CHECK(pc.last() == u && has(r.text, said));
+    r = pc.say(".볼륨 30 하고 가나문서에서 새 글 열어 줘", {"volume.set|30\nopen.url|" + u});
+    r = pc.approve(r); CHECK(pc.desk->opened.size() == 2 && has(r.text, said));
+    pc.model.offer = u; r = pc.say("가나문서 새 글 좀 보고 싶다"); r = pc.approve(r); CHECK(pc.desk->opened.size() == 3 && has(r.text, said)); pc.model.offer.clear();
+    r = pc.say("." + u + " 열어 줘", {"open.url|" + u}); CHECK(pc.desk->opened.size() == 4 && r.text == "그 주소를 열었어.");
+    r = pc.say(".네이버 열어 줘", {"open.url|https://www.naver.com/"}); CHECK(pc.desk->opened.size() == 5 && !has(r.text, said));  // 이름으로 부른 정해 둔 사이트
+}
+
+// 고르는 일은 직접 하라고 말하고, 사이트 둘을 말해도 모델 2회 안에서 화면 하나만 연다(R1-2, O-07)
+static void picking() {
+    Pc pc;
+    ChatResult r = pc.say(".클리앙에서 하나 골라 줘", {cells("클리앙", "-", "-", "-", "고르기")});
+    CHECK(pc.last() == "https://www.clien.net/service/" && has(r.text, "고르는 건 직접 해 줘"));
+    r = pc.say(".클리앙에서 글 하나 골라 줘", {cells("클리앙", "글", "-", "-", "고르기")}); CHECK(has(r.text, "고르는 건 직접 해 줘"));
+    r = pc.say(".에누리에서 제일 싼 걸로 골라 줘", {cells("에누리", "-", "-", "싼 것", "고르기")}); CHECK(has(r.text, "제일 싼 건 직접 골라 줘"));
+    r = pc.say(".클리앙에서 하나 틀어 줘", {cells("클리앙", "-", "-", "-", "틀기")}); CHECK(has(r.text, "직접 눌러 줘"));
+    const std::string no = "종류: 아님\n사이트: -\n찾을 말: -\n목록: -\n순서: -\n뒤에 할 일: -\n막을 곳: -\n권할 곳: -", two = "두 곳을 한 번에 보거나 견주는 건 아직 못 해";
+    for (const char* ask : {".에누리랑 다나와에서 우산 가격 비교해 줘", ".다나와와 에누리 중에 우산이 어디가 싼지 찾아 줘", ".에누리, 다나와에서 우산 견줘 줘", ".에누리에서 우산 보고 다나와에서도 찾아서 비교해 줘"})
+        for (const std::string& a : {cells("에누리, 다나와", "우산", "-", "싼 것", "답하기"), cells("에누리", "우산", "-", "-", "고르기"), cells("-", "우산"), no}) {
+            const size_t n = pc.desk->opened.size();
+            r = pc.say(ask, {a, "search|우산 가격"});
+            const bool ok = pc.model.decides + pc.model.finds + pc.model.others <= 2 && pc.desk->opened.size() == n + 1 && has(r.text, two) && r.taskJson.empty();
+            if (!ok) std::printf("  둘: %s → %s\n", ask, r.text.c_str());
+            CHECK(ok);
+        }
+    // 목록에 없는 두 곳: 첫째 이름만 찾는다
+    r = pc.say(".가나몰이랑 다라몰에서 우산 비교해 줘", {cells("가나몰, 다라몰", "우산")}, ::found("https://www.gana.example/s"), {"https://www.gana.example/s"});
+    CHECK(pc.model.decides + pc.model.finds == 2 && !r.taskJson.empty() && has(pc.model.asked, "사이트: 가나몰\n"));
+    r = pc.approve(r); CHECK(pc.last() == "https://www.gana.example/s" && has(r.text, two));
+    r = pc.say(".네이버에서 쿠팡 검색해 줘", {cells("네이버", "쿠팡")}); CHECK(has(pc.last(), "search.naver.com") && !has(r.text, two));  // 찾을 말이 사이트 이름일 뿐이다
+}
+
 int main() {
-    table(); safety(); routes(); words(); opening(); unlisted(); neverOrLost(); evalTool(); saving();
+    table(); safety(); routes(); words(); opening(); picking(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
     std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }

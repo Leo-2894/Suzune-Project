@@ -24,7 +24,7 @@ enum class Action {
     RemindAdd, RemindList, RemindDelete, YoutubePlay, YoutubeNext, DocRead, DocAsk, Unknown
 };
 enum class Status { Proposed, Pending, Approved, Rejected, Cancelled, Expired, Running, Succeeded, Failed };
-enum class Failure { None, NoTarget, NoPermission, Unsupported, ExecFailed, VerifyFailed };
+enum class Failure { None, NoTarget, NoPermission, Unsupported, ExecFailed, VerifyFailed, Blocked };  // Blocked: 주소 안전 판정(TaskBook::blocked)에 걸림
 enum class Origin { User, Model };  // 사용자가 이번 입력에서 직접 부탁했는가, 모델이 먼저 제안했는가
 
 constexpr long long kApprovalMs = 2 * 60 * 1000;  // 승인 대기는 2분 뒤 만료된다(다음 입력·캐릭터 변경에도 만료)
@@ -105,6 +105,7 @@ inline const char* failureName(Failure f) {
         case Failure::Unsupported: return "지원 안 함";
         case Failure::ExecFailed: return "실행 실패";
         case Failure::VerifyFailed: return "확인 실패";
+        case Failure::Blocked: return "막음";
         default: return "";
     }
 }
@@ -675,6 +676,8 @@ class TaskBook {
 public:
     std::function<long long()> nowMs = [] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
 
+    std::function<std::string(const std::string& url)> blocked;  // 열면 안 되는 주소의 까닭(되면 빈 글, #144 §5). 주소를 여는 길은 모두 여기를 지난다(seek). 서버 시작 전에 한 번 넣는다
+
     void use(std::shared_ptr<Executor> e) { std::lock_guard<std::mutex> lk(mu_); exec_ = e ? std::move(e) : std::make_shared<Executor>(); }
     std::string prompt() { std::lock_guard<std::mutex> lk(mu_); return instruction(*exec_); }
 
@@ -699,7 +702,7 @@ public:
             lk.lock();
             return keep(deny(t, Status::Rejected, Failure::Unsupported, appSoundWhy(t.action)));  // PC 전체 소리를 대신 바꾸지 않는다
         }
-        Found f = exec->find(t.action, ownWords ? input : t.words);
+        Found f = seek(*exec, t.action, ownWords ? input : t.words);
         lk.lock();
         if (f.fail != Failure::None) return keep(deny(t, Status::Failed, f.fail, f.why));
         if (f.items.empty()) return keep(deny(t, Status::Failed, Failure::NoTarget, "대상을 찾지 못했어."));
@@ -733,7 +736,7 @@ public:
         const auto exec = exec_;
         lk.unlock();
         if (a == Action::Unknown || !exec->supports(a)) return {Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
-        return exec->find(a, words);
+        return seek(*exec, a, words);
     }
 
     // 승인 칸의 실행 단추. pick 은 후보 번호다. 대기 중이 아니거나, 만료됐거나, 실행 직전에 찾은 대상이 다르면 실행하지 않는다.
@@ -750,7 +753,7 @@ public:
         t->status = Status::Approved;  // 재확인 중에 같은 작업을 두 번 승인하지 못한다
         const auto exec = exec_;
         lk.unlock();
-        Found f = exec->find(action, words);
+        Found f = seek(*exec, action, words);
         lk.lock();
         t = get(id);
         if (!t) return gone(id);
@@ -790,8 +793,15 @@ public:
     std::vector<Task> list() { std::lock_guard<std::mutex> lk(mu_); return tasks_; }
 
 private:
+    // 대상 찾기는 늘 이것으로 한다. 실행은 여기서 나온 대상으로만 하므로, 막는 주소는 어느 길로 와도 승인 칸도 없이 끝난다. 이름 풀이를 하니 잠금 밖에서 부른다
+    Found seek(Executor& exec, Action a, const std::string& words) const {
+        Found f = exec.find(a, words);
+        if (a == Action::OpenUrl && blocked && f.fail == Failure::None)
+            for (const Target& t : f.items) if (const std::string why = blocked(t.path.rfind("http", 0) == 0 ? t.path : urlOf(words)); !why.empty()) return {Failure::Blocked, why, {}};
+        return f;
+    }
     static size_t choiceCap(Action a) { return a == Action::FindFile || a == Action::FindRecent || a == Action::RemindDelete || a == Action::DocRead ? kMaxFoundChoices : kMaxChoices; }
-    static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; return t; }
+    static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; if (f == Failure::Blocked) t.say = why + " 그래서 열지 않았어."; return t; }
     static Task note(const Task& t, const std::string& why) { Task c = t; c.why = why; return c; }
     static Task ended(const Task& t, const std::string& why) { Task c = note(t, why); c.already = true; return c; }
     static Task gone(long long id) { Task t; t.id = id; t.status = Status::Failed; t.why = "그 작업은 없어."; return t; }

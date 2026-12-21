@@ -178,12 +178,26 @@ inline bool lookalike(const std::string& host) {
         for (const pc::Site& s : pc::kSites()) add(s.url);
         return std::vector<std::string>(o.begin(), o.end());
     }();
+    // 자격을 보고 주는 학교·관청·연구소 이름은 흉내로 보지 않는다. own: 그 회사가 실제로 쓰는 다른 끝이름
+    for (const char* t : {"ac.kr", "go.kr", "re.kr", "hs.kr", "ms.kr", "es.kr", "sc.kr", "kg.kr"}) if (under(host, t)) return false;
+    static const std::set<std::string> own = {"naver.me", "github.io", "github.blog", "github.dev", "google.dev", "google.co.uk", "google.com.au", "google.com.hk", "google.com.tw", "google.com.sg", "google.com.vn", "google.co.in", "google.co.th", "google.es", "google.it", "google.nl"};
     static const std::set<std::string> real = {"com", "net", "org", "tv", "io", "kr", "co.kr", "or.kr", "co.jp", "jp", "ca", "fr", "de"};
     const std::string site = siteOf(host), label = site.substr(0, site.find('.')), tail = site.substr((std::min)(site.size(), label.size() + 1));
     std::string h = host; std::replace(h.begin(), h.end(), '-', '.');
     for (const std::string& piece : split(h, ".")) {
         std::string plain = piece; for (char& c : plain) c = c == '0' ? 'o' : c == '1' ? 'l' : c == '3' ? 'e' : c == '4' ? 'a' : c == '5' ? 's' : c;
-        for (const std::string& b : brands) if ((plain == b && piece != b) || (piece == b && !(label == b && real.count(tail)))) return true;
+        for (const std::string& b : brands) if ((plain == b && piece != b) || (piece == b && !(label == b && (real.count(tail) || own.count(site))))) return true;
+    }
+    return false;
+}
+// 다른 곳의 주소를 앞에 붙인 꼴(www.○○.com.다른곳.top, ○○.com-다른곳.top). 이름난 곳의 목록 없이 꼴만 본다: 사이트 이름보다 앞에 com·co.kr 같은 끝이름이 이름과 함께 들어 있다
+inline bool borrowed(const std::string& host) {
+    static const std::set<std::string> ends = {"com", "net", "org"}, seconds = {"co", "or", "go", "ac", "ne", "re", "pe"};
+    const std::vector<std::string> p = split(host, ".");
+    const size_t site = p.size() - (std::min)(p.size(), split(siteOf(host), ".").size());  // 사이트 이름의 자리
+    for (size_t i = 1; i <= site && i < p.size(); ++i) {
+        const std::string w = i < site ? p[i] : p[i].substr(0, p[i].find('-') == std::string::npos ? 0 : p[i].find('-'));  // 사이트 이름 자리는 "com-…"일 때만
+        if ((ends.count(w) && p[i - 1] != "www") || (w == "kr" && i > 1 && seconds.count(p[i - 1]))) return true;
     }
     return false;
 }
@@ -192,11 +206,14 @@ inline std::string refusal(const std::string& url, const std::function<bool(cons
     const std::string u = url.find("://") == std::string::npos ? std::string() : files::normalUrl(url);
     if (u.empty()) return "http나 https 주소가 아니야.";
     const char* own = "이 PC나 내부망의 주소야.";
-    const std::string host = hostOf(u), last = host.substr(host.rfind('.') + 1);  // 점이 없으면 통째로
-    if (host.find('.') == std::string::npos || last.empty() || last.find_first_not_of("0123456789") == std::string::npos || last.rfind("0x", 0) == 0) return own;  // 한 칸 이름과 숫자 주소(8·16진수, 줄인 꼴 포함)
+    std::string host = hostOf(u); while (!host.empty() && host.back() == '.') host.pop_back();  // "naver.com."은 naver.com 과 같은 곳이다
+    const std::string last = host.substr(host.rfind('.') + 1);  // 점이 없으면 통째로
+    if (last.empty() || last.find_first_not_of("0123456789") == std::string::npos || last.rfind("0x", 0) == 0) return "숫자로 된 주소라 어떤 곳인지 알 수 없어. 이 PC나 내부망일 수도 있어.";  // 8·16진수, 줄인 꼴 포함
+    if (host.find('.') == std::string::npos) return own;  // 한 칸 이름
     for (const char* t : {"localhost", "local", "internal", "intranet", "lan", "home", "corp", "private", "home.arpa", "localdomain"}) if (under(host, t)) return own;
     if (host.find("xn--") != std::string::npos) return "글자를 바꿔 쓴 주소라 사칭인지 알 수 없어.";
     if (lookalike(host)) return "이름난 사이트를 흉내 낸 주소로 보여.";
+    if (borrowed(host)) return "다른 사이트의 주소를 앞에 붙여 흉내 낸 주소로 보여.";
     if (neverHost(host)) return "가지 않기로 한 종류의 곳으로 보여.";
     static const std::regex file("\\.(?:exe|msi|msix|bat|cmd|scr|ps1|vbs|jar|apk|iso|dmg|reg|lnk|hta|torrent|zip|7z|rar)$");
     const size_t path = u.find('/', u.find("://") + 3);
@@ -243,6 +260,23 @@ inline std::optional<Called> siteIn(const std::string& body) {
     for (const Row& r : rows()) for (const std::string& n : split(r.sites, "|")) look(n);
     for (const pc::Site& x : pc::kSites()) for (const char* w : x.words) look(w);
     return best;
+}
+
+// 한 부탁에서 함께 부른 아는 사이트들(나온 차례). "○○에서"나 "○○랑·과·," 꼴만 센다: "네이버에서 쿠팡 검색해 줘"의 쿠팡은 찾을 말이다
+inline std::vector<std::string> sitesIn(std::string body) {
+    static const std::vector<std::string> join = {"이랑", "랑", "하고", "과", "와", "보다", "이나", "나"};
+    for (const char* mark : {"/", "·", ",", "&"}) for (size_t p; (p = body.find(mark)) != std::string::npos;) body.replace(p, std::char_traits<char>::length(mark), "랑 ");
+    std::vector<std::string> out; bool pair = false;
+    for (std::string w : bundles::words(body)) {
+        for (const std::string& j : join) if (ends(w, j) && w.size() > j.size()) {
+            const std::string name = w.substr(0, w.size() - j.size());
+            if (const auto s = siteNamed(name)) { if (std::find(out.begin(), out.end(), s->name) == out.end()) out.push_back(s->name); pair = true; w.clear(); break; }
+        }
+        if (w.empty()) continue;
+        if (const auto c = siteIn(w); c && (c->at || pair)) { const auto s = siteNamed(c->alias); if (std::find(out.begin(), out.end(), s->name) == out.end()) out.push_back(s->name); }
+        pair = false;
+    }
+    return out;
 }
 
 // ---- 부탁 나누기(§3-1의 1) ----
