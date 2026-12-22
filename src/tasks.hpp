@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -201,7 +202,9 @@ inline bool negated(const std::string& in) {
 // PR #136 R4: 높임 꼴("마세요·마십시오·마시오·말아라"), 붙여 쓴 꼴("말아줘·닫지마세요"), 조사("올리지는 마·열지도 마"), 끝의 "…"도 본다.
 // shortcut: 끝 낱말이 "X안해"면 부정으로 본다. 다만 "불안해·미안해·편안해" 같은 형용사와 "엣지·코지·강아지·이미지" 같은 "지"로 끝나는 이름은 목록으로 뺀다(R4 비고 3. R5: 이름은 낱말 전체가 같을 때만, 형용사는 뒤가 "해·하"일 때만). 목록 밖 이름은 안전한 쪽(실행하지 않음)으로 틀린다
 inline bool endNegated(const std::string& raw) {
-    std::string input = raw;  // 말줄임표(…)도 끊는 자리로 본다
+    static const std::regex ask(" ?줄 ?(?:수 ?있(?:을까요|을까|나요|어요|어|니)|래요|래)[ .,!?~]*$");
+    std::string input = std::regex_replace(raw, ask, "");  // "안 켜 줄 수 있어?"는 끝말을 떼고 "안 켜"로 본다(#155 R1-1)
+    // 말줄임표(…)도 끊는 자리로 본다
     for (size_t p; (p = input.find("\xE2\x80\xA6")) != std::string::npos;) input.replace(p, 3, " ");
     std::vector<std::string> w;
     std::string cur;
@@ -222,6 +225,8 @@ inline bool endNegated(const std::string& raw) {
     }
     if (w.empty()) return false;
     if (w.size() > 1 && isOne(w[w.size() - 2], {"안", "못"})) return true;
+    if (w.size() > 2 && w[w.size() - 2] == "앞으로" && isOne(w[w.size() - 3], {"안", "못"})) return true;  // "안 앞으로 가져와"
+    if (w.size() > 1 && isOne(w[w.size() - 2], {"안앞으로", "못앞으로"})) return true;
     const std::string& v = w.back();
     // §3 보완 2(Issue 댓글 7719823883): 끝의 "~지 마 / ~지 말아 / ~지 말고"도 안·못과 같다("옮기지 마", "닫지말아", "열지 말고")
     auto ends = [](const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; };
@@ -618,11 +623,78 @@ inline std::string afterNo(const std::string& input, std::string& before, const 
     for (size_t i = 0; i < s.size(); ++i) (i < at ? before : rest) += s[i] + " ";
     return at ? rest : std::string();
 }
+// 동작의 낱말(verbs)이 마지막으로 나온 자리가 하지 말라는 말인가(#155 R1-2·R1-3). 다른 일에 걸린 부정("숙제 안 해도 돼 음악 틀어 줘")과, 뒤에서 다시 부탁한 것("안 올려도 돼 아니다 올려 줘")은 아니다.
+// 낱말 앞의 "안·못", 뒤의 "~지는 말았으면", "~면 안돼", "~ㄹ 필요가 없어", "~ 달라는 말 아니야", "안 해도 돼", "말고", 부탁한 뒤의 "아니다 됐어"를 본다.
+// shortcut: 말끝 목록이라 돌려 말한 거절("올리는 건 좀 그래")은 모른다. 모델이 그 말에 제안을 내는 일이 보이면 늘린다
+inline bool dropped(const std::string& sentence, const std::vector<std::string>& verbs) {
+    std::string t; const bool asked = sentence.find('?') != std::string::npos;
+    for (const char c : sentence) if (std::string(" \t\r\n.,!?~\"'").find(c) == std::string::npos) t += c; else if (!t.empty() && t.back() != ' ') t += ' ';
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    // 낱말 뒤에 이어지는 말끝(kTail)을 건너 부정하는 말이 나오는가. 다른 낱말이 끼면 다른 일이다
+    static const std::string kTail = "(?: ?(?:해|하|할|한|했|서|고|려|어|아|여|줘|주|줄|준|줬|달|라|란|래|자|다|는|은|던|를|을|좀|보|볼|봐|열|띄|워|놓|놔|둬|시|켜|키|킬|세|요|기|으|로|까|겠))*";  // 한 글자씩만 받는다(글이 길어도 맞춰 보는 길이 하나다)
+    static const std::regex ji("^" + kTail + " ?(?:지(?:는|도|를|만|좀)*|진|질) ?(?:좀 )?(?:마|말|않|못|안)"),
+        bad("^" + kTail + "(?:면(?:은|요)?|선|서는) ?(?:절대(?:로)? |진짜 |정말 )?(?:안 ?(?:돼|되|됩|된|될|됨)|곤란|큰일)"), beg("^" + kTail + " ?주(?:시)?면 ?안 ?(?:돼|되|될)"),
+        need("^" + kTail + " ?(?:필욘|(?:필요|이유)(?:가|는|도|까지|까진|성)*) ?(?:전혀 |하나도 |굳이 )?(?:없|안|아니)"),
+        said("^" + kTail + " ?(?:말|뜻|얘기|이야기|소리|의미|부탁|생각|적|거|것|게|건)(?:이|가|은|는|도|까지|까진)* ?(?:아니|아냐|아닌|아님|없|안 ?(?:돼|되|됩|했|한)|마|말|금지)"),
+        cannot("^" + kTail + " ?수(?:는|도|가)? ?없"),
+        told("^" + kTail + "(?:라고|고)(?:는|도)? ?(?:안|말 ?안|부탁 ?안) ?(?:했|한|해)"),
+        noun("^(?: ?(?:를|을|는|은|도|좀|으로|로|모드))* ?(?:안|못) ?(?:하|해|할|한|했|시키|시켜)"), other("^(?: ?(?:를|을|는|은))* ?(?:말고|말구|대신)"),
+        back("^" + kTail + "(?: ?(?:아니다|아니야|아냐|아니|앗|아|근데|그냥|이제|역시))* ?(?:아니다|아니야|아냐|됐어|됐다|됐네|됐습니다|취소|취소해|취소할래|취소해 ?줘|괜찮아|괜찮습니다|괜찮을 것 같아|안 ?해 ?(?:줘)?도 ?(?:돼|되|괜찮아)|하지 ?마|하지 ?말자|필요 ?(?:가 ?)?없어|필요 ?없겠[다어]|관둬|그만|그만둬|그만해|놔둬|냅둬|말자|말래|없던 ?일로 ?해 ?줘) ?(?:요)?$");
+    static const std::regex wish("^ ?(?:좋|해|한다|싶)");
+    // 까닭을 말하는 "안 올리니까·못 찾아서"는 부정이 아니다. "안 올렸으면 좋겠어"는 부정이다
+    const auto reason = [&t](size_t from) {
+        const size_t e = (std::min)(t.find(' ', from), t.size()); const std::string w = t.substr(from, e - from), after = t.substr(e);
+        if (endsWith(w, "면")) return !std::regex_search(after, wish);
+        for (const char* k : {"니까", "서", "는데", "길래"}) if (endsWith(w, k)) return true;
+        return false;
+    };
+    for (size_t end = t.size(); end > 0;) {
+        size_t p = std::string::npos, len = 0;
+        for (const std::string& v : verbs) if (const size_t q = t.rfind(v, end - 1); q != std::string::npos && (p == std::string::npos || q > p || (q == p && v.size() > len))) { p = q; len = v.size(); }
+        if (p == std::string::npos) return false;
+        end = p;
+        const std::string rest = t.substr(p + len, 240); std::string pre = t.substr(0, p); const bool apart = !pre.empty() && pre.back() == ' ';
+        if (apart) pre.pop_back();
+        if (endsWith(pre, "안") || endsWith(pre, "못")) {
+            const std::string head = pre.substr(0, pre.size() - 3);
+            bool not_ = apart ? head.empty() || head.back() == ' ' : true;
+            if (!apart) for (const char* k : {"불", "미", "편", "평", "무", "동", "방", "제", "초", "보", "시", "도", "집", "잘"}) not_ = not_ && !endsWith(head, k);  // "불안·동안·잘못"
+            if (not_ && !reason(p)) return true;
+            if (not_) continue;
+        }
+        if (std::smatch m; std::regex_search(rest, m, noun)) { if (!reason(p + len + static_cast<size_t>(m.length()))) return true; continue; }
+        if (asked && std::regex_search(rest, beg)) return false;  // "올려 주면 안돼?"는 부탁이다
+        for (const std::regex* r : {&ji, &bad, &need, &said, &cannot, &told, &other}) if (std::regex_search(rest, *r)) return true;
+        return p + len + rest.size() == t.size() && std::regex_search(rest, back);
+    }
+    return false;
+}
 // 되돌리기 쉬운 소리·밝기·재생·창 크기: 말끝의 꼴은 보지 않고 동작 낱말만 본다(#155 §3-1. #131 결정 N1을 이 동작에서만 푼다)
 inline bool lightAction(Action a) {
     for (const Action x : {Action::VolumeSet, Action::VolumeUp, Action::VolumeDown, Action::Mute, Action::Unmute, Action::BrightnessSet, Action::BrightnessUp, Action::BrightnessDown,
                            Action::MediaToggle, Action::MediaNext, Action::MediaPrev, Action::WindowMin, Action::WindowMax, Action::WindowRestore}) if (a == x) return true;
     return false;
+}
+// 그 동작을 하지 말라는 말인가. 시키는 말의 줄기로 본다
+inline bool dropped(Action a, const std::string& input) {
+    static const std::vector<std::string> up = {"올려", "올리", "올릴", "올린", "올렸", "키워", "키우", "키울", "키운", "높여", "높이", "높일", "크게"}, down = {"내려", "내리", "내릴", "내린", "줄여", "줄이", "줄일", "줄인", "낮춰", "낮추", "낮출", "낮춘", "작게"},
+        turn = {"넘겨", "넘기", "넘길", "넘어가", "넘어갈", "돌려", "돌리", "돌릴", "돌아가", "돌아갈", "틀어", "틀", "트는", "바꿔", "바꾸", "바꿀", "재생", "건너뛰", "건너뛸", "으로 가", "가도", "갈 "};
+    const auto with = [](std::vector<std::string> v, const std::vector<std::string>& more) { v.insert(v.end(), more.begin(), more.end()); return v; };
+    switch (a) {
+        case Action::VolumeUp: return dropped(input, up);
+        case Action::BrightnessUp: return dropped(input, with(up, {"밝게"}));
+        case Action::VolumeDown: return dropped(input, down);
+        case Action::BrightnessDown: return dropped(input, with(down, {"어둡게"}));
+        case Action::VolumeSet: case Action::BrightnessSet: return dropped(input, with(with(up, down), {"맞춰", "맞추", "맞출", "맞춘", "바꿔", "바꾸", "바꿀", "설정", "조절", "으로 하", "으로 할", "으로 해", "으로 안"}));
+        case Action::Mute: return dropped(input, {"꺼", "끄", "끌", "음소거", "무음"});
+        case Action::Unmute: return dropped(input, {"켜", "켤", "켠", "풀어", "풀", "푸는", "해제"});
+        case Action::MediaToggle: return dropped(input, {"재생", "멈춰", "멈추", "멈출", "정지", "틀어", "틀", "트는", "꺼", "끄", "끌", "켜", "켤"});
+        case Action::MediaNext: case Action::MediaPrev: return dropped(input, turn);
+        case Action::WindowMin: return dropped(input, {"최소화", "내려", "내리", "내릴", "숨겨", "숨기", "숨길", "줄여", "줄이", "줄일"});
+        case Action::WindowMax: return dropped(input, {"최대화", "전체화면", "전체 화면", "키워", "키우", "키울", "크게", "채워", "채우", "채울"});
+        case Action::WindowRestore: return dropped(input, {"원래 크기", "원래크기", "복원", "돌려", "돌리", "돌릴", "줄여", "줄이", "줄일"});
+        default: return false;
+    }
 }
 // 대상을 다른 말로 했어도 입력에서 바로 정해지는 것: "반으로"의 50, "최대로"의 100, "이 창"과 "창 좀 내려 줘"의 지금 창
 inline bool meant(Action a, const std::string& w, const std::string& in) {
@@ -653,7 +725,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ty
     if (onlyTells(a)) return requestForm(a, input) ? Origin::User : Origin::Model;
     if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
     if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
-    if (negated(in) || endNegated(input)) return Origin::Model;
+    if (negated(in) || endNegated(input) || dropped(a, input)) return Origin::Model;
     if (lightAction(a) && hasActionWord(a, in) && !refuses(input)) return Origin::User;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
 }

@@ -642,6 +642,7 @@ struct Chat : Pc {
     Chat() { auto w = std::make_shared<Web>(); w->desk = desk; w->searches = &searches; ctx.tasks.use(w); }
     ChatResult ask(const std::string& in, const std::string& act, const std::string& words) { model.act = act; model.offer = words; model.chats = 0; searches = 0; desk->opened.clear(); return say(in); }
 };
+static void quiet_open(Chat& p, const std::string& s, const std::string& words) { p.ask(s, "open.search", words); const bool ok = p.desk->opened.empty(); if (!ok) std::printf("  막을 말: %s -> %s\n", s.c_str(), p.last().c_str()); CHECK(ok); }
 static void plain() {
     const std::string gana = kGana, img = gana + "&udm=2";
     {   // 바로 연다: 대화 호출 1회뿐이고 웹 검색도 답하기도 없다. 모델이 어떤 꼴로 적어도 주소는 앱의 틀이다(S-06)
@@ -719,7 +720,7 @@ static void plain() {
         r = p.ask("가나산 검색해 줘", "open.search", "구글 > 바카라"); CHECK(p.desk->opened.empty() && r.taskJson.empty());
     }
     {   // 가지 않는 종류의 말이 든 아는 사이트 안의 검색(7909931001): `.`이 있을 때와 없을 때가 같다. 여는 쪽도 막는 쪽도
-        for (const char* w : {"레플리카", "랜섬웨어", "비트토렌트", "바카라", "해적판 만화"}) for (const char* name : {"쿠팡", "네이버", "위키백과", "뽐뿌"}) {
+        for (const char* w : {"레플리카", "랜섬웨어", "비트토렌트", "바카라", "해적판 만화"}) for (const char* name : {"쿠팡", "네이버", "위키백과", "뽐뿌", "SBS 뉴스"}) {
             const std::string s = name, word = w, url = fill(*choose(*siteNamed(s), cut(word)), word);
             const std::vector<std::string> open = {s + "에서 " + w + " 검색해 줘", s + "에서 " + w + " 찾아 줘", s + "에서 " + w + " 검색 결과 보여 줘", s + " " + w + " 검색해 줘", word + " " + s + "에서 찾아 줘"};
             const std::vector<std::string> shut = {s + "에서 " + w + " 사이트 찾아 줘", s + "에서 " + w + " 파는 곳 찾아 줘", s + "에서 " + w + " 찾아서 들어가 줘", s + "랑 " + w + " 찾아 줘", s + "랑 " + w + " 검색해 줘", s + ", " + w + " 찾아 줘", s + " 말고 " + w + " 찾아 줘", s + "에서 찾아 줘 " + w, s + "에서 " + w + " 주소 찾아 줘", s + "에서 " + w + " 열어 줘",
@@ -737,6 +738,26 @@ static void plain() {
         Chat e; e.ask("뽐뿌 우산 검색해 줘", "open.url", "https://www.ppomppu.co.kr/zboard/zboard.php?id=ppomppu&keyword=%BF%EC%BB%EA"); CHECK(e.last() == fill(*rowOf(*siteNamed("뽐뿌"), kSearch), "우산"));  // 옛 글자 방식으로 적은 주소: 말은 못 읽어도 부른 사이트에서 찾는다
         Chat p; p.ctx.places.save("쿠팡에서 레플리카 검색", "https://gana.example/");  // 저장한 이름은 그대로 막는다
         for (const char* act : {"open.search", "open.url"}) { const ChatResult r = p.ask("쿠팡에서 레플리카 검색해 줘", act, act[5] == 's' ? "쿠팡 > 레플리카" : "https://www.coupang.com/np/search?q=레플리카"); CHECK(p.desk->opened.empty() && r.taskJson.empty()); }
+    }
+    {   // R1-3(#155 라운드 1 판정): 부정과 혼잣말에는 열지도 찾지도 않고, 빼라고 한 사이트는 고르지 않는다. 찾을 말 속의 부정은 부탁을 막지 않는다
+        Chat p; const auto quiet = [&](const std::string& s, const std::string& words) { p.ask(s, "open.search", words); const bool ok = p.desk->opened.empty() && p.searches == 0; if (!ok) std::printf("  열지 않을 말: %s\n", s.c_str()); CHECK(ok); };
+        const auto opens = [&](const std::string& s, const std::string& words, const std::string& host) { p.ask(s, "open.search", words); const bool ok = p.desk->opened.size() == 1 && has(p.last(), host); if (!ok) std::printf("  열 말: %s -> %s\n", s.c_str(), p.desk->opened.empty() ? "-" : p.last().c_str()); CHECK(ok); };
+        for (const std::string q : {"가나산", "파일이 안 열릴 때", "예약 취소 방법"}) for (const std::string at : {"", "네이버에서 "}) {
+            const std::string b = at + q + " ", w = (at.empty() ? "구글 > " : "네이버 > ") + q;
+            for (const char* t : {"안 찾아 줄 수 있어?", "안 검색해 줄 수 있어?", "검색 안 해도 돼", "검색해 줄 필요가 없어", "검색해서 보여 줄 필요 없어", "검색해서 보여 줄 필요가 없어", "검색하지는 말아 줘", "검색하면 안돼", "검색해 달라는 말 아니야", "검색해 줘 아니다 됐어", "검색해 줄래? 아니다 괜찮아", "검색해 줄 수 없니",
+                                  "검색해 봐야겠다", "검색해 봐야지", "검색해 봐야 하는데", "검색해 봐도 모르겠어", "검색해 줘야지", "검색해서 보여 줄게", "검색해 봤는데 별거 없더라"}) quiet(b + t, w);
+            for (const char* t : {"검색해 봐", "검색해 봐 빨리", "검색해 볼래?", "검색해 줄 수 있어?", "검색해서 보여 줘", "검색해서 보여 줄 수 있어?", "검색해 줘 고마워", "검색해 줘 창은 새로 안 띄워도 돼"}) opens(b + t, w, at.empty() ? "google" : "naver");
+            for (const char* pre : {"아무리 해도 못 찾겠어 ", "더 설명할 필요가 없어 ", "그건 하지 마. ", "안 바쁘면 "}) opens(pre + b + "검색해 줘", w, at.empty() ? "google" : "naver");
+        }
+        for (const std::string x : {"네이버", "SBS 뉴스", "위키백과"}) for (const std::string mk : {" 말고 ", " 대신 ", " 빼고 "}) for (const std::string v : {"찾아 줘", "검색해 줘"}) for (const std::string said : {std::string("구글"), x}) {
+            opens(x + mk + "가나산 " + v, said + " > 가나산", "google"); opens(x + mk + "쿠팡에서 가나산 " + v, said + " > 가나산", "coupang"); opens(x + "랑 쿠팡" + mk + "가나산 " + v, said + " > 가나산", "google");
+        }
+        opens("구글 말고 네이버에서 가나산 찾아 줘", "구글 > 가나산", "naver"); opens("설악산 말고 가나산 검색해 줘", "구글 > 가나산", "google"); opens("네이버 대신 쓸 검색 엔진 검색해 줘", "구글 > 네이버 대신 쓸 검색 엔진", "google");
+        p.ask("구글 말고 가나산 검색해 줘", "open.search", "구글 > 가나산"); CHECK(p.desk->opened.empty());
+        // R1-4: 이름에 "뉴스"가 든 사이트 바로 뒤에 이은 가지 않는 말은 구글로도 열지 않는다. 찾을 말에 든 "뉴스"는 전과 같다
+        for (const std::string w : {"레플리카", "랜섬웨어", "비트토렌트"}) for (const std::string n : {"SBS 뉴스", "SBS뉴스", "sbs 뉴스"}) for (const std::string t : {" 사이트 검색해 줘", " 파는 곳 찾아 줘", " 사이트 열어 줘"}) for (const std::string said : {"구글", "SBS 뉴스"}) quiet_open(p, n + " " + w + t, said + " > " + w);
+        for (const char* n : {"구글 뉴스", "다음 뉴스"}) for (const char* t : {" 레플리카 파는 곳 검색해 줘", "랑 레플리카 검색해 줘"}) quiet_open(p, std::string(n) + t, "구글 > 레플리카 사이트");
+        opens("랜섬웨어 피해 뉴스 검색해 줘", "구글 > 랜섬웨어 피해 뉴스", "google"); CHECK(neverKind("SBS 뉴스 랜섬웨어") != "" && neverKind("SBS 뉴스 랜섬웨어 피해") == "" && neverKind("랜섬웨어 뉴스") == "");
     }
     {   // 전과 같은 것: 친 주소, 첫 화면, 목록에 없는 사이트, 그 안의 다른 서비스, 검색이 아닌 제안
         Chat p; p.ask("네이버 열어 줘", "open.url", "https://www.naver.com/"); CHECK(p.last() == "https://www.naver.com/");

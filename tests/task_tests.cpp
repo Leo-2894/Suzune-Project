@@ -365,6 +365,14 @@ int main() {
                 for (const char* s : r.yes) { const bool ok = originOf(r.a, r.words, s) == Origin::User; if (!ok) std::printf("  줄래 긍정: %s\n", s); CHECK(ok); }
                 for (const char* s : r.no) { const bool ok = originOf(r.a, r.words, s) == Origin::Model; if (!ok) std::printf("  줄래 부정: %s\n", s); CHECK(ok); }
             }
+            // R1-1(#155 라운드 1 판정): 끝말을 떼고 부정을 본다. 부정이 다른 일에 걸렸으면 그대로 한다
+            struct Four { Action a; const char *words, *what, *verb; };
+            for (const Four& f : std::vector<Four>{{Action::Launch, "계산기", "계산기", "켜"}, {Action::Launch, "계산기", "계산기", "띄워"}, {Action::Focus, "크롬", "크롬 창", "가져와"}, {Action::Focus, "크롬", "크롬 창", "앞으로 가져와"}, {Action::OpenFile, "보고서.txt", "보고서.txt", "열어"}, {Action::OpenFolder, "다운로드", "다운로드 폴더", "열어"}, {Action::OpenUrl, "https://www.naver.com/", "네이버", "열어"}})
+                for (const std::string t : {"줄 수 있어", "줄 수 있어요?", "줄 수 있니?", "줄 수 있을까?", "줄 수 있을까요?", "줄 수 있나요?", "줄수있어?", "줄래?", "줄래요?"}) {
+                    const std::string o = f.what, v = f.verb;
+                    for (const std::string no : {"안 ", "못 ", "안", "못"}) { const std::string s = o + " " + no + v + " " + t; const bool ok = originOf(f.a, f.words, s) == Origin::Model; if (!ok) std::printf("  끝말 부정: %s\n", s.c_str()); CHECK(ok); }
+                    if (f.a != Action::OpenUrl) for (const std::string pre : {"안 바쁘면 ", "안 되면 말고 ", "잘 안 보여서 그런데 ", ""}) { const std::string s = pre + o + " " + v + " " + t; const bool ok = originOf(f.a, f.words, s) == Origin::User; if (!ok) std::printf("  끝말 긍정: %s\n", s.c_str()); CHECK(ok); }
+                }
             CHECK(!asksToRun("줄래") && !asksToRun("크롬 줄 수 있어?") && !asksToRun("그 앱 이름이 뭐였는지 말해 줄래"));  // 끝말만으로는 부탁이 아니다
         }
         // #155 §3-1: 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다. 같은 일이나 같은 대상, 뒤에 붙인 거절은 그대로 부정이다
@@ -372,6 +380,26 @@ int main() {
         for (const char* s : {"크롬 열지 마. 크롬 말이야, 그거 열어", "크롬 열어 줘. 아니다 열지 마", "크롬 열어 줘. 하지 마", "그건 하지 마. 크롬 무거워"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::Model);
         CHECK(originOf(Action::OpenUrl, "https://www.naver.com/", "그건 하지 마. 네이버 열어 줘") == Origin::User && originOf(Action::OpenUrl, "https://www.naver.com/", "네이버 열지 마. 그냥 열어 줘") == Origin::Model);
         for (const char* s : {"그건 하지 마. 볼륨 올려 줘", "그건 됐어. 볼륨 좀 크게", "비 오니까 창문 열지 마! 볼륨 올려"}) CHECK(originOf(Action::VolumeUp, "", s) == Origin::User);
+        {   // R1-2(#155 라운드 1 판정): 하지 말라는 여섯 꼴. 부정이 그 동작에 걸렸을 때만 묻고, 다른 일에 걸렸으면 그대로 한다
+            struct Light { Action a; const char *words, *what, *do_, *ji, *l; };
+            const std::vector<Light> rows = {{Action::VolumeUp, "", "볼륨", "올려", "올리", "올릴"}, {Action::VolumeDown, "", "소리", "줄여", "줄이", "줄일"}, {Action::VolumeSet, "30", "볼륨 30으로", "맞춰", "맞추", "맞출"}, {Action::Mute, "", "소리", "꺼", "끄", "끌"}, {Action::Unmute, "", "음소거", "풀어", "풀", "풀"},
+                {Action::BrightnessUp, "", "화면 밝기", "높여", "높이", "높일"}, {Action::BrightnessDown, "", "화면 밝기", "낮춰", "낮추", "낮출"}, {Action::MediaToggle, "", "음악 재생", "멈춰", "멈추", "멈출"}, {Action::MediaToggle, "", "음악", "틀어", "틀", "틀"}, {Action::MediaNext, "", "다음 곡으로", "넘겨", "넘기", "넘길"}, {Action::MediaPrev, "", "이전 곡으로", "돌려", "돌리", "돌릴"},
+                {Action::WindowMin, "크롬", "크롬 창", "최소화해", "최소화하", "최소화할"}, {Action::WindowMin, "크롬", "크롬 창", "내려", "내리", "내릴"}, {Action::WindowMax, "크롬", "크롬 창", "최대화해", "최대화하", "최대화할"}, {Action::WindowMax, "크롬", "크롬 창", "키워", "키우", "키울"}, {Action::WindowRestore, "크롬", "크롬 창 원래 크기로", "돌려", "돌리", "돌릴"}};
+            for (const Light& r : rows) {
+                const std::string o = std::string(r.what) + " ", d = r.do_, j = r.ji, l = r.l;
+                for (const std::string& s : {o + "안 " + d + "도 돼", o + "안" + d + "도 돼요", o + "안 " + d + " 줘도 돼", o + "안 " + d + " 줘도 괜찮아", o + "안 " + d + " 줄 수 있어?", o + "안 " + d + " 줬으면 좋겠어", o + j + "지는 않아도 돼", o + j + "지는 말았으면 좋겠어", o + j + "진 말아 줘", o + j + "면 안돼", o + j + "면 안돼요", o + j + "면 절대 안 돼",
+                                             o + l + " 필요가 없어", o + l + " 필요까지는 없어요", o + d + " 줄 필요 없어", o + d + " 달라는 말 아니야", o + d + " 달라는 게 아니야", o + d + " 달라고 안 했어", o + d + " 줄 수 없니?", o + d + " 줘 아니다 됐어", o + d + " 줘. 아니다 괜찮아"}) {
+                    const bool ok = originOf(r.a, r.words, s) == Origin::Model; if (!ok) std::printf("  하지 말라는 말: %s\n", s.c_str()); CHECK(ok);
+                }
+                for (const std::string& s : {"잘 안 들려 " + o + d + " 줘", "숙제 안 해도 돼 " + o + d + " 줘", "더 설명할 필요 없어 " + o + d + " 줘", "더 설명할 필요가 없어 " + o + d, "그건 하지 마. " + o + d + " 줘", "비 안 오니까 " + o + d, "아까는 안 " + d + "도 된다고 했는데 " + o + d + " 줘", o + d + " 줘 고마워", o + d + " 줄 수 있어?", o + d + " 주면 안돼?", o + d}) {
+                    const bool ok = originOf(r.a, r.words, s) == Origin::User; if (!ok) std::printf("  다른 일에 걸린 부정: %s\n", s.c_str()); CHECK(ok);
+                }
+            }
+            for (const char* s : {"크롬 창 최소화 안 해도 돼", "크롬 창 최소화 말고 그냥 둬", "크롬 창 최소화 말고 최대화해 줘"}) CHECK(originOf(Action::WindowMin, "크롬", s) == Origin::Model);
+            for (const char* s : {"크롬 창 최소화 말고 최대화해 줘", "글씨가 안 보이니까 크롬 창 크게"}) CHECK(originOf(Action::WindowMax, "크롬", s) == Origin::User);
+            CHECK(originOf(Action::Mute, "", "10분 동안 소리 꺼 줘") == Origin::User && originOf(Action::VolumeUp, "", "볼륨 안 올렸으면 좋겠어") == Origin::Model);
+            std::string longer = "볼륨 올려"; for (int i = 0; i < 20000; ++i) longer += "해서"; dropped(Action::VolumeUp, longer);  // 같은 글자가 길게 이어져도 끝난다
+        }
         for (const char* s : {"볼륨 올리지 마. 볼륨 얘기 그만해", "볼륨 올려 줘. 아니다 하지 마", "볼륨 안 올려도 돼", "볼륨 올릴 필요 없어", "볼륨 올리는 거 싫어", "소리 키우지 말고 그냥 둬"}) CHECK(originOf(Action::VolumeUp, "", s) == Origin::Model);
         for (const char* s : {"그건 하지 마. 메모장 창 닫아 줘"}) CHECK(originOf(Action::WindowClose, "메모장", s) == Origin::Model);  // 창 닫기와 파일 정리는 전과 같다
         CHECK(originOf(Action::VolumeSet, "50", "소리 절반으로 줄여 줘") == Origin::User && originOf(Action::VolumeSet, "80", "소리 절반으로 줄여 줘") == Origin::Model && originOf(Action::VolumeSet, "100", "볼륨 좀 키워 줘") == Origin::Model);
