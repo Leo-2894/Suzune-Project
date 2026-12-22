@@ -618,11 +618,11 @@ inline bool asksScreen(const std::string& sentence, bool wide) {
 }
 // 검색하거나 보여 주지 말라는 말인가. 찾을 말 속의 "안 열리는"은 뒤에 "검색해 줘"가 있어 아니다(#155 R1-3)
 inline bool dropsSearch(const std::string& sentence, const std::vector<std::string>& names, pc::Heard* heard = nullptr) {  // names: 모델이 적은 찾을 말과 사이트
-    return pc::dropped(sentence, {"검색", "구글링", "서치", "찾아", "찾", "보여 줘", "보여줘", "보여 주", "보여주", "보여 줄", "보여줄", "골라", "고르", "띄워", "띄우", "띄울", "열어", "열지", "열면", "입력"}, pc::Subject{names, {"화면", "결과", "검색", "브라우저"}, true}, heard);
+    return pc::dropped(sentence, {"검색", "구글링", "서치", "찾아", "찾", "보여 줘", "보여줘", "보여 주", "보여주", "보여 줄", "보여줄", "골라", "고르", "띄워", "띄우", "띄울", "열어", "열지", "열면", "입력"}, pc::Subject{names, {"화면", "결과", "검색", "브라우저"}, {}, true, [](const std::string& n) { return siteNamed(n).has_value(); }}, heard);
 }
 // "네이버 말고 …", "쿠팡이랑 네이버 대신 …"처럼 빼라고 한 사이트를 문장에서 지우고, 지운 이름을 out 에 넣는다(#155 R1-3)
 inline std::string withoutLeft(const std::string& sentence, std::vector<std::string>& out) {
-    static const std::regex mark(" ?(?:말고는|말고|말구|대신에|대신|빼고는|빼고|제외하고|아닌 (?:데|곳)(?:에서)?)(?= |$)"), chain("(?:이랑|랑|하고|과|와|이나|나|,)$"), josa("(?:에서는|에서|에는|에|은|는|쪽|로|으로)$"), did(" ?(?:검색하지|검색|찾지|보지|하지|사이트)$");
+    static const std::regex mark(" ?(?:말고는|말고|말구|대신에|대신|빼고는|빼고|제외하고|아닌 (?:데|곳)(?:에서)?|됐고|됐으니까|(?:전혀 |굳이 )?(?:필요 ?없(?:고|어|어요|으니까|으니)|안 ?(?:열어|봐|찾아|가|들어가|검색해|써) ?(?:줘)?도 ?(?:되니까|되니|되고|돼|돼요|됩니다)))(?= |$)"), chain("(?:이랑|랑|하고|과|와|이나|나|,)$"), josa("(?:에서는|에서|에는|에|은|는|쪽|로|으로)$"), did(" ?(?:검색하지|검색|찾지|보지|하지|사이트)$");
     std::string s = sentence;
     for (size_t from = 0; from < s.size();) {
         std::smatch m; const std::string tail = s.substr(from);
@@ -666,7 +666,8 @@ inline Screen screen(const std::string& name, const std::string& words, const st
     else if (const size_t gt = word.rfind('>'); gt != std::string::npos) { said = dot::trim(word.substr(0, gt)); word = dot::trim(word.substr(gt + 1)); }
     r.q.word = word;
     // 부탁한 문장: 앞의 다른 일을 하지 말라고 한 문장은 뺀다. 찾을 말 속의 "취소"나 "안"은 부정이 아니다
-    const std::vector<std::string> names = {word, said}; bool asked = false;
+    std::vector<std::string> names = {word}; bool asked = false;
+    { std::vector<std::string> gone; const std::string kept = withoutLeft(input, gone); const auto x = siteNamed(said); if (!x || std::find(gone.begin(), gone.end(), x->name) == gone.end() || norm(kept).find(norm(said)) != std::string::npos) names.push_back(said); }  // 모델이 빼라고 한 사이트를 적었으면 이 제안의 이름이 아니다
     std::string before, rest = pc::afterNo(input, before, [&](const std::string& s) {
         pc::Heard heard; const bool no = dropsSearch(s, names, &heard);
         if (heard.elsewhere && asked) return false;  // "한라산 검색해 줘. 다른 건 안 찾아도 돼"

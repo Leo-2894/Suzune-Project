@@ -750,10 +750,18 @@ static void plain() {
             // 라운드 2 판정 R2-1: 부탁 뒤에 다른 것을 빼는 말과 새로 꺼낸 말은 부탁을 막지 않는다. 같은 것을 거두는 말은 막는다
             for (const char* t : {"다른 건 안 찾아도 돼", "나머지는 안 찾아도 돼", "딴 거 안 찾아도 돼", "설악산은 안 찾아도 돼", "다른 건 검색할 필요 없어", "이건 안 보여 줘도 돼", "할 게 없어 심심해", "볼 게 없어"}) { opens(b + "검색해 줘 " + t, w, at.empty() ? "google" : "naver"); opens(b + "검색해 줄래? " + t, w, at.empty() ? "google" : "naver"); }
             for (const std::string& t : {std::string("아니다 안 찾아도 돼"), "아니 " + q + "은 안 찾아도 돼", std::string("아 이제 안 찾아도 돼"), std::string("아니 검색 안 해도 돼"), std::string("화면은 안 띄워도 돼")}) quiet(b + "검색해 줘 " + t, w);
+            // 라운드 3 판정 R3-1: 모르는 낱말과 뒤에 말이 이어진 거두는 말. 목록 사이트의 이름은 다른 것이다
+            for (const char* t : {"스톱 안 찾아도 돼", "설악산 안 찾아도 돼", "아니다 됐어 내가 찾을게", "취소 취소", "라고 한 적 없어", "방금 말 취소해 줘"}) quiet(b + "검색해 줘 " + t, w);
+            for (const char* t : {"그 외에는 안 찾아도 돼", "쿠팡은 안 열어도 돼", "쿠팡 안 봐도 돼", "G마켓에서는 안 찾아도 돼", "아니다 검색해 줘", "숙제는 나중에 할게"}) opens(b + "검색해 줘 " + t, w, at.empty() ? "google" : "naver");
             for (const char* pre : {"아무리 해도 못 찾겠어 ", "더 설명할 필요가 없어 ", "그건 하지 마. ", "안 바쁘면 "}) opens(pre + b + "검색해 줘", w, at.empty() ? "google" : "naver");
         }
         for (const std::string x : {"네이버", "SBS 뉴스", "위키백과"}) for (const std::string mk : {" 말고 ", " 대신 ", " 빼고 "}) for (const std::string v : {"찾아 줘", "검색해 줘"}) for (const std::string said : {std::string("구글"), x}) {
             opens(x + mk + "가나산 " + v, said + " > 가나산", "google"); opens(x + mk + "쿠팡에서 가나산 " + v, said + " > 가나산", "coupang"); opens(x + "랑 쿠팡" + mk + "가나산 " + v, said + " > 가나산", "google");
+        }
+        // 라운드 3 판정 R3-3: "됐고", "필요 없고", "안 열어도 되니까"와 부탁 뒤의 "○○는 안 열어도 돼"로 뺀 사이트. 모델이 그 사이트를 적어도 구글에서 찾는다
+        for (const std::string x : {"네이버", "SBS 뉴스", "G마켓"}) for (const std::string said : {std::string("구글"), x}) {
+            for (const char* mk : {"는 됐고 ", " 필요 없고 ", " 필요 없으니까 ", " 안 열어도 되니까 ", " 안 봐도 되니까 ", "에서는 안 찾아도 되니까 "}) opens(x + mk + "가나산 검색해 줘", said + " > 가나산", "google");
+            for (const char* t : {"는 안 열어도 돼", "는 안 봐도 돼", "에서는 안 찾아도 돼", "는 필요 없어"}) opens("가나산 검색해 줘 " + x + t, said + " > 가나산", "google");
         }
         opens("구글 말고 네이버에서 가나산 찾아 줘", "구글 > 가나산", "naver"); opens("설악산 말고 가나산 검색해 줘", "구글 > 가나산", "google"); opens("네이버 대신 쓸 검색 엔진 검색해 줘", "구글 > 네이버 대신 쓸 검색 엔진", "google");
         p.ask("구글 말고 가나산 검색해 줘", "open.search", "구글 > 가나산"); CHECK(p.desk->opened.empty());

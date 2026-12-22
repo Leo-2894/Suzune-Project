@@ -60,6 +60,28 @@ int main() {
         CHECK(fake->runs == 0);
     }
 
+    {   // 라운드 3 판정 R3-1: "A 켜 줘 B 안 켜도 돼"의 B가 설치된 앱이나 목록 사이트의 이름일 때만 A를 바로 켠다. 앱 목록은 정해 둔 것이다
+        struct Menu : FakeExecutor {
+            int looks = 0;  // 앱을 찾은 횟수. 제품에서는 한 번이 시작 메뉴 읽기 한 번이다
+            Found find(Action a, const std::string& w) override {
+                if (a != Action::Launch) return FakeExecutor::find(a, w);
+                ++looks; std::string n = squash(saidName(w)); if (endsWith(n, "앱")) n.resize(n.size() - 3);  // 제품의 keysFor 처럼 "앱"을 떼고 찾는다
+                if (n == "디스코드" || n == "디코" || n == "discord") return {Failure::None, "", {{"Discord", "d.exe", "", 0, 0}}};
+                for (const char* app : {"메모장", "사진 뷰어", "왓츠앱", "설치 취소"}) if (squash(app).find(n) != std::string::npos) return {Failure::None, "", {{app, std::string(app) + ".exe", "", 0, 0}}};
+                return {Failure::NoTarget, "없어", {}};
+            }
+        };
+        auto menu = std::make_shared<Menu>(); auto b = std::make_unique<TaskBook>(); b->use(menu); b->site = [](const std::string& n) { return n == "네이버"; };
+        const auto ask = [&](const char* a, const char* words, const char* s, Status want, int looks) { menu->looks = 0; const Task t = b->propose(a, words, s, false); const bool ok = t.status == want && menu->looks <= looks; if (!ok) std::printf("  앱 이름: %s (%d번 찾음)\n", s, menu->looks); CHECK(ok); };
+        for (const char* s : {"메모장 켜 줘 디스코드 안 켜도 돼", "메모장 켜 줘 디코 켤 필요 없어", "메모장 켜 줘 사진 뷰어 안 켜도 돼", "메모장 켜 줘 왓츠앱 안 켜도 돼", "메모장 켜 줘 네이버 안 켜도 돼"}) ask("launch", "메모장", s, Status::Succeeded, 4);  // 세 번과 원래 하던 대상 찾기 한 번
+        for (const char* s : {"메모장 켜 줘 취소 안 켜도 돼", "메모장 켜 줘 스톱 안 켜도 돼", "메모장 켜 줘 스톱 에잇 잠만 이제 안 켜도 돼", "메모장 켜 줘 뷰어 안 켜도 돼", "메모장 켜 줘 그 창 안 켜도 돼", "메모장 켜 줘 취소 앱 안 켜도 돼", "메모장 켜 줘 스톱 앱 안 켜도 돼", "메모장 켜 줘 그 앱은 안 켜도 돼", "메모장 켜 줘 해당 앱 안 켜도 돼", "메모장 켜 줘 없는것 안 켜도 돼"}) ask("launch", "메모장", s, Status::Pending, 4);
+        for (const char* s : {"디스코드 켜 줘 디코 안 켜도 돼", "디스코드 켜 줘 discord 안 켜도 돼"}) ask("launch", "디스코드 > Discord", s, Status::Pending, 4);  // 같은 앱을 달리 부른 말
+        ask("window.min", "크롬", "크롬 창 내려 줘 그 앱 안 내려도 돼", Status::Pending, 3); ask("window.min", "크롬", "크롬 창 내려 줘 뷰 앱 안 내려도 돼", Status::Pending, 3);
+        ask("launch", "디코", "디코 켜 줘 디스코드 안 켜도 돼", Status::Pending, 4); ask("focus", "디스코드", "디스코드 창 띄워 줘 디코 안 띄워도 돼", Status::Pending, 3);
+        ask("volume.up", "", "볼륨 올려 줘 스톱 안 올려도 돼", Status::Pending, 3); ask("volume.up", "", "볼륨 올려 줘 밝기 안 올려도 돼", Status::Succeeded, 0);
+        for (const char* s : {"메모장 켜 줘", "메모장 켜 줄래?", "메모장 켜 줘 다른 앱은 안 켜도 돼", "메모장 켜 줘 심심해"}) ask("launch", "메모장", s, Status::Succeeded, 1);  // 평소 부탁에서는 더 찾지 않는다
+    }
+
     // ---- 동작 표의 승인 열 ----
     {
         auto b = fresh(fake);
@@ -397,18 +419,29 @@ int main() {
                      {Action::OpenFile, "회의록.hwp", "회의록.hwp", "보고.hwp", "보고.hwp", "파일", "열어", "열", "열"}, {Action::OpenFolder, "음악 폴더", "음악 폴더", "사진 폴더", "사진 폴더", "폴더", "열어", "열", "열"}, {Action::WindowMin, "크롬 창", "크롬", "엑셀 창", "엑셀", "창", "내려", "내리", "내릴"}, {Action::WindowMax, "크롬 창", "크롬", "엑셀 창", "엑셀", "창", "키워", "키우", "키울"},
                      {Action::VolumeUp, "볼륨", "", "밝기", "", "거", "올려", "올리", "올릴"}, {Action::BrightnessDown, "밝기", "", "소리", "", "거", "줄여", "줄이", "줄일"}, {Action::MediaToggle, "음악", "", "라디오", "", "거", "틀어", "틀", "틀"}}) {
                 const std::string v = f.verb, ask = std::string(f.what) + " " + v + " 줘", y = f.other;
-                const auto is = [&](Action a, const char* words, const std::string& s, Origin want) { const bool ok = originOf(a, words, s) == want; if (!ok) std::printf("  %s: %s\n", want == Origin::User ? "할 말" : "묻는 말", s.c_str()); CHECK(ok); };
+                const auto known = [](const std::string& n) { return n == "사진뷰어" || n == "디스코드"; };  // 설치된 앱
+                const auto is = [&](Action a, const char* words, const std::string& s, Origin want) { const bool ok = originOf(a, words, s, {}, known) == want; if (!ok) std::printf("  %s: %s\n", want == Origin::User ? "할 말" : "묻는 말", s.c_str()); CHECK(ok); };
                 for (const std::string& no : {"안 " + v + "도 돼", "안 " + v + " 줘도 돼", std::string(f.l) + " 필요 없어", std::string(f.l) + " 필요가 없어", std::string(f.ji) + "면 안돼", std::string(f.ji) + "지는 말았으면 좋겠어"}) {
                     for (const std::string& s : {ask + " " + y + "는 " + no, ask + ". " + y + " " + no, y + "는 " + no + " " + ask}) {
                         if (*f.otherWords) is(f.a, f.otherWords, s, Origin::Model);  // 뺀 쪽
-                        is(f.a, f.words, s, Origin::User);  // 부탁한 쪽
+                        is(f.a, f.words, s, y == "라디오" && s.find("라디오는") == std::string::npos ? Origin::Model : Origin::User);  // 부탁한 쪽. 조사 없이 부른 모르는 이름("라디오 안 틀어도 돼")이면 묻는다(사용자 결정 7936515369)
                     }
                     for (const std::string& o : {std::string("다른 ") + f.kind, std::string("나머지는"), std::string("딴 건")}) CHECK(!dropped(f.a, ask + " " + o + " " + no, f.words));
                     for (const std::string& s : {ask + " 아니 " + f.what + "는 " + no, ask + " 아 지금은 " + no, ask + " 바빠서 " + no, ask + " " + y + "는 " + no + " 아니다 됐어"}) is(f.a, f.words, s, Origin::Model);  // 거두는 말
                 }
                 for (const char* more : {"할 게 없어 심심해", "볼 게 없어", "할 말이 없어", "아는 게 없어", "보지도 못했어", "할 생각은 없었는데", "이제 됐다"}) is(f.a, f.words, ask + " " + more, Origin::User);
+                // 라운드 3 판정 R3-1·R3-2·R3-4: 부정 앞의 모르는 낱말, 뒤에 말이 이어진 거두는 말, "말고"와 "아니"로 뺀 쪽은 묻는다. 거둔 뒤 다시 시켰거나 거둔 것이 다른 일이면 한다
+                const std::string no = "안 " + v + "도 돼", need = std::string(f.l) + " 필요 없어";
+                for (const char* u : {"스톱", "취소", "잠만", "가습기", "시간 부족", "퇴근 전까지", "밥 먹을 때까지", "하품", "누가 왔나 봐"}) for (const std::string& n : {no, need}) is(f.a, f.words, ask + " " + u + " " + n, Origin::Model);
+                for (const char* u : {"라고 한 적 없어", "라는 말 아니야", "라고 말한 적 없는데", "아니다 됐어 내가 할게", "아니다 나중에 할게", "방금 말 취소해 줘", "아니야 무시해", "아 잠깐 취소", "말 잘못했어 무시해 줘", "내버려 둬 그냥", "아니 그만둘래", "안 해도 돼 내가 했어"}) is(f.a, f.words, ask + " " + u, Origin::Model);
+                for (const std::string& u : {"아니다 " + v + " 줘", "취소 아니 " + v + " 줘", "아니다 됐어 아니 그냥 " + v + " 줘", std::string("알람은 취소해 줘"), std::string("숙제는 나중에 할게"), std::string("저녁은 내가 할게"), std::string("아니 진짜 고마워"), std::string("라고 부탁할게")}) is(f.a, f.words, ask + " " + u, Origin::User);
+                for (const char* u : {"그 외에는", "그 밖에는", "그거 외에는", "이거 외에는", "그 외엔"}) for (const std::string& n : {no, need}) is(f.a, f.words, ask + " " + u + " " + n, Origin::User);
+                if (y == "라디오") continue;  // 재생 단추는 음악과 라디오를 가리지 않는다
+                for (const char* m : {" 말고 ", " 대신 ", " 빼고 "}) { const std::string s = f.what + (m + y) + " " + v + " 줘"; is(f.a, f.words, s, Origin::Model); if (*f.otherWords) is(f.a, f.otherWords, s, Origin::User); }
+                for (const char* m : {" 아니 ", " 아니다 ", ". 아니 "}) { const std::string s = ask + m + y + " " + v + " 줘"; is(f.a, f.words, s, Origin::Model); if (*f.otherWords) is(f.a, f.otherWords, s, Origin::User); }
+                is(f.a, f.words, std::string(f.what) + "랑 " + y + " " + v + " 줘", Origin::User); is(f.a, f.words, ask + " " + f.what + " 말고는 " + no, Origin::User); is(f.a, f.words, ask + " 아니 " + y + "도 " + v + " 줘", Origin::User);
             }
-            for (const char* s : {"계산기 켜 줘 안 켜지네 자꾸", "계산기 켜 줘 아까부터 안 켜지고 있어", "계산기 켜 줘 계산기 말고는 안 켜도 돼", "계산기랑 메모장 켜 줘 디스코드는 안 켜도 돼"}) CHECK(originOf(Action::Launch, "계산기", s) == Origin::User);
+            for (const char* s : {"계산기 켜 줘 안 켜지네 자꾸", "계산기 켜 줘 아까부터 안 켜지고 있어", "계산기 켜 줘 계산기 말고는 안 켜도 돼", "계산기 켜 줘 말 안 해도 돼", "계산기랑 메모장 켜 줘 디스코드는 안 켜도 돼"}) CHECK(originOf(Action::Launch, "계산기", s) == Origin::User);
             CHECK(originOf(Action::Launch, "디스코드 > Discord", "디스코드 켜 줘 discord는 안 켜도 돼") == Origin::Model && originOf(Action::Launch, "사진 뷰어", "사진 뷰어 켜 줘 뷰어는 안 켜도 돼") == Origin::Model && originOf(Action::MediaToggle, "", "음악 틀어 줘 아니 재생 안 해도 돼") == Origin::Model);
             for (const char* f : {"안 열어 본 것.txt", "열면 안 됨.txt", "못 연 파일.pdf"}) CHECK(originOf(Action::OpenFile, f, std::string(f) + " 열어 줘") == Origin::User && originOf(Action::OpenFile, f, std::string(f) + "는 안 열어도 돼") == Origin::Model);
             CHECK(!asksToRun("줄래") && !asksToRun("크롬 줄 수 있어?") && !asksToRun("그 앱 이름이 뭐였는지 말해 줄래"));  // 끝말만으로는 부탁이 아니다
