@@ -874,9 +874,10 @@ static void plain() {
 }
 
 int main() {
+    table(); safety();  // safety 는 판정에 걸린 시간을 재므로 다른 묶음과 CPU를 나눠 쓰지 않게 먼저 혼자 돌린다
     std::vector<std::thread> jobs;  // 서로 기대지 않아서 함께 돌린다(CI 의 디버그 빌드에서 한 줄로 세우면 7분 가까이 걸린다)
     for (void (*f)() : {plain, oldAddress, inside}) jobs.emplace_back(f);
-    table(); safety(); routes(); words(); opening(); picking(); together(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
+    routes(); words(); opening(); picking(); together(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
     for (std::thread& j : jobs) j.join();
     const int bad = failures; std::printf(bad ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", bad);
     return failures ? 1 : 0;
