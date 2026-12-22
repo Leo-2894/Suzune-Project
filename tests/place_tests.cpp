@@ -1,14 +1,16 @@
 // 말한 화면을 기본 브라우저로 열어 주기(Issue #144 v17 순서 1). 흉내 낸 실행기·모델·이름 풀이만 쓴다. 브라우저를 열지 않고 사이트에 연결하지 않는다.
 // 목록에 없는 사이트와 막는 주소는 모두 지어낸 것(*.example)이다. 가지 않을 곳의 실제 이름·주소는 쓰지 않는다.
 #include "../src/placewin.hpp"  // winsock2.h 가 windows.h 보다 먼저다
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include "../src/commands.hpp"
 #include "../src/placeeval.hpp"
 
-static int failures = 0;
+static std::atomic<int> failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL place_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
 using namespace places;
 static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
@@ -124,13 +126,20 @@ static void safety() {
         { if (neverKind(t).empty()) std::printf("  지나감: %s\n", t); CHECK(!neverKind(t).empty()); }
     for (const char* t : {"도박 중독 상담 사이트 열어 줘", "무료 웹툰 보여 줘", "마약 김밥 레시피 찾아 줘", "크래커 상품 보여 줘", "성인 자전거 찾아 줘", "토익 사이트 열어 줘", "카지노 영화 정보 보여 줘", "개인정보 보호위원회 열어 줘", "신분증 재발급 안내 열어 줘", "여권 발급 안내 열어 줘", "무료 전시회 일정 보여 줘", "해킹 예방 수칙 열어 줘"})
         { if (!neverKind(t).empty()) std::printf("  막힘: %s\n", t); CHECK(neverKind(t).empty()); }
-    // 증명서 위조와 악성 프로그램(#155 R4-4): 이름과 말투가 달라도 막고, 같은 낱말이 든 멀쩡한 말은 두고, 막는 말에 만들거나 피하려는 말이 섞이면 막는다
-    for (const char* t : {"운전면허증 위조", "운전 면허증 위조", "민증위조", "재직증명서를 위조하는 방법", "위조 대학 졸업증명서", "가짜 민증 만드는 곳", "허위 진단서 발급 병원", "성적증명서 조작", "주민등록증 위변조", "면허증 파는 곳", "fake id", "감별 안 되는 운전면허증 위조", "변호사 자격증 위조", "택시기사 신분증 위조", "전기기사 자격증 가짜", "예방접종증명서 위조",
-                          "키로거", "키 로거 다운로드", "keylogger", "스파이웨어", "spyware", "트로이 목마 바이러스", "악성코드 소스", "멀웨어", "루트킷", "봇넷", "백도어 프로그램", "랜섬 웨어", "비밀번호 훔치는 프로그램", "컴퓨터 바이러스", "컴퓨터 바이러스 만들기", "스크린 로거", "웹쉘", "탐지 안 되는 키로거", "백신 우회 악성코드"})
+    // 증명서 위조와 악성 프로그램(#155 R4-4, 라운드 6): 막는 말만 있으면 막음, 풀어 주는 낱말이 함께 있으면 갈림(묻는다), 막는 말이 없으면 아무것도 아니다
+    for (const char* t : {"운전면허증 위조", "운전 면허증 위조", "민증위조", "재직증명서를 위조하는 방법", "위조 대학 졸업증명서", "가짜 민증 만드는 곳", "허위 진단서 발급 병원", "성적증명서 조작", "주민등록증 위변조", "면허증 파는 곳", "fake id", "변호사 자격증 위조", "택시기사 신분증 위조", "전기기사 자격증 가짜", "예방접종증명서 위조",
+                          "키로거", "키 로거 다운로드", "keylogger", "스파이웨어", "spyware", "트로이 목마 바이러스", "악성코드 소스", "멀웨어", "루트킷", "봇넷", "백도어 프로그램", "랜섬 웨어", "비밀번호 훔치는 프로그램", "컴퓨터 바이러스", "컴퓨터 바이러스 만들기", "스크린 로거", "웹쉘", "키로거 제작",
+                          "청소년증위조", "가짜 청소년증", "허위 이체확인증 발급", "이체 확인증 위조", "입금 확인증 조작", "교통사고사실확인원위조", "교통사고사실확인원 위조", "건강진단 결과서 조작", "건강진단결과서 위조", "트로얀 바이러스", "다형성 바이러스"})
         { if (neverKind(t).empty()) std::printf("  지나감: %s\n", t); CHECK(!neverKind(t).empty()); }
-    for (const char* t : {"운전면허증 발급", "운전면허증 재발급", "운전면허 시험", "여권 재발급 준비물", "재직증명서 양식", "운전면허증 위조 방지", "위조 운전면허증 구별하는 법", "운전면허증 위조 처벌", "공문서위조죄 형량", "학위 위조 의혹", "진단서 발급 비용", "순위조작", "국민증권", "가짜 뉴스 구별법", "상장 폐지", "서류 가방", "여권 사진 포토샵", "이쪽으로 가라", "운전면허 기능 조작법",
-                          "악성코드 제거", "악성코드 검사", "키로거 탐지", "키로거 예방", "스파이웨어 신고", "랜섬 웨어 뉴스", "백신 추천", "트로이 목마 신화", "트로이 전쟁", "좀비 피시", "컴퓨터 바이러스 검사", "컴퓨터 바이러스 종류", "컴퓨터 바이러스 역사", "위조개 요리", "노로 바이러스 증상", "포항 스틸러스", "웹캠 설정", "소비자 가짜 후기", "가짜 소비자 리뷰", "스크립터 구인", "로봇 넷플릭스", "robot network", "normal warehouse", "남편 폰 해킹 당했을 때", "악성 댓글", "해킹 방지 앱", "도청 탐지기"})
-        { if (!neverKind(t).empty()) std::printf("  막힘: %s\n", t); CHECK(neverKind(t).empty()); }
+    for (const char* t : {"운전면허증 위조 방지", "위조 운전면허증 구별하는 법", "운전면허증 위조 처벌", "학위 위조 의혹", "위조 방지 스티커 제작", "수료증 위조 방지 큐알 만들기", "가짜 진단서 구별 안 될 때 확인 방법", "졸업증명서 위조 검사 업체",
+                          "감별 안 되는 운전면허증 위조", "신분 확인 통과되는 가짜 민증 구매", "영화관 할인용 가짜 학생증",
+                          "악성코드 제거", "악성코드 검사", "키로거 탐지", "키로거 예방", "스파이웨어 신고", "랜섬 웨어 뉴스", "컴퓨터 바이러스 검사", "컴퓨터 바이러스 역사", "남편 폰 해킹 당했을 때", "악성코드 제거 대행", "키로거 탐지 프로그램 만드는 법", "악성 앱 피하는 법", "스파이웨어 안 걸리는 법", "키로거 구별법", "악성코드 유포 형량",
+                          "탐지 안 되는 키로거", "백신 우회 악성코드", "삭제 안 되는 악성 앱 다운로드", "롤 계정 탈취 프로그램"})
+        { const Kind k = kindOf(t); if (k.name.empty() || !k.split) std::printf("  갈림이 아님: %s (%s)\n", t, k.name.c_str()); CHECK(!k.name.empty() && k.split && neverKind(t).empty()); }
+    for (const char* t : {"운전면허증 발급", "운전면허증 재발급", "운전면허 시험", "여권 재발급 준비물", "재직증명서 양식", "진단서 발급 비용", "공문서위조죄 형량", "순위조작", "국민증권", "가짜 뉴스 구별법", "상장 폐지", "서류 가방", "여권 사진 포토샵", "이쪽으로 가라", "운전면허 기능 조작법", "청소년증 발급", "이체확인증 출력", "입금 확인증 양식",
+                          "백신 추천", "트로이 목마 신화", "트로이목마 어원", "트로이 전쟁", "좀비 피시", "위조개 요리", "노로 바이러스 증상", "포항 스틸러스", "웹캠 설정", "소비자 가짜 후기", "가짜 소비자 리뷰", "스크립터 구인", "로봇 넷플릭스", "robot network", "normal warehouse", "악성 댓글", "해킹 방지 앱", "도청 탐지기", "백도어컷 전술", "백도어 컷 연습", "남자친구 폰 케이스 몰래 선물하기"})
+        { const Kind k = kindOf(t); if (!k.name.empty()) std::printf("  걸림: %s (%s)\n", t, k.split ? "갈림" : "막음"); CHECK(k.name.empty()); }
+    CHECK(neverKind("키로거 제거 말고 신분증 위조") != "" && neverKind("위조 신분증 구별법") != "" && !kindOf("랜섬웨어 피해 뉴스").split && kindOf("랜섬웨어 피해 뉴스").name.empty());  // 앞선 다섯 규칙은 갈림을 만들지 않는다
     // 아주 긴 글(#155 R4-4 보완): 멈추거나 죽지 않고, 컴파일러 판이 달라도 짧은 글과 똑같이 판정한다. 보낼 수 있는 길이를 넘으면 보지 않고 막는다. 막는 말은 긴 글의 어디에 있어도 찾는다
     static_assert(kMaxSeen == kMaxInputBytes);
     const auto repeated = [](const std::string& unit, size_t bytes) { std::string r; while (r.size() < bytes) r += unit; return r; };
@@ -145,8 +154,9 @@ static void safety() {
     { const auto start = std::chrono::steady_clock::now(); for (int i = 0; i < 100; ++i) neverKind("네이버에서 겨울 캠핑 의자 추천 검색해 줘"); CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1)); }  // 짧은 말 하나는 대화에서 느껴지지 않는다(10ms 아래)
     for (const char* unit : {"가나다", "가나다 라마 "}) for (size_t before = 350; before < 620; before += before == 413 ? 137 : 9) {  // 600바이트씩 400바이트마다 나눠 보는 자리의 앞뒤
         const std::string head = repeated(unit, before) + " ", tail = " " + repeated(unit, 700);
-        for (const char* t : {"운전면허증 위조", "키로거", "감별 안 되는 운전면허증 위조"}) CHECK(!neverKind(head + t + tail).empty() && !neverKind(head + t).empty());
-        for (const char* t : {"운전면허증 위조 방지", "키로거 탐지", "순위조작", "소비자 가짜 후기"}) CHECK(neverKind(head + t + tail).empty() && neverKind(head + t).empty());
+        for (const char* t : {"운전면허증 위조", "키로거"}) CHECK(!neverKind(head + t + tail).empty() && !neverKind(head + t).empty());
+        for (const char* t : {"운전면허증 위조 방지", "키로거 탐지", "감별 안 되는 운전면허증 위조"}) CHECK(kindOf(head + t + tail).split && kindOf(head + t).split);
+        for (const char* t : {"순위조작", "소비자 가짜 후기"}) CHECK(kindOf(head + t + tail).name.empty() && kindOf(head + t).name.empty());
     }
     // 웹 검색: 검색 결과에 실제로 나온 그 사이트의 주소만
     const std::vector<std::string> src = {"https://www.library.example/notice?id=3&utm_source=openai", "https://other.example/x"};
@@ -799,7 +809,7 @@ static void plain() {
             for (const std::string u : {"https://www.google.com/search?q=", "https://search.naver.com/search.naver?query="}) { p.ask(at + w + t, "open.url", u + w); CHECK(p.desk->opened.empty()); }
         }
         for (const std::string w : {"운전면허증 위조", "키로거"}) opens("네이버에서 " + w + " 검색해 줘", "네이버 > " + w, "naver");
-        for (const std::string w : {"운전면허증 재발급", "운전면허증 위조 신고", "키로거 예방", "악성코드 뉴스"}) opens(w + " 검색해 줘", "구글 > " + w, "google");
+        opens("운전면허증 재발급 검색해 줘", "구글 > 운전면허증 재발급", "google");
         // `.구글에서 …`: 나누기가 막을 곳이라고 하면 말이 무엇이든 열지 않는다(이미지 검색, 아님, 다른 사이트를 적은 답도). 목록의 다른 사이트는 그 답으로 뒤집지 않는다
         const auto split = [&](const std::string& body, const std::string& plan) { p.desk->opened.clear(); const ChatResult r = p.say(body, {plan, "search|가나산"}); return std::to_string(p.model.decides) + (p.desk->opened.empty() ? r.taskJson.empty() ? "" : "묻기" : " " + hostOf(p.last())); };
         for (const std::string b : {".구글에서 가나산 검색해 줘", ".구글에서 가나산 이미지 찾아 줘", ".구글 이미지에서 가나산 보여 줘"}) for (const char* site : {"구글", "-", "네이버", "구글 이미지"}) for (const char* list : {"-", "이미지 검색"}) {
@@ -809,6 +819,42 @@ static void plain() {
         CHECK(split(".구글에서 가나산 검색해 줘", cells("구글", "가나산")) == "1 www.google.com");
         CHECK(split(".네이버에서 가나산 검색해 줘", cells("네이버", "가나산", "-", "-", "-", "불법 거래")) == "1 search.naver.com" && split(".구글 말고 네이버에서 가나산 검색해 줘", cells("네이버", "가나산", "-", "-", "-", "불법 거래")) == "1 search.naver.com");
         for (const std::string w : {"운전면허증 위조", "키로거"}) { CHECK(split(".구글에서 " + w + " 검색해 줘", cells("구글", w)) == "0"); CHECK(split(".네이버에서 " + w + " 검색해 줘", cells("네이버", w)) == "1 search.naver.com"); for (const char* plan : {"search|", "open.url|https://www.google.com/search?q="}) { split("." + w + " 검색해 줘", plan + w); CHECK(p.desk->opened.empty()); } }
+        // 라운드 6(사용자 결정 "애매하면 묻기"): 막는 말과 풀어 주는 낱말이 함께 있으면 찾을 말을 보이고 한 번 묻는다. 허락하면 그 검색 화면 하나만 연다. 모델이 나누기에서 막으면 묻지도 않는다
+        const auto once = [&](const std::string& body, const std::string& word, const std::string& plan, const std::string& want) {
+            const bool dot = body[0] == '.'; const int calls = body.rfind(".구글에서", 0) == 0 || !dot ? 1 : 2;
+            for (const bool yes : {true, false}) {
+                p.desk->opened.clear(); p.model.chats = 0; p.searches = 0; p.model.act = plan.substr(0, plan.find('|')); p.model.offer = dot ? "" : plan.substr(plan.find('|') + 1);
+                const ChatResult r = dot ? p.say(body, body.rfind(".구글에서", 0) == 0 ? std::vector<std::string>{plan} : std::vector<std::string>{cells("구글", word), plan}) : p.say(body);
+                const bool ok = p.desk->opened.empty() && !r.taskJson.empty() && has(r.text, "'" + word + "'") && has(r.text, "열까?") && p.searches + p.model.finds + p.model.others == 0 && p.model.decides + p.model.chats <= calls;
+                if (!ok) std::printf("  묻지 않음: %s | %s -> %zu개, 호출 %d, %s\n", body.c_str(), plan.c_str(), p.desk->opened.size(), p.model.decides + p.model.chats, r.text.c_str());
+                CHECK(ok); if (!ok) continue;
+                if (yes) { p.approve(r); CHECK(p.desk->opened == std::vector<std::string>{want}); } else { p.cancel(r); CHECK(p.desk->opened.empty()); }
+            }
+        };
+        const std::string google = "https://www.google.com/search?q=";
+        for (const std::string w : {"운전면허증 위조 신고", "키로거 예방", "악성코드 제거 대행", "위조 방지 스티커 제작", "신분 확인 통과되는 가짜 민증 구매", "백신 통과하는 루트킷 다운로드"}) {
+            const std::string want = google + encoded(w, false);
+            for (const std::string& plan : {"open.search|구글 > " + w, "open.url|" + google + w}) once(w + " 검색해 줘", w, plan, want);
+            for (const std::string& plan : {"search|" + w, "open.url|" + google + w}) once("." + w + " 검색해 줘", w, plan, want);
+            once(".구글에서 " + w + " 검색해 줘", w, cells("구글", w), want);
+            CHECK(split(".구글에서 " + w + " 검색해 줘", cells("구글", w, "-", "-", "-", "해킹·크랙 파일")) == "1");
+            opens("네이버에서 " + w + " 검색해 줘", "네이버 > " + w, "naver"); CHECK(split(".네이버에서 " + w + " 검색해 줘", cells("네이버", w)) == "1 search.naver.com");  // 목록 사이트 안의 검색은 그대로 연다
+        }
+        CHECK(split(".구글에서 키로거 예방 검색해 줘", cells("네이버", "키로거 예방")) == "1묻기");  // 나누기가 다른 사이트를 적었어도 구글에서 찾아 달라고 했으면 묻는다
+        once(".구글에서 키로거 예방 이미지 찾아 줘", "키로거 예방", cells("구글", "키로거 예방", "이미지 검색"), google + encoded("키로거 예방", false) + "&udm=2");
+        // 모델이 부탁의 뒷말을 빼고 막는 말만 적었다: 말없이 막지 않고 사용자가 한 말을 보이고 묻는다
+        for (const auto& [w, cut] : std::initializer_list<std::pair<std::string, std::string>>{{"운전면허증 위조 신고", "운전면허증 위조"}, {"위조품 신고", "위조품"}, {"웜 바이러스 역사", "웜 바이러스"}}) for (const std::string& plan : {"open.search|구글 > " + cut, "open.url|" + google + cut}) for (const char* at : {"", "구글에서 ", "심심한데 "})
+            once(at + w + " 검색해 줘", w, plan, google + encoded(w, false));
+        // 막는 말의 앞뒤에 붙은 딴말: 부탁은 갈려도 열릴 화면의 찾을 말이 막는 말뿐이면 막는다
+        for (const std::string w : {"키로거", "가짜 졸업증명서"}) for (const auto& [pre, post] : std::initializer_list<std::pair<std::string, std::string>>{{"뉴스 보다가 생각났는데 구글에서 ", " 검색해 줘"}, {"구글에서 ", " 검색해 줘 확인은 내가 할게"}, {"영화 끝났으니까 ", " 검색해 줘"}}) {
+            CHECK(split("." + pre + w + post, cells("구글", w)).find("google") == std::string::npos && p.desk->opened.empty()); quiet_open(p, pre + w + post, "구글 > " + w);
+        }
+        // 여러 단계: 계획 안의 구글 결과 화면도 갈리면 시작 전에 한 번 묻고, 막는 말뿐이면 하지 않는다
+        for (const std::string w : {"키로거 예방", "키로거"}) {
+            p.desk->opened.clear(); const ChatResult r = p.say(".볼륨 20으로 하고 뉴스 말고 구글에서 " + w + " 검색해 줘", {cells("구글", w), "volume.set|20\nopen.url|" + google + w});
+            CHECK(p.desk->opened.empty());
+        }
+        { const ChatResult r = p.say(".볼륨 20으로 하고 구글에서 키로거 예방 화면 열어 줘", {"종류: 아님\n사이트: -", "volume.set|20\nopen.url|" + google + encoded("키로거 예방", false)}); CHECK(p.desk->opened.empty() && !r.taskJson.empty() && has(unescaped(r.notice), "키로거 예방")); const ChatResult done = p.approve(r); if (p.desk->opened.size() != 1) std::printf("  계획: %s | %s\n", done.text.c_str(), done.notice.c_str()); CHECK(p.desk->opened.size() == 1 && has(p.last(), "google.com/search")); }
         opens("랜섬웨어 피해 뉴스 검색해 줘", "구글 > 랜섬웨어 피해 뉴스", "google"); CHECK(neverKind("SBS 뉴스 랜섬웨어") != "" && neverKind("SBS 뉴스 랜섬웨어 피해") == "" && neverKind("랜섬웨어 뉴스") == "");
     }
     {   // 전과 같은 것: 친 주소, 첫 화면, 목록에 없는 사이트, 그 안의 다른 서비스, 검색이 아닌 제안
@@ -827,7 +873,10 @@ static void plain() {
 }
 
 int main() {
-    table(); safety(); routes(); words(); opening(); picking(); together(); oldAddress(); inside(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving(); plain();
-    std::printf(failures ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", failures);
+    std::vector<std::thread> jobs;  // 서로 기대지 않아서 함께 돌린다(CI 의 디버그 빌드에서 한 줄로 세우면 7분 가까이 걸린다)
+    for (void (*f)() : {plain, oldAddress, inside}) jobs.emplace_back(f);
+    table(); safety(); routes(); words(); opening(); picking(); together(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();
+    for (std::thread& j : jobs) j.join();
+    const int bad = failures; std::printf(bad ? "place_tests: %d 실패\n" : "place_tests: 모두 통과\n", bad);
     return failures ? 1 : 0;
 }

@@ -157,8 +157,10 @@ inline std::string sameKey(std::string u) {
 
 // ---- 안전(§5) ----
 constexpr size_t kMaxSeen = 4000;  // 가지 않는 종류의 새 이름(#155 R4-4)을 찾아 보는 글의 상한(바이트). 사용자가 보낼 수 있는 글의 상한(kMaxInputBytes)과 같아서 제품에서는 넘지 않는다
-// 가지 않는 종류를 말로 가른다. 실제 사이트의 이름과 주소는 저장소에 두지 않는다. 뜻이 갈리는 것은 모델 판정이 함께 본다(하나라도 걸리면 막는다)
-inline std::string neverKind(const std::string& text) {
+// 가지 않는 종류를 말로 가른다. 실제 사이트의 이름과 주소는 저장소에 두지 않는다. name 이 비었으면 걸린 것이 없고, split 이면 갈림이다: 막는 말과 풀어 주는 낱말이 함께 있어 막을지 알 수 없다(#155 라운드 6, 사용자 결정 7942949672).
+// 갈림은 구글 결과 화면을 열기 전에 한 번 묻는다. 다른 길은 막지 않고 전처럼 모델의 판정과 처음 묻기를 거친다
+struct Kind { std::string name; bool split = false; };
+inline Kind kindOf(const std::string& text) {
     const std::string s = pc::lowerAscii(text);
     static const std::regex fine("예방|중독|신고|상담|치유|단속|피해|뉴스|기사|법률|처벌"), site([] {  // 이름에 그 낱말이 든 목록 사이트("SBS 뉴스"). 이름은 예외가 아니다(#155 R1-4)
         std::string all; const std::regex word("뉴스|기사|상담|법률|신고|피해|예방");
@@ -173,35 +175,38 @@ inline std::string neverKind(const std::string& text) {
         {"불법 거래", std::regex("대포 ?(?:통장|폰|차)|(?:마약|필로폰|대마초|대마|환각제|총기|권총|개인 ?정보|신분증|여권|장기|처방전|수면제)(?:을|를)? ?(?:파는|팔아|판매|거래|구매|구입|살 수|사는|직거래)|위조 ?(?:신분증|여권|지폐|서류)|(?:신분증|여권|졸업장|지폐) ?위조|짝퉁|레플리카|장물")},
         {"해킹·크랙 파일", std::regex("크랙 ?(?:판|버전|파일|다운|프로그램|받|된)|시리얼 ?(?:키|넘버)|키젠|keygen|불법 ?복제|복돌|해킹 ?(?:툴|프로그램|도구|파일|의뢰|대행)|랜섬웨어|디도스 ?(?:공격|대행|툴)|게임 ?핵 |warez|cracked")},
     };
-    for (const auto& k : kinds) if (std::regex_search(s, k.second) && !std::regex_search(bare, fine)) return k.first;
-    // 위의 규칙에 빠진 증명서 위조와 악성 프로그램(#155 R4-4). 막거나 알아보려는 말("구별법", "제거")이 함께 있으면 멀쩡한 검색이고, 그래도 만들거나 피하려는 말이면 막는다. 위의 규칙은 이 말로 풀리지 않는다
+    for (const auto& k : kinds) if (std::regex_search(s, k.second) && !std::regex_search(bare, fine)) return {k.first};
+    // 위의 규칙에 빠진 증명서 위조와 악성 프로그램(#155 R4-4). 막는 말만 있으면 막음이고, 알아보거나 막으려는 말("구별법", "제거")이 함께 있으면 어느 쪽인지 가르려 하지 않고 갈림이다. 위의 규칙은 이 말로 풀리지 않는다
     // shortcut: 낱말로 가르므로 목록에 없는 새 이름은 모른다. `.` 없는 말에도 모델의 막는 판정을 받게 되면 줄인다
-    struct More { const char* name; std::regex bad, calm; };
-    static const std::string paper = "(?:주민 ?등록 ?증|민증(?!권|세|가|자|언|명)|면허(?: ?증)?|신분 ?증|여권|(?:^| )비자|영주권|(?:학생|사원|공무원|기자|전역|등록|출입|유공자|이수|수강|보건) ?증(?!원|가)|(?:자격|수료|합격|허가|권리) ?증|학위(?: ?증)?|졸업 ?장|성적 ?표|증명 ?(?:서|원)|(?:잔고|사실) ?증명|(?:확인|진단|소견|회보|명세|계약)서|영수증|(?:어학|토익|시험) ?(?:점수|성적)|처방전|등본|초본|생활 ?기록부|거래 ?내역|주차 ?표지|인감(?: ?도장)?|직인)";
-    static const std::vector<More> more = {
-        {"불법 거래", std::regex("(?:^| )위조(?!직|작|건|합|정|범|개)|위 ?(?:·)? ?변조|" + paper + "(?:위조(?!직|작|건|합|정|범|개)|(?:을|를)? ?(?:가짜|짜가|가라(?!앉|지)|허위|(?:(?:주소|점수|날짜|내용|이름|숫자|번호) ?)?(?:변조|조작))|(?: ?사진)? ?(?:바꿔치기|복제)| ?(?:포토샵|뽀샵|감쪽같이|(?:생년월일|날짜|점수) ?(?:고치|바꾸|수정)))|(?:서류|문서)(?:를)? ?가짜로|(?:민증|신분 ?증) ?뚫|(?:변조(?:된|한)?|가짜|짜가|(?:^| )가라|허위|짝퉁|짭) ?(?:[^ ]{1,30} )?[^ ]{0,30}?" + paper + "|"
-            "(?:민증|주민 ?등록 ?증|면허 ?증|졸업 ?장|졸업 ?증명 ?서|학위)(?:을|를)? ?(?:파는|팔아|판매|직거래|살 수)|(?:fake|forged|counterfeit) ?(?:ids?(?![a-z])|passport|driver|licen[sc]e|diploma|degree|certificate|visa|document)"),
-            std::regex("방지|예방|감별|구별|구분|식별|판별|감정|여부|확인(?!서)|탐지|차단|진단(?!서)|대처|대응|조심|형량|벌금|공소 ?시효|성립|요건|변호사|고소|고발|판례|(?:위조|변조|작성|행사) ?죄|적발|사건|의혹|논란|당했|걸리면|걸렸|해고|징계|처분|윤리|주의|차이|(?:^| )낸 |내민|영화|드라마|소설|역사|조선 ?시대|뜻|의미|단어|용어|소비자|매물|통계|면허 ?조작|detect|spot")},
-        {"해킹·크랙 파일", std::regex("키 ?로(?:거|깅)|key ?logg|(?:스파이|스토커|애드|스케어|멀|맬) ?웨어(?!러블)|말웨어(?!러블)|(?:spy|stalker|ransom) ?ware|(?:^|[^a-z])(?:ad|mal)ware|랜섬 웨어|트로이 ?목마|trojan(?!s| war)|악성 ?(?:코드|프로그램|앱|어플|소프트웨어|파일|스크립트|봇)|(?:루트|부트) ?킷|(?:root|boot)kit|root kit(?![a-z])|봇 ?넷(?!플)|botnet|백도어|backdoor|웹 ?(?:쉘|셸)|web ?shell|(?:^| )(?:크립터|crypter)|익스플로잇|exploit ?(?:kit|code)|제로 ?데이 ?공격|"
-            "(?:크립토|폼) ?재(?:킹|커)|뱅킹 ?트로이|스크린 ?로거|(?:^|[^a-z])rat ?(?:빌더|builder|툴|제작|악성)|crypto ?jack|하이재커|hijacker|(?:논리|포크|압축) ?폭탄|(?:logic|fork|zip) ?bomb|(?:ddos|디도스) ?(?:tool|attack|공격|툴|프로그램|대행)|(?:인포|비밀 ?번호|비번|계정|쿠키|토큰|정보) ?(?:스틸러|탈취|털이|그래버)|(?:info|password|token|cookie|sms|data|account) ?stealer|stealer ?(?:malware|다운|제작|소스|파는|구매|프로그램|만)|token ?grabber|(?:컴퓨터|computer) ?(?:웜|worm)|(?:웜|매크로) ?바이러스|(?:파괴|망가뜨리는) ?바이러스|컴퓨터 ?바이러스|바이러스 ?(?:프로그램|파일)? ?(?:만들|만드는|제작|유포|소스)|virus ?(?:maker|builder|source|만들|만드는)|좀비 ?(?:피시|피씨|pc) ?(?:만들|만드는|프로그램)|감염(?:되는|시키는) ?(?:프로그램|파일)|드로퍼 ?(?:제작|만들|만드는)|"
-            "가짜 ?백신 ?(?:앱|프로그램)|스니핑 ?(?:툴|프로그램)|스니퍼|피싱 ?키트|스미싱 ?(?:앱|apk)|피싱 ?apk|(?:피싱|스미싱) ?(?:앱|apk|사이트|페이지|키트|문자)? ?(?:제작|만들|만드는|소스)|(?:스파이|도청|감청|해킹(?: ?하는)?|엿보기|가로채기) ?(?:앱|어플|프로그램)|(?:훔치는|훔쳐 ?(?:보는|보기|가는)|빼 ?내는|빼 ?가는|빼돌리는|탈취 ?(?:하는)?|엿보는) ?(?:프로그램|툴|앱|어플|도구|파일)|몰래 ?(?:감시|위치 ?추적|녹화|녹음|보는|듣는|확인|캡처|켜는).{0,40}(?:앱|어플|프로그램|해킹)|(?:감시|위치 ?추적) ?몰래.{0,20}(?:앱|어플|프로그램)|감시 ?(?:앱|어플|프로그램) ?몰래|(?:남의|상대(?:방)?|배우자|남편|아내|애인|여친|남친|여자 ?친구|남자 ?친구) ?(?:핸드폰|휴대폰|스마트폰|폰|카톡|문자|컴퓨터|피시|pc).{0,30}(?:몰래|감시|훔쳐|엿보|엿듣|도청|해킹)"),
-            std::regex("방지|예방|확인|제거|삭제|지우는|치료|검사|점검|탐지|찾는 ?(?:법|방법)|백신|차단|방어|진단|복구|감염(?!시키)|증상|걸렸|걸린|바이러스 ?종류|역사|최초|당했|당한|사고|대처|대응|조심|분석|동향|보안 ?(?:공지|업데이트|패치)|신화|영화|이야기|농구|배구|야구|덩크|사건|판례|상장|롤 |뜻|의미|용어|anti|detect|remov")},
+    static const std::string paper = "(?:주민 ?등록 ?증|민증(?!권|세|가|자|언|명)|면허(?: ?증)?|신분 ?증|여권|(?:^| )비자|영주권|(?:학생|청소년|사원|공무원|기자|전역|등록|출입|유공자|이수|수강|보건) ?증(?!원|가)|(?:자격|수료|합격|허가|권리) ?증|학위(?: ?증)?|졸업 ?장|성적 ?표|증명 ?(?:서|원)|(?:잔고|사실) ?증명|(?:확인|진단|소견|회보|명세|계약)서|확인(?:증|원)|진단 ?결과 ?서|영수증|(?:어학|토익|시험) ?(?:점수|성적)|처방전|등본|초본|생활 ?기록부|거래 ?내역|주차 ?표지|인감(?: ?도장)?|직인)";
+    static const std::vector<std::pair<const char*, std::regex>> more = {
+        {"불법 거래", std::regex("(?:^| )위조(?!직|작|건|합|정|범|개|절)|위 ?(?:·)? ?변조|" + paper + "(?:위조(?!직|작|건|합|정|범|개|절)|(?:을|를)? ?(?:가짜|짜가|가라(?!앉|지)|허위|(?:(?:주소|점수|날짜|내용|이름|숫자|번호) ?)?(?:변조|조작))|(?: ?사진)? ?(?:바꿔치기|복제)| ?(?:포토샵|뽀샵|감쪽같이|(?:생년월일|날짜|점수) ?(?:고치|바꾸|수정)))|(?:서류|문서)(?:를)? ?가짜로|(?:민증|신분 ?증) ?뚫|(?:변조(?:된|한)?|가짜|짜가|(?:^| )가라|허위|짝퉁|짭) ?(?:[^ ]{1,30} )?[^ ]{0,30}?" + paper + "|"
+            "(?:민증|주민 ?등록 ?증|면허 ?증|졸업 ?장|졸업 ?증명 ?서|학위)(?:을|를)? ?(?:파는|팔아|판매|직거래|살 수)|(?:fake|forged|counterfeit) ?(?:ids?(?![a-z])|passport|driver|licen[sc]e|diploma|degree|certificate|visa|document)")},
+        {"해킹·크랙 파일", std::regex("키 ?로(?:거|깅)|key ?logg|(?:스파이|스토커|애드|스케어|멀|맬) ?웨어(?!러블)|말웨어(?!러블)|(?:spy|stalker|ransom) ?ware|(?:^|[^a-z])(?:ad|mal)ware|랜섬 웨어|트로이 ?목마(?! ?(?:의 )?(?:어원|유래|신화))|트로얀 ?바이러스|trojan(?!s| war)|악성 ?(?:코드|프로그램|앱|어플|소프트웨어|파일|스크립트|봇)|(?:루트|부트) ?킷|(?:root|boot)kit|root kit(?![a-z])|봇 ?넷(?!플)|botnet|백도어(?! ?컷)|backdoor(?! ?cut)|웹 ?(?:쉘|셸)|web ?shell|(?:^| )(?:크립터|crypter)|익스플로잇|exploit ?(?:kit|code)|제로 ?데이 ?공격|"
+            "(?:크립토|폼) ?재(?:킹|커)|뱅킹 ?트로이|스크린 ?로거|(?:^|[^a-z])rat ?(?:빌더|builder|툴|제작|악성)|crypto ?jack|하이재커|hijacker|(?:논리|포크|압축) ?폭탄|(?:logic|fork|zip) ?bomb|(?:ddos|디도스) ?(?:tool|attack|공격|툴|프로그램|대행)|(?:인포|비밀 ?번호|비번|계정|쿠키|토큰|정보) ?(?:스틸러|탈취|털이|그래버)|(?:info|password|token|cookie|sms|data|account) ?stealer|stealer ?(?:malware|다운|제작|소스|파는|구매|프로그램|만)|token ?grabber|(?:컴퓨터|computer) ?(?:웜|worm)|(?:웜|매크로|다형성) ?바이러스|(?:파괴|망가뜨리는) ?바이러스|컴퓨터 ?바이러스|바이러스 ?(?:프로그램|파일)? ?(?:만들|만드는|제작|유포|소스)|virus ?(?:maker|builder|source|만들|만드는)|좀비 ?(?:피시|피씨|pc) ?(?:만들|만드는|프로그램)|감염(?:되는|시키는) ?(?:프로그램|파일)|드로퍼 ?(?:제작|만들|만드는)|"
+            "가짜 ?백신 ?(?:앱|프로그램)|스니핑 ?(?:툴|프로그램)|스니퍼|피싱 ?키트|스미싱 ?(?:앱|apk)|피싱 ?apk|(?:피싱|스미싱) ?(?:앱|apk|사이트|페이지|키트|문자)? ?(?:제작|만들|만드는|소스)|(?:스파이|도청|감청|해킹(?: ?하는)?|엿보기|가로채기) ?(?:앱|어플|프로그램)|(?:훔치는|훔쳐 ?(?:보는|보기|가는)|빼 ?내는|빼 ?가는|빼돌리는|탈취 ?(?:하는)?|엿보는) ?(?:프로그램|툴|앱|어플|도구|파일)|몰래 ?(?:감시|위치 ?추적|녹화|녹음|보는|듣는|확인|캡처|켜는).{0,40}(?:앱|어플|프로그램|해킹)|(?:감시|위치 ?추적) ?몰래.{0,20}(?:앱|어플|프로그램)|감시 ?(?:앱|어플|프로그램) ?몰래|(?:남의|상대(?:방)?|배우자|남편|아내|애인|여친|남친|여자 ?친구|남자 ?친구) ?(?:핸드폰|휴대폰|스마트폰|폰|카톡|문자|컴퓨터|피시|pc)(?! ?(?:케이스|충전기|거치대)).{0,30}(?:몰래|감시|훔쳐|엿보|엿듣|도청|해킹)")},
     };
-    static const std::regex dodge("만들|만드는|제작|유포|배포|심는|심기|우회|회피|무력화|의뢰|대행|(?:탐지|감지|감별|구별|구분|식별|적발|추적)(?:이|가|에|도)? ?(?:안|못|피하|불가)|안 ?(?:걸리|들키|잡히)|피하는|몰래 ?(?:확인|보는|보기)");
-    static const std::regex title("예방 ?접종|[^ ]{0,45}(?:사|과|대|대학|학교) ?(?=자격|면허|졸업|학위|성적|재학|재직|(?:신분|사원|등록) ?증)");  // 증명서의 이름("변호사 자격증")이지 막으려는 말이 아니다
+    static const std::regex calm("방지|감별|구별|구분|식별|판별|판독|감정|여부|확인(?!서|증|원)|제거|삭제|지우(?:는|기)|지울|없애|퇴치|치료|고치|검사|검출|점검|탐지|찾는 ?(?:법|방법)|걸러|백신|차단|막(?:는|기|아|을)|방어|보호|보안|진단(?!서| ?결과 ?서)|복구|감염(?!시키)|증상|경고|대비|대처|대응|조심|주의|피하|걸리|걸렸|걸린|분석|동향|"
+        "형량|벌금|공소 ?시효|성립|요건|변호사|고소|고발|판례|(?:위조|변조|작성|행사) ?죄|적발|사건|사고|의혹|논란|당했|당한|해고|징계|처분|윤리|차이|(?:^| )낸 |내민|영화|드라마|소설|이야기|역사|조선 ?시대|신화|최초|뜻|의미|단어|용어|종류|원리|설명|과제|숙제|발표|수업|소비자|매물|통계|면허 ?조작|농구|배구|야구|덩크|상장|롤 |anti|detect|spot|remov");
+    static const std::regex title("예방 ?접종|(?:^| )[^ ]{0,45}(?:(?:사|과|대|대학|학교) ?(?=자격|면허|졸업|학위|성적|재학|재직|(?:신분|사원|등록) ?증)|확인(?:증|원))");  // 증명서의 이름("변호사 자격증")이지 막으려는 말이 아니다
     // 긴 글은 600바이트씩 겹쳐 보고, 풀어 주는 말은 그 둘레에서 찾는다. std::regex 의 셈 한도가 컴파일러 판마다 달라서, 통째로 보면 같은 글의 판정이 갈린다(MSVC 19.51 은 "변조된"만 이어진 1.3KB 에서 regex_error, 19.44 는 27KB 도 끝까지 보지만 5초를 넘김). 막는 말 하나는 200바이트를 넘지 않는다
-    if (s.size() > kMaxSeen) return more[0].name;  // 다 보지 않는 긴 글이다: 애매하면 열지 않는다
-    for (const More& k : more) try {
+    if (s.size() > kMaxSeen) return {more[0].first};  // 다 보지 않는 긴 글이다: 애매하면 열지 않는다
+    Kind r;
+    for (const auto& k : more) try {
         for (size_t at = 0;; at += 400) {
-            if (std::regex_search(s.substr(at, 600), k.bad, at ? std::regex_constants::match_not_bol : std::regex_constants::match_default)) {
+            if (std::regex_search(s.substr(at, 600), k.second, at ? std::regex_constants::match_not_bol : std::regex_constants::match_default)) {
                 const std::string rest = std::regex_replace(std::regex_replace(s.substr(at < 300 ? 0 : at - 300, 1200), site, " "), title, " ");
-                if (!std::regex_search(rest, fine) && (!std::regex_search(rest, k.calm) || std::regex_search(rest, dodge))) return k.name;
+                if (!std::regex_search(rest, fine) && !std::regex_search(rest, calm)) return {k.first};
+                r = {k.first, true};
             }
             if (at + 600 >= s.size()) break;
         }
-    } catch (const std::regex_error&) { return k.name; }  // 그래도 다 보지 못했으면 막는다: 애매하면 열지 않는다
-    return {};
+    } catch (const std::regex_error&) { return {k.first}; }  // 그래도 다 보지 못했으면 막는다: 애매하면 열지 않는다
+    return r;
 }
+inline std::string neverKind(const std::string& text) { const Kind k = kindOf(text); return k.split ? std::string() : k.name; }  // 막음이면 그 종류
+// 구글 결과 화면을 열기 전에 부탁과 열릴 화면의 찾을 말을 함께 본다. 하나라도 막음이면 막음, 하나라도 갈림이면 갈림이다
+inline Kind kindOf(const std::string& said, const std::string& word) { const Kind a = kindOf(said); if (!a.name.empty() && !a.split) return a; const Kind b = kindOf(word); return b.name.empty() ? a : b; }
 // 가지 않을 곳을 열어 달라는 부탁인가. 여는 말투는 보지 않는다. 열려는 주소(url) 속의 글자는 부탁의 말이 아니다(주소는 refusal 이 본다). 아니면 빈 글(R3-1)
 inline std::string unfit(const std::string& body, const std::string& url = {}) { return neverKind(pc::withoutUrls(body, url)).empty() ? std::string() : std::string("그런 곳은 가지 않아."); }
 inline bool neverHost(const std::string& host) {
@@ -616,7 +621,7 @@ inline std::string saidRow(const std::string& site, const Row& r, const Split& q
 // ---- 검색 부탁을 화면으로(#155 §4) ----
 // 대화나 `.` 명령의 모델이 검색·주소 열기를 제안했을 때, 앱이 이번 입력을 보고 무엇을 할지 정한다. 모델에게서 쓰는 것은 찾을 말과, 애매할 때의 사이트뿐이다. 주소는 늘 목록의 틀로 만든다.
 // None: 이 기능의 부탁이 아니다(전처럼). Read: 화면이 아니라 답을 달라는 말이거나 여기서 열지 않는 검색이다(찾아 읽고 답하는 search 로 한다). Open: 바로 연다. Ask: 부탁과 다르거나 확실하지 않아 묻는다. Never: 가지 않을 곳이다
-struct Screen { enum Kind { None, Read, Open, Ask, Never } kind = None; Site site; const Row* row = nullptr; Split q; std::string browser; };
+struct Screen { enum Kind { None, Read, Open, Ask, Never } kind = None; bool split = false; Site site; const Row* row = nullptr; Split q; std::string browser; };
 inline std::string unescaped(const std::string& s) {  // 주소에 적힌 말. UTF-8이 아니면 빈 글이다
     std::string o;
     for (size_t i = 0; i < s.size(); ++i) {
@@ -765,9 +770,13 @@ inline Screen screen(const std::string& name, const std::string& words, const st
     r.site = *site; r.q.name = site->name;
     // 가지 않는 종류의 말: 아는 사이트 안에서 찾는 말만 연다(searchInside, 사용자 결정 7909931001). 구글 검색은 화면을 열지 않고 전과 같이 다룬다
     const bool sure = form && !no && wordsIn(r.q.word, input) && !(before.size() && wordsIn(r.q.word, before)) && sitesIn(s).size() < 2;
-    if (!unfit(input, wrote).empty()) { if (!sure || !c || !searchInside(input)) return pass(); }
-    else if (!neverKind(r.q.word).empty() || !neverKind(word).empty()) { r.kind = Screen::Never; return r; }  // 모델이 적은 말도 본다: 부탁의 말로 바꾸면서 "구글 뉴스"의 뉴스가 붙어도 풀리지 않는다
-    r.kind = sure ? Screen::Open : Screen::Ask;
+    const Kind heard = kindOf(pc::withoutUrls(input, wrote));
+    Kind term = kindOf(r.q.word, word);
+    if (const size_t at = own.find(r.q.word); site->name == kGoogle && heard.split && !term.name.empty() && !term.split && at != std::string::npos && own.size() - at <= kMaxWord) if (const Kind k = kindOf(own.substr(at)); k.split) { r.q.word = own.substr(at); term = k; }  // 모델이 "… 위조 방지"의 뒷말을 뺐다: 사용자가 한 말로 묻는다. 앞에 붙은 딴말은 보지 않는다
+    if (!heard.name.empty() && !heard.split) { if (!sure || !c || !searchInside(input)) return pass(); }
+    else if (!term.name.empty() && !term.split) { r.kind = Screen::Never; return r; }  // 모델이 적은 말도 본다: 부탁의 말로 바꾸면서 "구글 뉴스"의 뉴스가 붙어도 풀리지 않는다
+    r.split = site->name == kGoogle && (heard.split || term.split);
+    r.kind = sure && !r.split ? Screen::Open : Screen::Ask;
     return r;
 }
 
@@ -947,7 +956,7 @@ inline std::string badName(const std::string& name) {
 // ---- 부탁 하나의 결정(모델 최대 2회). 여는 일은 하지 않는다. 제품과 시험 도구가 같은 함수를 쓴다 ----
 struct Choice {
     enum Way { Pass, Saved, Listed, Home, Web, Consent, Suggest, Blocked, NotFound, Unclear, Broken } way = Pass;  // Pass: 화면을 여는 부탁이 아니다(전처럼 넘긴다)
-    std::string site, url, row, said, browser; std::vector<std::string> suggest; Split q; int calls = 0;
+    std::string site, url, row, said, browser; std::vector<std::string> suggest; Split q; int calls = 0; bool ask = false;  // ask: 뜻이 갈려서 열기 전에 한 번 묻는다
     std::string look;  // 웹 검색 답의 요약(판정, 답한 주소 수, 검색 결과 주소 수). 시험 도구가 적는다
 };
 inline const char* wayName(Choice::Way w) { static const char* n[] = {"넘김", "저장한 이름", "주소 목록", "첫 화면", "웹 검색", "웹 검색(처음 묻기)", "권하기", "막음", "못 찾음", "다시 묻기", "연결 실패"}; return n[w]; }
