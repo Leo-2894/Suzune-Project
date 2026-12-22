@@ -1066,7 +1066,7 @@ public:
         if (!dot || external) {
             const auto exec = exec_; lk.unlock();
             AppNames app{*exec, t, site};
-            t.origin = originOf(t.action, t.words, input, who, [&](const std::string& n) { return app(n); });
+            t.origin = originOf(t.action, t.words, input, who, [&](const std::string& n) { return !external && app(n); });  // 자료가 든 호출은 어차피 묻는다
             if (t.action == Action::Launch) same = std::move(app.target);
             lk.lock();
         }

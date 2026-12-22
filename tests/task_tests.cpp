@@ -67,6 +67,7 @@ int main() {
                 if (a != Action::Launch) return FakeExecutor::find(a, w);
                 ++looks; std::string n = squash(saidName(w)); if (endsWith(n, "앱")) n.resize(n.size() - 3);  // 제품의 keysFor 처럼 "앱"을 떼고 찾는다
                 if (n == "디스코드" || n == "디코" || n == "discord") return {Failure::None, "", {{"Discord", "d.exe", "", 0, 0}}};
+                if (n == "관리자도구") return {Failure::NoPermission, "관리자 권한", {}};
                 for (const char* app : {"메모장", "사진 뷰어", "왓츠앱", "설치 취소"}) if (squash(app).find(n) != std::string::npos) return {Failure::None, "", {{app, std::string(app) + ".exe", "", 0, 0}}};
                 return {Failure::NoTarget, "없어", {}};
             }
@@ -74,11 +75,12 @@ int main() {
         auto menu = std::make_shared<Menu>(); auto b = std::make_unique<TaskBook>(); b->use(menu); b->site = [](const std::string& n) { return n == "네이버"; };
         const auto ask = [&](const char* a, const char* words, const char* s, Status want, int looks) { menu->looks = 0; const Task t = b->propose(a, words, s, false); const bool ok = t.status == want && menu->looks <= looks; if (!ok) std::printf("  앱 이름: %s (%d번 찾음)\n", s, menu->looks); CHECK(ok); };
         for (const char* s : {"메모장 켜 줘 디스코드 안 켜도 돼", "메모장 켜 줘 디코 켤 필요 없어", "메모장 켜 줘 사진 뷰어 안 켜도 돼", "메모장 켜 줘 왓츠앱 안 켜도 돼", "메모장 켜 줘 네이버 안 켜도 돼"}) ask("launch", "메모장", s, Status::Succeeded, 4);  // 세 번과 원래 하던 대상 찾기 한 번
-        for (const char* s : {"메모장 켜 줘 취소 안 켜도 돼", "메모장 켜 줘 스톱 안 켜도 돼", "메모장 켜 줘 스톱 에잇 잠만 이제 안 켜도 돼", "메모장 켜 줘 뷰어 안 켜도 돼", "메모장 켜 줘 그 창 안 켜도 돼", "메모장 켜 줘 취소 앱 안 켜도 돼", "메모장 켜 줘 스톱 앱 안 켜도 돼", "메모장 켜 줘 그 앱은 안 켜도 돼", "메모장 켜 줘 해당 앱 안 켜도 돼", "메모장 켜 줘 없는것 안 켜도 돼"}) ask("launch", "메모장", s, Status::Pending, 4);
+        for (const char* s : {"메모장 켜 줘 취소 안 켜도 돼", "메모장 켜 줘 스톱 안 켜도 돼", "메모장 켜 줘 스톱 에잇 잠만 이제 안 켜도 돼", "메모장 켜 줘 뷰어 안 켜도 돼", "메모장 켜 줘 그 창 안 켜도 돼", "메모장 켜 줘 취소 앱 안 켜도 돼", "메모장 켜 줘 스톱 앱 안 켜도 돼", "메모장 켜 줘 그 앱은 안 켜도 돼", "메모장 켜 줘 해당 앱 안 켜도 돼", "메모장 켜 줘 관리자 도구 안 켜도 돼", "메모장 켜 줘 없는것 안 켜도 돼"}) ask("launch", "메모장", s, Status::Pending, 4);
         for (const char* s : {"디스코드 켜 줘 디코 안 켜도 돼", "디스코드 켜 줘 discord 안 켜도 돼"}) ask("launch", "디스코드 > Discord", s, Status::Pending, 4);  // 같은 앱을 달리 부른 말
         ask("window.min", "크롬", "크롬 창 내려 줘 그 앱 안 내려도 돼", Status::Pending, 3); ask("window.min", "크롬", "크롬 창 내려 줘 뷰 앱 안 내려도 돼", Status::Pending, 3);
         ask("launch", "디코", "디코 켜 줘 디스코드 안 켜도 돼", Status::Pending, 4); ask("focus", "디스코드", "디스코드 창 띄워 줘 디코 안 띄워도 돼", Status::Pending, 3);
         ask("volume.up", "", "볼륨 올려 줘 스톱 안 올려도 돼", Status::Pending, 3); ask("volume.up", "", "볼륨 올려 줘 밝기 안 올려도 돼", Status::Succeeded, 0);
+        menu->looks = 0; CHECK(b->propose("launch", "메모장", "메모장 켜 줘 디스코드 안 켜도 돼", true).status == Status::Pending && menu->looks == 1);  // 자료가 든 호출은 이름을 찾아 보지 않고 묻는다
         for (const char* s : {"메모장 켜 줘", "메모장 켜 줄래?", "메모장 켜 줘 다른 앱은 안 켜도 돼", "메모장 켜 줘 심심해"}) ask("launch", "메모장", s, Status::Succeeded, 1);  // 평소 부탁에서는 더 찾지 않는다
     }
 
