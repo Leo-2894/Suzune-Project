@@ -19,6 +19,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -49,53 +50,7 @@ inline std::string clip(const std::string& s, size_t bytes) {  // UTF-8 글자 �
     return s.substr(0, n) + "…";
 }
 
-// 사람이 앱을 부르는 말(한국어 이름·줄임말)과 시작 메뉴·창 제목에 실제로 들어가는 이름 조각. 모두 squash 형태(소문자, 공백 없음).
-// 같은 줄의 말은 모두 같은 앱을 가리킨다. 일상어와 겹치는 짧은 말(스타·라인 등)은 넣지 않는다.
-// shortcut: 표에 없는 줄임말은 표시 이름에 그 말이 들어 있어야 찾는다. 자주 틀리는 말이 보이면 줄을 늘린다.
-struct Name { std::vector<const char*> words; };
-inline const std::vector<Name>& kNames() {
-    static const std::vector<Name> names = {
-        {{"메모장", "노트패드", "notepad"}},
-        {{"계산기", "calculator", "calc"}},
-        {{"그림판", "paint", "mspaint"}},
-        {{"캡처도구", "캡쳐도구", "snippingtool"}},
-        {{"작업관리자", "taskmanager", "taskmgr"}},
-        {{"문자표", "charactermap", "charmap"}},
-        {{"워드패드", "wordpad"}},
-        {{"파일탐색기", "탐색기", "fileexplorer", "explorer"}},
-        {{"크롬", "구글크롬", "chrome", "googlechrome"}},
-        {{"엣지", "마이크로소프트엣지", "edge", "microsoftedge"}},
-        {{"웨일", "네이버웨일", "whale", "naverwhale"}},
-        {{"파이어폭스", "firefox"}},
-        {{"브이에스코드", "vs코드", "비주얼스튜디오코드", "vscode", "visualstudiocode"}},
-        {{"비주얼스튜디오", "visualstudio"}},
-        {{"워드", "word"}},
-        {{"엑셀", "excel"}},
-        {{"파워포인트", "피피티", "powerpoint"}},
-        {{"아웃룩", "outlook"}},
-        {{"원노트", "onenote"}},
-        {{"팀즈", "teams", "microsoftteams"}},
-        {{"한글", "한컴오피스한글", "hwp"}},
-        {{"디스코드", "디코", "discord"}},
-        {{"카카오톡", "카톡", "kakaotalk"}},
-        {{"텔레그램", "telegram"}},
-        {{"슬랙", "slack"}},
-        {{"노션", "notion"}},
-        {{"옵시디언", "obsidian"}},
-        {{"스포티파이", "spotify"}},
-        {{"스팀", "steam"}},
-        {{"포토샵", "photoshop"}},
-        {{"클로드", "claude"}},
-        {{"챗지피티", "chatgpt"}},
-        {{"설정", "settings"}},
-        {{"시계", "clock"}},
-        {{"사진", "photos"}},
-        {{"미디어플레이어", "mediaplayer"}},
-        {{"터미널", "terminal", "windowsterminal"}},
-        {{"명령프롬프트", "commandprompt", "cmd"}},
-    };
-    return names;
-}
+using pc::kNames; using pc::Name;  // 이름 표는 승인 판정도 써서 tasks.hpp 에 있다
 
 // 찾을 말들: 사용자가 쓴 말과, 그 말이 표의 한 줄에 있으면 그 줄의 모든 말.
 inline std::vector<std::string> keysFor(const std::string& words) {
@@ -181,7 +136,8 @@ inline pc::Found launchTargets(const std::string& words, const std::vector<App>&
         return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
     }
     pc::Found f;
-    for (const App& x : hits) if (x.packaged || !needsAdmin(x.exe)) f.items.push_back({x.name, appPath(x), "", 0, 0});
+    const std::vector<std::string> keys = s ? std::vector<std::string>(s->words.begin(), s->words.end()) : keysFor(words);
+    for (const App& x : hits) if (x.packaged || !needsAdmin(x.exe)) f.items.push_back({x.name, appPath(x), "", 0, 0, "", false, false, undoing(x.name) || std::find(keys.begin(), keys.end(), pc::squash(x.name)) == keys.end()});
     if (f.items.empty()) return {pc::Failure::NoPermission, "관리자 권한이 필요한 앱이라 열지 않아.", {}};
     return f;
 }
@@ -528,6 +484,12 @@ inline std::string readWindowText(HWND h) {
 }
 
 class WinExecutor : public pc::Executor {
+    std::mutex menuLock_; std::vector<App> menu_; std::chrono::steady_clock::time_point readAt_{};
+    std::vector<App> recentApps() {  // 한 부탁을 판정하며 앱을 여러 번 찾는다. 시작 메뉴 읽기는 0.3초쯤 걸려서 3초 안에 읽은 것은 다시 쓴다
+        std::lock_guard<std::mutex> lock(menuLock_); const auto now = std::chrono::steady_clock::now();
+        if (menu_.empty() || now - readAt_ > std::chrono::seconds(3)) { menu_ = startApps(); readAt_ = std::chrono::steady_clock::now(); }
+        return menu_;
+    }
 public:
     int waitMs = 15000;  // 앱 창이 뜨기를 기다리는 시간
     int closeWaitMs = 3000;  // 창 닫기: 닫으라는 요청 뒤 창이 사라지기를 기다리는 시간(#131 ②)
@@ -565,7 +527,7 @@ public:
             return f;
         }
         if (a != pc::Action::Launch) return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
-        return launchTargets(words, startApps(), [](const std::wstring& exe) { return needsAdmin(exe); });
+        return launchTargets(words, recentApps(), [](const std::wstring& exe) { return needsAdmin(exe); });
     }
 
     pc::Done run(pc::Action a, const pc::Target& t) override {
