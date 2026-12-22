@@ -2031,8 +2031,8 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
         }
     }
     if (!site && places::norm(body).find(places::norm(c.q.name)) == std::string::npos) c.q.name.clear();  // 부탁에 없는 이름은 쓰지 않는다
+    if (!c.q.never.empty() && (!site || site->name == places::kGoogle || (both.size() < 2 && called && places::siteNamed(called->alias)->name == places::kGoogle))) return never(kind);  // 구글은 아무 곳이나 나오는 검색이라, 목록의 다른 사이트와 달리 나누기의 막는 답을 따른다(#155 R4-4)
     if (!site) {
-        if (!c.q.never.empty()) return never(kind);
         if (c.q.kind == "아님") return c;
         if (c.q.name.empty()) {
             if (c.q.suggest.empty()) return c;  // 권할 곳이 없으면 전처럼 넘긴다
