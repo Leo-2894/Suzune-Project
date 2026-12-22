@@ -373,6 +373,21 @@ int main() {
                     for (const std::string no : {"안 ", "못 ", "안", "못"}) { const std::string s = o + " " + no + v + " " + t; const bool ok = originOf(f.a, f.words, s) == Origin::Model; if (!ok) std::printf("  끝말 부정: %s\n", s.c_str()); CHECK(ok); }
                     if (f.a != Action::OpenUrl) for (const std::string pre : {"안 바쁘면 ", "안 되면 말고 ", "잘 안 보여서 그런데 ", ""}) { const std::string s = pre + o + " " + v + " " + t; const bool ok = originOf(f.a, f.words, s) == Origin::User; if (!ok) std::printf("  끝말 긍정: %s\n", s.c_str()); CHECK(ok); }
                 }
+            // R1-5(사용자 결정 7933216717): develop 에도 있던 "안 켜 줘도 돼" 꼴. 부정이 다른 일이나 다른 것에 걸렸으면 그대로 한다
+            struct Open { Action a; const char *words, *what, *verb, *ji, *l; };
+            for (const Open& f : std::vector<Open>{{Action::Launch, "계산기", "계산기", "켜", "켜", "켤"}, {Action::Launch, "계산기", "계산기", "실행시켜", "실행시키", "실행시킬"}, {Action::Focus, "크롬", "크롬 창", "앞으로 가져와", "앞으로 가져오", "앞으로 가져올"}, {Action::Focus, "크롬", "크롬 창", "띄워", "띄우", "띄울"},
+                     {Action::OpenFile, "보고서.txt", "보고서.txt", "열어", "열", "열"}, {Action::OpenFolder, "다운로드", "다운로드 폴더", "열어", "열", "열"}, {Action::OpenUrl, "https://www.naver.com/", "네이버", "열어", "열", "열"}}) {
+                const std::string o = std::string(f.what) + " ", v = f.verb, j = f.ji, l = f.l;
+                for (const std::string& s : {o + "안 " + v + "도 돼", o + "안 " + v + " 줘도 돼", o + "안" + v + " 줘도 괜찮아", o + "못 " + v + " 줘도 돼요", o + "안 " + v + " 주면 좋겠어", o + "안 " + v + " 줬으면 좋겠어", o + j + "지는 않아도 돼", o + j + "지는 말았으면 좋겠어", o + j + "면 안돼", o + j + "면 안 돼요",
+                                             o + l + " 필요가 없어", o + v + " 줄 필요 없어", o + v + " 달라는 말 아니야", o + v + " 줘 아니다 됐어", o + v + " 줘 아 지금은 안 " + v + "도 돼", o + v + " 줘 아니다 " + f.what + "는 안 " + v + "도 돼"}) {
+                    const bool ok = originOf(f.a, f.words, s) == Origin::Model; if (!ok) std::printf("  열지 말라는 말: %s\n", s.c_str()); CHECK(ok);
+                }
+                if (f.a == Action::OpenUrl) { CHECK(originOf(f.a, f.words, "네이버 열어 줘") == Origin::User && originOf(f.a, f.words, "그건 하지 마. 네이버 열어 줘") == Origin::User); continue; }  // 사이트는 전부터 다른 말이 섞이면 묻는다(asksToOpen)
+                for (const std::string& s : {o + v + " 줘", "안 바쁘면 " + o + v + " 줘", "숙제 안 해도 돼 " + o + v + " 줘", "더 설명할 필요가 없어 " + o + v + " 줘", o + "안 " + v + "도 된다고 했는데 다시 " + v + " 줘", o + "안 보여 다시 " + v + " 줘", o + v + " 줘 달력은 안 " + v + "도 돼", o + v + " 줘 저장은 안 해도 돼", o + v + " 줘 급한 건 아니야"}) {
+                    const bool ok = originOf(f.a, f.words, s) == Origin::User; if (!ok) std::printf("  열 말: %s\n", s.c_str()); CHECK(ok);
+                }
+            }
+            CHECK(originOf(Action::Launch, "계산기", "계산기가 안 켜져 있으면 켜 줘") == Origin::User && originOf(Action::Launch, "계산기", "계산기가 안 켜지네 다시 켜 줘") == Origin::User && originOf(Action::OpenFile, "안 쓰는 것.txt", "안 쓰는 것.txt 열어 줘") == Origin::User);
             CHECK(!asksToRun("줄래") && !asksToRun("크롬 줄 수 있어?") && !asksToRun("그 앱 이름이 뭐였는지 말해 줄래"));  // 끝말만으로는 부탁이 아니다
         }
         // #155 §3-1: 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다. 같은 일이나 같은 대상, 뒤에 붙인 거절은 그대로 부정이다

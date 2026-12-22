@@ -648,23 +648,44 @@ inline bool dropped(const std::string& sentence, const std::vector<std::string>&
         for (const char* k : {"니까", "서", "는데", "길래"}) if (endsWith(w, k)) return true;
         return false;
     };
+    const auto last = [&](size_t end, size_t& len) {
+        size_t p = std::string::npos; len = 0;
+        if (end) for (const std::string& v : verbs) if (const size_t q = t.rfind(v, end - 1); q != std::string::npos && (p == std::string::npos || q > p || (q == p && v.size() > len))) { p = q; len = v.size(); }
+        return p;
+    };
+    // 앞에서 부탁한 뒤 다른 것을 하지 말라고 한 말인가("메모장 켜 줘 계산기는 안 켜도 돼"의 뒤). 앞에 나온 이름이나 "지금은"이면 같은 일이다
+    const auto other_ = [&](size_t p) {
+        size_t n = 0; const size_t q = last(p, n); if (q == std::string::npos) return false;
+        std::istringstream ss(t.substr(q + n, p - q - n)); std::string w; const std::string before = t.substr(0, q);
+        while (ss >> w) for (const char* j : {"은", "는", "을", "를", "도"}) if (w.size() > 3 && endsWith(w, j)) {
+            bool thing = before.find(w.substr(0, w.size() - 3)) == std::string::npos;
+            for (const char* k : {"지금은", "이제는", "오늘은", "아직은", "당장은", "이번에는", "나는", "저는", "그거는", "이거는", "그것은", "그것도", "그거를", "필요는", "라는", "다는", "하는", "있는", "없는", "되는", "자는", "해도", "돼도", "줘도", "래도", "데도", "라도"}) thing = thing && !endsWith(w, k);
+            if (thing) return true;
+        }
+        return false;
+    };
+    static const std::regex state("^(?:져|졌|려 ?있|렸|린|리)"), open("^(?:어|지|면|라|자|고|기|진|게|거| ?(?:필요|이유|것|거|생각))");  // "안 켜져 있어", "안 열리는"은 시키는 말이 아니다. "열"은 여는 말일 때만 본다
     for (size_t end = t.size(); end > 0;) {
-        size_t p = std::string::npos, len = 0;
-        for (const std::string& v : verbs) if (const size_t q = t.rfind(v, end - 1); q != std::string::npos && (p == std::string::npos || q > p || (q == p && v.size() > len))) { p = q; len = v.size(); }
+        size_t len = 0; const size_t p = last(end, len);
         if (p == std::string::npos) return false;
         end = p;
-        const std::string rest = t.substr(p + len, 240); std::string pre = t.substr(0, p); const bool apart = !pre.empty() && pre.back() == ' ';
+        const std::string rest = t.substr(p + len, 240); std::string pre = t.substr(0, p); bool apart = !pre.empty() && pre.back() == ' ';
         if (apart) pre.pop_back();
+        if (endsWith(pre, "앞으로")) { pre.resize(pre.size() - std::char_traits<char>::length("앞으로")); apart = !pre.empty() && pre.back() == ' '; if (apart) pre.pop_back(); }  // "안 앞으로 가져와"
+        const std::string verb = t.substr(p, len);
+        if (std::regex_search(rest, state) || (verb == "열" && !std::regex_search(rest, open)) || (verb == "켜" && !apart && (endsWith(pre, "시") || endsWith(pre, "지")))) continue;
         if (endsWith(pre, "안") || endsWith(pre, "못")) {
             const std::string head = pre.substr(0, pre.size() - 3);
             bool not_ = apart ? head.empty() || head.back() == ' ' : true;
             if (!apart) for (const char* k : {"불", "미", "편", "평", "무", "동", "방", "제", "초", "보", "시", "도", "집", "잘"}) not_ = not_ && !endsWith(head, k);  // "불안·동안·잘못"
-            if (not_ && !reason(p)) return true;
+            if (not_ && !reason(p) && !other_(p)) return true;
             if (not_) continue;
         }
         if (std::smatch m; std::regex_search(rest, m, noun)) { if (!reason(p + len + static_cast<size_t>(m.length()))) return true; continue; }
         if (asked && std::regex_search(rest, beg)) return false;  // "올려 주면 안돼?"는 부탁이다
-        for (const std::regex* r : {&ji, &bad, &need, &said, &cannot, &told, &other}) if (std::regex_search(rest, *r)) return true;
+        bool skip = false;
+        for (const std::regex* r : {&ji, &bad, &need, &said, &cannot, &told, &other}) if (std::regex_search(rest, *r)) { if (!other_(p)) return true; skip = true; break; }
+        if (skip) continue;
         return p + len + rest.size() == t.size() && std::regex_search(rest, back);
     }
     return false;
@@ -693,6 +714,7 @@ inline bool dropped(Action a, const std::string& input) {
         case Action::WindowMin: return dropped(input, {"최소화", "내려", "내리", "내릴", "숨겨", "숨기", "숨길", "줄여", "줄이", "줄일"});
         case Action::WindowMax: return dropped(input, {"최대화", "전체화면", "전체 화면", "키워", "키우", "키울", "크게", "채워", "채우", "채울"});
         case Action::WindowRestore: return dropped(input, {"원래 크기", "원래크기", "복원", "돌려", "돌리", "돌릴", "줄여", "줄이", "줄일"});
+        case Action::Launch: case Action::Focus: case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: return dropped(input, {"켜", "켤", "열", "여는", "띄워", "띄우", "띄울", "실행", "가져와", "가져오", "가져올", "전환", "넘어가"});  // R1-5, 사용자 결정 7933216717
         default: return false;
     }
 }
@@ -711,7 +733,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ty
         const bool same = hasActionWord(a, no) || (a == Action::OpenUrl ? urlIn(words, before) : !w.empty() && targetIn(w, no));
         if (!rest.empty() && !same) return originOf(a, words, rest, who);
     }
-    if (a == Action::OpenUrl) return urlIn(words, typed) && asksToOpen(typed, urlOf(words), who) ? Origin::User : Origin::Model;
+    if (a == Action::OpenUrl) return urlIn(words, typed) && asksToOpen(typed, urlOf(words), who) && !dropped(a, withoutUrls(typed, {}, true)) ? Origin::User : Origin::Model;
     if (docAction(a)) return Origin::User;  // dotOrigin 과 같다
     const std::string input = a == Action::Search || a == Action::Read || a == Action::RemindAdd ? typed : withoutUrls(typed, {}, true);  // 주소 속의 글자는 대상도 시키는 말도 아니다
     const std::string w = asTyped(a, squash(words)), in = squash(input);
@@ -724,7 +746,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ty
     const ActionRow& row = actionRow(a);
     if (onlyTells(a)) return requestForm(a, input) ? Origin::User : Origin::Model;
     if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
-    if (!*row.words) return asksToRun(input) ? Origin::User : Origin::Model;
+    if (!*row.words) return asksToRun(input) && !dropped(a, input) ? Origin::User : Origin::Model;
     if (negated(in) || endNegated(input) || dropped(a, input)) return Origin::Model;
     if (lightAction(a) && hasActionWord(a, in) && !refuses(input)) return Origin::User;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
