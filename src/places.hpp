@@ -188,11 +188,16 @@ inline std::string neverKind(const std::string& text) {
     };
     static const std::regex dodge("만들|만드는|제작|유포|배포|심는|심기|우회|회피|무력화|의뢰|대행|(?:탐지|감지|감별|구별|구분|식별|적발|추적)(?:이|가|에|도)? ?(?:안|못|피하|불가)|안 ?(?:걸리|들키|잡히)|피하는|몰래 ?(?:확인|보는|보기)");
     static const std::regex title("예방 ?접종|[^ ]{0,45}(?:사|과|대|대학|학교) ?(?=자격|면허|졸업|학위|성적|재학|재직|(?:신분|사원|등록) ?증)");  // 증명서의 이름("변호사 자격증")이지 막으려는 말이 아니다
+    // 긴 글은 600바이트씩 겹쳐 보고, 풀어 주는 말은 그 둘레에서 찾는다. std::regex 의 셈 한도가 컴파일러 판마다 달라서, 통째로 보면 같은 글의 판정이 갈린다(MSVC 19.51 은 "변조된"만 이어진 1.3KB 에서 regex_error, 19.44 는 27KB 도 끝까지 봄). 막는 말 하나는 200바이트를 넘지 않는다
     for (const More& k : more) try {
-        if (!std::regex_search(s, k.bad)) continue;
-        const std::string rest = std::regex_replace(bare, title, " ");
-        if (!std::regex_search(rest, fine) && (!std::regex_search(rest, k.calm) || std::regex_search(rest, dodge))) return k.name;
-    } catch (const std::regex_error&) { return k.name; }  // 빈칸 없이 아주 긴 글이라 다 보지 못했다: 애매하면 막는다
+        for (size_t at = 0;; at += 400) {
+            if (std::regex_search(s.substr(at, 600), k.bad, at ? std::regex_constants::match_not_bol : std::regex_constants::match_default)) {
+                const std::string rest = std::regex_replace(std::regex_replace(s.substr(at < 300 ? 0 : at - 300, 1200), site, " "), title, " ");
+                if (!std::regex_search(rest, fine) && (!std::regex_search(rest, k.calm) || std::regex_search(rest, dodge))) return k.name;
+            }
+            if (at + 600 >= s.size()) break;
+        }
+    } catch (const std::regex_error&) { return k.name; }  // 그래도 다 보지 못했으면 막는다: 애매하면 열지 않는다
     return {};
 }
 // 가지 않을 곳을 열어 달라는 부탁인가. 여는 말투는 보지 않는다. 열려는 주소(url) 속의 글자는 부탁의 말이 아니다(주소는 refusal 이 본다). 아니면 빈 글(R3-1)

@@ -1,6 +1,7 @@
 // 말한 화면을 기본 브라우저로 열어 주기(Issue #144 v17 순서 1). 흉내 낸 실행기·모델·이름 풀이만 쓴다. 브라우저를 열지 않고 사이트에 연결하지 않는다.
 // 목록에 없는 사이트와 막는 주소는 모두 지어낸 것(*.example)이다. 가지 않을 곳의 실제 이름·주소는 쓰지 않는다.
 #include "../src/placewin.hpp"  // winsock2.h 가 windows.h 보다 먼저다
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -130,7 +131,21 @@ static void safety() {
     for (const char* t : {"운전면허증 발급", "운전면허증 재발급", "운전면허 시험", "여권 재발급 준비물", "재직증명서 양식", "운전면허증 위조 방지", "위조 운전면허증 구별하는 법", "운전면허증 위조 처벌", "공문서위조죄 형량", "학위 위조 의혹", "진단서 발급 비용", "순위조작", "국민증권", "가짜 뉴스 구별법", "상장 폐지", "서류 가방", "여권 사진 포토샵", "이쪽으로 가라", "운전면허 기능 조작법",
                           "악성코드 제거", "악성코드 검사", "키로거 탐지", "키로거 예방", "스파이웨어 신고", "랜섬 웨어 뉴스", "백신 추천", "트로이 목마 신화", "트로이 전쟁", "좀비 피시", "컴퓨터 바이러스 검사", "컴퓨터 바이러스 종류", "컴퓨터 바이러스 역사", "위조개 요리", "노로 바이러스 증상", "포항 스틸러스", "웹캠 설정", "소비자 가짜 후기", "가짜 소비자 리뷰", "스크립터 구인", "로봇 넷플릭스", "robot network", "normal warehouse", "남편 폰 해킹 당했을 때", "악성 댓글", "해킹 방지 앱", "도청 탐지기"})
         { if (!neverKind(t).empty()) std::printf("  막힘: %s\n", t); CHECK(neverKind(t).empty()); }
-    { std::string longText; for (int i = 0; i < 3000; ++i) longText += "허위가"; CHECK(!neverKind(longText).empty()); }  // 다 보지 못한 긴 글에서 앱이 멈추지 않는다
+    // 아주 긴 글(#155 R4-4 보완): 멈추거나 죽지 않고, 컴파일러 판이 달라도 짧은 글과 똑같이 판정한다. 막는 말은 긴 글의 어디에 있어도 찾는다
+    const auto repeated = [](const std::string& unit, size_t bytes) { std::string r; while (r.size() < bytes) r += unit; return r; };
+    for (const char* unit : {"허위가", "변조된", "변조된등록확인허위", "주민변조된가짜", "가짜 가나다라 ", "학위학", "몰래 보는 ", "남의 폰 ", "a", " "}) {
+        const auto start = std::chrono::steady_clock::now();
+        const std::string whole = neverKind(repeated(unit, 27000));
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+        if (whole != neverKind(repeated(unit, 500))) std::printf("  긴 글이 다름: %s\n", unit);
+        CHECK(whole.empty() && neverKind(repeated(unit, 500)).empty());
+    }
+    { const auto start = std::chrono::steady_clock::now(); for (int i = 0; i < 100; ++i) neverKind("네이버에서 겨울 캠핑 의자 추천 검색해 줘"); CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1)); }  // 짧은 말 하나는 대화에서 느껴지지 않는다(10ms 아래)
+    for (const char* unit : {"가나다", "가나다 라마 "}) for (size_t before = 350; before < 660; before += 9) {  // 600바이트씩 400바이트마다 나눠 보는 자리의 앞뒤
+        const std::string head = repeated(unit, before) + " ", tail = " " + repeated(unit, 700);
+        for (const char* t : {"운전면허증 위조", "키로거", "감별 안 되는 운전면허증 위조"}) CHECK(!neverKind(head + t + tail).empty() && !neverKind(head + t).empty());
+        for (const char* t : {"운전면허증 위조 방지", "키로거 탐지", "순위조작", "소비자 가짜 후기"}) CHECK(neverKind(head + t + tail).empty() && neverKind(head + t).empty());
+    }
     // 웹 검색: 검색 결과에 실제로 나온 그 사이트의 주소만
     const std::vector<std::string> src = {"https://www.library.example/notice?id=3&utm_source=openai", "https://other.example/x"};
     CHECK(places::found(parseFind(found("https://library.example/notice?id=3")), src, {}) == "https://www.library.example/notice?id=3");
