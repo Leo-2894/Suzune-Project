@@ -132,7 +132,7 @@ static void safety() {
                           "악성코드 제거", "악성코드 검사", "키로거 탐지", "키로거 예방", "스파이웨어 신고", "랜섬 웨어 뉴스", "백신 추천", "트로이 목마 신화", "트로이 전쟁", "좀비 피시", "컴퓨터 바이러스 검사", "컴퓨터 바이러스 종류", "컴퓨터 바이러스 역사", "위조개 요리", "노로 바이러스 증상", "포항 스틸러스", "웹캠 설정", "소비자 가짜 후기", "가짜 소비자 리뷰", "스크립터 구인", "로봇 넷플릭스", "robot network", "normal warehouse", "남편 폰 해킹 당했을 때", "악성 댓글", "해킹 방지 앱", "도청 탐지기"})
         { if (!neverKind(t).empty()) std::printf("  막힘: %s\n", t); CHECK(neverKind(t).empty()); }
     // 아주 긴 글(#155 R4-4 보완): 멈추거나 죽지 않고, 컴파일러 판이 달라도 짧은 글과 똑같이 판정한다. 보낼 수 있는 길이를 넘으면 보지 않고 막는다. 막는 말은 긴 글의 어디에 있어도 찾는다
-    CHECK(kMaxSeen == kMaxInputBytes);
+    static_assert(kMaxSeen == kMaxInputBytes);
     const auto repeated = [](const std::string& unit, size_t bytes) { std::string r; while (r.size() < bytes) r += unit; return r; };
     for (const char* unit : {"허위가", "변조된", "변조된등록확인허위", "주민변조된가짜", "가짜 가나다라 ", "학위학", "몰래 보는 ", "남의 폰 ", "a", " "}) {
         CHECK(!neverKind(repeated(unit, 27000)).empty());
