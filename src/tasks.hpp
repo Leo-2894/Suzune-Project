@@ -998,8 +998,9 @@ inline Opening opening(const std::string& input, const std::vector<std::string>&
 }
 // 여는 말을 보기 전에 다듬는다: "키고·킬래"는 "켜고·켤래"이고, "열고 필요 없는 탭 닫아"의 "필요 없는"은 뒷말을 꾸민다
 inline std::string smoothed(const std::string& input) {
-    static const std::regex ki("(^|[ ,.])((?:안|못)?)키(고|자|면|게|기|지|라고)"), kil("(^|[ ,.])((?:안|못)?)킬(게|까|래|수| |$)"), kin("(^|[ ,.])킨 ?(다음|뒤|후|김에)"), spare("(고|서|자마자|에|다음|뒤|후) 필요 ?없는 (?!거|것|건|게|걸)");
-    return std::regex_replace(std::regex_replace(std::regex_replace(std::regex_replace(input, ki, "$1$2켜$3"), kil, "$1$2켤$3"), kin, "$1켠 $2"), spare, "$1 ");
+    static const std::regex ki("(^|[ ,.])((?:안|못)?)키(고|자|면|게|기|지|라고)"), kil("(^|[ ,.])((?:안|못)?)킬(게|까|래|수| |$)"), kin("(^|[ ,.])킨 ?(다음|뒤|후|김에)"), spare("(고|서|자마자|에|다음|뒤|후) 필요 ?없는 (?!거|것|건|게|걸)"), later("이따(?!가(?!져)|금|위|만|라|로|르|뜻)"), enough("됐어 이따가");
+    const std::string s = std::regex_replace(std::regex_replace(std::regex_replace(std::regex_replace(input, ki, "$1$2켜$3"), kil, "$1$2켤$3"), kin, "$1켠 $2"), spare, "$1 ");
+    return std::regex_replace(std::regex_replace(s, later, "이따가"), enough, "됐어 이따 이따가");  // "이따"는 "이따가"와 같은 말이다. dropped 는 "됐어" 바로 뒤에서만 "이따"를 알아본다
 }
 // 여는 말이 있어도 거둔 말이다: "켤까 하다가 말았어", "열고 싶진 않아", "켜는 거 싫어", 끝의 "됐어·말자". 그 이름을 닫으라고 한 말("크롬 끄고 메모장 켜고")도 그 앱을 열라는 말이 아니다
 inline bool gaveUp(const std::string& input, const std::vector<std::string>& names, bool asks) {  // asks: "켜 줘"가 있다. 그 뒤의 "고마워 이제 됐어"는 거둔 말이 아니다
