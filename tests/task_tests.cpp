@@ -391,6 +391,26 @@ int main() {
             for (const char* s : {"계산기 안 켜도 된다고 했는데 켜 줘", "계산기 안 켜도 돼 아니다 켜 줘", "계산기 안 켜도 된다고 했는데 급해졌어 다시 켜 줘"}) CHECK(originOf(Action::Launch, "계산기", s) == Origin::User);
             CHECK(originOf(Action::WindowMin, "크롬", "크롬 창은 안 내려도 돼 엑셀 창 내려 줘") == Origin::Model && originOf(Action::WindowMin, "엑셀", "크롬 창은 안 내려도 돼 엑셀 창 내려 줘") == Origin::User);
             CHECK(originOf(Action::Launch, "계산기", "계산기가 안 켜져 있으면 켜 줘") == Origin::User && originOf(Action::Launch, "계산기", "계산기가 안 켜지네 다시 켜 줘") == Origin::User && originOf(Action::OpenFile, "안 쓰는 것.txt", "안 쓰는 것.txt 열어 줘") == Origin::User);
+            // 라운드 2 판정 R2-1·R2-2: "A 켜 줘 B는 안 켜도 돼"의 A는 그대로 하고 B는 묻는다. 부탁 뒤에 이어진 다른 말과 이름 속의 부정은 보지 않는다. 두 쪽을 같은 문장으로 함께 본다
+            struct Pair { Action a; const char *what, *words, *other, *otherWords, *kind, *verb, *ji, *l; };
+            for (const Pair& f : std::vector<Pair>{{Action::Launch, "계산기", "계산기", "사진 뷰어", "사진 뷰어 > Photos", "앱", "켜", "켜", "켤"}, {Action::Launch, "PC Manager", "PC Manager", "디스코드", "디스코드 > Discord", "앱", "실행해", "실행하", "실행할"}, {Action::Focus, "크롬 창", "크롬", "엑셀 창", "엑셀", "창", "띄워", "띄우", "띄울"},
+                     {Action::OpenFile, "회의록.hwp", "회의록.hwp", "보고.hwp", "보고.hwp", "파일", "열어", "열", "열"}, {Action::OpenFolder, "음악 폴더", "음악 폴더", "사진 폴더", "사진 폴더", "폴더", "열어", "열", "열"}, {Action::WindowMin, "크롬 창", "크롬", "엑셀 창", "엑셀", "창", "내려", "내리", "내릴"}, {Action::WindowMax, "크롬 창", "크롬", "엑셀 창", "엑셀", "창", "키워", "키우", "키울"},
+                     {Action::VolumeUp, "볼륨", "", "밝기", "", "거", "올려", "올리", "올릴"}, {Action::BrightnessDown, "밝기", "", "소리", "", "거", "줄여", "줄이", "줄일"}, {Action::MediaToggle, "음악", "", "라디오", "", "거", "틀어", "틀", "틀"}}) {
+                const std::string v = f.verb, ask = std::string(f.what) + " " + v + " 줘", y = f.other;
+                const auto is = [&](Action a, const char* words, const std::string& s, Origin want) { const bool ok = originOf(a, words, s) == want; if (!ok) std::printf("  %s: %s\n", want == Origin::User ? "할 말" : "묻는 말", s.c_str()); CHECK(ok); };
+                for (const std::string& no : {"안 " + v + "도 돼", "안 " + v + " 줘도 돼", std::string(f.l) + " 필요 없어", std::string(f.l) + " 필요가 없어", std::string(f.ji) + "면 안돼", std::string(f.ji) + "지는 말았으면 좋겠어"}) {
+                    for (const std::string& s : {ask + " " + y + "는 " + no, ask + ". " + y + " " + no, y + "는 " + no + " " + ask}) {
+                        if (*f.otherWords) is(f.a, f.otherWords, s, Origin::Model);  // 뺀 쪽
+                        is(f.a, f.words, s, Origin::User);  // 부탁한 쪽
+                    }
+                    for (const std::string& o : {std::string("다른 ") + f.kind, std::string("나머지는"), std::string("딴 건")}) CHECK(!dropped(f.a, ask + " " + o + " " + no, f.words));
+                    for (const std::string& s : {ask + " 아니 " + f.what + "는 " + no, ask + " 아 지금은 " + no, ask + " 바빠서 " + no, ask + " " + y + "는 " + no + " 아니다 됐어"}) is(f.a, f.words, s, Origin::Model);  // 거두는 말
+                }
+                for (const char* more : {"할 게 없어 심심해", "볼 게 없어", "할 말이 없어", "아는 게 없어", "보지도 못했어", "할 생각은 없었는데", "이제 됐다"}) is(f.a, f.words, ask + " " + more, Origin::User);
+            }
+            for (const char* s : {"계산기 켜 줘 안 켜지네 자꾸", "계산기 켜 줘 아까부터 안 켜지고 있어", "계산기 켜 줘 계산기 말고는 안 켜도 돼", "계산기랑 메모장 켜 줘 디스코드는 안 켜도 돼"}) CHECK(originOf(Action::Launch, "계산기", s) == Origin::User);
+            CHECK(originOf(Action::Launch, "디스코드 > Discord", "디스코드 켜 줘 discord는 안 켜도 돼") == Origin::Model && originOf(Action::Launch, "사진 뷰어", "사진 뷰어 켜 줘 뷰어는 안 켜도 돼") == Origin::Model && originOf(Action::MediaToggle, "", "음악 틀어 줘 아니 재생 안 해도 돼") == Origin::Model);
+            for (const char* f : {"안 열어 본 것.txt", "열면 안 됨.txt", "못 연 파일.pdf"}) CHECK(originOf(Action::OpenFile, f, std::string(f) + " 열어 줘") == Origin::User && originOf(Action::OpenFile, f, std::string(f) + "는 안 열어도 돼") == Origin::Model);
             CHECK(!asksToRun("줄래") && !asksToRun("크롬 줄 수 있어?") && !asksToRun("그 앱 이름이 뭐였는지 말해 줄래"));  // 끝말만으로는 부탁이 아니다
         }
         // #155 §3-1: 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다. 같은 일이나 같은 대상, 뒤에 붙인 거절은 그대로 부정이다
@@ -416,7 +436,7 @@ int main() {
             for (const char* s : {"크롬 창 최소화 안 해도 돼", "크롬 창 최소화 말고 그냥 둬", "크롬 창 최소화 말고 최대화해 줘"}) CHECK(originOf(Action::WindowMin, "크롬", s) == Origin::Model);
             for (const char* s : {"크롬 창 최소화 말고 최대화해 줘", "글씨가 안 보이니까 크롬 창 크게"}) CHECK(originOf(Action::WindowMax, "크롬", s) == Origin::User);
             CHECK(originOf(Action::Mute, "", "10분 동안 소리 꺼 줘") == Origin::User && originOf(Action::VolumeUp, "", "볼륨 안 올렸으면 좋겠어") == Origin::Model);
-            std::string longer = "볼륨 올려"; for (int i = 0; i < 20000; ++i) longer += "해서"; dropped(Action::VolumeUp, longer);  // 같은 글자가 길게 이어져도 끝난다
+            std::string longer = "볼륨 올려"; for (int i = 0; i < 20000; ++i) longer += "해서"; dropped(Action::VolumeUp, longer); std::string many; for (int i = 0; i < 1500; ++i) many += "볼륨 안 올려도 돼 "; CHECK(dropped(Action::VolumeUp, many));  // 같은 글자가 길게 이어져도 끝난다
         }
         for (const char* s : {"볼륨 올리지 마. 볼륨 얘기 그만해", "볼륨 올려 줘. 아니다 하지 마", "볼륨 안 올려도 돼", "볼륨 올릴 필요 없어", "볼륨 올리는 거 싫어", "소리 키우지 말고 그냥 둬"}) CHECK(originOf(Action::VolumeUp, "", s) == Origin::Model);
         for (const char* s : {"그건 하지 마. 메모장 창 닫아 줘"}) CHECK(originOf(Action::WindowClose, "메모장", s) == Origin::Model);  // 창 닫기와 파일 정리는 전과 같다

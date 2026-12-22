@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -623,13 +625,97 @@ inline std::string afterNo(const std::string& input, std::string& before, const 
     for (size_t i = 0; i < s.size(); ++i) (i < at ? before : rest) += s[i] + " ";
     return at ? rest : std::string();
 }
-// 동작의 낱말(verbs)이 마지막으로 나온 자리가 하지 말라는 말인가(#155 R1-2·R1-3). 다른 일에 걸린 부정("숙제 안 해도 돼 음악 틀어 줘")과, 뒤에서 다시 부탁한 것("안 올려도 돼 아니다 올려 줘")은 아니다.
-// 낱말 앞의 "안·못", 뒤의 "~지는 말았으면", "~면 안돼", "~ㄹ 필요가 없어", "~ 달라는 말 아니야", "안 해도 돼", "말고", 부탁한 뒤의 "아니다 됐어"를 본다.
-// shortcut: 말끝 목록이라 돌려 말한 거절("올리는 건 좀 그래")은 모른다. 모델이 그 말에 제안을 내는 일이 보이면 늘린다
-inline bool dropped(const std::string& sentence, const std::vector<std::string>& verbs) {
-    std::string t; const bool asked = sentence.find('?') != std::string::npos;
-    for (const char c : sentence) if (std::string(" \t\r\n.,!?~\"'").find(c) == std::string::npos) t += c; else if (!t.empty() && t.back() != ' ') t += ' ';
+// ---- 하지 말라는 말이 이 제안에 걸렸는가(#155 R1-2·R1-3·R1-5·R2-1·R2-2) ----
+// ① 부탁이 끝난 자리("켜 줘 ")에서 자른다. 그 뒤의 "할 게 없어"는 새 말이다. ② 부정마다 무엇을 두고 한 말인지 제안의 대상과 견준다. ③ 대상에 걸린 마지막 말이 부정이면 하지 말라는 말이다.
+struct Subject { std::vector<std::string> names, shared; bool any = false; };  // names: 대상의 이름(빈칸 없앤 꼴). shared: 대상과 함께 쓰는 낱말("창"). any: 무엇을 부탁했든 이 제안의 부탁으로 본다(검색)
+enum class About { Unsaid, Target, Other };
+struct Heard { bool elsewhere = false; std::string rest; };  // elsewhere: 부탁 없이 다른 것만 하지 말라고 했다. rest: 다른 것을 하지 말라고 한 말이 있으면 그 말을 뺀 글
+inline constexpr char kMark = '\x01';  // 글에서 대상 이름이 있던 자리. 이름 속의 "안 열어 본 것"은 부정이 아니다
+inline int lastSyllable(const std::string& w) {  // 끝 글자가 한글 음절표의 몇째인가(28로 나눈 나머지가 받침). 한글이 아니면 -1
+    if (w.size() < 3) return -1;
+    const auto b = [&](size_t i) { return static_cast<unsigned char>(w[w.size() - i]); };
+    const int c = ((b(3) & 0x0F) << 12) | ((b(2) & 0x3F) << 6) | (b(1) & 0x3F);
+    return (b(3) & 0xF0) == 0xE0 && c >= 0xAC00 && c <= 0xD7A3 ? c - 0xAC00 : -1;
+}
+inline bool oneOf(const std::string& w, std::initializer_list<const char*> ks) { for (const char* k : ks) if (w == k) return true; return false; }
+inline bool endsOne(const std::string& w, std::initializer_list<const char*> ks) { for (const char* k : ks) if (endsWith(w, k)) return true; return false; }
+// 문장 부호를 빈칸으로 바꾼다. "보고서.hwp"의 점은 둔다
+inline std::string spaced(const std::string& s) {
+    std::string t; const std::string low = lowerAscii(s);
+    for (size_t i = 0; i < low.size(); ++i) {
+        const char c = low[i]; const bool dot = c == '.' && i > 0 && low[i - 1] != ' ' && i + 1 < low.size() && ((low[i + 1] >= 'a' && low[i + 1] <= 'z') || (low[i + 1] >= '0' && low[i + 1] <= '9'));
+        if (dot || std::string(" \t\r\n.,!?~\"'").find(c) == std::string::npos) t += c; else if (!t.empty() && t.back() != ' ') t += ' ';
+    }
     while (!t.empty() && t.back() == ' ') t.pop_back();
+    return t;
+}
+// 대상 이름을 kMark 로 바꾼다. 낱말 첫머리에서 시작하고 뒤에는 조사만 올 때다("회의록2.hwp"는 "회의록"이 아니다)
+inline std::string marked(const std::string& t, const std::vector<std::string>& names) {
+    std::string out;
+    for (size_t i = 0; i < t.size();) {
+        size_t end = 0;
+        if (i == 0 || t[i - 1] == ' ') for (const std::string& raw : names) {
+            const std::string n = squash(spaced(raw)); size_t j = i, k = 0;
+            while (k < n.size() && j < t.size()) { if (t[j] == n[k]) { ++j; ++k; } else if (k && t[j] == ' ') ++j; else break; }
+            if (n.empty() || k < n.size() || j <= end) continue;
+            bool ok = j == t.size() || t[j] == ' ';
+            for (const std::string josa : {"은", "는", "이", "가", "을", "를", "도", "만", "랑", "하고", "과", "와", "의", "에", "로", "으로", "나", "말고", "빼고", "대신", "까지", "부터", "좀", "창", "앱", "폴더", "파일"}) ok = ok || t.compare(j, josa.size(), josa) == 0;
+            if (ok) end = j;
+        }
+        if (end) { out += kMark; i = end; } else out += t[i++];
+    }
+    return out;
+}
+// 시키는 말 앞의 글이 무엇을 두고 한 말인가. 뒤에서부터 보아 처음 나오는 이름이다. 이름이 없으면("아 지금은 안 켜도 돼") Unsaid 다.
+// shortcut: 앱 목록 없이 낱말 꼴로 이름을 가른다. 아래 목록에 없는 부사는 다른 것의 이름으로 본다(부탁대로 한다). 그런 말이 보이면 plain 에 더한다
+inline About aboutOf(const std::string& pre, bool denies, const Subject& of) {
+    std::vector<std::string> w; { std::istringstream ss(pre); std::string x; while (ss >> x) w.push_back(x); }
+    const auto left = [&](size_t i) { const std::string next = i + 1 < w.size() ? w[i + 1] : ""; for (const std::string k : {"말고", "말구", "빼고", "대신", "외에", "이외", "제외"}) if (w[i].find(kMark + k) != std::string::npos || next.rfind(k, 0) == 0) return true; return false; };
+    const auto place = [](const std::string& x) { const size_t p = x.find(kMark) + 1; for (const std::string k : {"에", "로", "으로", "의"}) if (x.compare(p, k.size(), k) == 0) return true; return false; };
+    if (denies) for (size_t i = 0; i < w.size(); ++i) {
+        if (w[i].find(kMark) != std::string::npos) { if (left(i)) return About::Other; if (!place(w[i])) return About::Target; }
+        if (oneOf(w[i], {"둘", "둘다", "셋", "모두", "전부", "전부다", "아무것도", "아무것도요"})) return About::Target;
+    }
+    static const std::set<std::string> plain = [] { std::istringstream ss(  // 이름이 아닌 말
+        "안 못 지금 이제 오늘 내일 어제 당장 아직 아까 방금 나중 나중에 이따 이따가 잠깐 잠시 일단 우선 당분간 한동안 요즘 이번 이번엔 아침 점심 저녁 밤 주말 평소 항상 맨날 매번 계속 자꾸 가끔 그냥 굳이 진짜 정말 사실 솔직히 역시 별로 딱히 꼭 절대 절대로 전혀 "
+        "아예 아무래도 아마 혹시 어차피 어짜피 다시 또 더 좀 조금 약간 빨리 얼른 바로 먼저 새로 따로 미리 그만 그럼 그러면 그래 그래도 그렇게 이렇게 근데 그런데 하지만 그리고 그러니까 그니까 왜 뭐 혼자 같이 직접 대충 살짝 완전 너무 많이 아주 되게 실수 실수로 아 "
+        "아아 앗 어 음 흠 오 야 참 에이 네 넵 응 예 아니 아니다 아니야 아냐 아뇨 아님 맞다 잠깐만 잠시만 미안 미안해 죄송 고마워 고맙 부탁 제발 나 난 저 전 내 내가 제가 우리 너 넌 네가 니가 그거 그건 그걸 그게 이거 이건 이걸 이게 저거 저건 저걸 그것 이것 "
+        "저것 그 이 거 것 건 걸 게 다 걔 번 한번 하나 다른 딴 새 앞으로 뒤로 크게 작게 원래 크기 크기로 반 최대 최소 조용히 줘 줘요 줘도 줄 줄래 줄래요 수 있 주 주세요 주면 돼 되 된 될 해 해도 하 할 한 필요 말 말이 말은 적 생각 없 좋겠 상관 상관없 괜찮 "
+        "시간 일 때 듯 것도 직전 정말로 되도록 되도록이면 며칠 하루 봐 여기 거기 저기 아무튼 어쨌든 하여튼 여하튼 암튼 결국 차라리 오히려 오케이 ok 헐 어휴 아휴 에휴 휴 와 우와 헉 엥 웅 엉 그치 글쎄 가급적 최대한 웬만큼 제대로 함부로 억지로 일부러 괜히 마침 "
+        "하필 별도로 설마 물론 분명 아마도 어쩌면 만약 만일 단지 보통 주로 자주 종종 이미 벌써 금방 곧 곧바로 즉시 언제든 언젠가 언제나 늘 한참 아직도 점점 더욱 훨씬 매우 무척 꽤 거의 덜 별 서로 스스로 함께 몰래 살살 슬슬 딱 막 누가 새벽 오전 오후 낮 평일 "
+        "월요일 화요일 수요일 목요일 금요일 토요일 일요일 모레 다음주 이번주 달 올해 내년 요새 이유 결론 아차 이런 에구 흐음 그러게 한마디로 행여나 당최 도무지 영 통 원체 시");
+        return std::set<std::string>(std::istream_iterator<std::string>(ss), {}); }();
+    const auto piece = [&of](const std::string& s) { for (const std::string& n : of.names) if (s.size() > 3 && squash(spaced(n)).find(s) != std::string::npos) return true; return false; };
+    bool past = false, part = false;  // past: 까닭이나 다른 일을 말하는 말을 지났다. part: 대상 이름의 한 조각만 나왔다("사진 뷰어"의 "뷰어")
+    for (size_t i = w.size(); i-- > 0;) {
+        const std::string& x = w[i];
+        if (x.find(kMark) != std::string::npos) { if (left(i) || place(x)) continue; return About::Target; }
+        std::string s = x; const bool topic = endsOne(x, {"은", "는"});
+        for (int k = 0; k < 2; ++k) for (const std::string j : {"이랑", "하고", "까지", "은", "는", "도", "을", "를", "만", "랑"}) if (s.size() > j.size() && endsWith(s, j)) { s.resize(s.size() - j.size()); break; }
+        const bool it = of.any && oneOf(s, {"이거", "이건", "이걸", "저거", "저건", "저걸", "그거", "그건", "그걸"}) && std::none_of(w.begin(), w.end(), [](const std::string& k) { return oneOf(k, {"아", "아니", "아니다", "아니야", "아냐", "이제", "지금"}); });  // "검색해 줘 이건 안 찾아도 돼"
+        if (!it && !(i > 0 && oneOf(w[i - 1], {"다른", "딴", "새"}))) {  // "다른 앱", "딴 건"은 늘 다른 것이다
+            if (plain.count(x) || plain.count(s) || x[0] == '\xE3' || std::any_of(of.shared.begin(), of.shared.end(), [&](const std::string& k) { return s == k || s == k + "야" || s == k + "아"; })) continue;  // \xE3: "ㅋㅋ"
+            if (piece(s)) { part = true; continue; }
+            if (std::none_of(x.begin(), x.end(), [](unsigned char c) { return c >= 'a' && c <= 'z'; })) {  // 영어나 확장자가 든 말은 이름이다
+                if (const size_t n = (std::min)(s.find_first_not_of("0123456789"), s.size()); oneOf(s.substr(n), {"", "%", "로", "으로", "%로", "퍼센트로", "프로로"}) || (endsOne(x, {"에", "에서", "에는", "에서는", "한테", "으로", "부터", "히", "하게", "하기", "엔", "쯤", "마다", "처럼", "동안", "대로", "만큼", "만큼은", "에나"}) && x != "때문에" && x != "덕분에")) continue;
+                // 풀이하는 말: "바빠서", "봤어", "무거우니까". "보고서", "뷰어", "이미지", "지니"는 이름이다. "서" 앞은 ㅏ·ㅐ·ㅓ·ㅕ·ㅘ·ㅙ·ㅝ로 끝난다
+                const std::string stem = x.substr(0, x.size() - (std::min)(x.size(), size_t{3})); const int k = lastSyllable(stem), vowel = k < 0 ? -1 : k / 28 % 21; const bool closed = k > 0 && k % 28 > 0;
+                if (endsOne(x, {"면", "까", "데", "요", "다", "네", "해", "져", "려", "여", "워", "돼", "되", "야", "셔", "고", "지만", "거든", "없이", "바빠", "아파", "때문에", "덕분에", "위해"}) || (endsWith(x, "니") && x != "지니") || (endsWith(x, "라") && x != "카메라" && x != "오페라") || (endsWith(x, "는") && x.size() <= 6) || oneOf(x, {"있는", "없는", "라는", "다는", "싶은", "같은", "많은"}) ||
+                    (closed && x != "엣지" && endsOne(x, {"어", "아", "지", "대", "래", "게", "이"})) || endsWith(x, "가") || (endsWith(x, "서") && !closed && (vowel == 0 || vowel == 1 || vowel == 4 || vowel == 6 || vowel == 9 || vowel == 10 || vowel == 14))) { if (part) break; past = true; continue; }
+            }
+        }
+        if (past && !topic) continue;
+        if (!denies && i > 0 && w[i - 1].find(kMark) != std::string::npos && !left(i - 1) && !place(w[i - 1]) && !endsOne(w[i - 1], {"은", "는"})) return About::Target;  // "메모장이랑 계산기 켜 줘"
+        return About::Other;
+    }
+    return part ? About::Target : About::Unsaid;
+}
+// 동작의 낱말(verbs)로 시킨 일을 하지 말라고 했는가. 낱말 앞의 "안·못", 뒤의 "~지는 말았으면", "~면 안돼", "~ㄹ 필요가 없어", "~ 달라는 말 아니야", "안 해도 돼", "말고", 부탁한 뒤의 "아니다 됐어"를 본다.
+// shortcut: 말끝 목록이라 돌려 말한 거절("올리는 건 좀 그래")은 모른다. 모델이 그 말에 제안을 내는 일이 보이면 늘린다
+inline bool dropped(const std::string& sentence, const std::vector<std::string>& verbs, const Subject& of = {}, Heard* heard = nullptr) {
+    const bool question = sentence.find('?') != std::string::npos;
+    const std::string plainText = spaced(sentence); std::string t = marked(plainText, of.names);
+    if (std::none_of(verbs.begin(), verbs.end(), [&t](const std::string& v) { return t.find(v) != std::string::npos; })) t = plainText;  // 모델이 부탁을 통째로 대상에 적었다
     // 낱말 뒤에 이어지는 말끝(kTail)을 건너 부정하는 말이 나오는가. 다른 낱말이 끼면 다른 일이다
     static const std::string kTail = "(?: ?(?:해|하|할|한|했|서|고|려|어|아|여|줘|주|줄|준|줬|달|라|란|래|자|다|는|은|던|를|을|좀|보|볼|봐|열|띄|워|놓|놔|둬|시|켜|키|킬|세|요|기|으|로|까|겠))*";  // 한 글자씩만 받는다(글이 길어도 맞춰 보는 길이 하나다)
     static const std::regex ji("^" + kTail + " ?(?:지(?:는|도|를|만|좀)*|진|질) ?(?:좀 )?(?:마|말|않|못|안)"),
@@ -638,57 +724,74 @@ inline bool dropped(const std::string& sentence, const std::vector<std::string>&
         said("^" + kTail + " ?(?:말|뜻|얘기|이야기|소리|의미|부탁|생각|적|거|것|게|건)(?:이|가|은|는|도|까지|까진)* ?(?:아니|아냐|아닌|아님|없|안 ?(?:돼|되|됩|했|한)|마|말|금지)"),
         cannot("^" + kTail + " ?수(?:는|도|가)? ?없"),
         told("^" + kTail + "(?:라고|고)(?:는|도)? ?(?:안|말 ?안|부탁 ?안) ?(?:했|한|해)"),
-        noun("^(?: ?(?:를|을|는|은|도|좀|으로|로|모드))* ?(?:안|못) ?(?:하|해|할|한|했|시키|시켜)"), other("^(?: ?(?:를|을|는|은))* ?(?:말고|말구|대신)"),
-        back("^" + kTail + "(?: ?(?:아니다|아니야|아냐|아니|앗|아|근데|그냥|이제|역시))* ?(?:아니다|아니야|아냐|됐어|됐다|됐네|됐습니다|취소|취소해|취소할래|취소해 ?줘|괜찮아|괜찮습니다|괜찮을 것 같아|안 ?해 ?(?:줘)?도 ?(?:돼|되|괜찮아)|하지 ?마|하지 ?말자|필요 ?(?:가 ?)?없어|필요 ?없겠[다어]|관둬|그만|그만둬|그만해|놔둬|냅둬|말자|말래|없던 ?일로 ?해 ?줘) ?(?:요)?$");
+        noun("^(?: ?(?:를|을|는|은|도|좀|으로|로|모드))* ?(?:안|못) ?(?:하|해|할|한|했|시키|시켜)"), other("^(?: ?(?:를|을|는|은))* ?(?:말고|말구|대신)");
     static const std::regex wish("^ ?(?:좋|해|한다|싶)");
+    // 부탁이 끝나는 자리: "켜 줘 ", "최대화 좀 해 줄 수 있어 ". "켜 말고", "실행해 달라는"처럼 이어지는 말(more)이 오면 끝이 아니다
+    static const std::string more = "(?! (?:줘|주|줄|준|줬|달|드|보|봐|볼|놓|놔|둬|두|둘|좀|라|말|마|대신|안|못|필요|시))";
+    static const std::regex done("^(?:어|으로|로|를|을|도|만)?(?: ?(?:좀|해|시켜|한번|다시|빨리|봐|놔|둬))* ?(?:(?:줘|줘요|줘라|주세요|주십시오|주라|줄래|줄래요|주실래요|줄 ?수 ?있(?:어|어요|니|나요|을까|을까요)|해라|해요|하세요|봐요|라)(?= |$)|(?:해|봐|놔|둬)(?= |$)" + more + ")"), bare("^" + more);
+    static const std::string turn = "(?:(?:아니다|아니야|아냐|아니|앗|아|근데|그냥|역시) ?)", okay = "(?:됐어|됐다|됐네|됐습니다|괜찮아|괜찮습니다|괜찮을 것 같아)", drop = "(?:취소|취소해|취소할래|취소해 ?줘|안 ?해 ?(?:줘)?도 ?(?:돼|되|괜찮아)|하지 ?마|하지 ?말자|필요 ?(?:가 ?)?없어|필요 ?없겠(?:다|어)|관둬|그만|그만둬|그만해|놔둬|냅둬|말자|말래|없던 ?일로 ?해 ?줘)";
+    static const std::regex back("^ ?(?:" + turn + "*(?:아니다|아니야|아냐|" + okay + ")|(?:" + turn + "|이제 ?)*" + drop + ") ?(?:요)?$"), undo("(?:^| )(?:아니다|아니야|아냐|아니) ?(?:" + okay + "|" + drop + ")(?:요)?$");
     // 까닭을 말하는 "안 올리니까·못 찾아서"는 부정이 아니다. "안 올렸으면 좋겠어"는 부정이다
     const auto reason = [&t](size_t from) {
         const size_t e = (std::min)(t.find(' ', from), t.size()); const std::string w = t.substr(from, e - from), after = t.substr(e);
         if (endsWith(w, "면")) return !std::regex_search(after, wish);
-        for (const char* k : {"니까", "서", "는데", "길래"}) if (endsWith(w, k)) return true;
-        return false;
+        return endsOne(w, {"니까", "서", "는데", "길래"});
     };
-    const auto last = [&](size_t end, size_t& len) {
-        size_t p = std::string::npos; len = 0;
-        if (end) for (const std::string& v : verbs) if (const size_t q = t.rfind(v, end - 1); q != std::string::npos && (p == std::string::npos || q > p || (q == p && v.size() > len))) { p = q; len = v.size(); }
-        return p;
-    };
-    // 앞에서 부탁한 뒤 다른 것을 하지 말라고 한 말인가("메모장 켜 줘 계산기는 안 켜도 돼"의 뒤). 앞에 나온 이름이나 "지금은"이면 같은 일이다
-    const auto other_ = [&](size_t p) {
-        size_t n = 0; const size_t q = last(p, n); if (q == std::string::npos) return false;
-        std::istringstream ss(t.substr(q + n, p - q - n)); std::string w; const std::string before = t.substr(0, q);
-        while (ss >> w) for (const char* j : {"은", "는", "을", "를", "도"}) if (w.size() > 3 && endsWith(w, j)) {
-            bool thing = before.find(w.substr(0, w.size() - 3)) == std::string::npos;
-            for (const char* k : {"지금은", "이제는", "오늘은", "아직은", "당장은", "이번에는", "나는", "저는", "그거는", "이거는", "그것은", "그것도", "그거를", "필요는", "라는", "다는", "하는", "있는", "없는", "되는", "자는", "해도", "돼도", "줘도", "래도", "데도", "라도"}) thing = thing && !endsWith(w, k);
-            if (thing) return true;
+    static const std::regex way("(?:앞으로|[0-9]+(?:%|퍼센트|프로)? ?(?:으로|로))$"), state("^(?:져|졌|려 ?있|렸|린|리|되|돼|됐|된|됩)"), fails("^(?:지(?! ?(?:마|말|않|못|안))|진|질|가?(?:네|고 있(?!어도)))"), open("^(?:어|지|면|라|자|고|기|진|게|거| ?(?:필요|이유|것|거|생각))");  // "안 켜져 있어", "안 켜지네", "안 열리는"은 시키는 말이 아니다. "열"은 여는 말일 때만 본다
+    bool asked = false, denied = false, loose = false, others = false;  // loose: 다른 것을 하지 말라고 했다. others: 다른 것을 부탁했다
+    size_t from = 0, kept = 0; std::string left;  // from: 이 말이 시작하는 자리
+    std::vector<size_t> next; for (const std::string& v : verbs) next.push_back(t.find(v));  // 시키는 말마다 다음에 나오는 자리
+    const auto skipTo = [&](size_t at) { bool any = false; for (size_t i = 0; i < next.size(); ++i) { if (next[i] < at) next[i] = t.find(verbs[i], at); any = any || next[i] != std::string::npos; } return any; };
+    for (size_t at = 0;;) {
+        size_t p = std::string::npos, len = 0;
+        for (size_t i = 0; i < next.size(); ++i) if (next[i] != std::string::npos && (next[i] < p || (next[i] == p && verbs[i].size() > len))) { p = next[i]; len = verbs[i].size(); }
+        if (p == std::string::npos) break;
+        const auto asEnd = [&t](size_t b, size_t n) { return endsWith(t.substr(b, n), "으로 안"); };
+        for (bool grown = true; grown;) {  // "원래 크기로 돌려", "크게 키워"는 한 말이다
+            grown = false; for (const std::string j : {"시켜", " 시켜"}) if (t.compare(p + len, j.size(), j) == 0) { len += j.size(); break; }
+            size_t q = p + len; for (const std::string j : {"으로", "로"}) if (t.compare(q, j.size(), j) == 0) { q += j.size(); break; }
+            if (q < t.size() && t[q] == ' ') for (const std::string& v : verbs) if (v[0] != ' ' && !asEnd(p, len) && t.compare(q + 1, v.size(), v) == 0 && q + 1 + v.size() - p > len) { len = q + 1 + v.size() - p; grown = true; }
         }
-        return false;
-    };
-    static const std::regex state("^(?:져|졌|려 ?있|렸|린|리)"), open("^(?:어|지|면|라|자|고|기|진|게|거| ?(?:필요|이유|것|거|생각))");  // "안 켜져 있어", "안 열리는"은 시키는 말이 아니다. "열"은 여는 말일 때만 본다
-    for (size_t end = t.size(); end > 0;) {
-        size_t len = 0; const size_t p = last(end, len);
-        if (p == std::string::npos) return false;
-        end = p;
-        const std::string rest = t.substr(p + len, 240); std::string pre = t.substr(0, p); bool apart = !pre.empty() && pre.back() == ' ';
-        if (apart) pre.pop_back();
-        if (endsWith(pre, "앞으로")) { pre.resize(pre.size() - std::char_traits<char>::length("앞으로")); apart = !pre.empty() && pre.back() == ' '; if (apart) pre.pop_back(); }  // "안 앞으로 가져와"
-        const std::string verb = t.substr(p, len);
-        if (std::regex_search(rest, state) || (verb == "열" && !std::regex_search(rest, open)) || (verb == "켜" && !apart && (endsWith(pre, "시") || endsWith(pre, "지")))) continue;
-        if (endsWith(pre, "안") || endsWith(pre, "못")) {
-            const std::string head = pre.substr(0, pre.size() - 3);
-            bool not_ = apart ? head.empty() || head.back() == ' ' : true;
+        at = p + len; from = (std::min)(from, p); const bool last = !skipTo(at);
+        const bool asNo = asEnd(p, len);  // "30으로 안 해도 돼". 뒤에 시키는 말이 오면("30으로 안 맞춰도 돼") 그 말에서 본다
+        if (asNo && std::any_of(verbs.begin(), verbs.end(), [&](const std::string& v) { return t.compare(at, v.size() + 1, " " + v) == 0; })) continue;
+        const std::string verb = t.substr(p, len); std::string rest = t.substr(at, 240), pre = t.substr(from, p - from);
+        const bool cut = from > 0 && t[from] != ' ' && t[from - 1] != ' ';  // 앞말의 말끝이 남았다("켜도 돼"의 "도")
+        if (cut) pre.erase(0, (std::min)(pre.find(' '), pre.size()));
+        std::string no = t.substr(p - (std::min)(p, size_t{60}), (std::min)(p, size_t{60})); bool apart = !no.empty() && no.back() == ' ';
+        if (apart) no.pop_back();
+        if (std::smatch m; std::regex_search(no, m, way)) { no.resize(static_cast<size_t>(m.position())); apart = !no.empty() && no.back() == ' '; if (apart) no.pop_back(); }  // "안 앞으로 가져와", "안 45로 맞춰"
+        bool not_ = asNo;
+        if (!asNo && (endsWith(no, "안") || endsWith(no, "못"))) {
+            const std::string head = no.substr(0, no.size() - 3);
+            not_ = !apart || head.empty() || head.back() == ' ';
             if (!apart) for (const char* k : {"불", "미", "편", "평", "무", "동", "방", "제", "초", "보", "시", "도", "집", "잘"}) not_ = not_ && !endsWith(head, k);  // "불안·동안·잘못"
-            if (not_ && !reason(p) && !other_(p)) return true;
-            if (not_) continue;
         }
-        if (std::smatch m; std::regex_search(rest, m, noun)) { if (!reason(p + len + static_cast<size_t>(m.length()))) return true; continue; }
-        if (asked && std::regex_search(rest, beg)) return false;  // "올려 주면 안돼?"는 부탁이다
-        bool skip = false;
-        for (const std::regex* r : {&ji, &bad, &need, &said, &cannot, &told, &other}) if (std::regex_search(rest, *r)) { if (!other_(p)) return true; skip = true; break; }
-        if (skip) continue;
-        return p + len + rest.size() == t.size() && std::regex_search(rest, back);
+        if (std::regex_search(rest, state) || (not_ && std::regex_search(rest, fails)) || (endsWith(verb, "열") && !std::regex_search(rest, open)) || (endsWith(verb, "켜") && !apart && (endsWith(no, "시") || endsWith(no, "지")))) continue;
+        size_t end = at; bool no_ = false; std::smatch m;
+        if (std::regex_search(rest, m, done)) rest.resize(end = static_cast<size_t>(m.length()));
+        else if (endsOne(verb, {"켜", "여", "워", "려", "겨", "춰", "꺼", "어", "와"}) && !rest.empty() && rest[0] == ' ' && std::regex_search(rest, bare)) rest.clear(), end = 0;  // "메모장 켜 할 게 없어"
+        else end = 0;
+        end += at;
+        if (not_) { if (reason(p)) continue; no_ = true; }
+        else if (std::regex_search(rest, m, noun)) { end = at + static_cast<size_t>(m.length()); if (reason(end)) continue; no_ = true; }
+        else if (!(question && std::regex_search(rest, beg)))  // "올려 주면 안돼?"는 부탁이다
+            for (const std::regex* r : {&ji, &bad, &need, &said, &cannot, &told, &other}) if (!no_ && std::regex_search(rest, m, *r)) { no_ = true; end = at + static_cast<size_t>(m.length()); }
+        About who = aboutOf(pre, no_, of);
+        if (no_) {
+            if (who == About::Unsaid && last) if (const std::string w = t.substr(t.rfind(' ') + 1); t.size() - w.size() >= end && (endsOne(w, {"은", "는"}) || w.find(kMark) != std::string::npos)) who = aboutOf(w, true, of);  // "안 켜도 돼 계산기는"
+            if (who == About::Other) { loose = true; left += t.substr(kept, (std::max)(from, kept) - kept) + " "; kept = end; } else denied = true;
+        } else {
+            const bool mine = who != About::Other || of.any || pre.find(kMark) != std::string::npos;
+            asked = asked || mine;
+            if (who == About::Target || (who == About::Unsaid && (!others || pre.find("아니") != std::string::npos))) denied = false;  // "안 켜도 된다고 했는데 켜 줘"
+            if (who == About::Other) others = true;
+        }
+        if (last && std::regex_search(t.substr(end), no_ ? undo : back)) denied = true;
+        from = end;
     }
-    return false;
+    if (heard) { heard->elsewhere = !denied && loose && !asked; if (loose) heard->rest = left + t.substr(kept); }
+    return denied || (loose && !asked);
 }
 // 되돌리기 쉬운 소리·밝기·재생·창 크기: 말끝의 꼴은 보지 않고 동작 낱말만 본다(#155 §3-1. #131 결정 N1을 이 동작에서만 푼다)
 inline bool lightAction(Action a) {
@@ -696,48 +799,42 @@ inline bool lightAction(Action a) {
                            Action::MediaToggle, Action::MediaNext, Action::MediaPrev, Action::WindowMin, Action::WindowMax, Action::WindowRestore}) if (a == x) return true;
     return false;
 }
-// target 을 하지 말라고 하고 다른 것을 부탁한 말인가("계산기는 안 켜도 돼 메모장 켜 줘"의 계산기). "안 켜도 된다고 했는데 다시 켜 줘"는 같은 것을 다시 부탁한 말이다
-// shortcut: 뒤의 시키는 말 바로 앞이 이름인지는 말끝으로 짐작한다. 이름으로 잘못 보면 묻는 쪽이다
-inline bool droppedFor(const std::string& input, const std::vector<std::string>& verbs, const std::string& target) {
-    std::vector<std::string> w(1);
-    for (const char c : input) if (std::string(" \t\r\n.,!?~\"'").find(c) == std::string::npos) w.back() += c; else if (!w.back().empty()) w.emplace_back();
-    if (w.back().empty()) w.pop_back();
-    std::string name; for (const char c : target) if (std::string(".,!?~\"'").find(c) == std::string::npos) name += c;
-    size_t at = w.size();
-    for (size_t i = w.size(); i-- > 0 && at == w.size();) { std::string s; for (size_t k = i; k < w.size() && s.size() < w[i].size() + name.size(); ++k) s += squash(w[k]); if (const size_t p = s.find(name); p != std::string::npos && p < squash(w[i]).size()) at = i; }
-    std::string left;
-    for (size_t m = at; m < w.size(); ++m) {
-        left += w[m] + " ";
-        if (!dropped(left, verbs)) continue;
-        for (size_t v = m + 1; v < w.size(); ++v) {
-            size_t p = std::string::npos; for (const std::string& k : verbs) p = (std::min)(p, w[v].find(k));
-            if (p == std::string::npos) continue;
-            std::string thing = w[v].substr(0, p);
-            for (size_t k = v; thing.empty() && k-- > m + 1;) { bool skip = false; for (const char* x : {"다시", "좀", "빨리", "얼른", "바로", "그냥", "지금", "이제", "한번", "앱", "창", "창을", "창도", "파일", "파일을", "폴더", "폴더를", "앞으로", "안", "못"}) skip = skip || w[k] == x; if (!skip) thing = w[k]; }
-            if (thing.empty() || thing == "안" || thing == "못") return false;
-            for (const char* x : {"어", "아", "데", "고", "까", "서", "면", "돼", "요", "야", "니", "네", "해", "다", "지만", "미안", "대신", "없이"}) if (endsWith(thing, x)) return false;
-            return true;
-        }
-        return false;
+// 제안의 대상을 부르는 이름들. 소리·밝기처럼 대상이 정해진 동작은 그 이름이다
+inline Subject subjectOf(Action a, const std::string& target, const std::string& who) {
+    Subject s; const auto add = [&s](std::string n, const std::string& tail = {}) { if (!tail.empty() && n.size() > tail.size() && endsWith(n, tail)) n.resize(n.size() - tail.size()); if (!n.empty() && std::find(s.names.begin(), s.names.end(), n) == s.names.end()) s.names.push_back(n); };
+    switch (a) {
+        case Action::VolumeSet: case Action::VolumeUp: case Action::VolumeDown: case Action::Mute: s.names = {"볼륨", "소리", "음량", "사운드"}; break;
+        case Action::Unmute: s.names = {"볼륨", "소리", "음량", "사운드", "음소거"}; break;
+        case Action::BrightnessSet: case Action::BrightnessUp: case Action::BrightnessDown: s.names = {"밝기", "화면 밝기"}; s.shared = {"화면"}; break;
+        case Action::MediaToggle: s.names = {"음악", "노래", "영상", "동영상", "곡"}; break;
+        case Action::MediaNext: s.names = {"다음 곡", "다음 노래", "다음"}; s.shared = {"곡", "노래", "음악", "영상", "트랙"}; break;
+        case Action::MediaPrev: s.names = {"이전 곡", "이전 노래", "이전", "전 곡"}; s.shared = {"곡", "노래", "음악", "영상", "트랙"}; break;
+        case Action::Launch: s.shared = {"앱", "어플", "프로그램"}; for (size_t p = 0; p <= target.size();) { const size_t q = (std::min)(target.find('>', p), target.size()); add(target.substr(p, q - p)); p = q + 1; } break;  // "디스코드 > Discord"의 두 이름
+        case Action::Focus: case Action::WindowMin: case Action::WindowMax: case Action::WindowRestore: s.shared = {"창", "화면"}; add(target); add(target, "창"); break;
+        case Action::OpenFile: s.shared = {"파일", "문서"}; add(target); if (const size_t dot = target.rfind('.'); dot != std::string::npos) add(target.substr(0, dot)); break;
+        case Action::OpenFolder: s.shared = {"폴더"}; add(target); add(target, "폴더"); break;
+        case Action::OpenUrl: s.shared = {"사이트", "홈페이지", "페이지", "창", "탭"}; for (const Site& x : kSites()) if (std::string(x.url) == target || std::string(x.url) == target + "/") for (const char* w : x.words) add(w); break;
+        default: add(target);
     }
-    return false;
+    std::istringstream ss(who); for (std::string w; ss >> w;) s.shared.push_back(squash(w));  // 캐릭터를 부르는 말
+    return s;
 }
-// 그 동작을 하지 말라는 말인가. 시키는 말의 줄기로 본다. target: 그 동작의 대상(빈칸 없앤 꼴)
-inline bool dropped(Action a, const std::string& input, const std::string& target = {}) {
-    const auto one = [&](const std::vector<std::string>& verbs) { return dropped(input, verbs) || (!target.empty() && droppedFor(input, verbs, target)); };
+// 그 동작을 하지 말라는 말인가. 시키는 말의 줄기로 본다. target: 그 동작의 대상(빈칸 없앤 꼴), who: 지금 캐릭터의 이름
+inline bool dropped(Action a, const std::string& input, const std::string& target = {}, const std::string& who = {}, Heard* heard = nullptr) {
+    const auto one = [&](const std::vector<std::string>& verbs) { return dropped(input, verbs, subjectOf(a, target, who), heard); };
     static const std::vector<std::string> up = {"올려", "올리", "올릴", "올린", "올렸", "키워", "키우", "키울", "키운", "높여", "높이", "높일", "크게"}, down = {"내려", "내리", "내릴", "내린", "줄여", "줄이", "줄일", "줄인", "낮춰", "낮추", "낮출", "낮춘", "작게"},
         turn = {"넘겨", "넘기", "넘길", "넘어가", "넘어갈", "돌려", "돌리", "돌릴", "돌아가", "돌아갈", "틀어", "틀", "트는", "바꿔", "바꾸", "바꿀", "재생", "건너뛰", "건너뛸", "으로 가", "가도", "갈 "};
     const auto with = [](std::vector<std::string> v, const std::vector<std::string>& more) { v.insert(v.end(), more.begin(), more.end()); return v; };
     switch (a) {
-        case Action::VolumeUp: return dropped(input, up);
-        case Action::BrightnessUp: return dropped(input, with(up, {"밝게"}));
-        case Action::VolumeDown: return dropped(input, down);
-        case Action::BrightnessDown: return dropped(input, with(down, {"어둡게"}));
-        case Action::VolumeSet: case Action::BrightnessSet: return dropped(input, with(with(up, down), {"맞춰", "맞추", "맞출", "맞춘", "바꿔", "바꾸", "바꿀", "설정", "조절", "으로 하", "으로 할", "으로 해", "으로 안"}));
-        case Action::Mute: return dropped(input, {"꺼", "끄", "끌", "음소거", "무음"});
-        case Action::Unmute: return dropped(input, {"켜", "켤", "켠", "풀어", "풀", "푸는", "해제"});
-        case Action::MediaToggle: return dropped(input, {"재생", "멈춰", "멈추", "멈출", "정지", "틀어", "틀", "트는", "꺼", "끄", "끌", "켜", "켤"});
-        case Action::MediaNext: case Action::MediaPrev: return dropped(input, turn);
+        case Action::VolumeUp: return one(up);
+        case Action::BrightnessUp: return one(with(up, {"밝게"}));
+        case Action::VolumeDown: return one(down);
+        case Action::BrightnessDown: return one(with(down, {"어둡게"}));
+        case Action::VolumeSet: case Action::BrightnessSet: return one(with(with(up, down), {"맞춰", "맞추", "맞출", "맞춘", "바꿔", "바꾸", "바꿀", "설정", "조절", "으로 하", "으로 할", "으로 해", "으로 안"}));
+        case Action::Mute: return one({"꺼", "끄", "끌", "음소거", "무음"});
+        case Action::Unmute: return one({"켜", "켤", "켠", "풀어", "풀", "푸는", "해제"});
+        case Action::MediaToggle: return one({"재생", "멈춰", "멈추", "멈출", "정지", "틀어", "틀", "트는", "꺼", "끄", "끌", "켜", "켤"});
+        case Action::MediaNext: case Action::MediaPrev: return one(turn);
         case Action::WindowMin: return one({"최소화", "내려", "내리", "내릴", "숨겨", "숨기", "숨길", "줄여", "줄이", "줄일"});
         case Action::WindowMax: return one({"최대화", "전체화면", "전체 화면", "키워", "키우", "키울", "크게", "채워", "채우", "채울"});
         case Action::WindowRestore: return one({"원래 크기", "원래크기", "복원", "돌려", "돌리", "돌릴", "줄여", "줄이", "줄일"});
@@ -760,7 +857,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ty
         const bool same = hasActionWord(a, no) || (a == Action::OpenUrl ? urlIn(words, before) : !w.empty() && targetIn(w, no));
         if (!rest.empty() && !same) return originOf(a, words, rest, who);
     }
-    if (a == Action::OpenUrl) return urlIn(words, typed) && asksToOpen(typed, urlOf(words), who) && !dropped(a, withoutUrls(typed, {}, true)) ? Origin::User : Origin::Model;
+    if (a == Action::OpenUrl) return urlIn(words, typed) && asksToOpen(typed, urlOf(words), who) && !dropped(a, withoutUrls(typed, {}, true), urlOf(words), who) ? Origin::User : Origin::Model;
     if (docAction(a)) return Origin::User;  // dotOrigin 과 같다
     const std::string input = a == Action::Search || a == Action::Read || a == Action::RemindAdd ? typed : withoutUrls(typed, {}, true);  // 주소 속의 글자는 대상도 시키는 말도 아니다
     const std::string w = asTyped(a, squash(words)), in = squash(input);
@@ -773,9 +870,10 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ty
     const ActionRow& row = actionRow(a);
     if (onlyTells(a)) return requestForm(a, input) ? Origin::User : Origin::Model;
     if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
-    if (!*row.words) return asksToRun(input) && !dropped(a, input, w) ? Origin::User : Origin::Model;
-    if (negated(in) || endNegated(input) || dropped(a, input, w)) return Origin::Model;
-    if (lightAction(a) && hasActionWord(a, in) && !refuses(input)) return Origin::User;
+    if (!*row.words) return asksToRun(input) && !dropped(a, input, a == Action::Launch ? squash(words) : w, who) ? Origin::User : Origin::Model;
+    Heard heard; heard.rest = input;
+    if (negated(in) || endNegated(input) || dropped(a, input, w, who, &heard)) return Origin::Model;
+    if (lightAction(a) && hasActionWord(a, in) && !refuses(heard.rest)) return Origin::User;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
 }
 
