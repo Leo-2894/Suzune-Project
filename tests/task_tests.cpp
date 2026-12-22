@@ -387,6 +387,9 @@ int main() {
                     const bool ok = originOf(f.a, f.words, s) == Origin::User; if (!ok) std::printf("  열 말: %s\n", s.c_str()); CHECK(ok);
                 }
             }
+            for (const char* s : {"계산기는 안 켜도 돼 메모장 켜 줘", "계산기는 안 켜 줘도 돼. 메모장 켜 줘", "계산기 켤 필요 없어, 그냥 메모장 켜 줄래?", "계산기 안 켜 주면 좋겠어 대신 메모장 앱 켜 줘"}) CHECK(originOf(Action::Launch, "계산기", s) == Origin::Model && originOf(Action::Launch, "메모장", s) == Origin::User);  // 하지 말라고 한 쪽을 제안했다
+            for (const char* s : {"계산기 안 켜도 된다고 했는데 켜 줘", "계산기 안 켜도 돼 아니다 켜 줘", "계산기 안 켜도 된다고 했는데 급해졌어 다시 켜 줘"}) CHECK(originOf(Action::Launch, "계산기", s) == Origin::User);
+            CHECK(originOf(Action::WindowMin, "크롬", "크롬 창은 안 내려도 돼 엑셀 창 내려 줘") == Origin::Model && originOf(Action::WindowMin, "엑셀", "크롬 창은 안 내려도 돼 엑셀 창 내려 줘") == Origin::User);
             CHECK(originOf(Action::Launch, "계산기", "계산기가 안 켜져 있으면 켜 줘") == Origin::User && originOf(Action::Launch, "계산기", "계산기가 안 켜지네 다시 켜 줘") == Origin::User && originOf(Action::OpenFile, "안 쓰는 것.txt", "안 쓰는 것.txt 열어 줘") == Origin::User);
             CHECK(!asksToRun("줄래") && !asksToRun("크롬 줄 수 있어?") && !asksToRun("그 앱 이름이 뭐였는지 말해 줄래"));  // 끝말만으로는 부탁이 아니다
         }

@@ -696,8 +696,35 @@ inline bool lightAction(Action a) {
                            Action::MediaToggle, Action::MediaNext, Action::MediaPrev, Action::WindowMin, Action::WindowMax, Action::WindowRestore}) if (a == x) return true;
     return false;
 }
-// 그 동작을 하지 말라는 말인가. 시키는 말의 줄기로 본다
-inline bool dropped(Action a, const std::string& input) {
+// target 을 하지 말라고 하고 다른 것을 부탁한 말인가("계산기는 안 켜도 돼 메모장 켜 줘"의 계산기). "안 켜도 된다고 했는데 다시 켜 줘"는 같은 것을 다시 부탁한 말이다
+// shortcut: 뒤의 시키는 말 바로 앞이 이름인지는 말끝으로 짐작한다. 이름으로 잘못 보면 묻는 쪽이다
+inline bool droppedFor(const std::string& input, const std::vector<std::string>& verbs, const std::string& target) {
+    std::vector<std::string> w(1);
+    for (const char c : input) if (std::string(" \t\r\n.,!?~\"'").find(c) == std::string::npos) w.back() += c; else if (!w.back().empty()) w.emplace_back();
+    if (w.back().empty()) w.pop_back();
+    std::string name; for (const char c : target) if (std::string(".,!?~\"'").find(c) == std::string::npos) name += c;
+    size_t at = w.size();
+    for (size_t i = w.size(); i-- > 0 && at == w.size();) { std::string s; for (size_t k = i; k < w.size() && s.size() < w[i].size() + name.size(); ++k) s += squash(w[k]); if (const size_t p = s.find(name); p != std::string::npos && p < squash(w[i]).size()) at = i; }
+    std::string left;
+    for (size_t m = at; m < w.size(); ++m) {
+        left += w[m] + " ";
+        if (!dropped(left, verbs)) continue;
+        for (size_t v = m + 1; v < w.size(); ++v) {
+            size_t p = std::string::npos; for (const std::string& k : verbs) p = (std::min)(p, w[v].find(k));
+            if (p == std::string::npos) continue;
+            std::string thing = w[v].substr(0, p);
+            for (size_t k = v; thing.empty() && k-- > m + 1;) { bool skip = false; for (const char* x : {"다시", "좀", "빨리", "얼른", "바로", "그냥", "지금", "이제", "한번", "앱", "창", "창을", "창도", "파일", "파일을", "폴더", "폴더를", "앞으로", "안", "못"}) skip = skip || w[k] == x; if (!skip) thing = w[k]; }
+            if (thing.empty() || thing == "안" || thing == "못") return false;
+            for (const char* x : {"어", "아", "데", "고", "까", "서", "면", "돼", "요", "야", "니", "네", "해", "다", "지만", "미안", "대신", "없이"}) if (endsWith(thing, x)) return false;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+// 그 동작을 하지 말라는 말인가. 시키는 말의 줄기로 본다. target: 그 동작의 대상(빈칸 없앤 꼴)
+inline bool dropped(Action a, const std::string& input, const std::string& target = {}) {
+    const auto one = [&](const std::vector<std::string>& verbs) { return dropped(input, verbs) || (!target.empty() && droppedFor(input, verbs, target)); };
     static const std::vector<std::string> up = {"올려", "올리", "올릴", "올린", "올렸", "키워", "키우", "키울", "키운", "높여", "높이", "높일", "크게"}, down = {"내려", "내리", "내릴", "내린", "줄여", "줄이", "줄일", "줄인", "낮춰", "낮추", "낮출", "낮춘", "작게"},
         turn = {"넘겨", "넘기", "넘길", "넘어가", "넘어갈", "돌려", "돌리", "돌릴", "돌아가", "돌아갈", "틀어", "틀", "트는", "바꿔", "바꾸", "바꿀", "재생", "건너뛰", "건너뛸", "으로 가", "가도", "갈 "};
     const auto with = [](std::vector<std::string> v, const std::vector<std::string>& more) { v.insert(v.end(), more.begin(), more.end()); return v; };
@@ -711,10 +738,10 @@ inline bool dropped(Action a, const std::string& input) {
         case Action::Unmute: return dropped(input, {"켜", "켤", "켠", "풀어", "풀", "푸는", "해제"});
         case Action::MediaToggle: return dropped(input, {"재생", "멈춰", "멈추", "멈출", "정지", "틀어", "틀", "트는", "꺼", "끄", "끌", "켜", "켤"});
         case Action::MediaNext: case Action::MediaPrev: return dropped(input, turn);
-        case Action::WindowMin: return dropped(input, {"최소화", "내려", "내리", "내릴", "숨겨", "숨기", "숨길", "줄여", "줄이", "줄일"});
-        case Action::WindowMax: return dropped(input, {"최대화", "전체화면", "전체 화면", "키워", "키우", "키울", "크게", "채워", "채우", "채울"});
-        case Action::WindowRestore: return dropped(input, {"원래 크기", "원래크기", "복원", "돌려", "돌리", "돌릴", "줄여", "줄이", "줄일"});
-        case Action::Launch: case Action::Focus: case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: return dropped(input, {"켜", "켤", "열", "여는", "띄워", "띄우", "띄울", "실행", "가져와", "가져오", "가져올", "전환", "넘어가"});  // R1-5, 사용자 결정 7933216717
+        case Action::WindowMin: return one({"최소화", "내려", "내리", "내릴", "숨겨", "숨기", "숨길", "줄여", "줄이", "줄일"});
+        case Action::WindowMax: return one({"최대화", "전체화면", "전체 화면", "키워", "키우", "키울", "크게", "채워", "채우", "채울"});
+        case Action::WindowRestore: return one({"원래 크기", "원래크기", "복원", "돌려", "돌리", "돌릴", "줄여", "줄이", "줄일"});
+        case Action::Launch: case Action::Focus: case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: return one({"켜", "켤", "열", "여는", "띄워", "띄우", "띄울", "실행", "가져와", "가져오", "가져올", "전환", "넘어가"});  // R1-5, 사용자 결정 7933216717
         default: return false;
     }
 }
@@ -746,8 +773,8 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ty
     const ActionRow& row = actionRow(a);
     if (onlyTells(a)) return requestForm(a, input) ? Origin::User : Origin::Model;
     if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
-    if (!*row.words) return asksToRun(input) && !dropped(a, input) ? Origin::User : Origin::Model;
-    if (negated(in) || endNegated(input) || dropped(a, input)) return Origin::Model;
+    if (!*row.words) return asksToRun(input) && !dropped(a, input, w) ? Origin::User : Origin::Model;
+    if (negated(in) || endNegated(input) || dropped(a, input, w)) return Origin::Model;
     if (lightAction(a) && hasActionWord(a, in) && !refuses(input)) return Origin::User;
     return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
 }
