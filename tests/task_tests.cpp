@@ -352,6 +352,21 @@ int main() {
             CHECK(originOf(Action::Launch, has(s, "크롬") ? "크롬" : "메모장", s) == Origin::Model);
         }
         CHECK(asksToRun("안방 크롬 열어") && asksToRun("안내 창 켜"));  // 낱말 속 "안"은 부정이 아니다
+        {   // 사용자 결정 7932154794(#155): "줄래·줄 수 있어" 끝말도 "켜 줘"와 같다. 부정은 그대로 묻는다
+            struct Row { Action a; const char* words; std::vector<const char*> yes, no; };
+            const std::vector<Row> rows = {
+                {Action::Launch, "계산기", {"계산기 켜 줄래?", "계산기 켜줄래요", "계산기 켜 줄 수 있어?", "계산기 켜줄수있어요!", "계산기 켜 줄 수 있니", "계산기 실행해 줄 수 있을까요?", "계산기 켜 줄 수 있을까~", "계산기 켜 줄 수 있나요."},
+                 {"계산기 안 켜 줄래", "계산기 못 켜 줄래?", "계산기 켜 줄 수 없어", "계산기 켜 줄 수 없니?", "계산기 켜지 마", "계산기 켜지 말아 줄래", "계산기 켜지 말아 줄 수 있어?", "계산기 켜 줄 수 있었어", "계산기 켤 줄 알아?"}},
+                {Action::Focus, "크롬", {"크롬 창 앞으로 가져와 줄래", "크롬 창 앞으로 가져와 줄 수 있니?"}, {"크롬 창 앞으로 안 가져와 줄래", "크롬 창 앞으로 가져오지 마"}},
+                {Action::OpenFolder, "다운로드", {"다운로드 폴더 열어 줄 수 있을까요", "다운로드 폴더 열어줄래?"}, {"다운로드 폴더 못 열어 줄래", "다운로드 폴더 열어 줄 수 없어"}},
+                {Action::OpenFile, "보고서.txt", {"보고서.txt 열어 줄 수 있어?", "보고서.txt 열어 줄래요"}, {"보고서.txt 안 열어 줄래?", "보고서.txt 열지 말아 줄래"}},
+                {Action::OpenUrl, "https://www.naver.com/", {"네이버 열어 줄 수 있어?", "네이버 열어 줄래", "네이버 켜 줄 수 있을까요?"}, {"네이버 안 열어 줄래", "네이버 열어 줄 수 없니", "네이버 열지 마"}}};
+            for (const Row& r : rows) {
+                for (const char* s : r.yes) { const bool ok = originOf(r.a, r.words, s) == Origin::User; if (!ok) std::printf("  줄래 긍정: %s\n", s); CHECK(ok); }
+                for (const char* s : r.no) { const bool ok = originOf(r.a, r.words, s) == Origin::Model; if (!ok) std::printf("  줄래 부정: %s\n", s); CHECK(ok); }
+            }
+            CHECK(!asksToRun("줄래") && !asksToRun("크롬 줄 수 있어?") && !asksToRun("그 앱 이름이 뭐였는지 말해 줄래"));  // 끝말만으로는 부탁이 아니다
+        }
         // #155 §3-1: 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다. 같은 일이나 같은 대상, 뒤에 붙인 거절은 그대로 부정이다
         for (const char* s : {"그건 하지 마. 크롬 열어 줘", "그건 하지 마 크롬 열어 줘", "그건 하지 마, 크롬 열어 줘", "아니 됐어. 크롬 열어 줘"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::User);
         for (const char* s : {"크롬 열지 마. 크롬 말이야, 그거 열어", "크롬 열어 줘. 아니다 열지 마", "크롬 열어 줘. 하지 마", "그건 하지 마. 크롬 무거워"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::Model);

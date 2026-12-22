@@ -262,10 +262,18 @@ inline bool endNegated(const std::string& raw) {
 // 사용자 입력이 실행해 달라는 말인가(실행·전환을 부탁하는 낱말이 있다). 앱 이름만 나온 잡담은 부탁이 아니다(PR #122 판정 참고 1).
 // `.` 명령은 앱이 먼저 판별해 propose 의 dot 으로 넘긴다(#131 §1-1). 여기서 `.`으로 시작하는 글을 따로 보지 않는다("...크롬 열어"는 대화다).
 // shortcut: 낱말 목록이라 돌려 말한 부탁("크롬 좀 볼까")은 모델 제안이 되어 승인을 묻는다. 안전한 쪽으로 틀린다. PC-11 결과를 보고 늘린다.
+inline bool endsWith(const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; }
+// 사용자 결정 7932154794(#155): 부탁 낱말 뒤의 이 끝말은 "켜 줘"와 같다. 할 수 있는지 물은 말도 부탁이다. 빈칸 없앤 꼴, 긴 것부터
+inline const std::vector<std::string>& askTails() {
+    static const std::vector<std::string> t = {"줄수있을까요", "줄수있을까", "줄수있나요", "줄수있어요", "줄수있어", "줄수있니", "줄래요", "줄래"};
+    return t;
+}
+
 inline bool asksToRun(const std::string& input) {
     std::string in = squash(input);
     while (!in.empty() && (in.back() == '.' || in.back() == '!' || in.back() == '?' || in.back() == '~')) in.pop_back();
     if (negated(in) || endNegated(input)) return false;
+    for (const std::string& t : askTails()) if (in.size() > t.size() && endsWith(in, t)) { in.resize(in.size() - t.size()); break; }  // "켜 줄래" → "켜"
     for (const char* k : {"열어줘", "열어봐", "열어라", "열어주", "켜줘", "켜봐", "켜라", "켜주", "실행해", "실행시켜", "실행좀", "실행부탁", "띄워", "가져와", "앞으로와", "전환해", "전환좀", "넘어가줘",
                           "open", "launch", "switchto", "bringup"})
         if (in.find(k) != std::string::npos) return true;
@@ -281,7 +289,6 @@ inline bool asksToRun(const std::string& input) {
 // shortcut: 웹 검색은 모델이 검색어를 다듬으므로 입력의 검색 낱말로 본다. 목록 밖 표현은 모델 제안이 되어 승인을 묻는다.
 // #131 §3: `.` 없는 부탁은 대상 글이 입력에 있고(파일 정리의 "a > b"는 양쪽 모두), 동작 낱말(ActionRow::words)이 입력에 있어야 직접 시킴이다.
 // 대상 값이 없는 동작(볼륨 올리기·음소거·다음 곡 등)은 동작 낱말만 보면 된다. 낱말 목록은 docs/operations/pc-control.md 에 적는다.
-inline bool endsWith(const std::string& s, const std::string& t) { return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0; }
 
 // 동작 낱말(ActionRow::words) 하나가 squash 한 입력에 있는가
 inline bool hasActionWord(Action a, const std::string& in) {
@@ -510,7 +517,7 @@ inline bool asksToOpen(const std::string& input, const std::string& url, const s
     auto ends = [&](const std::string& verb, const std::vector<std::string>& rest) { return endsWith(in, verb) && madeOf(in.substr(0, in.size() - verb.size()), rest); };
     if (!asked) for (const char* k : {"열어", "켜", "틀어", "띄워", "실행", "open"}) if (ends(k, open)) return true;  // "이거 열어?"는 묻는 말이다
     for (const std::string stem : {"열어", "켜", "틀어", "띄워", "실행해", "실행시켜", "재생해", "재생시켜", "들려", "보여", "접속해", "들어가"})
-        for (const std::string t : {"줘", "줘요", "주세요", "주라", "줄래", "줄래요", "주실래요", "봐줘", "봐", "봐요", "라"})
+        for (const std::string t : {"줘", "줘요", "주세요", "주라", "줄래", "줄래요", "주실래요", "봐줘", "봐", "봐요", "라", "줄수있어", "줄수있어요", "줄수있니", "줄수있을까", "줄수있을까요", "줄수있나요"})
             if (!(asked && (t == "봐" || t == "봐요" || t == "라")) && ends(stem + t, stem == "들려" || stem == "보여" ? show : open)) return true;
     return false;
 }
