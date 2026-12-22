@@ -1037,18 +1037,36 @@ inline bool asksAt(Action a, const std::vector<std::string>& w, size_t i) {
     return !oneOf(w[i], {"실행", "전환"}) && requestForm(a, w[i].substr(w[i].size() - (std::min)(w[i].size(), size_t{6})));  // 끝의 두 글자만 본다: "안 띄워도 괜찮아"의 "띄워도"는 부탁이 아니다
 }
 inline std::vector<std::string> wordsOf(const std::string& s) { std::istringstream ss(s); return {std::istream_iterator<std::string>(ss), {}}; }
+// 청유·다짐·바람·물음의 말끝인가("노래 듣자", "가계부 쓸게", "보고 싶어"). w 의 i 번째 낱말에서 끝난다. "문자 취소해 줘"의 "문자"는 이름이라, 이름과 같은 "사자·적자·이자·배우자"는 넣지 않는다
+// shortcut: "-자"는 말끝 목록이라 드문 동사는 모른다. 모르면 전처럼 바로 한다
+inline bool settled(const std::vector<std::string>& w, size_t i) {
+    std::string x = w[i]; if (x.size() > 6 && endsWith(x, "요")) x.resize(x.size() - 3);
+    const int k = lastSyllable(x.substr(0, x.size() - (std::min)(x.size(), size_t{3}))), coda = k < 0 ? 0 : k % 28;  // 8: ㄹ
+    if (endsOne(x, {"거야", "거예", "거에", "야지", "야겠다", "야겠어", "싶어", "싶다", "좋겠어", "좋겠다"}) || (i > 0 && endsWith(w[i - 1], "야") && oneOf(x, {"돼", "해"}))) return true;
+    if (coda == 8 && endsOne(x, {"게", "께", "래", "까"})) return !endsOne(x, {"빨래", "달래", "갈래", "술래", "몰래", "털게"});
+    if (x.size() > 6 && endsWith(x, "시다") && lastSyllable(x.substr(0, x.size() - 6)) % 28 == 17) return true;  // "봅시다"
+    if (!endsWith(x, "자") || x == "낱자") return false;
+    if (!(coda == 0 || coda == 1 || coda == 4 || coda == 8 || coda == 16 || coda == 17 || coda == 19 || coda == 21)) return true;  // "듣자·읽자·닫자·찾자·넣자": 이런 받침 뒤의 "자"는 이름에 없다
+    static const std::regex verb("(?:하|르|쓰|끄|뜨|으|누|루|짜|켜|펴|빼|떼|깨|쉬|뛰|꾸|두|키|먹|찍|막|밀|열|놀|틀|풀|걸|들|뽑|잡|줍|눕|씻|벗|웃|짓|긋|잇|(?:넘|남|옮|숨|즐|당|맡|챙|매)기|(?:그|돌|올|내|버|때|살|늘|알|말|울|날|달|드|걸|빌|다)리|"
+        "(?:지|외|비|띄|채|세|치|태|깨|피|싸|키)우|(?:맞|낮|늦|멈|감|갖|춤)추|(?:보|꺼|끝|빼)내|(?:고|합|마|펼)치|(?:줄|붙|높|모|끓|섞|녹)이|마시|(?:던|만)지|(?:만|어|끝|떠)나|(?:해|어|아|나|려|와|워|내|겨|켜|춰|꿔|러|라|써|봐|펴|빼|꺼)(?:보|주|놓|가|오))자$");
+    return std::regex_search((i > 0 && oneOf(x, {"보자", "주자", "놓자", "가자", "오자"}) ? w[i - 1] : "") + x, verb) || oneOf(x, {"보자", "가자", "접자", "달자", "담자", "참자", "다듬자", "뒤집자", "개자"});
+}
 // 여는 말과 사이에 다른 부탁이 낀 거둔 말인가("○○ 켜고 창 크게 해 줘 아 취소"). text 는 opening 이 바꾼 글이다. 부탁이 끝난 자리마다 그 뒤의 말을 "○○ 켜 줘" 바로 뒤에 붙여 dropped 로 본다. "열고 예약 취소해 줘"의 "예약"은 부탁의 끝이 아니다
 inline bool droppedLater(const std::string& text, const std::string& name, Action a, const std::function<bool(const std::string&)>& no) {
     const std::vector<std::string> w = wordsOf(spaced(text)); size_t open = 0; int left = 8;  // left: 글 전체로 다시 보는 횟수. 뒤의 거둔 말부터 보므로, 그 뒤에 다시 시켰으면 앞의 것도 거둔 말이 아니다
     while (open < w.size() && w[open] != "켜") ++open;
     for (size_t i = w.size(); i-- > open + 2 && left > 0;) {
         const std::string& x = w[i - 1]; const bool cry = oneOf(w[i], {"아", "앗", "아니", "근데"});  // "아니야"는 넣지 않는다: "별일 아니야"
-        const bool told = endsOne(x, {"러", "려", "써", "둬", "놔", "꿔", "춰", "겨", "보자", "꾸자", "쓰자", "보내"}) || (endsOne(x, {"어", "아"}) && lastSyllable(x.substr(0, x.size() - 3)) % 28 > 0 && !endsOne(x, {"영어", "언어", "단어", "국어", "본어"}));  // "만들어", "눌러"
-        if (!cry && !told && !asksAt(a, w, i - 1)) continue;
+        const bool told = settled(w, i - 1) || endsOne(x, {"눌러", "불러", "려", "써", "둬", "놔", "꿔", "춰", "겨", "보내"}) || (endsOne(x, {"어", "아"}) && lastSyllable(x.substr(0, x.size() - 3)) % 28 > 0 && !endsOne(x, {"영어", "언어", "단어", "국어", "본어"}));  // "만들어", "눌러"
+        const bool nay = oneOf(x, {"아니야", "아니다", "아냐", "아뇨", "아니요"}) && !oneOf(w[i - 2], {"거", "건", "것", "게", "일", "별일", "큰일", "문제"});  // "메일 확인 아니야 그냥 둬"의 "그냥 둬"는 메일을 두라는 말이 아니다. "급한 거 아니야 괜찮아"는 거둔 말이 아니다
+        if (!cry && !nay && !told && !asksAt(a, w, i - 1)) continue;
+        const std::string next = i + 1 < w.size() ? w[i + 1] : ""; const auto asks = [](const std::string& y) { return oneOf(y, {"되는", "되는지", "있는지"}); };
+        if (oneOf(w[i], {"줘", "줘요", "줘라", "주세요", "줄래", "줄래요"}) || (w[i].rfind("취소", 0) == 0 && (endsOne(w[i], {"하는", "한", "된", "할", "는지"}) || oneOf(next, {"단추", "버튼", "키", "메뉴", "내역", "목록", "수수료"}))) || asks(next) || (i + 2 < w.size() && asks(w[i + 2]))) continue;  // "해 줘"는 "줘"까지가 한 부탁이다. "취소 단추 눌러 줘", "안 해도 되는 거 지워 줘"는 거둔 말이 아니다
         std::string rest = name + " 켜 줘"; size_t k = i;
-        for (; k < w.size() && rest.size() < 160 && (k == i || w[k] != "켜"); ++k) rest += " " + w[k];
+        const auto word = [&](size_t j) { return nay && j < i + 2 && oneOf(w[j], {"둬", "두자", "둘래"}) && (j == i || oneOf(w[i], {"그냥", "그대로"})) ? std::string("놔둬") : w[j]; };  // "아니야 그냥 둬"
+        for (; k < w.size() && rest.size() < 160 && (k == i || w[k] != "켜"); ++k) rest += " " + word(k);
         if (!no(rest)) continue;
-        for (; k < w.size(); ++k) rest += " " + w[k];
+        for (; k < w.size(); ++k) rest += " " + word(k);
         if (--left; no(rest)) return true;
     }
     return false;
