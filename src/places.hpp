@@ -347,6 +347,12 @@ inline std::string wordInside(const std::string& body, const std::optional<Calle
     return std::regex_replace(dot::trim(s), order, "");
 }
 inline std::string wordInside(const std::string& body) { const auto c = siteIn(body); return c ? wordInside(body, c) : std::string(); }
+// 모델이 "… 위조 방지"의 뒷말을 빼고 막는 말만 적었으면 사용자가 한 말(own)로 되돌린다: 말없이 막지 않고 묻는다. 앞에 붙은 딴말은 되돌리지 않는다. 갈림이 아니면 빈 글
+inline std::string whole(const std::string& word, const std::string& own) {
+    const size_t at = word.empty() ? std::string::npos : own.find(word);
+    if (at == std::string::npos || own.size() - at > kMaxWord || !kindOf(own.substr(at)).split) return {};
+    return own.substr(at);
+}
 
 // 한 부탁에서 함께 부른 아는 사이트들(나온 차례). "○○에서"나 "○○랑·과·," 꼴만 센다: "네이버에서 쿠팡 검색해 줘"의 쿠팡은 찾을 말이다
 inline std::vector<std::string> sitesIn(std::string body) {
@@ -772,7 +778,7 @@ inline Screen screen(const std::string& name, const std::string& words, const st
     const bool sure = form && !no && wordsIn(r.q.word, input) && !(before.size() && wordsIn(r.q.word, before)) && sitesIn(s).size() < 2;
     const Kind heard = kindOf(pc::withoutUrls(input, wrote));
     Kind term = kindOf(r.q.word, word);
-    if (const size_t at = own.find(r.q.word); site->name == kGoogle && heard.split && !term.name.empty() && !term.split && at != std::string::npos && own.size() - at <= kMaxWord) if (const Kind k = kindOf(own.substr(at)); k.split) { r.q.word = own.substr(at); term = k; }  // 모델이 "… 위조 방지"의 뒷말을 뺐다: 사용자가 한 말로 묻는다. 앞에 붙은 딴말은 보지 않는다
+    if (site->name == kGoogle && heard.split && !term.name.empty() && !term.split) if (const std::string w = whole(r.q.word, own); !w.empty()) { r.q.word = w; term = kindOf(w); }
     if (!heard.name.empty() && !heard.split) { if (!sure || !c || !searchInside(input)) return pass(); }
     else if (!term.name.empty() && !term.split) { r.kind = Screen::Never; return r; }  // 모델이 적은 말도 본다: 부탁의 말로 바꾸면서 "구글 뉴스"의 뉴스가 붙어도 풀리지 않는다
     r.split = site->name == kGoogle && (heard.split || term.split);

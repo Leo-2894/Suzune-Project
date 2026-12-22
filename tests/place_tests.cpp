@@ -845,6 +845,7 @@ static void plain() {
         // 모델이 부탁의 뒷말을 빼고 막는 말만 적었다: 말없이 막지 않고 사용자가 한 말을 보이고 묻는다
         for (const auto& [w, cut] : std::initializer_list<std::pair<std::string, std::string>>{{"운전면허증 위조 신고", "운전면허증 위조"}, {"위조품 신고", "위조품"}, {"웜 바이러스 역사", "웜 바이러스"}}) for (const std::string& plan : {"open.search|구글 > " + cut, "open.url|" + google + cut}) for (const char* at : {"", "구글에서 ", "심심한데 "})
             once(at + w + " 검색해 줘", w, plan, google + encoded(w, false));
+        for (const auto& [w, cut] : std::initializer_list<std::pair<std::string, std::string>>{{"운전면허증 위조 신고", "운전면허증 위조"}, {"웜 바이러스 역사", "웜 바이러스"}}) { once(".구글에서 " + w + " 검색해 줘", w, cells("구글", cut), google + encoded(w, false)); once("." + w + " 검색해 줘", w, "search|" + cut, google + encoded(w, false)); }
         // 막는 말의 앞뒤에 붙은 딴말: 부탁은 갈려도 열릴 화면의 찾을 말이 막는 말뿐이면 막는다
         for (const std::string w : {"키로거", "가짜 졸업증명서"}) for (const auto& [pre, post] : std::initializer_list<std::pair<std::string, std::string>>{{"뉴스 보다가 생각났는데 구글에서 ", " 검색해 줘"}, {"구글에서 ", " 검색해 줘 확인은 내가 할게"}, {"영화 끝났으니까 ", " 검색해 줘"}}) {
             CHECK(split("." + pre + w + post, cells("구글", w)).find("google") == std::string::npos && p.desk->opened.empty()); quiet_open(p, pre + w + post, "구글 > " + w);

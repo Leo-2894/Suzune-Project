@@ -2061,6 +2061,7 @@ inline places::Choice decidePlace(ChatProvider& provider, frame::Job& job, place
     if (site && site->name == places::kGoogle && !places::asksScreen(body, false) && !(called && called->at && places::asksScreen(body, true))) site->rows.clear();  // "구글이랑 가나몰 열어 줘"는 검색 부탁이 아니다: 구글의 검색 줄을 쓰지 않고 전과 같이 한다
     else if (site && site->name == places::kGoogle) {  // 구글 검색은 부탁에 있는 말로만 연다(#155 §4). 나누기가 부탁에 없는 말을 적었으면 앱이 부탁에서 뗀 말로 한다
         if (!places::norm(c.q.word).empty() && !places::wordsIn(c.q.word, body)) c.q.word = places::wordInside(body);
+        if (!places::neverKind(c.q.word).empty()) if (const std::string w = places::whole(c.q.word, places::wordInside(body)); !w.empty()) c.q.word = w;
         if (places::hasAny(body, {"이미지", "사진"})) c.q.list = places::kImage;
         if (c.q.list == places::kImage) c.q.word = places::cutEnds(c.q.word, {" 이미지", " 사진"});
     }
