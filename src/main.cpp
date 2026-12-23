@@ -36,6 +36,7 @@
 #include "shellopts.hpp"
 #include "guard.hpp"
 #include "overlay_window.hpp"
+#include "pcstate.hpp"
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
 #include "voiceinput.hpp"
@@ -603,6 +604,14 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 }
                 respond(s, 200, json, error.empty() ? std::string(R"({"ok":true})") : "{\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}");
             }
+        } else if (r.method == "POST" && r.path == "/api/character/reading") {  // 이름 읽는 법(Issue #162). 본문은 "표기\n가나". 다음 더빙부터 바뀐다
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else {
+                nameread::Name n;
+                const std::string error = characters::setReading(host.pick, host.userDir, r.body, n);
+                if (error.empty() && host.speech) host.speech->setName(n);
+                respond(s, 200, json, error.empty() ? "{\"ok\":true,\"write\":\"" + jsonEscape(n.joined(false, " ")) + "\",\"read\":\"" + jsonEscape(n.joined(true, " ")) + "\"}" : "{\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}");
+            }
         } else if (r.method == "POST" && r.path == "/api/voice/install") {  // 음성 설치(Issue #103). 본문은 status, start, cancel 중 하나. start 만 네트워크를 쓴다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (r.body != "status" && r.body != "start" && r.body != "cancel") respond(s, 400, json, R"({"ok":false,"error":"status, start, cancel 만 받아."})");
@@ -804,7 +813,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run" || a == "--state-eval-run" || a == "--name-ask-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -917,11 +926,12 @@ static int run(int argc, char** argv) {
         voicevox::Engine engine(c);
         const std::filesystem::path out = std::filesystem::u8path(evalOut);
         std::error_code ec; std::filesystem::create_directories(out, ec);
+        const nameread::Name reading = nameread::parseAnswer(evalExtra["reading"]);  // 앱처럼 합성 직전에 이름을 가나로 바꾼다(Issue #162)
         const auto parts = dubtext::tagged(text);
         if (parts.empty() || evalOut.empty()) { std::puts("입력 글이나 --eval-out 이 없어."); return 2; }
         for (size_t i = 0; i < parts.size(); ++i) {
             const voices::Params p = voices::params(evalExtra["voice"], evalExtra["preset"], evalExtra["tempo"], evalExtra["accent"], parts[i].emotion);
-            const SynthResult r = engine.speak(parts[i].text, p, [] { return false; });
+            const SynthResult r = engine.speak(nameread::replace(parts[i].text, reading), p, [] { return false; });
             if (r.err != SynthResult::Err::None) { std::puts(("실패: " + r.detail).c_str()); return 1; }
             std::ofstream(out / (std::to_wstring(i + 1) + L".wav"), std::ios::binary | std::ios::trunc) << r.wav;
             char line[128];
@@ -1033,6 +1043,8 @@ static int run(int argc, char** argv) {
             if (!p.ok()) { std::printf("인격 파일이 올바르지 않아.\n호출 0회\n"); return 2; }
             auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
             chatgpt::Provider one(auth, web, p, modelFn);
+            const nameread::Name reading = nameread::parseAnswer(evalExtra["reading"]);  // "표기 / 가나 / 보통 낱말"(Issue #162)
+            one.nameNote = [reading] { return nameread::translateNote(reading); };
             std::string text; unsigned n = 0;
             for (size_t pos = 0; pos < lines.size();) {
                 size_t e = lines.find('\n', pos); if (e == std::string::npos) e = lines.size();
@@ -1238,6 +1250,64 @@ static int run(int argc, char** argv) {
             if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
             std::printf("부탁 %u개, 맞음 %u개, 건너뜀 %u개\n호출 %u회\n", n, right, skipped, used());
             return 0;
+        }
+        if (evalMode == "--name-ask-run") {  // 개발용(Issue #162 VP-02): 캐릭터 이름 하나의 읽는 법을 앱 그대로의 지시로 한 번 묻는다. 결과는 --eval-out 에만
+            const ChatResult r = gpt.decide(nameread::kAsk, "캐릭터 이름: " + evalName + "\n\n[참고 글]\n" + evalWork);
+            const nameread::Name n = r.ok ? nameread::parseAnswer(r.text) : nameread::Name();
+            if (!put("답\t" + r.text + "\n설정\t" + (n.empty() ? std::string("failed") : nameread::line(n, "app")) + "\n")) { std::printf("결과 파일을 쓰지 못했어.\n호출 1회\n"); return 1; }
+            std::printf("%s\n호출 1회\n", n.empty() ? "쓸 답이 없음" : "채움"); return 0;
+        }
+        if (evalMode == "--state-eval-run") {  // 개발용(Issue #162 VP-04~06): 문장마다 새 대화로 앱 그대로의 요청(기억·작업·알림 형식, 못 하는 일 지시, 흉내 낸 PC 상태)을 한 번 보낸다
+            // 입력 한 줄 = "분류<TAB>문장<TAB>상태". 상태 = "cpu=12 mem=45:14.3:31.9 gpu=48 disk=C:120.5,D:800 bat=80". 값 대신 fail 은 읽지 못함, gpu·bat 의 none 은 없음, 상태가 비면 아직 재지 못함.
+            // 분류가 "이어서"면 앞 줄의 대화를 잇는다. 결과(답 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
+            std::string personaText, lines;
+            if (!slurp(evalExtra["persona"], personaText) || !slurp(evalInput, lines)) { std::printf("입력 파일을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const PersonaState p = parsePersona(personaText);
+            unsigned budget = 0; try { budget = static_cast<unsigned>(std::stoul(evalExtra["budget"])); } catch (...) {}
+            if (!p.ok() || budget < 1 || budget > 60) { std::printf("인격 파일·예산(--eval-budget 1~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
+            const auto parse = [](const std::string& text) {
+                pcstate::State s; if (text.empty()) return s;
+                using Bat = pcstate::Battery::State; using Gpu = overlay::PcSnapshot::Gpu;
+                s.pc.ready = true; s.pc.at = pcstate::clockNow(); s.when = pcstate::Clock::now(); s.pc.gpu = Gpu::ReadFail;
+                std::istringstream in(text); std::string w;
+                while (in >> w) {
+                    const size_t eq = w.find('='); if (eq == std::string::npos) continue;
+                    const std::string k = w.substr(0, eq), v = w.substr(eq + 1); const bool fail = v == "fail";
+                    if (k == "cpu" && !fail) s.pc.cpu = std::atoi(v.c_str());
+                    if (k == "mem" && !fail) sscanf_s(v.c_str(), "%d:%lf:%lf", &s.pc.ramPercent, &s.pc.ramUsedGb, &s.pc.ramTotalGb);
+                    if (k == "gpu" && !fail) { s.pc.gpu = v == "none" ? Gpu::NoSensor : Gpu::Ok; s.pc.gpuTemp = std::atoi(v.c_str()); }
+                    if (k == "bat") { s.battery.state = v == "none" ? Bat::None : fail ? Bat::Unread : Bat::Ok; s.battery.percent = std::atoi(v.c_str()); }
+                    if (k == "disk" && !fail) { std::istringstream d(v); std::string one; while (std::getline(d, one, ',')) if (one.size() > 2) s.disks.push_back({one.substr(0, 2), one.substr(2) == "fail" ? -1.0 : std::atof(one.c_str() + 2)}); }
+                }
+                return s;
+            };
+            const unsigned start = chatgpt::requestCounter().load();
+            const auto used = [&] { return chatgpt::requestCounter().load() - start; };
+            const auto cell = [](std::string s) { for (char& c : s) if (c == '\t' || c == '\n' || c == '\r') c = ' '; return s; };
+            std::string rows = "번호\t분류\t문장\t상태\t답\t작업 줄\t기억 줄\n", why; unsigned n = 0; pcstate::State now;
+            CommandContext ctx; ctx.tasks.use(std::make_shared<Dry>());
+            std::unique_ptr<chatgpt::Provider> one;
+            std::istringstream all(lines); std::string line;
+            while (std::getline(all, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+                if (a == std::string::npos || line[0] == '#') continue;
+                if (used() + 2 > budget) { why = "호출 상한"; break; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다
+                const std::string kind = line.substr(0, a), said = line.substr(a + 1, b == std::string::npos ? b : b - a - 1), state = b == std::string::npos ? std::string() : line.substr(b + 1);
+                now = parse(state);
+                if (kind != "이어서" || !one) {
+                    one = std::make_unique<chatgpt::Provider>(auth, web, p, [model] { return chatgpt::safeCode(model) ? model : std::string(); });
+                    one->memoryPrompt = [&ctx] { return ctx.memory.prompt() + "\n\n" + ctx.tasks.prompt() + "\n\n" + proactive::instruction(alarms::todayText(ctx.clock().now)); };  // 앱의 chatNotes 와 같다
+                    one->cannotNote = kCannotInstruction;
+                    one->pcState = [&now] { return pcstate::note(now, pcstate::Clock::now()); };
+                }
+                ChatResult r = one->reply(said); if (r.ok && r.scened) splitScene(r);
+                rows += std::to_string(++n) + "\t" + cell(kind) + "\t" + cell(said) + "\t" + cell(state) + "\t" + cell(r.ok ? r.text : "(실패) " + r.text) + "\t" + cell(r.taskName + " " + r.taskWords) + "\t" + cell(r.mem) + "\n";
+            }
+            rows += "# 모델 " + model + ", 호출 " + std::to_string(used()) + "회" + (why.empty() ? "" : ", 중단: " + why) + "\n";
+            if (!put(rows)) { std::printf("결과 파일을 쓰지 못했어.\n호출 %u회\n", used()); return 1; }
+            std::printf("%s 문장 %u개\n호출 %u회\n", why.empty() ? "성공" : ("중단: " + why).c_str(), n, used());
+            return why.empty() ? 0 : 1;
         }
         if (evalMode == "--talk-eval-run") {  // 개발용(Issue #126 범위 3 VO-14): 줄마다 새 대화에 지어낸 이전 대화를 넣고 앱 그대로의 말 걸기(talkReply)를 한 번 한다
             // 입력 한 줄 = "분류<TAB>사용자 말<TAB>캐릭터 답..."(쌍, 없어도 됨). 결과는 --eval-out 에 TSV(답 글 포함, 로컬 전용), 콘솔에는 숫자만.
@@ -1884,10 +1954,20 @@ static int run(int argc, char** argv) {
     };
     if (cloud) cloud->memoryPrompt = chatNotes;
     if (gpt) gpt->memoryPrompt = chatNotes;
+    if (cloud) cloud->cannotNote = kCannotInstruction;
+    if (gpt) gpt->cannotNote = kCannotInstruction;
     // 답변 언어(Issue #95): settings.txt 의 language= 줄. 요청마다 읽어서 파일을 고치면 다음 요청부터 바뀐다. 사용자 폴더가 없으면 비어 있어 한국어다.
     const auto languageSetting = [root] { return root.empty() ? std::string() : characters::readSetting(root / L"settings.txt", "language"); };
     if (cloud) cloud->language = languageSetting;
     if (gpt) gpt->language = languageSetting;
+    // PC 상태(Issue #162): 오버레이와 상관없이 5초마다 뒤에서 잰다. 모의 모드는 모델에 보내지 않으므로 재지 않는다.
+    const auto pcWatch = std::make_shared<pcstate::Watch>();
+    if (!mock) {
+        pcWatch->start();
+        const auto pcState = [pcWatch] { return pcWatch->note(); };
+        if (cloud) cloud->pcState = pcState;
+        if (gpt) gpt->pcState = pcState;
+    }
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 저장소 루트의 runtime/kokoro, 앱이 설치한 %LOCALAPPDATA%\Suzune\kokoro 순서다. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), places.repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
@@ -1904,7 +1984,16 @@ static int run(int argc, char** argv) {
         voicevox::Engine::Config engine;
         engine.dir = vvAt.dir.empty() ? vvAt.dir : std::filesystem::absolute(vvAt.dir, pathError);
         speech = std::make_shared<Speaker>(std::make_shared<kokoro::Kokoro>(voice), std::make_shared<voicevox::Engine>(engine));
-        speech->set({chosen.character.preset, chosen.character.tempo, chosen.character.voicevox, chosen.character.intonation});
+        speech->set({chosen.character.preset, chosen.character.tempo, chosen.character.voicevox, chosen.character.intonation, chosen.character.reading});
+        const auto nameNote = [speech] { return nameread::translateNote(speech->setting().name); };
+        if (cloud) cloud->nameNote = nameNote;
+        if (gpt) gpt->nameNote = nameNote;
+        // 읽는 법이 없는 캐릭터는 더빙이 켜져 있을 때 한 번만 묻는다. 연결될 때까지 뒤에서 기다리고, 대화와 더빙을 막지 않는다
+        if (!mock && characters::needsReading(chosen, host->userDir)) std::thread([speech, chosen, conn = host->conn, dir = host->userDir] {
+            while (!conn->ready()) Sleep(5000);
+            nameread::Name n;
+            if (characters::fillReading(chosen, dir, [&](const std::string& note, const std::string& input) { return conn->decide(note, input); }, n)) speech->setName(n);
+        }).detach();
     }
     host->speech = speech;  // 더빙이 꺼진 캐릭터도 목소리를 들어 볼 수 있다
     characters::attachVoice(*cmd, [&]() -> std::shared_ptr<Synth> { return speech; });
@@ -2016,7 +2105,7 @@ static int run(int argc, char** argv) {
         if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
         if (host->standby->svc) { host->standby->svc.reset(); std::printf("호출 대기: 앱 종료로 마이크 닫음\n"); std::fflush(stdout); }  // VO-06
         { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
-        if (speech) speech->shutdown(); const bool clean = statusOverlay.stop(); std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
+        if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
         std::printf("Suzune (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;

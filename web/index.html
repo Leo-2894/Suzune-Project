@@ -89,6 +89,13 @@
       <label>목소리 <select id="voice-preset"><option value="" disabled>기본 목소리</option><option value="female-high">여성 · 높음</option><option value="female-mid">여성 · 중간</option><option value="female-low">여성 · 낮음</option><option value="male-high">남성 · 높음</option><option value="male-mid">남성 · 중간</option><option value="male-low">남성 · 낮음</option></select></label>
       <div class="dialog-actions"><button id="voice-listen" type="button">들어 보기</button></div>
       <p id="voice-note" class="character-note" role="status" hidden></p>
+      <form id="reading-form" autocomplete="off">
+        <h3>이름 읽는 법</h3>
+        <label>일본어 표기 <input id="reading-write" maxlength="40" lang="ja" spellcheck="false" placeholder="春野 光"></label>
+        <label>읽는 법(가나) <input id="reading-read" maxlength="40" lang="ja" spellcheck="false" placeholder="ハルノ ヒカリ"></label>
+        <p id="reading-note" class="character-note" role="status"></p>
+        <div class="dialog-actions"><button id="reading-save" type="submit">읽는 법 저장</button></div>
+      </form>
       <details id="voice-credits" class="character-note" hidden><summary>목소리 크레딧과 약관</summary><ul id="voice-credit-list"></ul></details>
     </div>
     <form id="generate-form" class="generate-form" autocomplete="off">
@@ -112,6 +119,7 @@
     <h2 id="connection-title">연결</h2>
     <p class="character-note">대화를 보낼 공급자를 골라. 앱은 권장만 표시하고 대신 고르지 않아. 실패해도 다른 공급자로 바꾸지 않아.</p>
     <ul id="provider-list" class="character-list"></ul>
+    <p class="character-note">대화를 보낼 때마다 이 PC의 상태 수치(CPU·메모리 사용률, 그래픽카드 온도, 디스크마다 남은 용량, 배터리, 잰 시각)가 고른 모델 회사(ChatGPT는 OpenAI, Ollama Cloud는 Ollama)로 함께 나가. 프로그램 이름, 창 제목, 파일, PC 이름은 보내지 않아.</p>
     <div id="chatgpt-box" hidden>
       <p id="chatgpt-state" class="character-note"></p>
       <div class="dialog-actions"><button id="chatgpt-login" type="button">ChatGPT 로그인</button><button id="chatgpt-models" type="button">모델 목록 불러오기</button><button id="chatgpt-logout" type="button">연결 해제</button></div>

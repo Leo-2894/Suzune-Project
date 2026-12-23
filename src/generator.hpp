@@ -40,7 +40,7 @@ constexpr const char* kRetryHint = " 다시 해 보려면 작품명에 원어 �
 constexpr const char* kRealPerson = "버튜버가 아닌 실존 인물은 만들지 않아. 실제 사람을 흉내 내거나 사생활을 다루게 되기 때문이야. 작품 속 캐릭터나 버튜버를 넣어.";
 constexpr const char* kForeignSpeech = "원작이 일본어가 아니라 일본어 말투는 추정이야.";
 constexpr const char* kFields[7] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기"};
-constexpr const char* kSpeechFields[12] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기", "상징 표현", "말하는 태도", "억양", "일본어판"};
+constexpr const char* kSpeechFields[13] = {"1인칭", "호칭", "어미", "정중함", "말버릇", "성별", "목소리 높낮이", "말 빠르기", "상징 표현", "말하는 태도", "억양", "일본어판", "이름 읽는 법"};
 constexpr int kStyleFields = 5;  // 뒤의 것들은 목소리 특징(Issue #101·#113)과 상징 표현: 말투 목록·근거 수에 넣지 않는다
 // 목소리 특징에서 받는 낱말. key 는 설정 파일과 목소리 목록(characters::kVoices)의 이름이다
 struct VoiceWord { int field; const char* word; const char* key; };
@@ -50,6 +50,7 @@ constexpr VoiceWord kVoiceWords[] = {{5, "여성", "female"}, {5, "남성", "mal
 constexpr size_t kMaxSpeechChars = 40, kMaxSpeechSources = 10;
 constexpr int kAttitudeField = 9, kAccentField = 10;  // Issue #113: VOICEVOX 의 스타일과 억양 크기를 고른다
 constexpr int kJapaneseField = 11;  // Issue #119: 일본 작품이 아닐 때 일본어판(원작·더빙)이 있는지
+constexpr int kNameField = 12;  // Issue #162: 더빙이 자기 이름을 읽는 법("표기 / 가나 / 보통 낱말")
 constexpr int kPhraseField = 8;  // 상징 표현(Issue #109): 말투 근거 수와 작성 요청에 넣지 않고 앱이 dub 구역에 직접 붙인다
 constexpr size_t kMaxPhrases = 5, kMaxPhraseChars = 20, kMaxWhenChars = 30;
 
@@ -152,7 +153,7 @@ inline std::vector<Item> parseMemo(const std::string& raw, const char* const* fi
 // 낱말·어미 수준만 받는다: 따옴표는 벗기고, 40자를 넘거나 문장 부호가 있는 줄(대사 문장)은 버린다. 같은 항목은 합쳐 서로 다른 사이트를 센다.
 struct Trait { std::string value; std::vector<std::string> urls; };  // value 가 비어 있으면 모름
 struct Phrase { std::string text, when; std::vector<std::string> urls; std::string ko; };  // 캐릭터를 알아보게 하는 짧은 말, 쓰는 상황, 한국어 답에서 쓰는 표기
-struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo, attitude, accent, japanese; std::vector<Phrase> phrases; };
+struct Speech { std::vector<Item> items; size_t strong = 0, weak = 0; Trait gender, pitch, tempo, attitude, accent, japanese; std::vector<Phrase> phrases; nameread::Name reading; };
 inline bool hasKana(const std::string& s) {
     for (size_t i = 0; i + 1 < s.size(); ++i) if (static_cast<unsigned char>(s[i]) == 0xE3 && static_cast<unsigned char>(s[i + 1]) >= 0x81 && static_cast<unsigned char>(s[i + 1]) <= 0x83) return true;
     return false;
@@ -209,11 +210,12 @@ inline Speech parseSpeech(std::string raw) {
         lines += t + "\n";
     }
     Speech s;
-    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 12);
+    const std::vector<Item> all = parseMemo(lines, kSpeechFields, 13);
     s.gender = judgeTrait(all, 5); s.pitch = judgeTrait(all, 6); s.tempo = judgeTrait(all, 7);
     s.attitude = judgeTrait(all, kAttitudeField, true); s.accent = judgeTrait(all, kAccentField); s.japanese = judgeTrait(all, kJapaneseField);
     for (Item it : all) {
         if (it.field == kPhraseField) addPhrase(s.phrases, it);
+        if (it.field == kNameField && s.reading.empty()) s.reading = nameread::parseAnswer(it.text);
         if (it.field >= kStyleFields) continue;
         bool sentence = chars(it.text) > kMaxSpeechChars;
         for (const char* mark : {"。", "？", "！", "?", "!"}) sentence = sentence || it.text.find(mark) != std::string::npos;
@@ -261,7 +263,7 @@ inline std::string speechText(const Speech& s, bool withUrls) {
 // 교차 검증 결과를 앱이 다시 센다: 조사 메모에 있던 주소만 인정하고, 서로 다른 사이트 둘 이상이면 본문, 하나면 약함, 충돌·제외 표시나 출처 없음은 뺀다.
 struct Verified { std::vector<Item> items; size_t strong = 0, weak = 0, fields = 0; };
 // 생성 한 번의 자료 숫자(Issue #97 측정용). 글은 없고 개수만 있다. 제품 동작에는 쓰지 않는다.
-struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false, sparse = false, foreignGuess = false; std::string kind; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found; };
+struct GenStats { size_t memo1 = 0, memo2 = 0, strong = 0, weak = 0, fields = 0, hosts = 0, firstFindings = 0; bool secondReview = false, retried = false, sparse = false, foreignGuess = false; std::string kind; size_t speechStrong = 0, speechWeak = 0; bool tempoGuessed = false; std::string voice, tempo, engineVoice, accent, defaulted, found, reading; };
 inline std::string shortage(const Verified& v) {
     return "자료 부족: 출처가 받쳐 주는 항목이 " + std::to_string(v.items.size()) + "개(필요 " + std::to_string(kSparseUsable) + "개 이상), 채워진 분야가 " + std::to_string(v.fields) + "개(필요 " + std::to_string(kSparseFields) + "개 이상)뿐이라 인격을 만들지 않았어.";
 }
@@ -657,6 +659,7 @@ struct Generator {
         { std::string raw; if (ask(4, "일본어 말투 조사 4/6", true, ps, kinds.vtuber ? who + "\n대상 종류: 버튜버" : foreign ? who + "\n대상 종류: 다른 나라 작품 캐릭터" : who, raw)) { if (raw.size() > kMaxMemoBytes) raw.resize(kMaxMemoBytes); if (kinds.vtuber) raw = dropPrivate(raw); speech = parseSpeech(std::move(raw)); } else speechError = why; }
         stats.foreignGuess = foreign && speech.japanese.value != "yes";
         stats.speechStrong = speech.strong; stats.speechWeak = speech.weak;
+        stats.reading = speech.reading.empty() ? std::string() : nameread::line(speech.reading, "app");
         stats.voice = voicePreset(speech); stats.tempo = stats.voice.empty() ? std::string() : speech.tempo.value;
         stats.engineVoice = voices::pick(speech.gender.value, speech.pitch.value, speech.attitude.value); stats.accent = stats.engineVoice.empty() ? std::string() : speech.accent.value;
         stats.defaulted.clear(); stats.found.clear();  // found: 개발용 표(웹에서 찾은 목소리 특징과 출처 수)
@@ -749,6 +752,7 @@ struct Generator {
         const fs::path settings = characters::characterSettings(userDir, made->id);
         o.voiceUnknown = stats.voice.empty() || !characters::writeSetting(settings, "voice", stats.voice);
         if (!o.voiceUnknown && !stats.tempo.empty()) characters::writeSetting(settings, "tempo", stats.tempo);
+        if (!stats.reading.empty()) characters::writeSetting(settings, "namereading", stats.reading);  // 이름 읽는 법(Issue #162). 못 찾았으면 더빙을 켰을 때 한 번 묻는다
         if (!o.voiceUnknown) {  // VOICEVOX 의 목소리와 억양(Issue #113). 엔진이 없어도 저장해 두면 나중에 설치했을 때 쓴다
             characters::writeSetting(settings, "voicevox", stats.engineVoice);
             if (!stats.accent.empty()) characters::writeSetting(settings, "intonation", stats.accent);

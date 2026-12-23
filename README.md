@@ -30,6 +30,7 @@ Windows에서 한국어로 대화하고 일본어로 답변을 들려주는 2D �
 | [캐릭터](docs/operations/characters.md) | 캐릭터를 추가(자동 생성·손으로)하거나 바꿀 때, 더빙 설정, 캐릭터별 기억 위치, 스즈네 수작업 기준본 위치, 공통 경계를 확인할 때 |
 | [대화 기억](docs/operations/memory.md) | 무엇을 기억하는지, `/mem`, 기억 파일 위치와 삭제, 한계를 확인할 때 |
 | [일본어 더빙](docs/operations/dubbing.md) | 음성 런타임 설정, `/dubOn`·`/dubOff`, 실패 문구를 확인할 때 |
+| [대화에 함께 보내는 PC 상태](docs/operations/pc-state.md) | 어떤 PC 수치가 모델 회사로 나가는지, 못 하는 일을 어떻게 말하는지 확인할 때 |
 | [ChatGPT 연결 확인](docs/operations/chatgpt-probe.md) | ChatGPT 구독 사용 권한으로 응답을 받을 수 있는지 확인 도구를 실행·해제할 때 |
 | [ChatGPT 공급자 연결](docs/operations/chatgpt-connect.md) | 연결 화면에서 공급자·모델을 고르고, ChatGPT 로그인·해제, 저장 파일 정리, Ollama 로 되돌리기를 할 때 |
 | [인격 비교 확인](docs/operations/persona-compare.md) | Ollama와 ChatGPT에 같은 인격·입력을 보내 답을 비교하고 점수를 기록할 때 |

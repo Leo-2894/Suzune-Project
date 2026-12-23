@@ -690,6 +690,8 @@ public:
         : auth_(auth), web_(web), persona_(std::move(persona)), model_(std::move(model)) {}
     std::function<std::string()> memoryPrompt;
     std::function<std::string()> language;  // 답변 언어 설정값. Ollama 공급자와 같다(chat.hpp)
+    std::string cannotNote;
+    std::function<std::string()> pcState, nameNote;  // 못 하는 일을 말하는 법, 지금 PC 상태, 자기 이름 읽는 법(Issue #162). Ollama 공급자와 같다
 
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
@@ -743,7 +745,7 @@ public:
     ChatResult translate(const std::string& korean) override {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
-        const std::string system = kTranslateInstruction + (now.dub.empty() ? std::string() : "\n\n" + now.dub);
+        const std::string system = translateSystem(now, nameNote);
         return call(system, "{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}");
     }
     // `.` 명령 결정(#131 §1-4): 인격 없이 동작 표 지시와 명령 글만 보낸다. 도구·맥락 없음.
@@ -850,6 +852,8 @@ private:
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(materialNote(screen, web) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
+        const std::string pcNote = !talk && pcState ? pcState() : std::string();
+        items += requestNotes("developer", talk, context.crisis, cannotNote, pcNote);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -871,6 +875,7 @@ private:
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();
+        noteSaid(res, pcNote, recent);
         return res;
     }
     Auth& auth_;

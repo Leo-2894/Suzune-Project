@@ -11,6 +11,7 @@
 #include <vector>
 #include "commands.hpp"  // memory.hpp 가 windows.h 를 NOMINMAX 로 먼저 넣는다
 #include "avatar.hpp"
+#include "nameread.hpp"
 #include "persona.hpp"
 #include "voices.hpp"
 
@@ -35,6 +36,7 @@ struct Character {
     bool voice = false;  // 캐릭터별 더빙 설정(dub=on). 꺼져 있으면 음성 작업자를 만들지 않고 dub 구역을 보내지 않는다
     std::string preset, tempo;  // 목소리(settings.txt 의 voice=, tempo=). 비어 있으면 지금까지의 기본 목소리
     std::string voicevox, intonation;  // VOICEVOX 의 목소리와 억양(settings.txt 의 voicevox=, intonation=, Issue #113). 비어 있으면 preset 에 가까운 목소리
+    nameread::Name reading; std::string readingBy;  // 이름 읽는 법과 누가 정했는지(settings.txt 의 namereading=, Issue #162). app, user, failed. 비어 있으면 아직 묻지 않았다
     PersonaState persona;
     std::string problem;  // 비어 있으면 고를 수 있다
     bool usable() const { return problem.empty(); }
@@ -86,6 +88,7 @@ inline void readVoice(Character& c, const fs::path& userDir) {
     const std::string engine = readSetting(file, "voicevox"), accent = readSetting(file, "intonation");
     if (voices::find(engine)) c.voicevox = engine;
     if (voices::validAccent(accent)) c.intonation = accent;
+    c.reading = nameread::parseLine(readSetting(file, "namereading"), &c.readingBy);
 }
 
 // userDir 이 비어 있으면 내장 캐릭터만 읽는다.
@@ -170,6 +173,8 @@ inline bool writeSetting(const fs::path& file, const std::string& key, const std
     bool found = false;
     for (auto& p : kv) if (p.first == key) { p.second = value; found = true; }
     if (!found) kv.emplace_back(key, value);
+    size_t bytes = 0; for (const auto& p : kv) bytes += p.first.size() + p.second.size() + 2;
+    if (bytes > kMaxSettingsBytes) return false;  // 넘게 쓰면 다음에 설정 전체를 읽지 못한다
     std::error_code ec;
     if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
     fs::path temp = file; temp += L".tmp";
@@ -269,6 +274,7 @@ inline std::string listJson(const Catalog& catalog, const Pick& current) {
     for (size_t i = 0; i < catalog.items.size(); ++i) {
         const Character& c = catalog.items[i];
         s += std::string(i ? "," : "") + "{\"id\":\"" + jsonEscape(c.id) + "\",\"name\":\"" + jsonEscape(c.name) + "\",\"builtin\":" + (c.builtin ? "true" : "false") + ",\"voice\":" + (c.voice ? "true" : "false") + (c.preset.empty() ? std::string() : ",\"preset\":\"" + c.preset + "\"") + (c.voicevox.empty() && c.preset.empty() ? std::string() : std::string(",\"voicevox\":\"") + voices::resolve(c.voicevox, c.preset).key + "\"") +
+             (c.readingBy.empty() ? std::string() : ",\"readingBy\":\"" + jsonEscape(c.readingBy) + "\",\"nameWrite\":\"" + jsonEscape(c.reading.joined(false, " ")) + "\",\"nameRead\":\"" + jsonEscape(c.reading.joined(true, " ")) + "\"") +
              ",\"usable\":" + (c.usable() ? "true" : "false") + ",\"reason\":\"" + jsonEscape(c.problem) + "\"}";
     }
     s += "],\"notes\":[";
@@ -319,6 +325,44 @@ inline std::string setPreset(const Pick& current, const fs::path& userDir, const
     if (!engine && !validVoice(preset)) return "목록에 없는 목소리야.";
     if (!writeSetting(characterSettings(userDir, current.character.id), engine ? "voicevox" : "voice", preset)) return "목소리를 저장하지 못했어. 설정 폴더의 쓰기 권한과 디스크 공간을 확인해.";
     return {};
+}
+
+// ---- 이름 읽는 법(Issue #162 §2 가) ----
+inline std::mutex& readingMutex() { static std::mutex m; return m; }  // 뒤에서 채우는 일과 사용자가 고치는 일이 겹치지 않게
+// 사용자가 고친 값. body 는 "표기\n가나" 이고 둘 다 비면 읽는 법을 쓰지 않는다(앱이 다시 채우지도 않는다). 성공하면 빈 문자열
+inline std::string setReading(const Pick& current, const fs::path& userDir, const std::string& body, nameread::Name& out) {
+    if (current.choose || !current.character.usable() || (!current.character.builtin && !current.character.user)) return "목록에서 고른 캐릭터로 실행 중일 때만 바꿀 수 있어.";
+    if (userDir.empty()) return "설정을 저장할 폴더가 없는 실행이야.";
+    const size_t nl = body.find('\n');
+    if (nl == std::string::npos || body.size() > 512 || !validUtf8(body)) return "읽는 법을 알아보지 못했어.";
+    nameread::Name n;
+    std::lock_guard<std::mutex> lk(readingMutex());
+    const fs::path file = characterSettings(userDir, current.character.id);
+    const nameread::Name before = nameread::parseLine(readSetting(file, "namereading"));
+    std::string words; for (const auto& w : before.words) words += nameread::encode(w) + " ";  // 표기가 그대로면 보통 낱말 표시도 그대로
+    if (body.find_first_not_of(" \t\r\n") != std::string::npos) if (const std::string why = nameread::make(body.substr(0, nl), body.substr(nl + 1), words, n); !why.empty()) return why;
+    if (!writeSetting(file, "namereading", nameread::line(n, "user"))) return "읽는 법을 저장하지 못했어. 설정 폴더의 쓰기 권한과 디스크 공간을 확인해.";
+    out = n; return {};
+}
+// 더빙을 켠 캐릭터에 읽는 법이 없으면 모델에 한 번 묻는다. 묻기 전에 표시를 적어 두어 실패하거나 앱이 꺼져도 다시 묻지 않는다. 채웠으면 true
+inline bool needsReading(const Pick& p, const fs::path& userDir) { return !p.choose && p.character.usable() && (p.character.builtin || p.character.user) && p.character.voice && p.character.readingBy.empty() && !userDir.empty(); }
+inline bool fillReading(const Pick& p, const fs::path& userDir, const std::function<ChatResult(const std::string& note, const std::string& input)>& ask, nameread::Name& out) {
+    if (!needsReading(p, userDir)) return false;
+    const fs::path file = characterSettings(userDir, p.character.id);
+    std::vector<std::pair<std::string, std::string>> kv;
+    {
+        std::lock_guard<std::mutex> lk(readingMutex());
+        if (readSettings(file, kv) == Saved::Broken || !readSetting(file, "namereading").empty() || !writeSetting(file, "namereading", "failed")) return false;
+    }
+    std::string about = p.character.persona.system.substr(0, 1200);
+    while (!about.empty() && !validUtf8(about)) about.pop_back();
+    ChatResult r{false, ""};
+    try { r = ask(nameread::kAsk, "캐릭터 이름: " + p.character.name + "\n\n[참고 글]\n" + about); } catch (const std::exception&) {}
+    const nameread::Name n = r.ok ? nameread::parseAnswer(r.text) : nameread::Name();
+    if (n.empty()) return false;
+    std::lock_guard<std::mutex> lk(readingMutex());
+    if (readSetting(file, "namereading") != "failed" || !writeSetting(file, "namereading", nameread::line(n, "app"))) return false;  // 그사이 사용자가 고쳤으면 그대로 둔다
+    out = n; return true;
 }
 
 // ctx.restarting 을 세운 뒤 부른다. save 가 성공해야 새 실행이 이어 간다.
