@@ -118,18 +118,59 @@ inline bool hasKana(const std::string& s) {  // 히라가나·가타카나(3040~
 }
 inline std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32); return s; }
 
+inline bool hasHan(const std::string& s) {  // 한자(4E00~9FFF)
+    for (size_t i = 0; i < s.size(); ++i) { const unsigned char c = static_cast<unsigned char>(s[i]); if ((c >= 0xE5 && c <= 0xE9) || (c == 0xE4 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) >= 0xB8)) return true; }
+    return false;
+}
+
+// 줄 앞이 아닌 곳에 붙어 온 표시(한국어 줄 끝, 인용·목록 부호 뒤)를 찾아 답의 끝을 돌려준다. 없으면 npos (R1-2)
+// 답이 일부러 보여 주는 표시는 두어야 해서 뒤의 글로 가른다: 뒤가 끝까지 일본어뿐이거나, `[ja]` 바로 뒤에 감정 표시가 이어질 때만 더빙 부분이다. 따옴표 안과 `:` 뒤의 예문은 둔다.
+// more: 이 글 뒤에 바른 `[ja]` 줄이 따로 왔다. 그러면 앞의 `[ja]`와 일본어 예문은 일부러 쓴 것일 수 있어 두고, 확실한 것만 뺀다
+// shortcut: 소개하는 말 없이 "이렇게 써. [ja]"처럼 문장 뒤에 표시만 보여 주고 끝낸 답에서는 그 표시가 빠진다. 앱의 더빙 표시를 설명하는 답이 잦아지면 지시에 적는다
+inline size_t gluedMark(const std::string& text, bool more) {
+    constexpr size_t npos = std::string::npos; const std::string low = lower(text);
+    const auto at = [&](size_t p, std::initializer_list<const char*> set) -> size_t { for (const char* w : set) if (low.compare(p, std::strlen(w), w) == 0) return std::strlen(w); return 0; };
+    const auto ends = [&](size_t p, std::initializer_list<const char*> set) { for (const char* w : set) { const size_t n = std::strlen(w); if (p >= n && low.compare(p - n, n, w) == 0) return true; } return false; };
+    const auto skip = [&](size_t p) { while (p < low.size()) { const size_t n = at(p, {" ", "\t", "\r", "\n", "*", ">", "-", "　"}); if (!n) break; p += n; } return p; };
+    const auto tag = [&](size_t p, bool ja) -> size_t {  // p 의 표시 하나가 끝나는 곳. 아니면 0
+        const size_t open = at(p, {"[", "［", "【"}); if (!open) return 0;
+        const size_t word = ja ? at(p + open, {"japanese", "jpn", "ja", "jp", "일본어", "日本語"}) : at(p + open, {"normal", "angry", "happy", "sad", "shy", "soft"}); if (!word) return 0;
+        const size_t close = at(p + open + word, {"]", "］", "】"}); return close ? p + open + word + close : 0;
+    };
+    const auto japanese = [](const std::string& s) { return (hasKana(s) || hasHan(s)) && !hasHangul(s); };
+    for (size_t i = 0; i < text.size(); ++i) {
+        const size_t ja = tag(i, true), end = ja ? ja : tag(i, false);
+        if (!end) continue;
+        const size_t line = text.rfind('\n', i) == npos ? 0 : text.rfind('\n', i) + 1;
+        const bool same = ends(i, {"`", "\"", "'"}) && std::count(text.begin() + line, text.begin() + i, text[i - 1]) % 2;  // 그 줄에서 열려 있는 따옴표
+        if (same || ends(i, {"“", "‘", "「", "『", "("})) continue;
+        size_t lead = line;  // 줄 앞의 꾸밈: 빈칸, 별표, 인용·목록 부호, 번호
+        while (lead < i) { size_t n = at(lead, {" ", "\t", "*", ">", "-", "+", "•", "·", "＞", "　"}); for (size_t d = lead; !n && d < i && (low[d] == '.' || low[d] == ')' || (low[d] >= '0' && low[d] <= '9')); ++d) if (low[d] == '.' || low[d] == ')') n = d > lead ? d + 1 - lead : 0; if (!n) break; lead += n; }
+        const bool alone = lead >= i;
+        size_t cut = alone ? line : i; while (cut && std::strchr(" \t\r\n*", text[cut - 1])) --cut;
+        const bool closed = ends(cut, {".", "!", "?", "~", "…", "。", "！", "？", "♪"}), shown = ends(cut, {":", "：", "=", ",", "、"});
+        const size_t next = skip(end); const std::string rest = low.substr(next); const bool broken = low.find('\n', end) < next;  // broken: 표시가 그 줄의 끝이다
+        const size_t mood = ja ? tag(next, false) : 0;
+        bool ours = rest.empty() && closed;
+        if (mood) { const size_t s = skip(mood); ours = broken || closed || japanese(low.substr(s, low.find('\n', s) - s)); }
+        else if (!rest.empty() && !shown && japanese(rest)) ours = !ja || (!more && (broken || (closed && !alone)));
+        if (ours) return cut;
+    }
+    return npos;
+}
+
 // ---- 답 가르기(Issue #158) ----
 // 오는 대로 넣으면 `[ja]` 줄 앞은 한국어 답, 뒤는 일본어로 가른다. 글이 어디서 나뉘어 와도 같다.
 // shortcut: 줄 맨 앞의 `[ja]`는 코드 안에 있어도 표시로 본다. 답에 설정 파일 글이 그렇게 나오는 일이 생기면 코드 울타리를 본다
 class Splitter {
 public:
-    bool marked = false, stray = false; std::string korean, japanese;  // korean 은 표시를 만났거나 finish 한 뒤에 정해진다. stray: 틀린 표시 뒤의 일본어를 답에서 뺐다. 그 일본어는 쓰지 않는다
+    bool marked = false; std::string korean, japanese;  // korean 은 표시를 만났거나 finish 한 뒤에 정해진다.
     void feed(const std::string& d) {
         if (marked) { japanese += d; return; }
         text_ += d;
         for (;;) {
             const size_t p = text_.find_first_not_of(" \t\r", line_);
-            if (p != npos && lower(text_.substr(p, 4)) == "[ja]") { marked = true; korean = trimEnd(text_.substr(0, line_)); japanese = text_.substr(p + 4); return; }
+            if (p != npos && lower(text_.substr(p, 4)) == "[ja]") { marked = true; korean = trimEnd(text_.substr(0, line_)); korean.resize((std::min)(korean.size(), gluedMark(korean, true))); japanese = text_.substr(p + 4); return; }
             const size_t nl = text_.find('\n', line_);
             if (nl == npos) return;
             line_ = nl + 1;
@@ -151,8 +192,9 @@ public:
             if (open) for (const char* w : {"normal", "angry", "happy", "sad", "shy", "soft"}) if (!word && rest.compare(p, std::strlen(w), w) == 0) word = std::strlen(w);
             if (!word || (p + word < rest.size() && rest[p + word] >= 'a' && rest[p + word] <= 'z')) continue;
             const std::string after = rest.substr(p + word), before = trimEnd(text_.substr(0, at));
-            if (hasKana(after) && !hasHangul(after) && !before.empty()) { korean = before; stray = true; return; }
+            if (hasKana(after) && !hasHangul(after) && !before.empty()) { korean = before; break; }
         }
+        korean.resize((std::min)(korean.size(), gluedMark(text_, false)));
     }
 private:
     static constexpr size_t npos = std::string::npos;

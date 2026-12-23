@@ -21,7 +21,7 @@
 | ChatGPT 연결 확인 도구 시험 | `node --test tools/chatgpt-probe/probe.test.js`(`127.0.0.1` 가짜 인증·API 서버, 실제 계정·외부 접속 없음) | `tools/chatgpt-probe/`를 바꾼 PR. 실행·해제 방법은 [ChatGPT 연결 확인](chatgpt-probe.md) |
 | ChatGPT 공급자·연결 자동 검사 | `build.cmd`의 `chatgpt_tests`(가짜 인증·API 계층, `127.0.0.1` 콜백, 시험용 서명 키, 임시 폴더. 실제 계정·외부 접속 없음) | `src/chatgpt.hpp`, `src/connection.hpp`, `src/json.hpp`, `src/generator.hpp`, `prompts/`, 연결 화면·캐릭터 추가 화면을 바꾼 PR. 캐릭터 자동 생성(Issue #79, 가짜 생성 응답)도 이 검사에 있다. 사용 방법은 [ChatGPT 공급자 연결](chatgpt-connect.md) |
 | 인격 비교 도구 시험 | `node --test tools/persona-compare/compare.test.js`(`127.0.0.1` 가짜 Ollama·인증·API 서버, 실제 계정·키·외부 접속 없음) | `tools/persona-compare/`를 바꾼 PR. 실행·점수 기록 방법은 [인격 비교 확인](persona-compare.md) |
-| 채팅 화면 답 그리기 시험 | `node --test tools/web-check/app.test.js`(`web/app.js`의 `chatLines`만 불러 창·서버 없이) | `web/app.js`를 바꾼 PR |
+| 채팅 화면 답 그리기 시험 | `node --test tools/web-check/app.test.js`(창·서버·소리 없이. `web/app.js`의 순수 함수와, 가짜 화면 위에서 보내기부터 더빙 재생까지의 차례) | `web/app.js`를 바꾼 PR |
 | 전달 누락 확인 훅 | `node .claude/hooks/handoff.test.js` | `.claude/hooks/`를 바꾼 PR |
 | 문서 링크 | `node tools/check-links.js` | 문서를 추가·이동·삭제한 PR |
 | 제어 문자 | `git grep -nP "[\x00-\x08\x0b\x0c\x0e-\x1f]" <제출 SHA>` (0건) | 모든 PR의 제출 SHA ([규칙](#작업-루프-검증-규칙)) |

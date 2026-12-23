@@ -76,7 +76,7 @@ struct App {
     std::mutex m; std::vector<std::string> heard; double speed = 0; int synthMs = 0, firstMs = 0; std::function<void()> during;  // during: 음성을 만드는 동안에 할 일. firstMs: 켠 뒤 첫 합성에만 더 걸리는 시간
     std::shared_ptr<voicevox::Engine> engine; std::shared_ptr<Speaker> speaker; CommandContext ctx;
     explicit App(bool chatgpt) : gpt(chatgpt) {
-        static int n = 0; dir = fs::temp_directory_path() / ("suzune-onecall-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++n));
+        static std::atomic<int> n{0}; dir = fs::temp_directory_path() / ("suzune-onecall-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++n));
         std::error_code ec; fs::create_directories(dir, ec);
         const PersonaState persona = loadPersonaFile(REFERENCE_PERSONA);
         chatgpt::writeSaved(dir / "chatgpt.dat", {"urn:uuid:00000000-0000-0000-0000-000000000000", "oaiapp_FAKECLIENT0123456789", "FAKEREFRESH-1"});
@@ -135,6 +135,11 @@ static void shapes(bool gpt) {
         {"일본어 없음", "", "", 2},
         {"표시가 틀림", "\n[일본어]\n[soft]分かったわ。すぐにやるわね。", "", 2},
         {"표시뿐", "\n[ja]\n", "", 2},
+        {"줄 끝에 붙음", "[ja]\n[soft]分かったわ。すぐにやるわね。", "", 2},
+        {"줄 끝에 붙고 일본어가 이어짐", " [ja][soft]分かったわ。すぐにやるわね。", "", 2},
+        {"감정 표시만 붙음", "[soft]分かったわ。すぐにやるわね。", "", 2},
+        {"인용 부호 뒤", "\n> [ja]\n> [soft]分かったわ。すぐにやるわね。", "", 2},
+        {"목록 부호 뒤", "\n- [ja]\n- [soft]分かったわ。すぐにやるわね。", "", 2},
         {"한글로 시작", "\n[ja]\n[soft]바로 할게. 分かったわ、すぐにやるわね。", "", 2},
         {"줄로 시작", "\n[ja]\n[task:launch] メモ帳 > Notepad\n[mem:new] ユーザーは猫が好き。\n[remind:+1] 薬 | 薬よ", "", 2},
         {"첫 문장에서 끊김", "\n[ja]\n[soft]分かった", "", 2, true},
@@ -145,6 +150,7 @@ static void shapes(bool gpt) {
         const bool fine = r.ok && r.text == "알았어. 바로 할게." && r.scene == "고개를 끄덕인다." && r.emotion == "pleased" && calls == c.calls && translations(a) == c.calls - 1 && a.voiced() == (*c.voiced ? std::string(c.voiced) : said) && d.error.empty() && !has(a.ctx.turns.back().text, "ja]") && !r.voice;
         if (!fine) std::printf("  %s %s %zu글자 %zu바이트: '%s', 요청 %zu, 들린 글 '%s', %s\n", gpt ? "gpt" : "ollama", c.name, step, bytes, r.text.c_str(), calls, a.voiced().c_str(), d.error.c_str());
         CHECK(fine);
+        if (!has(c.tail, "\n[ja]") && !step) { const std::string log = debugMarkdown(a.ctx), sent = a.next(), after = sent.substr(sent.find("메모장 켜 줘"), sent.rfind("[일본어 더빙") - sent.find("메모장 켜 줘")); CHECK(has(after, "알았어. 바로 할게.")); for (const char* leak : {"[ja]", "[soft]", "分かった"}) CHECK(!has(log, leak) && !has(after, leak)); }  // 다음 요청의 맥락과 /debug(R1-2)
         const auto mems = a.ctx.memory.view().items; CHECK(mems.size() == 1 && has(mems[0].text, "차를 마신다"));  // 일본어 안의 기억 줄은 저장되지 않는다
         CHECK(a.ctx.tasks.list().size() && a.ctx.reminders.list().empty());  // 일본어 안의 알림 줄은 만들어지지 않는다
     }
@@ -304,6 +310,17 @@ static void fixedLines(bool gpt) {
     { const ChatResult r = a.say("."); a.read(r.dub); CHECK(r.dub && !a.voiced().empty() && !dubtext::hasHangul(a.voiced()) && a.server.sent().empty() && a.ctx.turns.back().translateMs == -1); }
     a.clear(); { const ChatResult r = a.say(".볼륨 30"); a.read(r.dub); CHECK(a.voiced() == "訳した方の答えよ。" && translations(a) == 1); }
     for (const auto& l : say::kSpoken) { CHECK(!dubtext::hasHangul(l.ja) && !dubtext::tagged(l.ja).empty() && dubtext::hasHangul(l.ko)); for (const char* c = l.ko; *c; ++c) CHECK(*c < '0' || *c > '9'); }
+    // 이름도 숫자도 없는 말은 모두 번역 없이 소리가 난다(R1-3): 동작마다 했다, 묻기, 취소, 만료.
+    std::vector<std::string> lines = {"아직 없는 묶음이야. 지금 열린 창으로 만들까?", "지금은 하나도 옮길 수 없어서 시작하지 않았어. 까닭은 아래에 적었어.", "볼륨을 올렸어. 소리를 껐어.",
+        "처음 보는 곳이라 주소를 확인하지 못해서 열지 않았어. 그곳만 따로 `.○○ 열어 줘`라고 하거나 주소를 적어 줘.", "처음 보는 곳이라 주소를 확인하지 못해서 열지 않았어. 같이 부탁한 것도 하지 않았어. 그곳만 따로 `.○○ 열어 줘`라고 하거나 주소를 적어 줘."};
+    for (const auto& l : say::kSpoken) lines.push_back(l.ko);
+    for (int i = 0; i < static_cast<int>(pc::Action::Unknown); ++i) for (const pc::Status s : {pc::Status::Succeeded, pc::Status::Pending, pc::Status::Cancelled, pc::Status::Expired}) { pc::Task k; k.action = static_cast<pc::Action>(i); k.status = s; lines.push_back(say::result(k)); }
+    for (const std::string& l : lines) {
+        a.clear(); const ChatResult r = tell(a.model(), a.ctx, a.ctx.dub.cancel(), ".부탁", l); a.read(r.dub); const std::string v = a.voiced();
+        if (!a.server.sent().empty() || v.empty() || dubtext::hasHangul(v) || has(v, "[")) { std::printf("  번역했거나 소리가 없음: %s\n", l.c_str()); CHECK(false); }
+    }
+    CHECK(lines.size() > 350);
+    for (const char* l : {"크롬을 열었어.", "볼륨을 30으로 맞췄어. 소리를 껐어.", "소리를 껐어. 볼륨을 30으로 맞췄어.", "그 창을 못 내렸어. 대상을 찾지 못했어."}) CHECK(say::spoken(l).empty());  // 이름, 숫자, 까닭이 든 말은 전처럼 통째로 번역한다
 }
 
 // ---- 글 규칙 ----
@@ -320,6 +337,36 @@ static const std::vector<Split> splits = {
     {"줄 가운데의 표시는 답", "설정에 [ja] 라고 적어.\n끝.", "설정에 [ja] 라고 적어.\n끝.", "", false},
     {"답에 든 일본어는 답", "이렇게 말해.\nありがとう。", "이렇게 말해.\nありがとう。", "", false},
     {"비슷한 줄은 답", "[jam] 은 잼이야.\n[ja", "[jam] 은 잼이야.\n[ja", "", false},
+    // 표시가 한국어 줄 끝이나 인용·목록 부호 뒤에 붙어 옴(R1-2). 그 일본어는 쓰지 않는다
+    {"문장 끝에 붙음", "알았어.\n바로 할게.[ja]\n[soft]分かったわ。\n[normal]待ってて。", "알았어.\n바로 할게.", "", false},
+    {"빈칸 뒤에 붙음", "바로 할게. [ja]\n[soft]分かったわ。", "바로 할게.", "", false},
+    {"부호 없는 줄 끝에 붙음", "[task:launch] 메모장 > Notepad[ja]\n[soft]了解。", "[task:launch] 메모장 > Notepad", "", false},
+    {"같은 줄에 일본어", "바로 할게.[ja][soft]分かったわ。待ってて。", "바로 할게.", "", false},
+    {"부호 없이 붙고 일본어가 따옴표로 시작", "'바로 할게'[ja][soft]「すぐやる」よ。", "'바로 할게'", "", false},
+    {"같은 줄에 일본어, 감정 없음", "바로 할게. [ja] 分かったわ。", "바로 할게.", "", false},
+    {"감정 표시만 붙음", "바로 할게.[soft]分かったわ。\n[normal]待ってて。", "바로 할게.", "", false},
+    {"다음 줄에 감정 없음", "바로 할게.[JA]\n分かったわ。", "바로 할게.", "", false},
+    {"굵게, 전각", "바로 할게! **［ja］**\n[soft]分かったわ。", "바로 할게!", "", false},
+    {"인용", "바로 할게.\n> [ja]\n> [soft]分かったわ。", "바로 할게.", "", false},
+    {"목록", "바로 할게.\n- [ja]\n- [soft]分かったわ。\n- 待ってて。", "바로 할게.", "", false},
+    {"번호 목록, 감정 없음", "바로 할게.\n1. [ja]\n分かったわ。", "바로 할게.", "", false},
+    {"인용 뒤의 감정 표시", "바로 할게.\n> [soft]分かったわ。", "바로 할게.", "", false},
+    {"붙은 표시 뒤에 한글도 섞임", "바로 할게.[ja]\n[soft]바로 할게. 分かったわ。\n[mem:new] 사용자는 차를 마신다.", "바로 할게.", "", false},
+    {"붙은 표시뿐", "바로 할게. [ja]", "바로 할게.", "", false},
+    {"붙은 감정 표시뿐", "바로 할게.[soft]\n[ja]\n[soft]分かったわ。", "바로 할게.", "[soft]分かったわ。", true},
+    {"붙은 표시와 바른 표시가 다 옴", "바로 할게.[ja]\n[ja]\n[soft]分かったわ。", "바로 할게.", "[soft]分かったわ。", true},
+    {"붙은 일본어와 바른 표시가 다 옴", "바로 할게.[soft]分かったわ。\n[ja]\n[soft]分かったわ。", "바로 할게.", "[soft]分かったわ。", true},
+    // 답이 일부러 보여 주는 표시와 일본어는 그대로 둔다
+    {"낱말로 쓴 표시", "더빙 표시는 [ja] 야. 줄 끝에 [soft] 처럼 써.", "더빙 표시는 [ja] 야. 줄 끝에 [soft] 처럼 써.", "", false},
+    {"나란히 보여 준 표시", "순서는 [ja] [soft] 다음에 일본어야.", "순서는 [ja] [soft] 다음에 일본어야.", "", false},
+    {"끝에 보여 준 표시", "적을 글자는 [ja]", "적을 글자는 [ja]", "", false},
+    {"따옴표 안의 표시", "이렇게 적어: `[ja]`\nありがとう。", "이렇게 적어: `[ja]`\nありがとう。", "", false},
+    {"따옴표 안의 감정 표시", "적을 글은 \"[soft]ありがとう\"", "적을 글은 \"[soft]ありがとう\"", "", false},
+    {"예문을 소개함", "파일에는 이렇게 적어: [ja]\nこんにちは。", "파일에는 이렇게 적어: [ja]\nこんにちは。", "", false},
+    {"목록으로 보여 줌", "표시는 셋이야.\n- [ko] 안녕.\n- [ja] こんにちは。", "표시는 셋이야.\n- [ko] 안녕.\n- [ja] こんにちは。", "", false},
+    {"목록의 표시 이름", "표시는 이래:\n- [ko]\n- [ja]", "표시는 이래:\n- [ko]\n- [ja]", "", false},
+    {"예문이 든 줄", "'고마워'는 ありがとう야.\n> ありがとう", "'고마워'는 ありがとう야.\n> ありがとう", "", false},
+    {"보여 준 표시와 바른 표시", "이렇게 적어. [ja]\nこんにちは\n[ja]\n[normal]こう書いて。", "이렇게 적어. [ja]\nこんにちは", "[normal]こう書いて。", true},
 };
 
 static std::string joined(const std::vector<dubtext::Part>& v) { std::string s; for (const auto& p : v) s += p.text; return s; }
