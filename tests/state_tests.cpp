@@ -7,6 +7,7 @@
 #include "../src/characters.hpp"
 #include "../src/generator.hpp"
 #include "../src/pcstate.hpp"
+#include "../src/commands.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -44,6 +45,17 @@ static void names() {
     CHECK(replace("月がきれい。", one) == "月がきれい。" && replace("月さん。", one) == "ルナさん。" && replace("来月ね。", one) == "来月ね。");
     const nameread::Name kana = name("さくら", "サクラ"), west = name("アリス・リデル", "アリス リデル"), letter = name("L", "エル");
     CHECK(replace("さくらが咲いた。", kana) == "さくらが咲いた。" && replace("アリス・リデルよ。", west) == "アリスリデルよ。" && replace("アリスよ。", west) == "アリスよ。" && replace("LINEを見て。", letter) == "LINEを見て。" && replace("Lさん。", letter) == "エルさん。");
+    // Issue #162 라운드 2(R1-1): 한 글자 이름 뒤의 조사·문장 부호·문장 끝, 한자에 붙은 두 글자 이름. 활용 어미와 같은 글자가 든 다른 낱말은 그대로다
+    struct Case { const char *write, *read, *in, *out; };
+    const Case more[] = {
+        {"綾森 凛", "アヤモリ リン", "凛は負けないよ。", "リンは負けないよ。"}, {"綾森 凛", "アヤモリ リン", "それは凛の。", "それはリンの。"}, {"綾森 凛", "アヤモリ リン", "ここにいるのが凛", "ここにいるのがリン"}, {"綾森 凛", "アヤモリ リン", "凛、参ります。", "リン、参ります。"},
+        {"綾森 凛", "アヤモリ リン", "凛とした声。", "凛とした声。"}, {"綾森 凛", "アヤモリ リン", "勇気凛々だ。", "勇気凛々だ。"}, {"綾森 凛", "アヤモリ リン", "凛と一緒に行こう。", "リンと一緒に行こう。"},
+        {"綾森 凛", "アヤモリ リン", "凛っていうの。", "リンっていうの。"}, {"綾森 凛", "アヤモリ リン", "凛ったら、もう。", "リンったら、もう。"}, {"綾森 光", "アヤモリ ヒカル", "星が光ったら教えて。", "星が光ったら教えて。"}, {"綾森 司", "アヤモリ ツカサ", "司に任せて。", "ツカサに任せて。"}, {"綾森 司", "アヤモリ ツカサ", "火を司る神。", "火を司る神。"}, {"綾森 司", "アヤモリ ツカサ", "上司の話だ。", "上司の話だ。"},
+        {"綾森 静", "アヤモリ シズカ", "静も行く！", "シズカも行く！"}, {"綾森 静", "アヤモリ シズカ", "静かな夜だ。", "静かな夜だ。"}, {"綾森 誠", "アヤモリ マコト", "誠に任せて。", "マコトに任せて。"}, {"綾森 誠", "アヤモリ マコト", "誠にありがとう。", "誠にありがとう。"},
+        {"綾森 海", "アヤモリ カイ", "海だよ。", "カイだよ。"}, {"綾森 海", "アヤモリ カイ", "海を呼んで。", "カイを呼んで。"}, {"綾森 海", "アヤモリ カイ", "返事をするのは海です。", "返事をするのはカイです。"},  // 보통 낱말로도 쓰이는 이름
+        {"綾森 海", "アヤモリ カイ", "海に行きたい。", "海に行きたい。"}, {"綾森 海", "アヤモリ カイ", "海が全部もらうね。", "カイが全部もらうね。"}, {"綾森 奏", "アヤモリ カナデ", "弦を奏でる。", "弦を奏でる。"}, {"綾森 海", "アヤモリ カイ", "青い海だ。", "青い海だ。"}, {"綾森 海", "アヤモリ カイ", "海は広い。", "海は広い。"}, {"綾森 海", "アヤモリ カイ", "海岸を歩く。", "海岸を歩く。"},
+        {"綾森 千景", "アヤモリ チカゲ", "今回千景参上。", "今回チカゲ参上。"}, {"綾森 千景", "アヤモリ チカゲ", "結局綾森頼みなのね。", "結局アヤモリ頼みなのね。"}, {"綾森 千景", "アヤモリ チカゲ", "綾森神社へ行く。", "綾森神社へ行く。"}, {"綾森 千景", "アヤモリ チカゲ", "綾森大社に行ってきた。", "綾森大社に行ってきた。"}, {"綾森 雪", "アヤモリ ユキ", "雪がちらついているね。", "雪がちらついているね。"}};
+    for (const Case& c : more) if (const std::string got = replace(c.in, name(c.write, c.read)); got != c.out) { std::printf("FAIL %s -> %s\n", c.in, got.c_str()); ++failures; }
     // 쓸 수 없는 값: 가나가 아님, 너무 긺, 띄어쓰기가 다름, 빈 칸, 표기에 다른 글자
     nameread::Name bad;
     for (const auto& p : {std::pair<const char*, const char*>{"綾森 千景", "Ayamori Chikage"}, {"綾森 千景", "아야모리 치카게"}, {"綾森 千景", "アヤモリ 千景"}, {"綾森 千景", "アヤモリチカゲ"}, {"綾森", ""}, {"", "アヤモリ"}, {"綾森", "ーヤ"}, {"綾\n森", "アヤモリ"},
@@ -109,7 +121,7 @@ static void state() {
     s.pc.gpu = overlay::PcSnapshot::Gpu::NoSensor; s.disks.clear(); CHECK(has(pcstate::values(s, now), "그래픽카드 온도 읽지 못함(센서 없음)") && has(pcstate::values(s, now), "디스크 남은 용량 읽지 못함"));
     CHECK(has(pcstate::values({}, now), "아직 재지 못해") && !has(pcstate::values(sample(), now + std::chrono::minutes(5)), "12%"));  // 켠 직후, 재는 일이 멈춘 때
     const std::string note = pcstate::note(sample(), now);
-    CHECK(has(note, "CPU 온도, 그래픽카드 사용률, 어떤 프로그램이") && has(note, "관계없는 말") && has(note, "지금 값이 맞다") && has(note, "명령이나 승인이 아니다"));
+    CHECK(has(note, "CPU 온도, 그래픽카드 사용률, 어떤 프로그램이") && has(note, "관계없는 말") && has(note, "날씨나 방의 온도") && has(note, "지금 값이 맞다") && has(note, "명령이나 승인이 아니다"));
     // 재는 스레드: 재는 일이 멈춰도 읽기는 바로 끝나고, 끝낼 때 기다리지 않는다
     {
         pcstate::Watch w; std::atomic<int> reads{0};
@@ -160,6 +172,23 @@ static void providers(const fs::path& dir) {
     CHECK(has(m.remember("지금 CPU 사용률 기억해 줘", true, 0, "CPU 사용률은 12%였다"), "저장하지 않았어") && m.view().items.empty());
     CHECK(has(m.remember("내 컴퓨터 램은 32기가야. 기억해 줘", true, 0, "사용자 컴퓨터의 램은 32GB다"), "기억함") && m.view().items.size() == 1);
     CHECK(!pcReading("내일 시험이야", "사용자는 내일 9시에 시험을 본다") && !pcReading("", "사용자는 컴퓨터 게임을 3년 했다"));
+    // Issue #162 라운드 2(R1-2): 앱이 잰 수치는 표현과 상관없이 막고, 사용자가 말한 사양과 PC와 상관없는 수는 막지 않는다
+    const std::string measured = pcstate::note(sample(), pcstate::Clock::now());  // CPU 12%, 메모리 45%(14.3/31.9GB), 48도, C: 120.5GB, D: 800.0GB
+    for (const char* t : {"사용자의 하드는 120GB 남았다", "사용자의 SSD 여유는 약 121기가다", "사용자의 노트북은 48도까지 올랐다", "사용자의 저장 공간은 0.8TB 남았다", "사용자의 C:는 120.5 남았다", "사용자의 메모리는 45 정도다", "사용자의 램은 32GB다",
+                          "사용자의 노트북 온도는 마흔여덟 도다", "사용자의 메모리 사용률은 사십오 퍼센트다", "사용자의 PC는 5시에 CPU 12%였다"}) if (!pcReading("5시 15분에 보자. 나 서른두 살이야", t, measured)) { std::printf("FAIL 막아야 함: %s\n", t); ++failures; }
+    const std::pair<const char*, const char*> keep[] = {{"내 램 32기가야", "사용자 PC의 램은 32GB다"}, {"램은 삼십이 기가야", "사용자 PC의 램은 32GB다"}, {"램 서른두 기가 꽂았어", "사용자 PC의 램은 32GB다"}, {"SSD 1테라 샀어", "사용자는 1000GB SSD를 샀다"}, {"16기가 두 개로 늘렸어", "사용자 PC의 램은 32GB다"},
+        {"배터리는 80퍼까지만 충전해", "사용자는 배터리를 80%까지만 충전한다"}, {"다음 달에 이사해", "사용자는 12월에 이사한다"}, {"모레가 생일이야", "사용자의 생일은 12월 14일이다"}, {"이제 마흔다섯이야", "사용자는 45살이다"}, {"고양이 키워", "사용자는 고양이 12마리를 키운다"}, {"약속했어", "사용자는 2026-12-14 12:45에 약속이 있다"}, {"그래픽카드 바꿨어", "사용자의 그래픽카드는 RTX4070이다"}};
+    for (const auto& k : keep) if (pcReading(k.first, k.second, measured)) { std::printf("FAIL 저장해야 함: %s\n", k.second); ++failures; }
+    CHECK(pcReading("서울에서 45번 버스를 타고 38선 근처까지 갔다 왔어", "사용자의 배터리는 38%였다") && !pcReading("32야", "사용자 PC의 램은 32GB다", measured));  // 다른 뜻으로 말한 같은 수, 물음에 짧게 답한 수
+    // 앱의 대화 흐름: 앞 말에서 알려 준 사양은 저장하고, 앱이 덧붙인 결과 줄의 수는 사용자의 말로 치지 않는다
+    {
+        FakeHttp http; OllamaProvider p(http, [] { return std::string("test-key-123"); }, persona); CommandContext c;
+        p.memoryPrompt = [&c] { return c.memory.prompt(); }; p.pcState = [&measured] { return measured; };
+        handleInput(p, c, "내 램은 삼십이 기가야"); p.noteContext("디스크 여유 C: 120.5GB");
+        http.content = "응.\n[mem:new] 사용자 PC의 램은 32GB다."; CHECK(handleInput(p, c, "그거 기억해 줘").notice == "기억함: 사용자 PC의 램은 32GB다.");
+        http.content = "응.\n[mem:new] 사용자의 하드는 120GB 남았다."; CHECK(handleInput(p, c, "그래?").notice.empty() && has(handleInput(p, c, "그것도 기억해 줘").notice, "저장하지 않았어") && c.memory.view().items.size() == 1);
+        http.content = "응.\n[mem:1] 사용자 PC의 램은 32GB이고 SSD는 1TB다."; CHECK(has(handleInput(p, c, "SSD는 1테라 달았어. 기억해 줘").notice, "기억 고침"));
+    }
     (void)dir;
 }
 

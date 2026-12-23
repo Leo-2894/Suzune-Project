@@ -852,7 +852,8 @@ private:
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(materialNote(screen, web) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
-        items += requestNotes("developer", talk, context.crisis, cannotNote, pcState);
+        const std::string pcNote = !talk && pcState ? pcState() : std::string();
+        items += requestNotes("developer", talk, context.crisis, cannotNote, pcNote);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -874,6 +875,7 @@ private:
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = !now.narration.empty();
+        noteSaid(res, pcNote, recent);
         return res;
     }
     Auth& auth_;

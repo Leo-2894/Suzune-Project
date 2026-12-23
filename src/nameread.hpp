@@ -120,22 +120,64 @@ inline std::string translateNote(const Name& n) {
 }
 
 // 합성 직전: 한자로 온 자기 이름을 가나로 바꾼다. 성과 이름을 띄어 쓰거나 가운뎃점으로 나눈 것은 붙인다(띄면 엔진이 쉬어 읽는다).
-// 한 글자이거나 보통 낱말로도 쓰이는 조각은 이름인 것이 분명할 때(호칭이 붙거나 "名前は" 뒤)만, 그 밖의 조각은 다른 한자에 붙어 있지 않을 때만 바꾼다.
-// shortcut: 앞뒤 글자만 본다. 이름과 똑같은 보통 낱말인데 모델이 그렇다고 적지 않았으면 이름으로 읽는다. 그런 말이 나오면 형태소를 본다
+// 두 글자 이상이고 보통 낱말 표시가 없는 조각은 다른 한자에 붙어 있어도 바꾼다(땅 이름 꼴은 뺀다).
+// 한 글자 조각은 앞이 한자가 아니고 뒤가 조사·문장 부호·문장 끝일 때 바꾼다. 활용 어미가 이어지면 그대로 둔다.
+// 보통 낱말로도 쓰이는 조각은 앞뒤 말로 이름인지 가른다. 호칭이 붙거나 "名前は" 뒤면 어느 조각이든 이름이다.
+// shortcut: 형태소를 보지 않고 글자 목록으로만 가른다. 이름과 같은 보통 낱말을 잘못 바꾸거나 못 바꾸는 문장이 남는다. 그런 말이 잦으면 형태소 분석기를 쓴다
 inline std::string replace(const std::string& japanese, const Name& n) {
     if (n.empty()) return japanese;
+    using Words = std::initializer_list<const char32_t*>;
     const std::u32string s = decode(japanese);
     const auto at = [&](size_t i, const std::u32string& w, bool asKana) { if (w.empty() || i + w.size() > s.size()) return false; for (size_t k = 0; k < w.size(); ++k) if ((asKana ? kata(s[i + k]) : s[i + k]) != w[k]) return false; return true; };
-    const auto starts = [&](size_t i, std::initializer_list<const char32_t*> l) { for (const char32_t* w : l) if (at(i, w, false)) return true; return false; };
-    const auto ends = [&](size_t i, std::initializer_list<const char32_t*> l) { for (const char32_t* w : l) { const std::u32string x = w; if (i >= x.size() && at(i - x.size(), x, false)) return true; } return false; };
-    const auto plain = [&](const std::u32string& w) { if (w.size() < 2) return true; for (const auto& x : n.words) if (x == w) return true; return false; };
+    const auto starts = [&](size_t i, Words l) { for (const char32_t* w : l) if (at(i, w, false)) return true; return false; };
+    const auto ends = [&](size_t i, Words l) { for (const char32_t* w : l) { const std::u32string x = w; if (i >= x.size() && at(i - x.size(), x, false)) return true; } return false; };
+    const auto any = [](char32_t c, const char32_t* set) { return std::u32string(set).find(c) != std::u32string::npos; };
+    const auto stop = [&](size_t i) { return i >= s.size() || any(s[i], U"。、！？!?,.…‥・「」『』（）()―—～~♪\n\r\t \u3000"); };
+    const auto clause = [&](size_t i, Words l) { for (; !stop(i); ++i) if (starts(i, l)) return true; return false; };  // 이 절에 그런 말이 있는가
     const auto named = [&](size_t from, size_t to) {
         return starts(to, {U"さん", U"ちゃん", U"くん", U"君", U"様", U"さま", U"先輩", U"先生", U"殿", U"と申し", U"といいます", U"と言います", U"と呼んで", U"って呼んで", U"という名"}) || ends(from, {U"名前は", U"名は", U"名字は", U"苗字は"}) ||
                (ends(from, {U"私は", U"あたしは", U"僕は", U"俺は"}) && (to == s.size() || starts(to, {U"。", U"！", U"だよ", U"だ。", U"です", U"よ。", U"よ！", U"よ、"})));  // 자기소개
     };
-    const auto apart = [&](size_t from, size_t to) {  // 더 긴 낱말의 일부가 아닌가
-        if (to < s.size() && ((kanji(s[to]) && !named(from, to)) || (latin(s[to]) && latin(s[to - 1])))) return false;
-        return !from || (!(latin(s[from - 1]) && latin(s[from])) && (!kanji(s[from - 1]) || ends(from, {U"今日", U"明日", U"昨日", U"今", U"私", U"僕", U"俺", U"時", U"方", U"名"})));
+    // 보통 낱말로도 쓰이는 조각: 사람에게 쓰는 말이 이어지면 이름, 꾸미는 말이 앞에 오거나 사물에 쓰는 말이 이어지면 낱말로 본다
+    const auto person = [&](size_t from, size_t to) {
+        if (from && any(s[from - 1], U"のなおごいるつ")) return false;
+        if (starts(to, {U"の番", U"の部屋", U"のおかげ", U"のせい", U"の出番", U"の仕事", U"の言う", U"の勝ち", U"の負け", U"の分", U"のこと", U"の誕生日", U"の家族", U"の好き", U"の気持"})) return true;
+        if (starts(to, {U"を"})) return clause(to + 1, {U"呼", U"頼", U"連れ", U"助け", U"誘", U"褒", U"起こ", U"叱", U"信じ", U"待って", U"紹介", U"指名"});
+        if (starts(to, {U"に", U"へ"})) return clause(to + 1, {U"お願い", U"伝え", U"任", U"まかせ", U"頼", U"聞", U"くれ", U"言って", U"教え", U"話し", U"相談", U"ちょうだい", U"貸し", U"似合"});
+        if (starts(to, {U"と"})) return clause(to + 1, {U"一緒", U"二人", U"約束", U"遊", U"話", U"行こ", U"行く", U"組", U"呼"});
+        if (starts(to, {U"が"})) return any(s[from], U"音声香味") && starts(to, {U"がする"}) ? false : starts(to + 1, {U"いる", U"いない", U"いた", U"やる", U"やっ", U"する", U"した", U"して", U"しま"}) ||
+            clause(to + 1, {U"行", U"守", U"作", U"教", U"言", U"聞", U"怒", U"笑", U"泣", U"寝", U"手伝", U"担当", U"選", U"決め", U"食べ", U"頑張", U"がんば", U"負け", U"勝", U"持っ", U"謝", U"考え", U"困", U"悪い", U"助け", U"付き", U"案内", U"迎え"}) ||
+            !clause(to + 1, {U"好き", U"嫌い", U"きれい", U"まぶし", U"ある", U"あれ", U"ない", U"ほし", U"あふれ", U"こぼれ", U"いっぱい", U"さし", U"さす", U"なく", U"ちら", U"つも", U"ふっ", U"ふる", U"ふり", U"やん", U"やむ", U"止", U"綺麗", U"美", U"咲", U"降", U"照", U"昇", U"登", U"沈", U"消", U"差", U"射", U"輝", U"光", U"落", U"散", U"枯", U"吹", U"叶", U"見", U"映", U"出", U"来", U"始", U"終", U"残", U"満", U"欠", U"鳴", U"響", U"聞こ", U"舞", U"揺", U"流", U"浮", U"荒", U"凪", U"騒", U"染", U"色", U"香", U"溶", U"積", U"増", U"減", U"多", U"少", U"足り", U"欲し", U"必要", U"飲", U"痛", U"割", U"切", U"開", U"閉", U"大き", U"小さ", U"強", U"弱", U"青", U"赤", U"白", U"黒", U"明", U"暗", U"深", U"高", U"遠", U"近", U"広", U"冷", U"寒", U"暑", U"暖", U"覚め", U"破", U"折", U"濡", U"伸", U"入", U"届", U"漏", U"隠れ", U"生", U"実", U"瞬"});
+        if (starts(to, {U"でも"})) return clause(to + 2, {U"でき"});
+        if (!starts(to, {U"です", U"でし"}) && starts(to, {U"で", U"から", U"まで", U"より", U"や", U"の"})) return false;
+        return !clause(to, {U"広", U"青", U"丸", U"速", U"眩", U"まぶし", U"美し", U"綺麗", U"きれい", U"暗", U"明る", U"咲", U"降", U"照", U"昇", U"沈", U"消え", U"差", U"輝", U"落", U"散", U"枯", U"吹", U"叶", U"高", U"深", U"冷た", U"寒", U"暖", U"暑", U"白", U"赤", U"黒", U"遠", U"近", U"溶", U"積も", U"見え", U"どこ", U"荒", U"穏や"});
+    };
+    const auto common = [&](const std::u32string& w) {
+        for (const auto& x : n.words) if (x == w) return true;
+        return w.size() == 1 && any(w[0], U"光月日星空海山川森林花草木葉桜桃梅雪雨風雲霧霜氷波湖池泉谷峰石砂岩島虹火水土金銀鉄夢心愛命力声歌音色影闇夜朝昼春夏秋冬道橋門城塔鏡剣刀弓矢盾鈴笛琴鳥犬猫馬牛虎龍竜狼狐兎熊鹿亀鶴鷹蝶蛍魚貝翼羽炎灯糸絆旅幸福宝玉珠絵文章詩本母父兄姉弟妹子");
+    };
+    const auto single = [&](size_t to, char32_t c) {  // 한 글자 이름 뒤에 올 수 있는 말인가. 활용 어미나 부사의 끝이면 아니다
+        if (stop(to)) return true;
+        if (starts(to, {U"の花", U"の葉", U"の実", U"の木", U"が咲", U"が枯", U"が散", U"がある", U"がない", U"だる", U"っている", U"ってる", U"っています", U"っていた", U"っていて"})) return false;
+        if ((any(c, U"誠真直正稀") && starts(to, {U"に"}) && !person(to, to)) || (c == U'実' && starts(to, {U"は", U"の", U"に"}))) return false;
+        if (any(c, U"奏愛撫") && starts(to, {U"でる", U"でた", U"でて", U"で始", U"で続", U"でよう", U"でられ"})) return false;
+        if (c == U'凛' && starts(to, {U"と"})) return !starts(to, {U"とし", U"と響", U"と鳴"}) && person(to, to);  // 凛と響く
+        if (starts(to, {U"って", U"ったら"})) return !any(c, U"光司薫茂渡守巡廻昇登渉悟香凍");
+        if (starts(to, {U"かな"})) return stop(to + 2);
+        return starts(to, {U"は", U"が", U"を", U"に", U"の", U"と", U"も", U"で", U"へ", U"だ", U"よ", U"ね", U"や", U"から", U"まで", U"しか", U"こそ", U"さえ", U"なの", U"なら", U"なんだ", U"なんて", U"らしい", U"じゃ", U"ぞ", U"ぜ", U"ばかり", U"ばっかり", U"ほど", U"くらい", U"ぐらい", U"すら", U"のみ", U"かしら", U"かも", U"たち"});
+    };
+    const auto isName = [&](size_t from, size_t to, const std::u32string& w) {
+        const bool before = from && kanji(s[from - 1]), after = to < s.size() && kanji(s[to]);
+        if ((to < s.size() && latin(s[to]) && latin(s[to - 1])) || (from && latin(s[from - 1]) && latin(s[from]))) return false;
+        const bool time = ends(from, {U"今日", U"明日", U"昨日", U"今", U"私", U"僕", U"俺", U"時", U"方", U"名"});  // 앞말에 붙여 쓴 이름
+        if (w.size() > 1 && !common(w)) {
+            if (before && !time && any(s[from - 1], U"大小新北南東西奥") && (from < 2 || !kanji(s[from - 2]))) return false;
+            return named(from, to) || !after || !(any(s[to], U"山川駅町村市県区郡島湖橋寺港城谷岳原池浜沢坂峠滝線") || starts(to, {U"神社", U"神宮", U"大社", U"大橋", U"温泉", U"高原", U"海岸", U"半島", U"街道", U"公園", U"通り"}));
+        }
+        if (before && !time) return false;
+        if (named(from, to)) return true;
+        if (after || latin(w.back()) || allKana(w)) return false;
+        return (w.size() > 1 || single(to, w[0])) && (!common(w) || person(from, to));
     };
     std::u32string out;
     for (size_t i = 0; i < s.size();) {
@@ -147,11 +189,11 @@ inline std::string replace(const std::string& japanese, const Name& n) {
             written = written || (w && !allKana(n.parts[p].write)) || (p && j != end);
             end = j + (w ? n.parts[p].write : n.parts[p].read).size(); read += n.parts[p].read;
         }
-        if (end > i && written && (n.parts.size() > 1 || (apart(i, end) && (!plain(n.parts[0].write) || named(i, end))))) { out += read; i = end; continue; }
+        if (end > i && written && (n.parts.size() > 1 || isName(i, end, n.parts[0].write))) { out += read; i = end; continue; }
         bool done = false;
         if (n.parts.size() > 1) for (const Part& p : n.parts) {
             const size_t to = i + p.write.size();
-            if (allKana(p.write) || !at(i, p.write, false) || !apart(i, to) || (plain(p.write) && !named(i, to))) continue;
+            if (allKana(p.write) || !at(i, p.write, false) || !isName(i, to, p.write)) continue;
             out += p.read; i = to; done = true; break;
         }
         if (!done) out += s[i++];

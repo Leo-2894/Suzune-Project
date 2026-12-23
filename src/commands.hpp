@@ -563,7 +563,8 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         rememberUser(ctx, voice.on ? std::string() : sent);  // 타이핑한 글만. 받아쓴 글은 주변 소리가 섞일 수 있어 넣지 않는다
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
-            const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem);  // 실패한 답에서도 지시 기억은 저장한다
+            const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem, r.pcNote, r.said);  // 실패한 답에서도 지시 기억은 저장한다
+            r.pcNote.clear(); r.said.clear();
             r.notice = saved;
             if (!r.remind.empty() && pc::actionOf(r.taskName) == pc::Action::RemindAdd) r.taskName.clear();  // 같은 알림을 두 줄로 쓴 답
             std::string log;  // /debug 에 남길 작업 결과 줄. 맥락에는 실제 결과만 남긴다(경로·목록 없음)

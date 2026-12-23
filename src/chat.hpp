@@ -41,7 +41,7 @@ struct TokenTally {
 // mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
 // taskName·taskWords 는 답에서 떼어 낸 작업 제안 줄(Issue #121)의 동작 이름과 대상이고, taskJson 은 화면의 승인 칸에 보낼 대기 작업이다(명령 처리 계층이 채운다).
 // sources·queries 는 웹 검색(Issue #121 ④)이 받은 출처 주소와 실제로 쓰인 검색어다(답 아래에 보인다).
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; size_t turn = 0; bool calibrate = false; bool mic = false; bool alarm = false; std::string chores; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::vector<std::string> remind; };  // chores: 답 아래에 단추와 함께 보일 할 일(JSON 배열, Issue #139 §4-3)  // turn: 이 답의 /debug 턴 번호(0 은 없음)  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다  // alarm: /alarm 이 화면에 알림 목록을 열게 한다(Issue #131 §6)
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; size_t turn = 0; bool calibrate = false; bool mic = false; bool alarm = false; std::string chores; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::vector<std::string> remind; std::string pcNote, said; };  // pcNote, said: 이 요청에 붙인 PC 상태와 최근 사용자 말. 기억에서 PC 수치를 거르는 데만 쓰고 바로 버린다(#162)  // chores: 답 아래에 단추와 함께 보일 할 일(JSON 배열, Issue #139 §4-3)  // turn: 이 답의 /debug 턴 번호(0 은 없음)  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다  // alarm: /alarm 이 화면에 알림 목록을 열게 한다(Issue #131 §6)
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -544,13 +544,18 @@ constexpr const char* kCannotInstruction =
     "- '쓸모없네' 같은 투정은 설명이나 사과를 늘어놓지 않고 네 성격대로 한두 문장으로 받는다.\n"
     "- 공통 경계의 거절과, 사용자가 위험하거나 힘들다는 말에 대한 답에는 이 지시를 쓰지 않는다.";
 // 사용자가 보낸 말로 부르는 요청에만 붙인다. 먼저 말 걸기(talk)에는 붙이지 않고, 위기 대화에는 못 하는 일 지시를 뺀다.
-inline std::string requestNotes(const char* role, bool talk, bool crisis, const std::string& cannotNote, const std::function<std::string()>& pcState) {
+inline std::string requestNotes(const char* role, bool talk, bool crisis, const std::string& cannotNote, const std::string& pcNote) {
     if (talk) return {};
     std::string s;
     const auto add = [&](const std::string& t) { if (!t.empty()) s += std::string("{\"role\":\"") + role + "\",\"content\":\"" + jsonEscape(t) + "\"},"; };
     if (!crisis) add(cannotNote);
-    if (pcState) add(pcState());
+    add(pcNote);
     return s;
+}
+// 기억 줄이 있을 때만: 그 줄이 앱이 잰 수치인지 가를 것을 답에 싣는다
+inline void noteSaid(ChatResult& r, const std::string& pcNote, const std::vector<std::string>& recent) {
+    if (r.mem.empty()) return;
+    r.pcNote = pcNote; for (const std::string& t : recent) r.said += t.substr(0, t.find("\n(앱 기록: ")) + "\n";  // 앱이 덧붙인 결과(appNote)는 사용자가 한 말이 아니다
 }
 
 // ---- Ollama Cloud 공급자 ----
@@ -866,7 +871,8 @@ private:
         if (!now.tailNote.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(materialNote(screen, false) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
-        msgs += requestNotes("system", talk, context.crisis, cannotNote, pcState);
+        const std::string pcNote = !talk && pcState ? pcState() : std::string();
+        msgs += requestNotes("system", talk, context.crisis, cannotNote, pcNote);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "system" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
@@ -888,6 +894,7 @@ private:
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
         res.scened = scened;
+        noteSaid(res, pcNote, recent);
         return res;
     }
     HttpTransport& http_;

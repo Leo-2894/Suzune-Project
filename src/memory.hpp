@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 #include <dpapi.h>
+#include <algorithm>
 #include <ctime>
 #include <filesystem>
 #include <functional>
@@ -171,17 +172,106 @@ inline std::string memoryRefusal(const std::string& text) {
     return {};
 }
 
-// 앱이 보낸 PC 상태 수치를 기억으로 남기려는 요약인가(Issue #162 §2 다): PC 낱말과 함께 있는 측정 수치가 사용자의 말에 없다. 사용자가 말한 수치("램 32기가야")는 막지 않는다
-inline bool pcReading(const std::string& input, const std::string& summary) {
-    std::string low = summary; for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    bool pc = false; for (const char* w : {"cpu", "gpu", "ram", "pc", "메모리", "램", "디스크", "드라이브", "그래픽", "배터리", "컴퓨터", "온도", "용량"}) pc = pc || low.find(w) != std::string::npos;
+// ---- PC 상태 수치 거르기(Issue #162 §2 다) ----
+// 글 속의 수와 그 뒤의 말. 한글로 쓴 수("삼십이 기가", "마흔여덟 도")도 읽는다.
+// shortcut: "절반", "거의 다" 처럼 수가 아닌 말은 보지 않는다. 그런 기억이 실제로 저장되면 낱말로 막는다
+namespace pcnum {
+
+enum class Kind { Bare, Percent, Storage, Degree, Count };  // Count: PC 상태에 쓰지 않는 세는 말(년, 시, 살, 개 등)
+struct Num { double value; int decimals; Kind kind; };
+
+inline bool startsAny(const std::string& s, size_t p, std::initializer_list<const char*> l) { for (const char* w : l) if (s.compare(p, std::char_traits<char>::length(w), w) == 0) return true; return false; }
+inline Kind kindAt(const std::string& s, size_t p, bool word = false) {  // word: 한글로 쓴 수는 세는 말을 띄어 쓴다("서른두 살")
+    const bool spaced = p < s.size() && s[p] == ' '; const size_t q = spaced ? p + 1 : p;
+    if (startsAny(s, q, {"%", "％", "퍼센트", "퍼 ", "프로"}) && !startsAny(s, q, {"프로그", "프로젝", "프로세", "프로필", "프로모", "프로게"})) return Kind::Percent;
+    if (startsAny(s, q, {"gb", "tb", "mb", "gib", "tib", "기가", "테라", "메가"})) return Kind::Storage;
+    if (startsAny(s, p, {"g ", "g(", "g,", "g.", "g를", "g가", "g이", "g다", "t ", "t를", "t가", "t이", "t다"}) || (startsAny(s, p, {"g", "t"}) && p + 1 == s.size())) return Kind::Storage;
+    if (startsAny(s, q, {"도", "°", "℃"})) return Kind::Degree;
+    if (startsAny(s, p, {"초과", "세로", "주로", "일부", "회전", "대비", "대로", "장착"})) return Kind::Bare;
+    if (startsAny(s, word ? q : p, {"년", "월", "일", "주", "시", "분", "초", "살", "세", "명", "개", "번", "회", "층", "호", "원", "엔", "권", "잔", "병", "장", "점", "등", "위", "반", "박", "곡", "편", "쪽", "달", "대", "골", "승", "패", "평", "배", "벌", "줄", "강"}) ||
+        startsAny(s, q, {"학년", "만원", "만 원", "만 명", "천원", "달러", "마리", "페이지", "kg", "킬로", "cm", "km", "mm", "센티", "미터", "리터", "칼로리", "걸음", "그릇", "연승", "코어", "인치", "인분", "세대", "조각", "켤레", "문제", "과목", "학점", "정거장"})) return Kind::Count;
+    return Kind::Bare;
+}
+// 한글 수 낱말 하나를 읽는다: 십·백·천이 든 한자어 수와 고유어 수. 뒤에 PC 단위가 오면 한 글자 수("이 테라")도 읽는다
+inline bool hangul(const std::string& s, size_t p, size_t& end, double& value) {
+    struct W { const char* w; int v; };
+    static const W digits[] = {{"일", 1}, {"이", 2}, {"삼", 3}, {"사", 4}, {"오", 5}, {"육", 6}, {"륙", 6}, {"칠", 7}, {"팔", 8}, {"구", 9}}, units[] = {{"천", 1000}, {"백", 100}, {"십", 10}},
+        tens[] = {{"열", 10}, {"스물", 20}, {"스무", 20}, {"서른", 30}, {"마흔", 40}, {"쉰", 50}, {"예순", 60}, {"일흔", 70}, {"여든", 80}, {"아흔", 90}},
+        ones[] = {{"하나", 1}, {"다섯", 5}, {"여섯", 6}, {"일곱", 7}, {"여덟", 8}, {"아홉", 9}, {"한", 1}, {"둘", 2}, {"두", 2}, {"셋", 3}, {"세", 3}, {"넷", 4}, {"네", 4}};
+    const auto take = [&](const auto& list, size_t& i, int& v) { for (const W& w : list) if (startsAny(s, i, {w.w})) { i += std::char_traits<char>::length(w.w); v = w.v; return true; } return false; };
+    size_t i = p; int v = 0, sum = 0, unit = 0, last = 10000; bool big = false;
+    if (take(tens, i, v)) { sum = v; size_t j = i; if (j < s.size() && s[j] == ' ') ++j; if (take(ones, j, v)) { sum += v; i = j; } big = true; }
+    else for (;;) {  // [숫자][천|백|십] 를 큰 자리부터
+        size_t j = i; const size_t spaced = j; if (sum && j < s.size() && s[j] == ' ') ++j;
+        int d = 1; const bool digit = take(digits, j, d); size_t k = j;
+        if (take(units, k, unit) && unit < last) { sum += d * unit; last = unit; big = true; i = k; continue; }
+        if (digit && last > 1 && (spaced == i)) { sum += d; i = j; }
+        break;
+    }
+    if (i == p) return false;
+    const Kind k = kindAt(s, i, true);
+    if (!big && !(k == Kind::Storage || k == Kind::Percent)) return false;
+    if (i - p <= 3 && k == Kind::Bare) return false;  // 한 글자("백", "열")만으로는 수로 보지 않는다
+    end = i; value = sum; return true;
+}
+inline std::vector<Num> read(const std::string& text) {
+    std::string s = guardimpl::normalize(text); std::vector<Num> out;
     const auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    for (size_t i = 0; pc && i < low.size();) {
-        if (!digit(low[i])) { ++i; continue; }
-        const size_t from = i; while (i < low.size() && (digit(low[i]) || (low[i] == '.' && i + 1 < low.size() && digit(low[i + 1])))) ++i;
-        size_t u = i; while (u < low.size() && low[u] == ' ') ++u;
-        bool unit = false; for (const char* w : {"%", "퍼센트", "프로", "gb", "g ", "기가", "tb", "테라", "도", "°", "℃"}) unit = unit || low.compare(u, std::char_traits<char>::length(w), w) == 0;
-        if (unit && input.find(low.substr(from, i - from)) == std::string::npos) return true;
+    for (size_t i = 0; i < s.size();) {
+        if (!digit(s[i])) {
+            size_t end = 0; double v = 0;
+            if (static_cast<unsigned char>(s[i]) >= 0xE0 && hangul(s, i, end, v)) { out.push_back({v, 0, kindAt(s, end, true)}); i = end; continue; }
+            ++i; while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) ++i;
+            continue;
+        }
+        const size_t from = i; std::string n; int decimals = 0; bool point = false;
+        for (; i < s.size(); ++i) {
+            if (digit(s[i])) { n += s[i]; if (point) ++decimals; }
+            else if (!point && s[i] == '.' && i + 1 < s.size() && digit(s[i + 1])) { n += '.'; point = true; }
+            else if (!point && s[i] == ',' && i + 3 < s.size() && digit(s[i + 1]) && digit(s[i + 2]) && digit(s[i + 3]) && !(i + 4 < s.size() && digit(s[i + 4]))) continue;
+            else break;
+        }
+        if (n.size() > 12 || (from && s[from - 1] >= 'a' && s[from - 1] <= 'z')) continue;  // DDR5, i7 같은 이름의 수
+        const auto joined = [&](size_t a, size_t b) { return a < s.size() && b < s.size() && (s[a] == '-' || s[a] == ':') && digit(s[b]); };
+        Kind k = kindAt(s, i);
+        if (k == Kind::Bare && (joined(i, i + 1) || (from > 1 && joined(from - 1, from - 2)))) k = Kind::Count;  // 날짜와 시각
+        out.push_back({std::stod(n), decimals, k});
+    }
+    return out;
+}
+inline bool same(double a, double b) { return a - b < 0.001 && b - a < 0.001; }
+// 잰 값 m 을 그대로 또는 반올림·올림·버림해서 적은 수인가
+inline bool rounded(const Num& x, double m) {
+    if (x.decimals) return x.value - m < 0.051 && m - x.value < 0.051;
+    return x.value - m < 1 && m - x.value < 1;
+}
+
+}  // namespace pcnum
+
+// 앱이 잰 PC 수치를 기억으로 남기려는 요약인가: 그 요청에 붙인 상태 줄(measured)의 수치와 견준다. 사용자가 말한 수(said)는 막지 않는다.
+// 앞 답에 나온 옛 수치처럼 이번 상태 줄에 없는 수도, PC 이야기이고 PC 단위가 붙었는데 사용자가 말한 적이 없으면 막는다
+inline bool pcReading(const std::string& said, const std::string& summary, const std::string& measured = std::string()) {
+    using pcnum::Kind;
+    const auto aboutPc = [](const std::string& t) { const std::string low = guardimpl::normalize(t); for (const char* w : {"cpu", "gpu", "ram", "pc", "ssd", "hdd", "씨피유", "메모리", "램", "디스크", "드라이브", "하드", "저장 공간", "저장공간", "그래픽", "배터리", "컴퓨터", "노트북", "데스크톱", "데스크탑", "본체", "온도", "용량", "사용률", "사용량", "점유율"}) if (low.find(w) != std::string::npos) return true; return false; };
+    const bool pc = aboutPc(summary);
+    std::vector<pcnum::Num> told; const std::vector<pcnum::Num> now = pcnum::read(measured);
+    for (size_t at = 0; at < said.size();) {  // 단위 없이 말한 수는 PC 이야기이거나 "32야"처럼 물음에 짧게 답한 말일 때만 PC 수치로 친다
+        const size_t e = (std::min)(said.find('\n', at), said.size()); const std::string line = said.substr(at, e - at); at = e + 1;
+        const bool bare = !pc || line.size() <= 24 || aboutPc(line);
+        for (const pcnum::Num& t : pcnum::read(line)) if (bare || t.kind != Kind::Bare) told.push_back(t);
+    }
+    bool twice = false; for (const char* w : {"두 배", "두배", "2배", "두 개", "두개", "2개"}) twice = twice || said.find(w) != std::string::npos;  // "16기가 두 개"
+    for (const pcnum::Num& x : pcnum::read(summary)) {
+        if (x.kind == Kind::Count) continue;
+        bool ok = false;
+        for (const pcnum::Num& t : told) {  // 같은 뜻으로 말한 수만 본다: "세 시"라고 한 것은 3GB 를 허락하지 않는다
+            const bool kind = t.kind == x.kind || t.kind == Kind::Bare || (x.kind == Kind::Bare && t.kind != Kind::Count) || (x.kind == Kind::Bare && !pc);
+            const bool unit = x.kind == Kind::Storage && (pcnum::same(t.value * 1000, x.value) || pcnum::same(t.value * 1024, x.value) || pcnum::same(x.value * 1000, t.value) || pcnum::same(x.value * 1024, t.value) || (twice && t.kind == x.kind && pcnum::same(t.value * 2, x.value)));  // 1테라 = 1000GB
+            ok = ok || (kind && (pcnum::same(t.value, x.value) || unit));
+        }
+        if (ok) continue;
+        if (x.kind == Kind::Storage || (pc && x.kind != Kind::Bare)) return true;
+        for (const pcnum::Num& m : now) if (m.kind != Kind::Bare && m.kind != Kind::Count && pcnum::rounded(x, m.value)) return true;
     }
     return false;
 }
@@ -325,7 +415,8 @@ public:
 
     // 한 번의 입력과 그 답에서 기억을 저장·변경한다. 사용자에게 보일 안내를 돌려준다(없으면 빈 문자열).
     // no·summary 는 답에서 떼어 낸 기억 요약이고, 실패한 답(ok=false)의 것은 쓰지 않는다.
-    std::string remember(const std::string& input, bool ok, long long no, const std::string& summary) {
+    // measured 는 그 요청에 붙인 PC 상태, said 는 최근 대화에서 사용자가 한 말이다(PC 수치를 거를 때만 쓴다).
+    std::string remember(const std::string& input, bool ok, long long no, const std::string& summary, const std::string& measured = std::string(), const std::string& said = std::string()) {
         const bool ordered = wantsMemory(input);
         const std::string told = ok ? memoryLine(summary) : std::string();
         std::lock_guard<std::mutex> lk(mu_);
@@ -340,7 +431,8 @@ public:
         std::string text = told.empty() ? memoryLine(input) : told;
         std::string why = memoryRefusal(input);
         if (why.empty() && !told.empty()) why = memoryRefusal(summary);
-        if (why.empty() && !told.empty() && pcReading(input, told)) why = "PC 상태 수치는 계속 바뀌어서 기억하지 않아.";
+        std::string known = input + "\n" + said; for (const auto& m : items_) known += "\n" + m.text;  // 이미 저장한 기억의 수도 아는 수다
+        if (why.empty() && !told.empty() && pcReading(known, told, measured)) why = "PC 상태 수치는 계속 바뀌어서 기억하지 않아.";
         if (why.empty() && !validUtf8(text)) why = "글자를 읽을 수 없어.";
         if (!why.empty()) return ordered ? "저장하지 않았어: " + why : std::string();
         if (text.empty()) return {};
