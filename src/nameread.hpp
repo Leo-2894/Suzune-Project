@@ -1,5 +1,6 @@
 #pragma once
 // 캐릭터 자기 이름의 일본어 표기와 읽는 법(Issue #162 §2 가). 캐릭터 설정의 namereading= 한 줄에 둔다. 코드에 캐릭터 이름을 적지 않는다.
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -122,7 +123,8 @@ inline std::string translateNote(const Name& n) {
 // 합성 직전: 한자로 온 자기 이름을 가나로 바꾼다. 성과 이름을 띄어 쓰거나 가운뎃점으로 나눈 것은 붙인다(띄면 엔진이 쉬어 읽는다).
 // 두 글자 이상이고 보통 낱말 표시가 없는 조각은 다른 한자에 붙어 있어도 바꾼다(땅 이름 꼴은 뺀다).
 // 한 글자 조각은 앞이 한자가 아니고 뒤가 조사·문장 부호·문장 끝일 때 바꾼다. 활용 어미가 이어지면 그대로 둔다.
-// 보통 낱말로도 쓰이는 조각은 앞뒤 말로 이름인지 가른다. 호칭이 붙거나 "名前は" 뒤면 어느 조각이든 이름이다.
+// 보통 낱말로도 쓰이는 조각은 앞뒤 말로 이름인지 가르고, 근거가 없으면 원문을 둔다. 한 글자는 rare 에 없으면 모두 이쪽이다.
+// 호칭이 붙거나 "名前は" 뒤면 어느 조각이든 이름이고, 한 글자의 바로 앞이 숫자면 세는 말이다.
 // shortcut: 형태소를 보지 않고 글자 목록으로만 가른다. 이름과 같은 보통 낱말을 잘못 바꾸거나 못 바꾸는 문장이 남는다. 그런 말이 잦으면 형태소 분석기를 쓴다
 inline std::string replace(const std::string& japanese, const Name& n) {
     if (n.empty()) return japanese;
@@ -133,51 +135,110 @@ inline std::string replace(const std::string& japanese, const Name& n) {
     const auto ends = [&](size_t i, Words l) { for (const char32_t* w : l) { const std::u32string x = w; if (i >= x.size() && at(i - x.size(), x, false)) return true; } return false; };
     const auto any = [](char32_t c, const char32_t* set) { return std::u32string(set).find(c) != std::u32string::npos; };
     const auto stop = [&](size_t i) { return i >= s.size() || any(s[i], U"。、！？!?,.…‥・「」『』（）()―—～~♪\n\r\t \u3000"); };
-    const auto clause = [&](size_t i, Words l) { for (; !stop(i); ++i) if (starts(i, l)) return true; return false; };  // 이 절에 그런 말이 있는가
+    // 이 절에서 그런 말이 나오는 자리. 앞에 있을수록, 같은 자리면 길수록 작다. 없으면 npos. "旅行"의 行처럼 한자 낱말 속의 한 글자는 아니다
+    const auto firstOf = [&](size_t i, Words l) {
+        size_t best = std::u32string::npos;
+        for (; best == std::u32string::npos && !stop(i); ++i) for (const char32_t* w : l) if (at(i, w, false) && (w[1] || !i || !kanji(s[i]) || !kanji(s[i - 1]))) best = (std::min)(best, i * 16 + 15 - (std::min)(std::u32string(w).size(), size_t(15)));
+        return best;
+    };
+    const auto clause = [&](size_t i, Words l) { if (i < s.size() && s[i] == U'、') ++i; return firstOf(i, l) != std::u32string::npos; };
     const auto named = [&](size_t from, size_t to) {
         return starts(to, {U"さん", U"ちゃん", U"くん", U"君", U"様", U"さま", U"先輩", U"先生", U"殿", U"と申し", U"といいます", U"と言います", U"と呼んで", U"って呼んで", U"という名"}) || ends(from, {U"名前は", U"名は", U"名字は", U"苗字は"}) ||
-               (ends(from, {U"私は", U"あたしは", U"僕は", U"俺は"}) && (to == s.size() || starts(to, {U"。", U"！", U"だよ", U"だ。", U"です", U"よ。", U"よ！", U"よ、"})));  // 자기소개
+               (ends(from, {U"私は", U"わたしは", U"あたしは", U"僕は", U"ぼくは", U"俺は", U"おれは", U"うちは"}) && (to == s.size() || starts(to, {U"。", U"！", U"、", U"だよ", U"だ。", U"だ、", U"です", U"よ。", U"よ！", U"よ、"})));  // 자기소개
     };
-    // 보통 낱말로도 쓰이는 조각: 사람에게 쓰는 말이 이어지면 이름, 꾸미는 말이 앞에 오거나 사물에 쓰는 말이 이어지면 낱말로 본다
-    const auto person = [&](size_t from, size_t to) {
-        if (from && any(s[from - 1], U"のなおごいるつ")) return false;
-        if (starts(to, {U"の番", U"の部屋", U"のおかげ", U"のせい", U"の出番", U"の仕事", U"の言う", U"の勝ち", U"の負け", U"の分", U"のこと", U"の誕生日", U"の家族", U"の好き", U"の気持"})) return true;
-        if (starts(to, {U"を"})) return clause(to + 1, {U"呼", U"頼", U"連れ", U"助け", U"誘", U"褒", U"起こ", U"叱", U"信じ", U"待って", U"紹介", U"指名"});
-        if (starts(to, {U"に", U"へ"})) return clause(to + 1, {U"お願い", U"伝え", U"任", U"まかせ", U"頼", U"聞", U"くれ", U"言って", U"教え", U"話し", U"相談", U"ちょうだい", U"貸し", U"似合"});
-        if (starts(to, {U"と"})) return clause(to + 1, {U"一緒", U"二人", U"約束", U"遊", U"話", U"行こ", U"行く", U"組", U"呼"});
-        if (starts(to, {U"が"})) return any(s[from], U"音声香味") && starts(to, {U"がする"}) ? false : starts(to + 1, {U"いる", U"いない", U"いた", U"やる", U"やっ", U"する", U"した", U"して", U"しま"}) ||
-            clause(to + 1, {U"行", U"守", U"作", U"教", U"言", U"聞", U"怒", U"笑", U"泣", U"寝", U"手伝", U"担当", U"選", U"決め", U"食べ", U"頑張", U"がんば", U"負け", U"勝", U"持っ", U"謝", U"考え", U"困", U"悪い", U"助け", U"付き", U"案内", U"迎え"}) ||
-            !clause(to + 1, {U"好き", U"嫌い", U"きれい", U"まぶし", U"ある", U"あれ", U"ない", U"ほし", U"あふれ", U"こぼれ", U"いっぱい", U"さし", U"さす", U"なく", U"ちら", U"つも", U"ふっ", U"ふる", U"ふり", U"やん", U"やむ", U"止", U"綺麗", U"美", U"咲", U"降", U"照", U"昇", U"登", U"沈", U"消", U"差", U"射", U"輝", U"光", U"落", U"散", U"枯", U"吹", U"叶", U"見", U"映", U"出", U"来", U"始", U"終", U"残", U"満", U"欠", U"鳴", U"響", U"聞こ", U"舞", U"揺", U"流", U"浮", U"荒", U"凪", U"騒", U"染", U"色", U"香", U"溶", U"積", U"増", U"減", U"多", U"少", U"足り", U"欲し", U"必要", U"飲", U"痛", U"割", U"切", U"開", U"閉", U"大き", U"小さ", U"強", U"弱", U"青", U"赤", U"白", U"黒", U"明", U"暗", U"深", U"高", U"遠", U"近", U"広", U"冷", U"寒", U"暑", U"暖", U"覚め", U"破", U"折", U"濡", U"伸", U"入", U"届", U"漏", U"隠れ", U"生", U"実", U"瞬"});
-        if (starts(to, {U"でも"})) return clause(to + 2, {U"でき"});
-        if (!starts(to, {U"です", U"でし"}) && starts(to, {U"で", U"から", U"まで", U"より", U"や", U"の"})) return false;
-        return !clause(to, {U"広", U"青", U"丸", U"速", U"眩", U"まぶし", U"美し", U"綺麗", U"きれい", U"暗", U"明る", U"咲", U"降", U"照", U"昇", U"沈", U"消え", U"差", U"輝", U"落", U"散", U"枯", U"吹", U"叶", U"高", U"深", U"冷た", U"寒", U"暖", U"暑", U"白", U"赤", U"黒", U"遠", U"近", U"溶", U"積も", U"見え", U"どこ", U"荒", U"穏や"});
+    const auto counted = [&](size_t i) {  // 바로 앞이 숫자인가: "100円", "３ヶ月", "数歩"
+        while (i && (s[i - 1] == U' ' || s[i - 1] == 0x3000)) --i;
+        if (i > 1 && any(s[i - 1], U"ヶヵケカか箇")) --i;
+        return i && ((s[i - 1] >= U'0' && s[i - 1] <= U'9') || (s[i - 1] >= 0xFF10 && s[i - 1] <= 0xFF19) || any(s[i - 1], U"〇零一二三四五六七八九十百千万億兆数何幾半"));
+    };
+    // 앞뒤 말로 본 것: 1 이름, -1 낱말, 0 모름. 사람에게 쓰는 말과 사물에 쓰는 말 가운데 가까운 쪽을 따른다
+    const auto weigh = [&](size_t from, size_t to) {
+        const std::u32string w = s.substr(from, to - from); const bool head = !from || stop(from - 1), kin = ends(from, {U"弟の", U"妹の", U"兄の", U"姉の", U"娘の", U"息子の", U"クラスの", U"組の", U"担任の", U"後輩の", U"友達の", U"担当の", U"係の", U"部長の", U"委員長の", U"幼なじみの", U"幼馴染の", U"親友の", U"相棒の", U"新人の", U"同級生の", U"隣の席の", U"うちの", U"転校生の", U"新入生の"});
+        const bool role = ends(from, {U"次は", U"番は", U"長は", U"委員は", U"最後は", U"こちらは", U"犯人は", U"担当は", U"係は", U"役は", U"相手は", U"代表は", U"リーダーは", U"正解は", U"鬼は", U"日直は", U"隣は"});
+        const auto in = [&](const char32_t* l) { return std::u32string(l).find(U" " + w + U" ") != std::u32string::npos; };
+        if (w.size() == 1 && ((any(w[0], U"要実元") && starts(to, {U"は、", U"はと", U"はね、"})) || (w[0] == U'尚' && (head || ends(from, {U"も"})) && starts(to, {U"、"})))) return -1;  // 부사: "実は、", "今も尚、"
+        if (starts(to, {U"って名前", U"って子", U"ってさ、", U"っていう名前", U"ったら、", U"っていいます", U"ってば", U"っていうの。", U"っていうの！", U"っていうんだ"}) || ((head || kin) && starts(to, {U"ね、", U"はね、", U"がね、", U"もね、", U"さ、"})) || starts(to, {U"と書いて"}) || (head && starts(to, {U"じゃなかったっけ", U"じゃなかった？"})) || ends(from, {U"もしかして", U"私より", U"わたしより", U"あたしより", U"僕より", U"ぼくより", U"俺より", U"おれより"}) || (role && starts(to, {U"で決ま", U"に決ま", U"じゃ", U"と", U"がいい", U"か、", U"、", U"だけ"})) || (ends(from, {U"のことは"}) && starts(to, {U"で"})) || (starts(to, {U"のことを"}) && clause(to + 4, {U"呼", U"頼", U"よろしく"})) || (starts(to, {U"のことも"}) && clause(to + 4, {U"呼", U"連れ", U"誘", U"よろしく"})) || starts(to, {U"のこと呼"}) || (starts(to, {U"のこと、"}) && clause(to + 3, {U"守って", U"知って", U"覚えて", U"忘れ", U"よろしく"}))) return 1;
+        if (from && any(s[from - 1], U"のなおごいうるむぐぶぬすつただ") && !kin && !ends(from, {U"寝てる", U"泣いてる", U"怒ってる", U"笑ってる", U"もらった", U"また", U"まだ", U"いつ", U"あなた", U"おーい", U"おい", U"はい", U"もう", U"きのう", U"きょう", U"そう", U"どう", U"よう", U"とう"})) return -1;  // 꾸미는 말
+        const bool when = in(U" 春 夏 秋 冬 朝 昼 夜 夕 年 時 日 今 昔 正直 特別 普通 本気 今日 明日 一生 一番 一歩 過去 現在 将来 "), number = in(U" 一 二 三 四 五 六 七 八 九 十 百 千 万 億 ");  // 부사나 때로 쓰는 말, 수
+        const bool loose = when || number || in(U" 直 自由 素直 真剣 誠実 優雅 平和 幸福 純粋 完璧 ");
+        if (((loose || w == U"心") && starts(to, {U"から"})) || (loose && starts(to, {U"に"})) || (w == U"月" && starts(to, {U"に"}) && to + 1 < s.size() && any(s[to + 1], U"0123456789０１２３４５６７８９一二三四五六七八九十何数")) || starts(to, {U"なんて言葉", U"って言葉", U"という言葉", U"にな", U"にし"})) return -1;
+        size_t next = to; while (next < s.size() && stop(next)) ++next;
+        size_t e = next; while (e < s.size() && kanji(s[e])) ++e;
+        const bool listed = stop(to) && from && e > next && e < s.size() && stop(e);  // "起立、礼、着席"처럼 늘어놓은 낱말
+        if (head && !when && !listed && starts(to, {U"、"})) return 1;  // 부르는 말
+        if (starts(to, {U"の番", U"の部屋", U"の出番", U"の仕事", U"の言う", U"の勝ち", U"の負け", U"の誕生日", U"の家族", U"の好き", U"の気持", U"のことが好き", U"のこと好き", U"の靴", U"の傘", U"の席", U"の隣", U"のとなり", U"の荷物", U"の鞄", U"のカバン", U"の帽子", U"の服", U"の携帯", U"のスマホ", U"のノート", U"の弁当", U"のお弁当", U"のプリン", U"のケーキ", U"のアイス", U"のおやつ", U"のレシピ", U"の宿題", U"のしわざ", U"のだから", U"のだよ", U"の。", U"の！", U"のやつ", U"の弟", U"の妹", U"の兄", U"の姉", U"の作る", U"の作った", U"の淹れ", U"の書いた", U"の描いた", U"の選んだ", U"のママ", U"のパパ", U"のお母さん", U"のお父さん", U"のお兄", U"のお姉", U"への手紙", U"へのプレゼント", U"への誕生日", U"からの電話", U"からの手紙", U"からだった"})) return 1;
+        // 사람에게 쓰는 말과 사물에 쓰는 말 가운데 가까운 쪽
+        const auto sway = [&](size_t i) {
+            const size_t who = firstOf(i, {U"行", U"帰", U"言", U"話", U"聞い", U"聞き", U"教", U"歌", U"笑", U"泣", U"怒", U"寝", U"眠", U"起き", U"起こ", U"食べ", U"買", U"書", U"読", U"作", U"弾", U"守", U"助け", U"手伝", U"担当", U"選", U"決め", U"頑張", U"がんば", U"負け", U"勝", U"持っ", U"持つ", U"謝", U"考え", U"思", U"困", U"悪い", U"案内", U"迎え", U"連れ", U"走", U"休", U"遊", U"待", U"呼", U"頼", U"任", U"まかせ", U"もら", U"あげる", U"くれ", U"貸し", U"借り", U"ほしがっ", U"疲れ", U"驚", U"喜", U"嬉し", U"うれし", U"悲し", U"寂し", U"さみし", U"楽し", U"怖", U"が苦手", U"が得意", U"が好き", U"が嫌い", U"が欲し", U"がほし", U"得意", U"苦手", U"上手", U"下手", U"元気", U"平気", U"大丈夫", U"留守", U"遅刻", U"代わり", U"かわり", U"一番", U"いちばん", U"最初", U"先に", U"準備", U"練習", U"料理", U"掃除", U"運転", U"終わらせ", U"お腹", U"おなか", U"風邪", U"照れ", U"優し", U"強い子", U"可愛", U"かわい", U"会い", U"会え", U"信じ", U"忘れ", U"覚えて", U"知って", U"知らな", U"わかっ", U"分かっ", U"わから", U"ちゃんと", U"やった", U"やって", U"やっち", U"やり", U"やるよ", U"やるね", U"やるの", U"やるわ", U"やるん", U"やるか", U"いる", U"いない", U"いた", U"います", U"いません", U"でき", U"味方", U"探し", U"捜し", U"出かけ", U"どこ行", U"一緒に", U"いっしょに", U"返事", U"電話", U"留守番", U"焦がし", U"壊し", U"朝型", U"夜型", U"犬派", U"猫派", U"仲間", U"一人", U"ひとり", U"編", U"描", U"縫", U"答え", U"淹れ", U"泳", U"叫", U"黙", U"座", U"転ん", U"払", U"直し", U"洗", U"片付", U"片づ", U"着替", U"着て", U"投げ", U"釣", U"撮", U"調べ", U"慌て", U"焦っ", U"拗ね", U"すね", U"甘え", U"サボ", U"拾", U"捕まえ", U"見つけ", U"気に入", U"気づ", U"気付", U"くしゃみ", U"びっくり", U"昼寝", U"入院", U"退院", U"引っ越", U"身長", U"背が", U"大好き", U"大嫌い", U"お世話", U"がいいな", U"食べられない", U"食べられま", U"小さく笑", U"小学生", U"中学生", U"高校生", U"大学生", U"年生", U"転校", U"部だ", U"部じゃ", U"まだ来て", U"引き受け", U"参加", U"出場", U"合格", U"参上", U"登場", U"到着", U"付き合", U"応援", U"褒め", U"勉強", U"約束", U"発明", U"変身", U"嘘", U"飲みたい"}),
+                         what = firstOf(i, {U"きれい", U"まぶし", U"ある", U"あり", U"あっ", U"あれ", U"ない", U"なく", U"ほし", U"あふれ", U"こぼれ", U"いっぱい", U"さし", U"さす", U"ちら", U"つもる", U"つもっ", U"ふっ", U"ふる", U"ふり", U"やん", U"やむ", U"すごい", U"いい", U"止", U"綺麗", U"美", U"咲", U"降", U"照", U"昇", U"登", U"沈", U"消", U"差", U"射", U"輝", U"光", U"落", U"散", U"枯", U"吹", U"叶", U"映", U"始", U"終", U"残", U"満", U"欠", U"鳴", U"響", U"聞こ", U"舞", U"揺", U"流", U"浮", U"荒", U"凪", U"騒", U"染", U"色", U"香", U"溶", U"積", U"増", U"減", U"多", U"少", U"足り", U"欲し", U"必要", U"大事", U"大切", U"正常", U"異常", U"飲", U"食べられ", U"一番大", U"一番高", U"一番好", U"いちばん大", U"いちばん高", U"いちばん好", U"痛", U"割", U"切", U"開", U"閉", U"大き", U"小さ", U"強", U"弱", U"青", U"赤", U"白", U"黒", U"明", U"暗", U"深", U"高", U"安", U"遠", U"近", U"広", U"狭", U"長", U"短", U"重", U"軽", U"冷", U"寒", U"暑", U"暖", U"熱", U"覚め", U"破", U"折", U"濡", U"伸", U"入", U"届", U"漏", U"隠れ", U"生", U"実", U"瞬", U"丸", U"速", U"眩", U"穏や", U"見え", U"好き", U"嫌い", U"続", U"動", U"違", U"一つ", U"誰も", U"誰か", U"目の前", U"不思議", U"変わ", U"かか", U"切れ", U"つい"});
+            return who < what ? 1 : who > what ? -1 : 0;
+        };
+        if (ends(from, {U"のは", U"のが"})) {  // "食べたのは円だよ"
+            size_t i = from - 1; while (i && !stop(i - 1)) --i;
+            if (sway(i) > 0 && (starts(to, {U"のほう", U"の方"}) || !starts(to, {U"を", U"の"}))) return 1;
+        }
+        if (starts(to, {U"を"})) return clause(to + 1, {U"呼", U"頼", U"連れ", U"助け", U"誘", U"褒", U"起こ", U"叱", U"信じ", U"待って", U"紹介", U"指名", U"いじめ", U"からか", U"迎え", U"忘れないで", U"置いて", U"泣かせ", U"怒らせ", U"肩車", U"抱っこ", U"おんぶ", U"見なかった", U"見かけ", U"会わせ", U"待た", U"見習", U"応援", U"心配", U"見捨て", U"疑", U"責め", U"バカに", U"馬鹿に"}) ? 1 : -1;
+        if (starts(to, {U"に", U"へ", U"から"})) return clause(to + 1, {U"お願い", U"伝え", U"任", U"まかせ", U"頼", U"聞", U"くれ", U"言って", U"教え", U"話し", U"相談", U"ちょうだい", U"貸し", U"借り", U"もら", U"会い", U"会え", U"会った", U"会わ", U"会う", U"やって", U"嫌われ", U"勝て", U"かなわ", U"敵わ", U"でき", U"ばれ", U"追いつ", U"甘え", U"感謝", U"伝言", U"代わって", U"合わせて", U"言う", U"言え", U"見せ", U"買って", U"作って", U"返し", U"あげ", U"届け", U"写真", U"連絡", U"メール", U"届い", U"手紙", U"似合", U"内緒", U"秘密", U"やらせ", U"させて", U"謝", U"電話", U"渡し", U"申し付け", U"直々", U"告白", U"発表"}) ? 1 : -1;
+        if (starts(to, {U"と"})) return clause(to + 1, {U"一緒", U"いっしょ", U"二人", U"約束", U"ゆびきり", U"半分こ", U"遊", U"話", U"会い", U"会え", U"会った", U"写真", U"行", U"組", U"呼", U"仲", U"友達", U"デート", U"つな", U"誰", U"会う", U"待ち合わせ", U"おそろい", U"お揃い", U"親友", U"ケンカ", U"帰", U"出かけ", U"勝負", U"仲良", U"同じ", U"知り合", U"暮ら", U"買い物", U"映画", U"喧嘩", U"けんか"}) ? 1 : 0;
+        if (starts(to, {U"でも"})) return clause(to + 2, {U"でき", U"わか", U"勝て", U"照れ", U"怒", U"泣"}) ? 1 : 0;
+        if (starts(to, {U"まで"})) return clause(to + 2, {U"風邪", U"怒", U"泣", U"笑", U"そんなこと"}) ? 1 : 0;
+        if (!starts(to, {U"です", U"でし"}) && starts(to, {U"で", U"より", U"や", U"の"})) return 0;
+        if (starts(to, {U"がする", U"がした", U"がして", U"がしま"})) return any(w[0], U"音声香味") ? -1 : 1;
+        if (ends(from, {U"が"})) return ends(from, {U"私が", U"わたしが", U"あたしが", U"僕が", U"ぼくが", U"俺が", U"おれが", U"端が"}) && starts(to, {U"だ", U"です", U"よ"}) ? 1 : 0;
+        if (from && stop(from - 1) && starts(to, {U"は"}) && stop(to + 1) && !starts(to, {U"は、"})) {  // "怒ってないよ、縁は。"
+            size_t i = from - 1; while (i && !stop(i - 1)) --i;
+            return sway(i) > 0 || starts(to, {U"は？"}) ? 1 : 0;
+        }
+        if (starts(to, {U"は苦手", U"は得意", U"は好き", U"は嫌い", U"も苦手", U"も得意", U"も好き", U"も嫌い"}) || (loose && starts(to, {U"が一番", U"がいちばん"}))) return 0;  // "朝は苦手"
+        if (starts(to, {U"は、", U"も、", U"が、"})) return sway(to + 2);
+        if (starts(to, {U"って、"})) return sway(to + 3);
+        if (starts(to, {U"なら、"})) return sway(to + 3);
+        if (starts(to, {U"って言", U"っていう"})) return 0;
+        if (starts(to, {U"だけは"}) || (any(w[0], U"虎蛍蝶鳥犬猫狼狐兎熊鹿亀鶴鷹龍竜馬魚虫") && starts(to, {U"がい"}))) return 0;
+        if (!stop(to)) if (const int v = sway(to + 1)) return v;
+        const bool idea = in(U" 真実 真理 正義 勝利 希望 勇気 永遠 奇跡 理想 未来 幸運 運命 千里 万里 ");
+        if ((starts(to, {U"は", U"も"}) && !idea && (!loose || (number && s[to] == U'は')) && !starts(to, {U"はと"}) && !(s[to] == U'も' && clause(to + 1, {U"も"})) && !(w.size() == 1 && any(w[0], U"要実元"))) || (kin && starts(to, {U"が"}))) return 1;  // 어느 쪽 말도 없으면 "縁は"는 이름, "縁が"는 원문
+        if (!(stop(to) || starts(to, {U"だよ", U"だ。", U"だ！", U"です", U"よ。", U"よ！", U"よ、", U"だけど", U"だって", U"だった", U"でしょ", U"だもん", U"なんだって", U"だぞ", U"なの？"})) || (loose && !kin && (to == s.size() || s[to] != U'！')) || ends(from, {U"もう", U"まだ"})) return 0;
+        if (ends(from, {U"は"})) return role ? 1 : 0;  // "夏は海だよ"
+        return listed ? 0 : 1;
+    };
+    const auto person = [&](size_t from, size_t to) { return weigh(from, to) > 0; };
+    const auto rare = [&](const std::u32string& w) {  // 홀로 선 보통 낱말로는 거의 쓰지 않는 한 글자: 모르면 이름으로 본다
+        return any(w[0], U"凛凜蓮翔颯湊悠律怜玲澪遥遙梓昴涼諒亮稜遼凌駿隆豪剛健賢聡智哲徹透翠碧茜葵椿菫柚桂楓蘭萌絢綾紗瑛瑠璃琳瑶瑞珀珊琥圭奎慧恭敬慎悟敦昂晃晄晟暉昊旭朔柊樹渉渚澄潤湧滉煌燿耀獅稔篤紘維聖肇舜航芹茉莉菖蒼詠誠諄貴辰進逞郁錬陸雅静馨薫奏司守忍茂純淳滋渡");
     };
     const auto common = [&](const std::u32string& w) {
         for (const auto& x : n.words) if (x == w) return true;
-        return w.size() == 1 && any(w[0], U"光月日星空海山川森林花草木葉桜桃梅雪雨風雲霧霜氷波湖池泉谷峰石砂岩島虹火水土金銀鉄夢心愛命力声歌音色影闇夜朝昼春夏秋冬道橋門城塔鏡剣刀弓矢盾鈴笛琴鳥犬猫馬牛虎龍竜狼狐兎熊鹿亀鶴鷹蝶蛍魚貝翼羽炎灯糸絆旅幸福宝玉珠絵文章詩本母父兄姉弟妹子");
+        if (w.size() == 1) return !rare(w);
+        static const std::u32string list = U" 未来 真実 永遠 紅葉 一歩 心音 和音 正直 一生 日向 千歳 小春 朝日 夕日 若葉 青葉 双葉 日和 大和 希望 勇気 元気 正義 自由 平和 奇跡 奇蹟 誠実 純粋 大地 宇宙 銀河 流星 彗星 黎明 琥珀 翡翠 瑠璃 珊瑚 真珠 水晶 陽炎 時雨 吹雪 初雪 小雪 深雪 粉雪 朝霧 夕霧 朝霞 夕立 夜空 青空 大空 美空 星空 花火 花見 花束 初音 音色 歌声 鈴音 琴音 小鳥 千鳥 雲雀 燕子 白鳥 胡桃 百合 桔梗 牡丹 撫子 小梅 小麦 若菜 早苗 雛菊 向日葵 山吹 桜花 七夕 初夏 立夏 真夏 真冬 初春 早春 千秋 初日 旭日 元旦 真昼 真夜 今日 明日 明星 新月 満月 三日月 月光 月夜 日光 光輝 飛鳥 飛翔 飛躍 天使 天馬 神楽 巫女 雅楽 旋律 調和 理想 理性 知恵 知性 優雅 優美 優勝 必勝 勝利 栄光 栄誉 幸福 幸運 祝福 感謝 約束 夢見 夢路 無垢 無双 一途 一心 一番 一筋 一葉 二葉 三葉 四葉 五月 六花 八雲 八重 九重 十六夜 万里 海里 千里 真心 真理 真面 真言 素直 良心 忠実 忠義 仁義 温和 温泉 泉水 雪見 風花 風車 風鈴 花梨 花月 風月 空音 遠音 波音 羽音 足音 雨音 物語 紫苑 紫陽花 緋色 茜色 藍色 桃色 桜色 金色 銀色 虹色 水色 空色 若者 旅人 司書 大輪 凛々 光年 光陰 楽園 楽天 花園 聖夜 聖火 太陽 太平 大樹 大志 樹海 樹氷 森羅 小町 小夜 紅蓮 紅玉 白夜 白露 白雪 白銀 黄昏 朱色 常夏 常盤 永久 悠久 悠々 弥生 皐月 睦月 如月 文月 葉月 長月 霜月 師走 卯月 水面 水無月 星座 星屑 渓流 清流 雷鳴 疾風 旋風 春風 秋風 潮風 南風 北風 東風 涼風 夏風 炎天 灯火 蛍火 真剣 真価 誠意 誠心 実直 実話 実生 結実 開花 開運 初心 初恋 恋心 乙女 王子 姫君 武蔵 日本 都会 美人 美術 音楽 芸術 文化 歴史 学問 教育 将来 過去 現在 瞬間 永劫 無限 無敵 最強 完璧 特別 普通 本気 本物 本音 弱音 一人 二人 三人 一行 一夜 一家 一見 一路 一転 一代 一矢 一枝 一騎 一元 一風 三昧 八方 半月 八十 海月 時代 大学 流行 親子 博士 無人 長年 唯一 文章 成人 結果 更紗 南海 木綿 武士 公明 川柳 万年 聖人 智慧 智恵 知識 平日 古都 長寿 健康 邪魔 文明 印象 小舟 未明 達成 有志 信頼 照明 落葉 河童 無理 金魚 武道 公平 光明 薄氷 無傷 愛蔵 日記 流石 小径 紀元 未知 友好 三蔵 秋水 要人 達人 貴族 白蓮 小枝 美女 香水 孝行 恩恵 和風 正常 公子 道徳 悪魔 重厚 春秋 丈夫 平民 聡明 恒久 賢明 孤島 君子 光栄 泰山 国士 英才 黒子 貴人 美麗 富貴 地平 紀行 栄華 泰平 白星 英雄 混沌 光沢 芳香 義勇 幽谷 大作 美徳 善行 流水 忠臣 清風 霊峰 仲秋 余白 信義 光風 博愛 善人 天声 天心 天恵 好日 孤月 明年 春光 春陽 朱雀 清明 清泉 牧童 紅梅 陽明 高音 長生 文人 赤児 正史 正道 真顔 健児 球児 北海 新作 世継 清和 晴天 快晴 雨天 曇天 陽光 木陰 日陰 若水 芽生 萌黄 若竹 青竹 竹林 森林 深山 深海 青海 雲海 海原 波間 潮騒 砂浜 海辺 川辺 水辺 岸辺 湖畔 小道 小石 小雨 小波 小話 小唄 舞台 演舞 歌劇 歌姫 舞姫 詩歌 詩集 詩人 言葉 言霊 命中 心配 安心 中心 心地 希少 希求 志望 夢中 夢幻 幻想 奏者 奏楽 演奏 合奏 伴奏 楽器 鍵盤 弦楽 笑顔 微笑 涙目 瞳孔 指輪 宝石 宝箱 財宝 秘宝 黄金 金貨 刀剣 名刀 名剣 聖剣 魔剣 聖杯 聖歌 聖書 礼拝 祈祷 魔女 魔王 勇者 戦士 騎士 忍者 大将 将軍 隊長 部長 先輩 後輩 生徒 先生 最中 途中 夕方 一瞬 一杯 一緒 大切 大事 本当 昨日 毎日 先日 本日 休日 祝日 当日 後日 連日 人気 人手 人前 人出 人混 人数 人間 人生 人物 ";  // 이름으로도 쓰는 두 글자 이상의 보통 낱말
+        return list.find(U" " + w + U" ") != std::u32string::npos;
     };
     const auto single = [&](size_t to, char32_t c) {  // 한 글자 이름 뒤에 올 수 있는 말인가. 활용 어미나 부사의 끝이면 아니다
         if (stop(to)) return true;
-        if (starts(to, {U"の花", U"の葉", U"の実", U"の木", U"が咲", U"が枯", U"が散", U"がある", U"がない", U"だる", U"っている", U"ってる", U"っています", U"っていた", U"っていて"})) return false;
-        if ((any(c, U"誠真直正稀") && starts(to, {U"に"}) && !person(to, to)) || (c == U'実' && starts(to, {U"は", U"の", U"に"}))) return false;
+        if (starts(to, {U"やか", U"の花", U"の葉", U"の実", U"の木", U"が咲", U"が枯", U"が散", U"がある", U"がない", U"だる", U"っている", U"ってる", U"っています", U"っていた", U"っていて"})) return false;
+        if ((any(c, U"誠真直正稀") && starts(to, {U"に"}) && !person(to, to)) || (c == U'実' && starts(to, {U"は", U"の", U"に"}) && !person(to - 1, to))) return false;
         if (any(c, U"奏愛撫") && starts(to, {U"でる", U"でた", U"でて", U"で始", U"で続", U"でよう", U"でられ"})) return false;
+        if (c == U'命' && starts(to, {U"がけ"})) return false;
         if (c == U'凛' && starts(to, {U"と"})) return !starts(to, {U"とし", U"と響", U"と鳴"}) && person(to, to);  // 凛と響く
-        if (starts(to, {U"って", U"ったら"})) return !any(c, U"光司薫茂渡守巡廻昇登渉悟香凍");
+        if (starts(to, {U"って", U"ったら"})) return !any(c, U"光司薫茂渡守巡廻昇登渉悟香凍歌舞走笑願誓結");
         if (starts(to, {U"かな"})) return stop(to + 2);
-        return starts(to, {U"は", U"が", U"を", U"に", U"の", U"と", U"も", U"で", U"へ", U"だ", U"よ", U"ね", U"や", U"から", U"まで", U"しか", U"こそ", U"さえ", U"なの", U"なら", U"なんだ", U"なんて", U"らしい", U"じゃ", U"ぞ", U"ぜ", U"ばかり", U"ばっかり", U"ほど", U"くらい", U"ぐらい", U"すら", U"のみ", U"かしら", U"かも", U"たち"});
+        return starts(to, {U"さ、", U"んち", U"は", U"が", U"を", U"に", U"の", U"と", U"も", U"で", U"へ", U"だ", U"よ", U"ね", U"や", U"から", U"まで", U"しか", U"こそ", U"さえ", U"なの", U"なら", U"なんだ", U"なんて", U"らしい", U"じゃ", U"ぞ", U"ぜ", U"ばかり", U"ばっかり", U"ほど", U"くらい", U"ぐらい", U"すら", U"のみ", U"かしら", U"かも", U"たち"});
     };
     const auto isName = [&](size_t from, size_t to, const std::u32string& w) {
         const bool before = from && kanji(s[from - 1]), after = to < s.size() && kanji(s[to]);
+        if (w.size() == 1 && counted(from)) return false;
         if ((to < s.size() && latin(s[to]) && latin(s[to - 1])) || (from && latin(s[from - 1]) && latin(s[from]))) return false;
+        if (w.size() > 1 && starts(to, {U"っ"}) && !starts(to, {U"って", U"ったら"})) return false;  // "世界一真っ赤"의 一真
         const bool time = ends(from, {U"今日", U"明日", U"昨日", U"今", U"私", U"僕", U"俺", U"時", U"方", U"名"});  // 앞말에 붙여 쓴 이름
+        if (w.size() > 1 && ((before && common(std::u32string{s[from - 1], w[0]})) || (after && common(std::u32string{w.back(), s[to]})))) return false;  // "正直人前"의 直人, "秋人気"의 秋人
         if (w.size() > 1 && !common(w)) {
             if (before && !time && any(s[from - 1], U"大小新北南東西奥") && (from < 2 || !kanji(s[from - 2]))) return false;
-            return named(from, to) || !after || !(any(s[to], U"山川駅町村市県区郡島湖橋寺港城谷岳原池浜沢坂峠滝線") || starts(to, {U"神社", U"神宮", U"大社", U"大橋", U"温泉", U"高原", U"海岸", U"半島", U"街道", U"公園", U"通り"}));
+            return named(from, to) || !after || !(any(s[to], U"山川駅町村市県区郡島湖橋寺港城谷岳原池浜沢坂峠滝線") || starts(to, {U"咲か", U"神社", U"神宮", U"大社", U"大橋", U"温泉", U"高原", U"海岸", U"半島", U"街道", U"公園", U"通り"}));
         }
         if (before && !time) return false;
         if (named(from, to)) return true;
         if (after || latin(w.back()) || allKana(w)) return false;
-        return (w.size() > 1 || single(to, w[0])) && (!common(w) || person(from, to));
+        if (common(w)) return single(to, w[0]) && person(from, to);
+        return w.size() > 1 || single(to, w[0]);
     };
     std::u32string out;
     for (size_t i = 0; i < s.size();) {
