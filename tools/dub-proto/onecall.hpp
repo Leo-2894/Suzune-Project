@@ -74,51 +74,125 @@ private:
     std::string text_; size_t line_ = 0;  // 아직 보지 않은 줄의 시작
 };
 
+// 다 온 UTF-8 글자만 하나씩 넘긴다. 글자가 바이트 가운데에서 나뉘어 와도 뒤의 규칙은 글자만 본다
+class Letters {
+public:
+    template <class Each> void feed(const std::string& d, Each each) {
+        for (const char c : d) {
+            const unsigned char u = static_cast<unsigned char>(c);
+            if ((u & 0xC0) != 0x80) { part_.clear(); need_ = u < 0x80 ? 1 : u >= 0xF0 ? 4 : u >= 0xE0 ? 3 : 2; }
+            part_ += c;
+            if (part_.size() == need_) { const std::string ch = part_; part_.clear(); each(ch); }
+        }
+    }
+private:
+    std::string part_; size_t need_ = 0;
+};
+
+// ---- 음성으로 보낼 일본어에서 마크다운 기호 떼기 ----
+// `**`, 코드 울타리(언어 이름까지), 백틱, 줄 맨 앞의 `#`과 `-`와 그 뒤의 빈칸을 뗀다. 줄 맨 앞은 감정 표시 바로 뒤도 친다.
+// 하나뿐인 `*`, 낱말 안의 `#`, 영문자·숫자가 바로 붙은 `-`(명령어의 -m, 영하의 -5)는 둔다. 글자가 어디서 나뉘어 와도 결과가 같다.
+class Unmark {
+public:
+    std::string feed(const std::string& d) { std::string out; letters_.feed(d, [&](const std::string& ch) { put(ch, out); }); return out; }
+    std::string finish() { std::string out; if (!run_.empty()) end("", out); out += info_; info_.clear(); fence_ = false; return out; }
+private:
+    static bool word(const std::string& ch) { return ch.size() == 1 && ((ch[0] >= 'a' && ch[0] <= 'z') || (ch[0] >= 'A' && ch[0] <= 'Z') || (ch[0] >= '0' && ch[0] <= '9')); }
+    void put(const std::string& ch, std::string& out) {
+        if (!run_.empty()) { if (ch.size() == 1 && ch[0] == run_[0]) { run_ += ch; return; } end(ch, out); }
+        if (fence_) {  // 울타리 뒤의 언어 이름은 그 줄에 그것뿐일 때만 뗀다
+            if (word(ch) || ch == "+" || ch == "#" || ch == "-" || ch == "_" || ch == ".") { info_ += ch; return; }
+            fence_ = false; if (ch != "\n" && !info_.empty()) { out += info_; head_ = false; }
+            info_.clear();
+        }
+        if (ch == "*" || ch == "`" || (head_ && !tag_ && (ch == "#" || ch == "-"))) { run_ = ch; return; }
+        if (ch == "\n") { out += ch; head_ = true; tag_ = bare_ = false; return; }
+        if (head_ && tag_) { out += ch; if (ch == "]" || ch == "］") tag_ = false; else if (!word(ch)) head_ = tag_ = false; return; }
+        if (head_ && (ch == "[" || ch == "［")) { out += ch; tag_ = true; return; }
+        if (head_ && (ch == " " || ch == "\t" || ch == "　")) { if (!bare_) out += ch; return; }
+        out += ch; head_ = false;
+    }
+    void end(const std::string& next, std::string& out) {  // 같은 기호가 이어지다 끝났다
+        const char c = run_[0]; const size_t n = run_.size(); const std::string run = run_; run_.clear();
+        if (c == '*') { if (n == 1) { out += run; head_ = false; } }
+        else if (c == '`') { if (head_ && n >= 3) fence_ = true; else head_ = false; }
+        else if (c == '-' && word(next)) { out += run; head_ = false; }
+        else bare_ = true;
+    }
+    Letters letters_; std::string run_, info_; bool head_ = true, tag_ = false, bare_ = false, fence_ = false;  // head_: 줄 맨 앞, tag_: 줄 앞의 감정 표시 안, bare_: 줄 앞의 기호를 뗀 뒤
+};
+inline std::string unmarked(const std::string& s) { Unmark u; std::string out = u.feed(s); return out + u.finish(); }
+
 // ---- 일본어를 오는 대로 조각내기 ----
-// 문장이 끝났고 그 뒤 글자가 왔을 때 내보낸다. 나누는 규칙과 감정 표시는 제품의 dubtext::tagged 다. 맨 처음 조각만 긴 문장의 첫 쉼표에서 미리 자른다(제품과 같은 규칙).
-// 글자가 문장 중간에서 나뉘어 와도 문장이 다 모인 뒤에만 나가므로, 이름은 언제나 온전한 채로 가나 바꾸기(Speaker)를 거친다.
+// `。`와 줄바꿈이 오면 바로, 겹쳐 쓰는 부호(！？…)는 그 뒤 글자가 온 때 내보낸다. 나누는 규칙과 감정 표시는 제품의 dubtext::tagged 다.
+// 맨 처음 조각은 문장 길이와 상관없이 앞이 6글자(쉼표 포함) 이상인 첫 쉼표에서 바로 자른다. 조각을 이으면 자르기 전의 글과 같다.
+// 글자가 문장 중간에서 나뉘어 와도 문장(첫 조각은 쉼표까지)이 다 모인 뒤에만 나가므로, 이름은 온전한 채로 가나 바꾸기(Speaker)를 거친다.
 class Pieces {
 public:
     std::vector<dubtext::Part> feed(const std::string& d, bool last = false) {
-        rest_ += d;
         std::vector<dubtext::Part> out;
-        if (last) { out = tagged(rest_); rest_.clear(); return out; }
-        for (size_t i = 0; i < rest_.size();) {
-            size_t n = ender(i);
-            if (!n) { ++i; continue; }
-            while (i < rest_.size() && (n = ender(i)) != 0) i += n;
-            if (i >= rest_.size()) break;  // 부호가 더 올 수 있다
-            const std::vector<dubtext::Part> done = tagged(rest_.substr(0, i));
-            size_t letters = 0; for (const auto& p : done) letters += dubtext::letters(p.text);
-            if (letters < 6) continue;  // 짧은 말은 다음 문장에 붙인다
-            for (const auto& p : done) out.push_back(p);
-            emotion_ = done.back().emotion; rest_.erase(0, i); i = 0;
-        }
-        if (first_ && out.empty()) {
-            const size_t open = (std::max)(rest_.rfind('[') + 1, rest_.rfind("［") + 1), close = (std::max)(rest_.rfind(']') + 1, rest_.rfind("］") + 1);
-            const std::string seen = open > close ? rest_.substr(0, open - 1) : rest_;  // 덜 온 감정 표시는 글로 세지 않는다
-            const std::vector<dubtext::Part> now = tagged(seen);
-            if (now.size() > 1 && now[0].text.size() > 3 && now[0].text.compare(now[0].text.size() - 3, 3, "、") == 0)
-                for (size_t c = seen.find("、"); c != std::string::npos; c = seen.find("、", c + 3)) {
-                    const std::vector<dubtext::Part> head = tagged(seen.substr(0, c + 3));
-                    if (head.size() != 1 || head[0].text != now[0].text) continue;
-                    out = head; emotion_ = head[0].emotion; rest_.erase(0, c + 3); break;
-                }
-        }
-        first_ = first_ && out.empty();
+        letters_.feed(d, [&](const std::string& ch) {
+            const bool ends = ender(ch), now = ch == "。" || ch == "\n";
+            if (open_ && !ends) cut(out);
+            rest_ += ch; open_ = ends && !now;
+            if (now || (first_ && ch == "、")) cut(out);
+        });
+        if (last) { for (auto& p : tagged(rest_)) out.push_back(std::move(p)); rest_.clear(); }
         return out;
+    }
+    // 글이 중간에 끊겼다: 남은 것 가운데 온전한 문장까지만 내보내고 토막은 버린다
+    std::vector<dubtext::Part> stop() {
+        size_t end = 0; Letters all; std::string seen; all.feed(rest_, [&](const std::string& ch) { seen += ch; if (ender(ch)) end = seen.size(); });
+        std::vector<dubtext::Part> out = tagged(rest_.substr(0, end)); rest_.clear(); return out;
     }
 private:
     std::vector<dubtext::Part> tagged(const std::string& s) const { return dubtext::tagged("[" + emotion_ + "]" + s); }
-    size_t ender(size_t i) const { for (const char* e : {"!", "?", "\n", "。", "！", "？", "…"}) if (rest_.compare(i, std::strlen(e), e) == 0) return std::strlen(e); return 0; }
-    std::string rest_, emotion_ = "normal"; bool first_ = true;
+    static bool ender(const std::string& ch) { for (const char* e : {"!", "?", "\n", "。", "！", "？", "…"}) if (ch == e) return true; return false; }
+    void cut(std::vector<dubtext::Part>& out) {  // 여기까지를 내보낸다. 6글자보다 짧으면 다음 것에 붙인다
+        std::vector<dubtext::Part> done = tagged(rest_);
+        size_t letters = 0; for (const auto& p : done) letters += dubtext::letters(p.text);
+        if (letters < 6) return;
+        emotion_ = done.back().emotion; rest_.clear(); first_ = false;
+        for (auto& p : done) out.push_back(std::move(p));
+    }
+    Letters letters_; std::string rest_, emotion_ = "normal"; bool first_ = true, open_ = false;  // open_: 겹쳐 쓰는 부호가 더 올 수 있다
 };
 
+// 코드 울타리 안의 빈 줄이 아닌 줄 수. outside 에는 울타리 밖의 글을 담는다
+inline int codeLines(const std::string& s, std::string* outside = nullptr) {
+    int n = 0; bool in = false;
+    for (size_t at = 0; at < s.size();) {
+        const size_t nl = s.find('\n', at), next = nl == std::string::npos ? s.size() : nl + 1; const std::string line = s.substr(at, next - at); at = next;
+        if (line.find("```") != std::string::npos) { in = !in; continue; }
+        if (!in) { if (outside) *outside += line; } else n += line.find_first_not_of(" \t\r\n") != std::string::npos;
+    }
+    return n;
+}
+inline std::vector<std::string> latinWords(const std::string& s) { std::vector<std::string> v; std::string w; for (const char c : s + " ") if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) w += c; else if (!w.empty()) { v.push_back(w); w.clear(); } return v; }
+inline size_t memoWords(const std::vector<std::string>& have) {  // 메모에 쓰는 영어 낱말이 몇 가지인가. 노래 제목 같은 이름은 첫 글자가 커서 걸리지 않는다
+    size_t n = 0;
+    for (const char* w : {"need", "should", "must", "perhaps", "maybe", "user", "dialogue", "task", "line", "say", "only", "then", "output", "reply", "respond", "answer", "response", "format", "instruction"})
+        n += std::find(have.begin(), have.end(), w) != have.end();
+    return n;
+}
+
 // 읽으면 안 되는 일본어인가: 한글이 남았거나 앱이 쓰는 줄이 섞였다. 이 줄들은 떼어 버릴 뿐 하지도 저장하지도 않는다
+// shortcut: 일본어로 쓴 설명은 알아보지 못한다. 재기에서 B 가 읽어 본다
 inline const char* unreadable(const std::string& ja) {
     if (dubtext::hasHangul(ja)) return "한글이 섞임";
+    if (lower(ja).find("[ja]") != std::string::npos) return "[ja] 표시가 또 있음";
     ChatResult r{true, ja}; splitMemory(r);
     if (r.text != ja || ja.find("[scene:") != std::string::npos) return "앱의 줄이 섞임";
+    if (!hasKana(ja)) return "가나가 없음";
+    std::string prose; codeLines(ja, &prose);
+    if (memoWords(latinWords(prose)) >= 3) return "영어 메모";
+    const std::string low = lower(ja); const auto word = [&](size_t i) { return i < low.size() && ((low[i] >= 'a' && low[i] <= 'z') || (low[i] >= '0' && low[i] <= '9')); };
+    for (const char* w : {"http://", "https://", "www."}) if (low.find(w) != std::string::npos) return "웹 주소가 있음";
+    for (const char* w : {".com", ".org", ".co.jp", ".co.kr", ".jp", ".kr"}) for (size_t at = low.find(w); at != std::string::npos; at = low.find(w, at + 1)) if (at && word(at - 1) && !word(at + std::strlen(w))) return "웹 주소가 있음";
+    for (size_t i = 0; i < ja.size();) {
+        const unsigned cp = answercheck::impl::nextCode(ja, i);
+        if ((cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x2600 && cp <= 0x27BF) || cp == 0xFE0F || cp == 0x2B50) return "이모지가 있음";
+    }
     return nullptr;
 }
 
@@ -152,8 +226,7 @@ inline bool speakable(const std::string& text) {
 // shortcut: 낱말로만 본다. 앱의 말이 들지 않은 한글 메모는 놓친다. 놓치는 답이 재기에서 보이면 규칙을 넓힌다
 inline const char* broken(const std::string& dialogue, const std::string& said, bool marked) {
     const std::string asked = lower(said);
-    const auto words = [](const std::string& s) { std::vector<std::string> v; std::string w; for (const char c : s + " ") if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) w += c; else if (!w.empty()) { v.push_back(w); w.clear(); } return v; };
-    if (answercheck::asksOtherLanguage(said) || hasKana(said) || words(said).size() >= 3) return nullptr;
+    if (answercheck::asksOtherLanguage(said) || hasKana(said) || latinWords(said).size() >= 3) return nullptr;
     for (const char* w : {"코드", "스크립트", "명령어", "함수", "파이썬", "자바", "일본", "외국", "python", "html", "css", "sql", "json", "c++"}) if (asked.find(w) != std::string::npos) return nullptr;
     std::string prose; bool fenced = false;  // 코드 울타리를 뺀 글
     for (size_t at = 0; at < dialogue.size();) {
@@ -165,10 +238,8 @@ inline const char* broken(const std::string& dialogue, const std::string& said, 
         prose += line;
     }
     for (const char* w : {"작업 줄", "지문 줄", "알림 줄", "기억 줄", "한국어 부분", "일본어 부분"}) if (prose.find(w) != std::string::npos && said.find(w) == std::string::npos) return "지시에 대한 메모";
-    size_t memo = 0, latin = 0, hangul = 0; const std::vector<std::string> have = words(prose);
-    for (const char* w : {"need", "should", "must", "perhaps", "maybe", "user", "dialogue", "task", "line", "say", "only", "then", "output", "reply", "respond", "answer", "response", "format", "instruction"})
-        memo += std::find(have.begin(), have.end(), w) != have.end();  // 노래 제목 같은 이름은 첫 글자가 커서 걸리지 않는다
-    if (memo >= 3) return "영어 메모";
+    size_t latin = 0, hangul = 0; const std::vector<std::string> have = latinWords(prose);
+    if (memoWords(have) >= 3) return "영어 메모";
     for (const std::string& w : have) latin += w.size();
     for (size_t i = 0; i < prose.size();) { const unsigned cp = answercheck::impl::nextCode(prose, i); hangul += answercheck::impl::isHangul(cp); }
     return !marked && latin > hangul ? "영문자가 한글보다 많음" : nullptr;
@@ -185,6 +256,8 @@ struct Call {
     struct Event { std::string type; int count; double at; };  // 받은 이벤트의 종류, 수, 처음 온 때
     struct Output { int index; std::string type, phase; size_t bytes; };  // 응답의 항목(생각, 답 등)과 그 항목으로 온 글의 크기
     std::vector<Event> events; std::vector<Output> outputs; long long thought = -1;  // thought: 보이지 않는 생각의 토큰 수(완료 신호에 있을 때)
+    std::vector<std::pair<double, std::string>> deltas;  // (글이 온 때, 그 글)
+    unsigned totalMs = 0; std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);  // totalMs: 이 호출의 전체 제한. stop: 그만 받는다
     std::deque<dubtext::Part> ready;
     std::mutex m; std::condition_variable cv;
 
@@ -196,22 +269,23 @@ struct Call {
         buffer_ += bytes;
         for (;;) {  // 다 온 이벤트만 제품의 readStream 으로 읽는다. UTF-8 글자나 이벤트가 어디서 나뉘어도 여기서 이어진다
             const size_t a = buffer_.find("\n\n"), b = buffer_.find("\r\n\r\n");
-            const size_t stop = (std::min)(a == npos ? npos : a + 2, b == npos ? npos : b + 4);
-            if (stop == npos) break;
-            const std::string block = buffer_.substr(0, stop); buffer_.erase(0, stop);
+            const size_t till = (std::min)(a == npos ? npos : a + 2, b == npos ? npos : b + 4);
+            if (till == npos) break;
+            const std::string block = buffer_.substr(0, till); buffer_.erase(0, till);
             note(block);
             std::string delta; chatgpt::Fail f;
             if (chatgpt::readStream(block, status, delta, meta, f)) completed = true;
             else if (f.reason != "stream_incomplete") fail = f;
             delta = chatgpt::printable(delta);
             if (!delta.empty()) { if (first < 0) first = now(); add(delta); }
-            if (completed && one) { split.finish(); if (korean < 0) korean = now(); if (split.marked) push(pieces_.feed("", true)); }
+            if (completed && one) { split.finish(); if (korean < 0) korean = now(); if (split.marked) push(pieces_.feed(clean_.finish(), true)); }
         }
         cv.notify_all();
     }
     void close(HttpResponse r) {
         std::lock_guard<std::mutex> lk(m);
         res = std::move(r); ended = true; end = now(); if (!one) korean = end;
+        if (one && split.marked && !completed && !discarded) push(pieces_.stop());  // 끊겼으면 온전한 문장까지만 읽는다
         cv.notify_all();
     }
     bool failed() const { return res.err != HttpResponse::Err::None || res.status != 200 || !completed; }
@@ -219,7 +293,8 @@ struct Call {
         using E = HttpResponse::Err;
         if (completed) return "완료 신호";
         if (!fail.reason.empty()) return fail.reason + (fail.code.empty() ? "" : " " + fail.code);
-        if (res.err == E::Timeout) return "시간 초과";
+        if (*stop) return "멈춤";
+        if (res.err == E::Timeout) return end - sent < totalMs ? "오래 조용해 끊음" : "시간 초과";
         if (res.err == E::Connect) return raw.empty() ? "연결 실패" : "중간에 끊김";
         return res.status != 200 ? "HTTP " + std::to_string(res.status) : "중간에 끊김";
     }
@@ -239,23 +314,26 @@ private:
         if (const json::Value* t = d ? d->get("reasoning_tokens") : nullptr; t && t->type == T::Number) thought = static_cast<long long>(t->n);
     }
     void add(const std::string& delta) {
-        text += delta;
+        text += delta; deltas.emplace_back(now(), delta);
         if (!one) return;
         const bool before = split.marked; const size_t had = split.japanese.size();
         split.feed(delta);
         if (!split.marked) return;
         if (!before) korean = now();
-        push(pieces_.feed(split.japanese.substr(before ? had : 0)));
+        push(pieces_.feed(clean_.feed(split.japanese.substr(before ? had : 0))));
     }
-    void push(std::vector<dubtext::Part> v) { if (!v.empty() && japanese < 0) japanese = now(); for (auto& p : v) ready.push_back(std::move(p)); }
-    std::string buffer_; Pieces pieces_;
+    void push(std::vector<dubtext::Part> v) { if (!v.empty() && japanese < 0) japanese = now(); if (!discarded) for (auto& p : v) ready.push_back(std::move(p)); }
+    std::string buffer_; Unmark clean_; Pieces pieces_;
 };
 
 // 응답 주소로 가는 요청만 오는 대로 읽는다. 나머지(토큰 갱신)는 제품의 전송 계층으로 그대로 보낸다.
 class Stream : public chatgpt::Web {
 public:
     explicit Stream(std::string responses) : responses_(std::move(responses)) {}
-    ~Stream() override { settle(); }
+    ~Stream() override { cancel(); }
+    // 새 방법의 호출만: 글이 오는 동안은 끊지 않고, idleMs 동안 아무것도 오지 않거나 모두 totalMs 가 지나면 끊는다. 다른 호출은 제품의 60초 그대로다
+    unsigned idleMs = 20000, totalMs = 150000;
+    static constexpr size_t kMaxBody = 8 << 20;  // 두 언어가 한 응답에 오고 글자 몇 개마다 이벤트가 하나라, 제품의 상한(1MB)을 긴 답이 넘는다
     std::shared_ptr<Call> first, call; int calls = 0, streak = 0; bool blocked = false;  // call: 마지막 요청. first 와 다르면 망가진 답을 다시 받은 것이다. streak: 이어서 실패한 수. blocked: 허락한 수를 넘는 요청을 막았다
     std::string broken; bool silent = false;  // broken: 답이 망가진 까닭. silent: 말할 대사가 없다. 둘 다 일본어를 버린다
     bool refetch = false;  // 망가진 답이면 더한 지시를 뺀 대화 요청을 한 번 더 한다. 재는 동안은 끈다
@@ -263,7 +341,7 @@ public:
     // 다음 요청 한 번만 허락한다. 답 점검의 다시 받기(두 번째 요청)는 보내지 않고 막는다: 잰 수가 정한 호출 수를 넘지 않게
     // said 는 이번 말과 바로 앞의 사용자 말, extra 는 새 방법이 더한 지시다
     void allow(bool one, Clock::time_point mark, std::string said = {}, std::string extra = {}) {
-        settle(); first.reset(); call.reset(); one_ = one; mark_ = mark; said_ = std::move(said); extra_ = std::move(extra); left_ = 1; blocked = silent = false; broken.clear();
+        cancel(); first.reset(); call.reset(); one_ = one; mark_ = mark; said_ = std::move(said); extra_ = std::move(extra); left_ = 1; blocked = silent = false; broken.clear();
     }
 
     HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override {
@@ -304,15 +382,23 @@ public:
     }
     void settle() {  // 응답이 끝까지 올 때까지 기다린다
         if (!worker_.joinable()) return;
-        worker_.join(); streak = call->failed() ? streak + 1 : 0;
+        worker_.join(); if (!*call->stop) streak = call->failed() ? streak + 1 : 0;
+    }
+    void cancel() {  // 새 말을 하거나 멈췄다: 받던 것을 바로 끊고 남은 일본어를 버린다. 다른 스레드에서는 halt 를 부른다
+        halt(); settle();
+    }
+    void halt() {  // 기다리지 않는다
+        const auto c = call; if (!c) return;
+        std::lock_guard<std::mutex> lk(c->m); if (!c->ended) { *c->stop = true; drop(*c); }
     }
 private:
     static void drop(Call& c) { c.discarded = true; c.ready.clear(); c.cv.notify_all(); }  // 일본어를 버린다. c.m 을 잠그고 부른다
     std::shared_ptr<Call> launch(bool one, const std::string& method, const std::string& url, const std::string& headers, const std::string& body) {
         ++calls;
-        const auto c = call = std::make_shared<Call>(); c->one = one; c->mark = mark_; c->request = body; c->sent = c->now();
-        worker_ = std::thread([c, method, url, headers, body] {
-            chatgpt::WinHttpWeb w; w.onData = [c](int status, const std::string& bytes) { c->data(status, bytes); };
+        const auto c = call = std::make_shared<Call>(); c->one = one; c->mark = mark_; c->request = body; c->sent = c->now(); c->totalMs = one ? totalMs : chatgpt::kRequestTimeoutMs;
+        worker_ = std::thread([c, method, url, headers, body, idle = idleMs] {
+            chatgpt::WinHttpWeb w; if (c->one) { w.timeoutMs = c->totalMs; w.idleMs = idle; w.maxBody = kMaxBody; w.stop = c->stop; }
+            w.onData = [c](int status, const std::string& bytes) { c->data(status, bytes); };
             c->close(w.send(method, url, headers, body));
         });
         return c;

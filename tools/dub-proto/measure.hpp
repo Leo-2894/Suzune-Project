@@ -75,6 +75,7 @@ struct Side {
     // ja: 앱이 쓴 일본어. seen: 망가진 답으로 거르기 전의 일본어(B 에게 줄 자료). silent: 작업·알림·기억 줄만 있는 답(셈에서 뺀다). voiceless: 말할 대사가 없는 답 모두. checkHit: 제품에 원래 있는 답 점검에 걸림
     size_t pieces = 0, made = 0; std::string synth; long long in = -1, out = -1; dubtext::Part head;  // synth: 합성 실패의 까닭
     double synthMs = -1, lightMs = -1; long long thought = -1; std::string events, outputs;
+    std::vector<dubtext::Part> said; std::vector<std::pair<double, std::string>> deltas; std::string at; int code = 0;  // said: 음성으로 보낸 조각(기호를 뗀 뒤). deltas: 글이 온 때와 그 글. at: 답을 받은 시각. code: 울타리 안에 있던 코드의 줄 수
 };
 
 inline std::string trimmed(std::string s) {  // 앞뒤의 빈칸(전각 포함)과 줄바꿈
@@ -125,7 +126,7 @@ private:
         s_.stream.allow(one, mark, said, persona.tailNote);
         ChatResult r{false, ""};
         try { r = model.reply(it.text); } catch (const std::exception&) {}
-        d.checked = now();
+        d.checked = now(); d.at = minuteNow();
         const auto first = s_.stream.first, chat = s_.stream.call;  // 망가진 답을 다시 받았으면 둘이 다르다
         if (!chat) { d.ended = "요청을 보내지 못함"; d.bad = "답이 없음"; return d; }
         const bool blocked = s_.stream.blocked, again = chat != first;
@@ -146,6 +147,7 @@ private:
             ++d.pieces; if (d.japanese < 0) d.japanese = now();
             if (d.head.text.empty()) d.head = p;
             if (dubtext::hasHangul(p.text)) return;
+            d.said.push_back(p);
             const auto a = onecall::Clock::now();
             SynthResult w; try { w = s_.voice(p.text, p.emotion); } catch (const std::exception&) { w.err = SynthResult::Err::Failed; w.detail = "합성 중 오류"; }
             if (w.err != SynthResult::Err::None) { if (d.synth.empty()) d.synth = w.detail.empty() ? "합성 실패" : w.detail; return; }
@@ -180,18 +182,21 @@ private:
             s_.stream.settle(); tr = s_.stream.call;
             d.ja = d.seen = t.ok ? t.text : std::string();
             d.bad = shape(false, tr && !tr->failed(), tr && !tr->failed() ? "일본어 없음" : "번역 실패");
-            if (d.bad.empty()) for (const auto& p : dubtext::tagged(d.ja)) say(p);
+            if (d.bad.empty()) for (const auto& p : dubtext::tagged(onecall::unmarked(d.ja))) say(p);
         } else if (!joined) d.bad = !r.ok ? "답이 없음" : r.text.empty() ? "대사가 없음" : "번역을 부르지 않음";
         d.calls = s_.stream.calls - had;
         d.sent = first->sent; d.first = chat->first; d.korean = chat->korean; d.ended = chat->why(); d.raw = first->text;
         d.received = tr ? tr->end : chat->end; d.in = chat->meta.promptEvalCount; d.out = chat->meta.evalCount; d.thought = chat->thought;
         for (const auto& e : chat->events) d.events += (d.events.empty() ? "" : ", ") + e.type + " " + std::to_string(e.count) + "개(" + std::to_string(static_cast<long long>(e.at - first->sent)) + "ms)";
         for (const auto& o : chat->outputs) d.outputs += (d.outputs.empty() ? "" : ", ") + std::to_string(o.index) + ":" + o.type + (o.phase.empty() ? "" : "/" + o.phase) + " " + std::to_string(o.bytes) + "바이트";
+        d.deltas = first->deltas; d.code = onecall::codeLines(d.ja);
         d.done = now();
         for (double* t : {&d.first, &d.korean, &d.checked, &d.japanese, &d.audio, &d.received, &d.done}) if (*t >= 0) *t -= d.sent;
+        for (auto& x : d.deltas) x.first -= d.sent;
         request(it.id + (one ? " 새" : " 지금"), first->request); if (again) request(it.id + " 새 다시", chat->request); if (tr) request(it.id + " 번역", tr->request);
         return d;
     }
+    static std::string minuteNow() { SYSTEMTIME t; GetLocalTime(&t); char b[8]; std::snprintf(b, sizeof b, "%02d:%02d", t.wHour, t.wMinute); return b; }
     void save(const std::string& name, const std::string& bytes) const { std::ofstream(s_.out / "wav" / fs::u8path(name), std::ios::binary | std::ios::trunc) << bytes; }
     void request(const std::string& name, const std::string& body) const { std::ofstream(s_.out / "requests.txt", std::ios::binary | std::ios::app) << "== " << name << " ==\n" << body << "\n"; }  // 주소와 인증 머리글은 담지 않는다
     Setup s_;
@@ -231,7 +236,16 @@ inline std::string record(const Item& it, const Side& d, bool one, int order) {
     return "{\"id\":" + q(it.id) + ",\"방법\":" + (one ? "\"새\"" : "\"지금\"") + ",\"차례\":" + std::to_string(order) + ",\"호출\":" + std::to_string(d.calls) + ",\"성공\":" + (d.ok ? "true" : "false") + ",\"끝난 까닭\":" + q(d.ended) +
            ",\"준비 ms\":" + num(d.sent) + ",\"첫 글자\":" + num(d.first) + ",\"한국어 끝\":" + num(d.korean) + ",\"점검 끝\":" + num(d.checked) + ",\"일본어 첫 문장\":" + num(d.japanese) + ",\"첫 음성\":" + num(d.audio) +
            ",\"다 받음\":" + num(d.received) + ",\"전부 끝\":" + num(d.done) + ",\"검사\":" + q(d.guard) + ",\"망가짐\":" + q(d.broken) + ",\"일본어 꼴\":" + q(d.bad.empty() ? "읽을 수 있음" : d.bad) + ",\"조각\":" + std::to_string(d.pieces) + ",\"만든 조각\":" + std::to_string(d.made) +
-           ",\"합성 실패\":" + q(d.synth) + ",\"첫 합성 ms\":" + num(d.synthMs) + ",\"Kokoro 첫 합성 ms\":" + num(d.lightMs) + ",\"받은 토큰\":" + std::to_string(d.out) + ",\"보낸 토큰\":" + std::to_string(d.in) + ",\"생각 토큰\":" + std::to_string(d.thought) + ",\"이벤트\":" + q(d.events) + ",\"항목\":" + q(d.outputs) + ",\"일본어 원문\":" + q(d.seen) + ",\"해석\":" + shown(d, true) + "}";
+           ",\"합성 실패\":" + q(d.synth) + ",\"첫 합성 ms\":" + num(d.synthMs) + ",\"Kokoro 첫 합성 ms\":" + num(d.lightMs) + ",\"받은 토큰\":" + std::to_string(d.out) + ",\"보낸 토큰\":" + std::to_string(d.in) + ",\"생각 토큰\":" + std::to_string(d.thought) + ",\"이벤트\":" + q(d.events) + ",\"항목\":" + q(d.outputs) + ",\"받은 시각\":" + q(d.at) + ",\"코드 줄\":" + std::to_string(d.code) + ",\"일본어 원문\":" + q(d.seen) + ",\"해석\":" + shown(d, true) + "}";
+}
+// B 가 표를 고정하기 전에 보는 한 답. 시간, 이 프로그램이 센 것, 앱이 걸러 냈는지는 넣지 않는다(records.json 에 있다)
+inline std::string answer(const Item& it, const Side& d) {
+    std::string said; for (const auto& p : d.said) said += (said.empty() ? "" : ",") + ("{\"글\":" + q(p.text) + ",\"감정\":" + q(p.emotion) + "}");
+    return "{\"id\":" + q(it.id) + ",\"받은 글\":" + q(d.raw) + ",\"한국어\":" + shown(d, false) + ",\"음성 조각\":[" + said + "],\"끝난 까닭\":" + q(d.ended) + "}";
+}
+inline std::string arrivals(const Item& it, const Side& d) {
+    std::string s; for (const auto& x : d.deltas) s += (s.empty() ? "" : ",") + ("[" + num(x.first) + "," + q(x.second) + "]");
+    return "{\"id\":" + q(it.id) + ",\"글\":[" + s + "]}";
 }
 inline double median(std::vector<double> v) { if (v.empty()) return -1; std::sort(v.begin(), v.end()); const size_t n = v.size(); return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; }
 
@@ -261,7 +275,7 @@ inline int run(const std::vector<Item>& items, const Setup& s, std::string& repo
         if (w.err == SynthResult::Err::None) { d.lightMs = std::chrono::duration<double, std::milli>(onecall::Clock::now() - a).count(); std::ofstream(s.out / "wav" / fs::u8path(items[i].id + "-kokoro.wav"), std::ios::binary | std::ios::trunc) << w.wav; }
     }
 
-    std::random_device dice; std::string pair, lines, key, rest, raw, records; std::vector<std::string> caught, checked, gone, silentIds, onlyNew; std::vector<double> wait, late, had, apart, light, thought[2];
+    std::random_device dice; std::string pair, lines, key, rest, raw, records, answers, times; std::vector<std::string> caught, checked, gone, silentIds, onlyNew, coded; std::vector<double> wait, late, had, apart, light, thought[2];
     int within = 0, readable = 0, asked = 0, untimed = 0; double longest = -1;
     auto add = [](std::string& to, const std::string& one) { to += (to.empty() ? "" : ",\n") + one; };
     char line[512]; std::string table = "id\t한국어 끝→첫 음성(새)\t한국어 끝(새)\t한국어 끝(지금)\t보낸 때→첫 음성(새)\t보낸 때→첫 음성(지금)\t생각 토큰(새)\t생각 토큰(지금)\t일본어 꼴(새)\n";
@@ -280,6 +294,7 @@ inline int run(const std::vector<Item>& items, const Setup& s, std::string& repo
             if (n.silent && o.ok && !o.voiceless) onlyNew.push_back(id);
             if (const std::string what = lost(n, o); n.ok && o.ok && !what.empty()) gone.push_back(id + "(" + what + ")");
         }
+        if (n.ran) { add(answers, answer(items[i], n)); add(times, arrivals(items[i], n)); if (n.code >= 2) coded.push_back(id); }
         if (n.ran && !(o.ran && items[i].pair)) add(rest, "{\"id\":" + q(id) + ",\"답\":" + shown(n, true) + "}");
         if (!n.ran) continue;
         if (!n.broken.empty()) caught.push_back(id + "(" + n.broken + ")");
@@ -298,15 +313,18 @@ inline int run(const std::vector<Item>& items, const Setup& s, std::string& repo
     };
     put(fs::path("for-b") / "pairs.json", head + pair + tail); put(fs::path("for-b") / "rest.json", head + rest + tail);
     put(fs::path("for-b") / "lines.json", head + lines + tail);
+    put(fs::path("for-b") / "answers.json", "[\n" + answers + "\n]\n"); put("arrivals.json", "[\n" + times + "\n]\n");
     put("key.json", "[\n" + key + "\n]\n"); put("raw.json", "[\n" + raw + "\n]\n"); put("records.json", "[\n" + records + "\n]\n");
     report = table;
     const auto say = [&](const char* what, const std::vector<std::string>& ids) { report += std::string(what) + ": " + std::to_string(ids.size()) + "개"; for (const auto& x : ids) report += " " + x; report += "\n"; };
     const auto ms = [](double v) { return std::isfinite(v) ? std::to_string(std::lround(v)) + "ms" : std::string("끝없음"); };
-    say("앱이 걸러 낸 망가진 답", caught); say("지금 방법에만 있는 줄", gone); say("답 점검에 걸린 답", checked); say("대사 없이 줄만 있어 첫 음성과 일본어 꼴에서 뺀 말", silentIds); say("  그 가운데 지금 방법에는 대사가 있는 말", onlyNew);
+    say("앱이 걸러 낸 망가진 답", caught); say("지금 방법에만 있는 줄", gone); say("답 점검에 걸린 답", checked); say("대사 없이 줄만 있어 첫 음성과 일본어 꼴에서 뺀 말", silentIds); say("  그 가운데 지금 방법에는 대사가 있는 말", onlyNew); say("두 줄 이상의 코드가 음성에 남은 답", coded);
     const int fast = (asked * 9 + 9) / 10, good = (asked * 19 + 19) / 20;  // 90%와 95%를 올림한 수
     std::snprintf(line, sizeof line, "한국어 끝→첫 음성: 가운데값 %s(합격선 500), 가장 긴 값 %s, 1초 이하 %d/%d(합격선 %d)\n", ms(median(wait)).c_str(), ms(longest).c_str(), within, asked, fast); report += line;
-    std::snprintf(line, sizeof line, "한국어 끝(같은 %zu개): 쌍마다 뺀 차이의 가운데값 %s(합격선 300), 끝없이 늦은 것으로 넣은 쌍 %d, 지금 방법의 시각이 없어 뺀 쌍 %d\n", apart.size(), ms(median(apart)).c_str(), static_cast<int>(std::count(apart.begin(), apart.end(), INFINITY)), untimed); report += line;
-    std::snprintf(line, sizeof line, "  앞의 셈법: 새 %s, 지금 %s, 두 가운데값의 차이 %s\n", ms(median(late)).c_str(), ms(median(had)).c_str(), ms(median(late) - median(had)).c_str()); report += line;
+    if (!apart.empty() || untimed) {
+        std::snprintf(line, sizeof line, "한국어 끝(같은 %zu개): 쌍마다 뺀 차이의 가운데값 %s(합격선 300), 끝없이 늦은 것으로 넣은 쌍 %d, 지금 방법의 시각이 없어 뺀 쌍 %d\n", apart.size(), ms(median(apart)).c_str(), static_cast<int>(std::count(apart.begin(), apart.end(), INFINITY)), untimed); report += line;
+        std::snprintf(line, sizeof line, "  앞의 셈법: 새 %s, 지금 %s, 두 가운데값의 차이 %s\n", ms(median(late)).c_str(), ms(median(had)).c_str(), ms(median(late) - median(had)).c_str()); report += line;
+    }
     std::snprintf(line, sizeof line, "바로 읽을 수 있는 일본어 %d/%d(합격선 %d)\n", readable, asked, good); report += line;
     std::snprintf(line, sizeof line, "생각 토큰 가운데값: 새 %.0f(%zu개), 지금 %.0f(%zu개). Kokoro 첫 합성 가운데값 %.0fms(%zu개)\n모델 호출 %d회\n", median(thought[0]), thought[0].size(), median(thought[1]), thought[1].size(), median(light), light.size(), s.stream.calls); report += line;
     if (stopped) report += failed >= 3 ? "이어서 실패해 멈췄어.\n" : "호출 수가 모자라 멈췄어.\n";

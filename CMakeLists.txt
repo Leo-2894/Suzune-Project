@@ -224,8 +224,17 @@ target_link_libraries(onecall_tests PRIVATE ws2_32 bcrypt winhttp advapi32 ole32
 target_compile_definitions(onecall_tests PRIVATE REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt")
 add_test(NAME onecall_tests COMMAND onecall_tests)
 set_tests_properties(onecall_tests PROPERTIES TIMEOUT 60)
+add_test(NAME onecall_slow_tests COMMAND onecall_tests slow)  # 60초를 넘겨 오는 답을 실제 시간으로 본다
+set_tests_properties(onecall_slow_tests PROPERTIES TIMEOUT 120)
 add_executable(dub_proto EXCLUDE_FROM_ALL tools/dub-proto/main.cpp)
 target_link_libraries(dub_proto PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid crypt32 normaliz)
+# 두 커밋의 시제품에 같은 답을 넣어 견주는 도구(tools/dub-proto/compare.cmd 가 옛 커밋의 파일을 풀어 DUB_OLD_TREE 로 준다)
+add_executable(dub_probe EXCLUDE_FROM_ALL tools/dub-proto/probe.cpp)
+target_link_libraries(dub_probe PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid crypt32 normaliz)
+if(DUB_OLD_TREE)
+  add_executable(dub_probe_old EXCLUDE_FROM_ALL ${DUB_OLD_TREE}/tools/dub-proto/probe.cpp)
+  target_link_libraries(dub_probe_old PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid crypt32 normaliz)
+endif()
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(bundle_live_tests fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.

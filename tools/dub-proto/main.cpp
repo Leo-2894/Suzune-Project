@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
     int need = 0, old = 0, pairs = 0; for (const auto& it : items) { need += measure::callsFor(it, true) + (it.old ? measure::callsFor(it, false) : 0); old += it.old; pairs += it.pair; }
     const int budget = std::atoi(budgetText.c_str());
     std::printf("말 %zu개, 지금 방법도 부를 말 %d개(번역까지 %d개), 필요한 호출 %d회, 캐릭터 파일 sha256 %s\n", items.size(), old, pairs, need, measure::shaOf(character).c_str());
-    if (need > budget || budget > 90) { std::puts("필요한 호출이 --budget(90까지)보다 많아. 시작하지 않았어."); return 2; }
+    if (need > budget || budget > 40) { std::puts("필요한 호출이 --budget(40까지)보다 많아. 시작하지 않았어."); return 2; }
     const fs::path out = fs::u8path(outDir); std::error_code ec;
     if (outDir.empty() || fs::exists(out / "summary.txt", ec) || fs::exists(out / "requests.txt", ec)) { std::puts("--out 이 없거나 이미 잰 결과가 있어. 한 번만 돌아."); return 2; }
 

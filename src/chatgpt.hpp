@@ -162,8 +162,9 @@ struct Web {
 struct WinHttpWeb : Web {
     unsigned timeoutMs = kRequestTimeoutMs;
     std::function<void(int status, const std::string& bytes)> onData;  // 응답을 오는 대로 본다(Issue #158 시제품). 제품은 비워 둔다
+    unsigned idleMs = 0; size_t maxBody = WinHttpTransport::kMaxBodyBytes; std::shared_ptr<std::atomic<bool>> stop;  // 같은 시제품의 끊는 조건과 받는 크기(winhttp.hpp 의 Target). 제품은 기본값 그대로다
     HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override {
-        WinHttpTransport::Target t; t.timeoutMs = timeoutMs; t.onData = onData;
+        WinHttpTransport::Target t; t.timeoutMs = timeoutMs; t.onData = onData; t.idleMs = idleMs; t.maxBody = maxBody; t.stop = stop;
         std::string rest;
         if (url.rfind("https://", 0) == 0) { t.secure = true; t.port = INTERNET_DEFAULT_HTTPS_PORT; rest = url.substr(8); }
         else if (url.rfind("http://", 0) == 0) { t.secure = false; t.port = INTERNET_DEFAULT_HTTP_PORT; rest = url.substr(7); }

@@ -6,6 +6,7 @@
 // 정확한 상한을 약속할 수 없다. 그래서 WinHTTP 의 제한은 마감 뒤로 미뤄 두는 안전망으로만 쓴다.
 #include <windows.h>
 #include <winhttp.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -21,7 +22,9 @@ struct WinHttpTransport : HttpTransport {
     static constexpr size_t kMaxBodyBytes = 1 << 20;   // 응답 본문 상한
 
     // 보낼 곳. 기본값이 제품(Ollama Cloud)이다. 다른 값은 자동 검사가 로컬 서버로 시간 제한을 확인할 때만 쓴다.
-    struct Target { std::wstring host = L"ollama.com"; INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT; std::wstring path = L"/api/chat"; bool secure = true; DWORD timeoutMs = kTimeoutMs; size_t maxBody = kMaxBodyBytes; std::function<void(int status, const std::string& bytes)> onData; };  // onData: 본문을 오는 대로 본다(Issue #158 시제품). 제품은 비워 둔다
+    // idleMs: 0 이 아니면 이만큼 아무것도 오지 않을 때도 끊는다. stop: 있으면 참이 되는 대로 끊는다(둘 다 Issue #158 시제품만 쓴다. 비워 두면 전체 제한만 본다).
+    struct Target { std::wstring host = L"ollama.com"; INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT; std::wstring path = L"/api/chat"; bool secure = true; DWORD timeoutMs = kTimeoutMs; size_t maxBody = kMaxBodyBytes; std::function<void(int status, const std::string& bytes)> onData;
+        DWORD idleMs = 0; std::shared_ptr<std::atomic<bool>> stop; };  // onData: 본문을 오는 대로 본다(Issue #158 시제품). 제품은 비워 둔다
     Target target;
     WinHttpTransport() = default;
     explicit WinHttpTransport(Target t) : target(std::move(t)) {}
@@ -29,7 +32,8 @@ struct WinHttpTransport : HttpTransport {
 private:
     // 핸들 묶음. 감시 스레드와 요청 스레드가 같이 닫을 수 있어 한 번만 닫도록 잠금과 플래그로 관리한다.
     struct Guard {
-        std::mutex m; std::condition_variable cv; bool done = false, closed = false; std::atomic<bool> fired{false};
+        std::mutex m; std::condition_variable cv; bool done = false, closed = false; std::atomic<bool> fired{false}; std::chrono::steady_clock::time_point heard = std::chrono::steady_clock::now();  // heard: 마지막으로 받은 때
+        void hear() { std::lock_guard<std::mutex> lk(m); heard = std::chrono::steady_clock::now(); }
         HINTERNET h[3] = {nullptr, nullptr, nullptr};  // 0 세션, 1 연결, 2 요청
         void closeLocked() { if (closed) return; closed = true; for (int i = 2; i >= 0; --i) if (h[i]) WinHttpCloseHandle(h[i]); }
         // 핸들을 등록한다. 이미 마감으로 닫혔으면 바로 닫고 false.
@@ -62,9 +66,14 @@ private:
         auto g = std::make_shared<Guard>();
         // 감시 스레드: 마감까지 끝나지 않으면 핸들을 닫아 막힌 호출을 취소한다(ERROR_WINHTTP_OPERATION_CANCELLED).
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(target.timeoutMs);
-        std::thread watchdog([g, deadline] {
+        std::thread watchdog([g, deadline, idle = target.idleMs, stop = target.stop] {
             std::unique_lock<std::mutex> lk(g->m);
-            if (!g->cv.wait_until(lk, deadline, [&] { return g->done; })) { g->fired = true; g->closeLocked(); }
+            while (!g->done) {
+                const auto now = std::chrono::steady_clock::now();
+                const auto end = idle ? (std::min)(deadline, g->heard + std::chrono::milliseconds(idle)) : deadline;
+                if (now >= end || (stop && *stop)) { g->fired = true; g->closeLocked(); return; }
+                g->cv.wait_until(lk, stop ? (std::min)(end, now + std::chrono::milliseconds(20)) : end);
+            }
         });
         struct Finish { std::shared_ptr<Guard> g; std::thread& t; ~Finish() { { std::lock_guard<std::mutex> lk(g->m); g->done = true; g->closeLocked(); } g->cv.notify_all(); if (t.joinable()) t.join(); } } finish{g, watchdog};
         auto fail = [&](DWORD e) { out.err = (g->fired || e == ERROR_WINHTTP_TIMEOUT || e == ERROR_WINHTTP_OPERATION_CANCELLED) ? E::Timeout : E::Connect; return out; };
@@ -88,6 +97,7 @@ private:
         if (!jsonBody.empty() && (!WinHttpWriteData(req, jsonBody.data(), static_cast<DWORD>(jsonBody.size()), &written) || written != jsonBody.size())) return fail(GetLastError());
         if (!(req = g->get(2))) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
         if (!WinHttpReceiveResponse(req, nullptr)) return fail(GetLastError());
+        g->hear();
 
         DWORD status = 0, sz = sizeof status;
         if (!(req = g->get(2))) return fail(ERROR_WINHTTP_OPERATION_CANCELLED);
@@ -114,6 +124,7 @@ private:
             std::string chunk(avail, '\0'); DWORD got = 0;
             if (!(req = g->get(2))) { out.err = E::Timeout; out.status = 0; out.body.clear(); return out; }
             if (!WinHttpReadData(req, chunk.data(), avail, &got)) return fail(GetLastError());
+            g->hear();
             out.body.append(chunk, 0, got);
             if (target.onData) target.onData(out.status, chunk.substr(0, got));
         }
