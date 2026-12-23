@@ -25,8 +25,9 @@ struct FakeHttp : HttpTransport {
     }
 };
 struct FakeSynth : Synth {
+    std::string heard;  // 읽은 글
     std::string unavailable() override { return {}; }
-    SynthResult synthesize(const std::string&, const std::function<bool()>&) override { return {SynthResult::Err::None, "WAV", ""}; }
+    SynthResult synthesize(const std::string& s, const std::function<bool()>&) override { heard += s; return {SynthResult::Err::None, "WAV", ""}; }
 };
 struct Work { static int next() { static int n = 0; return ++n; } std::filesystem::path p = std::filesystem::temp_directory_path() / (L"suzune-apply-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(next())); ~Work() { std::error_code ec; std::filesystem::remove_all(p, ec); } };
 
@@ -270,7 +271,11 @@ int main() {
             App a; a.ctx.dub.on = true; a.dev().m = {true, false, "비밀곡제목\n비밀가수"};
             const ChatResult r = dotted ? a.say(".노래 제목 뭐야") : a.say("지금 나오는 노래 뭐야?", {"잠깐만.\n[task:media.now]"});
             CHECK(has(r.text, "지금은 멈춰 있어.") && has(r.notice, "제목: 비밀곡제목") && !has(r.text, "비밀") && !has(r.taskJson, "비밀"));
-            dubTranslate(a.model, a.ctx, r.dub); CHECK(has(a.http.bodies.back(), "지금은 멈춰 있어."));
+            // `.` 명령의 답은 앱이 정해 둔 말뿐이라 번역을 부르지 않고 적어 둔 일본어로 읽는다(#158 결정 8000347201). 모델이 쓴 말이 앞에 붙은 답은 전처럼 번역한다
+            const size_t calls = a.http.bodies.size(); const DubParts read = dubTranslate(a.model, a.ctx, r.dub); for (size_t i = 0; i < read.parts; ++i) dubAudio(a.ctx, r.dub, i);
+            const std::string heard = std::static_pointer_cast<FakeSynth>(a.ctx.dub.synth)->heard;
+            if (dotted) CHECK(read.ok && a.http.bodies.size() == calls && heard == "今は止まっているよ。曲の名前は、下に書いておいたよ。" && !has(heard, "비밀"));
+            else CHECK(a.http.bodies.size() == calls + 1 && has(a.http.bodies.back(), "지금은 멈춰 있어.") && !has(heard, "비밀"));
             a.say(".그거 크롬으로 찾아 봐", {"none|몰라"}); a.next(); a.say(".볼륨은 30, 노래 제목도 알려 봐", {"volume.set|30\nmedia.now|"}); CHECK(has(a.ctx.turns.back().text, "지금은 멈춰 있어."));
             a.next();
             for (const std::string& b : a.http.bodies) CHECK(!has(b, "비밀곡") && !has(b, "비밀가수"));

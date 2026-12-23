@@ -85,7 +85,7 @@ struct App {  // 앱 한 벌: 실제 공급자 + 세는 전송 + 더빙 켬
     // 정해진 말(#158): 번역 요청 0번이고, 적어 둔 일본어가 그대로 합성된다
     bool fixed(const ChatResult& r, const std::string& ja) {
         const size_t before = http.bodies.size(); synth->heard.clear();
-        dubTranslate(model, ctx, r.dub); dubAudio(ctx, r.dub, 0); dubAudio(ctx, r.dub, 1);
+        dubTranslate(model, ctx, r.dub); for (size_t i = 0; i < 3; ++i) dubAudio(ctx, r.dub, i);
         return r.dub && http.bodies.size() == before && synth->heard == ja;
     }
     std::string next() { say("그래서?"); return http.bodies.back(); }  // 다음 대화 요청의 본문
@@ -205,7 +205,7 @@ int main() {
         // 자료에서 나온 대상을 여는 단계: 그 글을 답·번역·맥락·/debug 에 쓰지 않는다
         a.say(".클립보드 요약하고 거기 파일 열어", {"clip.summary|\nopen.file|@1"});
         const ChatResult ask = a.press(true); SAME(ask.text, "복사해 둔 글을 읽었어. 이어서 그 파일을 열까? 아래 단추를 누르면 할게.");
-        CHECK(a.voiced(ask) && !has(a.debug(), "클립비밀"));
+        CHECK(a.fixed(ask, "コピーしてある文章を読んだよ。続けて、そのファイルを開こうか？下のボタンを押せばやるよ。") && !has(a.debug(), "클립비밀"));
         const ChatResult opened = a.press(true); SAME(opened.text, "그 파일을 열었어."); CHECK(a.fixed(opened, "そのファイルを開いたよ。") && !has(a.debug(), "클립비밀") && !leaks(a.next()));
         // 창 읽기: 창 제목은 화면에만. 답 호출이 실패하면 실패로 남는다
         App b; b.http.queue = {"read|지금 창", "메모야."}; b.http.at = 0; const ChatResult w = handleInput(b.model, b.ctx, ".이 창 읽어");

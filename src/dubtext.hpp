@@ -313,17 +313,19 @@ inline std::string withoutAddresses(const std::string& s) { Addresses a; const s
 
 // ---- 일본어를 오는 대로 조각내기 ----
 // `。`와 줄바꿈이 오면 바로, 겹쳐 쓰는 부호(！？…)는 그 뒤 글자가 온 때 내보낸다. 나누는 규칙과 감정 표시는 tagged 다. 줄 끝에 감정 표시만 오고 글이 다음 줄로 이어져도 그 감정으로 읽는다.
-// 맨 처음 조각은 문장 길이와 상관없이 앞이 6글자(쉼표 포함) 이상인 첫 쉼표에서 바로 자른다. 조각을 이으면 자르기 전의 글과 같다.
-// 글자가 문장 중간에서 나뉘어 와도 문장(첫 조각은 쉼표까지)이 다 모인 뒤에만 나가므로, 이름은 온전한 채로 가나 바꾸기(Speaker)를 거친다.
+// 맨 처음 조각은 짧게 자른다. 첫 소리까지의 시간은 이 조각을 받는 시간과 합성하는 시간이고, 둘 다 길이를 따라 는다. 앞이 4글자(부호 포함) 이상인 첫 쉼표나 문장 끝, 또는 조사 뒤(afterParticle)다. 조각을 이으면 자르기 전의 글과 같다.
+// 글자가 문장 중간에서 나뉘어 와도 문장(첫 조각은 쉼표나 조사까지)이 다 모인 뒤에만 나가므로, 이름은 온전한 채로 가나 바꾸기(Speaker)를 거친다.
 class Pieces {
 public:
     std::vector<Part> feed(const std::string& d, bool last = false) {
         std::vector<Part> out;
         letters_.feed(d, [&](const std::string& ch) {
             const bool ends = ender(ch), now = ch == "。" || ch == "\n";
-            if (open_ && !ends) cut(out);
+            if (open_ && !ends) cut(out, first_ ? 4 : 6);
+            else if (first_ && afterParticle(ch)) cut(out, last_[0] == "は" ? 5 : 6);  // 부호를 기다리지 않는다(#158 R2-1)
+            last_[2] = last_[1]; last_[1] = last_[0]; last_[0] = ch;
             rest_ += ch; open_ = ends && !now;
-            if (now || (first_ && ch == "、")) cut(out);
+            if (now || (first_ && ch == "、")) cut(out, first_ ? 4 : 6);
         });
         if (last) { for (auto& p : tagged(rest_)) out.push_back(std::move(p)); rest_.clear(); }
         return out;
@@ -337,14 +339,28 @@ private:
     std::vector<Part> tagged(const std::string& s) const { return dubtext::tagged(led(s)); }
     std::string led(const std::string& s) const { return "[" + emotion_ + "]" + s; }
     static bool ender(const std::string& ch) { for (const char* e : {"!", "?", "\n", "。", "！", "？", "…"}) if (ch == e) return true; return false; }
-    void cut(std::vector<Part>& out) {  // 여기까지를 내보낸다. 6글자보다 짧으면 다음 것에 붙인다
+    // 앞에서 끝난 말이 조사 を, は, に, へ 이고 ch 가 새 낱말의 첫 글자인가. 한자, 가타카나, 숫자, 영문으로 시작하는 낱말 앞만 본다(히라가나는 낱말이 이어지는지 알 수 없다).
+    // shortcut: 낱말 사전 없이 글자로만 가른다. 조사로 보이는 글자가 든 낱말은 아는 것만 뺐다("は虫類", "気に入る", "やむを得ない"). 낱말 가운데가 잘리는 것이 보이면 여기에 더한다
+    bool afterParticle(const std::string& ch) const {
+        auto kind = [](const std::string& s) { size_t i = 0; const unsigned c = s.empty() ? 0 : answercheck::impl::nextCode(s, i);
+            return (c >= 0x3400 && c <= 0x9FFF) || c == 0x3005 ? 1 : c >= 0x30A1 && c <= 0x30FE ? 2 : c >= 0x3041 && c <= 0x3096 ? 3 : (c < 0x80 && std::isalnum(static_cast<int>(c))) || (c >= 0xFF10 && c <= 0xFF19) ? 4 : 0; };
+        auto in = [](const std::string& s, const char* set) { return !s.empty() && std::string(set).find(s) != std::string::npos; };
+        const std::string &particle = last_[0], &before = last_[1];
+        const int next = kind(ch), had = kind(before); const bool word = (next && next != 3) || ch == "「" || ch == "『", noun = (had && had != 3) || before == "」" || before == "』";
+        if (particle == "を") return (word || (next == 3 && noun)) && !in(ch, "もばやはりる得以");  // "かをり" 같은 이름은 자르지 않는다
+        if (!word) return false;
+        if (particle == "は") return (noun || in(before, "にでとのられ")) && !in(ch, "虫種行組");
+        if (particle == "に") return ((noun && !in(before, "死気") && before != ch) || (before == "ん" && in(last_[2], "さくゃ"))) && !in(ch, "入関対応比反基際");
+        return particle == "へ" && noun && !in(ch, "理音");
+    }
+    void cut(std::vector<Part>& out, size_t least) {  // 여기까지를 내보낸다. least 글자보다 짧으면 다음 것에 붙인다
         std::vector<Part> done = tagged(rest_);
         size_t n = 0; for (const auto& p : done) n += letters(p.text);
-        if (n < 6) return;
+        if (n < least) return;
         emotion_ = segments(led(rest_)).back().emotion; rest_.clear(); first_ = false;
         for (auto& p : done) out.push_back(std::move(p));
     }
-    Letters letters_; std::string rest_, emotion_ = "normal"; bool first_ = true, open_ = false;  // open_: 겹쳐 쓰는 부호가 더 올 수 있다
+    Letters letters_; std::string last_[3], rest_, emotion_ = "normal"; bool first_ = true, open_ = false;  // open_: 겹쳐 쓰는 부호가 더 올 수 있다
 };
 
 // 코드 울타리 안의 빈 줄이 아닌 줄 수. outside 에는 울타리 밖의 글을 담는다

@@ -180,7 +180,7 @@ static void shapes(bool gpt) {
         a.clear(); const ChatResult r = a.say("주소 알려 줘"); a.read(r.dub); CHECK(r.text == "example.com 을 열어 봐." && has(a.voiced(), "画面のアドレス") && !has(a.voiced(), "example"));
     }
     a.server.play = [](const std::string&) { return Play{"여기야.\n[ja]\n[normal]https://example.com/find?q=1&n=2を見てちょうだい。", 1}; };  // 물음표에서 문장이 갈리지 않는다
-    { a.clear(); const ChatResult r = a.say("주소 알려 줘"); a.read(r.dub); CHECK(a.voiced() == "画面のアドレスを見てちょうだい。" && a.heard.size() == 1); }
+    { a.clear(); const ChatResult r = a.say("주소 알려 줘"); a.read(r.dub); CHECK((a.heard == std::vector<std::string>{"画面のアドレスを", "見てちょうだい。"})); }
     // 한국어 쪽이 끊기면 전과 같은 실패다. 다시 부르지 않는다
     a.server.play = [](const std::string&) { return Play{"알았어. 바로", 1, 0, true}; }; a.clear();
     { const ChatResult r = a.say("메모장 켜 줘"); CHECK(!r.ok && !r.dub && a.server.sent().size() == 1 && a.voiced().empty() && !has(r.text, "바로")); }
@@ -305,21 +305,88 @@ static void feelings() {
 }
 
 // 앱의 고정 문장: 정한 일본어를 바로 읽고 번역을 부르지 않는다. 이름이나 숫자가 든 문장은 지금까지처럼 번역한다
+// 다음에 정해진 말이 늘어도 빠진 것이 드러나게, 제품 코드에서 `.` 명령의 답으로 가는 글을 찾아 표에 있는지 본다(#158 순서 1 라운드 3).
+// 코드의 따옴표 글 가운데 문장이 온전한 것만 본다. shortcut: 이름 뒤에 바로 이어지는 조각과, 다른 이름의 변수에 담아 넘긴 글은 보지 못한다. 그런 말이 빠진 것이 보이면 keys 에 그 자리를 더한다
+static std::string argAt(const std::string& s, size_t i, int n) {  // i 부터 n 번째 인자(0부터). 없으면 빈 글
+    std::string out; int depth = 0;
+    for (; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '"') { do { out += s[i]; if (s[i] == '\\') out += s[++i]; } while (++i < s.size() && s[i] != '"'); out += '"'; continue; }
+        if (c == '(' || c == '[' || c == '{') ++depth;
+        else if ((c == ')' || c == ']' || c == '}') && depth-- == 0) break;
+        else if (depth == 0 && (c == ';' || (c == ',' && n == 0))) break;
+        else if (depth == 0 && c == ',') { --n; out.clear(); continue; }
+        out += c;
+    }
+    return n ? std::string() : out;
+}
+static std::string sourceOf(const char* name) {  // 줄 주석은 뺀다
+    std::ifstream f(fs::path(REFERENCE_PERSONA).parent_path() / ".." / ".." / "src" / (std::string(name) + ".hpp"), std::ios::binary); std::string all, l;
+    while (std::getline(f, l)) { bool in = false; for (size_t i = 0; i + 1 < l.size(); ++i) { if (l[i] == '\\') ++i; else if (l[i] == '"') in = !in; else if (!in && l[i] == '/' && l[i + 1] == '/') { l.resize(i); break; } } all += l + "\n"; }
+    return all;
+}
+static std::vector<std::string> fixedInSource() {
+    struct Key { const char* text; int arg; };
+    const std::vector<Key> says = {{"tell(", 4}, {"end(", 0}, {"halt(", 1}, {"tellStep(", 0}, {"home(", 0}, {"said = ", 0}, {"said += ", 0}, {"kind = ", 0}, {"looks = ", 0}, {"kNoAnswer = ", 0}, {"kStepLimit = ", 0}},
+                           helps = {{"return ", 0}, {"bad(", 0}, {" = ", 0}}, told = {{"told(", 1}, {"* s = ", 0}};  // told: 실행기가 정해 둔 말
+    std::vector<std::string> out;
+    for (const char* file : {"commands", "frame", "waits", "bundles", "tidy", "places", "youtube", "sysctl", "pcwin"}) {
+        const std::string s = sourceOf(file); CHECK(s.size() > 1000);
+        for (const Key& k : std::string(file) == "commands" ? says : std::string(file) == "sysctl" || std::string(file) == "pcwin" ? told : helps) for (size_t p = 0; (p = s.find(k.text, p)) != std::string::npos;) {
+            const bool inside = p && (std::isalnum(static_cast<unsigned char>(s[p - 1])) || s[p - 1] == '_'); p += std::strlen(k.text);
+            if (inside && k.text[0] != ' ') continue;
+            const std::string a = argAt(s, p, k.arg);
+            for (size_t i = 0; (i = a.find('"', i)) != std::string::npos; ++i) {
+                std::string before = a.substr(0, i), v;
+                while (++i < a.size() && a[i] != '"') { if (a[i] != '\\') v += a[i]; else v += a[++i] == 'n' ? '\n' : a[i]; }
+                auto trim = [&before] { while (!before.empty() && (before.back() == ' ' || before.back() == '(' || before.back() == '\n')) before.pop_back(); };
+                trim(); if (pc::endsWith(before, "std::string")) { before.resize(before.size() - 11); trim(); }
+                if (!before.empty() && before.back() == '+' && v.rfind(" ", 0) != 0) continue;  // 앞의 이름에 바로 붙는 조각
+                while (!v.empty() && v.back() == ' ') v.pop_back();
+                v.erase(0, v.find_first_not_of(' ') == std::string::npos ? v.size() : v.find_first_not_of(' '));
+                if (!dubtext::hasHangul(v) || has(v, "\n") || (v.back() != '.' && v.back() != '?' && v.back() != '`') || std::count(v.begin(), v.end(), '`') % 2) continue;  // 모델에 주는 예시(여러 줄), 문장이 끝나지 않은 글, 예시 안에 이름이 끼어드는 글
+                out.push_back(v);
+            }
+        }
+    }
+    return out;
+}
+// 표에 없어도 되는 글: 늘 이름이나 숫자가 든 말 뒤에만 오거나, 못 한 까닭의 자리에만 온다(말 전체를 전처럼 번역한다)
+static const std::set<std::string> kNotAlone = {
+    "야.", "이야.", "충전하고 있어.", "전원에 연결돼 있어.", "전원에는 연결돼 있지 않아.",  // 시각과 배터리 숫자 뒤
+    "못 해.", "하지 않았어.", "차례로 할까? 아래 단추를 누르면 할게.", "이 PC에서 아직 못 해서 만들지 않았어.", "이미 있는 명령과 겹쳐서 묶음 이름으로 받지 않아. 다른 이름으로 말해 줘.", "못 했어.",
+    "아래 단추로 승인하면 같은 폴더 안 하위 폴더로 옮겨. 지우는 건 없고, 7일 안에 `.되돌려 줘`로 되돌릴 수 있어.", "되돌리려면 7일 안에 `.되돌려 줘`라고 해.", "그래서 정리하지 않았어.", "나머지는 직접 골라 줘.", "첫 화면을 열었어.",
+    "어느 사이트에서 볼까?", "어때? 아직 아무것도 열지 않았어.", "두 곳을 한 번에 보거나 견주는 건 아직 못 해.", "저장할까? 아래에서 이름과 주소를 보고 눌러 줘.", "브라우저에서 다른 화면으로 옮겼으면 그 주소를 같이 알려 줘.", "지웠어.", "대답은 기억하지 못했어.", "열었어.",
+    "담기, 결제, 글쓰기 같은 건 아직 못 해. 직접 해 줘.", "트는 건 아직 못 해. 직접 눌러 줘.", "화면은 내가 읽지 못해. 답은 직접 봐 줘.", "제일 싼 건 직접 골라 줘.", "제일 비싼 건 직접 골라 줘.", "가장 최근 것은 직접 골라 줘.", "순위는 직접 봐 줘.", "고르는 건 직접 해 줘.",
+    "대상을 찾지 못했어.", "창을 찾지 못했어. 켜져 있을 때 다시 부탁해 줘.", "그 폴더를 찾지 못했어.", "찾지 못했어.", "없어졌어.", "그사이 바뀌었어.", "다른 앱이 쓰는 중이야.", "10분 안에 유튜브에서 틀어 준 영상이 없어.", "유튜브에서 찾을 말이 없어.", "그 브라우저가 이 PC에 없어."};
 static void fixedLines(bool gpt) {
     App a(gpt); a.server.play = [](const std::string&) { return Play{"[normal]訳した方の答えよ。"}; };
     { const ChatResult r = a.say("."); a.read(r.dub); CHECK(r.dub && !a.voiced().empty() && !dubtext::hasHangul(a.voiced()) && a.server.sent().empty() && a.ctx.turns.back().translateMs == -1); }
     a.clear(); { const ChatResult r = a.say(".볼륨 30"); a.read(r.dub); CHECK(a.voiced() == "訳した方の答えよ。" && translations(a) == 1); }
-    for (const auto& l : say::kSpoken) { CHECK(!dubtext::hasHangul(l.ja) && !dubtext::tagged(l.ja).empty() && dubtext::hasHangul(l.ko)); for (const char* c = l.ko; *c; ++c) CHECK(*c < '0' || *c > '9'); }
+    for (const auto& l : say::kSpoken) { CHECK(!dubtext::hasHangul(l.ja) && !dubtext::tagged(l.ja).empty() && dubtext::hasHangul(l.ko)); }
     // 이름도 숫자도 없는 말은 모두 번역 없이 소리가 난다(R1-3): 동작마다 했다, 묻기, 취소, 만료.
     std::vector<std::string> lines = {"아직 없는 묶음이야. 지금 열린 창으로 만들까?", "지금은 하나도 옮길 수 없어서 시작하지 않았어. 까닭은 아래에 적었어.", "볼륨을 올렸어. 소리를 껐어.",
         "처음 보는 곳이라 주소를 확인하지 못해서 열지 않았어. 그곳만 따로 `.○○ 열어 줘`라고 하거나 주소를 적어 줘.", "처음 보는 곳이라 주소를 확인하지 못해서 열지 않았어. 같이 부탁한 것도 하지 않았어. 그곳만 따로 `.○○ 열어 줘`라고 하거나 주소를 적어 줘."};
     for (const auto& l : say::kSpoken) lines.push_back(l.ko);
+    for (const char* now : {"지금 재생 중이야.", "지금은 멈춰 있어."}) for (const char* song : {" 곡 이름은 아래에 적어 뒀어.", " 곡 이름은 앱이 알려 주지 않았어."}) lines.push_back(std::string(now) + song);  // 이어진 말도 통째로
+    const std::vector<std::string> source = fixedInSource(); CHECK(source.size() > 150);
+    for (const auto& l : say::kSpoken) if (const std::string ko = l.ko; ko.find_first_of("0123456789") != std::string::npos)  // 숫자는 코드에 적힌 그대로의 것(또는 시간 상한)뿐이다
+        CHECK(has(ko, "분이 지나서 여기서 멈췄어.") || std::any_of(source.begin(), source.end(), [&](const std::string& s) { return has(s, ko); }));
+    for (const std::string& l : source) if (!kNotAlone.count(l)) lines.push_back(l);
+    for (const std::string& l : kNotAlone) CHECK(std::count(source.begin(), source.end(), l));  // 없어진 말은 이 목록에서도 뺀다
+    for (int i = 0; i < static_cast<int>(pc::Action::Unknown); ++i) {
+        pc::Task k; k.action = static_cast<pc::Action>(i); k.status = pc::Status::Failed; const std::string cannot = say::result(k), no = say::eun(pc::actionName(k.action)) + " 하지 않았어."; k.status = pc::Status::Pending; const std::string ask = "이어서 " + say::result(k);
+        for (const std::string& l : {cannot, ask, "그런데 " + cannot + " " + no, "승인 시간이 지나서 " + no, "그건 아직 못 해. " + say::able(k.action), "그런데 네가 멈추라고 해서 여기서 멈췄어. " + no}) lines.push_back(l);
+    }
+    for (const char* act : {"notify", "open.folder", "open.file", "volume.up", "volume.down", "mute", "unmute", "media.pause", "pc.sleep", "pc.off"}) {
+        waits::Plan p; p.kind = waits::Kind::Download; dot::Step s; s.action = act; if (std::string(act).rfind("open.", 0) == 0) s.words = waits::kWaited; p.steps = {s}; lines.push_back(waits::echo(p) + " 앱을 끄면 기다리던 것도 사라져.");
+    }
     for (int i = 0; i < static_cast<int>(pc::Action::Unknown); ++i) for (const pc::Status s : {pc::Status::Succeeded, pc::Status::Pending, pc::Status::Cancelled, pc::Status::Expired}) { pc::Task k; k.action = static_cast<pc::Action>(i); k.status = s; lines.push_back(say::result(k)); }
     for (const std::string& l : lines) {
         a.clear(); const ChatResult r = tell(a.model(), a.ctx, a.ctx.dub.cancel(), ".부탁", l); a.read(r.dub); const std::string v = a.voiced();
         if (!a.server.sent().empty() || v.empty() || dubtext::hasHangul(v) || has(v, "[")) { std::printf("  번역했거나 소리가 없음: %s\n", l.c_str()); CHECK(false); }
     }
-    CHECK(lines.size() > 350);
+    CHECK(lines.size() > 1000);
     for (const char* l : {"크롬을 열었어.", "볼륨을 30으로 맞췄어. 소리를 껐어.", "소리를 껐어. 볼륨을 30으로 맞췄어.", "그 창을 못 내렸어. 대상을 찾지 못했어."}) CHECK(say::spoken(l).empty());  // 이름, 숫자, 까닭이 든 말은 전처럼 통째로 번역한다
 }
 
@@ -387,25 +454,40 @@ static void speech() {
         const std::string raw = m.raw; bool same = unmarked(raw) == m.want; if (!same) std::printf("  <%s>\n", unmarked(raw).c_str()); CHECK(same);
         for (size_t step = 1; step < 9; ++step) { dubtext::Unmark u; std::string got; for (size_t i = 0; i < raw.size(); i += step) got += u.feed(raw.substr(i, step)); got += u.finish(); CHECK(got == m.want); }
     }
-    // 첫 조각: 앞이 6글자 이상인 첫 쉼표나 문장 끝이 온 그 글자에서 바로 나온다. 나머지 문장은 전처럼 나눈다
+    // 첫 조각: 앞이 4글자 이상인 첫 쉼표나 문장 끝이 온 그 글자에서, 또는 조사 뒤에 새 낱말의 첫 글자가 온 때 바로 나온다(R2-1). 나머지 문장은 전처럼 나눈다
     struct First { const char *ja, *first, *upto; };
     for (const First& f : std::vector<First>{
         {"\n[normal]横も縦も中央なら、こう書けばいいわ。\n[normal]高さも要るの。", "横も縦も中央なら、", "\n[normal]横も縦も中央なら、"},
         {"[normal]ええ、そうね、行きましょう。待っていて。", "ええ、そうね、", "[normal]ええ、そうね、"},
         {"[soft]分かったわ。すぐにやるわね、待っていて。", "分かったわ。", "[soft]分かったわ。"},
-        {"[normal]いいわ。ペイントを開くわ。", "いいわ。ペイントを開くわ。", "[normal]いいわ。ペイントを開くわ。"},
+        {"[normal]いいわ。紅茶を入れるわ。", "いいわ。", "[normal]いいわ。"},
+        {"[normal]本棚は、窓の横に置くのがいいのよ。", "本棚は、", "[normal]本棚は、"},
         {"[happy]良かったじゃない！！本当にね。", "良かったじゃない！！", "[happy]良かったじゃない！！本"},
+        {"[happy]いいね！始めましょう。", "いいね！", "[happy]いいね！始"},
         {"[normal]文の終わりがない答えよ", "文の終わりがない答えよ", ""},
+        // 쉼표가 없는 긴 문장: 조사 뒤에서 자른다
+        {"[normal]机の上の古い辞書を父に返すのよ。", "机の上の古い辞書を", "[normal]机の上の古い辞書を父"}, {"[normal]庭の小さな花を少し切ったの。", "庭の小さな花を", "[normal]庭の小さな花を少"},
+        {"[normal]となりの猫は今寝ているのよ。", "となりの猫は", "[normal]となりの猫は今"}, {"[normal]カレンダーは来月の分もあるの。", "カレンダーは", "[normal]カレンダーは来"}, {"[normal]それからでは間に合わないわ。", "それからでは", "[normal]それからでは間"},
+        {"[normal]次の集まりの3時15分にホールへ来て。", "次の集まりの3時15分に", "[normal]次の集まりの3時15分にホ"}, {"[normal]向かいのおばさんに手紙を渡したの。", "向かいのおばさんに", "[normal]向かいのおばさんに手"}, {"[normal]六人で公園へ散歩に行くの。", "六人で公園へ", "[normal]六人で公園へ散"},
+        // 짧은 문장은 그대로 둔다. 조사 뒤가 히라가나면(を 말고는) 어디까지가 낱말인지 몰라 자르지 않는다
+        {"[normal]帽子を編むの。", "帽子を編むの。", "[normal]帽子を編むの。"}, {"[normal]明日の会議にはいらないわ。", "明日の会議にはいらないわ。", "[normal]明日の会議にはいらないわ。"},
+        // 조사로 보이지만 낱말이나 이름의 가운데인 것
+        {"[normal]古い大型は虫類の名前よ。", "古い大型は虫類の名前よ。", ""}, {"[normal]この店が気に入ったのよ。", "この店が気に入ったのよ。", ""}, {"[normal]今回だけはやむを得ないわ。", "今回だけはやむを得ないわ。", ""}, {"[normal]あの人は死に物狂いだったのよ。", "あの人は死に物狂いだったのよ。", ""}, {"[normal]痛みが日に日に増すのよ。", "痛みが日に日に", "[normal]痛みが日に日に増"},
+        {"[normal]茅が崎と霞が関と自由が丘の話よ。", "茅が崎と霞が関と自由が丘の話よ。", ""}, {"[normal]ゆで卵や茹で卵やひと休みの話よ。", "ゆで卵や茹で卵やひと休みの話よ。", ""}, {"[normal]子ども部屋と桃の話よ。", "子ども部屋と桃の話よ。", ""}, {"[normal]この曲は佐藤かをりさんのよ。", "この曲は佐藤かをりさんのよ。", ""}, {"[normal]この歌は薫をりさんのよ。", "この歌は薫をりさんのよ。", ""},
     }) {
         const std::string ja = f.ja, upto = f.upto; std::string whole;
         for (size_t step = 1; step < 40; ++step) {
             dubtext::Pieces p; std::vector<dubtext::Part> got; for (size_t i = 0; i < ja.size(); i += step) for (auto& x : p.feed(ja.substr(i, step))) got.push_back(x);
             for (auto& x : p.feed("", true)) got.push_back(x);
             if (step == 1) whole = cuts(got);
-            CHECK(!got.empty() && got[0].text == f.first && cuts(got) == whole && joined(got) == joined(dubtext::tagged(ja)));
+            const bool ok = !got.empty() && got[0].text == f.first && cuts(got) == whole && joined(got) == joined(dubtext::tagged(ja));
+            if (!ok && step == 1) std::printf("  <%s> <%s>\n", ja.c_str(), whole.c_str());
+            CHECK(ok);
         }
         if (!upto.empty()) { dubtext::Pieces p; CHECK(p.feed(upto.substr(0, upto.size() - 3)).empty() && joined(p.feed(upto.substr(upto.size() - 3))) == f.first); }
     }
+    // 둘째 조각부터는 조사 뒤에서 자르지 않는다
+    { dubtext::Pieces p; const auto got = p.feed("[normal]庭の小さな花を少し切ったの。そのあとで台所の花瓶を少し洗ったの。", true); CHECK(got.size() == 3 && got[2].text == "そのあとで台所の花瓶を少し洗ったの。"); }
     // 끊긴 글: 온전한 문장까지만
     { dubtext::Pieces p; CHECK(joined(p.feed("[normal]一つ目の文よ。二つ目！次の途中")) == "一つ目の文よ。" && joined(p.stop()) == "二つ目！"); }
     { dubtext::Pieces p; p.feed("途中の"); CHECK(p.stop().empty()); }
