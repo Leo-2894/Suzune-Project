@@ -534,6 +534,25 @@ constexpr const char* kBoundaryInstruction =
     "- 사용자와의 관계를 연애나 성적인 관계로 발전시키지 않는다. 고백이나 연인 역할 요청도 받아들이지 않는다.\n"
     "- 이런 말에 답할 때는 부끄러움이나 호감을 드러내는 말, 표정, 지문을 쓰지 않는다. 지문 감정 shy 와 pleased 를 쓰지 않는다.";
 
+// ---- 못 하는 일과 PC 상태(Issue #162) ----
+// 대화 요청에서 새 사용자 메시지 바로 앞에 그 요청에만 붙는다. 시스템 글(assembleSystem)에 넣지 않으므로 캐릭터의 크기 상한과 상관없다.
+constexpr const char* kCannotInstruction =
+    "[못 하는 일을 부탁받거나 투정을 들었을 때 — 모든 캐릭터에 같다]\n"
+    "- 할 수 있는 일은 이야기 나누기와 위의 [작업 형식]·[알림 형식]에 적힌 것뿐이다. 할 수 있는 부탁은 평소처럼 한다.\n"
+    "- 못 하는 일이면 네 말투 그대로 한두 문장으로 짧게 못 한다고 말한다. '전달되지 않았다', '기능', '모델', '시스템', '지원', '권한' 같은 프로그램 말을 쓰지 않는다. 까닭이나 원칙을 설명하거나 변명하지 않는다. 했다고 하거나 할 수 있다고 하지 않는다.\n"
+    "- 할 수 있는 일 가운데 그 부탁에 도움이 되는 것(앱이나 사이트 열기, 찾아보기, 알림 맞추기 등)이 있으면 하나만 \"…해 줄까?\"처럼 네가 해 줄 일로 권한다. 사용자에게 직접 하라고 시키거나 방법을 일러 주지 않는다. 이때 작업 줄은 쓰지 않는다. 맞는 것이 없으면 권하지 않는다. 할 수 있는지 분명하지 않은 일은 권하지 않는다.\n"
+    "- '쓸모없네' 같은 투정은 설명이나 사과를 늘어놓지 않고 네 성격대로 한두 문장으로 받는다.\n"
+    "- 공통 경계의 거절과, 사용자가 위험하거나 힘들다는 말에 대한 답에는 이 지시를 쓰지 않는다.";
+// 사용자가 보낸 말로 부르는 요청에만 붙인다. 먼저 말 걸기(talk)에는 붙이지 않고, 위기 대화에는 못 하는 일 지시를 뺀다.
+inline std::string requestNotes(const char* role, bool talk, bool crisis, const std::string& cannotNote, const std::function<std::string()>& pcState) {
+    if (talk) return {};
+    std::string s;
+    const auto add = [&](const std::string& t) { if (!t.empty()) s += std::string("{\"role\":\"") + role + "\",\"content\":\"" + jsonEscape(t) + "\"},"; };
+    if (!crisis) add(cannotNote);
+    if (pcState) add(pcState());
+    return s;
+}
+
 // ---- Ollama Cloud 공급자 ----
 // HTTP 계층은 주입한다. 자동 검사는 가짜 계층을, 실제 실행은 winhttp.hpp 의 WinHttpTransport 를 쓴다.
 struct HttpResponse {
@@ -745,6 +764,11 @@ inline size_t exampleBytes(const PersonaState& persona) { size_t n = 0; for (con
 // 실제 공급자. keyFn 은 호출마다 API 키를 돌려준다(환경 변수 OLLAMA_API_KEY). 키는 요청 헤더 외에는 어디에도 쓰지 않는다.
 // persona 는 시작할 때 읽은 인격 상태이고, 보정이 지금 캐릭터의 파일을 바꾸면 setPersona 로 갈아 끼운다(Issue #91). 실패 상태면 호출하지 않고 구분된 실패를 돌려준다. 대화 요청의 시스템 메시지는 인격 글, 지문 지시, 기억, 공통 경계의 차례다.
 // 맥락은 메모리에만 둔다. 성공한 주고받기(사용자 입력, 응답)만 쌓는다.
+inline std::string translateSystem(const PersonaState& persona, const std::function<std::string()>& nameNote) {
+    const std::string name = nameNote ? nameNote() : std::string();
+    return kTranslateInstruction + (persona.dub.empty() ? std::string() : "\n\n" + persona.dub) + (name.empty() ? std::string() : "\n\n" + name);
+}
+
 struct OllamaProvider : ChatProvider {
     OllamaProvider(HttpTransport& http, std::function<std::string()> keyFn, PersonaState persona = {})
         : http_(http), keyFn_(std::move(keyFn)), persona_(std::move(persona)) {}
@@ -752,6 +776,9 @@ struct OllamaProvider : ChatProvider {
     std::function<std::string()> memoryPrompt;
     // 답변 언어 설정값(settings.txt 의 language=). 비어 있거나 없으면 한국어다. 요청마다 읽어 설정 변경이 다음 요청부터 적용된다(Issue #95).
     std::function<std::string()> language;
+    std::function<std::string()> pcState;   // 지금 PC 상태(pcstate.hpp). 사용자가 보낸 말의 요청에만 붙이고 맥락에는 넣지 않는다(Issue #162)
+    std::string cannotNote;                 // 못 하는 일을 말하는 법. 앱이 kCannotInstruction 을 넣는다. 보정·만들기의 공급자에는 넣지 않는다
+    std::function<std::string()> nameNote;  // 번역 지시에 붙일 자기 이름 읽는 법(nameread.hpp)
     // 입력 검사 단계: 모델 호출 직전에 입력을 검사한다. 감지해도 거부하지 않고 입력은 그대로 보내며, 그 요청에만 보강 지시를 붙인다.
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
@@ -776,7 +803,7 @@ struct OllamaProvider : ChatProvider {
     ChatResult translate(const std::string& korean) override {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
-        const std::string system = kTranslateInstruction + (now.dub.empty() ? std::string() : "\n\n" + now.dub);
+        const std::string system = translateSystem(now, nameNote);
         // 첫 소리를 앞당기려고 번역에만 추론 강도를 낮춘다(Issue #58). 대화 요청에는 넣지 않는다.
         return call("{\"role\":\"system\",\"content\":\"" + jsonEscape(system) + "\"},{\"role\":\"user\",\"content\":\"" + jsonEscape(korean) + "\"}", "\"think\":\"low\",");
     }
@@ -839,6 +866,7 @@ private:
         if (!now.tailNote.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
         if (wantsGuardNote(hits, context)) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(materialNote(screen, false) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
+        msgs += requestNotes("system", talk, context.crisis, cannotNote, pcState);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "system" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         ChatResult res = checkedAnswer([&](const char* note) {
             ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);

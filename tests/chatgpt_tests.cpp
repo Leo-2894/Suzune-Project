@@ -295,6 +295,20 @@ int main() {
         const auto& in = body.get("input")->items;
         CHECK(in.size() == 4 && in[0].str("role") == "user" && in[1].str("role") == "assistant" && in[2].str("role") == "developer" && in[2].str("content") == kPersonaGuardNote && in[3].str("role") == "user");
         CHECK(rig.web.count("http://auth.test/token") == tokensBefore + 1);  // 접근 토큰이 살아 있으면 갱신하지 않는다
+        {   // Issue #162: PC 상태와 못 하는 일 지시는 그 요청의 새 사용자 메시지 바로 앞에만 붙고 맥락·번역·말 걸기·결정에는 없다
+            chatgpt::Provider one(*rig.auth, rig.web, p, [&conn] { return conn.model(); });
+            std::string pc = "[PC] 값 하나"; one.pcState = [&pc] { return pc; }; one.cannotNote = kCannotInstruction; one.nameNote = [] { return std::string("[NAME] アヤモリ"); };
+            const auto item = [&](size_t back) { const auto& v = body.get("input")->items; return v[v.size() - 1 - back]; };
+            CHECK(one.reply("안녕").ok && json::parse(lastBody, body) && body.get("input")->items.size() == 3 && item(1).str("role") == "developer" && item(1).str("content") == pc && item(2).str("content") == kCannotInstruction);
+            CHECK(body.str("instructions") == assembleSystem(p, ""));  // 시스템 글은 그대로다
+            pc = "[PC] 값 둘";
+            CHECK(one.reply("또 왔어").ok && json::parse(lastBody, body) && body.get("input")->items.size() == 5 && item(1).str("content") == pc && !has(lastBody, "값 하나"));
+            CHECK(one.replyWeb("찾아 줘", "시험 자료").ok && has(lastBody, "값 둘"));
+            CHECK(one.talk("말을 걸어 봐").ok && !has(lastBody, "[PC]") && !has(lastBody, "못 하는 일을 부탁"));
+            CHECK(one.translate("안녕").ok && !has(lastBody, "[PC]") && has(lastBody, "[NAME] アヤモリ"));
+            CHECK(one.decide("정해 줘", "부탁").ok && !has(lastBody, "[PC]") && !has(lastBody, "[NAME]"));
+            CHECK(one.reply("죽고 싶어").ok && !has(lastBody, "못 하는 일을 부탁"));
+        }
         // 번역도 고른 모델로, 대화 맥락 없이 간다
         r = conn.translate("안녕"); CHECK(r.ok && json::parse(lastBody, body));
         CHECK(body.str("model") == "fake-model-b" && has(body.str("instructions"), "translator for speech synthesis") && has(body.str("instructions"), "더빙 말투") && body.get("input")->items.size() == 1);

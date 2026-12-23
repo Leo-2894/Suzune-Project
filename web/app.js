@@ -477,7 +477,7 @@ typeof document !== "undefined" && (() => {
     vt.hidden = !cur; voiceOn = !!(cur && cur.voice);
     vt.textContent = voiceOn ? "이 캐릭터 더빙 끄기" : "이 캐릭터 더빙 켜기";
     $("voice-pick").hidden = !cur;
-    fillVoices(j); voiceNote("");
+    fillVoices(j); voiceNote(""); fillReading(cur);
     vt.title = "일본어 더빙(음성) 사용 여부. 바꾸면 앱이 다시 시작한다";
     installConfirming = false; refreshInstall();
     charDialog.showModal();
@@ -536,6 +536,22 @@ typeof document !== "undefined" && (() => {
     try { j = await post("/api/character/preset", picked); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
     if (!j.ok) { $("voice-preset").value = voiceSaved; return voiceNote(j.error || "목소리를 바꾸지 못했어."); }
     voiceSaved = picked; $("voice-listen").disabled = false; voiceNote("저장했어. 다음 더빙부터 이 목소리야.");
+  });
+  // 이름 읽는 법(Issue #162). 저장하면 앱이 다시 바꾸지 않는다
+  function fillReading(cur) {
+    $("reading-write").value = (cur && cur.nameWrite) || ""; $("reading-read").value = (cur && cur.nameRead) || "";
+    $("reading-note").textContent = cur && cur.readingBy === "user" ? "직접 고친 값이야. 앱이 바꾸지 않아."
+      : cur && cur.readingBy === "app" ? "앱이 채운 값이야. 틀렸으면 고쳐 줘."
+      : cur && cur.readingBy === "failed" ? "앱이 읽는 법을 알아내지 못했어. 적어 주면 더빙이 그대로 읽어."
+      : "더빙을 켜면 앱이 한 번 물어서 채워. 직접 적어도 돼.";
+  }
+  $("reading-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    let j;
+    try { j = await post("/api/character/reading", $("reading-write").value.trim() + "\n" + $("reading-read").value.trim()); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
+    if (!j.ok) { $("reading-note").textContent = j.error || "읽는 법을 저장하지 못했어."; return; }
+    fillReading({ nameWrite: j.write, nameRead: j.read, readingBy: "user" });
+    $("reading-note").textContent = "저장했어. 다음 더빙부터 이렇게 읽어.";
   });
   $("voice-listen").addEventListener("click", async () => {
     stopDub();

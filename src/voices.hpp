@@ -1,6 +1,7 @@
 #pragma once
 // VOICEVOX 목소리 목록과 고르는 규칙(Issue #113). 약관 원문을 읽고 이 용도가 허용되는 목소리만 넣는다(근거: docs/operations/voicevox.md).
 // 캐릭터 이름을 보지 않는다: 웹 조사에서 나온 성별·높낮이·태도로만 고른다. 같은 입력이면 같은 결과다.
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -61,7 +62,8 @@ inline std::string pick(const std::string& gender, const std::string& pitch, con
 }
 
 struct Params { int style = 2; double speed = 1.0, intonation = 1.0, pitch = 0.0; };  // pitch 는 VOICEVOX 의 pitchScale(0 이 원래 높이)
-inline double speedOf(const std::string& tempo) { return tempo == "fast" ? 1.15 : tempo == "slow" ? 0.9 : 1.0; }
+constexpr double kBaseSpeed = 1.3, kMaxSpeed = 1.6;  // 모든 캐릭터의 기본 빠르기와 다 곱한 뒤의 상한(Issue #162, 사용자가 정함)
+inline double speedOf(const std::string& tempo) { return tempo == "fast" ? 1.15 : tempo == "slow" ? 0.9 : 1.0; }  // 기본에 곱하는 비율
 inline double intonationOf(const std::string& accent) { return accent == "big" ? 1.35 : accent == "small" ? 0.7 : 1.0; }
 inline bool validAccent(const std::string& a) { return a == "big" || a == "normal" || a == "small"; }
 
@@ -103,18 +105,19 @@ inline int styleFor(const Voice& v, const std::string& emotion) {
     }
     return v.id;
 }
+inline double speedFor(const std::string& tempo, const std::string& emotion) {
+    const double s = kBaseSpeed * speedOf(tempo) * moodOf(emotion).speed;
+    return s > kMaxSpeed ? kMaxSpeed : s;
+}
 inline Params params(const std::string& voice, const std::string& preset, const std::string& tempo, const std::string& accent, const std::string& emotion = {}) {
     const Voice& v = resolve(voice, preset);
     const Mood& m = moodOf(emotion);
     const double intonation = intonationOf(accent) * m.intonation;
-    return {styleFor(v, emotion), speedOf(tempo) * m.speed, intonation > 2.0 ? 2.0 : intonation, m.pitch};
+    return {styleFor(v, emotion), speedFor(tempo, emotion), intonation > 2.0 ? 2.0 : intonation, m.pitch};
 }
-// Kokoro 는 빠르기만 바꾼다: 감정에 따라 느림-보통-빠름에서 한 칸 옮긴다. 보통 감정이면 받은 값 그대로다
-inline std::string tempoFor(const std::string& tempo, const std::string& emotion) {
-    const double speed = moodOf(emotion).speed;
-    if (speed == 1.0) return tempo;
-    if (speed > 1.0) return tempo == "slow" ? "normal" : "fast";
-    return tempo == "fast" ? "normal" : "slow";
+// Kokoro 는 빠르기만 바꾼다. 같은 값을 보내고, 작업자가 목소리마다 VOICEVOX 와 문장 길이가 비슷해지는 값으로 바꾼다(voice.json 의 pace)
+inline std::string kokoroTempo(const std::string& tempo, const std::string& emotion) {
+    char b[16]; std::snprintf(b, sizeof b, "%.3f", speedFor(tempo, emotion)); return b;
 }
 
 }  // namespace voices

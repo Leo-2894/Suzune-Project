@@ -171,6 +171,21 @@ inline std::string memoryRefusal(const std::string& text) {
     return {};
 }
 
+// 앱이 보낸 PC 상태 수치를 기억으로 남기려는 요약인가(Issue #162 §2 다): PC 낱말과 함께 있는 측정 수치가 사용자의 말에 없다. 사용자가 말한 수치("램 32기가야")는 막지 않는다
+inline bool pcReading(const std::string& input, const std::string& summary) {
+    std::string low = summary; for (char& c : low) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    bool pc = false; for (const char* w : {"cpu", "gpu", "ram", "pc", "메모리", "램", "디스크", "드라이브", "그래픽", "배터리", "컴퓨터", "온도", "용량"}) pc = pc || low.find(w) != std::string::npos;
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    for (size_t i = 0; pc && i < low.size();) {
+        if (!digit(low[i])) { ++i; continue; }
+        const size_t from = i; while (i < low.size() && (digit(low[i]) || (low[i] == '.' && i + 1 < low.size() && digit(low[i + 1])))) ++i;
+        size_t u = i; while (u < low.size() && low[u] == ' ') ++u;
+        bool unit = false; for (const char* w : {"%", "퍼센트", "프로", "gb", "g ", "기가", "tb", "테라", "도", "°", "℃"}) unit = unit || low.compare(u, std::char_traits<char>::length(w), w) == 0;
+        if (unit && input.find(low.substr(from, i - from)) == std::string::npos) return true;
+    }
+    return false;
+}
+
 struct Memory { long long id; std::string date; bool ordered; std::string text; };  // ordered: 지시 기억(자동으로 지우거나 바꾸지 않는다)
 
 // 한 줄의 글로 만든다: 제어 문자·줄바꿈·연속 공백은 공백 하나, 앞뒤 공백 없음.
@@ -325,6 +340,7 @@ public:
         std::string text = told.empty() ? memoryLine(input) : told;
         std::string why = memoryRefusal(input);
         if (why.empty() && !told.empty()) why = memoryRefusal(summary);
+        if (why.empty() && !told.empty() && pcReading(input, told)) why = "PC 상태 수치는 계속 바뀌어서 기억하지 않아.";
         if (why.empty() && !validUtf8(text)) why = "글자를 읽을 수 없어.";
         if (!why.empty()) return ordered ? "저장하지 않았어: " + why : std::string();
         if (text.empty()) return {};

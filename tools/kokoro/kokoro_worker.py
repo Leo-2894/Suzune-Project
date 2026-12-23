@@ -4,7 +4,7 @@
 
 표준 입출력 JSON 줄 — 네트워크 포트 없음, 실행 중 외부 접속 금지(socket.connect 를 막는다).
   시작:  {"ready": true, "voice": {...}, "speed": s}            (모델 1회 적재)
-  요청:  {"id": n, "text": "<일본어>", "out": "<SUZUNE_KOKORO_OUT 안의 .wav>", "voice": "<voice.json 의 presets 이름, 선택>", "tempo": "<tempos 이름, 선택>"}
+  요청:  {"id": n, "text": "<일본어>", "out": "<SUZUNE_KOKORO_OUT 안의 .wav>", "voice": "<voice.json 의 presets 이름, 선택>", "tempo": "<배수(예: 1.300) 또는 tempos 이름, 선택>"}
   응답:  {"id": n, "ok": true, "path": ..., "ms": 합성시간, "seconds": 길이} 또는 {"id": n, "ok": false, "error": ...}
   --check: 적재·짧은 합성 한 번만 하고 끝낸다(설치 확인).
 
@@ -91,17 +91,31 @@ class Engine:
         self.style = blend(self.mix)
         self.presets = {name: blend(mix) for name, mix in conf.get("presets", {}).items()}
         self.tempos = conf.get("tempos", {})
+        self.pace, self.basic = conf.get("pace", {}), conf.get("basic", "")
         self.g2p = ja.JAG2P()
 
     def tokens(self, text):
         phonemes, _ = self.g2p(text)
         ids = [self.vocab[c] for c in " ".join(phonemes.split()) if c in self.vocab]
-        return ids
+        return ids, len("".join(phonemes.split()))
+
+    def rate(self, voice, tempo, text="", size=0):
+        """VOICEVOX 의 배수를 같은 문장의 길이가 비슷해지는 Kokoro 의 speed 로 바꾼다(Issue #162). 모르는 값은 기본 배수로 읽는다."""
+        try:
+            times = float(self.tempos.get(tempo) or tempo)
+        except (TypeError, ValueError):
+            times = self.speed
+        times = min(max(times, 0.5), 2.0) if times == times else self.speed
+        table = self.pace.get(voice) or self.pace.get(self.basic)
+        speed = float(np.interp(times, *zip(*table))) if table else times
+        # VOICEVOX 는 쉼표와 문장 앞뒤에서 쉬지만 Kokoro 는 거의 쉬지 않는다. 짧은 문장일수록 그 차이가 커서 그만큼 천천히 말한다(재서 정한 값)
+        rests = text.count("、") + len(re.findall("[。！？!?](?=.)", text))
+        return speed * max(0.45, 1 / (1 + (6 * rests + 6) / size)) if size else speed
 
     def synth(self, text, voice=None, tempo=None):
         style = self.presets.get(voice, self.style)    # 모르는 이름과 빈 값은 기본 목소리
-        speed = float(self.tempos.get(tempo, self.speed))
-        ids = self.tokens(text)
+        ids, size = self.tokens(text)
+        speed = self.rate(voice, tempo, text, size)
         if not ids:
             raise ValueError("no phonemes")
         chunks = [ids[i:i + MAX_TOKENS] for i in range(0, len(ids), MAX_TOKENS)]

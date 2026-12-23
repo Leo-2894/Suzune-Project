@@ -112,10 +112,15 @@ int main(int argc, char** argv) {
         for (const char* e : emotions) CHECK(style("hau", e) == 10 && style("chibi", e) == 42);                 // 하나뿐인 목소리
         const voices::Params plain = voices::params("metan", "", "fast", "small");
         for (const char* e : {"", "normal", "excited"}) CHECK(!differ(voices::params("metan", "", "fast", "small", e), plain));
-        CHECK(plain.pitch == 0.0 && voices::params("hau", "", "", "", "angry").speed > 1.0 && voices::params("hau", "", "", "", "sad").speed < 1.0);
-        // Kokoro 는 빠르기만 바꾼다
-        CHECK(voices::tempoFor("normal", "angry") == "fast" && voices::tempoFor("", "sad") == "slow" && voices::tempoFor("fast", "happy") == "fast" && voices::tempoFor("slow", "soft") == "slow");
-        CHECK(voices::tempoFor("slow", "angry") == "normal" && voices::tempoFor("", "normal").empty() && voices::tempoFor("fast", "") == "fast");
+        CHECK(plain.pitch == 0.0 && voices::params("hau", "", "", "", "angry").speed > 1.3 && voices::params("hau", "", "", "", "sad").speed < 1.3);
+        // Issue #162 VP-03: 옛 값(빠름 1.15, 보통 1.0, 느림 0.9 × 감정)의 1.3배이고 1.6배를 넘지 않는다. Kokoro 에도 같은 배수를 보낸다
+        const struct { const char* emotion; double fast, normal, slow; } want[] = {{"normal", 1.495, 1.3, 1.17}, {"angry", 1.6, 1.456, 1.3104}, {"happy", 1.59965, 1.391, 1.2519}, {"sad", 1.30065, 1.131, 1.0179}, {"shy", 1.39035, 1.209, 1.0881}, {"soft", 1.36045, 1.183, 1.0647}};
+        const auto speed = [](const char* tempo, const char* emotion) { return voices::params("metan", "", tempo, "", emotion).speed; };
+        for (const auto& w : want) {
+            CHECK(std::fabs(speed("fast", w.emotion) - w.fast) < 0.01 && std::fabs(speed("normal", w.emotion) - w.normal) < 0.01 && std::fabs(speed("slow", w.emotion) - w.slow) < 0.01 && speed("", w.emotion) == speed("normal", w.emotion));
+            CHECK(speed("fast", w.emotion) > speed("normal", w.emotion) && speed("normal", w.emotion) > speed("slow", w.emotion) && speed("fast", w.emotion) <= 1.6);
+        }
+        CHECK(voices::kokoroTempo("fast", "angry") == "1.600" && voices::kokoroTempo("", "") == "1.300" && voices::kokoroTempo("slow", "sad") == "1.018");
     }
 
     // 인격 파일의 dub 구역(선택). 대화 시스템 메시지에는 들어가지 않는다.
