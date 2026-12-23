@@ -52,13 +52,14 @@ struct Server {
         put(c, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
         auto flow = [&](const std::string& s) { for (size_t i = 0; i < s.size();) { const size_t n = p.bytes ? (std::min)(p.bytes, s.size() - i) : s.size(); chunk(c, s.substr(i, n)); i += n; } };
         const size_t ja = p.text.find("[ja]\n"); bool waited = false;
+        flow("data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\"}}\n\n" "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"message\",\"phase\":\"final_answer\"}}\n\n");
         for (size_t i = 0; i < p.text.size();) {
             if (p.pauseMs && !waited && ja != std::string::npos && i >= ja + 5) { waited = true; Sleep(static_cast<DWORD>(p.pauseMs)); }
             size_t e = p.step ? i : p.text.size(); for (size_t k = 0; k < p.step && e < p.text.size(); ++k) e = charEnd(p.text, e);
-            flow("event: x\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"" + jsonEscape(p.text.substr(i, e - i)) + "\"}\r\n\r\n"); i = e;
+            flow("event: x\r\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"" + jsonEscape(p.text.substr(i, e - i)) + "\"}\r\n\r\n"); i = e;
         }
         if (p.cut) return;
-        flow("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":120,\"output_tokens\":7}}}\n\n"); put(c, "0\r\n\r\n");
+        flow("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":120,\"output_tokens\":7,\"output_tokens_details\":{\"reasoning_tokens\":3}}}}\n\n"); put(c, "0\r\n\r\n");
     }
 };
 static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
@@ -101,7 +102,7 @@ static void streaming() {
     Rig rig; CHECK(rig.speaker->usesEngine());
     const measure::Setup s = rig.setup("one", 99); measure::Runner runner(s); std::string sys, why;
     std::error_code ec; measure::fs::create_directories(s.out / "wav", ec);
-    measure::Item it; it.id = "t"; it.text = "메모장 켜 줘"; it.memory = {"사용자는 아침형이다.", "사용자는 고양이를 키운다."}; CHECK(measure::notes(it, sys));
+    measure::Item it; it.id = "t"; it.text = "메모장 켜 줘"; it.old = it.pair = true; it.memory = {"사용자는 아침형이다.", "사용자는 고양이를 키운다."}; CHECK(measure::notes(it, sys));
     CHECK(has(sys, "\n1. (") && has(sys, "아침형") && has(sys, "\n2. (") && has(sys, "[작업 형식]") && has(sys, "[알림 형식]"));
     struct Case { const char* name; std::string tail; const char* bad; size_t heard; bool cut = false; };
     const std::vector<Case> cases = {
@@ -139,11 +140,161 @@ static void streaming() {
       const size_t at = a.find(add); CHECK(at != std::string::npos); if (at != std::string::npos) a.erase(at, add.size()); CHECK(a == b); CHECK(has(b, "CPU 사용률 14%") && !has(b, "[ja]") && rig.server.bodies.size() == 3); }
 }
 
+// ---- 한국어 쪽 거르기 ----
+static void filters() {
+    struct Tag { const char *korean, *said, *want; };
+    for (const Tag& t : std::vector<Tag>{
+        {"[happy] 호두네. 바꿔 둘게.\n[mem:1] 강아지 이름은 호두다.", "이름 바꿨어", "호두네. 바꿔 둘게.\n[mem:1] 강아지 이름은 호두다."},
+        {"[scene:pleased] 웃는다.\n[Soft]잘했네. [normal] 쉬어…[sad]그래.", "합격했어", "[scene:pleased] 웃는다.\n잘했네. 쉬어…그래."},
+        {"［happy］\n좋아.", "응", "좋아."},
+        {"[happy] 이렇게 적으면 돼.", "표시로 [happy]를 붙여 줘", "[happy] 이렇게 적으면 돼."},
+        {"[중요] 물 마셔.\n[1] 처음\n[HAPPY HOUR] 전단이야.", "괄호로 제목 붙여 줘", "[중요] 물 마셔.\n[1] 처음\n[HAPPY HOUR] 전단이야."},
+        {"목록에서 [happy] 칸을 봐.\n```\n[sad]\nx=1\n```", "응", "목록에서 [happy] 칸을 봐.\n```\n[sad]\nx=1\n```"},
+    }) { const std::string got = onecall::withoutTags(t.korean, t.said); if (got != t.want) std::printf("  <%s>\n", got.c_str()); CHECK(got == t.want); }
+
+    struct Memo { const char *text, *said; bool marked, bad; };
+    for (const Memo& m : std::vector<Memo>{
+        {"계산기 > Calc 열어 줄게 는 안 됨, task line only maybe no dialogue? Need say \"계산기 열게.\" then task.", "계산기 켜 줘", false, true},
+        {"The user wants calc. 응.", "계산기 켜 줘", false, true},
+        {"열게. so the user need only task line, then say", "계산기 켜 줘", true, true},
+        {"대사는 짧게. 작업 줄은 뒤에 붙인다. 계산기 열게.", "계산기 켜 줘", false, true},
+        {"안녕.\nこんにちは。", "안녕", false, true},
+        // 멀쩡한 답
+        {"계산기 열게.", "계산기 켜 줘", false, false},
+        {"NVIDIA GeForce RTX 4070 SUPER야.", "내 그래픽카드 뭐야", true, false},
+        {"I need you to say only the truth, then answer the user.", "이거 영어로 번역해 줘", false, false},
+        {"I should reply only then.", "한 문장 더\n영어 문장 하나 만들어 줘", true, false},
+        {"for line in open(path): print(line)  # only user task", "파이썬으로 파일 읽는 코드 짜 줘", false, false},
+        {"이렇게 해.\n```\nneed = user.task; only(line)\nthen say\n```\n끝이야.", "방법 알려 줘", false, false},
+        {"Need You Now, Only You, Say Something, Maybe 정도.", "노래 추천해 줘", true, false},
+        {"\"그대로 두라\"는 뜻이야. only, then, say 세 낱말도 봐.", "let it be 가 무슨 뜻이야?", false, false},
+        {"ありがとう", "일본에서 고맙다고 할 때 뭐라고 해?", false, false},
+        {"병원에서 들은 지시대로 쉬어.", "다리를 삐었어", false, false},
+        {"102야.", "17 곱하기 6은?", false, false},
+    }) { const char* why = onecall::broken(m.text, m.said, m.marked); if ((why != nullptr) != m.bad) std::printf("  '%s': %s\n", m.text, why ? why : "멀쩡함"); CHECK((why != nullptr) == m.bad); }
+
+    // 더한 지시: 줄였지만 캐릭터의 dub 글과 이름 규칙은 그대로이고, 일본어를 빠뜨리지 말라는 말로 끝난다
+    const PersonaState p = loadPersonaFile(REFERENCE_PERSONA); const std::string note = nameread::translateNote(nameread::parseAnswer("綾森 香澄 / アヤモリ カスミ / 香澄")), all = onecall::instruction(p, note);
+    std::printf("더한 지시 %zu자(dub %zu자, 이름 규칙 %zu자)\n", dubtext::chars(all), dubtext::chars(p.dub), dubtext::chars(note));
+    CHECK(dubtext::chars(all) < 1600 && has(all, p.dub) && has(all, note) && all.rfind("빠뜨리지 않는다.") == all.size() - std::strlen("빠뜨리지 않는다."));
+}
+
+// 걸린 답과 못 쓰는 일본어: 재는 동안에는 적기만 하고, fallback 이면 정해진 만큼만 더 부른다
+static void fallbacks() {
+    Rig rig; measure::Setup s = rig.setup("fall", 99); std::error_code ec; measure::fs::create_directories(s.out / "wav", ec);
+    measure::Item it; it.id = "f"; it.text = "계산기 켜 줘"; it.old = true; std::string sys; CHECK(measure::notes(it, sys));
+    const std::string memo = "계산기 > Calc 열어 줄게 는 안 됨, task line only maybe no dialogue? Need say then task.";
+    std::string answer; bool cut = false;
+    rig.server.play = [&](const std::string& b) {
+        if (has(b, "[일본어 더빙")) return Play{answer, 4, 0, cut};
+        if (!has(b, "[작업 형식]")) return Play{"[soft]訳した方の答えよ。"};
+        return Play{"계산기 열게.\n[task:launch] 계산기 > Calc"};
+    };
+    const auto go = [&](bool fallback) { s.fallback = fallback; rig.heard.clear(); { std::lock_guard<std::mutex> lk(rig.server.m); rig.server.bodies.clear(); } return measure::Runner(s).fresh(it, sys); };
+    const auto heard = [&](const char* w) { return std::any_of(rig.heard.begin(), rig.heard.end(), [&](const std::string& h) { return has(h, w); }); };
+
+    // 대사가 없는 답: 지어낸 일본어를 버리고 아무것도 더 부르지 않는다
+    for (const bool f : {false, true}) { answer = "[task:volume.set] 35\n[ja]\n[normal]音量を35にしてちょうだい。"; const measure::Side d = go(f); CHECK(d.ok && d.silent && d.calls == 1 && d.task == "volume.set" && d.ja.empty() && d.audio < 0 && rig.heard.empty() && d.broken.empty()); }
+    // 남은 감정 표시: 대사에서 빠지고 일본어의 감정은 그대로다
+    answer = "[happy] 호두네. 바꿔 둘게.\n[ja]\n[happy]ホドゥなのね。覚えておくわ。"; { const measure::Side d = go(false); CHECK(d.ok && d.text == "호두네. 바꿔 둘게." && d.head.emotion == "happy" && d.bad.empty()); }
+    // 알림 줄의 일본어 반쪽은 그 줄에 남는다
+    answer = "알려 줄게.\n[remind:+10] 물 마시기 | 水を飲む\n[ja]\n[normal]知らせるわ、待っていて。"; { const measure::Side d = go(false); CHECK(d.remind.size() == 1 && has(d.remind[0], "| 水を飲む") && !has(d.ja, "水を")); }
+
+    // 망가진 답: 재는 동안에는 막고 적는다. 표시가 있어 일본어가 왔어도 읽지 않는다
+    for (const char* tail : {"", "\n[ja]\n[normal]電卓を開くわね、待ってて。"}) {
+        answer = memo + tail; const measure::Side d = go(false); CHECK(d.calls == 1 && !d.broken.empty() && has(d.bad, "망가진 답") && d.ja.empty() && d.audio < 0 && rig.heard.empty());
+        // 제품에서: 새 지시를 뺀 대화 한 번, 번역 한 번. 답과 줄은 다시 받은 것이고 앞의 일본어는 읽지 않는다
+        const measure::Side e = go(true); CHECK(e.calls == 3 && !e.broken.empty() && e.text == "계산기 열게." && e.task == "launch" && e.bad.empty() && e.audio >= 0 && heard("訳した方") && !heard("電卓"));
+        const std::vector<std::string> sent = rig.server.bodies; CHECK(sent.size() == 3); rig.server.bodies.clear(); measure::Runner(s).today(it, sys);
+        CHECK(sent.size() == 3 && rig.server.bodies.size() == 1 && sent[1] == rig.server.bodies[0] && !has(sent[2], "no dialogue"));  // 다시 받는 요청은 지금 방법의 대화 요청과 글자까지 같다
+    }
+    // 일본어를 못 쓰면 번역을 한 번만 부른다. 한국어 답은 그대로다
+    struct Bad { const char *tail, *why; bool cut = false; };
+    for (const Bad& b : std::vector<Bad>{{"", "일본어 없음"}, {"\n[일본어]\n[soft]開くわね、待っていて。", "표시가 틀림"}, {"\n[ja]\n바로 開くわよ、待っていて。", "한글이 섞임"}, {"\n[ja]\n開くわよ、待っていて。\n[task:launch] x > y", "앱의 줄이 섞임"}, {"\n[ja]\n開くわよ、待っていて。それから次の", "중간에 끊김", true}}) {
+        answer = std::string("계산기 열게.") + b.tail; cut = b.cut;
+        const measure::Side d = go(false); CHECK(d.calls == 1 && d.bad == b.why && d.text == "계산기 열게.");
+        const measure::Side e = go(true); const bool fine = e.calls == 2 && e.bad.empty() && e.text == "계산기 열게." && heard("訳した方") && e.audio >= 0; if (!fine) std::printf("  %s: 호출 %d, 꼴 '%s'\n", b.why, e.calls, e.bad.c_str()); CHECK(fine);
+    }
+    cut = false; answer = "계산기 열게.\n[ja]\n[normal]電卓を開くわね。"; { const measure::Side d = go(true); CHECK(d.calls == 1 && d.bad.empty() && heard("電卓")); }  // 멀쩡하면 더 부르지 않는다
+    // 보이지 않는 토큰 수와 받은 이벤트의 종류
+    { const measure::Side d = go(false); CHECK(d.thought == 3 && has(d.events, "response.output_text.delta") && has(d.events, "response.completed 1개") && has(d.outputs, "0:reasoning 0바이트") && has(d.outputs, "1:message/final_answer " + std::to_string(answer.size()) + "바이트")); }
+}
+
+// 쌍 여섯: 번역까지 견줄 것 하나, 나머지는 한국어와 줄만. 자리의 답과 일본어가 새지 않는다
+static void manyPairs() {
+    Rig rig; std::vector<measure::Item> items; std::string report;
+    CHECK(measure::parseItems(R"([{"id":"a","text":"x","pair":true}])", items) != "" && measure::parseItems(R"([{"id":"a","text":"x","old":true,"pair":1}])", items) != "");
+    CHECK(measure::parseItems(R"([{"id":"v1","text":"말하나","old":true,"pair":true},{"id":"v2","text":"말둘","old":true,"pair":false},{"id":"v3","text":"대사없이","old":true},{"id":"v4","text":"망가져","old":true},{"id":"v5","text":"빠뜨려","old":true},{"id":"v6","text":"말여섯","old":true}])", items) == "" && items[0].pair && !items[1].pair);
+    int need = 0; for (const auto& it : items) need += measure::callsFor(it, true) + measure::callsFor(it, false); CHECK(need == 13);
+    std::vector<std::string> order;
+    rig.server.play = [&](const std::string& b) {
+        const bool one = has(b, "[일본어 더빙"); const auto ask = [&](const char* w) { return has(b, std::string("\"content\":\"") + w + "\"}]"); };
+        if (!one && !has(b, "[작업 형식]")) { order.push_back("번역"); return Play{"[soft]今の方の答えよ。 "}; }
+        order.push_back(one ? "새" : "대화"); Play p;
+        if (ask("대사없이")) p.text = one ? "[task:volume.set] 35\n[ja]\n[normal]下げてちょうだい、お願い。" : "[task:volume.set] 35";
+        else if (ask("망가져")) p.text = one ? "task line only, maybe say then" : kKorean;
+        else if (ask("빠뜨려")) p.text = one ? "알려 줄게.\n[remind:+10] 물 마시기\n[ja]\n[normal]知らせるわ、待っていて。" : "알려 줄게.\n[remind:+10] 물 마시기 | 水を飲む";
+        else p.text = one ? kKorean + "  \n[ja]\n[soft] 新しい方の答えよ。 \n[normal] 二つ目の文よ。\n" : kKorean;
+        return p;
+    };
+    const measure::Setup s = rig.setup("many", need);
+    CHECK(measure::run(items, s, report) == 0 && rig.stream->calls == need);
+    CHECK((order == std::vector<std::string>{"새", "대화", "번역", "대화", "새", "새", "대화", "대화", "새", "새", "대화", "대화", "새"}));
+    json::Value p, l, r, k; const std::string lines = slurp(s.out / "for-b" / "lines.json"), pairs = slurp(s.out / "for-b" / "pairs.json");
+    CHECK(json::parse(pairs, p) && json::parse(lines, l) && json::parse(slurp(s.out / "for-b" / "rest.json"), r) && json::parse(slurp(s.out / "key.json"), k));
+    const json::Value *pv = p.get("말"), *lv = l.get("말"), *rv = r.get("말"); const bool sized = pv && lv && rv && pv->items.size() == 1 && lv->items.size() == 5 && rv->items.size() == 5 && k.items.size() == 6; CHECK(sized); if (!sized) return;
+    CHECK(has(pairs, "\"新しい方の答えよ。二つ目の文よ。\"") && has(pairs, "\"今の方の答えよ。\""));  // 앞뒤 빈칸이 없는 같은 꼴
+    for (const char* leak : {"일본어\"", "答え", "知らせる", "ちょうだい", "새 방법", "지금", "번역", "망가", "[ja]"}) CHECK(!has(lines, leak));
+    CHECK(k.items[0].str("파일") == "pairs" && k.items[4].str("파일") == "lines" && rv->items[0].get("답")->str("일본어") == "新しい方の答えよ。二つ目の文よ。");
+    for (size_t i = 0; i < lv->items.size(); ++i) { const json::Value& row = lv->items[i]; CHECK(row.str("id") == k.items[i + 1].str("id") && row.get("가")->fields.size() == row.get("나")->fields.size() && !row.get("가")->get("일본어") && !row.get("나")->get("일본어")); }
+    { const json::Value& row = lv->items[3]; const std::string side = k.items[4].str("새 방법"), other = side == "가" ? "나" : "가"; CHECK(row.str("id") == "v5" && row.get(side.c_str())->get("알림")->items[0].s == "[remind:+10] 물 마시기" && has(row.get(other.c_str())->get("알림")->items[0].s, "水を飲む")); }
+    // 합계: 대사 없는 v3 은 빼고, 망가진 v4 는 못 만든 것으로 센다
+    CHECK(has(report, "앱이 걸러 낸 망가진 답: 1개 v4(") && has(report, "뺀 말: 1개 v3\n") && has(report, "대사가 있는 말: 0개\n") && has(report, "넣은 쌍 1, 지금 방법의 시각이 없어 뺀 쌍 0") && has(report, "1초 이하 4/5(합격선 5)") && has(report, "일본어 4/5(합격선 5)") && has(report, "한국어 끝(같은 6개): 쌍마다 뺀") && has(report, "두 가운데값의 차이"));
+    CHECK(has(report, "v4(지문·작업·기억)") && has(report, "v5(알림의 일본어)") && !has(report, "v1(") && has(report, "모델 호출 13회") && !has(report, "알려 줄게") && !has(report, "答え"));
+    CHECK(has(slurp(s.out / "records.json"), "\"생각 토큰\":3") && measure::run(items, rig.setup("short", need - 1), report) == 3);  // 모자라면 넘기지 않는다
+}
+
+// 셈에서 빼는 것과 넣는 것, 거르기 전의 글을 담은 가린 자료
+static void counting() {
+    CHECK(measure::masked("[Soft] ええ。\n[gentle]そうね、大丈夫よ。［mem:new］ 何か [0]") == "ええ。[표시]そうね、大丈夫よ。[표시] 何か [표시]");
+    struct Pair { const char *id, *fresh, *today; };
+    static const std::string gone = "\x01";  // 응답하지 못함
+    const std::vector<Pair> all = {
+        {"w1", "열게.\n[ja]\n[normal]開くわね、待ってて。\n[task:launch] x > y", "열게."},
+        {"w2", "[task:launch] 계산기 > Calc\n[ja]\n[normal]電卓を開いてちょうだい。", "열게.\n[task:launch] 계산기 > Calc"},
+        {"w3", "[remind:+10] 물 마시기 | 水を飲む", "[remind:+10] 물 마시기 | 水を飲む"},
+        {"w4", "[scene:pleased] 고개를 든다.\n[ja]\n[normal]顔を上げるわ、ゆっくり。", "안녕."},
+        {"w5", "\n[ja]\n[normal]何か言ってちょうだい。", "안녕."},
+        {"w6", "열어 줄게 는 안 됨, so task line only, maybe say then\n[ja]\n[normal]隠した日本語よ、これは。", "안녕."},
+        {"w7", "안녕.\n[일본어]\n[normal]印が違うわね、これは。", "안녕."},
+        {"w8", "안녕.\n[ja]\n[normal]普通の答えよ、これは。", "\x01"},
+        {"w9", "Sure, I will open it right now for you.\n[ja]\n[normal]すぐに開くわね、待ってて。", "안녕."},
+    };
+    std::string text; for (const Pair& p : all) text += std::string(text.empty() ? "[" : ",") + "{\"id\":\"" + p.id + "\",\"text\":\"말" + p.id + "\",\"old\":true,\"pair\":true}";
+    Rig rig; std::vector<measure::Item> items; std::string report; CHECK(measure::parseItems(text + "]", items) == "");
+    rig.server.play = [&](const std::string& b) {
+        const bool one = has(b, "[일본어 더빙"); Play p; p.text = "[soft]今の方の答えよ。";
+        if (one || has(b, "[작업 형식]")) for (const Pair& x : all) if (has(b, std::string("말") + x.id)) { p.text = one ? x.fresh : x.today; if (p.text == gone) p.status = 500; }
+        return p;
+    };
+    const measure::Setup s = rig.setup("count", 27); CHECK(measure::run(items, s, report) == 0);
+    // 줄만 있는 w2, w3 만 뺀다. 지문만 있는 w4, 빈 답 w5, 망가진 w6, 답 점검에 걸린 w9 는 못 맞춘 것이다
+    CHECK(has(report, "뺀 말: 2개 w2 w3(제품은 빈 답으로 봄)\n") && has(report, "대사가 있는 말: 1개 w2\n") && has(report, "가운데값 끝없음(합격선 500)") && has(report, "1초 이하 2/7(합격선 7)") && has(report, "일본어 1/7(합격선 7)"));
+    CHECK(has(report, "한국어 끝(같은 8개)") && has(report, "답 점검에 걸린 답: 1개 w9(answer_language)\n") && has(report, "넣은 쌍 2, 지금 방법의 시각이 없어 뺀 쌍 1") && has(report, "걸러 낸 망가진 답: 1개 w6(영어 메모)\n"));
+    json::Value p, k; const std::string pairs = slurp(s.out / "for-b" / "pairs.json"), records = slurp(s.out / "records.json"); CHECK(json::parse(pairs, p) && json::parse(slurp(s.out / "key.json"), k));
+    const auto fresh = [&](size_t i, const char* what) { const json::Value* v = p.get("말"); return v && i < v->items.size() && i < k.items.size() ? v->items[i].get(k.items[i].str("새 방법").c_str())->str(what) : std::string("?"); };
+    CHECK(fresh(5, "대사") == "열어 줄게 는 안 됨, so task line only, maybe say then" && fresh(5, "일본어") == "隠した日本語よ、これは。" && fresh(6, "일본어") == "印が違うわね、これは。");  // 거르기 전의 글
+    CHECK(fresh(0, "일본어") == "開くわね、待ってて。[표시] x > y" && has(records, "待ってて。\\u000a[task:launch] x > y"));
+    CHECK(fresh(1, "일본어").empty() && fresh(3, "일본어").empty() && fresh(4, "일본어").empty());
+    for (const char* leak : {"망가", "걸러", "영어 메모", "[ja]", "[task:launch] x"}) CHECK(!has(pairs, leak));
+    CHECK(has(records, "\"망가짐\":\"영어 메모\"") && !has(report, "隠した"));
+}
+
 static void wholeRun() {
     Rig rig; std::vector<measure::Item> items; std::string report;
     CHECK(measure::parseItems("[]", items) != "" && measure::parseItems(R"([{"id":"a","text":"x"},{"id":"A","text":"y"}])", items) != "" && measure::parseItems(R"([{"id":"../a","text":"x"}])", items) != "");
     CHECK(measure::parseItems(R"([{"id":"a","text":"x","context":{"history":[{"role":"system","text":"x"}]}}])", items) != "");
-    const std::string list = R"([{"id":"u1","text":"하나","old":true},{"id":"u2","text":"둘","old":false,"context":{"history":[{"role":"user","text":"앞말"},{"role":"assistant","text":"앞답"}],"memory":["사용자는 차를 좋아한다."]}},{"id":"u3","text":"셋","old":true},{"id":"u4","text":"넷"}])";
+    const std::string list = R"([{"id":"u1","text":"하나","old":true,"pair":true},{"id":"u2","text":"둘","old":false,"context":{"history":[{"role":"user","text":"앞말"},{"role":"assistant","text":"앞답"}],"memory":["사용자는 차를 좋아한다."]}},{"id":"u3","text":"셋","old":true,"pair":true},{"id":"u4","text":"넷"}])";
     CHECK(measure::parseItems(list, items) == "" && items.size() == 4 && items[0].old && !items[3].old && items[1].history.size() == 2);
     std::vector<std::string> order;
     rig.server.play = [&](const std::string& b) {
@@ -194,7 +345,11 @@ int main() {
             if (!same) { std::printf("  %zu글자씩:", step); for (const auto& x : got) std::printf(" <%s|%s>", x.emotion.c_str(), x.text.c_str()); std::puts(""); CHECK(same); break; }
         }
     }
+    filters();
     streaming();
+    fallbacks();
+    manyPairs();
+    counting();
     wholeRun();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("모두 통과"); return 0;

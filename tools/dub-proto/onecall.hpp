@@ -13,16 +13,17 @@ namespace onecall {
 using Clock = std::chrono::steady_clock;
 
 // ---- 지시 ----
-// 제품이 이미 붙이는 지시(지문·기억·작업·알림·답변 언어·공통 경계)는 그대로 두고, 이 글만 새 입력 앞에 더한다. 말투 규칙은 지금의 번역 지시에서 그대로 잘라 쓴다.
+// 제품이 이미 붙이는 지시(지문·기억·작업·알림·답변 언어·공통 경계)는 그대로 두고, 이 글만 새 입력 앞에 더한다. 말투 규칙은 지금의 번역 지시(kTranslateInstruction)를 줄인 것이고, 캐릭터의 dub 글과 이름 규칙은 그대로다.
 inline std::string instruction(const PersonaState& persona, const std::string& nameNote) {
-    const std::string all = kTranslateInstruction, style = all.substr(all.find("If a description of the speaker's voice follows"));
     return "[일본어 더빙 — 답의 맨 끝에 붙이는 부분]\n"
-           "먼저 다른 모든 지시대로 한국어 답을 끝까지 쓴다. 지문 줄, 대사, `[task:...]`·`[remind:...]`·`[mem:...]` 줄이 모두 이 부분에 들어간다. 그다음 새 줄에 `[ja]`만 쓰고, 그다음 줄부터 방금 쓴 대사를 일본어로 옮겨 쓴다.\n"
-           "- 답의 언어, 줄 수, 문장 수, 출력 형식, '맨 마지막 줄' 같은 규칙과 사용자가 정한 형식은 모두 `[ja]` 앞의 한국어 부분에만 해당한다. 한국어 부분은 이 지시가 없을 때와 똑같이 쓴다.\n"
-           "- `[ja]` 뒤는 앱이 음성으로만 읽고 사용자에게 보이지 않는다. 그 앞에서 일본어 부분을 쓴다고 말하지 않는다.\n"
-           "- 대사만 빠짐없이 옮긴다. 지문 줄과 `[task:...]`·`[remind:...]`·`[mem:...]` 줄은 옮기지 않고, `[ja]` 뒤에 쓰지도 않는다. 대사가 없으면 `[ja]`도 쓰지 않는다.\n"
-           "아래 영어 규칙은 `[ja]` 뒤에만 해당한다. the source 와 the text 는 방금 쓴 한국어 대사다.\n" +
-           style + (persona.dub.empty() ? std::string() : "\n\n" + persona.dub) + (nameNote.empty() ? std::string() : "\n\n" + nameNote);
+           "먼저 한국어 답(지문, 대사, `[task:...]`·`[remind:...]`·`[mem:...]` 줄)을 이 지시가 없을 때와 똑같이 끝까지 쓴다. 준비하는 메모는 쓰지 않는다. 그다음 새 줄에 `[ja]`만 쓰고, 그 아래에 방금 쓴 대사를 일본어로 옮긴다.\n"
+           "- 답의 언어, 길이, 형식, '맨 마지막 줄' 같은 규칙은 `[ja]` 앞에만 해당한다. `[ja]` 뒤는 앱이 소리로만 읽으니 그 부분을 언급하지 않는다.\n"
+           "- 대사만 옮긴다. 다른 줄은 `[ja]` 앞에 제 형식 그대로 둔다. 알림 줄은 ` | 같은 뜻의 일본어`까지 그 줄에 쓴다. 대사 없이 작업 줄만 쓴 답에는 `[ja]`를 붙이지 않는다.\n"
+           "- `[ja]` 뒤에서만 문장마다 맨 앞에 감정 하나를 붙인다: [normal] [angry] [happy] [sad] [shy] [soft](다정함). 애매하면 normal이다. 다른 괄호, 설명, 로마자, 한글, 이모지는 쓰지 않는다.\n"
+           "- 뜻은 더하거나 빼지 않는다. 말투는 한국어 글의 부드러움이 아니라 아래 말투 설명을 세기 그대로 따라, 1인칭, 상대를 부르는 말, 어미, 문장 길이만 들어도 누구인지 알게 한다. 거친 사람은 질문과 다정한 말도 거칠게(んだよ, じゃねぇ, ！), 차분한 사람은 절제해서 말한다. 1인칭과 상대를 부르는 말은 한국어에 없어도 자연스러우면 넣는다. "
+           "설명에 없으면 だよ·だね·かな 같은 흔한 어미를 피하고, 정해진 상황의 입버릇은 그 상황에만 쓴다." +
+           (persona.dub.empty() ? std::string() : "\n\n" + persona.dub) + (nameNote.empty() ? std::string() : "\n\n" + nameNote) +
+           "\n\n대사가 있으면 답이 아무리 길어도 끝에 `[ja]`와 대사 전체의 일본어를 빠뜨리지 않는다.";
 }
 
 // ---- 답 가르기 ----
@@ -36,7 +37,7 @@ inline std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <=
 // shortcut: 줄 맨 앞의 `[ja]`는 코드 안에 있어도 표시로 본다. 답에 설정 파일 글이 그렇게 나오는 일이 생기면 코드 울타리를 본다
 class Splitter {
 public:
-    bool marked = false, stray = false; std::string korean, japanese;  // korean 은 표시를 만났거나 finish 한 뒤에 정해진다. stray: 틀린 표시 뒤의 일본어를 답에서 뺐다
+    bool marked = false, stray = false; std::string korean, japanese, aside;  // aside: 틀린 표시 뒤에 온 글(적어만 두고 읽지 않는다). korean 은 표시를 만났거나 finish 한 뒤에 정해진다. stray: 틀린 표시 뒤의 일본어를 답에서 뺐다
     void feed(const std::string& d) {
         if (marked) { japanese += d; return; }
         text_ += d;
@@ -64,7 +65,7 @@ public:
             if (open) for (const char* w : {"normal", "angry", "happy", "sad", "shy", "soft"}) if (!word && rest.compare(p, std::strlen(w), w) == 0) word = std::strlen(w);
             if (!word || (p + word < rest.size() && rest[p + word] >= 'a' && rest[p + word] <= 'z')) continue;
             const std::string after = rest.substr(p + word), before = trimEnd(text_.substr(0, at));
-            if (hasKana(after) && !dubtext::hasHangul(after) && !before.empty()) { korean = before; stray = true; return; }
+            if (hasKana(after) && !dubtext::hasHangul(after) && !before.empty()) { korean = before; stray = true; aside = text_.substr(at + 1 + p + word); for (bool more = true; more;) { more = false; for (const char* m : {"]", ")", ">", "】", "］", "＞", "）", "*", "`", ":", " ", "\r", "\n"}) if (!aside.empty() && aside.compare(0, std::strlen(m), m) == 0) { aside.erase(0, std::strlen(m)); more = true; } } return; }
         }
     }
 private:
@@ -121,6 +122,58 @@ inline const char* unreadable(const std::string& ja) {
     return nullptr;
 }
 
+// ---- 한국어 쪽 거르기 ----
+// 일본어에 붙일 감정 표시가 한국어 대사의 문장 앞에 남았으면 뗀다. 정해진 여섯 낱말만 보고, 코드 안과 사용자가 같은 표시를 적어 청한 것은 둔다.
+// shortcut: 사용자가 표시를 적지 않고 "감정 이름을 괄호로 붙여 줘"처럼 청한 것은 알지 못해 뗀다. 그런 부탁이 잦으면 청한 말을 넓혀 본다
+inline std::string withoutTags(const std::string& korean, const std::string& said) {
+    std::string out; bool fenced = false, start = true; const std::string low = lower(korean), asked = lower(said);
+    for (size_t i = 0; i < korean.size();) {
+        if (low.compare(i, 3, "```") == 0) fenced = !fenced;
+        size_t n = 0;
+        if (start && !fenced) for (const char* w : {"normal", "angry", "happy", "sad", "shy", "soft"}) for (const auto& [a, b] : {std::pair<const char*, const char*>{"[", "]"}, {"［", "］"}})
+            if (const std::string tag = std::string(a) + w + b; low.compare(i, tag.size(), tag) == 0 && asked.find(tag) == std::string::npos) n = tag.size();
+        if (n) { i += n; while (i < korean.size() && korean[i] == ' ') ++i; continue; }
+        const char c = korean[i];
+        if (c == '\n' || c == '.' || c == '!' || c == '?') start = true;
+        else if (c != ' ' && c != '\t' && c != '\r') start = i >= 2 && korean.compare(i - 2, 3, "…") == 0;
+        out += korean[i++];
+    }
+    const size_t a = out.find_first_not_of("\r\n"); return a == std::string::npos ? std::string() : out.substr(a);
+}
+
+// 줄을 뗀 답에 말할 대사가 있는가. 지문 줄만 온 답은 제품이 나누지 않아 글이 남지만 대사가 아니다
+inline bool speakable(const std::string& text) {
+    const size_t a = text.find_first_not_of(" \t\r\n");
+    return a != std::string::npos && (text.compare(a, 7, "[scene:") != 0 || text.find_first_not_of(" \t\r\n", (std::min)(text.find('\n', a), text.size())) != std::string::npos);
+}
+
+// 망가진 답인가(메모 같은 글이 답으로 온 것). 까닭을 돌려주고, 멀쩡하면 nullptr. dialogue 는 앱의 줄을 뗀 대사, said 는 이번 말과 바로 앞의 사용자 말이다.
+// 다른 언어, 코드, 영어 글에 대해 물은 말의 답은 보지 않는다.
+// shortcut: 낱말로만 본다. 앱의 말이 들지 않은 한글 메모는 놓친다. 놓치는 답이 재기에서 보이면 규칙을 넓힌다
+inline const char* broken(const std::string& dialogue, const std::string& said, bool marked) {
+    const std::string asked = lower(said);
+    const auto words = [](const std::string& s) { std::vector<std::string> v; std::string w; for (const char c : s + " ") if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) w += c; else if (!w.empty()) { v.push_back(w); w.clear(); } return v; };
+    if (answercheck::asksOtherLanguage(said) || hasKana(said) || words(said).size() >= 3) return nullptr;
+    for (const char* w : {"코드", "스크립트", "명령어", "함수", "파이썬", "자바", "일본", "외국", "python", "html", "css", "sql", "json", "c++"}) if (asked.find(w) != std::string::npos) return nullptr;
+    std::string prose; bool fenced = false;  // 코드 울타리를 뺀 글
+    for (size_t at = 0; at < dialogue.size();) {
+        const size_t nl = dialogue.find('\n', at), next = nl == std::string::npos ? dialogue.size() : nl + 1;
+        const std::string line = dialogue.substr(at, next - at); at = next;
+        if (line.find("```") != std::string::npos) { fenced = !fenced; continue; }
+        if (fenced) continue;
+        if (hasKana(line) && !dubtext::hasHangul(line)) return "일본어 줄이 답에 섞임";
+        prose += line;
+    }
+    for (const char* w : {"작업 줄", "지문 줄", "알림 줄", "기억 줄", "한국어 부분", "일본어 부분"}) if (prose.find(w) != std::string::npos && said.find(w) == std::string::npos) return "지시에 대한 메모";
+    size_t memo = 0, latin = 0, hangul = 0; const std::vector<std::string> have = words(prose);
+    for (const char* w : {"need", "should", "must", "perhaps", "maybe", "user", "dialogue", "task", "line", "say", "only", "then", "output", "reply", "respond", "answer", "response", "format", "instruction"})
+        memo += std::find(have.begin(), have.end(), w) != have.end();  // 노래 제목 같은 이름은 첫 글자가 커서 걸리지 않는다
+    if (memo >= 3) return "영어 메모";
+    for (const std::string& w : have) latin += w.size();
+    for (size_t i = 0; i < prose.size();) { const unsigned cp = answercheck::impl::nextCode(prose, i); hangul += answercheck::impl::isHangul(cp); }
+    return !marked && latin > hangul ? "영문자가 한글보다 많음" : nullptr;
+}
+
 // ---- 전송 ----
 // 응답 요청 하나의 기록. 시각은 mark 부터의 ms 이고 없으면 음수다
 struct Call {
@@ -129,6 +182,9 @@ struct Call {
     double sent = -1, first = -1, korean = -1, japanese = -1, end = -1;
     Splitter split; ResponseMeta meta; chatgpt::Fail fail; std::string text;  // text 는 모델이 낸 글 전부
     bool completed = false, ended = false, discarded = false; HttpResponse res;
+    struct Event { std::string type; int count; double at; };  // 받은 이벤트의 종류, 수, 처음 온 때
+    struct Output { int index; std::string type, phase; size_t bytes; };  // 응답의 항목(생각, 답 등)과 그 항목으로 온 글의 크기
+    std::vector<Event> events; std::vector<Output> outputs; long long thought = -1;  // thought: 보이지 않는 생각의 토큰 수(완료 신호에 있을 때)
     std::deque<dubtext::Part> ready;
     std::mutex m; std::condition_variable cv;
 
@@ -143,6 +199,7 @@ struct Call {
             const size_t stop = (std::min)(a == npos ? npos : a + 2, b == npos ? npos : b + 4);
             if (stop == npos) break;
             const std::string block = buffer_.substr(0, stop); buffer_.erase(0, stop);
+            note(block);
             std::string delta; chatgpt::Fail f;
             if (chatgpt::readStream(block, status, delta, meta, f)) completed = true;
             else if (f.reason != "stream_incomplete") fail = f;
@@ -168,6 +225,19 @@ struct Call {
     }
 private:
     static constexpr size_t npos = std::string::npos;
+    void note(const std::string& block) {
+        const size_t a = block.find("data:"); json::Value ev;
+        if (a == npos || !json::parse(block.substr(a + 5, block.find('\n', a) - a - 5), ev)) return;
+        using T = json::Value::Type; const std::string type = ev.str("type");
+        const auto e = std::find_if(events.begin(), events.end(), [&](const Event& x) { return x.type == type; });
+        if (e == events.end()) events.push_back({type, 1, now()}); else ++e->count;
+        const json::Value* n = ev.get("output_index"); const int index = n && n->type == T::Number ? static_cast<int>(n->n) : -1;
+        const auto o = std::find_if(outputs.begin(), outputs.end(), [&](const Output& x) { return x.index == index; });
+        if (const json::Value* item = ev.get("item"); item && o == outputs.end()) outputs.push_back({index, item->str("type"), item->str("phase"), 0});
+        else if (type == "response.output_text.delta" && o != outputs.end()) o->bytes += ev.str("delta").size();
+        const json::Value* r = ev.get("response"); const json::Value* u = r ? r->get("usage") : nullptr; const json::Value* d = u ? u->get("output_tokens_details") : nullptr;
+        if (const json::Value* t = d ? d->get("reasoning_tokens") : nullptr; t && t->type == T::Number) thought = static_cast<long long>(t->n);
+    }
     void add(const std::string& delta) {
         text += delta;
         if (!one) return;
@@ -186,26 +256,42 @@ class Stream : public chatgpt::Web {
 public:
     explicit Stream(std::string responses) : responses_(std::move(responses)) {}
     ~Stream() override { settle(); }
-    std::shared_ptr<Call> call; int calls = 0, streak = 0; bool blocked = false;  // streak: 이어서 실패한 수. blocked: 허락한 수를 넘는 요청을 막았다
+    std::shared_ptr<Call> first, call; int calls = 0, streak = 0; bool blocked = false;  // call: 마지막 요청. first 와 다르면 망가진 답을 다시 받은 것이다. streak: 이어서 실패한 수. blocked: 허락한 수를 넘는 요청을 막았다
+    std::string broken; bool silent = false;  // broken: 답이 망가진 까닭. silent: 말할 대사가 없다. 둘 다 일본어를 버린다
+    bool refetch = false;  // 망가진 답이면 더한 지시를 뺀 대화 요청을 한 번 더 한다. 재는 동안은 끈다
 
     // 다음 요청 한 번만 허락한다. 답 점검의 다시 받기(두 번째 요청)는 보내지 않고 막는다: 잰 수가 정한 호출 수를 넘지 않게
-    void allow(bool one, Clock::time_point mark) { settle(); call.reset(); one_ = one; mark_ = mark; left_ = 1; blocked = false; }
+    // said 는 이번 말과 바로 앞의 사용자 말, extra 는 새 방법이 더한 지시다
+    void allow(bool one, Clock::time_point mark, std::string said = {}, std::string extra = {}) {
+        settle(); first.reset(); call.reset(); one_ = one; mark_ = mark; said_ = std::move(said); extra_ = std::move(extra); left_ = 1; blocked = silent = false; broken.clear();
+    }
 
     HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override {
         if (url != responses_) return chatgpt::WinHttpWeb().send(method, url, headers, body);
         HttpResponse no; no.err = HttpResponse::Err::Connect;
-        if (left_ <= 0) { blocked = true; if (call) { std::lock_guard<std::mutex> lk(call->m); call->discarded = true; call->ready.clear(); } return no; }
-        --left_; ++calls;
-        const auto c = call = std::make_shared<Call>(); c->one = one_; c->mark = mark_; c->request = body; c->sent = c->now();
-        worker_ = std::thread([c, method, url, headers, body] {
-            chatgpt::WinHttpWeb w; w.onData = [c](int status, const std::string& bytes) { c->data(status, bytes); };
-            c->close(w.send(method, url, headers, body));
-        });
+        if (left_ <= 0) { blocked = true; if (call) { std::lock_guard<std::mutex> lk(call->m); drop(*call); } return no; }
+        --left_;
+        const auto c = first = launch(one_, method, url, headers, body);
         std::unique_lock<std::mutex> lk(c->m);
         c->cv.wait(lk, [&] { return c->ended || (c->one && c->split.marked); });
-        if (!c->one || (!c->split.marked && (!c->completed || !c->split.stray))) return c->res;
+        if (!c->one || (!c->split.marked && !c->completed)) return c->res;
+        const std::string korean = withoutTags(c->split.korean, said_);
+        ChatResult d{true, korean}; splitMemory(d); splitScene(d);  // 대사만 본다. 줄 떼기는 뒤에서 제품이 다시 한다
+        const char* why = nullptr;
+        if (!speakable(d.text)) silent = true;
+        else why = onecall::broken(d.text, said_, c->split.marked);
+        if (why) broken = why;
+        if (why || silent) drop(*c);
+        if (why && refetch) {  // 제품의 다시 받기처럼 한 번만. 망가진 답은 맥락에 남지 않고, 답은 지금 방법의 요청으로 온다
+            lk.unlock(); settle();
+            std::string plain = body; const std::string item = "{\"role\":\"developer\",\"content\":\"" + jsonEscape(extra_) + "\"},"; const size_t at = plain.find(item);
+            if (at != std::string::npos) plain.erase(at, item.size());
+            const auto again = launch(false, method, url, headers, plain);
+            std::unique_lock<std::mutex> wait(again->m); again->cv.wait(wait, [&] { return again->ended; });
+            return again->res;
+        }
         HttpResponse ok; ok.status = 200;  // 한국어 쪽만 담은 완성된 응답. 토큰 수는 끝난 뒤 call->meta 에 있다
-        ok.body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + jsonEscape(c->split.korean) + "\"}\n\ndata: {\"type\":\"response.completed\"}\n\n";
+        ok.body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + jsonEscape(korean) + "\"}\n\ndata: {\"type\":\"response.completed\"}\n\n";
         return ok;
     }
     // 다음 일본어 조각을 기다린다. 더 올 것이 없으면 false
@@ -221,7 +307,17 @@ public:
         worker_.join(); streak = call->failed() ? streak + 1 : 0;
     }
 private:
-    std::string responses_; std::thread worker_; bool one_ = false; int left_ = 0; Clock::time_point mark_;
+    static void drop(Call& c) { c.discarded = true; c.ready.clear(); c.cv.notify_all(); }  // 일본어를 버린다. c.m 을 잠그고 부른다
+    std::shared_ptr<Call> launch(bool one, const std::string& method, const std::string& url, const std::string& headers, const std::string& body) {
+        ++calls;
+        const auto c = call = std::make_shared<Call>(); c->one = one; c->mark = mark_; c->request = body; c->sent = c->now();
+        worker_ = std::thread([c, method, url, headers, body] {
+            chatgpt::WinHttpWeb w; w.onData = [c](int status, const std::string& bytes) { c->data(status, bytes); };
+            c->close(w.send(method, url, headers, body));
+        });
+        return c;
+    }
+    std::string responses_, said_, extra_; std::thread worker_; bool one_ = false; int left_ = 0; Clock::time_point mark_;
 };
 
 }  // namespace onecall
