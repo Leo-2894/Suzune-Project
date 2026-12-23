@@ -161,8 +161,9 @@ struct Web {
 
 struct WinHttpWeb : Web {
     unsigned timeoutMs = kRequestTimeoutMs;
+    std::function<void(int status, const std::string& bytes)> onData;  // 응답을 오는 대로 본다(Issue #158 시제품). 제품은 비워 둔다
     HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override {
-        WinHttpTransport::Target t; t.timeoutMs = timeoutMs;
+        WinHttpTransport::Target t; t.timeoutMs = timeoutMs; t.onData = onData;
         std::string rest;
         if (url.rfind("https://", 0) == 0) { t.secure = true; t.port = INTERNET_DEFAULT_HTTPS_PORT; rest = url.substr(8); }
         else if (url.rfind("http://", 0) == 0) { t.secure = false; t.port = INTERNET_DEFAULT_HTTP_PORT; rest = url.substr(7); }

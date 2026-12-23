@@ -21,7 +21,7 @@ struct WinHttpTransport : HttpTransport {
     static constexpr size_t kMaxBodyBytes = 1 << 20;   // 응답 본문 상한
 
     // 보낼 곳. 기본값이 제품(Ollama Cloud)이다. 다른 값은 자동 검사가 로컬 서버로 시간 제한을 확인할 때만 쓴다.
-    struct Target { std::wstring host = L"ollama.com"; INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT; std::wstring path = L"/api/chat"; bool secure = true; DWORD timeoutMs = kTimeoutMs; size_t maxBody = kMaxBodyBytes; };
+    struct Target { std::wstring host = L"ollama.com"; INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT; std::wstring path = L"/api/chat"; bool secure = true; DWORD timeoutMs = kTimeoutMs; size_t maxBody = kMaxBodyBytes; std::function<void(int status, const std::string& bytes)> onData; };  // onData: 본문을 오는 대로 본다(Issue #158 시제품). 제품은 비워 둔다
     Target target;
     WinHttpTransport() = default;
     explicit WinHttpTransport(Target t) : target(std::move(t)) {}
@@ -115,6 +115,7 @@ private:
             if (!(req = g->get(2))) { out.err = E::Timeout; out.status = 0; out.body.clear(); return out; }
             if (!WinHttpReadData(req, chunk.data(), avail, &got)) return fail(GetLastError());
             out.body.append(chunk, 0, got);
+            if (target.onData) target.onData(out.status, chunk.substr(0, got));
         }
         return out;
     }
