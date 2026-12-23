@@ -85,9 +85,10 @@ public:
         return installed() ? std::string() : std::string("VOICEVOX 가 없어. 캐릭터 화면의 '음성 설치'를 눌러.");
     }
     void retry() { disabled_ = false; failures_ = 0; }
-    void warm() {
+    bool warm() {  // 켜졌으면 true
         std::lock_guard<std::mutex> lk(m_);
         if (unavailable().empty() && !running()) { std::string why; if (!start(why)) kill(); }  // 실패는 첫 합성이 다시 시도해서 알린다
+        return running() && unavailable().empty();
     }
     unsigned short port() const { return port_; }
 

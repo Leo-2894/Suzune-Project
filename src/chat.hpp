@@ -8,20 +8,11 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "json.hpp"
+#include "onecall.hpp"
 #include "persona.hpp"
 #include "proactive.hpp"
 #include "tasks.hpp"
-
-// 응답 메타정보(/debug 용). 메모리에만 있다. 응답에 없는 필드는 -1 또는 빈 문자열이고 /debug 에서 "없음"으로 적힌다.
-struct ResponseMeta {
-    std::string doneReason;
-    long long evalCount = -1, promptEvalCount = -1;
-    size_t contentLen = 0;  // 응답 content 의 바이트 길이(화면 상한으로 자르기 전)
-    std::string guard;      // 입력 검사가 감지한 패턴 이름(쉼표 구분). 이름뿐이고 입력 원문은 담지 않는다. 없으면 빈 문자열
-    std::string time;       // 응답 시각. 명령 처리 계층이 채운다
-    unsigned extraCalls = 0;  // 답 점검의 다시 받기로 더 부른 수(0 또는 1, Issue #93)
-    bool refused = false;     // 모델이나 서버가 내용 때문에 답을 거절했다(거절 이벤트, content_filter)
-};
 
 // 이번 실행에서 성공한 모델 응답의 토큰 합계(상태 오버레이용, 메모리에만 있다). 응답에 값이 없으면 그 항목은 합산하지 않고 missing 으로 센다.
 struct TokenTally {
@@ -41,7 +32,7 @@ struct TokenTally {
 // mem 은 답에서 떼어 낸 기억 요약(없으면 빈 문자열), memNo 는 바꾸려는 기억 번호(0 이면 새 기억). notice 는 답과 따로 보일 시스템 안내(음성·모델 맥락에 넣지 않는다).
 // taskName·taskWords 는 답에서 떼어 낸 작업 제안 줄(Issue #121)의 동작 이름과 대상이고, taskJson 은 화면의 승인 칸에 보낼 대기 작업이다(명령 처리 계층이 채운다).
 // sources·queries 는 웹 검색(Issue #121 ④)이 받은 출처 주소와 실제로 쓰인 검색어다(답 아래에 보인다).
-struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; size_t turn = 0; bool calibrate = false; bool mic = false; bool alarm = false; std::string chores; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::vector<std::string> remind; std::string pcNote, said; };  // pcNote, said: 이 요청에 붙인 PC 상태와 최근 사용자 말. 기억에서 PC 수치를 거르는 데만 쓰고 바로 버린다(#162)  // chores: 답 아래에 단추와 함께 보일 할 일(JSON 배열, Issue #139 §4-3)  // turn: 이 답의 /debug 턴 번호(0 은 없음)  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다  // alarm: /alarm 이 화면에 알림 목록을 열게 한다(Issue #131 §6)
+struct ChatResult { bool ok; std::string text; bool system = false; ResponseMeta meta; unsigned dub = 0; std::string dubNote; bool dubStop = false; bool scened = false; std::string scene, emotion; long long memNo = 0; std::string mem, notice; size_t turn = 0; bool calibrate = false; bool mic = false; bool alarm = false; std::string chores; std::string taskName, taskWords, taskJson; std::vector<std::string> sources, queries; std::string first; std::vector<std::string> remind; std::string pcNote, said; std::shared_ptr<onecall::Voice> voice; };  // voice: 이 답과 한 호출로 오는 일본어(Issue #158). 명령 처리 계층이 더빙에 넘기고 비운다  // pcNote, said: 이 요청에 붙인 PC 상태와 최근 사용자 말. 기억에서 PC 수치를 거르는 데만 쓰고 바로 버린다(#162)  // chores: 답 아래에 단추와 함께 보일 할 일(JSON 배열, Issue #139 §4-3)  // turn: 이 답의 /debug 턴 번호(0 은 없음)  // remind: 답에서 떼어 낸 알림 줄 원문(Issue #126 범위 3)  // first: 대화 검색에서 검색 전에 한 첫 답(#126 범위 0-2)  // calibrate: /cal 이 화면에 보정 대화 창을 열게 한다  // alarm: /alarm 이 화면에 알림 목록을 열게 한다(Issue #131 §6)
 
 // ---- 회색 지문(Issue #58) ----
 // 대화와 같은 호출에서 받는다. 코드에는 형식 지시만 두고, 어떤 지문을 쓸지는 인격 파일의 narration 구역이 정한다.
@@ -511,7 +502,7 @@ ChatResult checkedAnswer(Once once, const answercheck::Context& context) {
     const char* why = answercheck::violation(first.text, context);
     if (!why) return first;
     ChatResult again = once(std::string(why) == "answer_language" ? answercheck::kLangRetryNote : answercheck::kRetryNote);
-    again.meta.extraCalls = 1;
+    again.meta.extraCalls += first.meta.extraCalls + 1;
     again.meta.guard = why;
     if (!again.ok) return again;
     // 두 번의 호출에 든 토큰을 합친다(값이 없는 쪽이 있으면 모름으로 둔다)
@@ -525,6 +516,34 @@ ChatResult checkedAnswer(Once once, const answercheck::Context& context) {
     } else if (context.expectKorean && answercheck::lacksKorean(again.text)) again.meta.guard += ",answer_language_kept";
     return again;
 }
+
+// ---- 답과 일본어를 한 호출로(Issue #158) ----
+// 줄을 뗀 답에 말할 대사가 있는가. 지문 줄만 온 답은 splitScene 이 나누지 않아 글이 남지만 대사가 아니다
+inline bool speakable(const std::string& text) {
+    const size_t a = text.find_first_not_of(" \t\r\n");
+    return a != std::string::npos && (text.compare(a, 7, "[scene:") != 0 || text.find_first_not_of(" \t\r\n", (std::min)(text.find('\n', a), text.size())) != std::string::npos);
+}
+// 대화 요청 한 번. ask(&voice)는 일본어 지시를 더한 요청, ask(nullptr)는 그 지시가 없는 지금까지의 요청이다. voiced 가 아니면 뒤의 것만 한다.
+// asked 는 이번 말과 바로 앞의 사용자 말. 답이 망가졌거나 비었으면 지시를 뺀 요청으로 한 번 다시 받고, 그 답은 지금까지처럼 따로 번역해 읽는다.
+template <class Ask>
+ChatResult askWithVoice(bool voiced, bool scened, const std::string& asked, std::shared_ptr<onecall::Voice>& voice, Ask ask) {
+    voice.reset();  // 답 점검이 다시 받게 했으면 앞의 일본어는 버린다
+    ChatResult one = ask(voiced ? &voice : nullptr);
+    if (!one.ok || !voiced) { voice.reset(); if (one.ok) splitMemory(one); return one; }
+    one.text = dubtext::withoutTags(one.text, asked);
+    splitMemory(one);
+    ChatResult line{true, one.text}; if (scened) splitScene(line);
+    const bool marked = voice->marked(), blank = one.text.empty() && one.taskName.empty();
+    if (blank || (speakable(line.text) && dubtext::broken(line.text, asked, marked))) {
+        voice.reset();
+        one = ask(nullptr); one.meta.extraCalls = 1;
+        if (one.ok) splitMemory(one);
+    } else if (!marked || !speakable(line.text)) voice.reset();
+    else voice->said = line.text;
+    return one;
+}
+// 이번 말과 바로 앞의 사용자 말(앱이 덧붙인 결과는 뺀다). recent 는 이번 말, 그리고 오래된 것부터 앞의 말들이다
+inline std::string askedNow(const std::vector<std::string>& recent) { return recent[0] + (recent.size() > 1 ? "\n" + recent.back().substr(0, recent.back().find("\n(앱 기록: ")) : std::string()); }
 
 // ---- 모든 캐릭터의 공통 경계(Issue #64) ----
 // 인격 파일과 별개로 앱이 모든 대화 요청의 시스템 지시 맨 끝에 붙인다. 지시문일 뿐이라 모델이 얼마나 지키는지는 실제 호출로 확인해야 한다.
@@ -559,21 +578,6 @@ inline void noteSaid(ChatResult& r, const std::string& pcNote, const std::vector
 }
 
 // ---- Ollama Cloud 공급자 ----
-// HTTP 계층은 주입한다. 자동 검사는 가짜 계층을, 실제 실행은 winhttp.hpp 의 WinHttpTransport 를 쓴다.
-struct HttpResponse {
-    enum class Err { None, Connect, Timeout } err = Err::None;  // None 이 아니면 status/body 는 무의미
-    int status = 0;
-    std::string body;
-    long retryAfterSec = -1;  // Retry-After 헤더(초). 없거나 숫자가 아니면 -1
-    std::string location;     // 3xx 의 Location 헤더(ASCII). 리디렉션은 따라가지 않는다
-};
-
-struct HttpTransport {
-    virtual ~HttpTransport() = default;
-    // authorization 은 Authorization 헤더 값 전체("Bearer ..."). 구현은 이 값을 기록·출력하지 않는다.
-    virtual HttpResponse post(const std::string& authorization, const std::string& jsonBody) = 0;
-};
-
 constexpr const char* kOllamaModel = "gpt-oss:120b";  // 직접 API(ollama.com/api/tags 목록)의 식별자
 constexpr size_t kMaxKeyBytes = 256;                  // 이보다 긴 키는 형식 오류로 본다
 constexpr size_t kMaxReplyBytes = 8000;               // 화면에 보낼 응답 길이 상한
@@ -784,6 +788,7 @@ struct OllamaProvider : ChatProvider {
     std::function<std::string()> pcState;   // 지금 PC 상태(pcstate.hpp). 사용자가 보낸 말의 요청에만 붙이고 맥락에는 넣지 않는다(Issue #162)
     std::string cannotNote;                 // 못 하는 일을 말하는 법. 앱이 kCannotInstruction 을 넣는다. 보정·만들기의 공급자에는 넣지 않는다
     std::function<std::string()> nameNote;  // 번역 지시에 붙일 자기 이름 읽는 법(nameread.hpp)
+    std::function<bool()> dubbing;          // 지금 답을 일본어로 읽는가. 참이면 답과 일본어를 한 호출로 받는다(Issue #158). 비었거나 거짓이면 요청이 전과 바이트까지 같다
     // 입력 검사 단계: 모델 호출 직전에 입력을 검사한다. 감지해도 거부하지 않고 입력은 그대로 보내며, 그 요청에만 보강 지시를 붙인다.
     ChatResult reply(const std::string& input) override {
         const std::vector<std::string> hits = detectPersonaStrip(input);
@@ -826,12 +831,16 @@ struct OllamaProvider : ChatProvider {
     }
 private:
     // 모델 호출 한 번(채팅·번역 공통). messages 는 배열의 내용이다. 성공이면 content 원문(비어 있을 수 있다)과 메타를 돌려준다.
-    ChatResult call(const std::string& messages, const char* options = "") {
+    // voice 를 주면 오는 대로 받는다: 한국어 쪽이 끝나면 돌아오고, 일본어는 voice 에 남아 이어서 온다.
+    ChatResult call(const std::string& messages, const char* options = "", std::shared_ptr<onecall::Voice>* voice = nullptr) {
         std::string key = keyFn_();
         if (key.empty()) return {false, "키 없음: 환경 변수 OLLAMA_API_KEY 또는 %APPDATA%\\Suzune\\key.env 파일에 키를 넣어."};
         if (!validApiKey(key)) return {false, "인증 실패: API 키 형식이 올바르지 않아."};
-        std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":false," + options + "\"messages\":[" + messages + "]}";
-        HttpResponse r = http_.post("Bearer " + key, body);  // 재시도하지 않는다. 대체 모델도 없다.
+        std::string body = std::string("{\"model\":\"") + kOllamaModel + "\",\"stream\":" + (voice ? "true," : "false,") + options + "\"messages\":[" + messages + "]}";
+        onecall::Voice::Answer a;
+        if (voice) { *voice = std::make_shared<onecall::Voice>([&http = http_, auth = "Bearer " + key, body](Flow& f) { return http.stream(auth, body, f); }, lines()); a = (*voice)->answer(); }
+        if (!a.error.empty() && !a.ok) return {false, a.error};
+        const HttpResponse r = a.ok ? HttpResponse{HttpResponse::Err::None, 200} : voice ? a.res : http_.post("Bearer " + key, body);  // 재시도하지 않는다. 대체 모델도 없다.
         using E = HttpResponse::Err;
         if (r.err == E::Timeout) return {false, "시간 초과: 응답이 너무 늦어."};
         if (r.err == E::Connect) return {false, "연결 실패: 서버에 닿지 못했어."};
@@ -840,9 +849,22 @@ private:
         if (r.status == 429) return {false, "한도 초과: 사용 한도에 도달했어."};
         if (r.status != 200) return {false, "서버 오류: 응답 코드 " + std::to_string(r.status) + "."};
         std::string text;
-        if (!extractContent(r.body, text)) return {false, "응답 형식 오류: 응답을 읽지 못했어."};
+        if (a.ok) { ChatResult ok{true, a.text}; ok.meta = a.meta; return ok; }
+        if (voice || !extractContent(r.body, text)) return {false, "응답 형식 오류: 응답을 읽지 못했어."};
         ResponseMeta meta; extractMeta(r.body, meta); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
+    }
+    // "stream":true 의 응답: 한 줄에 JSON 하나. 마지막 줄에 "done":true 와 토큰 수가 있다. 오류는 {"error":"..."} 한 줄로 온다(원문은 내보내지 않는다)
+    static onecall::Wire lines() {
+        return {"\n", [](const std::string& line, std::string& delta, ResponseMeta& meta, std::string& error) {
+            json::Value v;
+            if (line.find_first_not_of(" \t\n") == std::string::npos) return onecall::Got::More;
+            if (!json::parse(line, v) || v.get("error")) { error = "응답 형식 오류: 응답을 읽지 못했어."; return onecall::Got::Failed; }
+            if (const json::Value* m = v.get("message")) delta = m->str("content");
+            const json::Value* done = v.get("done");
+            if (!done || done->type != json::Value::Type::Bool || !done->b) return onecall::Got::More;
+            extractMeta(line, meta); return onecall::Got::Done;
+        }};
     }
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool talk = false) {
@@ -869,15 +891,21 @@ private:
         // 보강 지시: 맥락 뒤, 새 사용자 메시지 앞의 마지막 시스템 메시지. 맥락(history_)에는 넣지 않아 이 요청에만 적용된다.
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
         if (!now.tailNote.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
+        const size_t slot = msgs.size();  // 일본어 지시가 들어갈 자리
+        const bool voiced = dubbing && dubbing() && lang == "ko";  // 답변 언어가 한국어가 아니면 재지 않은 길이라 지금까지처럼 따로 번역한다
         if (wantsGuardNote(hits, context)) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) msgs += "{\"role\":\"system\",\"content\":\"" + jsonEscape(materialNote(screen, false) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string pcNote = !talk && pcState ? pcState() : std::string();
         msgs += requestNotes("system", talk, context.crisis, cannotNote, pcNote);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "system" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
+        std::shared_ptr<onecall::Voice> voice;
         ChatResult res = checkedAnswer([&](const char* note) {
-            ChatResult one = call(msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
+            ChatResult one = askWithVoice(voiced, scened, askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) {
+                std::string all = msgs + (note ? "{\"role\":\"system\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail;
+                if (v) all.insert(slot, "{\"role\":\"system\",\"content\":\"" + jsonEscape(onecall::instruction(now, nameNote ? nameNote() : std::string())) + "\"},");
+                return call(all, "", v);
+            });  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
             if (!one.ok) return one;
-            splitMemory(one);  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
             if (one.text.empty() && one.taskName.empty()) { ChatResult bad{false, "응답 형식 오류: 응답을 읽지 못했어."}; return bad; }  // 작업 줄만 온 답은 정상(PR #123 R1-1)
             return one;
         }, context);
@@ -893,7 +921,7 @@ private:
             if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "system" : "user", screen.empty() ? input : input + materialMark(screen, false)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
-        res.scened = scened;
+        res.scened = scened; res.voice = std::move(voice);
         noteSaid(res, pcNote, recent);
         return res;
     }

@@ -67,6 +67,12 @@ target_link_libraries(dub_tests PRIVATE ws2_32 winhttp)
 target_compile_definitions(dub_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt")
 add_test(NAME dub_tests COMMAND dub_tests)
 set_tests_properties(dub_tests PROPERTIES TIMEOUT 60)
+# 답과 일본어를 한 호출로(Issue #158): 127.0.0.1 의 가짜 서버와 가짜 음성 엔진만 쓴다
+add_executable(onecall_tests tests/onecall_tests.cpp)
+target_link_libraries(onecall_tests PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid crypt32 normaliz)
+target_compile_definitions(onecall_tests PRIVATE REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" INSTRUCTION_SHA="7480e4cde75a7232abb512e9ddfdb008d2e0f109646b9d8adf79fa5d20fcaa63")
+add_test(NAME onecall_tests COMMAND onecall_tests)
+set_tests_properties(onecall_tests PROPERTIES TIMEOUT 90)
 # 음성 설치(Issue #103): 임시 폴더와 가짜 내려받기만 쓴다. 실제 네트워크·런타임 없음.
 add_executable(voiceinstall_tests tests/voiceinstall_tests.cpp)
 target_compile_definitions(voiceinstall_tests PRIVATE KOKORO_DIR="${CMAKE_SOURCE_DIR}/tools/kokoro")
@@ -221,7 +227,7 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(bundle_live_tests fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

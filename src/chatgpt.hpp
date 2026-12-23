@@ -157,11 +157,16 @@ struct Web {
     virtual ~Web() = default;
     // headers 는 "이름: 값" 줄들(\r\n 구분). 리디렉션은 따라가지 않는다. 구현은 헤더·본문을 기록·출력하지 않는다.
     virtual HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) = 0;
+    // 오는 대로 받는 요청(Issue #158). 이것을 따로 만들지 않은 구현(가짜)은 다 받은 뒤 한 번에 넘긴다.
+    virtual HttpResponse stream(const std::string& method, const std::string& url, const std::string& headers, const std::string& body, Flow& flow) { return flow.whole(send(method, url, headers, body)); }
 };
 
 struct WinHttpWeb : Web {
     unsigned timeoutMs = kRequestTimeoutMs;
-    HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override {
+    HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override { return exchange(method, url, headers, body, nullptr); }
+    HttpResponse stream(const std::string& method, const std::string& url, const std::string& headers, const std::string& body, Flow& flow) override { return exchange(method, url, headers, body, &flow); }
+private:
+    HttpResponse exchange(const std::string& method, const std::string& url, const std::string& headers, const std::string& body, Flow* flow) {
         WinHttpTransport::Target t; t.timeoutMs = timeoutMs;
         std::string rest;
         if (url.rfind("https://", 0) == 0) { t.secure = true; t.port = INTERNET_DEFAULT_HTTPS_PORT; rest = url.substr(8); }
@@ -173,7 +178,7 @@ struct WinHttpWeb : Web {
         if (colon != std::string::npos) { t.port = static_cast<INTERNET_PORT>(std::stoi(host.substr(colon + 1))); host.resize(colon); }
         t.host.assign(host.begin(), host.end()); t.path.assign(path.begin(), path.end());  // 주소는 ASCII 다(공식 주소·127.0.0.1)
         const std::wstring m(method.begin(), method.end());
-        return WinHttpTransport(t).request(m.c_str(), headers, body);
+        return WinHttpTransport(t).request(m.c_str(), headers, body, flow);
     }
 };
 
@@ -691,6 +696,7 @@ public:
     std::function<std::string()> memoryPrompt;
     std::function<std::string()> language;  // 답변 언어 설정값. Ollama 공급자와 같다(chat.hpp)
     std::string cannotNote;
+    std::function<bool()> dubbing;  // 지금 답을 일본어로 읽는가(Issue #158). Ollama 공급자와 같다
     std::function<std::string()> pcState, nameNote;  // 못 하는 일을 말하는 법, 지금 PC 상태, 자기 이름 읽는 법(Issue #162). Ollama 공급자와 같다
 
     ChatResult reply(const std::string& input) override {
@@ -811,14 +817,24 @@ private:
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }
     // 응답 요청 한 번(대화·번역·생성 공통). input 은 input 배열의 내용, tools 는 비었거나 "tools":[...], 이다.
-    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr) {
+    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr, std::shared_ptr<onecall::Voice>* voice = nullptr) {
         const std::string model = model_ ? model_() : std::string();
         if (model.empty()) return failed({"model_missing"});
         Fail f; std::string token;
         if (!auth_.accessToken(token, f)) return failed(f);
         const std::string body = "{\"model\":\"" + jsonEscape(model) + "\"," + tools + "\"instructions\":\"" + jsonEscape(instructions) + "\",\"input\":[" + input + "],\"store\":false,\"stream\":true}";
+        const std::string headers = "Accept: text/event-stream\r\nContent-Type: application/json\r\nAuthorization: Bearer " + token;
         ++requestCounter();
-        const HttpResponse r = web_.send("POST", auth_.endpoints().responses, "Accept: text/event-stream\r\nContent-Type: application/json\r\nAuthorization: Bearer " + token, body);
+        if (voice) {  // 오는 대로 받는다: 한국어 쪽이 끝나면 돌아오고, 일본어는 voice 에 남아 이어서 온다
+            *voice = std::make_shared<onecall::Voice>([&web = web_, url = auth_.endpoints().responses, headers, body](Flow& flow) { return web.stream("POST", url, headers, body, flow); }, events());
+            const onecall::Voice::Answer a = (*voice)->answer();
+            if (a.ok) { ChatResult ok{true, a.text}; ok.meta = a.meta; return ok; }
+            if (!a.error.empty()) { ChatResult no{false, a.error}; no.meta.refused = a.meta.refused; return no; }
+            if (a.res.err != HttpResponse::Err::None) return failed(transportFail(a.res));
+            if (a.res.status == 401) auth_.invalidate();
+            return failed(a.res.status == 200 ? Fail{"stream_incomplete", "", 200} : httpFail(a.res.status == 401 ? "auth_expired" : "http_error", a.res));
+        }
+        const HttpResponse r = web_.send("POST", auth_.endpoints().responses, headers, body);
         if (r.err != HttpResponse::Err::None) return failed(transportFail(r));
         if (r.status == 401) { auth_.invalidate(); f = httpFail("auth_expired", r); return failed(f); }  // 다음 요청에서 갱신한다. 이 요청은 다시 보내지 않는다
         if (r.status != 200) return failed(httpFail("http_error", r));
@@ -828,6 +844,15 @@ private:
         if (!readStream(r.body, r.status, text, meta, f)) { ChatResult no = failed(f); no.meta.refused = meta.refused; return no; }
         text = printable(text); meta.contentLen = text.size();
         ChatResult ok{true, text}; ok.meta = meta; return ok;
+    }
+    static onecall::Wire events() {
+        return {"\n\n", [](const std::string& block, std::string& delta, ResponseMeta& meta, std::string& error) {
+            Fail f; const bool done = readStream(block, 200, delta, meta, f);
+            delta = printable(delta);
+            if (done) return onecall::Got::Done;
+            if (f.reason == "stream_incomplete") return onecall::Got::More;  // 완료 신호가 아직 오지 않았다
+            error = failText(f); return onecall::Got::Failed;
+        }};
     }
     ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool web = false, bool talk = false) {
         const PersonaState now = persona();
@@ -850,15 +875,21 @@ private:
         }
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
         if (!now.tailNote.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(now.tailNote) + "\"},";  // Issue #97: 측정 전용, 비어 있으면 없다
+        const size_t slot = items.size();  // 일본어 지시가 들어갈 자리
+        const bool voiced = dubbing && dubbing() && lang == "ko";  // 답변 언어가 한국어가 아니면 재지 않은 길이라 지금까지처럼 따로 번역한다
         if (wantsGuardNote(hits, context)) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(kPersonaGuardNote) + "\"},";
         if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(materialNote(screen, web) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string pcNote = !talk && pcState ? pcState() : std::string();
         items += requestNotes("developer", talk, context.crisis, cannotNote, pcNote);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
+        std::shared_ptr<onecall::Voice> voice;
         ChatResult res = checkedAnswer([&](const char* note) {
-            ChatResult one = call(system, items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail);
+            ChatResult one = askWithVoice(voiced, !now.narration.empty(), askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) {
+                std::string all = items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail;
+                if (v) all.insert(slot, "{\"role\":\"developer\",\"content\":\"" + jsonEscape(onecall::instruction(now, nameNote ? nameNote() : std::string())) + "\"},");
+                return call(system, all, std::string(), nullptr, v);
+            });
             if (!one.ok) return one;
-            splitMemory(one);
             if (one.text.empty() && one.taskName.empty()) return failed({"response_empty"});  // 작업 줄만 온 답은 정상(PR #123 R1-1)
             return one;
         }, context);
@@ -874,7 +905,7 @@ private:
             if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "developer" : "user", screen.empty() ? input : input + materialMark(screen, web)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }  // chat.hpp 와 같다
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
-        res.scened = !now.narration.empty();
+        res.scened = !now.narration.empty(); res.voice = std::move(voice);
         noteSaid(res, pcNote, recent);
         return res;
     }

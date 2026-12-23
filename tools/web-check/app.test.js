@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
+const { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -103,4 +103,44 @@ test("폴더 정리의 파일별 목록은 \"▼ \" 줄부터 접어 두고, 그
   assert.strictEqual(foldText("작업 완료: 창 전면화"), null);
   assert.strictEqual(foldText("화살표 ▼ 가 가운데 있는 글"), null);
   assert.strictEqual(foldText(undefined), null);
+});
+
+// 소리 없는 가짜 출력: 시계는 손으로 돌리고, 소리 하나가 끝나는 것도 손으로 알린다
+function fakeOut(over = {}) {
+  const made = [];
+  const make = () => {
+    const c = { currentTime: 0, destination: "out", closed: 0, quiet: null, nodes: [], resume: async () => {}, close: async () => { c.closed++; }, decodeAudioData: async (b) => ({ duration: b.sec }),
+      createConstantSource: () => (c.quiet = { offset: { value: 1 }, connect() {}, start() { this.on = true; } }),
+      createBufferSource: () => { const n = { connect() {}, start(at) { this.at = at; }, stop() { this.stopped = true; } }; c.nodes.push(n); return n; }, ...over };
+    made.push(c); return c;
+  };
+  return { made, player: voicePlayer(make) };
+}
+const turn = () => new Promise((r) => setTimeout(r, 5));
+
+test("출력을 미리 열어 두면 조각마다 새로 열지 않고 바로 튼다. 막 열었으면 깨는 시간만큼 기다린다(Issue #158)", async () => {
+  const { made, player } = fakeOut(); player.open(); player.open();
+  assert.strictEqual(made.length, 1); assert.ok(made[0].quiet.on && made[0].quiet.offset.value > 0 && made[0].quiet.offset.value <= 0.0001);  // 들리지 않는 크기
+  made[0].currentTime = 3; const begun = [];
+  for (let i = 0; i < 2; i++) {
+    const now = performance.now(), done = player.play({ sec: 1 }, (at) => begun.push(at - now)); await turn();
+    assert.strictEqual(made[0].nodes[i].at, 3); made[0].nodes[i].onended(); await done;
+  }
+  assert.strictEqual(made.length, 1); assert.ok(begun.length === 2 && begun.every((ms) => ms >= 0 && ms < 50));
+  player.close(); assert.strictEqual(made[0].closed, 1);
+  const now = performance.now(); let at = 0; const done = player.play({ sec: 1 }, (t) => { at = t - now; }); await turn();  // 열어 두지 않은 때: 새로 연다
+  assert.ok(made.length === 2 && made[1].nodes[0].at === 0.25 && at >= 249 && at < 300); made[1].nodes[0].onended(); await done; player.close();
+});
+
+test("멈추면 틀던 소리와 출력이 바로 닫히고, 준비하던 소리는 나지 않는다(Issue #158 DB-04)", async () => {
+  const { made, player } = fakeOut(); let done = player.play({ sec: 9 }); await turn();
+  player.close(); await done; assert.ok(made[0].nodes[0].stopped && made[0].closed === 1);
+  let ready; const late = fakeOut({ decodeAudioData: () => new Promise((r) => { ready = r; }) }); done = late.player.play({ sec: 1 }); await turn();
+  late.player.close(); await done; ready({ duration: 1 }); await turn(); assert.strictEqual(late.made[0].nodes.length, 0);
+  player.close(); assert.strictEqual(made[0].closed, 1);  // 열려 있지 않으면 할 일이 없다
+});
+
+test("풀 수 없는 소리와 열 수 없는 출력은 실패로 알린다", async () => {
+  await assert.rejects(fakeOut({ decodeAudioData: async () => { throw new Error("bad"); } }).player.play({}));
+  await assert.rejects(voicePlayer(() => { throw new Error("none"); }).play({}));
 });

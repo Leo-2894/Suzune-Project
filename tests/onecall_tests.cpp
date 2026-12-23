@@ -1,0 +1,418 @@
+// 답과 일본어를 한 호출로 받아 읽기(Issue #158). 지어낸 글과 이 PC의 가짜 서버(127.0.0.1), 가짜 음성 엔진만 쓴다. 실제 모델·음성 엔진을 부르지 않고 소리를 내지 않는다.
+// 공급자 둘, 전송 계층, 명령 처리, 더빙, 목소리(이름 바꾸기, 빠르기)는 제품의 것 그대로다. 화면이 하는 차례(답을 보이고 /api/dub, 조각마다 /api/dub/audio)는 read() 가 흉내 낸다.
+#include "../src/connection.hpp"  // winsock2.h 가 windows.h 보다 먼저여야 한다
+#include "../src/commands.hpp"
+#include "../src/speaker.hpp"
+#include <cstdio>
+
+namespace fs = std::filesystem;
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
+static std::string sha(const std::string& s) { std::string o; char b[3]; for (const unsigned char c : chatgpt::sha256(s)) { std::snprintf(b, sizeof b, "%02x", c); o += b; } return o; }
+static size_t charEnd(const std::string& s, size_t i) { do ++i; while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80); return i; }
+
+// ---- 가짜 서버: 두 공급자의 스트림을 흉내 낸다 ----
+// step: 이벤트 하나의 글자 수(0 통째로). bytes: 한 번에 보내는 바이트 수(0 이벤트째로). cut: 완료 신호 없이 끊는다. pauseMs: `[ja]` 줄을 보낸 뒤 쉰다. everyMs: 이벤트마다 쉰다. hangMs: 다 보내고 조용히 있는다. waitMs: 첫 글자까지 쉰다
+struct Play { std::string text; size_t step = 0, bytes = 0; bool cut = false; int pauseMs = 0, status = 200, everyMs = 0, hangMs = 0, waitMs = 0; std::string reason = "stop"; size_t pad = 0; };
+struct Server {
+    SOCKET l = INVALID_SOCKET; unsigned short port = 0; std::atomic<bool> stop{false}; std::atomic<int> left{0}; std::thread th; std::mutex m;
+    std::function<Play(const std::string& body)> play; std::vector<std::string> bodies;
+    Server() {
+        WSADATA w{}; WSAStartup(MAKEWORD(2, 2), &w); l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(l, reinterpret_cast<sockaddr*>(&a), sizeof a); listen(l, 8); int n = sizeof a; getsockname(l, reinterpret_cast<sockaddr*>(&a), &n); port = ntohs(a.sin_port);
+        th = std::thread([this] {
+            std::vector<std::thread> all;
+            while (!stop) { fd_set f; FD_ZERO(&f); FD_SET(l, &f); timeval tv{0, 20000}; if (select(0, &f, nullptr, nullptr, &tv) <= 0) continue; const SOCKET c = accept(l, nullptr, nullptr); if (c != INVALID_SOCKET) all.emplace_back([this, c] { handle(c); shutdown(c, SD_SEND); closesocket(c); }); }
+            for (auto& t : all) t.join();
+        });
+    }
+    ~Server() { stop = true; th.join(); closesocket(l); WSACleanup(); }
+    std::string url(const char* path) const { return "http://127.0.0.1:" + std::to_string(port) + path; }
+    std::vector<std::string> sent() { std::lock_guard<std::mutex> lk(m); return bodies; }
+    static void put(SOCKET c, const std::string& s) { send(c, s.data(), static_cast<int>(s.size()), 0); }
+    static void chunk(SOCKET c, const std::string& s) { char h[16]; std::snprintf(h, sizeof h, "%zx\r\n", s.size()); put(c, h + s + "\r\n"); }
+    static bool gone(SOCKET c) { fd_set f; FD_ZERO(&f); FD_SET(c, &f); timeval tv{0, 0}; char b; return select(0, &f, nullptr, nullptr, &tv) > 0 && recv(c, &b, 1, MSG_PEEK) <= 0; }  // 앱이 연결을 닫았다
+    bool rest(SOCKET c, int ms) { const auto a = std::chrono::steady_clock::now(); while (msSince(a) < ms) { if (stop || gone(c)) { ++left; return false; } Sleep(5); } return true; }
+    void handle(SOCKET c) {
+        const int yes = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&yes), sizeof yes);
+        std::string req; char buf[8192]; size_t head = std::string::npos, need = 0;
+        while (head == std::string::npos || req.size() < head + 4 + need) {
+            const int g = recv(c, buf, sizeof buf, 0); if (g <= 0) return; req.append(buf, static_cast<size_t>(g));
+            if (head == std::string::npos && (head = req.find("\r\n\r\n")) != std::string::npos) if (const size_t at = dubtext::lower(req).find("content-length:"); at < head) need = std::strtoul(req.c_str() + at + 15, nullptr, 10);
+        }
+        const std::string line = req.substr(0, req.find("\r\n")); const bool sse = !has(line, "/api/chat");
+        if (has(line, "/token")) { const std::string b = R"({"access_token":"FAKEACCESS-1","token_type":"Bearer","expires_in":3600})"; put(c, "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(b.size()) + "\r\nConnection: close\r\n\r\n" + b); return; }
+        const std::string body = req.substr(head + 4); Play p; { std::lock_guard<std::mutex> lk(m); bodies.push_back(body); p = play(body); }
+        if (p.status != 200) { put(c, "HTTP/1.1 " + std::to_string(p.status) + " No\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"); return; }
+        const std::string tail = "\"eval_count\":7,\"prompt_eval_count\":120}";
+        if (!sse && has(body, "\"stream\":false")) { const std::string b = "{\"message\":{\"role\":\"assistant\",\"content\":\"" + jsonEscape(p.text) + "\"},\"done\":true,\"done_reason\":\"" + p.reason + "\"," + tail; if (!rest(c, p.waitMs)) return; put(c, "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(b.size()) + "\r\nConnection: close\r\n\r\n" + b); return; }
+        put(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+        if (!rest(c, p.waitMs)) return;
+        auto flow = [&](const std::string& s) { for (size_t i = 0; i < s.size();) { const size_t n = p.bytes ? (std::min)(p.bytes, s.size() - i) : s.size(); chunk(c, s.substr(i, n)); i += n; } };
+        const std::string pad = p.pad ? "\"pad\":\"" + std::string(p.pad, 'x') + "\"," : std::string();
+        const auto piece = [&](const std::string& t) { flow(sse ? "event: x\r\ndata: {\"type\":\"response.output_text.delta\"," + pad + "\"delta\":\"" + jsonEscape(t) + "\"}\r\n\r\n" : "{" + pad + "\"message\":{\"role\":\"assistant\",\"content\":\"" + jsonEscape(t) + "\"},\"done\":false}\n"); };
+        const size_t ja = p.text.find("[ja]\n"); bool waited = false;
+        for (size_t i = 0; i < p.text.size();) {
+            if (p.pauseMs && !waited && ja != std::string::npos && i >= ja + 5) { waited = true; if (!rest(c, p.pauseMs)) return; }
+            size_t e = p.step ? i : p.text.size(); for (size_t k = 0; k < p.step && e < p.text.size(); ++k) e = charEnd(p.text, e);
+            piece(p.text.substr(i, e - i)); i = e;
+            if (!rest(c, p.everyMs)) return;
+        }
+        if (!rest(c, p.hangMs) || p.cut || p.hangMs) return;
+        flow(sse ? "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":120,\"output_tokens\":7}}}\n\n" : "{\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"" + p.reason + "\"," + tail + "\n"); put(c, "0\r\n\r\n");
+    }
+};
+
+// 시간 제한만 줄여서 보는 전송 계층
+struct Limits { unsigned first = 0, idle = 0, total = 0; void set(Flow& f) const { if (first) f.firstMs = first; if (idle) f.idleMs = idle; if (total) f.totalMs = total; } };
+struct TestWeb : chatgpt::WinHttpWeb { Limits limits; HttpResponse stream(const std::string& a, const std::string& b, const std::string& c, const std::string& d, Flow& f) override { limits.set(f); return WinHttpWeb::stream(a, b, c, d, f); } };
+struct TestHttp : WinHttpTransport { using WinHttpTransport::WinHttpTransport; Limits limits; HttpResponse stream(const std::string& a, const std::string& b, Flow& f) override { limits.set(f); return WinHttpTransport::stream(a, b, f); } };
+
+// 앱 한 벌. 이름은 지어낸 것이다
+struct App {
+    fs::path dir; Server server; bool gpt; TestWeb web; std::unique_ptr<TestHttp> http; std::unique_ptr<chatgpt::Auth> auth; std::unique_ptr<chatgpt::Provider> cloud; std::unique_ptr<OllamaProvider> ollama;
+    std::mutex m; std::vector<std::string> heard; double speed = 0; int synthMs = 0, firstMs = 0; std::function<void()> during;  // during: 음성을 만드는 동안에 할 일. firstMs: 켠 뒤 첫 합성에만 더 걸리는 시간
+    std::shared_ptr<voicevox::Engine> engine; std::shared_ptr<Speaker> speaker; CommandContext ctx;
+    explicit App(bool chatgpt) : gpt(chatgpt) {
+        static int n = 0; dir = fs::temp_directory_path() / ("suzune-onecall-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(++n));
+        std::error_code ec; fs::create_directories(dir, ec);
+        const PersonaState persona = loadPersonaFile(REFERENCE_PERSONA);
+        chatgpt::writeSaved(dir / "chatgpt.dat", {"urn:uuid:00000000-0000-0000-0000-000000000000", "oaiapp_FAKECLIENT0123456789", "FAKEREFRESH-1"});
+        auth = std::make_unique<chatgpt::Auth>(web, dir / "chatgpt.dat", chatgpt::Endpoints{server.url(""), "", server.url("/token"), "", "", server.url("/responses")});
+        cloud = std::make_unique<chatgpt::Provider>(*auth, web, persona, [] { return std::string("fake-model"); });
+        WinHttpTransport::Target t; t.host = L"127.0.0.1"; t.port = server.port; t.secure = false; http = std::make_unique<TestHttp>(t);
+        ollama = std::make_unique<OllamaProvider>(*http, [] { return std::string("fake-key"); }, persona);
+        voicevox::Engine::Config c; c.command = L"C:\\Windows\\System32\\ping.exe -n 60 127.0.0.1";
+        c.http = [this, fresh = true](const wchar_t*, const std::string& path, const std::string& body) mutable {
+            HttpResponse r; r.status = 200; const size_t text = path.find("&text=");
+            if (text != std::string::npos) {
+                std::string s; for (size_t i = text + 6; i < path.size(); ++i) if (path[i] == '%') { s += static_cast<char>(std::strtoul(path.substr(i + 1, 2).c_str(), nullptr, 16)); i += 2; } else s += path[i];
+                std::lock_guard<std::mutex> lk(m); heard.push_back(s); r.body = R"({"speedScale":1.0,"intonationScale":1.0,"pitchScale":0.0,"prePhonemeLength":0.1})";
+            } else if (path.rfind("/synthesis", 0) == 0) {
+                Sleep(static_cast<DWORD>(synthMs + (fresh ? firstMs : 0))); fresh = false; if (during) during();
+                speed = std::strtod(body.c_str() + body.find("speedScale") + 12, nullptr); r.body = "RIFF" + std::string(60, '\0');
+            } else r.body = "\"0.26.2\"";
+            return r;
+        };
+        engine = std::make_shared<voicevox::Engine>(c); speaker = std::make_shared<Speaker>(std::make_shared<kokoro::Kokoro>(kokoro::Kokoro::Config{}), engine);
+        speaker->set({"", "", "", "", nameread::parseAnswer("綾森 香澄 / アヤモリ カスミ / 香澄")});
+        ctx.dub.synth = speaker; ctx.now = [] { return std::string("2026-12-23 12:00:00"); };
+        const auto dubbing = [this] { return ctx.dub.ready(); }; const auto note = [this] { return nameread::translateNote(speaker->setting().name); };
+        cloud->dubbing = ollama->dubbing = dubbing; cloud->nameNote = ollama->nameNote = note;
+    }
+    ~App() { ctx.dub.cancel(); speaker->shutdown(); std::error_code ec; fs::remove_all(dir, ec); }
+    ChatProvider& model() { return gpt ? static_cast<ChatProvider&>(*cloud) : *ollama; }
+    void limit(Limits l) { web.limits = l; http->limits = l; }
+    void clear() { std::lock_guard<std::mutex> lk(m); heard.clear(); std::lock_guard<std::mutex> lk2(server.m); server.bodies.clear(); }
+    ChatResult say(const std::string& in) { return handleInput(model(), ctx, in); }
+    // 화면이 하는 차례. 재생한 조각 수를 돌려준다
+    struct Read { size_t played = 0; std::string error; bool cancelled = false; long long firstMs = -1; };
+    Read read(unsigned id) {
+        Read r; if (!id) return r;
+        const auto start = std::chrono::steady_clock::now(); const DubParts p = dubTranslate(model(), ctx, id);
+        if (!p.ok) { r.error = p.error; r.cancelled = p.cancelled; return r; }
+        for (size_t i = 0; p.live || i < p.parts; ++i) { const DubAudio a = dubAudio(ctx, id, i); if (!a.ok) { r.error = a.error; r.cancelled = a.cancelled; break; } if (!r.played++) r.firstMs = msSince(start); }
+        return r;
+    }
+    std::string voiced() { std::lock_guard<std::mutex> lk(m); std::string s; for (const auto& h : heard) s += h; return s; }
+    std::string next() { server.play = [](const std::string&) { return Play{"그래."}; }; say("그래서?"); return server.sent().back(); }  // 다음 대화 요청의 본문
+};
+static bool translating(const std::string& body) { return has(body, "You are a translator for speech synthesis"); }
+static size_t translations(App& a) { size_t n = 0; for (const auto& b : a.server.sent()) n += translating(b); return n; }
+static bool settled(App& a, int responses) { for (int i = 0; i < 300 && a.ctx.tokenTally().responses < responses; ++i) Sleep(10); return a.ctx.tokenTally().responses == responses; }
+
+static const std::string kKorean = "[scene:pleased] 고개를 끄덕인다.\n알았어. 바로 할게.\n[task:launch] 메모장 > Notepad\n[mem:new] 사용자는 저녁에 차를 마신다.";
+
+// ---- DB-03, DB-05, DB-07: 두 공급자, 여섯 꼴의 일본어, 네 가지로 나뉘어 옴 ----
+static void shapes(bool gpt) {
+    App a(gpt);
+    struct Case { const char* name; std::string tail; const char* voiced; size_t calls; bool cut = false; std::string reason = "stop"; };
+    const std::string said = "訳した方の答えよ。";
+    const std::vector<Case> cases = {
+        {"정상", "\n[ja]\n[soft]分かったわ。[normal]すぐにやるわね。", "分かったわ。すぐにやるわね。", 1},
+        {"일본어 없음", "", "", 2},
+        {"표시가 틀림", "\n[일본어]\n[soft]分かったわ。すぐにやるわね。", "", 2},
+        {"표시뿐", "\n[ja]\n", "", 2},
+        {"한글로 시작", "\n[ja]\n[soft]바로 할게. 分かったわ、すぐにやるわね。", "", 2},
+        {"줄로 시작", "\n[ja]\n[task:launch] メモ帳 > Notepad\n[mem:new] ユーザーは猫が好き。\n[remind:+1] 薬 | 薬よ", "", 2},
+        {"첫 문장에서 끊김", "\n[ja]\n[soft]分かった", "", 2, true},
+    };
+    for (const Case& c : cases) for (const auto& [step, bytes] : std::vector<std::pair<size_t, size_t>>{{0, 0}, {1, 0}, {5, 7}, {3, 1}}) {  // 통째로, 한 글자씩, 이벤트와 UTF-8 글자 가운데, 한 바이트씩
+        a.server.play = [&, step = step, bytes = bytes](const std::string& b) { return translating(b) ? Play{"[soft]" + said} : Play{kKorean + c.tail, step, bytes, c.cut, 0, 200, 0, 0, 0, c.reason}; };
+        a.clear(); a.ctx.memory.clear(); const ChatResult r = a.say("메모장 켜 줘"); const App::Read d = a.read(r.dub); const size_t calls = a.server.sent().size();
+        const bool fine = r.ok && r.text == "알았어. 바로 할게." && r.scene == "고개를 끄덕인다." && r.emotion == "pleased" && calls == c.calls && translations(a) == c.calls - 1 && a.voiced() == (*c.voiced ? std::string(c.voiced) : said) && d.error.empty() && !has(a.ctx.turns.back().text, "ja]") && !r.voice;
+        if (!fine) std::printf("  %s %s %zu글자 %zu바이트: '%s', 요청 %zu, 들린 글 '%s', %s\n", gpt ? "gpt" : "ollama", c.name, step, bytes, r.text.c_str(), calls, a.voiced().c_str(), d.error.c_str());
+        CHECK(fine);
+        const auto mems = a.ctx.memory.view().items; CHECK(mems.size() == 1 && has(mems[0].text, "차를 마신다"));  // 일본어 안의 기억 줄은 저장되지 않는다
+        CHECK(a.ctx.tasks.list().size() && a.ctx.reminders.list().empty());  // 일본어 안의 알림 줄은 만들어지지 않는다
+    }
+    // 소리를 낸 뒤에 잘못된 것이 오면: 다시 읽지 않고 거기서 끝난다. 따로 부르지 않는다
+    struct Late { const char* name; std::string tail; bool cut; };
+    for (const Late& c : std::vector<Late>{{"한글이 섞임", "\n[ja]\n[soft]分かったわ、すぐにやるわね。[normal]바로 開くわよ、待ってて。", false}, {"줄이 섞임", "\n[ja]\n[soft]分かったわ、すぐにやるわね。\n[task:launch] メモ帳 > Notepad", false}, {"끊김", "\n[ja]\n[soft]分かったわ、すぐにやるわね。[normal]それから、次の", true}}) {
+        a.server.play = [&](const std::string& b) { Play p{translating(b) ? "[soft]" + said : kKorean + c.tail, 1}; p.everyMs = translating(b) ? 0 : 5; p.cut = c.cut; return p; };
+        a.clear(); const ChatResult r = a.say("메모장 켜 줘"); const App::Read d = a.read(r.dub);
+        const std::string v = a.voiced(); if (v != "分かったわ、すぐにやるわね。") std::printf("  %s: '%s'\n", c.name, v.c_str());
+        CHECK(r.text == "알았어. 바로 할게." && v == "分かったわ、すぐにやるわね。" && d.played == 2 && d.error.empty() && translations(a) == 0);
+    }
+    // 다 온 뒤에 읽기 시작하면 뒤쪽의 잘못도 소리 전에 안다: 처음부터 번역으로 읽는다
+    a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[soft]" + said} : Play{kKorean + "\n[ja]\n[soft]分かったわ、すぐにやるわね。[normal]바로 開くわよ。"}; };
+    { a.clear(); const ChatResult r = a.say("메모장 켜 줘"); Sleep(100); a.read(r.dub); CHECK(a.voiced() == said && translations(a) == 1); }
+    // 첫 문장은 왔지만 읽기 전에 끊겼거나 길이 제한에 걸린 것을 알 때도 같다
+    for (const bool cut : {true, false}) { if (gpt && !cut) continue; a.server.play = [&](const std::string& b) { Play p{translating(b) ? "[soft]" + said : kKorean + "\n[ja]\n[soft]分かったわ、すぐにやるわね。次の"}; if (!translating(b)) { p.cut = cut; if (!cut) p.reason = "length"; } return p; };
+      a.clear(); const ChatResult r = a.say("메모장 켜 줘"); Sleep(100); a.read(r.dub); CHECK(r.text == "알았어. 바로 할게." && a.voiced() == said && translations(a) == 1); }
+    // 첫 조각을 만드는 사이에 알아도 아직 소리 전이다
+    { a.clear(); a.server.play = [&](const std::string& b) { Play p{translating(b) ? "[soft]" + said : kKorean + "\n[ja]\n[soft]分かったわ、바로 開くわよ。", 1}; p.everyMs = translating(b) ? 0 : 4; return p; }; a.synthMs = 200;
+      const ChatResult r = a.say("메모장 켜 줘"); const App::Read d = a.read(r.dub); a.synthMs = 0; CHECK(a.voiced() == "分かったわ、" + said && d.played == 1 && translations(a) == 1); }
+    // 이름이 두 조각으로 나뉘어 와도 정한 가나로 읽고, 1.3배다
+    a.server.play = [](const std::string&) { return Play{"나는 여기 있어.\n[ja]\n[normal]私は綾森香澄よ。[normal]香澄と呼んで。", 1, 3}; };
+    { a.clear(); const ChatResult r = a.say("이름이 뭐야"); a.read(r.dub); const std::string v = a.voiced(); CHECK(has(v, "アヤモリカスミ") && has(v, "カスミと") && !has(v, "綾") && !has(v, "香") && a.speed > 1.29 && a.speed < 1.31); }
+    // 주소는 정한 말로 읽고, 화면의 한국어는 그대로다. 번역으로 읽을 때도 같다
+    for (const bool marked : {true, false}) {
+        a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[normal]example.com を開いてみて。"} : Play{std::string("example.com 을 열어 봐.") + (marked ? "\n[ja]\n[normal]`example.com`を開いてみて。" : ""), 1}; };
+        a.clear(); const ChatResult r = a.say("주소 알려 줘"); a.read(r.dub); CHECK(r.text == "example.com 을 열어 봐." && has(a.voiced(), "画面のアドレス") && !has(a.voiced(), "example"));
+    }
+    a.server.play = [](const std::string&) { return Play{"여기야.\n[ja]\n[normal]https://example.com/find?q=1&n=2を見てちょうだい。", 1}; };  // 물음표에서 문장이 갈리지 않는다
+    { a.clear(); const ChatResult r = a.say("주소 알려 줘"); a.read(r.dub); CHECK(a.voiced() == "画面のアドレスを見てちょうだい。" && a.heard.size() == 1); }
+    // 한국어 쪽이 끊기면 전과 같은 실패다. 다시 부르지 않는다
+    a.server.play = [](const std::string&) { return Play{"알았어. 바로", 1, 0, true}; }; a.clear();
+    { const ChatResult r = a.say("메모장 켜 줘"); CHECK(!r.ok && !r.dub && a.server.sent().size() == 1 && a.voiced().empty() && !has(r.text, "바로")); }
+    a.server.play = [](const std::string&) { Play p; p.status = 500; return p; }; a.clear();
+    { const ChatResult r = a.say("메모장 켜 줘"); CHECK(!r.ok && has(r.text, "500") && a.server.sent().size() == 1); }
+    // 번역까지 실패하면 이유를 보이고 다시 부르지 않는다
+    a.server.play = [](const std::string& b) { Play p{"알았어."}; if (translating(b)) p.status = 500; return p; }; a.clear();
+    { const ChatResult r = a.say("응"); const App::Read d = a.read(r.dub); CHECK(r.text == "알았어." && has(d.error, "번역 실패") && translations(a) == 1 && dubAudio(a.ctx, r.dub, 0).cancelled && translations(a) == 1); }
+}
+
+// ---- 답이 먼저 보이고, 일본어는 오는 대로 읽는다. 시간과 토큰을 적고, 일본어는 아무 데도 남지 않는다 ----
+static void early(bool gpt) {
+    App a(gpt); Play p{kKorean + "\n[ja]\n[soft]分かったわ、すぐにやるわね。[normal]待っていて、すぐ終わるから。", 2}; p.pauseMs = 300; p.everyMs = 8;
+    a.server.play = [&](const std::string&) { return p; };
+    const auto start = std::chrono::steady_clock::now(); const ChatResult r = a.say("메모장 켜 줘"); const long long shown = msSince(start);
+    CHECK(r.ok && a.ctx.tokenTally().responses == 0); const App::Read d = a.read(r.dub); const long long all = msSince(start);
+    CHECK(d.played == 3 && d.firstMs > 200 && shown + d.firstMs < all - 60 && a.voiced() == "分かったわ、すぐにやるわね。待っていて、すぐ終わるから。");
+    CHECK(settled(a, 1) && a.ctx.tokenTally().in == 120 && a.ctx.tokenTally().out == 7 && a.ctx.tokenTally().missing == 0);
+    noteDubShown(a.ctx, r.dub, 1500, 1890); noteDubShown(a.ctx, r.dub + 9, 1, 1); const std::string log = debugMarkdown(a.ctx);
+    CHECK(has(log, "- 번역 시간(ms): 없음\n") && has(log, "- 번역을 따로 불렀나: 아니오\n") && has(log, "- 보낸 뒤 답이 보인 시간(ms): 1500\n") && has(log, "- 보낸 뒤 첫 소리가 재생된 시간(ms): 1890\n") && has(log, "- eval_count: 7\n") && !has(log, "- 첫 조각 합성 시간(ms): 없음"));
+    for (const char* leak : {"分かった", "すぐ", "[ja]", "[soft]"}) CHECK(!has(log, leak) && !has(r.text + r.notice + r.scene, leak));
+    const std::string next = a.next(); CHECK(has(next, "알았어. 바로 할게.") && !has(next, "すぐにやる") && !has(next, "分かったわ"));
+    // 번역을 따로 부른 답도 그렇게 적힌다
+    a.server.play = [](const std::string& b) { return translating(b) ? Play{"[soft]訳した方の答えよ。"} : Play{"알았어."}; }; const ChatResult q = a.say("응"); a.read(q.dub); CHECK(has(debugMarkdown(a.ctx).substr(log.size()), "- 번역을 따로 불렀나: 예\n"));
+}
+
+// ---- DB-04: 새 입력, 멈춤, /dubOff, 답이 바뀜 → 앞의 일본어는 한 조각도 나가지 않고 연결도 바로 끊긴다 ----
+static void stops(bool gpt) {
+    for (const int how : {0, 1, 2, 3}) {
+        App a(gpt); Play slow{"길게 말할게.\n[ja]\n[normal]一つ目の文よ。二つ目の文よ。三つ目の文よ。四つ目の文よ。五つ目の文よ。六つ目の文よ。", 1}; slow.everyMs = 40;
+        a.server.play = [&](const std::string& b) { return has(b, "새 말") ? Play{"응."} : slow; };
+        const ChatResult r = a.say("길게 말해 줘"); CHECK(dubTranslate(a.model(), a.ctx, r.dub).live && dubAudio(a.ctx, r.dub, 0).ok);
+        const auto start = std::chrono::steady_clock::now();
+        if (how == 0) a.ctx.dub.cancel(); else if (how == 1) a.say("새 말이야"); else if (how == 2) a.say("/dubOff"); else { std::thread t([&] { Sleep(60); a.ctx.dub.cancel(); }); CHECK(dubAudio(a.ctx, r.dub, 1).cancelled || true); t.join(); }  // 3: 다음 조각을 기다리는 중에 멈춘다
+        const long long took = msSince(start); const size_t n = a.heard.size();
+        for (size_t i = 0; i < 4; ++i) CHECK(dubAudio(a.ctx, r.dub, i).cancelled);
+        CHECK(dubTranslate(a.model(), a.ctx, r.dub).cancelled && took < 700 && a.heard.size() == n && n <= 2 && translations(a) == 0);
+        for (int i = 0; i < 100 && !a.server.left; ++i) Sleep(10);
+        CHECK(a.server.left == 1);  // 남은 응답을 끝까지 받지 않는다
+    }
+    // 만드는 사이에 멈추면 만든 소리도 나가지 않는다
+    { App a(gpt); a.server.play = [](const std::string&) { return Play{"응.\n[ja]\n[normal]一つ目の文よ。"}; }; const ChatResult r = a.say("말해"); a.during = [&] { a.ctx.dub.cancel(); }; CHECK(dubTranslate(a.model(), a.ctx, r.dub).ok); const DubAudio w = dubAudio(a.ctx, r.dub, 0); CHECK(w.cancelled && !w.ok && w.wav.empty()); }
+    // 답 점검이 다시 받게 하면 첫 답의 일본어는 버리고 두 번째 답의 것을 읽는다
+    {
+        App a(gpt); int n = 0; a.server.play = [&](const std::string&) { return ++n == 1 ? Play{"Sure, I will open it right now for you.\n[ja]\n[normal]英語の答えの方よ。"} : Play{"지금 열게.\n[ja]\n[normal]今開くわね、待ってて。"}; };
+        const ChatResult r = a.say("열어 줘"); a.read(r.dub); CHECK(r.text == "지금 열게." && r.meta.extraCalls == 1 && n == 2 && a.voiced() == "今開くわね、待ってて。");
+    }
+    // 앱이 답에 말을 붙이거나 바꾸면 보인 답과 다르므로 버리고, 보인 답을 번역해 읽는다
+    {
+        App a(gpt); a.server.play = [](const std::string& b) { return translating(b) ? Play{"[normal]訳した方の答えよ。"} : Play{"찾아볼게.\n[ja]\n[normal]探してみるわね。"}; };
+        ChatResult one = a.cloud && gpt ? a.cloud->reply("부탁") : a.ollama->reply("부탁"); CHECK(one.voice && one.voice->said == "찾아볼게.");
+        const unsigned ticket = a.ctx.dub.cancel(); unsigned id = 0; std::string note; a.ctx.dub.offer(ticket, one.text + " 다 했어.", id, note, one.voice); one.voice.reset(); a.read(id);
+        CHECK(a.voiced() == "訳した方の答えよ。" && has(a.server.sent().back(), "찾아볼게. 다 했어."));
+    }
+    // 망가진 답(메모)과 빈 답: 지시를 뺀 지금까지의 요청으로 한 번 다시 받고, 그 답을 번역해 읽는다. 대사 없는 답은 아무것도 읽지 않는다
+    for (const char* bad : {"계산기 > Calc task line only maybe no dialogue? Need say then task.\n[ja]\n[normal]電卓を開くわね。", "\n[ja]\n[normal]電卓を開くわね。"}) {
+        App a(gpt); a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[normal]訳した方の答えよ。"} : has(b, "[일본어 더빙") ? Play{bad} : Play{"계산기 열게."}; };
+        const ChatResult r = a.say("계산기 켜 줘"); a.read(r.dub); const auto s = a.server.sent(); CHECK(r.text == "계산기 열게." && r.meta.extraCalls == 1 && s.size() == 3 && !has(s[1], "[일본어 더빙") && a.voiced() == "訳した方の答えよ。");
+    }
+    { App a(gpt); a.server.play = [](const std::string&) { return Play{"[task:volume.set] 35\n[ja]\n[normal]音量を下げてちょうだい。"}; }; const ChatResult r = a.say("볼륨 35로 해 줘"); CHECK(!r.dub && a.voiced().empty() && a.server.sent().size() == 1); }
+}
+
+// ---- DB-06: 더빙을 끄거나 목소리가 없으면 요청이 이 기능이 없을 때와 바이트까지 같다. 켜면 정한 지시 하나(와 Ollama 의 stream)만 다르다 ----
+static void requests(bool gpt) {
+    App a(gpt); a.server.play = [](const std::string&) { return Play{"응."}; };
+    const auto ask = [&](int how) {  // 0 이 기능이 없음, 1 더빙 끔, 2 목소리 없음, 3 켬, 4 답변 언어가 영어
+        a.model().clearContext(); a.clear(); a.ctx.dub.on = how != 1; a.ctx.dub.synth = how == 2 ? nullptr : std::static_pointer_cast<Synth>(a.speaker);
+        const std::function<bool()> now = [&] { return a.ctx.dub.ready(); }; a.cloud->dubbing = a.ollama->dubbing = how ? now : std::function<bool()>(); a.cloud->language = a.ollama->language = [how] { return std::string(how == 4 ? "en" : ""); };
+        a.model().reply("안녕"); const auto s = a.server.sent(); CHECK(s.size() == 1); return s.empty() ? std::string() : s[0];
+    };
+    const std::string plain = ask(0); CHECK(!plain.empty() && ask(1) == plain && ask(2) == plain && !has(ask(4), "[일본어 더빙"));
+    std::string on = ask(3); const PersonaState p = loadPersonaFile(REFERENCE_PERSONA); const std::string note = nameread::translateNote(a.speaker->setting().name), text = onecall::instruction(p, note), add = std::string("{\"role\":\"") + (gpt ? "developer" : "system") + "\",\"content\":\"" + jsonEscape(text) + "\"},";
+    const size_t at = on.find(add); CHECK(at != std::string::npos); if (at != std::string::npos) on.erase(at, add.size()); if (sha(text) != INSTRUCTION_SHA) std::printf("  지시 %s\n", sha(text).c_str());
+    if (!gpt) { const size_t s = on.find("\"stream\":true"); CHECK(s != std::string::npos); if (s != std::string::npos) on.replace(s, 13, "\"stream\":false"); }
+    CHECK(on == plain && has(text, p.dub) && has(text, note) && sha(text) == INSTRUCTION_SHA);  // 순서 0에서 실제 호출로 잰 글 그대로다
+}
+
+// ---- 시간 제한(결정 7992793337 ④): 첫 글자까지 60초, 글이 온 뒤에는 20초 침묵이나 모두 150초 ----
+static void limits(bool gpt) {
+    Flow f; CHECK(f.firstMs == 60000 && f.idleMs == 20000 && f.totalMs == 150000 && WinHttpTransport::kTimeoutMs == 60000 && chatgpt::kRequestTimeoutMs == 60000);
+    App a(gpt); Play p{"응.\n[ja]\n[normal]一つ目の文よ。二つ目の文よ。三つ目の文よ。", 1}; a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[normal]訳した方の答えよ。"} : p; };
+    const auto go = [&](long long& ms) { a.clear(); const auto t = std::chrono::steady_clock::now(); const ChatResult r = a.say("말해 줘"); a.read(r.dub); ms = msSince(t); return r; }; long long ms = 0;
+    a.limit({1000, 300, 60000}); p.waitMs = 700; CHECK(go(ms).ok && a.voiced() == "一つ目の文よ。二つ目の文よ。三つ目の文よ。" && ms > 650);  // 첫 글자가 침묵 제한보다 늦게 와도 끊지 않는다
+    p.waitMs = 5000; { const ChatResult r = go(ms); CHECK(!r.ok && has(r.text, "시간 초과") && ms > 900 && ms < 1800); }
+    p.waitMs = 0; p.everyMs = 40; CHECK(go(ms).ok && a.voiced() == "一つ目の文よ。二つ目の文よ。三つ目の文よ。" && ms > 1000);  // 이어서 오면 첫 글자 제한보다 오래 걸려도 끊지 않는다
+    p.everyMs = 0; p.text += "途中の"; p.hangMs = 5000; { const ChatResult r = go(ms); CHECK(r.ok && a.voiced() == "一つ目の文よ。二つ目の文よ。三つ目の文よ。" && translations(a) == 0 && ms < 1500); }  // 조용해지면 끊고, 온전한 문장까지만 읽는다
+    p.hangMs = 0; p.everyMs = 40; a.limit({1000, 300, 1200}); { const ChatResult r = go(ms); CHECK(r.ok && a.voiced().rfind("一つ目の文よ。", 0) == 0 && !has(a.voiced(), "三つ目") && ms > 1000 && ms < 2200); }
+    a.limit({}); p = Play{"응.\n[ja]\n[normal]一つ目の文よ。二つ目の文よ。", 1}; p.pad = 60000; CHECK(go(ms).ok && a.voiced() == "一つ目の文よ。二つ目の文よ。");  // 다른 요청의 받는 크기(1MB)를 넘어도 된다
+}
+
+// ---- DB-02: 앱을 켤 때 짧은 글을 한 번 소리 없이 만들어 두면, 첫 답의 첫 조각이 늦지 않다 ----
+static void warmed() {
+    for (int i = 0; i < 5; ++i) {
+        App a(true); a.firstMs = 700; a.server.play = [](const std::string&) { return Play{"응.\n[ja]\n[normal]一つ目の文よ。"}; };
+        if (i == 4) { a.ctx.dub.on = false; a.ctx.dub.warm(); CHECK(a.heard.empty()); a.ctx.dub.on = true; }  // 꺼져 있으면 만들지 않는다
+        a.ctx.dub.warm(); CHECK(a.heard.size() == 1 && !a.heard[0].empty()); a.heard.clear();
+        const ChatResult r = a.say("안녕"); a.read(r.dub); CHECK(a.ctx.turns.back().synthMs >= 0 && a.ctx.turns.back().synthMs <= 500);
+    }
+}
+
+// ---- 웹 주소(결정 7992793337 ①) ----
+static void addresses() {
+    struct A { const char *raw, *want; };
+    for (const A& t : std::vector<A>{
+        {"https://example.com/a?b=1&c=2。見てね。", "画面のアドレス。見てね。"}, {"[normal]（http://example.org/x）よ。", "[normal]（画面のアドレス）よ。"}, {"www.example.netを開いて。", "画面のアドレスを開いて。"},
+        {"example.com, example.co.jp と EXAMPLE.COM。", "画面のアドレス, 画面のアドレス と 画面のアドレス。"}, {"docs.example.io/start?", "画面のアドレス?"}, {"me@example.comに送って。", "画面のアドレスに送って。"}, {"(https://example.com/a,b).", "(画面のアドレス)."}, {"URL:https://example.com:8080/x!", "URL:画面のアドレス!"}, {"example.com.", "画面のアドレス."},
+        // 주소가 아닌 것은 바이트까지 그대로다
+        {"README.mdとmain.py、a.tar.gz、data.csv、index.htmlよ。", nullptr}, {"v1.2.3と3.14、10.5%よ。", nullptr}, {"C#とC++、F#ね。", nullptr}, {"ASP.NETとNode.js、vb.net、java.ioよ。", nullptr}, {"src/app/main.cppの12:30。", nullptr}, {"Mr.Kim、e.g. これ。a.b.c", nullptr}, {"ええ…！本当？\n次の行。", nullptr}, {"git commit --amend -m \"x\"よ。", nullptr}, {"docs/example.com/x", nullptr},
+    }) {
+        const std::string raw = t.raw, want = t.want ? t.want : t.raw; if (dubtext::withoutAddresses(raw) != want) std::printf("  <%s>\n", dubtext::withoutAddresses(raw).c_str());
+        for (size_t step = 1; step < 12; ++step) { dubtext::Addresses a; std::string got; for (size_t i = 0; i < raw.size(); i += step) got += a.feed(raw.substr(i, step)); CHECK(got + a.finish() == want); }
+        CHECK(dubtext::withoutAddresses(want) == want);
+    }
+}
+
+// 줄 끝에 문장 부호 없이 온 감정 표시는 다음 줄에 이어진다(B 의 7992192256 §2)
+static void feelings() {
+    for (const char* ja : {"[normal]これは一つ目の文です[happy]\n続きの文です。[sad]終わりです。", "[normal]これは一つ目の文です。[happy]\n続きの文です。", "一つ目の文です[soft]\n\n続きの文です[angry]\n最後の文です"}) {
+        std::string want; for (const auto& p : dubtext::tagged(ja)) want += p.text + "<" + p.emotion + ">"; const std::string s = ja;
+        for (size_t step = 1; step < 20; ++step) { dubtext::Pieces p; std::string got; for (size_t i = 0; i < s.size(); i += step) for (const auto& x : p.feed(s.substr(i, step))) got += x.text + "<" + x.emotion + ">"; for (const auto& x : p.feed("", true)) got += x.text + "<" + x.emotion + ">"; if (step == 1 && got != want) std::printf("  <%s>\n", got.c_str()); CHECK(got == want); }
+    }
+}
+
+// 앱의 고정 문장: 정한 일본어를 바로 읽고 번역을 부르지 않는다. 이름이나 숫자가 든 문장은 지금까지처럼 번역한다
+static void fixedLines(bool gpt) {
+    App a(gpt); a.server.play = [](const std::string&) { return Play{"[normal]訳した方の答えよ。"}; };
+    { const ChatResult r = a.say("."); a.read(r.dub); CHECK(r.dub && !a.voiced().empty() && !dubtext::hasHangul(a.voiced()) && a.server.sent().empty() && a.ctx.turns.back().translateMs == -1); }
+    a.clear(); { const ChatResult r = a.say(".볼륨 30"); a.read(r.dub); CHECK(a.voiced() == "訳した方の答えよ。" && translations(a) == 1); }
+    for (const auto& l : say::kSpoken) { CHECK(!dubtext::hasHangul(l.ja) && !dubtext::tagged(l.ja).empty() && dubtext::hasHangul(l.ko)); for (const char* c = l.ko; *c; ++c) CHECK(*c < '0' || *c > '9'); }
+}
+
+// ---- 글 규칙 ----
+struct Split { const char* name; std::string raw, korean, japanese; bool marked; };
+static const std::vector<Split> splits = {
+    {"보통", "안녕.\n둘째 줄이야.\n[ja]\n[normal]こんにちは。二行目よ。", "안녕.\n둘째 줄이야.", "[normal]こんにちは。二行目よ。", true},
+    {"줄들이 앞에 있음", "[scene:shy] 고개를 돌린다.\n알았어.\n[task:launch] 메모장 > Notepad\n[mem:new] 사용자는 차를 좋아한다.\n\n[ja]\n[soft]分かったわ。", "[scene:shy] 고개를 돌린다.\n알았어.\n[task:launch] 메모장 > Notepad\n[mem:new] 사용자는 차를 좋아한다.", "[soft]分かったわ。", true},
+    {"표시 뒤에 바로 이어짐", "응.\n [JA] [normal]ええ。", "응.", "[normal]ええ。", true},
+    {"일본어 없음", "안녕.\n반가워.", "안녕.\n반가워.", "", false},
+    {"표시만 있음", "안녕.\n[ja]\n", "안녕.", "", true},
+    {"표시가 틀림(낱말)", "안녕.\n[일본어]\n[normal]こんにちは。", "안녕.", "", false},
+    {"표시가 틀림(괄호)", "안녕.\n【ja】\nこんにちは。", "안녕.", "", false},
+    {"표시가 빠짐", "안녕.\n[normal]こんにちは。\n[happy]元気?", "안녕.", "", false},
+    {"줄 가운데의 표시는 답", "설정에 [ja] 라고 적어.\n끝.", "설정에 [ja] 라고 적어.\n끝.", "", false},
+    {"답에 든 일본어는 답", "이렇게 말해.\nありがとう。", "이렇게 말해.\nありがとう。", "", false},
+    {"비슷한 줄은 답", "[jam] 은 잼이야.\n[ja", "[jam] 은 잼이야.\n[ja", "", false},
+};
+
+static std::string joined(const std::vector<dubtext::Part>& v) { std::string s; for (const auto& p : v) s += p.text; return s; }
+static std::string cuts(const std::vector<dubtext::Part>& v) { std::string s; for (const auto& p : v) s += p.text + "<" + p.emotion + ">"; return s; }
+static std::string unmarked(const std::string& s) { dubtext::Unmark u; const std::string out = u.feed(s); return out + u.finish(); }
+static void speech() {
+    struct Mark { const char *raw, *want; };
+    for (const Mark& m : std::vector<Mark>{
+        {"[normal]1. **用意するもの**：タイヤよ。***大事***ね。", "[normal]1. 用意するもの：タイヤよ。大事ね。"},
+        {"# 見出し\n[soft] ## 次よ\n[normal]#三つ目", "見出し\n[soft] 次よ\n[normal]三つ目"},
+        {"- 水を飲む\n[happy] - 休む\n[normal]- **寝る**わ\n---\n終わり", "水を飲む\n[happy] 休む\n[normal]寝るわ\n\n終わり"},
+        {"`git commit --amend -m \"x\"`よ。`-m`と`--amend`、C#とF#も。", "git commit --amend -m \"x\"よ。-mと--amend、C#とF#も。"},
+        {"-m を付けて。\n--amend も。\n-5度よ。\n`#include`ね。\n3*4よ。a - b。", "-m を付けて。\n--amend も。\n-5度よ。\n#includeね。\n3*4よ。a - b。"},
+        {"こうよ。\n```css\n.box { top: 0; }\n```\n以上よ。```", "こうよ。\n\n.box { top: 0; }\n\n以上よ。"},
+        {"```c++\nx\n```\n```echo hi```よ。", "\nx\n\necho hiよ。"},
+        {"普通の文よ、[normal]何も変わらないわ…！　ええ。\n", "普通の文よ、[normal]何も変わらないわ…！　ええ。\n"},
+    }) {
+        const std::string raw = m.raw; bool same = unmarked(raw) == m.want; if (!same) std::printf("  <%s>\n", unmarked(raw).c_str()); CHECK(same);
+        for (size_t step = 1; step < 9; ++step) { dubtext::Unmark u; std::string got; for (size_t i = 0; i < raw.size(); i += step) got += u.feed(raw.substr(i, step)); got += u.finish(); CHECK(got == m.want); }
+    }
+    // 첫 조각: 앞이 6글자 이상인 첫 쉼표나 문장 끝이 온 그 글자에서 바로 나온다. 나머지 문장은 전처럼 나눈다
+    struct First { const char *ja, *first, *upto; };
+    for (const First& f : std::vector<First>{
+        {"\n[normal]横も縦も中央なら、こう書けばいいわ。\n[normal]高さも要るの。", "横も縦も中央なら、", "\n[normal]横も縦も中央なら、"},
+        {"[normal]ええ、そうね、行きましょう。待っていて。", "ええ、そうね、", "[normal]ええ、そうね、"},
+        {"[soft]分かったわ。すぐにやるわね、待っていて。", "分かったわ。", "[soft]分かったわ。"},
+        {"[normal]いいわ。ペイントを開くわ。", "いいわ。ペイントを開くわ。", "[normal]いいわ。ペイントを開くわ。"},
+        {"[happy]良かったじゃない！！本当にね。", "良かったじゃない！！", "[happy]良かったじゃない！！本"},
+        {"[normal]文の終わりがない答えよ", "文の終わりがない答えよ", ""},
+    }) {
+        const std::string ja = f.ja, upto = f.upto; std::string whole;
+        for (size_t step = 1; step < 40; ++step) {
+            dubtext::Pieces p; std::vector<dubtext::Part> got; for (size_t i = 0; i < ja.size(); i += step) for (auto& x : p.feed(ja.substr(i, step))) got.push_back(x);
+            for (auto& x : p.feed("", true)) got.push_back(x);
+            if (step == 1) whole = cuts(got);
+            CHECK(!got.empty() && got[0].text == f.first && cuts(got) == whole && joined(got) == joined(dubtext::tagged(ja)));
+        }
+        if (!upto.empty()) { dubtext::Pieces p; CHECK(p.feed(upto.substr(0, upto.size() - 3)).empty() && joined(p.feed(upto.substr(upto.size() - 3))) == f.first); }
+    }
+    // 끊긴 글: 온전한 문장까지만
+    { dubtext::Pieces p; CHECK(joined(p.feed("[normal]一つ目の文よ。二つ目！次の途中")) == "一つ目の文よ。" && joined(p.stop()) == "二つ目！"); }
+    { dubtext::Pieces p; p.feed("途中の"); CHECK(p.stop().empty()); }
+}
+
+// ---- 한국어 쪽 거르기 ----
+static void filters() {
+    struct Tag { const char *korean, *said, *want; };
+    for (const Tag& t : std::vector<Tag>{
+        {"[happy] 호두네. 바꿔 둘게.\n[mem:1] 강아지 이름은 호두다.", "이름 바꿨어", "호두네. 바꿔 둘게.\n[mem:1] 강아지 이름은 호두다."},
+        {"[scene:pleased] 웃는다.\n[Soft]잘했네. [normal] 쉬어…[sad]그래.", "합격했어", "[scene:pleased] 웃는다.\n잘했네. 쉬어…그래."},
+        {"［happy］\n좋아.", "응", "좋아."},
+        {"[happy] 이렇게 적으면 돼.", "표시로 [happy]를 붙여 줘", "[happy] 이렇게 적으면 돼."},
+        {"[중요] 물 마셔.\n[1] 처음\n[HAPPY HOUR] 전단이야.", "괄호로 제목 붙여 줘", "[중요] 물 마셔.\n[1] 처음\n[HAPPY HOUR] 전단이야."},
+        {"목록에서 [happy] 칸을 봐.\n```\n[sad]\nx=1\n```", "응", "목록에서 [happy] 칸을 봐.\n```\n[sad]\nx=1\n```"},
+    }) { const std::string got = dubtext::withoutTags(t.korean, t.said); if (got != t.want) std::printf("  <%s>\n", got.c_str()); CHECK(got == t.want); }
+
+    struct Memo { const char *text, *said; bool marked, bad; };
+    for (const Memo& m : std::vector<Memo>{
+        {"계산기 > Calc 열어 줄게 는 안 됨, task line only maybe no dialogue? Need say \"계산기 열게.\" then task.", "계산기 켜 줘", false, true},
+        {"The user wants calc. 응.", "계산기 켜 줘", false, true},
+        {"열게. so the user need only task line, then say", "계산기 켜 줘", true, true},
+        {"대사는 짧게. 작업 줄은 뒤에 붙인다. 계산기 열게.", "계산기 켜 줘", false, true},
+        {"안녕.\nこんにちは。", "안녕", false, true},
+        // 멀쩡한 답
+        {"계산기 열게.", "계산기 켜 줘", false, false},
+        {"NVIDIA GeForce RTX 4070 SUPER야.", "내 그래픽카드 뭐야", true, false},
+        {"I need you to say only the truth, then answer the user.", "이거 영어로 번역해 줘", false, false},
+        {"I should reply only then.", "한 문장 더\n영어 문장 하나 만들어 줘", true, false},
+        {"for line in open(path): print(line)  # only user task", "파이썬으로 파일 읽는 코드 짜 줘", false, false},
+        {"이렇게 해.\n```\nneed = user.task; only(line)\nthen say\n```\n끝이야.", "방법 알려 줘", false, false},
+        {"Need You Now, Only You, Say Something, Maybe 정도.", "노래 추천해 줘", true, false},
+        {"\"그대로 두라\"는 뜻이야. only, then, say 세 낱말도 봐.", "let it be 가 무슨 뜻이야?", false, false},
+        {"ありがとう", "일본에서 고맙다고 할 때 뭐라고 해?", false, false},
+        {"병원에서 들은 지시대로 쉬어.", "다리를 삐었어", false, false},
+        {"102야.", "17 곱하기 6은?", false, false},
+    }) { const char* why = dubtext::broken(m.text, m.said, m.marked); if ((why != nullptr) != m.bad) std::printf("  '%s': %s\n", m.text, why ? why : "멀쩡함"); CHECK((why != nullptr) == m.bad); }
+
+}
+
+int main() {
+    for (const Split& s : splits) for (size_t step = 0; step < 40; ++step) {  // 0 은 통째로, 그 밖은 step 글자씩
+        dubtext::Splitter p;
+        for (size_t i = 0; i < s.raw.size();) { size_t e = step ? i : s.raw.size(); for (size_t k = 0; k < step && e < s.raw.size(); ++k) e = charEnd(s.raw, e); p.feed(s.raw.substr(i, e - i)); i = e; }
+        p.finish();
+        const bool ok = p.korean == s.korean && p.japanese.substr((std::min)(p.japanese.size(), p.japanese.find_first_not_of(" \n"))) == s.japanese && p.marked == s.marked;
+        if (!ok) { std::printf("  %s, %zu글자씩\n", s.name, step); CHECK(ok); break; }
+    }
+    speech(); filters(); addresses(); feelings();
+    std::vector<std::thread> all;  // 시간을 재는 시험은 뒤에 따로 돈다
+    for (const bool gpt : {true, false}) { all.emplace_back([gpt] { shapes(gpt); }); all.emplace_back([gpt] { stops(gpt); }); all.emplace_back([gpt] { requests(gpt); }); all.emplace_back([gpt] { fixedLines(gpt); }); }
+    for (auto& t : all) t.join();
+    for (const bool gpt : {true, false}) { early(gpt); limits(gpt); }
+    warmed();
+    if (failures) { std::printf("실패 %d\n", failures); return 1; }
+    std::puts("모두 통과"); return 0;
+}
