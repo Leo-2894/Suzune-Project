@@ -38,6 +38,31 @@ int main() {
         CHECK(first("유튜브", withApp) == "유튜브=C:\\yt\\yt.exe");
         CHECK(launchTargets("유튜브", withApp, [](const std::wstring&) { return true; }).fail == pc::Failure::NoPermission);  // 같은 이름의 앱을 못 열면 사이트로 바꾸지 않는다
         CHECK(kSites().size() <= 10);
+    }
+    {   // 말한 이름 > 원래 이름(#155 §5). 앱 이름은 지어낸 것이다. "연 것"은 바로, "묻기"는 승인 칸
+        const auto app = [](const char* n) { App a; a.name = n; a.exe = wide(std::string("C:\\") + n + ".exe"); return a; };
+        const auto go = [&](const char* w, std::vector<App> menu, const wchar_t* admin = L"-") {
+            const pc::Found f = launchTargets(w, menu, [&](const std::wstring& e) { return e.find(admin) != std::wstring::npos; });
+            if (f.fail != pc::Failure::None) return std::string(pc::failureName(f.fail));
+            pc::Task t; t.origin = pc::Origin::User; t.action = pc::Action::Launch; t.choices = f.items; std::string s = pc::needsApproval(t) ? "묻기" : "바로";
+            for (const auto& x : f.items) s += "|" + x.label;
+            return s;
+        };
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager"), app("Other")}) == "바로|Gana Manager" && go("가나 매니저 > gana  manager", {app("Gana Manager")}) == "바로|Gana Manager");
+        CHECK(go("가나 매니저", {app("Gana Manager")}) == "대상 없음" && go("가나 매니저 > Gana Manager", {app("Other")}) == "대상 없음" && go("가나 매니저 >", {app("Gana Manager")}) == "대상 없음");
+        CHECK(go("가나 매니저 > Gana Manager", {app("가나 매니저"), app("Gana Manager")}) == "바로|가나 매니저");                       // 말한 이름이 먼저다
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager Pro")}) == "묻기|Gana Manager Pro");                                 // 일부만 같다
+        CHECK(go("가나 매니저 > Dara Gana Manager", {app("Gana Manager")}) == "묻기|Gana Manager");
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager Pro"), app("Gana Manager Lite")}) == "묻기|Gana Manager Pro|Gana Manager Lite");
+        CHECK(go("가나 매니저 > Gana Manager", {app("Gana Manager"), app("Gana Manager Uninstall")}) == "바로|Gana Manager");
+        for (const char* bad : {"Gana Manager 제거", "Gana 삭제", "Gana 초기화", "Uninstall Gana", "Gana Reset"}) CHECK(go((std::string("가나 > ") + bad).c_str(), {app(bad)}) == std::string("묻기|") + bad);
+        CHECK(go("가나 > Gana", {app("가나 뷰어"), app("Gana")}) == "묻기|Gana|가나 뷰어" && go("가나 > Gana", {app("가나 뷰어")}) == "바로|가나 뷰어");  // 말한 이름은 일부만, 원래 이름은 꼭 같은 다른 앱: 어느 것인지 모른다
+        CHECK(go("가나 > Gana", {app("Gana")}, L"Gana") == "권한 부족" && go("크롬 > Google Chrome", ko) == "바로|Google Chrome");
+        CHECK(go("유튜브 > YouTube", {app("Gana")}) == "바로|유튜브");
+        pc::Task t; t.action = pc::Action::Launch; t.status = pc::Status::Succeeded; t.target.label = "Gana Manager"; t.words = "가나 매니저 > Gana Manager"; t.input = "가나 매니저 켜 줘";
+        CHECK(say::result(t) == "Gana Manager을 열었어." && pc::shownWords(t.action, t.words) == "가나 매니저");                       // 켠 앱의 이름을 말한다
+    }
+    {
         for (const Site& s : kSites()) { CHECK(std::string(s.url).rfind("https://", 0) == 0); for (const char* x : s.words) CHECK(pc::squash(x) == x && siteFor(x) == &s); }
         // 승인 판정은 앱 실행과 같다: 부탁한 이름이면 바로, 모델이 먼저 고르면 묻는다
         CHECK(pc::originOf(pc::Action::Launch, "유튜브", "유튜브 열어 줘") == pc::Origin::User && pc::originOf(pc::Action::Launch, "유튜브", "심심해") == pc::Origin::Model);
@@ -74,6 +99,97 @@ int main() {
         // 표 밖의 이름은 전처럼 일부만 같아도 찾는다
         CHECK(open("크롬", {{"Google Chrome", L"chrome"}}) == "chrome / 크롬을 열었어." && open("메모장", {{"Notepad", L"note"}}) == "note / 메모장을 열었어." && open("웨일", {{"네이버 웨일", L"whale"}}) == "whale / 웨일을 열었어.");
         CHECK(open("데스크톱", {{"깃허브 데스크톱", L"part"}}) == "part / 데스크톱을 열었어.");
+    }
+    {   // #155 라운드 7(사용자 결정 7948191209): 앱 켜기와 창 앞으로 가져오기는 여는 말이 어떤 꼴로든 있고 정확히 같은 앱이 하나면 묻지 않는다. 여는 자리는 가짜다
+        struct Menu : pc::Executor {
+            std::vector<App> apps; std::string opened;
+            bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::OpenFolder || a == pc::Action::OpenFile; }
+            pc::Found find(pc::Action a, const std::string& w) override { if (a == pc::Action::Launch || a == pc::Action::Focus) return launchTargets(w, apps, [](const std::wstring&) { return false; }); return {pc::Failure::None, "", {{w, w, "", 0, 0}}}; }
+            pc::Done run(pc::Action, const pc::Target& t) override { opened = t.label; return {pc::Failure::None, "열었어."}; }
+        };
+        const std::vector<const char*> menu = {"Slack", "PC Manager", "Discord", "계산기", "Google Chrome", "메모장", "Notion", "사진", "사전", "가나 뷰어", "가나 뷰어 2", "다라마 스튜디오 프로", "바사아 초기화", "KakaoTalk"};
+        const auto go = [&](const char* name, const std::string& words, const std::string& input, bool external = false) {  // "연 앱" 또는 "묻기: 까닭"
+            auto m = std::make_shared<Menu>(); for (const char* x : menu) { App a; a.name = x; a.exe = wide(x); m->apps.push_back(a); }
+            pc::TaskBook book; book.use(m); const pc::Task t = book.propose(name, words, input, external);
+            return !m->opened.empty() ? m->opened : t.status == pc::Status::Pending ? "묻기: " + t.why : "안 함: " + t.why;
+        };
+        const auto is = [&](const std::string& got, const std::string& want, const std::string& input) { const bool ok = want == "묻기" ? got.rfind("묻기", 0) == 0 : got == want; if (!ok) std::printf("  %s → %s (바라는 것: %s)\n", input.c_str(), got.c_str(), want.c_str()); CHECK(ok); };
+        for (const char* act : {"launch", "focus"}) {
+            // R7-1: 이어지는 말, 여는 말의 여러 낱말과 끝말
+            for (const char* v : {"열고 설정 단추 눌러 봐", "열어서 새 글 있나 봐 줘", "켜고 소리 줄여 줘", "켜서 확인해 줘", "키고 나서 알려 줘", "띄우고 최대화해 줘", "띄워서 보여 줘", "실행하고 로그인해 줘", "실행시킨 다음에 불러 줘", "켠 다음 새 창 하나 만들어 줘", "연 뒤에 저장해 줘", "앞으로 가져와서 읽어 줘", "앞으로 가져오고 메모해 줘",
+                                  "켜면 돼", "켜가지고 봐 줘", "열자", "켤래", "켜 놔", "켜 두고 음악 틀어 줘", "열 수 있어?", "켜야 해", "열고 싶어", "켤까?", "앱 열고 예약 취소해 줘", "창 띄우고 필요 없는 탭 닫아 줘", "켜고 듣기 싫은 곡 넘겨 줘", "실행 좀 하고 기다려", "열고 숙제는 나중에 할게", "전환하고 글 써 줘"})
+                is(go(act, "계산기", std::string("계산기 ") + v), "계산기", v);
+            is(go(act, "PC Manager", "PC Manager 앱 켜고 검사 단추 눌러 줘"), "PC Manager", "PC Manager 앱 켜고"); is(go(act, "계산기", "숙제 하려고 했는데 계산기켜고 이거 풀어 줘"), "계산기", "계산기켜고");
+            is(go(act, "디스코드", "디스코드에 누가 부른 것 같은데 켜서 봐 줘"), "Discord", "디스코드에 … 켜서");
+            // R7-2: 조금 틀리게 적은 이름. 모델이 적는 세 꼴
+            for (const char* w : {"디스코트", "디스코드", "Discord"}) is(go(act, w, "디스코트 켜고 누가 있나 봐 줘"), std::string(w) == "디스코트" ? "안 함: 시작 메뉴에서 그 이름의 앱을 찾지 못했어." : "Discord", w);
+            for (const char* s : {"슬렉 열어 줘", "슬렉에 답장 왔나 열어서 봐 줘", "슬렉을 켜 줘", "슬랙 켜고 기다려", "slakc 켜 줘", "슬렉켜 줘"}) is(go(act, "Slack", s), "Slack", s);
+            is(go(act, "카카오톡", "카카우톡 열고 답장 써 줘"), "KakaoTalk", "카카우톡"); is(go(act, "PC Manager", "pc maneger 켜고 검사해 줘"), "PC Manager", "pc maneger");
+            // 다른 앱의 이름과 꼭 같거나, 짧은 이름이 다른 낱말이거나, 숫자가 다르거나, 이름이 없으면 묻는다
+            for (const auto& x : std::vector<std::pair<const char*, const char*>>{{"사진", "사전 열고 낱말 찾아 줘"}, {"메모장", "계산기 열고 더해 줘"}, {"노션", "노선 열고 봐 줘"}, {"가나 뷰어 2", "가나 뷰어 3 켜고 봐 줘"}, {"가나 뷰어 2", "가나 뷰어 켜고 봐 줘"}, {"Slack", "그 앱 열고 답장 써 줘"}, {"계산기", "심심한데 창문 열고 놀까"}}) is(go(act, x.first, x.second), "묻기", x.second);
+            // R7-3: 하지 말라고 했거나 거둔 말. 여러 앱 가운데 하지 말라고 한 쪽
+            for (const char* v : {"열지 말고 기다려", "열고 싶지 않아", "열고 싶진 않아", "열고 싶은 마음이 없어", "켜서 하지 말고 그냥 해 줘", "열려고 했는데 됐어", "켤까 하다가 말았어", "켤까 말까", "켜고 싶었는데 됐어", "켜는 거 싫어", "켜기 귀찮아", "안 켜고 할래", "못 켜고 있어", "켜고 나서 아니다 됐어", "켜서 보려고 했는데 됐어", "열고 아니다 취소", "켜고 싶은데 그냥 안 할래", "켜면 안 돼", "켜고 있을 필요 없어",
+                                  "켜자는 말 아니야", "켜라고 한 적 없어", "실행하지 않고 해 줘", "열고 아니야 내가 할게", "끄고 메모장 켜고 써 줘", "말고 메모장 열고 써 줘", "대신 메모장 켜서 써 줘", "안 열고 메모장 열고 써 줘", "켤 필요 없고 메모장 켜서 써 줘", "안 키고 메모장 키고 써 줘", "앞으로 가져오지 말고 둬"})
+                is(go(act, "계산기", std::string("계산기 ") + v), "묻기", v);
+            for (const char* v : {"열지 말고 기다려", "안 켜고 할래", "켜고 아니다 됐어", "말고 메모장 켜서 써 줘"}) is(go(act, "슬랙", std::string("슬렉 ") + v), "묻기", v);
+            is(go(act, "메모장", "계산기 말고 메모장 열고 써 줘"), "메모장", "말고의 뒤"); is(go(act, "메모장", "계산기 끄고 메모장 켜고 써 줘"), "메모장", "끄고의 뒤");
+            // 여는 말이 부탁이 아닌 꼴과, 이어진 일을 거둔 말
+            for (const char* v : {"켜는 건 됐어", "켤 일 없어 이제", "켜 봤자 소용없어", "켜느니 손으로 할게", "켤 필요가 있을까", "켜기 전에 물어봐", "켜 달라고 하려다 말았어", "켜고 숙제하려고 했는데 졸려", "켜서 풀까 싶다가 그냥 뒀어", "켤까 하다가 관뒀어", "켤 뻔했네", "나중에 켤게", "왜 켜고 있어", "켜고 싶은데 참을래", "켜 줘 아니다 취소", "켜고 들으라는데 싫어", "켜 줘 아 잘못 말했다 메모장", "켤래 물어봤지 응 아니야"})
+                is(go(act, "계산기", std::string("계산기 ") + v), "묻기", v);
+            // 앱이 둘 나오는 말: 여는 말은 바로 앞의 앱에 한 말이다
+            for (const auto& x : std::vector<std::pair<const char*, const char*>>{{"노션", "노션에서 메모장으로 전환해서 써 줘"}, {"노션", "메모장 열고 노션은 꺼 줘"}, {"노션", "노션 그만 띄우고 메모장 켜 줘"}, {"노션", "노션 닫고 메모장 띄워서 써 줘"}, {"노션", "메모장 켜고 적어 줘 노션 말고"}, {"노션", "노션은 놔두고 메모장 켜고 써 줘"}, {"노션", "노션끄고메모장켜고 써 줘"}, {"사진", "가나 사진 말고 계산기 켜고 봐 줘"}}) is(go(act, x.first, x.second), "묻기", x.second);
+            for (const auto& x : std::vector<std::pair<const char*, const char*>>{{"메모장", "노션이랑 메모장 켜고 정리해 줘"}, {"노션", "노션이랑 메모장 켜고 정리해 줘"}, {"메모장", "켜 줘 메모장 빨리"}, {"메모장", "메모장 꺼져 있는데 켜 줘"}, {"메모장", "메모장 말고 필요한 거 없어 메모장 켜 줘"}, {"메모장", "메모장에 새 글 열어서 보여 줘"}}) is(go(act, x.first, x.second), std::string(x.first) == "노션" ? "Notion" : x.first, x.second);
+            // 다른 앱 이름의 한 조각인 이름
+            is(go(act, "가나 뷰어", "가나 뷰어 2 켜고 봐 줘"), "묻기", "이름의 한 조각");
+            // 계속 묻는 것: 여는 말이 없는 말, 자료가 든 호출, 상태를 말하는 말
+            for (const char* v : {"너무 무거워", "켜져 있네", "열려 있어", "실행 중이야", "보여 줘", "켜려고"}) is(go(act, "계산기", std::string("계산기 ") + v), "묻기", v);
+            is(go(act, "계산기", "계산기 켜고 이거 풀어 줘", true), "묻기", "자료가 든 호출");
+            // R7-4: 묻는 까닭
+            const auto why = [&](const std::string& words, const std::string& input, const char* want, bool external = false) { const std::string got = go(act, words, input, external); if (got.rfind(std::string("묻기: ") + want, 0) != 0) std::printf("  까닭 %s → %s\n", input.c_str(), got.c_str()); CHECK(got.rfind(std::string("묻기: ") + want, 0) == 0); };
+            why("계산기", "오늘 심심하다", "먼저 제안한 작업이라"); why("계산기", "계산기 너무 무거워", "먼저 제안한 작업이라"); why("계산기", "계산기 켜져 있네", "먼저 제안한 작업이라"); why("계산기", "심심한데 노래 추천해 줘", "먼저 제안한 작업이라");
+            why("계산기", "계산기 열지 마", "열어 달라는 말인지 확실하지 않아서"); why("사진", "사전 열고 낱말 찾아 줘", "이번 말에 없는 이름이라"); why("계산기", "계산기 보여 줘", "열어 달라는 말인지 확실하지 않아서"); why("계산기", "메모장 켜고 써 줘", "화면·웹 자료가", true); why("계산기", "계산기 켜고 써 줘", "화면·웹 자료가", true);
+        }
+        // #155 라운드 8(사용자 결정 7950903085)
+        const auto many = [](const std::string& x, size_t bytes) { std::string r; while (r.size() + x.size() <= bytes) r += x; return r; };
+        for (const char* act : {"launch", "focus"}) {
+            // R8-1: 빈칸 없는 글, 되풀이되는 글, 긴 글. regex_error 가 나지 않고 판정한다
+            for (const char* x : {"ㅋ", "가나다라", "켜고", "켜는거", "켜고싶", "면", "a"}) { const size_t n = 240;
+                CHECK(!go(act, "계산기", "계산기 켜고" + many(x, n)).empty());
+                CHECK(!go(act, "계산기", many(x, n) + " 계산기 켜고 " + many(x, n) + " 봐 줘").empty());
+            }
+            is(go(act, "계산기", "계산기 켜고" + many("ㅋ", 240) + " 더해 줘"), "계산기", "켜고ㅋㅋㅋ…"); is(go(act, "계산기", "계산기 켜고" + many("가나다라", 3900)), "계산기", "켜고가나다라…");
+            CHECK(!go(act, "계산기", many("누가 계산기 ", 2300) + "켜 줘").empty()); CHECK(!go(act, "계산기", many("켜고싶", 1800) + " 계산기 켜고 봐 줘").empty());
+            is(go(act, "계산기", "계산기 켜고 이거 더해 줘 " + many("어제 만든 표를 보니까 합계가 이상하더라. ", 1000)), "계산기", "보통의 긴 글");
+            is(go(act, "계산기", "계산기 켜고 창 크게 해 줘 " + many("어제 만든 표를 보니까 합계가 이상하더라. ", 1000) + "이것도 더해 줘 아 취소"), "묻기", "긴 글 끝의 거둔 말");
+            // R8-2: "…는지 말해 줘"는 부정이 아니다. "켜지 말…"은 그대로 부정이다
+            for (const char* v : {"켜고 뭐가 보이는지 말해 줘", "켜서 되는지 말해 봐", "열고 몇 개 있는지 말해 줄래", "켜고 누가 있는지 말해 줄래?", "켜고 소리가 나는지 말하고 꺼 줘", "켜 줘 제대로 뜨는지 말해줘"}) is(go(act, "계산기", std::string("계산기 ") + v), "계산기", v);
+            for (const char* v : {"켜지 말고 되는지 말해 줘", "켜지 말아 줘", "켜지 말라고", "켜고 뭐가 보이는지 말하지 마", "안 켜고 되는지 말해 줘"}) is(go(act, "계산기", std::string("계산기 ") + v), "묻기", v);
+            // R8-3: 여는 말과 사이에 다른 부탁이 낀 거둔 말. 다른 일을 취소해 달라는 부탁은 그대로 한다
+            for (const char* v : {"켜고", "열어서", "띄우고", "켠 다음", "켜 줘"}) for (const char* y : {"창 크게 해 줘", "이거 더해 줄래?", "단추 눌러 봐", "새 창 하나 만들어", "소리 줄여"}) for (const char* x : {"아 취소 취소", "취소", "아니다 됐어", "그냥 놔둬", "방금 말한 거 취소해 줘", "필요 없어"}) {
+                const std::string t = std::string("계산기 ") + v + " " + y + " " + x; is(go(act, "계산기", t), "묻기", t);
+            }
+            for (const char* v : {"열고 예약 취소해 줘", "켜고 창 크게 해 줘 그리고 예약 취소해 줘", "켜고 메일 확인하고 알람은 취소해 줘", "켜 줘 별일 아니야", "켜고 노래 틀어 줘 메모장은 안 띄워도 괜찮아", "켜고 창 크게 해 줘 아 취소 아니 계산기 켜 줘"}) is(go(act, "계산기", std::string("계산기 ") + v), "계산기", v);
+            // R8-6(사용자 결정 7952615689): "이따"는 "이따가"와 같다. "이따 켜 줘"와 다른 일을 이따 한다는 말은 그대로 한다
+            for (const char* x : {"이따", "이따가"}) {
+                for (const char* v : {"@ 켤게", "@ 내가 켤게", "켜 줘 @ 할래", "켜 줘 @ 할게", "켜 줘 @ 하자", "켜 줘 됐어 @ 볼게", "켜 줘 고마워 됐어 @ 할게", "켜고 창 크게 해 줘 @ 할래", "열어서 이거 더해 줘 @할게"}) { std::string t = std::string("계산기 ") + v; t.replace(t.find('@'), 1, x); is(go(act, "계산기", t), "묻기", t); }
+                for (const char* v : {"@ 켜 줘", "켜 줘 @ 볼 거야", "켜고 창 크게 해 줘 @ 쓸 거야", "켜 줘 숙제는 @ 할게", "켜 줘 @ 할 일 있어"}) { std::string t = std::string("계산기 ") + v; t.replace(t.find('@'), 1, x); is(go(act, "계산기", t), "계산기", t); }
+            }
+            is(go(act, "계산기", "계산기 켜고 이따금 소리 나는지 봐 줘"), "계산기", "이따금");
+            // R8-3 보완(댓글 7953694609): 청유·다짐·바람·물음으로 끝난 부탁 뒤의 거둔 말, 이름 뒤라도 "아니야"로 시작하는 거둔 말
+            for (const char* v : {"켜고", "켜 줘"}) for (const char* y : {"노래 듣자", "가계부 정리하자", "그림 그리자", "이거 더해 보자", "표 짜자", "가계부 쓸게", "계산해야지", "영상 볼 거야", "문서 고쳐야 돼", "표 만들고 싶어", "창 키울까", "같이 봅시다"}) for (const char* x : {"취소해 줘", "됐어", "아니야 그냥 둬", "필요 없어"}) {
+                const std::string t = std::string("계산기 ") + v + " " + y + " " + x; is(go(act, "계산기", t), "묻기", t);
+            }
+            for (const char* v : {"메일 확인 아니야 그냥 둬", "환율 계산 아니다 됐어", "음악 재생 아냐 취소"}) is(go(act, "계산기", std::string("계산기 켜고 ") + v), "묻기", v);
+            for (const char* n : {"문자", "숫자", "감자", "의자", "관리자", "후보자", "배우자", "참가자", "면접자", "가게", "노래", "거래", "보일러", "컨트롤러", "메일 확인"}) is(go(act, "계산기", std::string("계산기 켜고 ") + n + " 취소해 줘"), "계산기", n);
+            for (const char* v : {"노래 듣자 알람은 필요 없어", "가계부 쓸게 예약 취소해 줘", "메일 봐 줘 별일 아니야 고마워", "메일 봐 줘 급한 거 아니야 괜찮아", "메일 봐 줘 취소 단추 눌러 줘", "메일 봐 줘 안 해도 되는 거 지워 줘", "노래 듣자 취소하는 법 알려 줘"}) is(go(act, "계산기", std::string("계산기 켜고 ") + v), "계산기", v);
+            // R8-4: 여는 말이 없어도 부탁한 말이면 "먼저 제안한 작업"이라고 하지 않는다. 묻는 것은 그대로다
+            for (const char* v : {"디스코드 꺼내 줘", "디스코드 맨 위로 올려 줘 얼른", "디스코드 틀어 줘", "디스코드 좀 보여 줄 수 있어?", "디스코트 틀어 줘"}) for (const char* w : {"디스코드", "Discord"}) is(go(act, w, v), "묻기: 열어 달라는 말인지 확실하지 않아서 승인이 필요해.", v);
+            for (const char* v : {"디스코드 요즘 재미있어", "디스코드 고장 났나 봐", "오늘 심심하다", "노래 틀어 줘"}) is(go(act, "디스코드", v), "묻기: 먼저 제안한 작업이라 승인이 필요해.", v);
+        }
+        // 일부만 같은 이름과 초기화 항목은 새로 부탁으로 보는 꼴에서 묻는다. 전부터 바로 하던 꼴은 그대로다
+        is(go("launch", "다라마", "다라마 켜고 새로 만들어 줘"), "묻기: 말한 이름과 꼭 같은 앱이 아니라서 승인이 필요해.", "일부만"); is(go("launch", "다라마", "다라마 켜 줘"), "다라마 스튜디오 프로", "전부터 하던 것"); is(go("launch", "바사아 초기화", "바사아 초기화 켜고 봐 줘"), "묻기", "초기화");
+        // 다른 동작의 판정은 그대로다: 여는 말이 이어지는 꼴도, 조금 틀린 이름도 묻는다
+        for (const char* s : {"음악 폴더 열고 봐 줘", "음악 폴더 열어서 봐 줘", "음앋 폴더 열어 줘"}) is(go("open.folder", "음악 폴더", s), "묻기: 먼저 제안한 작업이라 승인이 필요해.", s);
     }
     CHECK(names(matchApps("메모장", en)) == "Notepad|");
     CHECK(names(matchApps("notepad", en)) == "Notepad|");

@@ -16,6 +16,7 @@ namespace connection {
 
 namespace fs = std::filesystem;
 constexpr const char* kRecommended = "chatgpt";  // 권장(공통 규칙 8, 2026-12-04 사용자 결정 · Issue #79): ChatGPT(사용자 구독 연결). Ollama Cloud 는 고를 수 있다
+constexpr const char* kTestedModel = "gpt-6-luna";  // 이 앱의 부탁으로 실제로 시험한 ChatGPT 모델(#155 §6). 목록에 있을 때만 권장으로 보인다. 앱이 고르거나 바꾸지 않는다
 constexpr const char* kChooseProvider = "공급자 미선택: 연결 화면(⚙)에서 Ollama Cloud 또는 ChatGPT 를 골라.";
 constexpr const char* kDisconnected = "연결 안 됨: 앱에 저장한 ChatGPT 토큰과 등록 정보를 지웠어. ChatGPT 설정의 연결된 앱(Connected apps)에서 Suzune 연결도 해제해. 다시 쓰려면 ChatGPT 로그인을 눌러.";
 
@@ -170,9 +171,10 @@ private:
         std::vector<std::string> list; chatgpt::Fail f;
         const bool ok = gpt->listModels(list, f);
         std::lock_guard<std::mutex> lk(mu_);
-        if (ok) { models_ = list; note_ = model_.empty() ? "모델을 골라. 목록의 첫 모델(" + list.front() + ")이 권장이야." : note_; }
+        if (ok) { models_ = list; note_ = model_.empty() ? "모델을 골라." + (tested().empty() ? std::string() : " 시험해 본 " + tested() + " 모델이 권장이야.") : note_; }
         else note_ = chatgpt::failText(f);
     }
+    std::string tested() const { return std::find(models_.begin(), models_.end(), kTestedModel) == models_.end() ? std::string() : kTestedModel; }  // 권장할 모델, 목록에 없으면 빈 글(mu_ 를 쥔 채 부른다)
     std::string error(const std::string& text) const { std::lock_guard<std::mutex> lk(mu_); return errorLocked(text); }
     static std::string errorLocked(const std::string& text) { return "{\"ok\":false,\"error\":\"" + jsonEscape(text) + "\"}"; }
     std::string jsonLocked() const {
@@ -193,7 +195,7 @@ private:
         list += "]";
         return std::string("{\"ok\":true,\"provider\":\"") + provider_ + "\",\"recommended\":\"" + kRecommended + "\",\"ollama\":{\"key\":\"" + keyState + "\",\"model\":\"" + kOllamaModel +
                "\"},\"chatgpt\":{\"state\":\"" + gptState + "\",\"model\":\"" + jsonEscape(model_) + "\",\"models\":" + list +
-               ",\"recommendedModel\":\"" + jsonEscape(models_.empty() ? std::string() : models_.front()) + "\"},\"note\":\"" + jsonEscape(note_) + "\"}";
+               ",\"recommendedModel\":\"" + tested() + "\"},\"note\":\"" + jsonEscape(note_) + "\"}";
     }
 
     fs::path settings_;

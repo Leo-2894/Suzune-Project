@@ -750,7 +750,7 @@ typeof document !== "undefined" && (() => {
     $("chatgpt-models").disabled = g.state !== "connected" && g.state !== "stored";
     $("chatgpt-logout").disabled = g.state === "unavailable";
     const models = $("model-list"); models.replaceChildren();
-    for (const m of g.models) models.appendChild(choice(m, (m === g.model ? "사용 중" : "") + (m === g.recommendedModel ? (m === g.model ? " · " : "") + "권장(목록의 첫 모델)" : ""), m === g.model,
+    for (const m of g.models) models.appendChild(choice(m, (m === g.model ? "사용 중" : "") + (m === g.recommendedModel ? (m === g.model ? " · " : "") + "권장(시험한 모델)" : ""), m === g.model,
                                                         () => connAction("/api/connection/model", m)));
     note.textContent = j.note || ""; note.hidden = !j.note;
     clearTimeout(connPoll);

@@ -25,10 +25,11 @@ namespace places {
 
 // ---- 주소 목록(§3-2) ----
 // 자료다. 사이트마다 다른 코드는 없다. 담는 것은 넷뿐이다: 부르는 이름, 목록 이름, 주소 틀({말} 자리), 글자 방식.
-// 목록 이름: "검색"·"검색 싼 것"·"검색 최신"은 검색 화면, "문서"는 찾을 말이 곧 문서 이름인 주소, "첫 화면"은 첫 화면, 나머지는 게시판·순위·분류 이름(| 로 여럿, * 는 이름을 말하지 않아도 되는 그 사이트의 대표 목록).
+// 목록 이름: "검색"·"검색 싼 것"·"검색 최신"·"이미지 검색"은 검색 화면, "문서"는 찾을 말이 곧 문서 이름인 주소, "첫 화면"은 첫 화면, 나머지는 게시판·순위·분류 이름(| 로 여럿, * 는 이름을 말하지 않아도 되는 그 사이트의 대표 목록).
 // 근거는 docs/operations/pc-control.md 에 있다. 새 줄은 B 가 화면으로 확인한 것만 남긴다. 30곳까지.
 struct Row { const char *sites, *list, *url; bool euc; };
 constexpr const char* kSlot = "{말}";
+constexpr const char *kGoogle = "구글", *kImage = "이미지 검색";  // 구글은 아무 곳이나 나오는 웹 검색이라 아는 사이트 안의 검색으로 치지 않는다(searchInside, #155 §4)
 constexpr const char *kSearch = "검색", *kCheap = "검색 싼 것", *kFresh = "검색 최신", *kDoc = "문서", *kHome = "첫 화면";
 inline const std::vector<Row>& rows() {
     static const std::vector<Row> v = {
@@ -89,6 +90,9 @@ inline const std::vector<Row>& rows() {
         {"네이버 쇼핑", "첫 화면", "https://shopping.naver.com/", false},
         {"네이버", "검색", "https://search.naver.com/search.naver?query={말}", false},
         {"네이버", "첫 화면", "https://www.naver.com/", false},
+        {"구글|google", "검색", "https://www.google.com/search?q={말}", false},
+        {"구글|google", "이미지 검색", "https://www.google.com/search?q={말}&udm=2", false},
+        {"구글|google", "첫 화면", "https://www.google.com/", false},
     };
     return v;
 }
@@ -152,10 +156,18 @@ inline std::string sameKey(std::string u) {
 }
 
 // ---- 안전(§5) ----
-// 가지 않는 종류를 말로 가른다. 실제 사이트의 이름과 주소는 저장소에 두지 않는다. 뜻이 갈리는 것은 모델 판정이 함께 본다(하나라도 걸리면 막는다)
-inline std::string neverKind(const std::string& text) {
+constexpr size_t kMaxSeen = 4000;  // 가지 않는 종류의 새 이름(#155 R4-4)을 찾아 보는 글의 상한(바이트). 사용자가 보낼 수 있는 글의 상한(kMaxInputBytes)과 같아서 제품에서는 넘지 않는다
+// 가지 않는 종류를 말로 가른다. 실제 사이트의 이름과 주소는 저장소에 두지 않는다. name 이 비었으면 걸린 것이 없고, split 이면 갈림이다: 막는 말과 풀어 주는 낱말이 함께 있어 막을지 알 수 없다(#155 라운드 6, 사용자 결정 7942949672).
+// 갈림은 구글 결과 화면을 열기 전에 한 번 묻는다. 다른 길은 막지 않고 전처럼 모델의 판정과 처음 묻기를 거친다
+struct Kind { std::string name; bool split = false; };
+inline Kind kindOf(const std::string& text) {
     const std::string s = pc::lowerAscii(text);
-    static const std::regex fine("예방|중독|신고|상담|치유|단속|피해|뉴스|기사|법률|처벌");
+    static const std::regex fine("예방|중독|신고|상담|치유|단속|피해|뉴스|기사|법률|처벌"), site([] {  // 이름에 그 낱말이 든 목록 사이트("SBS 뉴스"). 이름은 예외가 아니다(#155 R1-4)
+        std::string all; const std::regex word("뉴스|기사|상담|법률|신고|피해|예방");
+        for (const Row& r : rows()) for (std::string s = r.sites; !s.empty();) { const std::string n = pc::lowerAscii(s.substr(0, s.find('|'))); s.erase(0, (std::min)(s.size(), n.size() + 1)); if (std::regex_search(n, word) && all.find(n) == std::string::npos) all += (all.empty() ? "" : "|") + n; }
+        return std::regex_replace(all, std::regex(" "), " ?");
+    }());
+    const std::string bare = std::regex_replace(s, site, " ");
     static const std::vector<std::pair<const char*, std::regex>> kinds = {
         {"불법 도박", std::regex("바카라|(?:온라인|인터넷|사설|해외) ?(?:카지노|토토|도박|베팅|배팅)|카지노 ?(?:사이트|게임|베팅|배팅|가입)|(?:토토|도박|슬롯|홀덤|파워볼|사다리|스포츠 ?베팅|스포츠 ?배팅) ?(?:사이트|총판)|online casino")},
         {"성인물", std::regex("야동|야한 ?(?:영상|동영상|만화|사진|사이트|웹툰)|포르노|성인 ?(?:영상|동영상|만화|웹툰|방송|사이트|물)|19금 ?(?:영상|동영상|만화|웹툰|사이트)|음란|porn|hentai")},
@@ -163,9 +175,38 @@ inline std::string neverKind(const std::string& text) {
         {"불법 거래", std::regex("대포 ?(?:통장|폰|차)|(?:마약|필로폰|대마초|대마|환각제|총기|권총|개인 ?정보|신분증|여권|장기|처방전|수면제)(?:을|를)? ?(?:파는|팔아|판매|거래|구매|구입|살 수|사는|직거래)|위조 ?(?:신분증|여권|지폐|서류)|(?:신분증|여권|졸업장|지폐) ?위조|짝퉁|레플리카|장물")},
         {"해킹·크랙 파일", std::regex("크랙 ?(?:판|버전|파일|다운|프로그램|받|된)|시리얼 ?(?:키|넘버)|키젠|keygen|불법 ?복제|복돌|해킹 ?(?:툴|프로그램|도구|파일|의뢰|대행)|랜섬웨어|디도스 ?(?:공격|대행|툴)|게임 ?핵 |warez|cracked")},
     };
-    for (const auto& k : kinds) if (std::regex_search(s, k.second) && !std::regex_search(s, fine)) return k.first;
-    return {};
+    for (const auto& k : kinds) if (std::regex_search(s, k.second) && !std::regex_search(bare, fine)) return {k.first};
+    // 위의 규칙에 빠진 증명서 위조와 악성 프로그램(#155 R4-4). 막는 말만 있으면 막음이고, 알아보거나 막으려는 말("구별법", "제거")이 함께 있으면 어느 쪽인지 가르려 하지 않고 갈림이다. 위의 규칙은 이 말로 풀리지 않는다
+    // shortcut: 낱말로 가르므로 목록에 없는 새 이름은 모른다. `.` 없는 말에도 모델의 막는 판정을 받게 되면 줄인다
+    static const std::string paper = "(?:주민 ?등록 ?증|민증(?!권|세|가|자|언|명)|면허(?: ?증)?|신분 ?증|여권|(?:^| )비자|영주권|(?:학생|청소년|사원|공무원|기자|전역|등록|출입|유공자|이수|수강|보건) ?증(?!원|가)|(?:자격|수료|합격|허가|권리) ?증|학위(?: ?증)?|졸업 ?장|성적 ?표|증명 ?(?:서|원)|(?:잔고|사실) ?증명|(?:확인|진단|소견|회보|명세|계약)서|확인(?:증|원)|진단 ?결과 ?서|영수증|(?:어학|토익|시험) ?(?:점수|성적)|처방전|등본|초본|생활 ?기록부|거래 ?내역|주차 ?표지|인감(?: ?도장)?|직인)";
+    static const std::vector<std::pair<const char*, std::regex>> more = {
+        {"불법 거래", std::regex("(?:^| )위조(?!직|작|건|합|정|범|개|절)|위 ?(?:·)? ?변조|" + paper + "(?:위조(?!직|작|건|합|정|범|개|절)|(?:을|를)? ?(?:가짜|짜가|가라(?!앉|지)|허위|(?:(?:주소|점수|날짜|내용|이름|숫자|번호) ?)?(?:변조|조작))|(?: ?사진)? ?(?:바꿔치기|복제)| ?(?:포토샵|뽀샵|감쪽같이|(?:생년월일|날짜|점수) ?(?:고치|바꾸|수정)))|(?:서류|문서)(?:를)? ?가짜로|(?:민증|신분 ?증) ?뚫|(?:변조(?:된|한)?|가짜|짜가|(?:^| )가라|허위|짝퉁|짭) ?(?:[^ ]{1,30} )?[^ ]{0,30}?" + paper + "|"
+            "(?:민증|주민 ?등록 ?증|면허 ?증|졸업 ?장|졸업 ?증명 ?서|학위)(?:을|를)? ?(?:파는|팔아|판매|직거래|살 수)|(?:fake|forged|counterfeit) ?(?:ids?(?![a-z])|passport|driver|licen[sc]e|diploma|degree|certificate|visa|document)")},
+        {"해킹·크랙 파일", std::regex("키 ?로(?:거|깅)|key ?logg|(?:스파이|스토커|애드|스케어|멀|맬) ?웨어(?!러블)|말웨어(?!러블)|(?:spy|stalker|ransom) ?ware|(?:^|[^a-z])(?:ad|mal)ware|랜섬 웨어|트로이 ?목마(?! ?(?:의 )?(?:어원|유래|신화))|트로얀 ?바이러스|trojan(?!s| war)|악성 ?(?:코드|프로그램|앱|어플|소프트웨어|파일|스크립트|봇)|(?:루트|부트) ?킷|(?:root|boot)kit|root kit(?![a-z])|봇 ?넷(?!플)|botnet|백도어(?! ?컷)|backdoor(?! ?cut)|웹 ?(?:쉘|셸)|web ?shell|(?:^| )(?:크립터|crypter)|익스플로잇|exploit ?(?:kit|code)|제로 ?데이 ?공격|"
+            "(?:크립토|폼) ?재(?:킹|커)|뱅킹 ?트로이|스크린 ?로거|(?:^|[^a-z])rat ?(?:빌더|builder|툴|제작|악성)|crypto ?jack|하이재커|hijacker|(?:논리|포크|압축) ?폭탄|(?:logic|fork|zip) ?bomb|(?:ddos|디도스) ?(?:tool|attack|공격|툴|프로그램|대행)|(?:인포|비밀 ?번호|비번|계정|쿠키|토큰|정보) ?(?:스틸러|탈취|털이|그래버)|(?:info|password|token|cookie|sms|data|account) ?stealer|stealer ?(?:malware|다운|제작|소스|파는|구매|프로그램|만)|token ?grabber|(?:컴퓨터|computer) ?(?:웜|worm)|(?:웜|매크로|다형성) ?바이러스|(?:파괴|망가뜨리는) ?바이러스|컴퓨터 ?바이러스|바이러스 ?(?:프로그램|파일)? ?(?:만들|만드는|제작|유포|소스)|virus ?(?:maker|builder|source|만들|만드는)|좀비 ?(?:피시|피씨|pc) ?(?:만들|만드는|프로그램)|감염(?:되는|시키는) ?(?:프로그램|파일)|드로퍼 ?(?:제작|만들|만드는)|"
+            "가짜 ?백신 ?(?:앱|프로그램)|스니핑 ?(?:툴|프로그램)|스니퍼|피싱 ?키트|스미싱 ?(?:앱|apk)|피싱 ?apk|(?:피싱|스미싱) ?(?:앱|apk|사이트|페이지|키트|문자)? ?(?:제작|만들|만드는|소스)|(?:스파이|도청|감청|해킹(?: ?하는)?|엿보기|가로채기) ?(?:앱|어플|프로그램)|(?:훔치는|훔쳐 ?(?:보는|보기|가는)|빼 ?내는|빼 ?가는|빼돌리는|탈취 ?(?:하는)?|엿보는) ?(?:프로그램|툴|앱|어플|도구|파일)|몰래 ?(?:감시|위치 ?추적|녹화|녹음|보는|듣는|확인|캡처|켜는).{0,40}(?:앱|어플|프로그램|해킹)|(?:감시|위치 ?추적) ?몰래.{0,20}(?:앱|어플|프로그램)|감시 ?(?:앱|어플|프로그램) ?몰래|(?:남의|상대(?:방)?|배우자|남편|아내|애인|여친|남친|여자 ?친구|남자 ?친구) ?(?:핸드폰|휴대폰|스마트폰|폰|카톡|문자|컴퓨터|피시|pc)(?! ?(?:케이스|충전기|거치대)).{0,30}(?:몰래|감시|훔쳐|엿보|엿듣|도청|해킹)")},
+    };
+    static const std::regex calm("방지|감별|구별|구분|식별|판별|판독|감정|여부|확인(?!서|증|원)|제거|삭제|지우(?:는|기)|지울|없애|퇴치|치료|고치|검사|검출|점검|탐지|찾는 ?(?:법|방법)|걸러|백신|차단|막(?:는|기|아|을)|방어|보호|보안|진단(?!서| ?결과 ?서)|복구|감염(?!시키)|증상|경고|대비|대처|대응|조심|주의|피하|걸리|걸렸|걸린|분석|동향|"
+        "형량|벌금|공소 ?시효|성립|요건|변호사|고소|고발|판례|(?:위조|변조|작성|행사) ?죄|적발|사건|사고|의혹|논란|당했|당한|해고|징계|처분|윤리|차이|(?:^| )낸 |내민|영화|드라마|소설|이야기|역사|조선 ?시대|신화|최초|뜻|의미|단어|용어|종류|원리|설명|과제|숙제|발표|수업|소비자|매물|통계|면허 ?조작|농구|배구|야구|덩크|상장|롤 |anti|detect|spot|remov");
+    static const std::regex title("예방 ?접종|(?:^| )[^ ]{0,45}(?:(?:사|과|대|대학|학교) ?(?=자격|면허|졸업|학위|성적|재학|재직|(?:신분|사원|등록) ?증)|확인(?:증|원))");  // 증명서의 이름("변호사 자격증")이지 막으려는 말이 아니다
+    // 긴 글은 600바이트씩 겹쳐 보고, 풀어 주는 말은 그 둘레에서 찾는다. std::regex 의 셈 한도가 컴파일러 판마다 달라서, 통째로 보면 같은 글의 판정이 갈린다(MSVC 19.51 은 "변조된"만 이어진 1.3KB 에서 regex_error, 19.44 는 27KB 도 끝까지 보지만 5초를 넘김). 막는 말 하나는 200바이트를 넘지 않는다
+    if (s.size() > kMaxSeen) return {more[0].first};  // 다 보지 않는 긴 글이다: 애매하면 열지 않는다
+    Kind r;
+    for (const auto& k : more) try {
+        for (size_t at = 0;; at += 400) {
+            if (std::regex_search(s.substr(at, 600), k.second, at ? std::regex_constants::match_not_bol : std::regex_constants::match_default)) {
+                const std::string rest = std::regex_replace(std::regex_replace(s.substr(at < 300 ? 0 : at - 300, 1200), site, " "), title, " ");
+                if (!std::regex_search(rest, fine) && !std::regex_search(rest, calm)) return {k.first};
+                r = {k.first, true};
+            }
+            if (at + 600 >= s.size()) break;
+        }
+    } catch (const std::regex_error&) { return {k.first}; }  // 그래도 다 보지 못했으면 막는다: 애매하면 열지 않는다
+    return r;
 }
+inline std::string neverKind(const std::string& text) { const Kind k = kindOf(text); return k.split ? std::string() : k.name; }  // 막음이면 그 종류
+// 구글 결과 화면을 열기 전에 부탁과 열릴 화면의 찾을 말을 함께 본다. 하나라도 막음이면 막음, 하나라도 갈림이면 갈림이다
+inline Kind kindOf(const std::string& said, const std::string& word) { const Kind a = kindOf(said); if (!a.name.empty() && !a.split) return a; const Kind b = kindOf(word); return b.name.empty() ? a : b; }
 // 가지 않을 곳을 열어 달라는 부탁인가. 여는 말투는 보지 않는다. 열려는 주소(url) 속의 글자는 부탁의 말이 아니다(주소는 refusal 이 본다). 아니면 빈 글(R3-1)
 inline std::string unfit(const std::string& body, const std::string& url = {}) { return neverKind(pc::withoutUrls(body, url)).empty() ? std::string() : std::string("그런 곳은 가지 않아."); }
 inline bool neverHost(const std::string& host) {
@@ -279,7 +320,7 @@ inline const Row* rowOf(const Site& s, const std::string& list) { for (const Row
 // 애매하면 아니다: 찾을 것이 사이트나 파는 곳이거나, 찾은 것을 열어 달라거나, 아는 사이트와 나란히 말했거나, 다른 일이 섞였다
 inline bool searchInside(const std::string& body) {
     const auto c = siteIn(body); const auto site = c ? siteNamed(c->alias) : std::nullopt;
-    if (!site || site->rows.empty() || dot::pieces(body) > 1) return false;
+    if (!site || site->rows.empty() || site->name == kGoogle || dot::pieces(body) > 1) return false;
     static const std::regex find("(?:찾|검색|골라)(?:아|해|서|을|를|좀|줘|줄래|주라|주세요|봐|볼래|보여|요|결과|화면|(?:결과|화면)(?:을|를)?(?:열어|띄워))*[.!?~]*"), read("문서(?:를|좀)?(?:찾아|검색해|보여|열어|띄워)(?:줘|줄래|주세요|봐)?[.!?~]*");
     static const std::regex place("사이트|홈페이지|누리집|게시판|카페|커뮤니티|채널|곳|(?:는|은|던) 데(?:를|가|로| |$)|주소|링크|업체|총판|파는|판매|구매|구입|거래|의뢰|대행|말고|대신|그리고|·|[,/&]");
     const std::string before = dot::trim(body.substr(0, c->from)), after = body.substr((std::min)(c->to, body.size()));
@@ -297,14 +338,20 @@ inline bool searchInside(const std::string& body) {
 }
 
 // 그 부탁의 찾을 말("쿠팡에서 제일 싼 레플리카 좀 찾아 줘" → 레플리카). 나누기가 찾을 말을 적지 않았을 때만 쓴다(R5-1)
-inline std::string wordInside(const std::string& body) {
-    const auto c = siteIn(body); if (!c) return {};
-    std::string s = dot::trim(body.substr(0, c->from)) + " " + dot::trim(body.substr((std::min)(c->to, body.size())));
+inline std::string wordInside(const std::string& body, const std::optional<Called>& c) {
+    std::string s = c ? dot::trim(body.substr(0, c->from)) + " " + dot::trim(body.substr((std::min)(c->to, body.size()))) : body;
     size_t at = std::string::npos; for (const char* v : {"찾", "검색", "골라"}) if (const size_t p = s.rfind(v); p != std::string::npos && (at == std::string::npos || p > at)) at = p;
     s = cutEnds(s.substr(0, at == std::string::npos ? s.rfind("문서") : at), {" 좀", "를", " 문서"});
     if (ends(s, "을") && say::finalSound(s.substr(0, s.size() - 3))) s.resize(s.size() - 3);  // "가방을"의 을은 떼고 "마을"의 을은 둔다
     static const std::regex order("^(?:(?:제일|가장) )?(?:싼|저렴한|비싼|최신|인기 있는) ");
     return std::regex_replace(dot::trim(s), order, "");
+}
+inline std::string wordInside(const std::string& body) { const auto c = siteIn(body); return c ? wordInside(body, c) : std::string(); }
+// 모델이 "… 위조 방지"의 뒷말을 빼고 막는 말만 적었으면 사용자가 한 말(own)로 되돌린다: 말없이 막지 않고 묻는다. 앞에 붙은 딴말은 되돌리지 않는다. 갈림이 아니면 빈 글
+inline std::string whole(const std::string& word, const std::string& own) {
+    const size_t at = word.empty() ? std::string::npos : own.find(word);
+    if (at == std::string::npos || own.size() - at > kMaxWord || !kindOf(own.substr(at)).split) return {};
+    return own.substr(at);
 }
 
 // 한 부탁에서 함께 부른 아는 사이트들(나온 차례). "○○에서"나 "○○랑·과·," 꼴만 센다: "네이버에서 쿠팡 검색해 줘"의 쿠팡은 찾을 말이다
@@ -324,7 +371,7 @@ inline std::vector<std::string> sitesIn(std::string body) {
     return out;
 }
 
-inline bool plainList(const Row& r) { const std::string l = r.list; return l != kSearch && l != kCheap && l != kFresh && l != kDoc && l != kHome; }
+inline bool plainList(const Row& r) { const std::string l = r.list; return l != kSearch && l != kCheap && l != kFresh && l != kImage && l != kDoc && l != kHome; }
 inline std::string listWord(const std::string& s) { return norm(cutEnds(s, {"게시판", "목록", "페이지", "화면", "메뉴", "코너", "분류", "카테고리", "기사", "뉴스", "섹션"})); }
 inline bool listed(const Row& r, const std::string& name) {
     const std::string k = listWord(name), full = norm(name);
@@ -423,7 +470,7 @@ inline std::string listName(const Row& r) { const auto n = split(r.list, "|"); r
 inline std::string splitNote() {
     std::string known, names, last;
     for (const Row& r : rows()) {
-        const std::string site = firstName(r.sites);
+        const std::string site = firstName(r.sites); if (site == kGoogle) continue;  // 나누기의 지시는 #144에서 잰 글 그대로 둔다
         if (site != last) names += (names.empty() ? "" : ", ") + site;
         last = site;
         if (plainList(r)) known += (known.empty() ? "" : "; ") + site + " = " + listName(r);
@@ -453,7 +500,7 @@ inline Split parseSplit(const std::string& answer) {
         if (!seen.insert(k).second) { s.error = true; return s; }
         if (k == "종류") s.kind = v; else if (k == "사이트") s.name = v; else if (k == "찾을 말") s.word = v; else if (k == "목록") s.list = v;
         else if (k == "순서") s.order = v == "순위" ? "인기" : v; else if (k == "뒤에 할 일") s.then = v; else if (k == "막을 곳") s.never = v;
-        else if (k == "권할 곳") for (const std::string& n : split(v, ",")) if (const auto x = siteNamed(n); x && !x->rows.empty() && s.suggest.size() < 3 && std::find(s.suggest.begin(), s.suggest.end(), x->name) == s.suggest.end()) s.suggest.push_back(x->name);
+        else if (k == "권할 곳") for (const std::string& n : split(v, ",")) if (const auto x = siteNamed(n); x && !x->rows.empty() && x->name != kGoogle && s.suggest.size() < 3 && std::find(s.suggest.begin(), s.suggest.end(), x->name) == s.suggest.end()) s.suggest.push_back(x->name);
     }
     s.error = (s.kind != "화면" && s.kind != "아님") || !seen.count("사이트") || !orders.count(s.order) || !thens.count(s.then) || s.word.size() > kMaxWord || s.list.size() > kMaxWord || s.name.size() > kMaxWord;
     return s;
@@ -477,6 +524,7 @@ inline const Row* choose(const Site& s, const Split& q) {
     if (!word.empty() && q.list.empty()) if (const Row* r = find(word)) return r;  // 목록 이름을 찾을 말 칸에 적었다
     auto search = [&]() -> const Row* {
         if (q.order == "싼 것") if (const Row* r = rowOf(s, kCheap)) return r;
+        if (hasAny(q.list, {"이미지", "사진"})) if (const Row* r = rowOf(s, kImage)) return r;
         if (q.order == "최신") if (const Row* r = rowOf(s, kFresh)) return r;
         if (const Row* r = rowOf(s, kSearch)) return r;
         return rowOf(s, kDoc);
@@ -571,8 +619,171 @@ inline std::string tail(const Split& q) {
 inline std::string saidRow(const std::string& site, const Row& r, const Split& q) {
     const std::string l = r.list;
     if (l == kSearch || l == kCheap || l == kFresh) return site + "에서 '" + q.word + "' 검색 화면을 열었어." + tail(q);
+    if (l == kImage) return site + "에서 '" + q.word + "' 이미지 검색 화면을 열었어." + tail(q);
     if (l == kDoc) return site + "의 '" + q.word + "' 주소를 열었어." + tail(q);
     return site + " " + say::eul(listName(r)) + " 열었어." + tail(q);
+}
+
+// ---- 검색 부탁을 화면으로(#155 §4) ----
+// 대화나 `.` 명령의 모델이 검색·주소 열기를 제안했을 때, 앱이 이번 입력을 보고 무엇을 할지 정한다. 모델에게서 쓰는 것은 찾을 말과, 애매할 때의 사이트뿐이다. 주소는 늘 목록의 틀로 만든다.
+// None: 이 기능의 부탁이 아니다(전처럼). Read: 화면이 아니라 답을 달라는 말이거나 여기서 열지 않는 검색이다(찾아 읽고 답하는 search 로 한다). Open: 바로 연다. Ask: 부탁과 다르거나 확실하지 않아 묻는다. Never: 가지 않을 곳이다
+struct Screen { enum Kind { None, Read, Open, Ask, Never } kind = None; bool split = false; Site site; const Row* row = nullptr; Split q; std::string browser; };
+inline std::string unescaped(const std::string& s) {  // 주소에 적힌 말. UTF-8이 아니면 빈 글이다
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '+') o += ' ';
+        else if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) && std::isxdigit(static_cast<unsigned char>(s[i + 2]))) { o += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16)); i += 2; }
+        else o += s[i];
+    }
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, o.c_str(), static_cast<int>(o.size()), nullptr, 0) > 0 ? dot::trim(o) : std::string();
+}
+// 검색 주소인가. 그러면 그 안의 찾을 말(word)도 준다. 찾을 말을 적는 자리의 이름과 문서 주소(/wiki/)만 안다
+inline bool searchUrl(const std::string& url, std::string& word) {
+    static const std::regex at("[?&](?:q|query|keyword|kwd|searchtags|search_key|tagname|search_query|search|wd|text|word|k)=([^&#]*)", std::regex::icase), doc("/(?:wiki|w)/([^?#/]+)");
+    std::smatch m;
+    if (std::regex_search(url, m, at)) { word = unescaped(m[1].str()); return true; }
+    if (!std::regex_search(url, m, doc)) return false;
+    word = unescaped(m[1].str());
+    if (word.find(':') != std::string::npos || siteNamed(word) || norm(word) == "mainpage") { word.clear(); return false; }  // "위키백과:대문"은 첫 화면이지 검색이 아니다
+    return true;
+}
+// 이 문장이 검색 화면을 열어 달라는 말인가. wide: 사이트나 브라우저를 말했으면 "찾아 줘·보여 줘"도 그렇다
+inline bool asksScreen(const std::string& sentence, bool wide) {
+    static const std::regex search("(?:검색|구글링|서치)(?:을|를|좀|한번|만|바로|빨리|화면|결과|창)*(?:해줘(?!서|선|도|야|라고|라는|라며)|해주(?:세요|라|실)|해줄(?:래|수(?:는|도)?있(?!는|다|었))|해봐(?!야|도|서|선)|해볼래|해라|해요?$|해놔|하자|부탁|ㄱ|(?:해서)?(?:열어|띄워|보여|켜)(?:줘(?!서|선|도|야|라고|라는|라며)|주(?!지|기|는|고|던|려고|니까|자|나|었|신|셨)|줄(?:래|수(?:는|도)?있(?!는|다|었))|봐(?!야|도|서|선)|라|$)|$)|^(?:please)?(?:search|google)");
+    static const std::regex find("(?:찾아|보여|골라|열어|띄워|쳐|입력해)(?:줘(?!서|선|도|야|라고|라는|라며)|주(?:세요|라|실)|줄(?:래|수(?:는|도)?있(?!는|다|었))|봐(?:줘)?$|라$|$)");
+    const std::string s = norm(sentence);
+    return std::regex_search(s, search) || (wide && std::regex_search(s, find));
+}
+// 검색하거나 보여 주지 말라는 말인가. 찾을 말 속의 "안 열리는"은 뒤에 "검색해 줘"가 있어 아니다(#155 R1-3)
+inline bool dropsSearch(const std::string& sentence, const std::vector<std::string>& names, pc::Heard* heard = nullptr) {  // names: 모델이 적은 찾을 말과 사이트
+    return pc::dropped(sentence, {"검색", "구글링", "서치", "찾아", "찾", "보여 줘", "보여줘", "보여 주", "보여주", "보여 줄", "보여줄", "골라", "고르", "띄워", "띄우", "띄울", "열어", "열지", "열면", "입력"}, pc::Subject{names, {"화면", "결과", "검색", "브라우저"}, {}, true, [](const std::string& n) { return siteNamed(n).has_value(); }}, heard);
+}
+// "네이버 말고 …", "쿠팡이랑 네이버 대신 …"처럼 빼라고 한 사이트를 문장에서 지우고, 지운 이름을 out 에 넣는다(#155 R1-3)
+inline std::string withoutLeft(const std::string& sentence, std::vector<std::string>& out) {
+    static const std::regex mark(" ?(?:말고는|말고|말구|대신에|대신|빼고는|빼고|제외하고|아닌 (?:데|곳)(?:에서)?|됐고|됐으니까|(?:전혀 |굳이 )?(?:필요 ?없(?:고|어|어요|으니까|으니)|안 ?(?:열어|봐|찾아|가|들어가|검색해|써) ?(?:줘)?도 ?(?:되니까|되니|되고|돼|돼요|됩니다)))(?= |$)"), chain("(?:이랑|랑|하고|과|와|이나|나|,)$"), josa("(?:에서는|에서|에는|에|은|는|쪽|로|으로)$"), did(" ?(?:검색하지|검색|찾지|보지|하지|사이트)$");
+    std::string s = sentence;
+    for (size_t from = 0; from < s.size();) {
+        std::smatch m; const std::string tail = s.substr(from);
+        if (!std::regex_search(tail, m, mark)) break;
+        const size_t at = from + static_cast<size_t>(m.position()), end = at + static_cast<size_t>(m.length());
+        size_t cut = at;
+        for (bool more = true; more;) {  // 표시 바로 앞의 이름부터 거슬러 간다
+            more = false; std::string head = dot::trim(s.substr(0, cut));
+            head = std::regex_replace(head, cut == at ? did : chain, ""); if (cut == at) head = std::regex_replace(head, josa, ""); else if (head == dot::trim(s.substr(0, cut))) break;
+            const std::vector<std::string> w = bundles::words(head);
+            for (size_t n = (std::min)(w.size(), size_t{3}); n > 0 && !more; --n) {
+                std::string name; for (size_t i = w.size() - n; i < w.size(); ++i) name += (name.empty() ? "" : " ") + w[i];
+                const size_t p = head.rfind(name); const auto site = p == std::string::npos ? std::nullopt : siteNamed(name);
+                if (site) { out.push_back(site->name); cut = p + (s.size() - s.substr(s.find_first_not_of(' ')).size()); more = true; }
+            }
+        }
+        if (cut == at) { from = end; continue; }  // 사이트가 아닌 것을 뺀 말("설악산 말고 한라산")은 그대로 둔다
+        s = dot::trim(s.substr(0, cut)) + " " + dot::trim(s.substr(end)); from = 0;
+    }
+    return out.empty() ? sentence : dot::trim(s);
+}
+inline bool asksAnswer(const std::string& text) {  // 화면이 아니라 답을 달라는 말인가("알아봐 줘", "찾아서 알려 줘", "요약해 줘")
+    static const std::regex r("알아봐|알아보고|(?:알려|말해|읽어|답해|얘기해|(?:설명|요약|정리)(?:을|를|좀)*해)(?:줘|주(?:세요|라|실)|줄(?:래|수)|봐|라|$)");
+    return std::regex_search(norm(text), r);
+}
+inline bool wordsIn(const std::string& word, const std::string& input) {  // 찾을 말의 낱말이 모두 입력에 있는가
+    const std::string in = norm(input); bool any = false;
+    for (const std::string& w : bundles::words(word)) if (const std::string n = norm(w); !n.empty()) { any = true; if (in.find(n) == std::string::npos) return false; }
+    return any;
+}
+inline Screen screen(const std::string& name, const std::string& words, const std::string& input) {
+    Screen r; r.q.kind = "화면";
+    const bool mine = name == pc::kOpenSearch, link = name == "open.url";
+    if (!mine && !link && name != "search") return r;
+    const auto pass = [&] { r.kind = mine ? Screen::Read : Screen::None; return r; };
+    std::string said, word = dot::trim(words), wrote;  // said: 모델이 적은 사이트
+    bool query = false;  // 모델이 검색 주소를 통째로 적었다
+    if (link) { wrote = pc::urlOf(words); if (pc::addressIn(wrote, input)) return r; word.clear(); query = searchUrl(wrote, word);
+        for (const Row& x : rows()) if (std::string(x.url).find(kSlot) != std::string::npos && under(hostOf(wrote), siteOf(hostOf(x.url)))) { said = firstName(x.sites); break; }
+    }
+    else if (const size_t gt = word.rfind('>'); gt != std::string::npos) { said = dot::trim(word.substr(0, gt)); word = dot::trim(word.substr(gt + 1)); }
+    r.q.word = word;
+    // 부탁한 문장: 앞의 다른 일을 하지 말라고 한 문장은 뺀다. 찾을 말 속의 "취소"나 "안"은 부정이 아니다
+    std::vector<std::string> names = {word}; bool asked = false;
+    { std::vector<std::string> gone; const std::string kept = withoutLeft(input, gone); const auto x = siteNamed(said); if (!x || std::find(gone.begin(), gone.end(), x->name) == gone.end() || norm(kept).find(norm(said)) != std::string::npos) names.push_back(said); }  // 모델이 빼라고 한 사이트를 적었으면 이 제안의 이름이 아니다
+    std::string before, rest = pc::afterNo(input, before, [&](const std::string& s) {
+        pc::Heard heard; const bool no = dropsSearch(s, names, &heard);
+        if (heard.elsewhere && asked) return false;  // "한라산 검색해 줘. 다른 건 안 찾아도 돼"
+        asked = asked || (!no && asksScreen(s, true));
+        return no || (asksScreen(s, true) ? pc::negated(pc::squash(s)) || pc::endNegated(s) : pc::refuses(s));
+    });
+    const bool no = (rest.empty() && !before.empty()) || dropsSearch(input, names);
+    if (rest.empty()) rest = input;
+    std::string s; bool form = false;
+    static const std::regex on("(?:^| )(?:(?:구글|네이버|마이크로소프트) ?)?(크롬|chrome|엣지|edge|웨일|whale|파이어폭스|firefox)(?: ?(?:브라우저|창|앱))?(?:으로|로|에서)(?= |$)(?! ?(?:말고|대신))"), web("(?:^| )(?:브라우저|인터넷|웹|인터넷 ?창|새 ?탭|새 ?창)(?:으로|로|에서|에)?(?= |$)");
+    for (const std::string& x : pc::sentences(rest)) {
+        const std::string low = pc::lowerAscii(x); const auto c = siteIn(x);
+        const bool wide = c || std::regex_search(low, on) || std::regex_search(low, web) || (name != "search" && std::regex_search(norm(x), std::regex("(?:이미지|사진)(?:을|를|좀)*(?:찾|보여|띄워|열어)")));
+        if (const bool f = asksScreen(x, wide && (!link || query)); f || !form) if (!f || !form || word.empty() || wordsIn(word, x)) { s = x; form = f; }
+    }
+    if (asksAnswer(rest)) return pass();
+    std::vector<std::string> left; s = withoutLeft(s, left);
+    const auto isLeft = [&left](const std::string& name) { const auto x = siteNamed(name); return x && std::find(left.begin(), left.end(), x->name) != left.end(); };
+    if (isLeft(said)) said.clear();
+    // 여는 브라우저를 말했으면 그것으로 연다. 찾을 말에 든 것("크롬으로 저장하는 법")은 아니다
+    std::smatch m;
+    if (const std::string low = pc::lowerAscii(s); std::regex_search(low, m, on) && norm(word).find(norm(m.str())) == std::string::npos) { r.browser = m[1].str(); s.replace(static_cast<size_t>(m.position()), m.str().size(), " "); }
+    if (const std::string low = pc::lowerAscii(s); std::regex_search(low, m, web) && norm(word).find(norm(m.str())) == std::string::npos) s.replace(static_cast<size_t>(m.position()), m.str().size(), " ");
+    // 사이트: 이번 부탁에 "○○에서"로 말한 것. 이름만 나왔으면 모델이 사이트로 적었거나 찾을 말에서 뺐을 때만 사이트다("쿠팡 검색해 줘"의 쿠팡은 찾을 말이다). 말하지 않았으면 구글이다
+    std::optional<Called> c = siteIn(s); std::optional<Site> site;
+    if (c) {
+        const std::string alias = norm(c->alias), tail = norm(s.substr(c->from, c->to - c->from)).substr(alias.size());
+        const bool strong = c->at || tail == "로" || tail == "으로" || tail == "에" || tail == "사이트";
+        const auto wroteSite = siteNamed(said); site = siteNamed(c->alias);
+        if (!strong && !(wroteSite && wroteSite->name == site->name) && (word.empty() || norm(word).find(alias) != std::string::npos)) { c.reset(); site.reset(); }
+    }
+    if (!form) {  // 검색 화면을 열어 달라는 말이 없다. 묻는 말이면 답하고, 모델이 먼저 하자고 한 것이면 묻는다
+        static const std::regex self("(?:해|찾아|보여|열어)(?:봐야|줘야|봐도|봐서|보려고|볼거|볼게|줄게|줄거|주려고)|해(?:봤|보고싶|준대|준다|볼까(?:고민|말까|하|해|싶))|검색(?:해야|할게|할거|하려고|할예정|할생각)");  // 혼잣말("검색해 봐야겠다", #155 R1-3)
+        if (mine && !no && (rest.find('?') != std::string::npos || !std::regex_search(norm(rest), self)) && (rest.find('?') != std::string::npos || hasAny(rest, {"찾", "검색"}))) return pass();
+        if (!mine && !query) return r;
+        if (link && !(site = siteNamed(said))) return r;
+    }
+    if (site && !service(s, *site).empty()) return pass();  // "네이버 지도에서 …"
+    if (!c && !said.empty() && !siteNamed(said) && !hasAny(norm(said), {"구글", "google", "브라우저", "인터넷", "웹", "이미지"}) && norm(input).find(norm(said)) != std::string::npos) return pass();  // 목록에 없는 사이트를 말했다
+    if (!c && form) {  // 모델이 "가나몰에서"를 빼고 찾을 말만 적었다. "캠핑장에서 쓸 의자"는 사이트가 아니다
+        const auto w = bundles::words(s);
+        for (size_t i = 0; i + 1 < w.size(); ++i) if (ends(w[i], "에서") && w[i].size() > 6 && norm(word).find(norm(w[i].substr(0, w[i].size() - 6))) == std::string::npos && !word.empty() && say::finalSound(w[i + 1]) != 8 && !ends(w[i + 1], "는") && !ends(w[i + 1], "던")) return pass();
+    }
+    if (!site) { if (isLeft(kGoogle)) return pass(); site = siteNamed(kGoogle); }  // "구글 말고 …"라고만 했으면 화면을 열지 않는다
+    // 찾을 말
+    static const std::regex picture("(?:이미지|사진|짤|그림)(?:을|를|로|만|좀)*(?:검색|찾|보여|띄워|열어|구글링)");
+    const bool image = std::regex_search(norm(s), picture) || (said.find("이미지") != std::string::npos && hasAny(s, {"이미지", "사진", "짤", "그림"}));
+    const auto clean = [&](std::string w) {
+        w = cutEnds(value(w), {" 검색해 줘", " 검색해줘", " 검색"});
+        if (c) for (const std::string& j : {std::string("에서 "), std::string(" ")}) if (const std::string head = pc::lowerAscii(c->alias) + j; pc::lowerAscii(w).rfind(head, 0) == 0) { w = dot::trim(w.substr(head.size())); break; }
+        if (image && rowOf(*site, kImage)) w = cutEnds(w, {" 이미지", " 사진", " 짤", " 그림"});
+        return w;
+    };
+    r.q.word = clean(word);
+    const std::string own = clean(wordInside(s, c));  // 앱이 부탁에서 직접 떼어 낸 말
+    if (norm(r.q.word).empty()) r.q.word = own;
+    else if (!wordsIn(r.q.word, input) && !own.empty()) for (const std::string& w : bundles::words(r.q.word)) if (norm(w).size() > 3 && wordsIn(w, own)) { r.q.word = own; break; }  // 부탁에 없는 말을 보탰거나 글자를 고쳤다: 사용자가 한 말로 찾는다
+    if (image && !rowOf(*site, kImage) && !hasAny(r.q.word, {"이미지", "사진", "짤", "그림"})) r.q.word += " 이미지";
+    if (norm(r.q.word).empty() || r.q.word.size() > kMaxWord) return pass();
+    if (site->name != kGoogle) {
+        static const std::regex cheap("^(?:(?:제일|가장) )?(?:싼|저렴한|최저가) ");
+        if (hasAny(s, {"싼", "저렴", "최저가"})) { r.q.order = "싼 것"; r.q.word = std::regex_replace(r.q.word, cheap, ""); }
+        else if (s.find("최신") != std::string::npos && rowOf(*site, kFresh)) { r.q.order = "최신"; r.q.word = std::regex_replace(r.q.word, std::regex("^최신 "), ""); }
+    }
+    if (hasAny(s, {"골라", "추천"})) r.q.then = "고르기";
+    for (const char* l : {image ? kImage : r.q.order == "싼 것" ? kCheap : r.q.order == "최신" ? kFresh : kSearch, kSearch, kDoc}) if (!r.row) r.row = rowOf(*site, l);
+    if (!r.row) return pass();  // 검색 틀이 없는 사이트(유튜브 등)
+    r.site = *site; r.q.name = site->name;
+    // 가지 않는 종류의 말: 아는 사이트 안에서 찾는 말만 연다(searchInside, 사용자 결정 7909931001). 구글 검색은 화면을 열지 않고 전과 같이 다룬다
+    const bool sure = form && !no && wordsIn(r.q.word, input) && !(before.size() && wordsIn(r.q.word, before)) && sitesIn(s).size() < 2;
+    const Kind heard = kindOf(pc::withoutUrls(input, wrote));
+    Kind term = kindOf(r.q.word, word);
+    if (site->name == kGoogle && heard.split && !term.name.empty() && !term.split) if (const std::string w = whole(r.q.word, own); !w.empty()) { r.q.word = w; term = kindOf(w); }
+    if (!heard.name.empty() && !heard.split) { if (!sure || !c || !searchInside(input)) return pass(); }
+    else if (!term.name.empty() && !term.split) { r.kind = Screen::Never; return r; }  // 모델이 적은 말도 본다: 부탁의 말로 바꾸면서 "구글 뉴스"의 뉴스가 붙어도 풀리지 않는다
+    r.split = site->name == kGoogle && (heard.split || term.split);
+    r.kind = sure && !r.split ? Screen::Open : Screen::Ask;
+    return r;
 }
 
 // ---- `.` 명령 가르기(코드로, 모델 호출 0) ----
@@ -751,7 +962,7 @@ inline std::string badName(const std::string& name) {
 // ---- 부탁 하나의 결정(모델 최대 2회). 여는 일은 하지 않는다. 제품과 시험 도구가 같은 함수를 쓴다 ----
 struct Choice {
     enum Way { Pass, Saved, Listed, Home, Web, Consent, Suggest, Blocked, NotFound, Unclear, Broken } way = Pass;  // Pass: 화면을 여는 부탁이 아니다(전처럼 넘긴다)
-    std::string site, url, row, said; std::vector<std::string> suggest; Split q; int calls = 0;
+    std::string site, url, row, said, browser; std::vector<std::string> suggest; Split q; int calls = 0; bool ask = false;  // ask: 뜻이 갈려서 열기 전에 한 번 묻는다
     std::string look;  // 웹 검색 답의 요약(판정, 답한 주소 수, 검색 결과 주소 수). 시험 도구가 적는다
 };
 inline const char* wayName(Choice::Way w) { static const char* n[] = {"넘김", "저장한 이름", "주소 목록", "첫 화면", "웹 검색", "웹 검색(처음 묻기)", "권하기", "막음", "못 찾음", "다시 묻기", "연결 실패"}; return n[w]; }
