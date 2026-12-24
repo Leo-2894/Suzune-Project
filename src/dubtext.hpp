@@ -335,8 +335,9 @@ public:
     }
     // 글이 중간에 끊겼다: 남은 것 가운데 온전한 문장까지만 내보내고 토막은 버린다
     std::vector<Part> stop() {
+        std::vector<Part> out; release(out);  // 먼저: 짧은 앞 문장이 rest_ 에 함께 남아 있을 수 있다
         size_t end = 0; Letters all; std::string seen; all.feed(rest_, [&](const std::string& ch) { seen += ch; if (ender(ch)) end = seen.size(); });
-        std::vector<Part> out = tagged(rest_.substr(0, end)); if (held_) release(out); rest_.clear(); return out;
+        for (auto& p : tagged(rest_.substr(0, end))) out.push_back(std::move(p)); rest_.clear(); return out;
     }
 private:
     std::vector<Part> tagged(const std::string& s) const { return dubtext::tagged(led(s)); }

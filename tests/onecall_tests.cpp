@@ -507,6 +507,20 @@ static void speech() {
     { dubtext::Pieces p; p.feed("途中の"); CHECK(p.stop().empty()); }
     { dubtext::Pieces p; CHECK(p.feed("[soft]机の上の古い辞書を父").empty()); const auto got = p.stop(); CHECK(cuts(got) == "机の上の古い辞書を<soft>" && p.stop().empty()); }  // 한 글자를 기다리던 조각
     { dubtext::Pieces p; p.feed("[normal]あとで先生に言っ"); CHECK(p.stop().empty()); }
+    // 한 글자를 기다리다 끊긴 글: 앞의 문장이 짧아 함께 남아 있어도 두 번 내보내지 않는다. stopped 는 끊긴 때, whole 은 거기서 끝난 때
+    struct Held { const char *ja, *stopped, *whole; };
+    for (const Held& h : std::vector<Held>{
+        {"[normal]うん。棚の上の皿を洗", "うん。棚の上の皿を<normal>", "うん。棚の上の皿を<normal>洗<normal>"}, {"[normal]ええ！明日の天気は晴", "ええ！明日の天気は<normal>", "ええ！明日の天気は<normal>晴<normal>"},
+        {"[normal]もう片付けたわ。棚の上の皿を洗", "もう片付けたわ。<normal>", "もう片付けたわ。<normal>棚の上の皿を洗<normal>"},
+        {"[happy]うん。[soft]棚の上の皿を洗", "うん。<happy>棚の上の皿を<soft>", "うん。<happy>棚の上の皿を<soft>洗<soft>"}, {"[happy]もう片付けたわ。[soft]棚の上の皿を洗", "もう片付けたわ。<happy>", "もう片付けたわ。<happy>棚の上の皿を洗<soft>"},
+        {"[normal]うん。皿を洗", "うん。<normal>", "うん。皿を洗<normal>"}, {"[normal]うん。先生に言っ", "うん。<normal>", "うん。先生に言っ<normal>"}, {"[normal]棚の上の皿を洗", "棚の上の皿を<normal>", "棚の上の皿を<normal>洗<normal>"},
+    }) for (size_t step = 1; step < 40; ++step) for (const bool end : {false, true}) {
+        dubtext::Pieces p; const std::string ja = h.ja; std::vector<dubtext::Part> got; const auto add = [&](const std::vector<dubtext::Part>& v) { got.insert(got.end(), v.begin(), v.end()); };
+        for (size_t i = 0; i < ja.size(); i += step) add(p.feed(ja.substr(i, step)));
+        add(end ? p.feed("", true) : p.stop()); const bool ok = cuts(got) == (end ? h.whole : h.stopped) && p.stop().empty();
+        if (!ok && step == 1) std::printf("  <%s> %d <%s>\n", h.ja, end, cuts(got).c_str());
+        CHECK(ok);
+    }
 }
 
 // ---- 한국어 쪽 거르기 ----
