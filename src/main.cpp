@@ -505,11 +505,11 @@ std::string sourcesJson(const ChatResult& r) {
     return ",\"sources\":" + list(r.sources) + ",\"queries\":" + list(r.queries);
 }
 
-// "<번호>" 또는 "<번호> <조각>" 만 받는다(숫자 9자리 이하).
-bool dubNumbers(const std::string& body, unsigned& id, unsigned* part) {
-    std::istringstream in(body); std::string a, b, rest; in >> a >> b >> rest;
+// "<번호>", "<번호> <조각>", "<번호> <ms> <ms>" 만 받는다(숫자 9자리 이하).
+bool dubNumbers(const std::string& body, unsigned& id, unsigned* part, unsigned* more = nullptr) {
+    std::istringstream in(body); std::string a, b, c, rest; in >> a >> b >> c >> rest;
     auto num = [](const std::string& v, unsigned& out) { if (v.empty() || v.size() > 9 || v.find_first_not_of("0123456789") != std::string::npos) return false; out = static_cast<unsigned>(std::stoul(v)); return true; };
-    if (!rest.empty() || !num(a, id)) return false;
+    if (!rest.empty() || !num(a, id) || !(more ? num(c, *more) : c.empty())) return false;
     return part ? num(b, *part) : b.empty();
 }
 
@@ -697,12 +697,16 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (res.alarm) dub += "\"alarm\":true,";  // /alarm: 화면이 알림 목록을 연다
                 if (res.mic) dub += "\"mic\":true,";  // /mic: 화면이 듣기를 시작한다
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
-                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + (cmd.dub.ready() ? "\"dubbing\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                              : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
             }
-        } else if (r.method == "POST" && (r.path == "/api/dub" || r.path == "/api/dub/audio" || r.path == "/api/dub/stop")) {
-            unsigned id = 0, part = 0;
+        } else if (r.method == "POST" && (r.path == "/api/dub" || r.path == "/api/dub/audio" || r.path == "/api/dub/stop" || r.path == "/api/dub/times")) {
+            unsigned id = 0, part = 0, sound = 0;
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (r.path == "/api/dub/times") {  // 화면이 잰 두 시간(보낸 뒤 ms): 답이 보인 때, 첫 소리가 난 때. /debug 에만 쓴다
+                const bool ok = dubNumbers(r.body, id, &part, &sound); if (ok) noteDubShown(cmd, id, part, sound);
+                respond(s, ok ? 200 : 400, json, ok ? R"({"ok":true})" : R"({"ok":false,"error":"시간이 올바르지 않아."})");
+            }
             else if (r.path == "/api/dub/stop") { cmd.dub.cancel(); respond(s, 200, json, R"({"ok":true})"); }
             else if (!dubNumbers(r.body, id, r.path == "/api/dub/audio" ? &part : nullptr)) respond(s, 400, json, R"({"ok":false,"error":"더빙 번호가 올바르지 않아."})");
             else if (r.path == "/api/dub") {
@@ -712,7 +716,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                     for (const auto& piece : cmd.dub.pending()) text += (text.empty() ? ",\"text\":[\"" : ",\"") + jsonEscape(piece) + "\"";
                     if (!text.empty()) text += "]";
                 }
-                respond(s, 200, json, p.ok ? "{\"ok\":true,\"parts\":" + std::to_string(p.parts) + text + "}"
+                respond(s, 200, json, p.ok ? "{\"ok\":true," + std::string(p.live ? "\"live\":true," : "") + "\"parts\":" + std::to_string(p.parts) + text + "}"
                     : std::string("{\"ok\":false,") + (p.cancelled ? "\"cancelled\":true," : "") + "\"error\":\"" + jsonEscape(p.error) + "\"}");
             } else {
                 const DubAudio a = dubAudio(cmd, id, part);
@@ -1986,8 +1990,9 @@ static int run(int argc, char** argv) {
         speech = std::make_shared<Speaker>(std::make_shared<kokoro::Kokoro>(voice), std::make_shared<voicevox::Engine>(engine));
         speech->set({chosen.character.preset, chosen.character.tempo, chosen.character.voicevox, chosen.character.intonation, chosen.character.reading});
         const auto nameNote = [speech] { return nameread::translateNote(speech->setting().name); };
-        if (cloud) cloud->nameNote = nameNote;
-        if (gpt) gpt->nameNote = nameNote;
+        const auto dubbing = [cmd] { return cmd->dub.ready(); };  // 켜져 있을 때만 답과 일본어를 한 호출로 받는다(Issue #158)
+        if (cloud) { cloud->nameNote = nameNote; cloud->dubbing = dubbing; }
+        if (gpt) { gpt->nameNote = nameNote; gpt->dubbing = dubbing; }
         // 읽는 법이 없는 캐릭터는 더빙이 켜져 있을 때 한 번만 묻는다. 연결될 때까지 뒤에서 기다리고, 대화와 더빙을 막지 않는다
         if (!mock && characters::needsReading(chosen, host->userDir)) std::thread([speech, chosen, conn = host->conn, dir = host->userDir] {
             while (!conn->ready()) Sleep(5000);
@@ -2033,8 +2038,9 @@ static int run(int argc, char** argv) {
         std::string keyNotes = overlayNote;
         std::string micNote; { std::lock_guard<std::mutex> lk(micKey->m); micNote = micKey->note; }
         for (const std::string& n : {fmwin::note(*fmLink), micNote}) if (!n.empty()) keyNotes += (keyNotes.empty() ? "" : " · ") + n;
-        return statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, keyNotes, cmd->memory.view().state, who,
+        std::string s = statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, keyNotes, cmd->memory.view().state, who,
                           conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true, static_cast<long>(chatgpt::requestCounter().load()));
+        return cmd->dub.ready() ? s.insert(1, "\"dubbing\":true,") : s;  // 화면이 보낼 때 소리 출력을 미리 연다(Issue #158)
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.
     const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -2105,7 +2111,7 @@ static int run(int argc, char** argv) {
         if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
         if (host->standby->svc) { host->standby->svc.reset(); std::printf("호출 대기: 앱 종료로 마이크 닫음\n"); std::fflush(stdout); }  // VO-06
         { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
-        if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
+        cmd->dub.cancel(); if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
         std::printf("Suzune (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;

@@ -31,8 +31,9 @@ struct FakeHttp : HttpTransport {  // 정한 답을 차례로 돌려주고, 다 
     }
 };
 struct FakeSynth : Synth {
+    std::string heard;  // 읽은 글
     std::string unavailable() override { return {}; }
-    SynthResult synthesize(const std::string&, const std::function<bool()>&) override { return {SynthResult::Err::None, "WAV", ""}; }
+    SynthResult synthesize(const std::string& s, const std::function<bool()>&) override { heard += s; return {SynthResult::Err::None, "WAV", ""}; }
 };
 
 // 창 제목·경로·목록이 든 실제 모양의 결과를 돌려주는 실행기
@@ -66,10 +67,10 @@ struct Desk : pc::Executor {
 };
 
 struct App {  // 앱 한 벌: 실제 공급자 + 세는 전송 + 더빙 켬
-    FakeHttp http; OllamaProvider model{http, [] { return std::string("fake-key"); }, PersonaState{}}; CommandContext ctx; std::shared_ptr<Desk> desk = std::make_shared<Desk>();
+    FakeHttp http; OllamaProvider model{http, [] { return std::string("fake-key"); }, PersonaState{}}; CommandContext ctx; std::shared_ptr<FakeSynth> synth = std::make_shared<FakeSynth>(); std::shared_ptr<Desk> desk = std::make_shared<Desk>();
     App() {
         ctx.tasks.use(std::make_shared<clipboard::Executor>(desk, [] { return clipboard::Read{clipboard::State::Text, "클립비밀 글\n둘째 줄"}; }));
-        ctx.dub.synth = std::make_shared<FakeSynth>(); ctx.dub.on = true;
+        ctx.dub.synth = synth; ctx.dub.on = true;
         ctx.now = [] { return std::string("2026-12-15 16:30:00"); };
     }
     ChatResult say(const std::string& in, std::vector<std::string> answers = {}) { http.queue = std::move(answers); http.at = 0; return handleInput(model, ctx, in); }
@@ -80,6 +81,12 @@ struct App {  // 앱 한 벌: 실제 공급자 + 세는 전송 + 더빙 켬
         http.queue.clear();
         dubTranslate(model, ctx, r.dub);
         return r.dub && http.bodies.size() == before + 1 && has(http.bodies.back(), jsonEscape(r.text)) && !leaks(http.bodies.back());
+    }
+    // 정해진 말(#158): 번역 요청 0번이고, 적어 둔 일본어가 그대로 합성된다
+    bool fixed(const ChatResult& r, const std::string& ja) {
+        const size_t before = http.bodies.size(); synth->heard.clear();
+        dubTranslate(model, ctx, r.dub); for (size_t i = 0; i < 3; ++i) dubAudio(ctx, r.dub, i);
+        return r.dub && http.bodies.size() == before && synth->heard == ja;
     }
     std::string next() { say("그래서?"); return http.bodies.back(); }  // 다음 대화 요청의 본문
     std::string debug() { return debugMarkdown(ctx); }
@@ -140,10 +147,10 @@ int main() {
     }
     {   // 승인 대기 → 실행. 대기를 성공처럼 말하지 않고, 실행한 뒤의 결과를 캐릭터가 말한다
         App a; const ChatResult r = a.say(".정리 좀 해 봐", {"window.close|메모장"});
-        SAME(r.text, "그 창을 닫을까? 아래 단추를 누르면 할게."); CHECK(!r.taskJson.empty() && a.desk->runs == 0 && has(r.notice, "승인 대기: 창 닫기") && a.voiced(r));
+        SAME(r.text, "그 창을 닫을까? 아래 단추를 누르면 할게."); CHECK(!r.taskJson.empty() && a.desk->runs == 0 && has(r.notice, "승인 대기: 창 닫기") && a.fixed(r, "そのウィンドウを閉じようか？下のボタンを押せばやるよ。"));
         CHECK(has(a.debug(), "승인 대기: 창 닫기 · 창 (notepad)") && !has(a.debug(), "비밀문서"));
         const ChatResult yes = a.press(true); SAME(yes.text, "그 창을 닫았어.");
-        CHECK(!yes.system && a.desk->runs == 1 && a.voiced(yes) && has(a.debug(), "[승인 칸: 실행 단추]") && has(a.debug(), "> 그 창을 닫았어."));
+        CHECK(!yes.system && a.desk->runs == 1 && a.fixed(yes, "そのウィンドウを閉じたよ。") && has(a.debug(), "[승인 칸: 실행 단추]") && has(a.debug(), "> 그 창을 닫았어."));
         const size_t turns = a.ctx.turns.size();
         const ChatResult again = a.press(true); CHECK(again.system && has(again.text, "이미 끝난 작업") && a.desk->runs == 1 && a.ctx.turns.size() == turns);  // 다시 누르기는 새 결과가 아니다
         const std::string n = a.next(); CHECK(has(n, "(앱 기록: 그 창을 닫았어.)") && !leaks(n));
@@ -198,8 +205,8 @@ int main() {
         // 자료에서 나온 대상을 여는 단계: 그 글을 답·번역·맥락·/debug 에 쓰지 않는다
         a.say(".클립보드 요약하고 거기 파일 열어", {"clip.summary|\nopen.file|@1"});
         const ChatResult ask = a.press(true); SAME(ask.text, "복사해 둔 글을 읽었어. 이어서 그 파일을 열까? 아래 단추를 누르면 할게.");
-        CHECK(a.voiced(ask) && !has(a.debug(), "클립비밀"));
-        const ChatResult opened = a.press(true); SAME(opened.text, "그 파일을 열었어."); CHECK(a.voiced(opened) && !has(a.debug(), "클립비밀") && !leaks(a.next()));
+        CHECK(a.fixed(ask, "コピーしてある文章を読んだよ。続けて、そのファイルを開こうか？下のボタンを押せばやるよ。") && !has(a.debug(), "클립비밀"));
+        const ChatResult opened = a.press(true); SAME(opened.text, "그 파일을 열었어."); CHECK(a.fixed(opened, "そのファイルを開いたよ。") && !has(a.debug(), "클립비밀") && !leaks(a.next()));
         // 창 읽기: 창 제목은 화면에만. 답 호출이 실패하면 실패로 남는다
         App b; b.http.queue = {"read|지금 창", "메모야."}; b.http.at = 0; const ChatResult w = handleInput(b.model, b.ctx, ".이 창 읽어");
         CHECK(has(w.notice, "읽을 창: 비밀문서") && has(b.debug(), "읽을 창: 창 (notepad)") && !leaks(b.next()));

@@ -60,7 +60,38 @@ function jobWatcher(ask, view, every = 700) {
     stop() { return look("stop", run); },
   };
 }
-if (typeof module !== "undefined") module.exports = { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
+// 더빙의 소리 내기(Issue #158). 출력 하나를 열어 두고 조각마다 그 위에서 튼다. 조각마다 새로 열면 여는 시간이 들고, 쉬던 소리 장치가 깨는 동안 앞소리가 묻힐 수 있다.
+// open: 답을 기다리는 동안 미리 연다. 들리지 않는 아주 작은 신호(-80dB)만 흘려 장치를 깨워 둔다. hush: 틀던 것만 바로 멈추고 출력은 둔다. close: 틀던 것을 바로 멈추고 출력을 닫는다. 말하지 않을 때는 열려 있지 않다.
+// shortcut: 막 열었을 때의 첫 소리는 연 지 wakeMs 가 될 때까지 기다린다. 장치가 깨는 데 걸리는 시간은 재지 못해 어림한 값이다. 앞이 끊긴다는 말이 또 나오면 늘린다
+function voicePlayer(make, wakeMs = 250) {
+  let ctx = null, halt = null;
+  const open = () => {
+    if (ctx) return;
+    ctx = make();
+    const quiet = ctx.createConstantSource(); quiet.offset.value = 0.0001; quiet.connect(ctx.destination); quiet.start();
+    ctx.resume().catch(() => {});
+  };
+  const hush = () => { if (halt) halt(); };
+  const close = () => { hush(); const c = ctx; ctx = null; if (c) c.close().catch(() => {}); };
+  // 끝나거나 중단되면 resolve, 재생할 수 없으면 reject. started 는 소리가 나기 시작하는 때(performance.now 기준)를 받는다
+  const play = async (bytes, started) => {
+    open();
+    const c = ctx; let node = null, timer = 0, live = true, end;
+    const over = new Promise((resolve, reject) => { end = (failed) => { if (!live) return; live = false; halt = null; clearTimeout(timer); if (node) node.stop(); if (failed) reject(new Error("play")); else resolve(); }; });
+    halt = () => end(false);
+    timer = setTimeout(() => end(true), 3000);  // 출력을 열지 못하면 여기서 끝난다
+    Promise.all([c.decodeAudioData(bytes), c.resume()]).then(([sound]) => {
+      if (!live) return;
+      const at = Math.max(c.currentTime, wakeMs / 1000), wait = (at - c.currentTime) * 1000;
+      node = c.createBufferSource(); node.buffer = sound; node.connect(c.destination); node.onended = () => end(false); node.start(at);
+      clearTimeout(timer); timer = setTimeout(() => end(true), wait + sound.duration * 1000 + 3000);  // 장치가 사라지면 끝났다는 알림이 오지 않는다
+      if (started) started(performance.now() + wait);
+    }).catch(() => end(true));
+    return over;
+  };
+  return { open, hush, close, play };
+}
+if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -183,18 +214,21 @@ typeof document !== "undefined" && (() => {
   }
 
   // ---- 일본어 더빙 ----
-  // 답을 보인 뒤에 번역(/api/dub)과 조각별 음성(/api/dub/audio)을 요청해 차례로 튼다. dubRun 이 바뀌면 늦게 온 결과를 버린다.
+  // 답을 보인 뒤에 읽을 일본어(/api/dub)와 조각별 음성(/api/dub/audio)을 요청해 차례로 튼다. dubRun 이 바뀌면 늦게 온 결과를 버린다.
   const dubBar = $("dub"), dubText = $("dub-text"), dubStopButton = $("dub-stop");
-  let dubRun = 0, dubStopPlaying = null;
+  let dubRun = 0, dubbing = false;  // dubbing: 지금 답을 더빙으로 읽는가(서버가 알려 준다)
+  const player = voicePlayer(() => new AudioContext());
+  let awaiting = false;  // 답을 기다리며 출력을 열어 두었다. 그동안 다른 소리가 끝나거나 멈춰도 출력은 닫지 않는다
+  const quiet = () => (awaiting ? player.hush() : player.close());
+  const wake = () => { try { player.open(); } catch (_) { /* 틀 때 실패를 보인다 */ } };
   let listenState = null;  // 호출 대기 상태(아래 호출 대기 부분이 채운다)
   function showDub(text, active) {
     dubBar.hidden = !text; dubText.textContent = text; dubStopButton.hidden = !active;
     dubBar.classList.toggle("failed", !!text && !active);
-    if (!active) setSpeaking(false);  // 끝, 중단, 실패
+    if (!active) { setSpeaking(false); quiet(); }  // 끝, 중단, 실패
   }
   function stopDub() {
     dubRun++;
-    if (dubStopPlaying) dubStopPlaying();
     showDub("", false);
   }
   async function dubAudio(id, part) {
@@ -202,32 +236,25 @@ typeof document !== "undefined" && (() => {
     if ((r.headers.get("content-type") || "").startsWith("audio/")) return { ok: true, blob: await r.blob() };
     return r.json();
   }
-  function playBlob(blob) {  // 끝나거나 중단되면 resolve, 재생할 수 없으면 reject
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(blob), audio = new Audio(url);
-      let live = true;  // 끝난 재생의 늦은 알림은 다음 재생을 건드리지 않는다
-      const done = (failed) => { if (!live) return; live = false; dubStopPlaying = null; audio.pause(); URL.revokeObjectURL(url); if (failed) reject(new Error("play")); else resolve(); };
-      dubStopPlaying = () => done(false);
-      audio.addEventListener("ended", () => done(false));
-      audio.addEventListener("error", () => done(true));
-      audio.play().catch(() => done(true));
-    });
-  }
-  async function playDub(id) {
-    const run = ++dubRun, lost = { ok: false, error: "음성 실패: 서버에 연결하지 못했어." };
+  const playBlob = async (blob, started) => player.play(await blob.arrayBuffer(), started);
+  // sent 는 답을 부탁한 때. 있으면 답이 보인 때와 첫 소리가 난 때를 서버에 알려 /debug 에 남긴다
+  async function playDub(id, sent) {
+    wake();
+    const shown = performance.now(), run = ++dubRun, lost = { ok: false, error: "음성 실패: 서버에 연결하지 못했어." };
     const fail = (r) => showDub(r.cancelled ? "" : r.error || "음성 실패", false);
     showDub("일본어 음성 준비 중…", true);
     const t = await post("/api/dub", String(id)).catch(() => lost);
     if (run !== dubRun) return;
     if (!t.ok) return fail(t);
     let next = dubAudio(id, 0).catch(() => lost);
-    for (let i = 0; i < t.parts; i++) {
+    const parts = t.live ? Infinity : t.parts;  // 일본어가 아직 오는 중이면 몇 조각인지 모른다. 다 읽으면 서버가 끝을 알린다
+    for (let i = 0; i < parts; i++) {
       const part = await next;
       if (run !== dubRun) return;
       if (!part.ok) return fail(part);
-      next = i + 1 < t.parts ? dubAudio(id, i + 1).catch(() => lost) : null;  // 재생하는 동안 다음 조각을 만든다
+      next = i + 1 < parts ? dubAudio(id, i + 1).catch(() => lost) : null;  // 재생하는 동안 다음 조각을 만든다
       showDub("일본어 음성 재생 중", true); setSpeaking(true);
-      try { await playBlob(part.blob); } catch (_) { if (run === dubRun) showDub("음성 실패: 이 창에서 재생하지 못했어.", false); return; }
+      try { await playBlob(part.blob, i || sent === undefined ? undefined : (at) => { post("/api/dub/times", [id, Math.round(shown - sent), Math.round(at - sent)].join(" ")).catch(() => {}); }); } catch (_) { if (run === dubRun) showDub("음성 실패: 이 창에서 재생하지 못했어.", false); return; }
       if (run !== dubRun) return;
     }
     showDub("", false);
@@ -562,6 +589,7 @@ typeof document !== "undefined" && (() => {
       if ((r.headers.get("Content-Type") || "").startsWith("audio/")) {
         const blob = await r.blob();
         if (run === dubRun) { voiceNote("재생 중"); await playBlob(blob); }
+        if (run === dubRun) quiet();
         voiceNote("");
       } else voiceNote((await r.json()).error || "음성을 만들지 못했어.");
     } catch (_) { voiceNote("음성 실패: 재생하지 못했어."); }
@@ -816,6 +844,7 @@ typeof document !== "undefined" && (() => {
     try {
       const s = await post("/api/status", "");
       if (!s.ok) throw new Error("status");
+      dubbing = !!s.dubbing;
       const live = s.mode === "live", badge = $("badge-mode"); badge.hidden = false;
       // 상단 상태는 고른 공급자로 보낼 수 있는지다(Issue #79). ChatGPT 연결을 해제했거나 Ollama 키가 없으면 "연결 안 됨"
       const linked = !live || (s.provider && s.ready !== false);
@@ -870,6 +899,7 @@ typeof document !== "undefined" && (() => {
     for (const b of taskBox.querySelectorAll("button")) b.disabled = true;  // 두 번 누르지 않는다
     let j;
     setBusy(true); setThinking(body.startsWith("approve"));  // 창 읽기는 승인 뒤 대화 호출을 한 번 한다
+    const sent = performance.now();
     try { j = await post("/api/task", body); } catch (_) { j = { ok: false, error: "서버에 연결하지 못했어." }; }
     setThinking(false); setBusy(false);
     hideTask();
@@ -880,7 +910,7 @@ typeof document !== "undefined" && (() => {
       for (const l of chatLines({ ok: "reply" in j, reply: j.reply, first: j.first, scene: j.scene, error: j.error, notice: j.taskNotice }, name || "응답")) add(...l);
       addSources(j);
       if (j.reply) setEmotion(j.emotion || "");
-      if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
+      if (j.dub) playDub(j.dub, sent); else if (j.dubNote) showDub(j.dubNote, false);
     }
     if (j.task) showTask(j.task);  // 대상이 바뀌어 다시 묻거나, 화면 자료가 든 답이 낸 제안
   }
@@ -1036,9 +1066,9 @@ typeof document !== "undefined" && (() => {
     while (listening) await new Promise((r) => setTimeout(r, 300));  // 듣는 동안은 글만 보이고, 말은 듣기가 끝난 뒤 한다
     const r = await fetch("/api/proactive", { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8" }, body: "audio " + id });
     if (!(r.headers.get("content-type") || "").startsWith("audio/")) return;
-    stopDub(); showDub("알림 음성 재생 중", true); setSpeaking(true);
+    stopDub(); const run = dubRun; showDub("알림 음성 재생 중", true); setSpeaking(true);
     try { await playBlob(await r.blob()); } catch (_) {}
-    showDub("", false);
+    if (run === dubRun) showDub("", false);  // 그사이 답이 왔으면 출력은 그 답의 것이다
   }
   function showTalk(j) {
     talkState = j;
@@ -1110,12 +1140,16 @@ typeof document !== "undefined" && (() => {
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     showError(""); hideTask(); add("user", "YOU", text); setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
     if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
+    awaiting = talk && dubbing; if (awaiting) wake();
+    const sent = performance.now();
     setEmotion(""); setThinking(talk || /^\/(search|검색)\s/i.test(text));  // /search 는 모델을 부른다(검색 1회 + 답 1회)
     let mic = false;
     try {
       const j = await post("/api/chat", text, voice ? { "X-Suzune-Voice": Math.max(0, voice.recordMs | 0) + "," + Math.max(0, voice.transcribeMs | 0) } : undefined);
       mic = !!j.mic;
-      if (j.dubStop) stopDub();
+      if (j.ok) dubbing = !!j.dubbing;  // 실패한 답에는 이 값이 없다
+      if (j.dubStop) stopDub();  // 기다리던 출력은 둔다. 이 답을 그 위에서 읽는다
+      awaiting = false;
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       for (const l of chatLines(j, name || "응답")) add(...l);
       addChores(choresOf(j));
@@ -1124,8 +1158,8 @@ typeof document !== "undefined" && (() => {
       if (j.task) showTask(j.task);
       if (j.alarm) openTalk();  // /alarm(Issue #131 §6)
       if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
-      if (j.dub) playDub(j.dub); else if (j.dubNote) showDub(j.dubNote, false);
-    } catch (_) { add("result failed", "실패", "서버에 연결하지 못했어."); }
+      if (j.dub) playDub(j.dub, sent); else if (j.dubNote) showDub(j.dubNote, false); else if (talk) player.close();
+    } catch (_) { awaiting = false; if (talk) player.close(); add("result failed", "실패", "서버에 연결하지 못했어."); }
     setThinking(false); setBusy(false); input.focus();
     if (mic) toggleMic();  // /mic
   }

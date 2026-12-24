@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher } = require("../../web/app.js");
+const { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -103,4 +103,111 @@ test("폴더 정리의 파일별 목록은 \"▼ \" 줄부터 접어 두고, 그
   assert.strictEqual(foldText("작업 완료: 창 전면화"), null);
   assert.strictEqual(foldText("화살표 ▼ 가 가운데 있는 글"), null);
   assert.strictEqual(foldText(undefined), null);
+});
+
+// 소리 없는 가짜 출력: 시계는 손으로 돌리고, 소리 하나가 끝나는 것도 손으로 알린다
+function fakeOut(over = {}) {
+  const made = [];
+  const make = () => {
+    const c = { currentTime: 0, destination: "out", closed: 0, quiet: null, nodes: [], resume: async () => {}, close: async () => { c.closed++; }, decodeAudioData: async (b) => ({ duration: b.sec }),
+      createConstantSource: () => (c.quiet = { offset: { value: 1 }, connect() {}, start() { this.on = true; } }),
+      createBufferSource: () => { const n = { connect() {}, start(at) { this.at = at; }, stop() { this.stopped = true; } }; c.nodes.push(n); return n; }, ...over };
+    made.push(c); return c;
+  };
+  return { made, player: voicePlayer(make) };
+}
+const turn = () => new Promise((r) => setTimeout(r, 5));
+
+test("출력을 미리 열어 두면 조각마다 새로 열지 않고 바로 튼다. 막 열었으면 깨는 시간만큼 기다린다(Issue #158)", async () => {
+  const { made, player } = fakeOut(); player.open(); player.open();
+  assert.strictEqual(made.length, 1); assert.ok(made[0].quiet.on && made[0].quiet.offset.value > 0 && made[0].quiet.offset.value <= 0.0001);  // 들리지 않는 크기
+  made[0].currentTime = 3; const begun = [];
+  for (let i = 0; i < 2; i++) {
+    const now = performance.now(), done = player.play({ sec: 1 }, (at) => begun.push(at - now)); await turn();
+    assert.strictEqual(made[0].nodes[i].at, 3); made[0].nodes[i].onended(); await done;
+  }
+  assert.strictEqual(made.length, 1); assert.ok(begun.length === 2 && begun.every((ms) => ms >= 0 && ms < 50));
+  player.close(); assert.strictEqual(made[0].closed, 1);
+  const now = performance.now(); let at = 0; const done = player.play({ sec: 1 }, (t) => { at = t - now; }); await turn();  // 열어 두지 않은 때: 새로 연다
+  assert.ok(made.length === 2 && made[1].nodes[0].at === 0.25 && at >= 249 && at < 300); made[1].nodes[0].onended(); await done; player.close();
+});
+
+test("멈추면 틀던 소리와 출력이 바로 닫히고, 준비하던 소리는 나지 않는다(Issue #158 DB-04)", async () => {
+  const { made, player } = fakeOut(); let done = player.play({ sec: 9 }); await turn();
+  player.close(); await done; assert.ok(made[0].nodes[0].stopped && made[0].closed === 1);
+  let ready; const late = fakeOut({ decodeAudioData: () => new Promise((r) => { ready = r; }) }); done = late.player.play({ sec: 1 }); await turn();
+  late.player.close(); await done; ready({ duration: 1 }); await turn(); assert.strictEqual(late.made[0].nodes.length, 0);
+  player.close(); assert.strictEqual(made[0].closed, 1);  // 열려 있지 않으면 할 일이 없다
+});
+
+test("풀 수 없는 소리와 열 수 없는 출력은 실패로 알린다", async () => {
+  await assert.rejects(fakeOut({ decodeAudioData: async () => { throw new Error("bad"); } }).player.play({}));
+  await assert.rejects(voicePlayer(() => { throw new Error("none"); }).play({}));
+});
+
+// ---- 보내기부터 재생까지의 차례(Issue #158 R1-1). app.js 전체를 가짜 화면, 가짜 서버, 가짜 소리 출력 위에서 그대로 돌린다 ----
+const fs = require("node:fs"), path = require("node:path");
+function page(server) {
+  const events = [], start = performance.now(), note = (what) => events.push({ what, ms: performance.now() - start }), all = {};
+  const element = () => {
+    const on = {}, own = { value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: { setProperty() {} }, children: [], scrollHeight: 0, scrollTop: 0, clientHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener: (type, f) => { (on[type] ||= []).push(f); }, fire: (type, e = {}) => { for (const f of on[type] || []) f({ preventDefault() {}, ...e }); }, querySelectorAll: () => [], querySelector: () => element(), contains: () => false, getContext: () => null, getAttribute: () => null };
+    return new Proxy(own, { get: (o, k) => (k in o ? o[k] : typeof k === "symbol" ? undefined : () => {}), set: (o, k, v) => { o[k] = v; return true; } });
+  };
+  const document = Object.assign(element(), { getElementById: (id) => (all[id] ||= element()), createElement: element, body: element(), documentElement: element(), activeElement: null, hidden: false });
+  class AudioContext {
+    constructor() { this.born = performance.now(); this.destination = {}; note("open"); }
+    get currentTime() { return (performance.now() - this.born) / 1000; }
+    async resume() {} async close() { note("close"); } async decodeAudioData() { return { duration: 0.02 }; }
+    createConstantSource() { return { offset: {}, connect() {}, start() {} }; }
+    createBufferSource() {
+      const c = this, n = { connect() {}, stop() { if (!n.over) { n.over = true; clearTimeout(n.timer); note("stop"); } }, start(at) { n.timer = setTimeout(() => { note("sound"); n.timer = setTimeout(() => { if (n.over) return; n.over = true; note("end"); n.onended(); }, n.buffer.duration * 1000); }, Math.max(0, at - c.currentTime) * 1000); } };
+      return n;
+    }
+  }
+  const answer = (v) => (v === "wav" ? { headers: { get: () => "audio/wav" }, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }) } : { headers: { get: () => "application/json" }, json: async () => v });
+  const fetch = async (url, o = {}) => { const v = await server(url, String(o.body ?? ""), note); return answer(v || { ok: false }); };
+  const window = Object.assign(element(), { chrome: undefined }); let poll = null;
+  const names = { document, window, fetch, AudioContext, location: { hash: "#token=t", pathname: "/" }, history: { replaceState() {} }, sessionStorage: { setItem() {}, getItem: () => "" }, localStorage: { setItem() {}, getItem: () => null }, matchMedia: () => element(), requestAnimationFrame: () => 0, confirm: () => false, navigator: {}, setInterval: (f, ms) => { if (ms === 5000) poll = f; return 0; }, ResizeObserver: class { observe() {} }, module: undefined };
+  new Function(...Object.keys(names), fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8"))(...Object.values(names));
+  return { events, poll: () => poll(), order: () => events.map((e) => e.what).join(" "), at: (what) => events.find((e) => e.what === what)?.ms, click: (id) => all[id].fire("click"), send: (text) => { all["message-input"].value = text; all["chat-form"].fire("submit"); } };
+}
+const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+// 가짜 서버: 답은 waitMs 뒤에, 조각은 synthMs 뒤에 온다. reply 는 답에 덧붙일 것
+const talking = ({ waitMs = 300, synthMs = 20, parts = 2, reply = { dub: 1 }, dubbing = true } = {}) => async (url, body, note) => {
+  if (url === "/api/status") return { ok: true, dubbing, mode: "live", model: "m", requests: 0 };
+  if (url === "/api/chat") { await rest(waitMs); note("reply"); return { ok: true, reply: "응", dubStop: true, dubbing, ...reply }; }
+  if (url === "/api/dub") return { ok: true, live: true, parts: 0 };
+  if (url === "/api/dub/audio") { await rest(synthMs); return +body.split(" ")[1] < parts ? "wav" : { ok: false, cancelled: true }; }
+};
+
+test("보낼 때 연 출력 하나를 그 답의 마지막 조각까지 이어 쓴다(R1-1)", async () => {
+  const p = page(talking()); await rest(20); p.send("안녕"); await rest(700);
+  assert.strictEqual(p.order(), "open reply sound end sound end close");
+  assert.ok(p.at("sound") - p.at("reply") < 100, String(p.at("sound") - p.at("reply")));  // 답을 기다리며 이미 깼으므로 0.25초를 다시 기다리지 않는다
+});
+
+test("읽을 것이 없거나 실패한 답, 더빙을 끈 명령 뒤에는 열린 출력이 없다(R1-1)", async () => {
+  for (const [reply, text] of [[{}, "안녕"], [{ dubNote: "음성 없음" }, "안녕"], [{ ok: false, error: "실패" }, "안녕"], [{ dubStop: false }, "안녕"]]) {
+    const p = page(talking({ waitMs: 50, reply })); await rest(20); p.send(text); await rest(120); assert.strictEqual(p.order(), "open reply close", JSON.stringify(reply));
+  }
+  { const p = page(talking({ waitMs: 50, reply: { ok: false, error: "실패", dubbing: undefined } })); await rest(20); p.send("안녕"); await rest(120); p.send("다시"); await rest(120); assert.strictEqual(p.order(), "open reply close open reply close"); }  // 실패한 뒤의 말도 미리 연다
+  { const s = talking({ waitMs: 50 }), p = page((u, b, n) => { if (u === "/api/chat") throw new Error("lost"); return s(u, b, n); }); await rest(20); p.send("안녕"); await rest(80); assert.strictEqual(p.order(), "open close"); }
+  { const p = page(talking({ waitMs: 50, dubbing: false, reply: {} })); await rest(20); p.send("안녕"); await rest(120); assert.strictEqual(p.order(), "reply"); }
+  { const p = page(talking({ waitMs: 50, reply: { system: true, dubbing: false } })); await rest(20); p.send("/dubOff"); await rest(120); assert.strictEqual(p.order(), "reply"); }
+});
+
+test("읽는 중에 새 말을 하거나 멈추면 앞의 소리가 바로 멈추고, 새 답은 다시 연 출력 하나로 읽는다(R1-1, DB-04)", async () => {
+  { const p = page(talking({ parts: 9 })); await rest(20); p.send("안녕"); await rest(345); p.send("새 말"); const n = p.events.length; await rest(150); assert.ok(p.events.slice(n).every((e) => e.what === "open"), p.order()); await rest(400);
+    const last = p.order().slice(p.order().lastIndexOf("open")); assert.match(last, /^open reply sound end /); }
+  { const p = page(talking({ parts: 9 })); await rest(20); p.send("안녕"); await rest(380); p.click("dub-stop"); const n = p.events.length; await rest(150); assert.strictEqual(p.events.at(-1).what, "close"); assert.strictEqual(p.events.length, n); }
+});
+
+test("답을 기다리는 동안 알림 음성이 나도 연 출력은 닫히지 않고, 답이 오면 알림 음성은 멈춘다(R1-1)", async () => {
+  await Promise.all([[300, "open sound end reply sound end close"], [120, "open reply stop sound end close"]].map(async ([waitMs, want]) => {
+    let told = false; const s = talking({ waitMs, parts: 1 });
+    const p = page(async (u, b, n) => { if (u !== "/api/proactive") return s(u, b, n); if (b.startsWith("audio")) { if (waitMs < 200) await rest(60); return "wav"; } if (b !== "ring" || told) return { ok: true, fired: [] }; told = true; return { ok: true, fired: [{ id: 1, text: "약", voice: true }] }; });
+    await rest(20); p.send("안녕"); p.poll(); await rest(700);
+    assert.strictEqual(p.order(), want);
+  }));
 });

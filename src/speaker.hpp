@@ -19,14 +19,15 @@ public:
     Setting setting() const { std::lock_guard<std::mutex> lk(m_); return setting_; }
 
     SynthResult speak(const std::string& japanese, const Setting& s, const std::function<bool()>& stale, const std::string& emotion = {}) {
-        const std::string text = nameread::replace(japanese, s.name);
+        const std::string text = nameread::replace(dubtext::withoutAddresses(japanese), s.name);  // 알림의 일본어에 든 주소도 여기서 정한 말이 된다
         return usesEngine() ? engine_->speak(text, voices::params(s.voice, s.preset, s.tempo, s.accent, emotion), stale) : light_->speak(text, s.preset, voices::kokoroTempo(s.tempo, emotion), stale);
     }
     std::string unavailable() override { return usesEngine() ? engine_->unavailable() : light_->unavailable(); }
     SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) override { return speak(japanese, setting(), stale); }
     SynthResult speakAs(const std::string& japanese, const std::string& emotion, const std::function<bool()>& stale) override { return speak(japanese, setting(), stale, emotion); }
     void retry() override { light_->retry(); engine_->retry(); }
-    void warm() override { if (usesEngine()) engine_->warm(); else light_->warm(); }
+    // 켜는 것만으로는 첫 합성이 늦다(모델과 목소리를 그때 읽는다). 짧은 글을 한 번 만들어 버린다. 소리는 내지 않는다(Issue #158 DB-02). 켜지 못했으면 만들지 않고, 첫 합성이 그 실패를 알린다
+    void warm() override { if (usesEngine() ? engine_->warm() : light_->warmed()) speak("はい。", setting(), [] { return false; }, "normal"); }
     void shutdown() { engine_->shutdown(); light_->shutdown(); }
 
 private:

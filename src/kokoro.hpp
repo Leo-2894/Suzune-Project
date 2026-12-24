@@ -135,6 +135,7 @@ public:
         catch (const Failure& f) { kill(); warmFailure_ = f; }
         catch (const std::exception&) { kill(); }  // 뒤 스레드에서 새면 앱이 끝난다. 첫 합성이 다시 시작한다
     }
+    bool warmed() { warm(); std::lock_guard<std::mutex> lk(m_); return running() && unavailable().empty(); }  // 켜고, 켜졌는지 돌려준다
     unsigned starts() const { return starts_; }
 
     SynthResult synthesize(const std::string& japanese, const std::function<bool()>& stale) override {

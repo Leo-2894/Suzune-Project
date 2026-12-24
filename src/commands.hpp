@@ -59,8 +59,8 @@ inline const std::vector<Command>& commandTable() {
         {"/mro", {}, "화면 모니터링 켜기.", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/mrx", {}, "화면 모니터링 끄기(기본값).", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/fm", {}, "투명 모드 켜기/끄기(자체 앱 창에서만).", true, ""},
-        {"/dubOn", {}, "일본어 더빙을 켜(기본값). 답변마다 번역 호출이 한 번 더 생겨.", true, ""},
-        {"/dubOff", {}, "일본어 더빙을 끄고 번역 호출도 하지 않아.", true, ""},
+        {"/dubOn", {}, "일본어 더빙을 켜(기본값). 일본어는 답과 한 번에 받고, 못 받았을 때만 번역을 한 번 더 불러.", true, ""},
+        {"/dubOff", {}, "일본어 더빙을 꺼. 일본어도 받지 않아.", true, ""},
     };
     return t;
 }
@@ -109,7 +109,7 @@ inline std::string nowStamp(bool forFile = false) {
 constexpr size_t kMaxDebugTurns = 100;
 
 struct VoiceNote { bool on = false; long long recordMs = -1, transcribeMs = -1; };  // 음성 입력(Issue #126): 소리·받아쓴 글이 아니라 표시와 시간만
-struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; std::string notice = {}; };  // 시간은 이 답의 더빙(ms, 숫자만). notice 는 작업 결과 안내 줄(say::redacted 로 가린 것)
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; std::string notice = {}; long long shownMs = -1, soundMs = -1; };  // 시간은 이 답의 더빙(ms, 숫자만). notice 는 작업 결과 안내 줄(say::redacted 로 가린 것)
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
@@ -370,6 +370,7 @@ inline std::string debugMarkdown(CommandContext& ctx) {
         s += "- 응답 시각: " + (t.meta.time.empty() ? std::string("없음") : t.meta.time) + "\n";
         s += "- 입력 검사 감지: " + (t.meta.guard.empty() ? std::string("없음") : t.meta.guard) + "\n";  // 패턴 이름뿐이다(입력 원문 아님)
         s += "- 번역 시간(ms): " + num(t.translateMs) + "\n- 첫 조각 합성 시간(ms): " + num(t.synthMs) + "\n";
+        if (t.dub) s += std::string("- 번역을 따로 불렀나: ") + (t.translateMs >= 0 ? "예" : "아니오") + "\n- 보낸 뒤 답이 보인 시간(ms): " + num(t.shownMs) + "\n- 보낸 뒤 첫 소리가 재생된 시간(ms): " + num(t.soundMs) + "\n";  // 화면이 잰 수다
         if (t.voice.on) s += "- 음성 입력: 예\n- 녹음 길이(ms): " + num(t.voice.recordMs) + "\n- 받아쓰기 시간(ms): " + num(t.voice.transcribeMs) + "\n";  // 소리는 없다
         s += "\n";
     }
@@ -411,7 +412,10 @@ inline void noteDubTime(CommandContext& ctx, unsigned id, long long Turn::*field
     for (auto it = ctx.turns.rbegin(); it != ctx.turns.rend(); ++it) if (it->dub == id) { (*it).*field = ms; return; }
 }
 
-// 더빙 번역(답변당 모델 호출 한 번). 번역문은 맥락과 /debug 대화 기록에 넣지 않고, 토큰 합계와 걸린 시간만 남긴다.
+// 화면이 잰 시간(보낸 때부터의 ms): 답이 보인 때와 첫 소리가 재생되기 시작한 때. 수만 받는다(DB-01, DB-08)
+inline void noteDubShown(CommandContext& ctx, unsigned id, long long shownMs, long long soundMs) { noteDubTime(ctx, id, &Turn::shownMs, shownMs); noteDubTime(ctx, id, &Turn::soundMs, soundMs); }
+
+// 읽을 일본어를 준비한다. 답과 함께 온 일본어가 없을 때만 모델을 한 번 더 부른다(번역). 일본어는 맥락과 /debug 대화 기록에 넣지 않고, 토큰 합계와 걸린 시간만 남긴다.
 inline DubParts dubTranslate(ChatProvider& provider, CommandContext& ctx, unsigned id) {
     const DubParts p = ctx.dub.translate(id, provider, [&ctx](const ResponseMeta& m) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(m); });
     noteDubTime(ctx, id, &Turn::translateMs, p.ms);
@@ -420,6 +424,7 @@ inline DubParts dubTranslate(ChatProvider& provider, CommandContext& ctx, unsign
 
 inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
     DubAudio a = ctx.dub.audio(id, index);
+    noteDubTime(ctx, id, &Turn::translateMs, a.translateMs);
     if (index == 0) noteDubTime(ctx, id, &Turn::synthMs, a.ms);
     return a;
 }
@@ -453,8 +458,20 @@ inline size_t logTurn(CommandContext& ctx, Turn&& turn) {
 // 모델 답이 나간 대화(일반 대화, 자료 답, 말 걸기)를 기록하는 공통 지점. 말 걸기 시간도 여기서 다시 센다(PR #132 R1 F3). ctx.mu 를 잡고 부른다
 inline size_t keepTurn(CommandContext& ctx, Turn&& turn, const ChatResult& r) {
     ctx.lastChat = ctx.clock().now;
-    if (r.ok) ctx.tokens.add(r.meta);
+    if (r.ok && !r.voice) ctx.tokens.add(r.meta);  // 일본어가 이어서 오는 중이면 토큰 수는 letGo 가 센다
     return logTurn(ctx, std::move(turn));
+}
+// 답과 한 호출로 오는 일본어를 손에서 놓는다: 더빙이 예약했으면 이어서 오고, 아니면 여기서 끊긴다. 토큰 수는 응답이 끝날 때 센다. ctx.mu 를 잡지 않고 부른다
+inline void letGo(CommandContext& ctx, ChatResult& r, size_t no) {
+    if (!r.voice) return;
+    r.voice->whenDone([&ctx, no](const ResponseMeta& m) {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        ctx.tokens.add(m);
+        if (no <= ctx.droppedTurns || no > ctx.droppedTurns + ctx.turns.size()) return;
+        ResponseMeta& t = ctx.turns[no - ctx.droppedTurns - 1].meta;
+        t.doneReason = m.doneReason; t.evalCount = m.evalCount; t.promptEvalCount = m.promptEvalCount;
+    });
+    r.voice.reset();
 }
 // 이미 기록한 턴의 안내 줄 앞에 작업 결과를 더한다(기록에서 밀려났으면 버린다)
 inline void noteTurn(CommandContext& ctx, size_t no, const std::string& notice) {
@@ -466,14 +483,14 @@ inline void noteTurn(CommandContext& ctx, size_t no, const std::string& notice) 
 // 앱이 확인한 작업 결과를 대화 맥락과, 결정 호출에 주는 앞 대화에 남긴다
 inline void noteResult(ChatProvider& provider, CommandContext& ctx, const std::string& said) { provider.noteContext(said); rememberResult(ctx, said); }
 // `.` 명령과 그 승인 칸의 끝(#131 결정 7726925383): 캐릭터가 실제 결과를 말하고, /debug 와 다음 맥락에 남긴다. 모델을 부르지 않는다.
-// said 만 번역과 맥락으로 간다. shown 은 답 아래 안내 줄, log 는 /debug 에 남길 안내 줄이다.
+// said 만 음성과 맥락으로 간다(정해 둔 말은 그 일본어를 바로 읽고, 그 밖은 번역한다). shown 은 답 아래 안내 줄, log 는 /debug 에 남길 안내 줄이다.
 // after: 승인 칸의 결과라 새로 주고받은 말이 아니다. 앞말에 덧붙인다(noteContext). kept: 앞 대화에 남길 결과(비면 said. 모델이 쓴 이유가 든 답은 앱이 쓴 부분만 준다)
 inline ChatResult tell(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& said, const std::string& shown = {},
                        const std::string& log = {}, const std::string& json = {}, bool after = false, const std::string& kept = {}) {
     ChatResult r{true, said};
     r.notice = shown; r.taskJson = json;
     r.meta.contentLen = said.size(); r.meta.time = ctx.now();
-    ctx.dub.offer(ticket, said, r.dub, r.dubNote);
+    ctx.dub.offer(ticket, said, r.dub, r.dubNote, {}, say::spoken(said));
     if (after) provider.noteContext(said); else { provider.addContext(asked, said); rememberUser(ctx, asked); }
     rememberResult(ctx, kept.empty() ? said : kept);
     Turn turn{asked, true, said, r.meta, r.meta.time};
@@ -601,10 +618,10 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
             turn.voice = voice; turn.notice = log;
             if (r.ok && r.scened) splitScene(r);
-            if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
+            if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
-            std::lock_guard<std::mutex> lk(ctx.mu);
-            r.turn = keepTurn(ctx, std::move(turn), r);
+            { std::lock_guard<std::mutex> lk(ctx.mu); r.turn = keepTurn(ctx, std::move(turn), r); }
+            letGo(ctx, r, r.turn);
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
             ChatResult w = materialReply(provider, ctx, searched);
@@ -1052,13 +1069,16 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     Turn turn{read.input + (web ? " [웹 자료: 출처 " + std::to_string(read.sources.size()) + "곳" : clipped ? std::string(" [클립보드 자료")
                                 : " [화면 자료: " + read.material.substr(0, std::min<size_t>(app, 80))) + ", " + std::to_string(chars) + "자]", r.ok, r.text, r.meta, r.meta.time};
     if (r.ok && r.scened) splitScene(r);
-    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
+    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);
     turn.dub = r.dub; turn.notice = log;
     if (web) { r.sources = read.sources; r.queries = read.queries; }  // 답이 실패해도 무엇을 검색했는지는 보인다
-    std::lock_guard<std::mutex> lk(ctx.mu);
-    for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
-    if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
-    r.turn = keepTurn(ctx, std::move(turn), r);
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
+        if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
+        r.turn = keepTurn(ctx, std::move(turn), r);
+    }
+    letGo(ctx, r, r.turn);
     return stopped(r);
 }
 
@@ -1081,10 +1101,11 @@ inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long lo
     r.meta.time = ctx.now();
     Turn turn{"[먼저 말 걸기: " + std::to_string(idleMinutes) + "분 조용함]", r.ok, r.text, r.meta, r.meta.time};
     if (r.ok && r.scened) splitScene(r);
-    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote);
+    if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);
     turn.dub = r.dub;
-    std::lock_guard<std::mutex> lk(ctx.mu);
-    keepTurn(ctx, std::move(turn), r);
+    size_t no = 0;
+    { std::lock_guard<std::mutex> lk(ctx.mu); no = keepTurn(ctx, std::move(turn), r); }
+    letGo(ctx, r, no);
     return stopped(r);
 }
 
@@ -1242,7 +1263,7 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
         const std::string why = dubWhy();
         return sys("일본어 더빙을 켰어. 다음 답변부터 읽어." + (why.empty() ? std::string() : "\n지금은 음성을 낼 수 없어: " + why));
     }
-    if (n == "/dubOff") { ctx.dub.on = false; ctx.dub.cancel(); return stopped(sys("일본어 더빙을 껐어. 번역 호출도 하지 않아. /dubOn으로 다시 켤 수 있어.")); }
+    if (n == "/dubOff") { ctx.dub.on = false; ctx.dub.cancel(); return stopped(sys("일본어 더빙을 껐어. 이제 일본어도 받지 않아. /dubOn으로 다시 켤 수 있어.")); }
     if (n == "/2dOn") { ctx.avatarOn = true; return sys("2D 아바타 패널을 열었어." + (ctx.info.avatarNote.empty() ? std::string() : "\n" + ctx.info.avatarNote)); }
     if (n == "/2dOff") { ctx.avatarOn = false; return sys("2D 아바타 패널을 닫았어. /2dOn으로 다시 열 수 있어."); }
     if (n == "/fm") {
