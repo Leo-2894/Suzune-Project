@@ -239,10 +239,10 @@ inline Size settled(const Drag& d, const Size& wanted, const Size& shown) {
     return {axis(d.saved.width, d.shown.width, wanted.width, shown.width, kDockSmallest.width), axis(d.saved.height, d.shown.height, wanted.height, shown.height, kDockSmallest.height)};
 }
 
-// ---- 비치는 배경(Issue #157, 사용자 결정 2026-12-24) ----
-// 배경만 60%로 비치고 글자와 단추는 화면(WebView2)이 그 위에 선명하게 그린다. 둥근 모서리와 테두리도 창이 그려 크기를 바꾸는 띠까지 이어진다.
+// ---- 비치는 배경(Issue #157, 사용자 결정 2026-12-25) ----
+// 배경만 45%로 비치고 글자와 단추는 화면(WebView2)이 그 위에 선명하게 그린다. 둥근 모서리와 테두리도 창이 그려 크기를 바꾸는 띠까지 이어진다.
 struct Shade { int r, g, b; double a; };
-constexpr Shade kPanel{17, 19, 21, .60}, kPanelTitle{28, 32, 36, .35}, kPanelLine{255, 255, 255, .10}, kPanelEdge{255, 255, 255, .16};
+constexpr Shade kPanel{17, 19, 21, .45}, kPanelTitle{28, 32, 36, .35}, kPanelLine{255, 255, 255, .10}, kPanelEdge{255, 255, 255, .16};
 constexpr int kRadiusDip = 12, kTitleDip = 28;  // 제목 줄의 높이는 app.css 의 body.fm .titlebar 와 같다(띠에 같은 색을 이어 칠한다)
 // 왼쪽 위부터 한 줄씩, 알파를 미리 곱한 BGRA. 모서리 밖은 0(완전히 비침)이다.
 inline std::vector<std::uint32_t> panel(int width, int height, unsigned dpi) {

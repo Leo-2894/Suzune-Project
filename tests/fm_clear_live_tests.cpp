@@ -96,7 +96,7 @@ int main() {
         const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE), exStyle = GetWindowLongPtrW(h, GWL_EXSTYLE);
         std::printf("[clear] 화면 %dx%d dpi %u, 원래 창 %dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), dpi, normal.w, normal.h);
 
-        // FW-10: 배경은 60%, 단추와 글자는 뒤에 무엇이 있어도 그대로
+        // FW-10: 배경은 45%, 단추와 글자는 뒤에 무엇이 있어도 그대로
         CHECK(ask(fm::Ask::On) == fm::Outcome::On); rest(1500);
         CHECK(!(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED));  // 배경만 비치는 방식으로 켜졌다
         struct Seen { Shot s; COLORREF blank, grip, top, button, corner; int brightest = 0; };
@@ -111,9 +111,9 @@ int main() {
         const Seen white = look("clear-white");
         paintBack(RGB(0, 0, 0)); const Seen black = look("clear-black");
         paintBack(RGB(255, 0, 0)); const Seen red = look("clear-red");
-        for (const COLORREF c : {white.blank, white.grip}) CHECK(near_(c, 112, 113, 115));
-        for (const COLORREF c : {black.blank, black.grip}) CHECK(near_(c, 10, 11, 13));
-        for (const COLORREF c : {red.blank, red.grip}) CHECK(near_(c, 112, 11, 13));
+        for (const COLORREF c : {white.blank, white.grip}) CHECK(near_(c, 148, 149, 150));
+        for (const COLORREF c : {black.blank, black.grip}) CHECK(near_(c, 8, 9, 9));
+        for (const COLORREF c : {red.blank, red.grip}) CHECK(near_(c, 148, 9, 9));
         CHECK(white.corner == RGB(255, 255, 255) && black.corner == RGB(0, 0, 0));
         CHECK(white.button == black.button && white.button == red.button);
         CHECK(black.brightest >= 225 && white.brightest >= 225);  // 창 전체를 흐리게 하면 190/255 를 넘지 못한다
@@ -128,13 +128,13 @@ int main() {
         const Seen wide = look("clear-dragged");
         std::printf("[clear] 끌기: 폭 %d -> %d\n", white.s.w, wide.s.w);
         CHECK(std::abs(wide.s.w - white.s.w - px(60)) <= 2 && wide.s.at.right == at.right && presses == 0);
-        CHECK(near_(wide.grip, 112, 11, 13) && near_(wide.blank, 112, 11, 13));
+        CHECK(near_(wide.grip, 148, 9, 9) && near_(wide.blank, 148, 9, 9));
 
         // FW-12: 새로 고침해도 같은 모양
         press(at.left + white.s.w / 2, at.top + white.s.h / 2); keys({VK_F5}); rest(5000);
-        CHECK(eventually([&] { return near_(pixel(200, -1), 112, 11, 13); }, 30000)); rest(1000);
+        CHECK(eventually([&] { return near_(pixel(200, -1), 148, 9, 9); }, 30000)); rest(1000);
         const Seen again = look("clear-reloaded");
-        CHECK(near_(again.blank, 112, 11, 13) && near_(again.grip, 112, 11, 13));
+        CHECK(near_(again.blank, 148, 9, 9) && near_(again.grip, 148, 9, 9));
 
         // FW-12: 끄기 다섯 가지. 끌 때마다 원래 창은 전처럼 불투명하다
         const std::pair<const char*, std::function<void()>> ways[] = {

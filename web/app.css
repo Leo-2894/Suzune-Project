@@ -68,21 +68,23 @@ body.fm .error{max-height:30%;overflow:auto;padding:6px 12px}
 body.fm .task-box{padding:6px 12px;max-height:45%;overflow:auto;flex-shrink:0}
 body.fm .composer-area{padding:7px 10px;flex-shrink:0}
 body.fm .workspace,body.fm .workspace .terminal-window{height:calc(100dvh - 18px)}body.fm .ai-notice{background:var(--panel)}
-/* 배경만 비치는 투명 모드(Issue #157, 사용자 결정 2026-12-24): 60% 배경, 둥근 모서리, 테두리는 창이 그린다(fm::panel). 여기서는 바탕을 비우고 글자와 단추를 선명하게 둔다.
-   글자색은 뒤가 흰 화면일 때(배경이 rgb(112,113,115)) 그림자 없이 대비 3:1 이상이다. 승인 칸과 오류는 거의 불투명하다. 이 표시가 없으면(배경만 비치게 하지 못함) 위의 모양 그대로 창 전체가 반투명하다 */
-body.fm.clear{--dim:#dde2e6;--accent:#c9e6d7;--danger:#ffd9cd;background:transparent;text-shadow:0 1px 2px #000000d9,0 0 5px #00000073}
+/* 배경만 비치는 투명 모드(Issue #157, 사용자 결정 2026-12-25): 45% 배경, 둥근 모서리, 테두리는 창이 그린다(fm::panel). 여기서는 바탕을 비우고 글자와 단추를 선명하게 둔다.
+   뒤가 흰 화면이면 배경이 rgb(148,149,150)이라 흰 글자도 그림자 없이는 3:1뿐이다. 그래서 그림자까지 그려진 글자 둘레와의 대비를 3:1 이상으로 둔다(FW-11). 승인 칸과 오류는 거의 불투명하다. 이 표시가 없으면(배경만 비치게 하지 못함) 위의 모양 그대로 창 전체가 반투명하다 */
+body.fm.clear{--dim:#dde2e6;--accent:#c9e6d7;--danger:#ffd9cd;background:transparent;text-shadow:0 0 1px #000000f2,0 1px 2px #000000f2,0 0 4px #000000b3}
 body.fm.clear .workspace .terminal-window{background:transparent;border:0}
 body.fm.clear .titlebar{background:#1c202459;border-bottom-color:#ffffff1a;border-top-right-radius:6px}
 body.fm.clear .composer-area{background:transparent;border-top-color:#ffffff1a}
 body.fm.clear #chat-form{background:#0d111073;border-color:#b2d4c259}
 body.fm.clear .ai-notice{background:transparent}
-body.fm.clear :is(.entry-head,.speaker,.working,.blink-block,.dub:not(.failed),.ai-notice,.title-separator,.listen-status.resting,#message-input::placeholder,.entry.result .speech,.entry.user .speech,.entry.result .fold summary,.entry.sources a){color:#dfe8e3}
+body.fm.clear :is(.entry-head,.speaker,.working,.blink-block){color:#f4f6f7}
+body.fm.clear :is(.dub:not(.failed),.ai-notice,.title-separator,.listen-status.resting,#message-input::placeholder,.entry.result .speech,.entry.user .speech,.entry.result .fold summary,.entry.sources a){color:#dfe8e3}
 body.fm.clear #message-input::placeholder{color:#d3dcd7}
 body.fm.clear :is(.entry.assistant .speech,#message-input,.window-title){color:#f4f6f7}
 body.fm.clear :is(.entry.result.failed .speech,.dub.failed){color:#ffd9cd}
 body.fm.clear :is(.listen-status,.mic-status,.entry.reminder .speaker,.talk-status::before){color:#ffdf9e}
 body.fm.clear .listen-status:not(.talk-status)::before{color:#ffd0c8}
 body.fm.clear :is(#fm-close,.dub button,.working button,.chore button){border-color:#c9e6d780}
+body.fm.clear :is(.dub,.working,.chore) button{text-shadow:inherit}/* 브라우저는 단추에 그림자를 물려주지 않는다 */
 body.fm.clear .error{background:#482923f2;color:#ffd9cd}
 body.fm.clear .task-box{background:#1a2420f2}
 body.fm.clear :is(#send-button,.task-choices button,dialog,.scroll-bottom){text-shadow:none}

@@ -255,7 +255,7 @@ int main() {
             CHECK(l.avatarShown && (l.avatar == fm::Box{100, 500, 300, 900}) && !fm::arrange({0, 0, 1920, 1040}, 96, 800, 1600, 244, false, size, spot).avatarShown);
         }
     }
-    // ---- FW-10(Issue #157): 비치는 배경의 그림. 배경 60%, 둥근 모서리 밖은 완전히 비치고, 네 쪽 테두리와 제목 줄에 이어지는 띠가 있다 ----
+    // ---- FW-10(Issue #157): 비치는 배경의 그림. 배경 45%, 둥근 모서리 밖은 완전히 비치고, 네 쪽 테두리와 제목 줄에 이어지는 띠가 있다 ----
     for (const unsigned dpi : {96u, 120u, 144u, 192u}) for (const fm::Size& size : {fm::kDockDefault, fm::kDockSmallest, fm::Size{1900, 1000}}) {
         auto dip = [&](int v) { return static_cast<int>((v * dpi + 48) / 96); };
         const int w = dip(size.width), h = dip(size.height), grip = dip(6);
@@ -263,7 +263,7 @@ int main() {
         auto at = [&](int x, int y) { return p[static_cast<size_t>(y) * w + x]; };
         // 뒤가 흰 화면일 때 보이는 빨강 값
         auto onWhite = [&](std::uint32_t v) { return static_cast<int>((v >> 16 & 255) + 255 - (v >> 24)); };
-        CHECK(p.size() == static_cast<size_t>(w) * h && at(w / 2, h / 2) == 0x990A0B0Du && at(grip / 2, h / 2) == at(w / 2, h / 2));  // 0x99 = 153 = 255 의 60%
+        CHECK(p.size() == static_cast<size_t>(w) * h && at(w / 2, h / 2) == 0x73080909u && at(grip / 2, h / 2) == at(w / 2, h / 2));  // 0x73 = 115 = 255 의 45%
         CHECK(at(0, 0) == 0 && at(w - 1, 0) == 0 && at(0, h - 1) == 0 && at(w - 1, h - 1) == 0);
         CHECK(at(0, h / 2) == at(w - 1, h / 2) && at(0, h / 2) == at(w / 2, h - 1) && onWhite(at(0, h / 2)) > onWhite(at(w / 2, h / 2)));  // 얇고 밝은 테두리
         CHECK(onWhite(at(w / 2, grip - 1)) < onWhite(at(w / 2, h / 2)) && at(w / 2, grip - 1) == at(grip - 1, grip + dip(20)) && at(w / 2, grip) == at(w / 2, h / 2));  // 제목 줄의 색은 띠에만. 나머지는 화면이 칠한다
