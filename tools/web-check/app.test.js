@@ -73,6 +73,25 @@ test("막 켠 앱과 대화 칸이 줄어든 뒤에는 새 줄을 따라가고, 
   assert.strictEqual(follow(), true);
 });
 
+test("새 줄로 내려간 직후 승인 칸이나 창 크기로 대화 칸이 줄어도, 늦게 온 스크롤 신호를 사용자가 올린 것으로 보지 않는다(Issue #157)", () => {
+  const log = { scrollHeight: 400, scrollTop: 0, clientHeight: 200, addEventListener(_, f) { this.scrolled = f; } };
+  const follow = follower(log);
+  log.scrollTop = 200; log.clientHeight = 100; log.scrolled();  // 맨 아래로 내린 뒤 신호가 오기 전에 칸이 줄었다
+  assert.strictEqual(follow(), true);
+  log.scrollTop = 150; log.scrolled();  // 사용자가 올렸다
+  assert.strictEqual(follow(), false);
+  log.scrollTop = 170; log.scrolled();  // 조금 내렸지만 맨 아래는 아니다
+  assert.strictEqual(follow(), false);
+  log.scrollTop = 300; log.scrolled();
+  assert.strictEqual(follow(), true);
+  log.scrollTop = 265; log.clientHeight = 75; log.scrolled();  // 대기 표시가 사라져 칸이 커졌다가 승인 칸으로 다시 줄었다
+  assert.strictEqual(follow(), true);
+  log.scrollTop = 263; log.scrolled();  // 브라우저가 스스로 맞춘 2px
+  assert.strictEqual(follow(), true);
+  for (const top of [260, 257, 254]) { log.scrollTop = top; log.scrolled(); }  // 터치패드로 조금씩 올렸다
+  assert.strictEqual(follow(), false);
+});
+
 test("`.` 명령의 답은 캐릭터의 말이고, 안내 줄은 있을 때만 아래에 붙는다(#131 결정 7726925383 §1)", () => {
   assert.deepStrictEqual(chatLines({ ok: true, reply: "볼륨을 30으로 맞췄어." }, "스즈"), [["assistant", "스즈", "볼륨을 30으로 맞췄어.", undefined]]);
   assert.deepStrictEqual(kinds({ ok: true, reply: "a.txt를 문서로 옮겼어.", notice: "새 경로: …" }), ["assistant", "result"]);

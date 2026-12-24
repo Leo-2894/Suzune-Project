@@ -44,8 +44,18 @@ function choreButtons(c) {
 function choresOf(j) { return j && j.ok ? (j.fired || []).filter((f) => f.chore).map((f) => f.chore).concat(j.chores || []) : []; }
 // 새 줄이 왔을 때 아래로 내려갈지. 사용자가 직접 위로 올렸을 때만 멈춘다. 그림 칸이 열려 대화 칸이 줄어든 것은 올린 것이 아니다(#131 결정 7726925383 §3-2).
 function follower(log) {
-  let on = true;
-  log.addEventListener("scroll", () => { on = log.scrollHeight - log.scrollTop - log.clientHeight < 40; });
+  let on = true, last, high, wide;
+  const seen = () => { last = log.scrollTop; high = log.clientHeight; wide = log.clientWidth; };
+  seen();
+  // 스크롤 신호는 늦게 온다(Issue #157). 새 줄로 내려간 직후 승인 칸이나 창 크기로 칸이 바뀌면 맨 아래가 아니어도 사용자가 올린 것이 아니다.
+  // shortcut: 칸이 바뀐 그 순간(한 화면 갱신)에 200px 안으로 올린 것은 놓친다. 다음에 올리면 멈춘다
+  log.addEventListener("scroll", () => {
+    const same = log.clientHeight === high && log.clientWidth === wide, bottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    on = bottom || (on && log.scrollTop >= last - (same ? 8 : 200));  // 8px: 글의 폭이 바뀔 때 브라우저가 스스로 맞추는 만큼
+    const from = last; seen();
+    if (on && same && !bottom) last = Math.max(from, last);  // 조금씩 올린 것도 쌓이면 올린 것이다
+  });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(seen).observe(log);
   return () => on;
 }
 // 하는 일의 진행 한 줄과 멈춤(Issue #139 §3). ask(본문) 는 /api/job, view(줄) 는 그리기다. 줄이 비면 평소 문구로 돌아가고 멈춤 단추를 숨긴다.
