@@ -145,6 +145,12 @@ test("풀 수 없는 소리와 열 수 없는 출력은 실패로 알린다", as
   await assert.rejects(voicePlayer(() => { throw new Error("none"); }).play({}));
 });
 
+test("투명 모드는 지난 대화와 맨 아래로 단추를 숨기지 않는다(Issue #157 FW-04)", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../web/app.css"), "utf8");
+  const hidden = css.match(/body\.fm :is\(([^{]*)\)\{display:none!important\}/)[1];
+  for (const part of [".entry", ".scroll-bottom", ".task-box", ".error", ".messages", ".composer-area"]) assert.ok(!hidden.includes(part), part);
+});
+
 // ---- 보내기부터 재생까지의 차례(Issue #158 R1-1). app.js 전체를 가짜 화면, 가짜 서버, 가짜 소리 출력 위에서 그대로 돌린다 ----
 const fs = require("node:fs"), path = require("node:path");
 function page(server) {

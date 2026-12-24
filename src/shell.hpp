@@ -63,7 +63,9 @@ inline void fail(State* st, const std::string& why) { if (!st->failed) { st->fai
 
 inline void fitBounds(State* st) {
     if (!st->ctl) return;
-    RECT rc; GetClientRect(st->hwnd, &rc); st->ctl->put_Bounds(rc);
+    RECT rc; GetClientRect(st->hwnd, &rc);
+    rc.left += st->fm.grip(); rc.top += st->fm.grip();  // 투명 모드: 크기를 바꾸는 띠를 비운다
+    st->ctl->put_Bounds(rc);
 }
 inline void tellPage(State* st, const std::string& message) { if (st->ready && st->wv) st->wv->PostWebMessageAsString(widen(message).c_str()); }
 
@@ -95,6 +97,7 @@ inline void registerKey(HWND h, int id, const std::string& combo, const std::sha
 
 inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     State* st = reinterpret_cast<State*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (st && st->fm.sizing(m, w, l)) return m == WM_SETCURSOR ? TRUE : 0;  // 투명 모드에서 입력창의 왼쪽·위쪽 끝을 끌기
     switch (m) {
         case WM_NCCREATE: SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams)); break;
         case WM_SIZE: if (st) fitBounds(st); return 0;

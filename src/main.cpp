@@ -2128,6 +2128,13 @@ static int run(int argc, char** argv) {
         shellOptions.fm.overlayWindow = [&statusOverlay] { return statusOverlay.window(); };
         shellOptions.fm.overlayTopmost = [&statusOverlay](bool on) { statusOverlay.setTopmost(on); };
         shellOptions.fm.raiseOverlay = [&statusOverlay] { statusOverlay.raise(); };
+        if (!host->settings.empty()) {
+            shellOptions.fm.dockSize = characters::readSetting(host->settings, "fmSize");
+            shellOptions.fm.saveDockSize = [file = host->settings](const std::string& size) {
+                std::vector<std::pair<std::string, std::string>> kv;  // 읽지 못하는 설정 파일은 크기 때문에 새로 쓰지 않는다(다른 줄을 잃는다)
+                return characters::readSettings(file, kv) != characters::Saved::Broken && characters::writeSetting(file, "fmSize", size);
+            };
+        }
         shellOptions.fm.avatarOn = [cmd] { return cmd->avatarOn.load(); };
         shellOptions.fm.avatarPng = std::shared_ptr<const std::string>(avatar, &avatar->png);
         if (shell::run(shellOptions, why)) leave();  // 창을 닫으면 앱과 서버가 함께 끝난다

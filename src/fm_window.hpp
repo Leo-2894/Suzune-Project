@@ -69,7 +69,9 @@ struct Host {
     std::function<void()> raiseOverlay;        // 열려 있으면 앞으로
     std::function<bool()> avatarOn;
     std::shared_ptr<const std::string> avatarPng;  // 검사를 통과한 그림(없으면 빈 값)
-    std::function<POINT()> cursor;                 // 시험용: 비어 있으면 GetCursorPos(아바타 끌기)
+    std::function<POINT()> cursor;                 // 시험용: 비어 있으면 GetCursorPos(아바타와 입력창 끌기)
+    std::string dockSize;                          // 저장한 입력창 크기(fm::readSize). 없으면 기본 크기
+    std::function<bool(const std::string&)> saveDockSize;  // 끌어 바꾼 크기를 저장한다. 비어 있으면 앱을 켠 동안만 기억한다
 };
 
 // PNG 의 픽셀 알파를 그대로 띄우는 창. 완전히 투명한 곳의 클릭은 Windows 가 뒤 창으로 보낸다. 포커스를 받지 않고 작업 표시줄에 없다.
@@ -93,6 +95,8 @@ public:
     bool show(const std::string& png, const fm::Box& box) {
         const int w = box.right - box.left, h = box.bottom - box.top;
         const bool created = !hwnd_;
+        if (RECT now{}; !created && GetWindowRect(hwnd_, &now) && now.right - now.left == w && now.bottom - now.top == h)  // 자리만 바뀌었으면 그림을 다시 풀지 않는다
+            return SetWindowPos(hwnd_, nullptr, box.left, box.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
         if (created) {
             const HINSTANCE instance = GetModuleHandleW(nullptr);
             WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = instance; wc.lpszClassName = kAvatarClass;
@@ -196,6 +200,7 @@ public:
     void attach(HWND main, Host host, View view) {
         main_ = main; host_ = std::move(host); view_ = std::move(view);
         avatar_.cursor = host_.cursor;
+        size_ = fm::readSize(host_.dockSize);
         avatar_.moved = [this](const fm::Box& b) { spot_ = {true, b.left, b.bottom, b.right - b.left, b.bottom - b.top, GetDpiForWindow(main_)}; };
         if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->window = main_; }
     }
@@ -220,6 +225,7 @@ public:
     }
     void detach() {  // 앱 창이 사라지기 전에
         if (!main_) return;
+        stopSizing();
         unregisterFocusHotkey();
         if (registered_) { UnregisterHotKey(main_, kHotkeyId); registered_ = false; }
         KillTimer(main_, kTimerId);
@@ -231,6 +237,42 @@ public:
     }
     bool on() const { return mode_.on(); }
     bool changed() const { return changed_; }  // 창 모양이 투명 모드로 바뀌어 있다(바꾸는 중 포함)
+
+    // 화면(WebView2)이 덮지 않고 비워 두는 왼쪽·위쪽 띠의 두께(px). 여기를 끌어 크기를 바꾼다. 투명 모드가 아니면 0
+    int grip() const { return changed_ ? scale(fm::kGripDip, GetDpiForWindow(main_)) : 0; }
+    // 앱 창의 메시지 가운데 띠를 끄는 것. 처리했으면 true(부른 쪽은 WM_SETCURSOR 면 TRUE, 아니면 0 을 돌려준다).
+    // 끄는 동안에도 0.2초마다의 재배치가 같은 size_ 로 놓으므로 크기를 되돌리지 않는다.
+    bool sizing(UINT m, WPARAM w, LPARAM l) {
+        if (!mode_.on()) return false;
+        switch (m) {
+            case WM_SETCURSOR: {
+                if (reinterpret_cast<HWND>(w) != main_ || LOWORD(l) != HTCLIENT) return false;
+                const fm::Edge e = edge();
+                if (!e.left && !e.top) return false;
+                SetCursor(LoadCursorW(nullptr, e.left && e.top ? MAKEINTRESOURCEW(32642) : e.left ? MAKEINTRESOURCEW(32644) : MAKEINTRESOURCEW(32645)));  // IDC_SIZENWSE, WE, NS
+                return true;
+            }
+            case WM_LBUTTONDOWN: {
+                const fm::Edge e = edge();
+                if (!e.left && !e.top) return false;
+                const POINT c = point();
+                drag_ = {e, c.x, c.y, shownSize(), size_}; sizing_ = true;
+                SetCapture(main_);
+                return true;
+            }
+            case WM_MOUSEMOVE: {
+                if (!sizing_) return false;
+                if (!(w & MK_LBUTTON)) { stopSizing(); return true; }  // 단추를 놓친 경우
+                const POINT c = point();
+                size_ = fm::dragged(drag_, c.x, c.y, GetDpiForWindow(main_));
+                place();
+                return true;
+            }
+            case WM_LBUTTONUP: if (!sizing_) return false; stopSizing(); return true;
+            case WM_CAPTURECHANGED: if (!sizing_) return false; stopSizing(); return true;
+        }
+        return false;
+    }
 
     fm::Outcome ask(fm::Ask a) {
         if (!main_) return fm::Outcome::Failed;
@@ -270,6 +312,20 @@ public:
     }
 
 private:
+    POINT point() const { if (host_.cursor) return host_.cursor(); POINT p{}; GetCursorPos(&p); return p; }
+    fm::Edge edge() const {
+        RECT r{}; GetWindowRect(main_, &r);
+        const POINT c = point(); const UINT dpi = GetDpiForWindow(main_);
+        return fm::edgeAt(c.x - r.left, c.y - r.top, scale(fm::kGripDip, dpi), scale(fm::kCornerDip, dpi));
+    }
+    fm::Size shownSize() const { RECT r{}; GetWindowRect(main_, &r); const UINT dpi = GetDpiForWindow(main_); return {fm::toDip(r.right - r.left, dpi), fm::toDip(r.bottom - r.top, dpi)}; }
+    void stopSizing() {  // 놓음, 놓침, 끄는 중에 투명 모드가 꺼짐. 창 모양을 되돌리기 전에 부른다
+        if (!sizing_) return;
+        sizing_ = false;
+        if (GetCapture() == main_) ReleaseCapture();
+        size_ = fm::settled(drag_, size_, shownSize());
+        if (!(size_ == drag_.saved) && host_.saveDockSize && !host_.saveDockSize(fm::writeSize(size_))) view_.tell("fm:error:창 크기를 저장하지 못했어. 앱을 다시 켜면 전의 크기로 돌아가.");
+    }
     void registerFocusHotkey() {
         std::string name, note = focusProblem_;
         if (focusVk_) {
@@ -294,12 +350,11 @@ private:
         RECT o{};
         if (overlay && IsWindowVisible(overlay) && GetWindowRect(overlay, &o) && o.bottom - o.top > scale(40, dpi)) overlayHeight_ = o.bottom - o.top;
         const int reserve = overlayHeight_ ? overlayHeight_ : scale(300, dpi);  // 닫혀 있어도 자리를 남긴다(다시 열 때 겹치지 않게)
-        const fm::Layout next = fm::layout({area.left, area.top, area.right, area.bottom}, dpi, imageW_, imageH_, reserve, host_.avatarOn && host_.avatarOn());
+        const fm::Layout next = fm::arrange({area.left, area.top, area.right, area.bottom}, dpi, imageW_, imageH_, reserve, host_.avatarOn && host_.avatarOn(), size_, spot_);  // 아바타는 끌어 옮겼으면 그 자리·크기
         auto boxOf = [](HWND h) { RECT r{}; GetWindowRect(h, &r); return fm::Box{r.left, r.top, r.right, r.bottom}; };
         if (!(boxOf(main_) == next.dock)) move(next.dock, SWP_NOACTIVATE);
         if (!next.avatarShown) { avatar_.destroy(); return; }
-        const fm::Box box = fm::placeAvatar(next.avatar, spot_, {area.left, area.top, area.right, area.bottom}, dpi);  // 끌어 옮겼으면 그 자리·크기
-        if ((!avatar_.window() || !(boxOf(avatar_.window()) == box)) && !avatar_.show(*host_.avatarPng, box))
+        if ((!avatar_.window() || !(boxOf(avatar_.window()) == next.avatar)) && !avatar_.show(*host_.avatarPng, next.avatar))
             imageW_ = imageH_ = 0;  // 그릴 수 없는 그림: 다음에 켤 때까지 아바타 없이
     }
 
@@ -319,7 +374,7 @@ private:
             !SetLayeredWindowAttributes(main_, 0, kOpacity, LWA_ALPHA)) { why = "창을 반투명하게 바꾸지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
         // 주 모니터로 옮겨 DPI 를 맞춘 뒤 place() 가 다시 계산한다.
         RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-        const fm::Layout first = fm::layout({area.left, area.top, area.right, area.bottom}, GetDpiForWindow(main_), 0, 0, scale(300, GetDpiForWindow(main_)));
+        const fm::Layout first = fm::layout({area.left, area.top, area.right, area.bottom}, GetDpiForWindow(main_), 0, 0, scale(300, GetDpiForWindow(main_)), true, size_);
         if (!move(first.dock, SWP_FRAMECHANGED | SWP_SHOWWINDOW)) { why = "창을 옮기지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
         view_.fit();
         SetForegroundWindow(main_);  // 앞 창이 된 뒤에야 순서를 올릴 수 있다
@@ -329,6 +384,7 @@ private:
     }
     void leaveWindow() {
         if (!changed_) return;
+        stopSizing();
         unregisterFocusHotkey();
         KillTimer(main_, kTimerId);
         avatar_.destroy();
@@ -352,6 +408,7 @@ private:
     bool registered_ = false, changed_ = false;
     LONG_PTR style_ = 0, exStyle_ = 0; WINDOWPLACEMENT placement_{};
     int imageW_ = 0, imageH_ = 0, overlayHeight_ = 0;
+    fm::Size size_ = fm::kDockDefault; fm::Drag drag_; bool sizing_ = false;  // 원하는 입력창 크기(DIP)와 끄는 중의 값
     fm::Spot spot_;  // 끌어 옮긴 아바타 자리. 앱을 실행하는 동안만(파일에 저장하지 않는다)
     unsigned focusMods_ = 0, focusVk_ = 0; std::string focusName_, focusProblem_; bool focusRegistered_ = false;
 };

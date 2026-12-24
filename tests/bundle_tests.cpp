@@ -143,8 +143,8 @@ int main() {
         CHECK(key("공부 모드") == key("공부") && key("Game Mode") == key("game mode"));
     }
     {  // 이미 있는 명령과 같은 이름은 받지 않는다
-        for (const char* bad : {"볼륨", "음소거", "기다리는 것", "묶음", "검색", "알림", "", "모드"}) CHECK(reserved(bad));
-        for (const char* ok : {"공부", "게임", "코딩 모드", "주말"}) CHECK(!reserved(ok));
+        for (const char* bad : {"볼륨", "음소거", "기다리는 것", "묶음", "검색", "알림", "", "모드", "투명", "투명 모드", "/fm", "/fm 모드", "/공부"}) CHECK(reserved(bad));
+        for (const char* ok : {"공부", "게임", "코딩 모드", "주말", "투명 필름"}) CHECK(!reserved(ok));
     }
     {  // 저장: 10개까지, 암호화 파일, 다시 읽어 같아야 성공. 같은 이름은 바꿔 쓴다
         const auto dir = std::filesystem::temp_directory_path() / L"suzune-bundle-tests";
@@ -288,6 +288,30 @@ int main() {
         Pc again(file);
         CHECK(again.ctx.bundles.find("게임") && has(again.say(".게임 끝").text, "켜져 있는 '게임' 묶음이 없어"));
         CHECK(has(again.say(".게임 모드 지워 줘").text, "지웠어") && again.ctx.bundles.list().empty() && again.model.calls == 0);
+    }
+    {  // FW-06(Issue #157): 투명 모드와 이름이 같은 묶음. 새로 만들지 않고, 있던 묶음은 남으며, 투명 모드가 먼저이고, 지우는 방법은 한 번만 알린다
+        const auto file = fresh();
+        {
+            Pc pc(file);
+            pc.shots = {{"메모장", {10, 20, 810, 620}, false}};
+            for (const char* in : {".투명 모드 만들어 줘. 메모장", "./fm 모드 만들어 줘. 메모장", ".지금 이대로 투명 모드로 저장해 줘", ".지금 이대로 /fm 모드로 저장해 줘", ".지금 이대로 /공부 모드로 저장해 줘", ".투명 모드"}) {
+                const ChatResult r = pc.say(in, {"name|투명\nlaunch|메모장", "name|투명\nlaunch|메모장"});
+                CHECK(r.taskJson.empty() && pc.ctx.bundles.list().empty());
+            }
+            CHECK(has(pc.say(".투명 모드").text, "투명 모드 켜 줘") && pc.model.calls == 0);
+            std::string why;
+            for (const char* name : {"투명", "/fm"}) CHECK(pc.ctx.bundles.put(bundles::Bundle{name, {bundles::Item{"volume", "20", "", {}}}}, why));
+        }
+        for (const char* name : {"투명", "/fm"}) {
+            Pc pc(file); int asked = 0;
+            pc.ctx.fm = [&](fm::Ask) { ++asked; return fm::Reply{fm::Outcome::On, "켰어"}; };
+            ChatResult r = pc.say(name[0] == '/' ? "/fm 켜 줘" : "투명 모드 켜 줘");
+            CHECK(asked == 1 && r.text == "켰어" && has(r.notice, "모드 지워 줘") && pc.desk->ran.empty() && pc.model.calls == 0);
+            r = pc.say(".투명 모드 켜 줘"); CHECK(asked == 2 && r.notice.empty() && pc.ctx.bundles.list().size() == (name[0] == '/' ? 1u : 2u));
+            // 알려 준 말 그대로 하면 실행되고 지워진다
+            pc.say(std::string(".") + name + " 묶음 시작"); CHECK(asked == 2 && count(pc.desk->ran, "volume.set 20") == 1);
+            CHECK(has(pc.say(std::string(".") + name + " 모드 지워 줘").text, "지웠어") && !pc.ctx.bundles.find(name) && asked == 2);
+        }
     }
     std::filesystem::remove_all(dir);
     std::printf(failures ? "bundle_tests: %d 실패\n" : "bundle_tests: 모두 통과\n", failures);

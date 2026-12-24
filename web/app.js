@@ -135,7 +135,6 @@ typeof document !== "undefined" && (() => {
       box.append(sum, body); d.appendChild(box);
     }
     log.appendChild(d);
-    markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
 
@@ -263,12 +262,6 @@ typeof document !== "undefined" && (() => {
 
   // ---- /fm 투명 모드 ----
   // 켜고 끄는 것은 앱 창이 정한다. 화면은 알림을 받아 모양만 바꾼다. 대화 기록은 그대로라 돌아오면 모두 보인다.
-  function markLastPair() {  // 투명 모드에서 보일 마지막 대화 한 쌍: 마지막 내 말부터 끝까지
-    const entries = [...log.querySelectorAll(".entry")];
-    let from = entries.length;
-    entries.forEach((e, i) => { if (e.classList.contains("user")) from = i; });
-    entries.forEach((e, i) => e.classList.toggle("fm-last", i >= from));
-  }
   const inFm = () => document.body.classList.contains("fm");
   let focusKey = "", keyError = "";  // 켜져 있는 동안의 앞으로 가져오기 단축키와 그 안내
   function setPlaceholder() {  // 단축키로 켜도 가로챈다는 점이 보이게 빈 입력칸에 적는다
@@ -285,8 +278,10 @@ typeof document !== "undefined" && (() => {
     document.body.classList.toggle("fm", on);
     if (on && micKeyNote && errorBar.hidden) showError(micKeyNote);  // 투명 모드에서도 음성 입력 단축키가 없는 이유와 대신 쓸 방법이 보인다
     setPlaceholder();
-    markLastPair(); log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
+    log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
   }
+  // 투명 모드에서 창을 끌어 줄이거나 승인 칸이 떠서 대화 칸이 줄어도 맨 아래를 보고 있었으면 맨 아래에 둔다. 위로 올려 둔 자리는 건드리지 않는다(Issue #157)
+  new ResizeObserver(() => { if (inFm() && atBottom()) log.scrollTop = log.scrollHeight; }).observe(log);
   window.chrome?.webview?.addEventListener("message", (e) => {
     const m = String(e.data);
     if (m === "fm:on" || m === "fm:off") setFm(m === "fm:on");

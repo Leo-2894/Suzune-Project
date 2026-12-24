@@ -58,7 +58,7 @@ inline const std::vector<Command>& commandTable() {
         {"/3dm", {}, "3D 아바타 추가 기능 켜기/끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/mro", {}, "화면 모니터링 켜기.", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/mrx", {}, "화면 모니터링 끄기(기본값).", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
-        {"/fm", {}, "투명 모드 켜기/끄기(자체 앱 창에서만).", true, ""},
+        {"/fm", {}, "투명 모드 켜기/끄기(자체 앱 창에서만). \"투명 모드 켜 줘\", \"투명 모드 꺼 줘\"라고 해도 돼.", true, ""},
         {"/dubOn", {}, "일본어 더빙을 켜(기본값). 일본어는 답과 한 번에 받고, 못 받았을 때만 번역을 한 번 더 불러.", true, ""},
         {"/dubOff", {}, "일본어 더빙을 꺼. 일본어도 받지 않아.", true, ""},
     };
@@ -192,6 +192,7 @@ struct CommandContext {
     };
     std::shared_ptr<BundlePc> bundlePc;
     bundles::Store bundles;
+    bool fmBundleTold = false;  // 투명 모드와 이름이 같은 묶음을 이미 알렸다(Issue #157, mu 로 보호)
     struct BundleAsk { long long gate = 0; enum Kind { Save, Skip, Capture } kind = Save; bundles::Bundle b; std::vector<size_t> skip; bool shot = false; };  // shot: 지금 화면으로 모은 목록(빼고 다시 말할 수 있다)
     std::optional<BundleAsk> bundleAsk;  // 저장·빼고 하기·지금 화면으로 만들기 승인을 기다리는 묶음(mu 로 보호)
     struct Active { std::string name; int volBefore = -1, volSet = -1, lightBefore = -1, lightSet = -1, timer = 0; };
@@ -522,6 +523,22 @@ inline void expireWaiting(ChatProvider& provider, CommandContext& ctx) {
         logTurn(ctx, std::move(turn));
     }
 }
+// 말로 켜고 끄는 투명 모드(Issue #157). /fm 과 같은 시스템 안내라 모델을 부르지 않고, 더빙으로 읽지 않으며(번역 호출 없음), 맥락에도 넣지 않는다.
+inline ChatResult fmSaid(CommandContext& ctx, fm::Ask ask) {
+    if (!ctx.fm) return sys(fm::kUnsupported);
+    const fm::Reply r = ctx.fm(ask);
+    ChatResult out = sys(r.text, fm::succeeded(r.outcome));
+    // 이 말과 이름이 같은 묶음이 전에 저장돼 있으면 지우는 방법을 앱을 켠 동안 한 번 알린다. 묶음은 그대로 둔다
+    if (!ctx.bundlePc) return out;
+    for (const bundles::Bundle& b : ctx.bundles.list()) {
+        if (!bundles::fmName(b.name)) continue;
+        { std::lock_guard<std::mutex> lk(ctx.mu); if (std::exchange(ctx.fmBundleTold, true)) return out; }
+        const std::string name = bundles::key(b.name);
+        out.notice = "'" + b.name + "' 묶음이 저장돼 있는데, 이 말은 투명 모드가 먼저야. 묶음은 `." + name + " 묶음 시작`으로 실행하고, 지우려면 `." + name + " 모드 지워 줘`라고 해.";
+        break;
+    }
+    return out;
+}
 // 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
 constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
@@ -562,6 +579,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         { std::lock_guard<std::mutex> lk(ctx.mu); std::swap(clearMemory, ctx.memClearPending); }
         if (clearMemory) return stopped(sys(input == "확인" && voice.on ? std::string(kSpokenConfirm) : input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const dot::Classified cmd = voice.on ? dot::Classified{} : dot::classify(input);  // #131 §1-1 판별 표. 받아쓴 글은 명령이 되지 않는다(§1-3)
+        if (const auto ask = fm::said(cmd.kind == dot::Kind::Command ? cmd.body : input)) return stopped(fmSaid(ctx, *ask));
         if (cmd.kind == dot::Kind::Empty) return tell(provider, ctx, ticket, input, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘.", "예: `.볼륨 30`", "예: `.볼륨 30`");
         if (ChatResult r{false, ""}; !escaped && choreReply(provider, ctx, ticket, input, cmd.kind == dot::Kind::Command ? cmd.body : input, r)) {
             if (voice.on && !r.system) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
@@ -1267,6 +1285,9 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
     if (n == "/2dOn") { ctx.avatarOn = true; return sys("2D 아바타 패널을 열었어." + (ctx.info.avatarNote.empty() ? std::string() : "\n" + ctx.info.avatarNote)); }
     if (n == "/2dOff") { ctx.avatarOn = false; return sys("2D 아바타 패널을 닫았어. /2dOn으로 다시 열 수 있어."); }
     if (n == "/fm") {
+        const std::string more = pc::squash(input.substr(token.size()));
+        if (const auto ask = more.empty() || more == "모드" ? std::optional<fm::Ask>() : fm::said(input)) return fmSaid(ctx, *ask);  // "/fm 모드 켜 줘"
+        if (!more.empty() && more != "모드") return sys("무슨 말인지 몰라서 투명 모드를 바꾸지 않았어. `/fm`, `투명 모드 켜 줘`, `투명 모드 꺼 줘`처럼 말해 줘.");
         if (!ctx.fm) return sys(fm::kUnsupported);
         const fm::Reply r = ctx.fm(fm::Ask::Toggle);
         return sys(r.text, fm::succeeded(r.outcome));
@@ -1757,6 +1778,7 @@ inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandCont
         { std::lock_guard<std::mutex> lk(ctx.mu); for (const auto& a : ctx.active) on = on || bundles::key(a.name) == route.name; }
         if (on) { const std::string s = bundleEnd(ctx, route.name, false); return tell(provider, ctx, ticket, asked, s.substr(0, s.find('\n')), s, s); }
     }
+    if (route.mode && !route.end && bundles::fmName(route.name)) return stopped(sys("투명 모드는 `투명 모드 켜 줘`, `투명 모드 꺼 줘`로 켜고 꺼. 이 이름의 묶음은 만들지 않아."));
     if (!route.mode || route.end || bundles::reserved(route.name)) return std::nullopt;
     pc::Task g = ctx.tasks.hold("묶음 만들기", "", {pc::Target{"지금 열린 창으로 '" + route.name + "' 만들기", "", "", 0, 0}}, asked);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.bundleAsk = CommandContext::BundleAsk{g.id, CommandContext::BundleAsk::Capture, bundles::Bundle{route.name, {}}, {}, false}; }

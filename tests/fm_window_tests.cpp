@@ -222,6 +222,47 @@ int main() {
         restarted.detach();
         DestroyWindow(fakeOverlay);
     }
+    // FW-01(Issue #157): 입력창의 왼쪽·위쪽 끝을 끌어 크기를 바꾼다. 커서만 흉내 내고 앱 창의 메시지 처리(sizing)를 그대로 부른다.
+    {
+        static POINT cursor{}; static std::string saved; static int saves = 0;
+        host.cursor = [] { return cursor; }; host.overlayWindow = nullptr;
+        host.dockSize = "틀린 값"; host.saveDockSize = [](const std::string& s) { saved = s; ++saves; return true; };
+        const fmwin::FmWindow::View view{[] { return true; }, [] {}, [] {}, [](const std::string&) {}};
+        const UINT dpi = GetDpiForWindow(h);
+        RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+        auto rect = [&] { RECT r{}; GetWindowRect(h, &r); return r; };
+        auto px = [&](int dip) { return MulDiv(dip, static_cast<int>(dpi), 96); };
+        fmwin::FmWindow w5; w5.attach(h, host, view);
+        CHECK(w5.grip() == 0 && !w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0));  // 꺼져 있으면 아무 일도 하지 않는다
+        CHECK(w5.ask(fm::Ask::On) == fm::Outcome::On && w5.ask(fm::Ask::On) == fm::Outcome::AlreadyOn && w5.on());
+        const RECT first = rect();
+        const bool roomy = area.right - area.left >= px(520 + 28) && area.bottom - area.top >= px(560 + 300 + 38);  // CI 의 화면이 좁으면 줄여 보인다
+        CHECK(!roomy || (first.right - first.left == px(520) && first.bottom - first.top == px(560)));
+        cursor = {first.left + px(100), first.top + px(100)}; CHECK(!w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0));  // 띠 밖
+        cursor = {first.left + 1, first.top + px(100)};
+        CHECK(w5.grip() == px(6) && w5.sizing(WM_SETCURSOR, reinterpret_cast<WPARAM>(h), HTCLIENT));
+        CHECK(w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0) && GetCapture() == h);
+        cursor.x += px(60); CHECK(w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0));
+        const RECT narrow = rect();
+        CHECK(narrow.left == first.left + px(60) && narrow.right == first.right && narrow.top == first.top && narrow.bottom == first.bottom);
+        w5.place(); CHECK(same(rect(), narrow) && saves == 0);   // 끄는 동안의 재배치가 되돌리지 않는다. 저장은 놓을 때 한 번
+        CHECK(w5.sizing(WM_LBUTTONUP, 0, 0) && GetCapture() != h && saves == 1 && fm::readSize(saved).width == fm::toDip(narrow.right - narrow.left, dpi));
+        w5.place(); CHECK(same(rect(), narrow));
+        CHECK(!w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0));
+        CHECK(w5.ask(fm::Ask::Off) == fm::Outcome::Off && same(rect(), original) && w5.ask(fm::Ask::Toggle) == fm::Outcome::On && same(rect(), narrow));  // 껐다 켜도 남는다
+        cursor = {narrow.left + 1, narrow.top + 1}; w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0);
+        cursor = {area.left - 5000, area.top - 5000}; w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0);
+        const RECT biggest = rect();
+        CHECK(biggest.left >= area.left && biggest.top >= area.top && biggest.right == first.right && biggest.bottom == first.bottom);
+        cursor = {area.right + 5000, area.bottom + 5000}; w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0);
+        const RECT least = rect(); CHECK(least.right == first.right && least.bottom == first.bottom && least.right - least.left == px(380));
+        CHECK(w5.ask(fm::Ask::Off) == fm::Outcome::Off && saves == 2 && GetCapture() != h && fm::readSize(saved).width == 380 && same(rect(), original));  // 끄는 중에 투명 모드가 꺼져도 남는다
+        w5.detach();
+        host.dockSize = saved;
+        fmwin::FmWindow again; again.attach(h, host, view);  // 앱을 다시 실행
+        CHECK(again.ask(fm::Ask::On) == fm::Outcome::On && same(rect(), least) && again.ask(fm::Ask::Off) == fm::Outcome::Off);
+        again.detach();
+    }
     window.detach();
     DestroyWindow(h);
     std::printf(failures ? "FAILED %d\n" : "all passed\n", failures);
