@@ -3,6 +3,7 @@
 // (같은 페이지라 대화·답 대기·토큰이 그대로 이어지고 새 주소나 토큰 전달이 없다). 2D 아바타는 픽셀 알파를 쓰는 별도 네이티브 창이다.
 // 상태 전환과 배치 계산은 fm.hpp. 여기의 FmWindow 는 앱 창 스레드에서만 부른다. 다른 스레드는 request() 만 쓴다.
 #include <windows.h>
+#include <dwmapi.h>
 #include <wincodec.h>
 #include <wrl.h>
 #include <functional>
@@ -14,7 +15,7 @@
 
 namespace fmwin {
 
-constexpr BYTE kOpacity = 190;                     // 입력창 전체 불투명도(/255)
+constexpr BYTE kOpacity = 190;                     // 배경만 비치게 하지 못했을 때의 입력창 전체 불투명도(/255)
 constexpr UINT kAskMessage = WM_APP + 20;          // wParam = fm::Ask. 결과 = fm::Outcome + 1
 constexpr UINT kRaiseMessage = WM_APP + 21;        // 활성화 뒤 아바타·오버레이를 앞으로
 constexpr UINT_PTR kTimerId = 20;                  // 켜져 있는 동안 배치·아바타 On/Off 를 맞춘다
@@ -69,7 +70,9 @@ struct Host {
     std::function<void()> raiseOverlay;        // 열려 있으면 앞으로
     std::function<bool()> avatarOn;
     std::shared_ptr<const std::string> avatarPng;  // 검사를 통과한 그림(없으면 빈 값)
-    std::function<POINT()> cursor;                 // 시험용: 비어 있으면 GetCursorPos(아바타 끌기)
+    std::function<POINT()> cursor;                 // 시험용: 비어 있으면 GetCursorPos(아바타와 입력창 끌기)
+    std::string dockSize;                          // 저장한 입력창 크기(fm::readSize). 없으면 기본 크기
+    std::function<bool(const std::string&)> saveDockSize;  // 끌어 바꾼 크기를 저장한다. 비어 있으면 앱을 켠 동안만 기억한다
 };
 
 // PNG 의 픽셀 알파를 그대로 띄우는 창. 완전히 투명한 곳의 클릭은 Windows 가 뒤 창으로 보낸다. 포커스를 받지 않고 작업 표시줄에 없다.
@@ -93,6 +96,8 @@ public:
     bool show(const std::string& png, const fm::Box& box) {
         const int w = box.right - box.left, h = box.bottom - box.top;
         const bool created = !hwnd_;
+        if (RECT now{}; !created && GetWindowRect(hwnd_, &now) && now.right - now.left == w && now.bottom - now.top == h)  // 자리만 바뀌었으면 그림을 다시 풀지 않는다
+            return SetWindowPos(hwnd_, nullptr, box.left, box.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
         if (created) {
             const HINSTANCE instance = GetModuleHandleW(nullptr);
             WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = instance; wc.lpszClassName = kAvatarClass;
@@ -192,10 +197,12 @@ public:
         std::function<bool()> ready;
         std::function<void()> fit, focus;
         std::function<void(const std::string&)> tell;  // 페이지에 보내는 알림
+        std::function<bool(bool)> clear;               // 화면의 바탕을 비우거나(true) 되돌린다. 비우지 못하면 false. 없으면 비울 수 없는 것으로 본다
     };
     void attach(HWND main, Host host, View view) {
         main_ = main; host_ = std::move(host); view_ = std::move(view);
         avatar_.cursor = host_.cursor;
+        size_ = fm::readSize(host_.dockSize);
         avatar_.moved = [this](const fm::Box& b) { spot_ = {true, b.left, b.bottom, b.right - b.left, b.bottom - b.top, GetDpiForWindow(main_)}; };
         if (host_.link) { std::lock_guard<std::mutex> lk(host_.link->m); host_.link->window = main_; }
     }
@@ -213,6 +220,7 @@ public:
     void announce() {
         if (!main_) return;
         view_.tell(mode_.on() ? "fm:on" : "fm:off");
+        if (mode_.on() && clear_) view_.tell("fm:clear");  // 배경은 창이 그린다. 화면은 글자와 단추만 그린다
         if (!mode_.on() || !host_.link) return;
         std::string name, note; { std::lock_guard<std::mutex> lk(host_.link->m); name = host_.link->focusName; note = host_.link->focusNote; }
         if (!name.empty()) view_.tell("fm:key:" + name);
@@ -220,6 +228,7 @@ public:
     }
     void detach() {  // 앱 창이 사라지기 전에
         if (!main_) return;
+        stopSizing();
         unregisterFocusHotkey();
         if (registered_) { UnregisterHotKey(main_, kHotkeyId); registered_ = false; }
         KillTimer(main_, kTimerId);
@@ -231,6 +240,63 @@ public:
     }
     bool on() const { return mode_.on(); }
     bool changed() const { return changed_; }  // 창 모양이 투명 모드로 바뀌어 있다(바꾸는 중 포함)
+
+    // 화면(WebView2)이 덮지 않고 비워 두는 왼쪽·위쪽 띠의 두께(px). 여기를 끌어 크기를 바꾼다. 투명 모드가 아니면 0
+    int grip() const { return changed_ ? scale(fm::kGripDip, GetDpiForWindow(main_)) : 0; }
+    // 앱 창의 WM_ERASEBKGND: 비치는 배경을 그린다. 그렸으면 true(부른 쪽은 1 을 돌려준다). 화면(WebView2)의 빈 곳에도 이것이 보인다.
+    bool erase(UINT m, WPARAM w) const {
+        if (m != WM_ERASEBKGND || !clear_) return false;
+        RECT r{}; GetClientRect(main_, &r);
+        if (r.right <= 0 || r.bottom <= 0) return true;
+        const std::vector<std::uint32_t> pixels = fm::panel(r.right, r.bottom, GetDpiForWindow(main_));
+        BITMAPINFO info{}; info.bmiHeader = {sizeof(BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+        void* bits = nullptr;
+        const HDC memory = CreateCompatibleDC(nullptr);
+        const HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        const bool drawn = memory && bitmap && bits;
+        if (drawn) {
+            memcpy(bits, pixels.data(), pixels.size() * sizeof pixels[0]);
+            const HGDIOBJ old = SelectObject(memory, bitmap);
+            BitBlt(reinterpret_cast<HDC>(w), 0, 0, r.right, r.bottom, memory, 0, 0, SRCCOPY);  // 알파도 그대로 옮긴다
+            SelectObject(memory, old);
+        }
+        if (bitmap) DeleteObject(bitmap);
+        if (memory) DeleteDC(memory);
+        return drawn;
+    }
+    // 앱 창의 메시지 가운데 띠를 끄는 것. 처리했으면 true(부른 쪽은 WM_SETCURSOR 면 TRUE, 아니면 0 을 돌려준다).
+    // 끄는 동안에도 0.2초마다의 재배치가 같은 size_ 로 놓으므로 크기를 되돌리지 않는다.
+    bool sizing(UINT m, WPARAM w, LPARAM l) {
+        if (!mode_.on()) return false;
+        switch (m) {
+            case WM_SETCURSOR: {
+                if (reinterpret_cast<HWND>(w) != main_ || LOWORD(l) != HTCLIENT) return false;
+                const fm::Edge e = edge();
+                if (!e.left && !e.top) return false;
+                SetCursor(LoadCursorW(nullptr, e.left && e.top ? MAKEINTRESOURCEW(32642) : e.left ? MAKEINTRESOURCEW(32644) : MAKEINTRESOURCEW(32645)));  // IDC_SIZENWSE, WE, NS
+                return true;
+            }
+            case WM_LBUTTONDOWN: {
+                const fm::Edge e = edge();
+                if (!e.left && !e.top) return false;
+                const POINT c = point();
+                drag_ = {e, c.x, c.y, shownSize(), size_}; sizing_ = true;
+                SetCapture(main_);
+                return true;
+            }
+            case WM_MOUSEMOVE: {
+                if (!sizing_) return false;
+                if (!(w & MK_LBUTTON)) { stopSizing(); return true; }  // 단추를 놓친 경우
+                const POINT c = point();
+                size_ = fm::dragged(drag_, c.x, c.y, GetDpiForWindow(main_));
+                place();
+                return true;
+            }
+            case WM_LBUTTONUP: if (!sizing_) return false; stopSizing(); return true;
+            case WM_CAPTURECHANGED: if (!sizing_) return false; stopSizing(); return true;
+        }
+        return false;
+    }
 
     fm::Outcome ask(fm::Ask a) {
         if (!main_) return fm::Outcome::Failed;
@@ -270,6 +336,20 @@ public:
     }
 
 private:
+    POINT point() const { if (host_.cursor) return host_.cursor(); POINT p{}; GetCursorPos(&p); return p; }
+    fm::Edge edge() const {
+        RECT r{}; GetWindowRect(main_, &r);
+        const POINT c = point(); const UINT dpi = GetDpiForWindow(main_);
+        return fm::edgeAt(c.x - r.left, c.y - r.top, scale(fm::kGripDip, dpi), scale(fm::kCornerDip, dpi));
+    }
+    fm::Size shownSize() const { RECT r{}; GetWindowRect(main_, &r); const UINT dpi = GetDpiForWindow(main_); return {fm::toDip(r.right - r.left, dpi), fm::toDip(r.bottom - r.top, dpi)}; }
+    void stopSizing() {  // 놓음, 놓침, 끄는 중에 투명 모드가 꺼짐. 창 모양을 되돌리기 전에 부른다
+        if (!sizing_) return;
+        sizing_ = false;
+        if (GetCapture() == main_) ReleaseCapture();
+        size_ = fm::settled(drag_, size_, shownSize());
+        if (!(size_ == drag_.saved) && host_.saveDockSize && !host_.saveDockSize(fm::writeSize(size_))) view_.tell("fm:error:창 크기를 저장하지 못했어. 앱을 다시 켜면 전의 크기로 돌아가.");
+    }
     void registerFocusHotkey() {
         std::string name, note = focusProblem_;
         if (focusVk_) {
@@ -294,17 +374,38 @@ private:
         RECT o{};
         if (overlay && IsWindowVisible(overlay) && GetWindowRect(overlay, &o) && o.bottom - o.top > scale(40, dpi)) overlayHeight_ = o.bottom - o.top;
         const int reserve = overlayHeight_ ? overlayHeight_ : scale(300, dpi);  // 닫혀 있어도 자리를 남긴다(다시 열 때 겹치지 않게)
-        const fm::Layout next = fm::layout({area.left, area.top, area.right, area.bottom}, dpi, imageW_, imageH_, reserve, host_.avatarOn && host_.avatarOn());
+        const fm::Layout next = fm::arrange({area.left, area.top, area.right, area.bottom}, dpi, imageW_, imageH_, reserve, host_.avatarOn && host_.avatarOn(), size_, spot_);  // 아바타는 끌어 옮겼으면 그 자리·크기
         auto boxOf = [](HWND h) { RECT r{}; GetWindowRect(h, &r); return fm::Box{r.left, r.top, r.right, r.bottom}; };
         if (!(boxOf(main_) == next.dock)) move(next.dock, SWP_NOACTIVATE);
         if (!next.avatarShown) { avatar_.destroy(); return; }
-        const fm::Box box = fm::placeAvatar(next.avatar, spot_, {area.left, area.top, area.right, area.bottom}, dpi);  // 끌어 옮겼으면 그 자리·크기
-        if ((!avatar_.window() || !(boxOf(avatar_.window()) == box)) && !avatar_.show(*host_.avatarPng, box))
+        if ((!avatar_.window() || !(boxOf(avatar_.window()) == next.avatar)) && !avatar_.show(*host_.avatarPng, next.avatar))
             imageW_ = imageH_ = 0;  // 그릴 수 없는 그림: 다음에 켤 때까지 아바타 없이
     }
 
     static int scale(int dip, UINT dpi) { return MulDiv(dip, static_cast<int>(dpi ? dpi : 96), 96); }
-    BOOL move(const fm::Box& b, UINT flags) { return SetWindowPos(main_, nullptr, b.left, b.top, b.right - b.left, b.bottom - b.top, flags | SWP_NOZORDER); }
+    BOOL move(const fm::Box& b, UINT flags) {
+        if (!SetWindowPos(main_, nullptr, b.left, b.top, b.right - b.left, b.bottom - b.top, flags | SWP_NOZORDER)) return FALSE;
+        if (clear_) {
+            // 둥근 창 영역: 모서리 밖을 누르면 뒤 창이 눌리고, Chromium 과 pcwin::opaque 가 이 창을 '덮는 창'으로 세지 않는다(네모가 아닌 영역).
+            // 그린 모서리의 부드러운 점이 잘리지 않게 조금 작은 반지름을 쓴다
+            const int d = scale(fm::kRadiusDip, GetDpiForWindow(main_)) * 3 / 2;
+            const HRGN round = CreateRoundRectRgn(0, 0, b.right - b.left + 1, b.bottom - b.top + 1, d, d);
+            if (round && !SetWindowRgn(main_, round, TRUE)) DeleteObject(round);  // 성공하면 창이 가진다
+            InvalidateRect(main_, nullptr, TRUE);  // 크기가 바뀌면 테두리를 모두 다시 그린다
+        }
+        return TRUE;
+    }
+    // 창의 픽셀 알파를 화면에 그대로 쓰게 한다(빈 영역의 blur behind: 흐리게 하는 효과는 없다). WS_EX_LAYERED 와 달리 완전히 비친 곳도 눌림을 받는다
+    bool seeThrough(bool on) {
+        if (on && (!view_.clear || !view_.clear(true))) return false;
+        const HRGN none = on ? CreateRectRgn(0, 0, -1, -1) : nullptr;
+        DWM_BLURBEHIND b{}; b.dwFlags = DWM_BB_ENABLE | (on ? DWM_BB_BLURREGION : 0); b.fEnable = on; b.hRgnBlur = none;
+        const bool done = SUCCEEDED(DwmEnableBlurBehindWindow(main_, &b));
+        if (none) DeleteObject(none);
+        if (on && done) return true;
+        view_.clear(false);
+        return false;
+    }
     static bool setLong(HWND h, int index, LONG_PTR value) { SetLastError(0); return SetWindowLongPtrW(h, index, value) != 0 || GetLastError() == 0; }
 
     bool enterWindow(std::string& why) {
@@ -315,11 +416,12 @@ private:
         style_ = GetWindowLongPtrW(main_, GWL_STYLE); exStyle_ = GetWindowLongPtrW(main_, GWL_EXSTYLE);
         changed_ = true;  // 여기부터는 leaveWindow 가 되돌린다
         if (host_.overlayTopmost) host_.overlayTopmost(false);
-        if (!setLong(main_, GWL_STYLE, static_cast<LONG_PTR>(WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_SYSMENU)) || !setLong(main_, GWL_EXSTYLE, exStyle_ | WS_EX_LAYERED) ||
-            !SetLayeredWindowAttributes(main_, 0, kOpacity, LWA_ALPHA)) { why = "창을 반투명하게 바꾸지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
+        clear_ = seeThrough(true);  // 안 되면 전처럼 창 전체를 반투명하게 한다
+        if (!setLong(main_, GWL_STYLE, static_cast<LONG_PTR>(WS_POPUP | WS_VISIBLE | WS_SYSMENU | (clear_ ? 0 : WS_CLIPCHILDREN))) ||  // 비칠 때는 화면(자식 창) 뒤에도 배경을 그린다
+            (!clear_ && (!setLong(main_, GWL_EXSTYLE, exStyle_ | WS_EX_LAYERED) || !SetLayeredWindowAttributes(main_, 0, kOpacity, LWA_ALPHA)))) { why = "창을 반투명하게 바꾸지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
         // 주 모니터로 옮겨 DPI 를 맞춘 뒤 place() 가 다시 계산한다.
         RECT area{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-        const fm::Layout first = fm::layout({area.left, area.top, area.right, area.bottom}, GetDpiForWindow(main_), 0, 0, scale(300, GetDpiForWindow(main_)));
+        const fm::Layout first = fm::layout({area.left, area.top, area.right, area.bottom}, GetDpiForWindow(main_), 0, 0, scale(300, GetDpiForWindow(main_)), true, size_);
         if (!move(first.dock, SWP_FRAMECHANGED | SWP_SHOWWINDOW)) { why = "창을 옮기지 못했어(오류 " + std::to_string(GetLastError()) + ")."; return false; }
         view_.fit();
         SetForegroundWindow(main_);  // 앞 창이 된 뒤에야 순서를 올릴 수 있다
@@ -329,9 +431,11 @@ private:
     }
     void leaveWindow() {
         if (!changed_) return;
+        stopSizing();
         unregisterFocusHotkey();
         KillTimer(main_, kTimerId);
         avatar_.destroy();
+        if (clear_) { clear_ = false; seeThrough(false); SetWindowRgn(main_, nullptr, FALSE); InvalidateRect(main_, nullptr, TRUE); }
         SetWindowLongPtrW(main_, GWL_EXSTYLE, exStyle_);
         SetWindowLongPtrW(main_, GWL_STYLE, style_);
         changed_ = false;
@@ -349,9 +453,10 @@ private:
     }
 
     HWND main_ = nullptr; Host host_; View view_; fm::Mode mode_; AvatarWindow avatar_;
-    bool registered_ = false, changed_ = false;
+    bool registered_ = false, changed_ = false, clear_ = false;  // clear_: 배경만 비치는 모양(아니면 창 전체가 반투명)
     LONG_PTR style_ = 0, exStyle_ = 0; WINDOWPLACEMENT placement_{};
     int imageW_ = 0, imageH_ = 0, overlayHeight_ = 0;
+    fm::Size size_ = fm::kDockDefault; fm::Drag drag_; bool sizing_ = false;  // 원하는 입력창 크기(DIP)와 끄는 중의 값
     fm::Spot spot_;  // 끌어 옮긴 아바타 자리. 앱을 실행하는 동안만(파일에 저장하지 않는다)
     unsigned focusMods_ = 0, focusVk_ = 0; std::string focusName_, focusProblem_; bool focusRegistered_ = false;
 };

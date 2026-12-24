@@ -175,10 +175,12 @@ inline std::vector<int> dropped(const std::string& body) {
     }
     return out;
 }
-// 이미 있는 `.` 명령과 같은 이름은 받지 않는다: 짧은 명령(볼륨·음소거…), 기다리기·묶음·검색·알림의 말
+// 투명 모드의 이름("투명", "투명 모드", "/fm")인가(Issue #157)
+inline bool fmName(const std::string& name) { const std::string k = key(name); return k == "투명" || k == "투명모드" || k == "/fm"; }
+// 이미 있는 `.` 명령과 같은 이름은 받지 않는다: 짧은 명령(볼륨·음소거…), 기다리기·묶음·검색·알림의 말, 투명 모드, `/`로 시작하는 이름
 inline bool reserved(const std::string& name) {
     const std::string k = key(name);
-    if (k.empty() || k.size() > kMaxNameBytes) return true;
+    if (k.empty() || k.size() > kMaxNameBytes || k[0] == '/' || fmName(k)) return true;
     for (const char* x : {"묶음", "목록", "볼륨", "소리", "음량", "밝기", "기다리는것", "기다리는거", "기다리기", "검색", "찾아봐", "알림", "알람", "지금", "이대로", "지금이대로"}) if (k == x) return true;
     int id = 0;
     return !dot::quick(k).steps.empty() || waits::listAsk(k, id) != waits::Ask::None || waits::asks(k);

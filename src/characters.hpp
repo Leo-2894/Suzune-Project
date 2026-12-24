@@ -168,6 +168,8 @@ inline Saved readSelection(const fs::path& file, std::string& id) {
 
 // 한 키만 바꾸고 다른 줄은 둔다(읽지 못하는 파일이면 그 키 줄만 새로 쓴다). 임시 파일에 다 쓴 뒤 바꿔 끼운다. 실패하면 원래 파일은 그대로다.
 inline bool writeSetting(const fs::path& file, const std::string& key, const std::string& value) {
+    static std::mutex one;  // 서버 스레드와 창 스레드(투명 모드의 크기)가 함께 쓰면 한쪽 줄을 잃는다
+    std::lock_guard<std::mutex> lk(one);
     std::vector<std::pair<std::string, std::string>> kv;
     readSettings(file, kv);
     bool found = false;

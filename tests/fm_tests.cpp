@@ -6,6 +6,7 @@
 #include "../src/commands.hpp"
 #include "../src/fm.hpp"
 #include "../src/overlay_model.hpp"
+#include "../src/characters.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -227,6 +228,115 @@ int main() {
             }
         CHECK((fm::keepInside({10, 20, 210, 420}, work) == fm::Box{10, 20, 210, 420}));          // 안에 있으면 그대로
         CHECK((fm::keepInside({50, 50, 2050, 1250}, work) == fm::Box{0, 0, 2000, 1200}));        // 영역보다 크면 왼쪽 위에 맞춘다
+    }
+    // ---- FW-02(Issue #157): 크기를 바꾼 입력창의 배치. 작업 영역 안이고 겹치지 않으며, 위에 세운 아바타는 380×260일 때보다 작지 않다 ----
+    {
+        const int works[][2] = {{1366, 728}, {1920, 1040}, {2560, 1400}}, images[][2] = {{800, 1600}, {1000, 1000}, {1600, 800}, {700, 1000}, {0, 0}};
+        const fm::Size sizes[] = {fm::kDockDefault, fm::kDockSmallest, {380, 900}, {900, 260}, {760, 760}, {9999, 9999}};
+        for (const auto& wk : works) for (const unsigned dpi : {96u, 120u, 144u, 192u}) for (const int overlayDip : {120, 244, 330}) for (const auto& img : images) for (const fm::Size& size : sizes) {
+            auto dip = [&](int v) { return static_cast<int>(v * dpi / 96); };
+            const fm::Box work{0, 0, wk[0], wk[1]};
+            const int oh = dip(overlayDip), m = dip(14);
+            const fm::Box over{work.right - m - dip(300), work.top + m, work.right - m, work.top + m + oh};
+            const fm::Layout l = fm::layout(work, dpi, img[0], img[1], oh, true, size), least = fm::layout(work, dpi, img[0], img[1], oh);
+            const int w = l.dock.right - l.dock.left, h = l.dock.bottom - l.dock.top;
+            bool ok = inside(l.dock, work) && !overlaps(l.dock, over) && w <= dip(size.width) + 1 && h <= dip(size.height) + 1 && w >= least.dock.right - least.dock.left && h >= least.dock.bottom - least.dock.top;
+            ok = ok && l.avatarShown == least.avatarShown && (!l.avatarShown || (inside(l.avatar, work) && !overlaps(l.avatar, over) && !overlaps(l.avatar, l.dock)));
+            if (l.avatarShown) ok = ok && (l.avatarBeside ? l.avatar.right < l.dock.left : l.avatar.bottom < l.dock.top && l.avatar.bottom - l.avatar.top >= least.avatar.bottom - least.avatar.top);
+            CHECK(ok);
+            if (!ok) std::printf("  work=%dx%d dpi=%u overlay=%d image=%dx%d size=%dx%d\n", wk[0], wk[1], dpi, overlayDip, img[0], img[1], size.width, size.height);
+        }
+        const fm::Layout normal = fm::layout({0, 0, 2560, 1400}, 96, 800, 1600, 244, true, fm::kDockDefault);
+        CHECK((normal.dock == fm::Box{2560 - 14 - 387, 1400 - 14 - 464, 2560 - 14, 1400 - 14}));  // 오른쪽 아래 모서리는 그대로다
+        // 끌어 옮긴 아바타는 입력창의 크기와 상관없이 그 자리와 크기다
+        const fm::Spot spot{true, 100, 900, 200, 400, 96};
+        for (const fm::Size& size : sizes) {
+            const fm::Layout l = fm::arrange({0, 0, 1920, 1040}, 96, 800, 1600, 244, true, size, spot);
+            CHECK(l.avatarShown && (l.avatar == fm::Box{100, 500, 300, 900}) && !fm::arrange({0, 0, 1920, 1040}, 96, 800, 1600, 244, false, size, spot).avatarShown);
+        }
+    }
+    // ---- FW-10(Issue #157): 비치는 배경의 그림. 배경 45%, 둥근 모서리 밖은 완전히 비치고, 네 쪽 테두리와 제목 줄에 이어지는 띠가 있다 ----
+    for (const unsigned dpi : {96u, 120u, 144u, 192u}) for (const fm::Size& size : {fm::kDockDefault, fm::kDockSmallest, fm::Size{1900, 1000}}) {
+        auto dip = [&](int v) { return static_cast<int>((v * dpi + 48) / 96); };
+        const int w = dip(size.width), h = dip(size.height), grip = dip(6);
+        const std::vector<std::uint32_t> p = fm::panel(w, h, dpi);
+        auto at = [&](int x, int y) { return p[static_cast<size_t>(y) * w + x]; };
+        // 뒤가 흰 화면일 때 보이는 빨강 값
+        auto onWhite = [&](std::uint32_t v) { return static_cast<int>((v >> 16 & 255) + 255 - (v >> 24)); };
+        CHECK(p.size() == static_cast<size_t>(w) * h && at(w / 2, h / 2) == 0x73080909u && at(grip / 2, h / 2) == at(w / 2, h / 2));  // 0x73 = 115 = 255 의 45%
+        CHECK(at(0, 0) == 0 && at(w - 1, 0) == 0 && at(0, h - 1) == 0 && at(w - 1, h - 1) == 0);
+        CHECK(at(0, h / 2) == at(w - 1, h / 2) && at(0, h / 2) == at(w / 2, h - 1) && onWhite(at(0, h / 2)) > onWhite(at(w / 2, h / 2)));  // 얇고 밝은 테두리
+        CHECK(onWhite(at(w / 2, grip - 1)) < onWhite(at(w / 2, h / 2)) && at(w / 2, grip - 1) == at(grip - 1, grip + dip(20)) && at(w / 2, grip) == at(w / 2, h / 2));  // 제목 줄의 색은 띠에만. 나머지는 화면이 칠한다
+        CHECK(onWhite(at(grip - 1, grip + dip(28) - 1)) > onWhite(at(grip - 1, grip + dip(20))) && at(grip - 1, grip + dip(28)) == at(w / 2, h / 2));  // 제목 줄 아래의 선도 띠에 이어진다
+        bool premultiplied = true; for (const std::uint32_t v : p) premultiplied = premultiplied && (v >> 16 & 255) <= v >> 24 && (v >> 8 & 255) <= v >> 24 && (v & 255) <= v >> 24;
+        CHECK(premultiplied);
+    }
+    CHECK(fm::panel(1, 1, 96).size() == 1 && fm::panel(3, 2, 192).size() == 6);  // 아주 작은 창에서도 넘치지 않는다
+    // ---- FW-01·03: 크기의 저장과 읽기, 끌어 바꾸기 ----
+    {
+        CHECK((fm::kDockDefault == fm::Size{387, 464}) && fm::writeSize({640, 480}) == "640x480" && (fm::readSize("640x480") == fm::Size{640, 480}));
+        for (const char* bad : {"", "크게", "x", "640", "640x", "-640x480", "640x-480", "640x480x2", " 640x480", "99999x99999", "1e3x500", "999999999999999999999x1"}) CHECK(fm::readSize(bad) == fm::kDockDefault);
+        CHECK((fm::readSize("1x1") == fm::kDockSmallest) && (fm::readSize("0x700") == fm::Size{380, 700}));
+        const fm::Layout huge = fm::layout({0, 0, 1366, 728}, 96, 0, 0, 244, true, fm::readSize("9999x9999"));
+        CHECK(inside(huge.dock, {0, 0, 1366, 728}));
+        auto grip = [](int x, int y) { const fm::Edge e = fm::edgeAt(x, y, 6, 18); return (e.left ? 1 : 0) + (e.top ? 2 : 0); };
+        CHECK(grip(2, 200) == 1 && grip(200, 2) == 2 && grip(2, 2) == 3 && grip(2, 15) == 3 && grip(15, 2) == 3 && grip(6, 200) == 0 && grip(200, 6) == 0 && grip(10, 10) == 0);
+        fm::Drag d{{true, true}, 1000, 500, {520, 560}, {520, 560}};
+        CHECK((fm::dragged(d, 900, 450, 96) == fm::Size{620, 610}) && (fm::dragged(d, 850, 425, 144) == fm::Size{620, 610}) && (fm::dragged(d, 5000, 5000, 96) == fm::kDockSmallest) && (fm::dragged(d, 1000, 500, 96) == d.saved));
+        d.edge = {true, false}; CHECK((fm::dragged(d, 900, 100, 96) == fm::Size{620, 560}));
+        d.edge = {false, true}; CHECK((fm::dragged(d, 100, 450, 96) == fm::Size{520, 610}));
+        // 좁은 화면에서 줄여 보인 높이(400)는 폭만 끌었을 때 저장되지 않는다. 누르기만 하면 그대로고, 작업 영역에서 멈추면 멈춘 크기다
+        d = {{true, false}, 1000, 500, {520, 400}, {520, 560}};
+        CHECK((fm::settled(d, fm::dragged(d, 900, 500, 96), {620, 400}) == fm::Size{620, 560}) && (fm::settled(d, fm::dragged(d, 1000, 500, 96), {520, 400}) == d.saved));
+        CHECK((fm::settled(d, fm::dragged(d, -9000, 500, 96), {1300, 400}) == fm::Size{1300, 560}));
+        d.edge = {false, true}; CHECK((fm::settled(d, fm::dragged(d, 1000, 0, 96), {520, 400}) == d.saved));  // 이미 가장 크게 보이면 더 끌어도 저장한 값은 그대로다
+        // 설정 파일: 다른 줄을 지우지 않는다
+        const auto file = std::filesystem::temp_directory_path() / ("suzune-fmsize-" + std::to_string(GetCurrentProcessId()) + ".txt");
+        { std::ofstream f(file, std::ios::binary); f << "character=sample\ndub=on\n"; }
+        CHECK(characters::readSetting(file, "fmSize").empty() && characters::writeSetting(file, "fmSize", fm::writeSize({700, 620})));
+        CHECK((fm::readSize(characters::readSetting(file, "fmSize")) == fm::Size{700, 620}) && characters::readSetting(file, "character") == "sample" && characters::readSetting(file, "dub") == "on");
+        std::filesystem::remove(file);
+    }
+    // ---- FW-05: 말로 켜고 끄기. 타자와 음성, 앞의 점과 띄어쓰기. 모델은 부르지 않는다 ----
+    {
+        struct Count : ChatProvider {
+            int calls = 0;
+            ChatResult reply(const std::string&) override { ++calls; return ChatResult{true, "답"}; }
+            ChatResult decide(const std::string&, const std::string&) override { ++calls; return ChatResult{false, "답"}; }
+            ChatResult translate(const std::string&) override { ++calls; return ChatResult{false, "답"}; }
+        };
+        struct Line { const char* text; int want; };  // 0 켜기, 1 끄기, 2 바꾸기, 3 이 길이 아님
+        const Line lines[] = {
+            {"투명 모드 켜 줘", 0}, {"투명모드켜줘", 0}, {".투명 모드 켜 줘", 0}, {". 투명모드 켜", 0}, {"투명 모드 좀 켜 줄래?", 0}, {"투명 모드를 켜 주세요.", 0}, {"이제 투명 모드 켜자", 0}, {"투명 모드 시작", 0}, {"투명 모드로 바꿔 줘", 0},
+            {"투명 모드로 가 줘!", 0}, {"투명 모드 켜 줄 수 있어?", 0}, {"투명 모드 on", 0}, {"투명 모드 띄워 줘", 0}, {"/fm 모드 켜 줘", 0}, {"/FM 켜 줘", 0}, {"투명 모드 다시 켜 줘ㅎㅎ", 0}, {"투명 모드 실행해 줘", 0}, {"투명 모드 켜기", 0}, {"투명 모드 들어가 줘", 0}, {"투명 모드 시작하기", 0},
+            {"투명 모드 꺼 줘", 1}, {"투명모드꺼줘", 1}, {".투명 모드 꺼", 1}, {"투명 모드 종료", 1}, {"투명 모드 해제해 줘", 1}, {"투명 모드 그만", 1}, {"투명 모드에서 나가 줘", 1}, {"/fm 꺼 줘", 1}, {"투명 모드 이제 꺼 주세요", 1}, {"투명 모드 off", 1}, {"투명 모드 끄자", 1}, {"투명 모드 끝내 줘~", 1}, {"투명 모드 끄기", 1}, {"투명 모드에서 나가기", 1},
+            {"투명 모드 전환", 2}, {"투명 모드 토글", 2}, {"투명 모드 바꿔 줘", 2},
+            {"투명 모드 켜지 마", 3}, {"투명 모드 끄지 마", 3}, {"투명 모드 안 켜 줘도 돼", 3}, {"투명 모드 켜지 말아 줘", 3}, {"투명 모드가 뭐야", 3}, {"투명 모드", 3}, {"투명 모드?", 3}, {"투명 모드 켜고 유튜브 열어 줘", 3}, {"유튜브 열고 투명 모드 켜 줘", 3},
+            {"투명 모드 어떻게 켜?", 3}, {"투명 모드 켜는 법 알려 줘", 3}, {"투명 모드 켜졌어?", 3}, {"투명 모드 켰어", 3}, {"투명 모드 꺼졌어", 3}, {"투명 모드 켜?", 3}, {"투명 모드 시작?", 3}, {"투명 모드 켜면 좋을까?", 3}, {"투명 모드 꺼도 돼?", 3},
+            {"투명 모드 5분 뒤에 켜 줘", 3}, {"투명 모드 켜 달라고 했잖아", 3}, {"투명 모드 켜 줘서 고마워", 3}, {"불투명 모드 켜 줘", 3}, {"투명 모드 못 꺼", 3}, {"집중 모드 켜 줘", 3}, {"불 켜 줘", 3}, {"투명 모드 크게 해 줘", 3}, {"어제 투명 모드 켜 줬지", 3}, {"투명 모드 말고 불 켜 줘", 3}, {"투명 모드 켜기 싫어", 3}, {"투명 모드 켜기 전에 불 꺼 줘", 3}, {"투명 모드 끄기?", 3},
+        };
+        for (const Line& line : lines) for (const bool spoken : {false, true}) {
+            if (spoken && line.text[0] == '/') continue;  // 받아쓴 글은 `/`로 시작하지 않는다
+            CommandContext c; Count p; int asked = -1;
+            c.fm = [&](fm::Ask a) { asked = a == fm::Ask::On ? 0 : a == fm::Ask::Off ? 1 : 2; return fm::Reply{fm::Outcome::On, "답"}; };
+            const ChatResult r = handleInput(p, c, line.text, spoken ? VoiceNote{true, 0, 0} : VoiceNote{});
+            const bool ok = line.want == 3 ? asked < 0 : asked == line.want && r.ok && r.system && p.calls == 0 && c.turns.empty() && !r.dub;
+            CHECK(ok);
+            if (!ok) std::printf("  \"%s\" 음성=%d 원함=%d 나옴=%d 호출=%d\n", line.text, spoken, line.want, asked, p.calls);
+        }
+        // `//`는 대화로 보내는 말이고, "/fm 켜지 마"는 알아듣지 못한 말이라 바꾸지 않는다. "/fm 모드"는 전처럼 바꾸기다
+        CommandContext c; Count p; std::vector<fm::Ask> asks;
+        c.fm = [&](fm::Ask a) { asks.push_back(a); return fm::Reply{fm::Outcome::On, "답"}; };
+        handleInput(p, c, "//투명 모드 켜 줘"); handleInput(p, c, "/fm 켜지 마"); CHECK(asks.empty());
+        handleInput(p, c, "/fm 모드"); CHECK(asks == std::vector<fm::Ask>({fm::Ask::Toggle}));
+        CommandContext none; CHECK(handleInput(p, none, "투명 모드 켜 줘").text == fm::kUnsupported);  // 자체 앱 창이 아니다
+        // 이미 켜져 있으면 끄지 않고, 이미 꺼져 있으면 켜지 않는다
+        Fake f; fm::Mode m; const auto o = f.ops();
+        c.fm = [&](fm::Ask a) { std::string e; const fm::Outcome r = m.apply(a, o, e); return fm::Reply{r, fm::replyText(r, "", e)}; };
+        ChatResult r = handleInput(p, c, "투명 모드 꺼 줘"); CHECK(r.ok && has(r.text, "이미 꺼져") && !m.on() && f.enters == 0);
+        r = handleInput(p, c, "투명 모드 켜 줘"); CHECK(r.ok && m.on() && has(r.text, "투명 모드를 켰어"));
+        r = handleInput(p, c, "투명 모드 켜 줘"); CHECK(r.ok && m.on() && f.leaves == 0 && f.enters == 1 && has(r.text, "이미 켜져"));
+        r = handleInput(p, c, "투명 모드 꺼 줘"); CHECK(r.ok && !m.on() && f.leaves == 1);
     }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("ok\n");

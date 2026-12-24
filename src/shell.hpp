@@ -36,6 +36,7 @@ struct State {
     ComPtr<ICoreWebView2Controller> ctl; ComPtr<ICoreWebView2> wv;
     bool ready = false, failed = false; std::string reason;
     fmwin::FmWindow fm;  // /fm 투명 모드
+    COREWEBVIEW2_COLOR back{}; bool backKnown = false;  // 화면의 원래 바탕색
 };
 
 inline std::wstring widen(const std::string& s) {
@@ -63,7 +64,16 @@ inline void fail(State* st, const std::string& why) { if (!st->failed) { st->fai
 
 inline void fitBounds(State* st) {
     if (!st->ctl) return;
-    RECT rc; GetClientRect(st->hwnd, &rc); st->ctl->put_Bounds(rc);
+    RECT rc; GetClientRect(st->hwnd, &rc);
+    rc.left += st->fm.grip(); rc.top += st->fm.grip();  // 투명 모드: 크기를 바꾸는 띠를 비운다
+    st->ctl->put_Bounds(rc);
+}
+// 투명 모드: 화면(WebView2)의 바탕을 비워 창이 그린 배경이 보이게 하거나, 원래 바탕색으로 되돌린다. 못 하면 false
+inline bool clearPage(State* st, bool on) {
+    ComPtr<ICoreWebView2Controller2> ctl;
+    if (!st->ctl || FAILED(st->ctl.As(&ctl))) return false;
+    if (on && !st->backKnown) { if (FAILED(ctl->get_DefaultBackgroundColor(&st->back))) return false; st->backKnown = true; }
+    return st->backKnown && SUCCEEDED(ctl->put_DefaultBackgroundColor(on ? COREWEBVIEW2_COLOR{0, 0, 0, 0} : st->back));
 }
 inline void tellPage(State* st, const std::string& message) { if (st->ready && st->wv) st->wv->PostWebMessageAsString(widen(message).c_str()); }
 
@@ -95,6 +105,8 @@ inline void registerKey(HWND h, int id, const std::string& combo, const std::sha
 
 inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     State* st = reinterpret_cast<State*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (st && st->fm.sizing(m, w, l)) return m == WM_SETCURSOR ? TRUE : 0;  // 투명 모드에서 입력창의 왼쪽·위쪽 끝을 끌기
+    if (st && st->fm.erase(m, w)) return 1;  // 투명 모드의 비치는 배경
     switch (m) {
         case WM_NCCREATE: SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams)); break;
         case WM_SIZE: if (st) fitBounds(st); return 0;
@@ -167,7 +179,7 @@ inline bool run(const Options& opt, std::string& reason) {
         State* s = &st;
         st.fm.attach(st.hwnd, opt.fm, {[s] { return s->ready; }, [s] { fitBounds(s); },
                                        [s] { if (s->ctl) s->ctl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); },
-                                       [s](const std::string& m) { tellPage(s, m); }});
+                                       [s](const std::string& m) { tellPage(s, m); }, [s](bool on) { return clearPage(s, on); }});
         overlay::Hotkey key; std::string why;
         if (overlay::parseHotkey(opt.fmHotkey, key, why)) st.fm.registerHotkey(key.mods, key.vk, key.name);
         else { std::lock_guard<std::mutex> lk(opt.fm.link->m); opt.fm.link->note = "투명 모드 단축키 조합을 알 수 없어 등록하지 않았어: " + why + " /fm 명령은 그대로 동작해."; }

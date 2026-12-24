@@ -44,8 +44,18 @@ function choreButtons(c) {
 function choresOf(j) { return j && j.ok ? (j.fired || []).filter((f) => f.chore).map((f) => f.chore).concat(j.chores || []) : []; }
 // 새 줄이 왔을 때 아래로 내려갈지. 사용자가 직접 위로 올렸을 때만 멈춘다. 그림 칸이 열려 대화 칸이 줄어든 것은 올린 것이 아니다(#131 결정 7726925383 §3-2).
 function follower(log) {
-  let on = true;
-  log.addEventListener("scroll", () => { on = log.scrollHeight - log.scrollTop - log.clientHeight < 40; });
+  let on = true, last, high, wide;
+  const seen = () => { last = log.scrollTop; high = log.clientHeight; wide = log.clientWidth; };
+  seen();
+  // 스크롤 신호는 늦게 온다(Issue #157). 새 줄로 내려간 직후 승인 칸이나 창 크기로 칸이 바뀌면 맨 아래가 아니어도 사용자가 올린 것이 아니다.
+  // shortcut: 칸이 바뀐 그 순간(한 화면 갱신)에 200px 안으로 올린 것은 놓친다. 다음에 올리면 멈춘다
+  log.addEventListener("scroll", () => {
+    const same = log.clientHeight === high && log.clientWidth === wide, bottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    on = bottom || (on && log.scrollTop >= last - (same ? 8 : 200));  // 8px: 글의 폭이 바뀔 때 브라우저가 스스로 맞추는 만큼
+    const from = last; seen();
+    if (on && same && !bottom) last = Math.max(from, last);  // 조금씩 올린 것도 쌓이면 올린 것이다
+  });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(seen).observe(log);
   return () => on;
 }
 // 하는 일의 진행 한 줄과 멈춤(Issue #139 §3). ask(본문) 는 /api/job, view(줄) 는 그리기다. 줄이 비면 평소 문구로 돌아가고 멈춤 단추를 숨긴다.
@@ -135,7 +145,6 @@ typeof document !== "undefined" && (() => {
       box.append(sum, body); d.appendChild(box);
     }
     log.appendChild(d);
-    markLastPair();
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
 
@@ -263,12 +272,6 @@ typeof document !== "undefined" && (() => {
 
   // ---- /fm 투명 모드 ----
   // 켜고 끄는 것은 앱 창이 정한다. 화면은 알림을 받아 모양만 바꾼다. 대화 기록은 그대로라 돌아오면 모두 보인다.
-  function markLastPair() {  // 투명 모드에서 보일 마지막 대화 한 쌍: 마지막 내 말부터 끝까지
-    const entries = [...log.querySelectorAll(".entry")];
-    let from = entries.length;
-    entries.forEach((e, i) => { if (e.classList.contains("user")) from = i; });
-    entries.forEach((e, i) => e.classList.toggle("fm-last", i >= from));
-  }
   const inFm = () => document.body.classList.contains("fm");
   let focusKey = "", keyError = "";  // 켜져 있는 동안의 앞으로 가져오기 단축키와 그 안내
   function setPlaceholder() {  // 단축키로 켜도 가로챈다는 점이 보이게 빈 입력칸에 적는다
@@ -283,13 +286,17 @@ typeof document !== "undefined" && (() => {
     }
     if (inFm() === on) return;
     document.body.classList.toggle("fm", on);
+    if (!on) document.body.classList.remove("clear");
     if (on && micKeyNote && errorBar.hidden) showError(micKeyNote);  // 투명 모드에서도 음성 입력 단축키가 없는 이유와 대신 쓸 방법이 보인다
     setPlaceholder();
-    markLastPair(); log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
+    log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
   }
+  // 투명 모드에서 창을 끌어 줄이거나 승인 칸이 떠서 대화 칸이 줄어도 맨 아래를 보고 있었으면 맨 아래에 둔다. 위로 올려 둔 자리는 건드리지 않는다(Issue #157)
+  new ResizeObserver(() => { if (inFm() && atBottom()) log.scrollTop = log.scrollHeight; }).observe(log);
   window.chrome?.webview?.addEventListener("message", (e) => {
     const m = String(e.data);
     if (m === "fm:on" || m === "fm:off") setFm(m === "fm:on");
+    else if (m === "fm:clear") document.body.classList.toggle("clear", inFm());  // 배경을 창이 비치게 그린다. 이 알림이 없으면 창 전체가 반투명한 모양이다
     else if (m === "fm:focus") input.focus();
     else if (m.startsWith("fm:key:")) { focusKey = m.slice(7); setPlaceholder(); }
     else if (m.startsWith("fm:key-error:")) { keyError = m.slice(13); showError(keyError); }
