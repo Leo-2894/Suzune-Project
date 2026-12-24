@@ -96,6 +96,14 @@ static void lines() {
     CHECK(odds(find("일본어 빠짐: 맨 끝")->reader) == "일본어 빠짐"); CHECK(find("코드만 있는 덩어리에는 일본어가 없어도 됨")->reader.odd.empty());
     CHECK(find("코드")->reader.odd.empty() && find("표")->reader.odd.empty() && find("목록과 문단")->reader.odd.empty());
 }
+// 이름이 어디서 나뉘어 와도 조각 하나에 온전히 들어, 제품의 이름 규칙이 가나로 바꾼다
+static void names() {
+    const nameread::Name name = nameread::parseAnswer("綾森 香澄 / アヤモリ カスミ / 香澄"); const std::string raw = "나는 가스미야.\n[ja] [normal]綾森香澄よ、よろしく。\n[ko] 가스미라고 불러.\n[ja] [soft]香澄って呼んでね、これからは。";
+    for (size_t step = 0; step < 12; ++step) {
+        const auto h = read(raw, step); std::string said; for (size_t at = 0; at < h->spoken.size();) { const size_t bar = (std::min)(h->spoken.find('|', at), h->spoken.size()); said += nameread::replace(h->spoken.substr(at, bar - at), name); at = bar + 1; }
+        CHECK(said == "アヤモリカスミよ、よろしく。カスミって呼んでね、これからは。");
+    }
+}
 // 첫 문장은 둘째 문장이나 일본어를 기다리지 않는다. 일본어의 첫 조각도 그 덩어리가 끝나기를 기다리지 않는다
 static void early() {
     Heard h({}); h.reader.onShow = [&](const std::string& t, size_t) { h.shown += t; }; h.reader.onSpeak = [&](const dubtext::Part& t, size_t) { h.spoken += t.text; };
@@ -286,7 +294,7 @@ static void failing() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    splits(); same(); lines(); early(); checks(); cut(); fuzz();
+    splits(); same(); lines(); names(); early(); checks(); cut(); fuzz();
     requests(); efforts(); pairsRun(); sentenceRun(); timing(); caught(); failing();
     std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures);
     return failures ? 1 : 0;
