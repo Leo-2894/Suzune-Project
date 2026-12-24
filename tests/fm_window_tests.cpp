@@ -247,24 +247,24 @@ int main() {
         CHECK(w5.ask(fm::Ask::On) == fm::Outcome::AlreadyOn);
         CHECK(w5.on());
         const RECT first = rect();
-        const bool roomy = area.right - area.left >= px(520 + 28) && area.bottom - area.top >= px(560 + 300 + 38);  // CI 의 화면이 좁으면 줄여 보인다
-        CHECK(!roomy || (first.right - first.left == px(520) && first.bottom - first.top == px(560)));
+        const bool roomy = area.right - area.left >= px(387 + 28) && area.bottom - area.top >= px(560 + 300 + 38);  // CI 의 화면이 좁으면 줄여 보인다
+        CHECK(!roomy || (first.right - first.left == px(387) && first.bottom - first.top == px(560)));
         cursor = {first.left + px(100), first.top + px(100)}; CHECK(!w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0));  // 띠 밖
         cursor = {first.left + 1, first.top + px(100)};
         CHECK(w5.grip() == px(6) && w5.sizing(WM_SETCURSOR, reinterpret_cast<WPARAM>(fresh), HTCLIENT));
         CHECK(w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0) && GetCapture() == fresh);
-        cursor.x += px(60); CHECK(w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0));
-        const RECT narrow = rect();
-        CHECK(narrow.left == first.left + px(60) && narrow.right == first.right && narrow.top == first.top && narrow.bottom == first.bottom);
-        w5.place(); CHECK(same(rect(), narrow) && saves == 0);   // 끄는 동안의 재배치가 되돌리지 않는다. 저장은 놓을 때 한 번
-        CHECK(w5.sizing(WM_LBUTTONUP, 0, 0) && GetCapture() != fresh && saves == 1 && fm::readSize(saved).width == fm::toDip(narrow.right - narrow.left, dpi));
-        w5.place(); CHECK(same(rect(), narrow));
+        cursor.x -= px(60); CHECK(w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0));
+        const RECT wider = rect();
+        CHECK(wider.left == first.left - px(60) && wider.right == first.right && wider.top == first.top && wider.bottom == first.bottom);
+        w5.place(); CHECK(same(rect(), wider) && saves == 0);   // 끄는 동안의 재배치가 되돌리지 않는다. 저장은 놓을 때 한 번
+        CHECK(w5.sizing(WM_LBUTTONUP, 0, 0) && GetCapture() != fresh && saves == 1 && fm::readSize(saved).width == fm::toDip(wider.right - wider.left, dpi));
+        w5.place(); CHECK(same(rect(), wider));
         CHECK(!w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0));
         CHECK(w5.ask(fm::Ask::Off) == fm::Outcome::Off);
         CHECK(same(rect(), before));
         CHECK(w5.ask(fm::Ask::Toggle) == fm::Outcome::On);
-        CHECK(same(rect(), narrow));  // 껐다 켜도 남는다
-        cursor = {narrow.left + 1, narrow.top + 1}; w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0);
+        CHECK(same(rect(), wider));  // 껐다 켜도 남는다
+        cursor = {wider.left + 1, wider.top + 1}; w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0);
         cursor = {area.left - 5000, area.top - 5000}; w5.sizing(WM_MOUSEMOVE, MK_LBUTTON, 0);
         const RECT biggest = rect();
         CHECK(biggest.left >= area.left && biggest.top >= area.top && biggest.right == first.right && biggest.bottom == first.bottom);
@@ -282,6 +282,37 @@ int main() {
         CHECK(again.ask(fm::Ask::Off) == fm::Outcome::Off);
         CHECK(same(rect(), before));
         again.detach();
+        DestroyWindow(fresh);
+    }
+    // FW-12(Issue #157): 배경만 비치는 모양은 화면의 바탕을 비울 수 있을 때만 쓴다. 못 하면 전처럼 창 전체를 반투명하게 켠다. 어느 쪽이든 끄면 원래 창이다.
+    {
+        host.dockSize.clear(); host.saveDockSize = nullptr; host.cursor = nullptr;
+        const HWND fresh = CreateWindowExW(0, wc.lpszClassName, L"fm window clear test", WS_OVERLAPPEDWINDOW, 120, 120, 700, 500, nullptr, nullptr, wc.hInstance, nullptr);
+        CHECK(fresh != nullptr);
+        ShowWindow(fresh, SW_SHOWNOACTIVATE);
+        RECT before{}; GetWindowRect(fresh, &before);
+        const LONG_PTR style0 = GetWindowLongPtrW(fresh, GWL_STYLE), exStyle0 = GetWindowLongPtrW(fresh, GWL_EXSTYLE);
+        auto region = [&] { RECT r{}; return GetWindowRgnBox(fresh, &r); };
+        for (const bool possible : {true, false, true}) {
+            std::vector<std::string> told; std::vector<bool> page;
+            fmwin::FmWindow w6;
+            w6.attach(fresh, host, {[] { return true; }, [] {}, [] {}, [&](const std::string& m) { told.push_back(m); }, [&](bool on) { page.push_back(on); return possible; }});
+            for (int round = 0; round < 2; ++round) {
+                told.clear(); page.clear();
+                CHECK(w6.ask(fm::Ask::On) == fm::Outcome::On);
+                const bool layered = (GetWindowLongPtrW(fresh, GWL_EXSTYLE) & WS_EX_LAYERED) != 0;
+                CHECK(layered == !possible && (region() == COMPLEXREGION) == possible);
+                CHECK(told == (possible ? std::vector<std::string>({"fm:on", "fm:clear"}) : std::vector<std::string>({"fm:on"})) && page == std::vector<bool>({true}));
+                BYTE alpha = 0; DWORD flags = 0;
+                CHECK(possible || (GetLayeredWindowAttributes(fresh, nullptr, &alpha, &flags) && alpha == 190 && (flags & LWA_ALPHA)));
+                const HDC dc = GetDC(fresh); CHECK(w6.erase(WM_ERASEBKGND, reinterpret_cast<WPARAM>(dc)) == possible && !w6.erase(WM_PAINT, 0)); ReleaseDC(fresh, dc);
+                CHECK(w6.ask(fm::Ask::Off) == fm::Outcome::Off);
+                RECT now{}; GetWindowRect(fresh, &now);
+                CHECK(same(now, before) && GetWindowLongPtrW(fresh, GWL_STYLE) == style0 && GetWindowLongPtrW(fresh, GWL_EXSTYLE) == exStyle0 && region() == ERROR);
+                CHECK(told.back() == "fm:off" && page == (possible ? std::vector<bool>({true, false}) : std::vector<bool>({true})));
+            }
+            w6.detach();
+        }
         DestroyWindow(fresh);
     }
     window.detach();

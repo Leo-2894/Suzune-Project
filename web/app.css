@@ -49,7 +49,7 @@ body.fm .listen-button{display:none}
 .character-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.character-list button{width:100%;display:flex;flex-direction:column;gap:2px;text-align:left;background:transparent;border:1px solid #30373c;border-radius:3px;padding:8px 10px;overflow-wrap:anywhere}.character-list button:not(:disabled):hover,.character-list button[aria-current]{border-color:#6e8177}.character-list small{color:var(--dim);font-size:10px}
 .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}.dialog-actions button{background:transparent;border:1px solid #536a5d;border-radius:3px;padding:5px 14px;color:var(--accent)}.dialog-actions button:focus{outline:2px solid var(--accent);outline-offset:2px}
 
-/* /fm 투명 모드(Issue #48): 같은 창이 작은 입력창이 된다. 반투명은 창(앱)이 입히고 여기서는 배치만 바꾼다. 대화, 대기·오류 표시, 승인 칸, 입력칸, "원래 창" 단추만 남긴다. */
+/* /fm 투명 모드(Issue #48): 같은 창이 작은 입력창이 된다. 여기서는 배치를 바꾸고, 배경만 비칠 때(.clear)는 아래에서 색을 맞춘다. 대화, 대기·오류 표시, 승인 칸, 입력칸, "원래 창" 단추만 남긴다. */
 .fm-close{display:none}
 body.fm{display:block;height:100dvh;min-height:0;padding:0;overflow:hidden;background:var(--panel);background-image:none}
 body.fm .workspace{display:block;height:100dvh;max-width:none}
@@ -68,6 +68,25 @@ body.fm .error{max-height:30%;overflow:auto;padding:6px 12px}
 body.fm .task-box{padding:6px 12px;max-height:45%;overflow:auto;flex-shrink:0}
 body.fm .composer-area{padding:7px 10px;flex-shrink:0}
 body.fm .workspace,body.fm .workspace .terminal-window{height:calc(100dvh - 18px)}body.fm .ai-notice{background:var(--panel)}
+/* 배경만 비치는 투명 모드(Issue #157, 사용자 결정 2026-12-24): 60% 배경, 둥근 모서리, 테두리는 창이 그린다(fm::panel). 여기서는 바탕을 비우고 글자와 단추를 선명하게 둔다.
+   글자색은 뒤가 흰 화면일 때(배경이 rgb(112,113,115)) 그림자 없이 대비 3:1 이상이다. 승인 칸과 오류는 거의 불투명하다. 이 표시가 없으면(배경만 비치게 하지 못함) 위의 모양 그대로 창 전체가 반투명하다 */
+body.fm.clear{--dim:#dde2e6;--accent:#c9e6d7;--danger:#ffd9cd;background:transparent;text-shadow:0 1px 2px #000000d9,0 0 5px #00000073}
+body.fm.clear .workspace .terminal-window{background:transparent;border:0}
+body.fm.clear .titlebar{background:#1c202459;border-bottom-color:#ffffff1a;border-top-right-radius:6px}
+body.fm.clear .composer-area{background:transparent;border-top-color:#ffffff1a}
+body.fm.clear #chat-form{background:#0d111073;border-color:#b2d4c259}
+body.fm.clear .ai-notice{background:transparent}
+body.fm.clear :is(.entry-head,.speaker,.working,.blink-block,.dub:not(.failed),.ai-notice,.title-separator,.listen-status.resting,#message-input::placeholder,.entry.result .speech,.entry.user .speech,.entry.result .fold summary,.entry.sources a){color:#dfe8e3}
+body.fm.clear #message-input::placeholder{color:#d3dcd7}
+body.fm.clear :is(.entry.assistant .speech,#message-input,.window-title){color:#f4f6f7}
+body.fm.clear :is(.entry.result.failed .speech,.dub.failed){color:#ffd9cd}
+body.fm.clear :is(.listen-status,.mic-status,.entry.reminder .speaker,.talk-status::before){color:#ffdf9e}
+body.fm.clear .listen-status:not(.talk-status)::before{color:#ffd0c8}
+body.fm.clear :is(#fm-close,.dub button,.working button,.chore button){border-color:#c9e6d780}
+body.fm.clear .error{background:#482923f2;color:#ffd9cd}
+body.fm.clear .task-box{background:#1a2420f2}
+body.fm.clear :is(#send-button,.task-choices button,dialog,.scroll-bottom){text-shadow:none}
+body.fm.clear .terminal-window button:disabled{opacity:1;border-style:dashed}body.fm.clear .task-choices button:disabled{opacity:.7}body.fm.clear #send-button:disabled{background:#3b4a42;color:#c4d3ca}
 /* AI 안내(Issue #93): 창 크기·스크롤과 상관없이 늘 보이게 화면 아래에 고정한다. 본문 아래 여백과 대화창 높이가 그 자리를 비운다 */
 .ai-notice{position:fixed;left:0;right:0;bottom:0;z-index:5;height:18px;line-height:18px;text-align:center;white-space:nowrap;overflow:hidden;font-size:11px;color:#a5afb7;background:var(--page)}@media(max-width:480px){body{padding-bottom:24px}body.fm{padding:0}}
 body.fm #chat-form{min-height:0;padding:7px 8px}

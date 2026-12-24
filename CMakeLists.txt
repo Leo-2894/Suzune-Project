@@ -187,9 +187,15 @@ add_executable(fm_tests tests/fm_tests.cpp)
 add_test(NAME fm_tests COMMAND fm_tests)
 # /fm 창 쪽의 겹침(재배치 중의 전환 요청). 실제 창을 쓴다(검사 동안 시험 창이 잠깐 보인다).
 add_executable(fm_window_tests tests/fm_window_tests.cpp)
-target_link_libraries(fm_window_tests PRIVATE user32 gdi32 ole32 windowscodecs)
+target_link_libraries(fm_window_tests PRIVATE user32 gdi32 ole32 windowscodecs dwmapi)
 add_test(NAME fm_window_tests COMMAND fm_window_tests)
 set_tests_properties(fm_window_tests PROPERTIES TIMEOUT 60)
+# 투명 모드의 배경만 비치는지: 실제 앱(모의 모드)을 띄워 화면의 점 색으로 본다. 실제 마우스와 키 입력을 보낸다.
+add_executable(fm_clear_live_tests tests/fm_clear_live_tests.cpp)
+target_link_libraries(fm_clear_live_tests PRIVATE user32 gdi32)
+add_dependencies(fm_clear_live_tests suzune)
+add_test(NAME fm_clear_live_tests COMMAND fm_clear_live_tests)
+set_tests_properties(fm_clear_live_tests PROPERTIES TIMEOUT 180)
 # 두 스레드가 동시에 창 순서를 바꿔도 항상 위가 남지 않는지(실제 창. 검사 동안 작은 빈 창이 잠깐 보인다).
 add_executable(zorder_tests tests/zorder_tests.cpp)
 target_link_libraries(zorder_tests PRIVATE user32 gdi32)
@@ -202,7 +208,7 @@ add_test(NAME zorder_release_tests COMMAND zorder_release_tests)
 set_tests_properties(zorder_release_tests PROPERTIES TIMEOUT 60)
 # /fm 과 실제 오버레이: 끄면 오버레이의 항상 위가 매번 돌아오는지(실제 창. 검사 동안 시험 창이 잠깐씩 보인다).
 add_executable(fm_overlay_tests tests/fm_overlay_tests.cpp)
-target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs)
+target_link_libraries(fm_overlay_tests PRIVATE user32 gdi32 ole32 windowscodecs dwmapi)
 add_test(NAME fm_overlay_tests COMMAND fm_overlay_tests)
 set_tests_properties(fm_overlay_tests PROPERTIES TIMEOUT 300)
 # 시험 앱에 실제 입력을 보내는 시험 도구(제품이 아니다)와 그 안전 조건 검사. 검사는 가짜 OS 만 쓰고 실제 입력을 보내지 않는다.
@@ -225,9 +231,9 @@ target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DI
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(bundle_live_tests fm_window_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

@@ -286,6 +286,7 @@ typeof document !== "undefined" && (() => {
     }
     if (inFm() === on) return;
     document.body.classList.toggle("fm", on);
+    if (!on) document.body.classList.remove("clear");
     if (on && micKeyNote && errorBar.hidden) showError(micKeyNote);  // 투명 모드에서도 음성 입력 단축키가 없는 이유와 대신 쓸 방법이 보인다
     setPlaceholder();
     log.scrollTop = log.scrollHeight; toBottom.hidden = true; input.focus();
@@ -295,6 +296,7 @@ typeof document !== "undefined" && (() => {
   window.chrome?.webview?.addEventListener("message", (e) => {
     const m = String(e.data);
     if (m === "fm:on" || m === "fm:off") setFm(m === "fm:on");
+    else if (m === "fm:clear") document.body.classList.toggle("clear", inFm());  // 배경을 창이 비치게 그린다. 이 알림이 없으면 창 전체가 반투명한 모양이다
     else if (m === "fm:focus") input.focus();
     else if (m.startsWith("fm:key:")) { focusKey = m.slice(7); setPlaceholder(); }
     else if (m.startsWith("fm:key-error:")) { keyError = m.slice(13); showError(keyError); }

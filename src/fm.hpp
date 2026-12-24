@@ -2,10 +2,13 @@
 // /fm 투명 모드(Issue #48)의 순수 로직: 전환 상태와 복귀, 배치 계산, 안내 문구. Win32 를 쓰지 않아 자동 검사로 확인한다.
 // 창은 fm_window.hpp 가 다룬다. 배치의 모양(오른쪽에 위부터 오버레이, 아바타, 입력창)은 CPP_A 의 floating.hpp 를 참고해 새로 썼다.
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <regex>
 #include <string>
+#include <vector>
 
 namespace fm {
 
@@ -134,10 +137,10 @@ constexpr int kMarginDip = 14, kGapDip = 10, kOverlayWidthDip = 300;  // 오버�
 constexpr int kDockMinHeightDip = 160;
 constexpr int kAvatarMaxHeightDip = 640, kAvatarStackMinDip = 220, kAvatarMinWidthDip = 60, kAvatarKeepDip = 220;
 
-// 입력창의 크기(DIP). 끌어 바꿀 수 있고 앱 설정(fmSize)에 "520x560"으로 남는다. 화면이 좁으면 layout() 이 줄여 보일 뿐 이 값은 바꾸지 않는다.
+// 입력창의 크기(DIP). 끌어 바꿀 수 있고 앱 설정(fmSize)에 "387x560"으로 남는다. 화면이 좁으면 layout() 이 줄여 보일 뿐 이 값은 바꾸지 않는다.
 struct Size { int width = 0, height = 0; };
 inline bool operator==(const Size& a, const Size& b) { return a.width == b.width && a.height == b.height; }
-constexpr Size kDockSmallest{380, 260}, kDockDefault{520, 560};
+constexpr Size kDockSmallest{380, 260}, kDockDefault{387, 560};
 inline std::string writeSize(const Size& s) { return std::to_string(s.width) + "x" + std::to_string(s.height); }
 inline Size readSize(const std::string& text) {  // 없거나 틀리면(글자, 음수, 다섯 자리 이상) 기본 크기, 작으면 가장 작은 크기
     static const std::regex form("([0-9]{1,4})x([0-9]{1,4})");
@@ -234,6 +237,41 @@ inline Size dragged(const Drag& d, int x, int y, unsigned dpi) {
 inline Size settled(const Drag& d, const Size& wanted, const Size& shown) {
     auto axis = [](int saved, int before, int want, int now, int least) { return want == saved || now == before ? saved : (std::max)(least, now); };
     return {axis(d.saved.width, d.shown.width, wanted.width, shown.width, kDockSmallest.width), axis(d.saved.height, d.shown.height, wanted.height, shown.height, kDockSmallest.height)};
+}
+
+// ---- 비치는 배경(Issue #157, 사용자 결정 2026-12-24) ----
+// 배경만 60%로 비치고 글자와 단추는 화면(WebView2)이 그 위에 선명하게 그린다. 둥근 모서리와 테두리도 창이 그려 크기를 바꾸는 띠까지 이어진다.
+struct Shade { int r, g, b; double a; };
+constexpr Shade kPanel{17, 19, 21, .60}, kPanelTitle{28, 32, 36, .35}, kPanelLine{255, 255, 255, .10}, kPanelEdge{255, 255, 255, .16};
+constexpr int kRadiusDip = 12, kTitleDip = 28;  // 제목 줄의 높이는 app.css 의 body.fm .titlebar 와 같다(띠에 같은 색을 이어 칠한다)
+// 왼쪽 위부터 한 줄씩, 알파를 미리 곱한 BGRA. 모서리 밖은 0(완전히 비침)이다.
+inline std::vector<std::uint32_t> panel(int width, int height, unsigned dpi) {
+    auto dip = [dpi](int v) { return (std::max)(1, static_cast<int>((static_cast<long long>(v) * (dpi ? dpi : 96) + 48) / 96)); };
+    struct Tint { double r = 0, g = 0, b = 0, a = 0; };
+    auto over = [](Tint under, const Shade& s, double cover = 1) {
+        const double a = s.a * cover, keep = 1 - a;
+        return Tint{s.r * a + under.r * keep, s.g * a + under.g * keep, s.b * a + under.b * keep, a + under.a * keep};
+    };
+    auto pack = [](const Tint& t, double cover) {
+        auto byte = [cover](double v) { return static_cast<std::uint32_t>(v * cover + .5); };
+        return byte(t.a * 255) << 24 | byte(t.r) << 16 | byte(t.g) << 8 | byte(t.b);
+    };
+    const int grip = dip(kGripDip), title = grip + dip(kTitleDip), line = dip(1), radius = (std::min)({dip(kRadiusDip), width / 2, height / 2});
+    const Tint plain = over({}, kPanel), head = over(plain, kPanelTitle), rule = over(head, kPanelLine);
+    std::vector<std::uint32_t> out(static_cast<std::size_t>(width) * height, pack(plain, 1));
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        const int nearX = (std::min)(x, width - 1 - x), nearY = (std::min)(y, height - 1 - y);
+        const bool strip = y < grip || (x < grip && y < title), corner = nearX < radius && nearY < radius, edge = nearX < line || nearY < line;
+        if (!strip && !corner && !edge) { if (y >= title && nearY >= radius && x < width - radius) x = width - radius - 1; continue; }  // 가운데는 이미 칠했다
+        double cover = 1, inner = edge ? 0 : 1;
+        if (corner) {
+            const double away = std::hypot(radius - nearX - .5, radius - nearY - .5);
+            cover = (std::min)(1., (std::max)(0., radius - away + .5)); inner = (std::min)(1., (std::max)(0., radius - line - away + .5));
+        }
+        const Tint& base = !strip ? plain : y >= title - line ? rule : head;
+        out[static_cast<std::size_t>(y) * width + x] = pack(over(base, kPanelEdge, 1 - inner), cover);
+    }
+    return out;
 }
 
 }  // namespace fm

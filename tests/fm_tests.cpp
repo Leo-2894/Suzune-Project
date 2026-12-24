@@ -247,7 +247,7 @@ int main() {
             if (!ok) std::printf("  work=%dx%d dpi=%u overlay=%d image=%dx%d size=%dx%d\n", wk[0], wk[1], dpi, overlayDip, img[0], img[1], size.width, size.height);
         }
         const fm::Layout normal = fm::layout({0, 0, 2560, 1400}, 96, 800, 1600, 244, true, fm::kDockDefault);
-        CHECK((normal.dock == fm::Box{2560 - 14 - 520, 1400 - 14 - 560, 2560 - 14, 1400 - 14}));  // 오른쪽 아래 모서리는 그대로다
+        CHECK((normal.dock == fm::Box{2560 - 14 - 387, 1400 - 14 - 560, 2560 - 14, 1400 - 14}));  // 오른쪽 아래 모서리는 그대로다
         // 끌어 옮긴 아바타는 입력창의 크기와 상관없이 그 자리와 크기다
         const fm::Spot spot{true, 100, 900, 200, 400, 96};
         for (const fm::Size& size : sizes) {
@@ -255,9 +255,26 @@ int main() {
             CHECK(l.avatarShown && (l.avatar == fm::Box{100, 500, 300, 900}) && !fm::arrange({0, 0, 1920, 1040}, 96, 800, 1600, 244, false, size, spot).avatarShown);
         }
     }
+    // ---- FW-10(Issue #157): 비치는 배경의 그림. 배경 60%, 둥근 모서리 밖은 완전히 비치고, 네 쪽 테두리와 제목 줄에 이어지는 띠가 있다 ----
+    for (const unsigned dpi : {96u, 120u, 144u, 192u}) for (const fm::Size& size : {fm::kDockDefault, fm::kDockSmallest, fm::Size{1900, 1000}}) {
+        auto dip = [&](int v) { return static_cast<int>((v * dpi + 48) / 96); };
+        const int w = dip(size.width), h = dip(size.height), grip = dip(6);
+        const std::vector<std::uint32_t> p = fm::panel(w, h, dpi);
+        auto at = [&](int x, int y) { return p[static_cast<size_t>(y) * w + x]; };
+        // 뒤가 흰 화면일 때 보이는 빨강 값
+        auto onWhite = [&](std::uint32_t v) { return static_cast<int>((v >> 16 & 255) + 255 - (v >> 24)); };
+        CHECK(p.size() == static_cast<size_t>(w) * h && at(w / 2, h / 2) == 0x990A0B0Du && at(grip / 2, h / 2) == at(w / 2, h / 2));  // 0x99 = 153 = 255 의 60%
+        CHECK(at(0, 0) == 0 && at(w - 1, 0) == 0 && at(0, h - 1) == 0 && at(w - 1, h - 1) == 0);
+        CHECK(at(0, h / 2) == at(w - 1, h / 2) && at(0, h / 2) == at(w / 2, h - 1) && onWhite(at(0, h / 2)) > onWhite(at(w / 2, h / 2)));  // 얇고 밝은 테두리
+        CHECK(onWhite(at(w / 2, grip - 1)) < onWhite(at(w / 2, h / 2)) && at(w / 2, grip - 1) == at(grip - 1, grip + dip(20)) && at(w / 2, grip) == at(w / 2, h / 2));  // 제목 줄의 색은 띠에만. 나머지는 화면이 칠한다
+        CHECK(onWhite(at(grip - 1, grip + dip(28) - 1)) > onWhite(at(grip - 1, grip + dip(20))) && at(grip - 1, grip + dip(28)) == at(w / 2, h / 2));  // 제목 줄 아래의 선도 띠에 이어진다
+        bool premultiplied = true; for (const std::uint32_t v : p) premultiplied = premultiplied && (v >> 16 & 255) <= v >> 24 && (v >> 8 & 255) <= v >> 24 && (v & 255) <= v >> 24;
+        CHECK(premultiplied);
+    }
+    CHECK(fm::panel(1, 1, 96).size() == 1 && fm::panel(3, 2, 192).size() == 6);  // 아주 작은 창에서도 넘치지 않는다
     // ---- FW-01·03: 크기의 저장과 읽기, 끌어 바꾸기 ----
     {
-        CHECK((fm::kDockDefault == fm::Size{520, 560}) && fm::writeSize({640, 480}) == "640x480" && (fm::readSize("640x480") == fm::Size{640, 480}));
+        CHECK((fm::kDockDefault == fm::Size{387, 560}) && fm::writeSize({640, 480}) == "640x480" && (fm::readSize("640x480") == fm::Size{640, 480}));
         for (const char* bad : {"", "크게", "x", "640", "640x", "-640x480", "640x-480", "640x480x2", " 640x480", "99999x99999", "1e3x500", "999999999999999999999x1"}) CHECK(fm::readSize(bad) == fm::kDockDefault);
         CHECK((fm::readSize("1x1") == fm::kDockSmallest) && (fm::readSize("0x700") == fm::Size{380, 700}));
         const fm::Layout huge = fm::layout({0, 0, 1366, 728}, 96, 0, 0, 244, true, fm::readSize("9999x9999"));
