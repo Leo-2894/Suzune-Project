@@ -137,10 +137,10 @@ constexpr int kMarginDip = 14, kGapDip = 10, kOverlayWidthDip = 300;  // 오버�
 constexpr int kDockMinHeightDip = 160;
 constexpr int kAvatarMaxHeightDip = 640, kAvatarStackMinDip = 220, kAvatarMinWidthDip = 60, kAvatarKeepDip = 220;
 
-// 입력창의 크기(DIP). 끌어 바꿀 수 있고 앱 설정(fmSize)에 "387x560"으로 남는다. 화면이 좁으면 layout() 이 줄여 보일 뿐 이 값은 바꾸지 않는다.
+// 입력창의 크기(DIP). 끌어 바꿀 수 있고 앱 설정(fmSize)에 "387x464"로 남는다. 화면이 좁으면 layout() 이 줄여 보일 뿐 이 값은 바꾸지 않는다.
 struct Size { int width = 0, height = 0; };
 inline bool operator==(const Size& a, const Size& b) { return a.width == b.width && a.height == b.height; }
-constexpr Size kDockSmallest{380, 260}, kDockDefault{387, 560};
+constexpr Size kDockSmallest{380, 260}, kDockDefault{387, 464};
 inline std::string writeSize(const Size& s) { return std::to_string(s.width) + "x" + std::to_string(s.height); }
 inline Size readSize(const std::string& text) {  // 없거나 틀리면(글자, 음수, 다섯 자리 이상) 기본 크기, 작으면 가장 작은 크기
     static const std::regex form("([0-9]{1,4})x([0-9]{1,4})");

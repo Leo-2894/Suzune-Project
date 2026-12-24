@@ -247,7 +247,7 @@ int main() {
             if (!ok) std::printf("  work=%dx%d dpi=%u overlay=%d image=%dx%d size=%dx%d\n", wk[0], wk[1], dpi, overlayDip, img[0], img[1], size.width, size.height);
         }
         const fm::Layout normal = fm::layout({0, 0, 2560, 1400}, 96, 800, 1600, 244, true, fm::kDockDefault);
-        CHECK((normal.dock == fm::Box{2560 - 14 - 387, 1400 - 14 - 560, 2560 - 14, 1400 - 14}));  // 오른쪽 아래 모서리는 그대로다
+        CHECK((normal.dock == fm::Box{2560 - 14 - 387, 1400 - 14 - 464, 2560 - 14, 1400 - 14}));  // 오른쪽 아래 모서리는 그대로다
         // 끌어 옮긴 아바타는 입력창의 크기와 상관없이 그 자리와 크기다
         const fm::Spot spot{true, 100, 900, 200, 400, 96};
         for (const fm::Size& size : sizes) {
@@ -274,7 +274,7 @@ int main() {
     CHECK(fm::panel(1, 1, 96).size() == 1 && fm::panel(3, 2, 192).size() == 6);  // 아주 작은 창에서도 넘치지 않는다
     // ---- FW-01·03: 크기의 저장과 읽기, 끌어 바꾸기 ----
     {
-        CHECK((fm::kDockDefault == fm::Size{387, 560}) && fm::writeSize({640, 480}) == "640x480" && (fm::readSize("640x480") == fm::Size{640, 480}));
+        CHECK((fm::kDockDefault == fm::Size{387, 464}) && fm::writeSize({640, 480}) == "640x480" && (fm::readSize("640x480") == fm::Size{640, 480}));
         for (const char* bad : {"", "크게", "x", "640", "640x", "-640x480", "640x-480", "640x480x2", " 640x480", "99999x99999", "1e3x500", "999999999999999999999x1"}) CHECK(fm::readSize(bad) == fm::kDockDefault);
         CHECK((fm::readSize("1x1") == fm::kDockSmallest) && (fm::readSize("0x700") == fm::Size{380, 700}));
         const fm::Layout huge = fm::layout({0, 0, 1366, 728}, 96, 0, 0, 244, true, fm::readSize("9999x9999"));

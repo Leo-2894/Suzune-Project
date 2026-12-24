@@ -247,8 +247,8 @@ int main() {
         CHECK(w5.ask(fm::Ask::On) == fm::Outcome::AlreadyOn);
         CHECK(w5.on());
         const RECT first = rect();
-        const bool roomy = area.right - area.left >= px(387 + 28) && area.bottom - area.top >= px(560 + 300 + 38);  // CI 의 화면이 좁으면 줄여 보인다
-        CHECK(!roomy || (first.right - first.left == px(387) && first.bottom - first.top == px(560)));
+        const bool roomy = area.right - area.left >= px(387 + 28) && area.bottom - area.top >= px(464 + 300 + 38);  // CI 의 화면이 좁으면 줄여 보인다
+        CHECK(!roomy || (first.right - first.left == px(387) && first.bottom - first.top == px(464)));
         cursor = {first.left + px(100), first.top + px(100)}; CHECK(!w5.sizing(WM_LBUTTONDOWN, MK_LBUTTON, 0));  // 띠 밖
         cursor = {first.left + 1, first.top + px(100)};
         CHECK(w5.grip() == px(6) && w5.sizing(WM_SETCURSOR, reinterpret_cast<WPARAM>(fresh), HTCLIENT));
