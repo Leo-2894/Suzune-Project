@@ -29,15 +29,16 @@ inline Caps caps(Set s) { return s == Set::Effort ? Caps{3, 0} : s == Set::Pairs
 // ---- 말 목록 ----
 struct Item { std::string id, text; bool pair = false; std::vector<std::pair<std::string, std::string>> history; std::vector<std::string> memory; };
 
-// 대화 요청에 붙는 형식 지시를 앱의 chatNotes 와 같게 만든다: 기억(번호는 1부터) + 작업 + 알림. 기억을 그대로 담지 못하면 false
-inline bool notes(const Item& it, std::string& out) {
+// 대화 요청에 붙는 형식 지시를 앱의 chatNotes 와 같게 만든다: 기억(번호는 1부터) + 작업 + 알림. 기억을 그대로 담지 못하면 false. now 는 제품과 같은 지역 시각이고, 두 곳의 오늘을 모두 여기서 만든다
+inline bool notes(const Item& it, const proactive::Clock& now, std::string& out) {
     MemoryStore store;  // 파일을 쓰지 않는다
+    store.today = [day = alarms::todayText(now.now)] { return day.substr(0, 10); };
     for (size_t i = 0; i < it.memory.size(); ++i) {
         store.remember("", true, 0, it.memory[i]);
         const auto have = store.view().items;
         if (have.size() != i + 1 || have.back().id != static_cast<long long>(i + 1) || have.back().text != it.memory[i]) return false;
     }
-    out = store.prompt() + "\n\n" + pc::instruction(pc::FakeExecutor()) + "\n\n" + proactive::instruction(alarms::todayText(static_cast<long long>(std::time(nullptr))));
+    out = store.prompt() + "\n\n" + pc::instruction(pc::FakeExecutor()) + "\n\n" + proactive::instruction(alarms::todayText(now.now));
     return true;
 }
 // 틀리면 까닭을 돌려준다(글은 담지 않는다)
@@ -64,7 +65,7 @@ inline std::string parseItems(const std::string& text, std::vector<Item>& out) {
             if (it.history.size() % 2) return at + "history 는 사용자와 답의 짝이어야 해.";  // 공급자는 오래된 것부터 두 개씩 뺀다
             if (m) for (const json::Value& t : m->items) { if (t.type != T::String) return at + "memory 는 글이어야 해."; it.memory.push_back(t.s); }
         }
-        std::string prompt; if (!notes(it, prompt)) return at + "memory 를 제품의 기억에 그대로 담지 못해.";
+        std::string prompt; if (!notes(it, proactive::wallClock(), prompt)) return at + "memory 를 제품의 기억에 그대로 담지 못해.";
         out.push_back(std::move(it));
     }
     return {};
@@ -81,9 +82,9 @@ inline std::string fits(Set set, const std::vector<Item>& items) {
 struct Call {
     std::string kind, request, text, failure; Clock::time_point sent; int status = 0;
     double posted = -1, first = -1, end = -1; std::vector<std::pair<double, std::string>> deltas;  // 모두 sent(요청을 만들기 시작한 때)부터의 ms. posted: 전송을 시작한 때
-    ResponseMeta meta; long long thought = -1, cached = -1; bool completed = false, failed = false;
+    ResponseMeta meta; long long thought = -1, cached = -1; std::atomic<bool> completed{false}, dropped{false}; bool failed = false;  // dropped: 앱이 스스로 끊었다(읽을 대사가 없거나 답을 버림). 응답은 도구가 끝까지 받아 적는다
     double since() const { return std::chrono::duration<double, std::milli>(Clock::now() - sent).count(); }
-    std::string why() const { return completed ? "완료" : failure.empty() ? "완료 신호 없이 끝남" : failure; }
+    std::string why() const { return dropped ? "앱이 끊음" : completed ? "완료" : failure.empty() ? "완료 신호 없이 끝남" : failure; }
 };
 
 // 공급자와 실제 전송 사이에 끼는 층. 호출을 세고 막고, 온 때를 적는다. 제품의 코드는 고치지 않는다
@@ -98,10 +99,15 @@ public:
     std::function<void(bool whole)> onEnd;
     bool translation = false;                                // 번역을 불러도 되는가
     Clock::time_point start;                                 // 요청을 만들기 시작한 때. 모든 때를 여기서부터 잰다
-    void plan() { std::lock_guard<std::mutex> lk(m_); blocked = refused = false; chat = tr = nullptr; onText = nullptr; onEnd = nullptr; swapFrom.clear(); swapTo.clear(); translation = false; }
+    void plan() {
+        if (rest_.joinable()) rest_.join();
+        std::lock_guard<std::mutex> lk(m_); blocked = refused = rechecked = false; replying = true; chat = tr = nullptr; onText = nullptr; onEnd = nullptr; swapFrom.clear(); swapTo.clear(); translation = false;
+    }
+    ~Tap() override { if (rest_.joinable()) rest_.join(); }
 
     int calls = 0, spare = 0, streak = 0;                    // 보낸 호출, 그 가운데 번역, 이어서 실패한 수
-    bool blocked = false, refused = false;                   // blocked: 제품이 답을 다시 받으려 해서 막았다. refused: 번역할 예비가 없었다
+    std::atomic<bool> replying{true};                        // 제품이 답을 받는 중이다. 이때 온 둘째 호출은 번역이 아니라 다시 부르기다
+    bool blocked = false, rechecked = false, refused = false;  // blocked: 제품이 답을 다시 받으려 해서 막았다(rechecked: 답 점검 때문에. 아니면 빈 답이나 망가진 답). refused: 번역할 예비가 없었다
     std::shared_ptr<Call> chat, tr;                          // 이번 말의 대화 호출과 번역 호출
 
     HttpResponse send(const std::string& method, const std::string& url, const std::string& headers, const std::string& body) override {
@@ -110,6 +116,7 @@ public:
         {
             std::lock_guard<std::mutex> lk(m_);
             if (alone_) { if (chat || calls - spare >= caps_.main) return no(); chat = c = std::make_shared<Call>(); c->kind = "확인"; }
+            else if (replying) { blocked = true; return no(); }  // 빈 답이나 망가진 답을 일본어 없이 다시 받기
             else { if (!translation || tr) return no(); if (spare >= caps_.spare) { refused = true; return no(); } ++spare; tr = c = std::make_shared<Call>(); c->kind = "번역"; }
             ++calls;
         }
@@ -120,7 +127,7 @@ public:
         std::shared_ptr<Call> c; std::string out = body;
         {
             std::lock_guard<std::mutex> lk(m_);
-            if (chat) { blocked = true; return no(); }  // 답 점검이나 망가진 답의 다시 받기. 부르지 않고 적는다
+            if (chat) { blocked = rechecked = true; return no(); }  // 답 점검의 다시 받기. 부르지 않고 적는다
             if (!swapFrom.empty()) {
                 const std::string from = jsonEscape(swapFrom); const size_t at = out.find(from);
                 if (at == std::string::npos || out.find(from, at + 1) != std::string::npos) return no();
@@ -130,7 +137,21 @@ public:
             ++calls; chat = c = std::make_shared<Call>(); c->kind = "대화";
         }
         if (onText) { flow.onData = nullptr; perform(*c, method, headers, lowered(out), flow, onText); if (onEnd) onEnd(c->completed); return no(); }
-        return perform(*c, method, headers, lowered(out), flow, nullptr);
+        // 앱이 끊으면 앱에는 바로 끊긴 것으로 돌려주고, 남은 응답은 뒤에서 끝까지 받아 적는다. 버린 답도 거르기 전의 글이 온전히 남는다
+        struct Gate { std::mutex m; std::condition_variable cv; std::function<void(int, const std::string&)> to; bool over = false; HttpResponse res; };
+        const auto gate = std::make_shared<Gate>(); gate->to = flow.onData;
+        rest_ = std::thread([this, gate, c, method, headers, body = lowered(out), first = flow.firstMs, idle = flow.idleMs, total = flow.totalMs] {
+            Flow own; own.firstMs = first; own.idleMs = idle; own.totalMs = total;
+            own.onData = [gate](int status, const std::string& bytes) { std::lock_guard<std::mutex> lk(gate->m); if (gate->to) gate->to(status, bytes); };
+            const HttpResponse r = perform(*c, method, headers, body, own, nullptr);
+            { std::lock_guard<std::mutex> lk(gate->m); gate->res = r; gate->over = true; } gate->cv.notify_all();
+        });
+        std::unique_lock<std::mutex> lk(gate->m);
+        while (!gate->over) {
+            if (flow.stop && !c->completed) { c->dropped = true; gate->to = nullptr; HttpResponse r; r.err = HttpResponse::Err::Timeout; return r; }
+            gate->cv.wait_for(lk, std::chrono::milliseconds(5));
+        }
+        return gate->res;
     }
     // 인격 없이 짧은 글만 보내는 호출은 send 로 온다
     void alone(bool on) { std::lock_guard<std::mutex> lk(m_); alone_ = on; }
@@ -169,7 +190,7 @@ private:
             else if (r.status != 200) { const chatgpt::Fail f = chatgpt::httpFail("http", r); c.failure = "HTTP " + std::to_string(r.status) + (f.code.empty() ? "" : "/" + f.code); }
         }
         flow.onData = given;
-        { std::lock_guard<std::mutex> lk(m_); c.end = c.since(); streak = c.completed ? 0 : streak + 1; }
+        { std::lock_guard<std::mutex> lk(m_); c.end = c.since(); streak = c.completed || c.dropped ? 0 : streak + 1; }
         cv_.notify_all();
         return r;
     }
@@ -179,7 +200,7 @@ private:
         const auto num = [&](const char* group, const char* name, long long& to) { if (const json::Value* g = u->get(group)) if (const json::Value* n = g->get(name); n && n->type == json::Value::Type::Number) to = static_cast<long long>(n->n); };
         num("output_tokens_details", "reasoning_tokens", c.thought); num("input_tokens_details", "cached_tokens", c.cached);
     }
-    chatgpt::Web& inner_; const std::string url_; const Caps caps_; bool alone_ = false; std::mutex m_; std::condition_variable cv_;
+    chatgpt::Web& inner_; const std::string url_; const Caps caps_; bool alone_ = false; std::mutex m_; std::condition_variable cv_; std::thread rest_;
 };
 
 // ---- 한 방법의 결과 ----
@@ -216,14 +237,15 @@ inline std::string trimmed(std::string s) {  // 앞뒤의 빈칸(전각 포함)�
 inline std::string hex(const std::string& bytes) { std::string s; char b[3]; for (const unsigned char c : bytes) { std::snprintf(b, sizeof b, "%02x", c); s += b; } return s; }
 inline std::string shaOf(const std::string& data) { return hex(chatgpt::sha256(data)); }
 
-// 두 방법에 똑같이 싣는 PC 상태. 지어낸 보기 값이고 이 PC 에서 재지 않는다
-inline std::string samplePc() {
+// 두 방법에 똑같이 싣는 PC 상태. 지어낸 보기 값이고 이 PC 에서 재지 않는다. 잰 시각만 부르는 때와 맞춘다
+inline std::string samplePc(const proactive::Clock& now) {
+    char at[16]; std::snprintf(at, sizeof at, "%02d:%02d:%02d", now.secOfDay / 3600, now.secOfDay / 60 % 60, now.secOfDay % 60);
     pcstate::State s; s.pc.ready = true; s.pc.cpu = 14; s.pc.ramPercent = 48; s.pc.ramUsedGb = 15.4; s.pc.ramTotalGb = 32.0;
-    s.pc.gpu = overlay::PcSnapshot::Gpu::Ok; s.pc.gpuTemp = 46; s.pc.at = "21:00:00"; s.disks = {{"C:", 210.5}}; s.battery.state = pcstate::Battery::State::None; s.when = pcstate::Clock::now();
+    s.pc.gpu = overlay::PcSnapshot::Gpu::Ok; s.pc.gpuTemp = 46; s.pc.at = at; s.disks = {{"C:", 210.5}}; s.battery.state = pcstate::Battery::State::None; s.when = pcstate::Clock::now();
     return pcstate::note(s, s.when);
 }
 
-struct Setup { chatgpt::Auth& auth; Tap& tap; std::string model; PersonaState persona; nameread::Name reading; std::string personaSha; Speak voice; fs::path out; std::vector<std::string> efforts; };
+struct Setup { chatgpt::Auth& auth; Tap& tap; std::string model; PersonaState persona; nameread::Name reading; std::string personaSha; Speak voice; fs::path out; std::vector<std::string> efforts; std::function<proactive::Clock()> clock = proactive::wallClock; };
 constexpr const char* kShort = "한국어로 짧게 답해.";  // "짧은 글만"의 지시. 인격, 도구 설명, 기억이 없다
 
 class Runner {
@@ -236,11 +258,12 @@ public:
         Side d; const auto model = prepare(it, effort, d, translate);
         dubtext::Splitter split; dubtext::Unmark clean; dubtext::Addresses address; dubtext::Pieces cutter; std::vector<Piece> came;  // 조각이 온 때만 따로 센다. 제품과 같은 규칙이다
         s_.tap.start = Clock::now(); ChatResult r = model->reply(it.text); const auto shownAt = Clock::now();
-        Tap& tap = s_.tap; if (!tap.chat) return d;
+        Tap& tap = s_.tap; tap.replying = false; if (!tap.chat) return d;
         d.chat = tap.chat;
         if (tap.blocked) {  // 제품이 버리고 다시 받는 답. 다시 부르지 않는다. 화면에 나가지 않았으므로 첫 답의 글은 bare 에만 남긴다
-            tap.settle(); d.guard = "답 점검이나 망가진 답"; split.feed(d.chat->text); split.finish();
-            ChatResult f{true, dubtext::withoutTags(split.korean, asked(it))}; splitMemory(f); if (!s_.persona.narration.empty()) splitScene(f);
+            tap.settle(); split.feed(d.chat->text); split.finish();
+            ChatResult f{true, dubtext::withoutTags(split.korean, asked(it))}; splitMemory(f);
+            d.guard = tap.rechecked ? "답 점검(막았음)" : f.text.empty() && f.taskName.empty() ? "빈 답(막았음)" : "망가진 답(막았음)"; if (!s_.persona.narration.empty()) splitScene(f);
             d.bare = std::make_shared<Side>(); take(*d.bare, f); split = {}; r = {false, ""};
         }
         if (r.ok && r.scened) splitScene(r);
@@ -254,7 +277,7 @@ public:
         for (const auto& x : d.chat->deltas) { const bool had = split.marked; const size_t n = split.japanese.size(); split.feed(x.second); if (split.marked) { if (d.lots.empty()) d.lots.push_back({x.first, x.first}); d.lots[0].ended = x.first; } if (split.marked) feed(split.japanese.substr(had ? n : 0), false, x.first); }
         if (split.marked && d.chat->completed) feed("", true, d.chat->end);
         if (!d.tr) for (size_t i = 0; i < d.pieces.size() && i < came.size() && came[i].text == d.pieces[i].text; ++i) d.pieces[i].came = came[i].came;
-        if (d.bare) d.bare->pieces = came;
+        if (d.bare && speakable(d.bare->text)) d.bare->pieces = came;  // 대사가 없으면 읽을 것도 없다
         d.blocks.push_back({d.text, trimmed(split.japanese), d.tr ? 0 : d.pieces.size()});
         request(d); return d;
     }
@@ -280,7 +303,7 @@ public:
             Piece p; { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return over || !queue.empty(); }); if (queue.empty()) break; p = std::move(queue.front()); queue.pop_front(); }
             say(d, std::move(p));
         }
-        ask.join(); if (!tap.chat) return d;
+        ask.join(); tap.replying = false; if (!tap.chat) return d;
         d.chat = tap.chat; d.ok = d.chat->completed || !reader.shown.empty();
         if (const std::string rest = reader.rest(); !rest.empty()) {  // 일본어가 빠졌다: 읽지 않은 문장부터 한 번 번역한다. 검사는 제품(Dub)과 같다
             ChatResult t{false, ""}; try { t = model->translate(rest); } catch (const std::exception&) {}
@@ -319,9 +342,9 @@ private:
     std::unique_ptr<chatgpt::Provider> prepare(const Item& it, const std::string& effort, Side& d, bool translate) {
         d.ran = true; d.id = it.id; s_.tap.plan(); s_.tap.effort = effort; s_.tap.translation = translate;
         auto model = std::make_unique<chatgpt::Provider>(s_.auth, s_.tap, s_.persona, [name = s_.model] { return name; });
-        if (sys_.first != it.id) { sys_.first = it.id; notes(it, sys_.second); }  // 오늘 날짜와 시각이 든다. 같은 말의 두 요청에 같은 글을 싣는다
+        if (sys_.first != it.id) { sys_.first = it.id; now_ = s_.clock(); notes(it, now_, sys_.second); }  // 오늘 날짜와 시각이 든다. 같은 말의 두 요청에 같은 글을 싣는다
         const std::string sys = sys_.second; char at[40]; const std::time_t t = std::time(nullptr); std::tm lt{}; localtime_s(&lt, &t); std::strftime(at, sizeof at, "%Y-%m-%d %H:%M:%S %z", &lt); d.when = at;
-        model->memoryPrompt = [sys] { return sys; }; model->cannotNote = kCannotInstruction; model->pcState = samplePc; model->nameNote = [n = note()] { return n; }; model->dubbing = [] { return true; };
+        model->memoryPrompt = [sys] { return sys; }; model->cannotNote = kCannotInstruction; model->pcState = [now = now_] { return samplePc(now); }; model->nameNote = [n = note()] { return n; }; model->dubbing = [] { return true; };
         model->setHistory(it.history); return model;
     }
     static void take(Side& d, const ChatResult& r) { d.text = r.text; d.scene = r.scene; d.emotion = r.emotion; d.mem = r.mem; d.memNo = r.memNo; d.task = r.taskName; d.taskWords = r.taskWords; d.remind = r.remind; }
@@ -336,7 +359,7 @@ private:
         std::ofstream f(s_.out / "requests.txt", std::ios::binary | std::ios::app);
         for (const auto& c : {d.chat, d.tr}) if (c) f << "== " << d.id << " " << c->kind << " ==\n" << c->request << "\n";
     }
-    const Setup& s_; int wavs_ = 0; std::pair<std::string, std::string> sys_;
+    const Setup& s_; int wavs_ = 0; std::pair<std::string, std::string> sys_; proactive::Clock now_;
 };
 
 // ---- 파일 ----
@@ -428,7 +451,7 @@ inline int run(Set set, const std::vector<Item>& items, const Setup& s, bool onl
         if (stopped) return nullptr;
         const int had = tap.calls; Side d = go(); d.method = method; d.calls = tap.calls - had; d.order = static_cast<int>(all.size()) + 1;
         if (!d.chat || tap.streak >= 3) stopped = true;
-        std::printf("%s %s: 호출 %d회째%s\n", d.id.c_str(), method, tap.calls, d.chat && d.chat->completed ? "" : (" (" + (d.chat ? d.chat->why() : std::string("보내지 못함")) + ")").c_str()); std::fflush(stdout);
+        std::printf("%s %s: 호출 %d회째%s\n", d.id.c_str(), method, tap.calls, d.chat && d.chat->completed && !d.chat->dropped ? "" : (" (" + (d.chat ? d.chat->why() : std::string("보내지 못함")) + ")").c_str()); std::fflush(stdout);
         all.push_back(std::move(d)); return &all.back();
     };
     std::string accepted;

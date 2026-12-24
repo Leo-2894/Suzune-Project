@@ -175,10 +175,12 @@ struct Rig {
         auth = std::make_unique<chatgpt::Auth>(*tap, dir / "chatgpt.dat", chatgpt::Endpoints{server.url(""), "", server.url("/token"), "", "", server.url("/responses")});
     }
     ~Rig() { std::error_code ec; measure::fs::remove_all(dir, ec); }
+    proactive::Clock now = at(21, 0);  // 요청에 싣는 때. 시험이 바꾼다
+    static proactive::Clock at(int hour, int minute, long long day = alarms::dayOf(2026, 12, 25)) { const int sec = hour * 3600 + minute * 60; return {day * alarms::kDay + sec, sec}; }
     measure::Setup setup(const char* out, std::vector<std::string> efforts = {}) {
         measure::fs::create_directories(dir / out / "wav");
         return {*auth, *tap, "fake-model", loadPersonaFile(REFERENCE_PERSONA), nameread::parseAnswer("綾森 香澄 / アヤモリ カスミ / 香澄"), "abc",
-                [this](const std::string& t, const std::string&) { if (madeMs) Sleep(static_cast<DWORD>(madeMs)); heard.push_back(t); SynthResult w; w.wav = wavOf(seconds); return w; }, dir / out, efforts};
+                [this](const std::string& t, const std::string&) { if (madeMs) Sleep(static_cast<DWORD>(madeMs)); heard.push_back(t); SynthResult w; w.wav = wavOf(seconds); return w; }, dir / out, efforts, [this] { return now; }};
     }
 };
 static measure::Item item(const std::string& id, const std::string& text, bool pair = true) { measure::Item i; i.id = id; i.text = text; i.pair = pair; return i; }
@@ -191,9 +193,10 @@ static void requests() {
     Rig rig(measure::Set::Sentence); rig.server.play = [](const std::string& b) { return Play{sentenceBody(b) ? kMixed : kPlain}; };
     const measure::Setup s = rig.setup("requests"); measure::Runner run(s); measure::Item it = item("a1", "메모장 열어 줘"); it.history = {{"user", "앞말"}, {"assistant", "앞답"}}; it.memory = {"사용자는 차를 좋아한다."};
     CHECK(run.today(it, "", true).ok && run.today(it, "low", true).ok && run.sentence(it, "low").ok);
-    std::string sys; CHECK(measure::notes(it, sys));
+    MemoryStore store; store.today = [] { return std::string("2026-12-25"); }; store.remember("", true, 0, it.memory[0]);  // main.cpp 의 chatNotes 처럼 만든다
+    const std::string sys = store.prompt() + "\n\n" + pc::instruction(pc::FakeExecutor()) + "\n\n" + proactive::instruction(alarms::todayText(s.clock().now));
     chatgpt::Provider product(*rig.auth, rig.web, s.persona, [] { return std::string("fake-model"); });  // 층을 끼우지 않은 제품
-    product.memoryPrompt = [&] { return sys; }; product.cannotNote = kCannotInstruction; product.pcState = measure::samplePc; product.nameNote = [&] { return run.note(); }; product.dubbing = [] { return true; }; product.setHistory(it.history);
+    product.memoryPrompt = [&] { return sys; }; product.cannotNote = kCannotInstruction; product.pcState = [&] { return measure::samplePc(s.clock()); }; product.nameNote = [&] { return run.note(); }; product.dubbing = [] { return true; }; product.setHistory(it.history);
     product.reply(it.text); for (int i = 0; i < 100 && rig.server.bodies.size() < 4; ++i) Sleep(10);
     const auto& b = rig.server.bodies; CHECK(b.size() == 4); if (b.size() != 4) return;
     const std::string low = "\"reasoning\":{\"effort\":\"low\"},"; const auto swap = [](std::string t, const std::string& from, const std::string& to) { const size_t at = t.find(from); return at == std::string::npos ? std::string() : t.replace(at, from.size(), to); };
@@ -280,6 +283,51 @@ static void caught() {
     CHECK(measure::evened("가.\n[ko] 나 [soft] 다") == "가. [표시] 나 [표시] 다");
     CHECK(measure::evened("가.\n\n- 나\n- 다\n```\na  b\n\nc\n```\n라\n\n마") == "가. - 나 - 다\n```\na  b\n\nc\n```\n라 마");
 }
+// 대사 없이 줄만 온 답: 제품은 남은 응답을 끊고, 알림이나 기억뿐이면 빈 답으로 보고 다시 부르려 한다. 막고 적는다. 실패로 세지 않고 예비를 쓰지 않는다
+static void onlyLines() {
+    const std::vector<std::pair<std::string, std::string>> answers = {{"알림", "[remind:+30분] 차 마시기 | お茶を飲む"}, {"기억", "[mem:new] 사용자는 저녁에 차를 마신다."}, {"작업", "[task:launch] 메모장 > Notepad"}};
+    for (const measure::Set set : {measure::Set::Pairs, measure::Set::Sentence}) {
+        Rig rig(set); std::vector<measure::Item> items; std::string report; const bool pairs = set == measure::Set::Pairs;
+        for (int i = 0; i < (pairs ? 20 : 40); ++i) items.push_back(item("h" + std::to_string(i + 1), "말" + std::to_string(i + 1) + ".", pairs || i < 10));
+        rig.server.play = [&](const std::string& b) { size_t n = 0; while (n < 40 && !has(b, "말" + std::to_string(n + 1) + ".\"")) ++n; return Play{answers[n % 3].second + "\n[ja]\n[normal]" + (n % 3 == 0 ? "お茶を飲む時間だよ、そろそろ。" : "はい。"), 2, 0, false, 3}; };
+        const measure::Setup s = rig.setup("lines", {"none"});
+        CHECK(measure::run(set, items, s, false, report) == 0); CHECK(rig.tap->calls == 50 && rig.tap->spare == 0 && rig.server.bodies.size() == 50); CHECK(rig.heard.empty());
+        CHECK(!has(report, "시간 초과") && !has(report, "연결 실패") && has(report, pairs ? "앱이 끊음" : "완료"));
+        const json::Value two = parsed(s.out / "first" / (pairs ? "pairs-effort.json" : "pairs-sentence.json")), rec = parsed(s.out / "records.json"), clock = parsed(s.out / "later" / (pairs ? "times-effort.json" : "times-sentence.json"));
+        CHECK(two.items.size() == (pairs ? 20u : 10u));
+        for (size_t i = 0; i < two.items.size(); ++i) for (const char* side : {"가", "나"}) {  // 두 쪽 모두 대사와 일본어는 비고, 모델이 쓴 줄은 그대로다
+            const json::Value* d = two.items[i].get(side); CHECK(d->str("대사").empty() && d->str("일본어").empty());
+            CHECK(d->get("알림")->items.size() == (i % 3 == 0 ? 1u : 0u) && d->get("기억")->str("글").empty() == (i % 3 != 1) && d->get("작업")->str("동작") == (i % 3 == 2 ? "launch" : ""));
+        }
+        int held = 0; for (const json::Value& x : rec.get("말")->items) { held += has(x.str("답 점검"), "막았음"); if (x.str("방법") == "문장마다") CHECK(x.str("답 점검").empty()); }
+        CHECK(held == (pairs ? 28 : 7));  // 알림이나 기억뿐인 답: 스무 말 가운데 열넷이 두 번씩, 열 말 가운데 일곱
+        for (const json::Value& x : clock.items) CHECK(x.get("생각 토큰")->n == 3 && x.get("첫 글자")->n > 0);
+    }
+}
+// 망가진 답도 제품이 일본어 없이 다시 부르려 한다. 막고, 거르기 전의 글을 끝까지 남긴다. 번역 예비를 쓰지 않는다
+static void brokenAnswer() {
+    Rig rig(measure::Set::Sentence); const measure::Setup s = rig.setup("broken"); measure::Runner run(s);
+    rig.server.play = [](const std::string&) { return Play{"task line only, maybe say then\n[ja]\n[normal]隠した日本語よ、これは。[normal]二つ目の文だよ。", 2, 0, false, 5}; };
+    const measure::Side o = run.today(item("i1", "가"), "", true); CHECK(rig.tap->calls == 1 && rig.tap->spare == 0 && !o.tr && !o.ok && o.pieces.empty()); CHECK(has(o.guard, "망가진 답") && has(o.guard, "막았음"));
+    CHECK(o.bare && o.bare->text == "task line only, maybe say then" && has(measure::shown(o), "隠した日本語よ、これは。二つ目の文だよ。")); CHECK(o.chat->completed && o.chat->why() == "앱이 끊음" && rig.tap->streak == 0);
+}
+// 요청 본문이 묶음 가와 나를 돈 커밋 cb00fed 와 같다. 기준값은 그 커밋이 만든 본문의 날짜 세 곳만 2026-12-25(금)로 바꿔 셈한 것이다(PC 상태의 시각은 그때 21:00:00 으로 박혀 있었다)
+static void sameBodies() {
+    Rig rig(measure::Set::Sentence); rig.server.play = [](const std::string&) { return Play{"응.\n[ja] [normal]うん、そうだよ。"}; }; const measure::Setup s = rig.setup("bodies"); measure::Runner run(s);
+    measure::Item it = item("a1", "메모장 열어 줘"); it.history = {{"user", "앞말"}, {"assistant", "앞답"}}; it.memory = {"사용자는 차를 좋아한다."};
+    run.today(it, "", true); run.today(it, "low", true); run.sentence(it, "low"); run.alone("a1", it.text, ""); const auto& b = rig.server.bodies; CHECK(b.size() == 4); if (b.size() != 4) return;
+    CHECK(measure::shaOf(b[0]) == "0de3f2bcfba284ca459763265e584efa4d0b074a73899c5c774c1b59ba7fa4ca"); CHECK(measure::shaOf(b[1]) == "42060bd7a54891c561d16c712881ae09bc71a358e7cd2d9e88f986f711f3ce27");
+    CHECK(measure::shaOf(b[2]) == "4e0545ab0e5225375c58fc6b2aac54887ab476a9d7be1537fd6bc95be0784849"); CHECK(measure::shaOf(b[3]) == "cb60bb5a020bf2a8685349a069b5d2137dbf1bd3c84aba8a91d926fa84f7e078");
+}
+// 새벽에도 요청 속의 날짜와 시각이 모두 한 때를 가리킨다. 때를 주지 않으면 제품과 같은 PC 의 지역 시각이다
+static void clocks() {
+    Rig rig(measure::Set::Sentence); const long long day = alarms::dayOf(2027, 3, 8); rig.now = Rig::at(3, 10, day); rig.server.play = [](const std::string&) { return Play{"응.\n[ja] [normal]うん、そうだよ。"}; }; measure::Setup s = rig.setup("clock"); measure::Item it = item("a1", "가"); it.memory = {"사용자는 차를 좋아한다."};
+    { measure::Runner run(s); run.today(it, "", true); rig.now = Rig::at(3, 11, day); run.sentence(it, ""); }  // 같은 말의 둘째 요청은 1분 뒤여도 같은 때를 싣는다
+    for (const std::string& b : rig.server.bodies) CHECK(has(b, "오늘: 2027-03-08") && has(b, "오늘은 2027-03-08(월)") && has(b, "03:10:00에 잼") && has(b, "1. (2027-03-08,"));
+    s.clock = decltype(s.clock)(proactive::wallClock); const proactive::Clock a = proactive::wallClock(); { measure::Runner run(s); run.today(it, "", true); } const proactive::Clock z = proactive::wallClock();
+    const std::string& last = rig.server.bodies.back(); CHECK(has(last, "오늘은 " + alarms::todayText(a.now)) || has(last, "오늘은 " + alarms::todayText(z.now))); bool found = false; for (int t = a.secOfDay; t <= z.secOfDay; ++t) { char c[16]; std::snprintf(c, sizeof c, "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60); found = found || has(last, std::string(c) + "에 잼"); } CHECK(found || z.secOfDay < a.secOfDay);
+    const measure::Setup plain{*rig.auth, *rig.tap, "", s.persona, {}, "", nullptr, {}, {}}; CHECK(std::abs(plain.clock().now - proactive::wallClock().now) < 5);
+}
 // 이어서 세 번 실패하면 멈추고, 실패도 한 번으로 센다. 그때까지의 것은 남는다. 중간에 끊긴 답은 온 데까지만
 static void failing() {
     Rig rig(measure::Set::Sentence); std::string report; std::vector<measure::Item> items; for (int i = 0; i < 40; ++i) items.push_back(item("f" + std::to_string(i + 1), "말", i < 10));
@@ -295,7 +343,7 @@ static void failing() {
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     splits(); same(); lines(); names(); early(); checks(); cut(); fuzz();
-    requests(); efforts(); pairsRun(); sentenceRun(); timing(); caught(); failing();
+    requests(); efforts(); pairsRun(); sentenceRun(); timing(); caught(); onlyLines(); brokenAnswer(); sameBodies(); clocks(); failing();
     std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures);
     return failures ? 1 : 0;
 }
