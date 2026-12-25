@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         CHECK(eventually([&] { return GetRValue(pixel(200, -1)) < 60; }, 20000)); rest(2000);
         const UINT dpi = GetDpiForWindow(h);
         auto px = [&](int dip) { return MulDiv(dip, static_cast<int>(dpi), 96); };
-        if (mode == "same") { nextMinute(); press((GetSystemMetrics(SM_CXSCREEN)) / 2, 12); keys({VK_F5}); rest(5000); SetCursorPos(0, 0); rest(500); }
+        if (mode == "same") { nextMinute(); rest(31000); }
         stamp("normal-before"); const Shot normal = shoot(h, "normal-before"); if (mode == "flip") nextMinute();
         const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE), exStyle = GetWindowLongPtrW(h, GWL_EXSTYLE);
         std::printf("[clear] 화면 %dx%d dpi %u, 원래 창 %dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), dpi, normal.w, normal.h);
