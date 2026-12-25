@@ -76,8 +76,9 @@ static int display(int w, int hgt, int percent) {
     return 0;
 }
 int main(int argc, char** argv) {
-    const std::string mode = argc > 1 ? argv[1] : "";
+    const std::string mode = argc > 1 ? argv[1] : "";  // flip: 첫 화면을 찍은 뒤 분이 바뀌기를 기다린다
     if (mode == "display") return display(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]));
+    auto stamp = [](const char* what) { SYSTEMTIME t; GetLocalTime(&t); std::printf("[proof] %s %02d:%02d:%02d\n", what, t.wHour, t.wMinute, t.wSecond); };
     setvbuf(stdout, nullptr, _IONBF, 0);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(nullptr); wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"SuzuneClearTestBehind"; RegisterClassExW(&wc);
@@ -109,21 +110,7 @@ int main(int argc, char** argv) {
         CHECK(eventually([&] { return GetRValue(pixel(200, -1)) < 60; }, 20000)); rest(2000);
         const UINT dpi = GetDpiForWindow(h);
         auto px = [&](int dip) { return MulDiv(dip, static_cast<int>(dpi), 96); };
-        const Shot normal = shoot(h, "normal-before");
-        if (mode == "minutes") {  // web/app.js 가 하루의 시계를 차례로 적고 몇 번째 분인지를 왼쪽 위의 네모 12개로 알린다. 분마다 시계 둘레를 그대로 모은다
-            RECT box; GetWindowRect(h, &box); POINT o{0, 0}; ClientToScreen(h, &o); RECT c; GetClientRect(h, &c); const int ox = o.x - box.left, oy = o.y - box.top;
-            const int x0 = ox + c.right / 2 + px(100), y0 = oy + c.bottom - px(48), w = px(140), hh = px(48); std::vector<char> seen(1440); int got = 0;
-            char dir[MAX_PATH] = {}; GetEnvironmentVariableA("SUZUNE_SHOTS", dir, MAX_PATH); SetEnvironmentVariableA("SUZUNE_SHOTS", nullptr); std::ofstream out(std::filesystem::path(dir) / "minutes.bin", std::ios::binary);
-            const int head[] = {x0, y0, w, hh}; out.write(reinterpret_cast<const char*>(head), sizeof head);
-            for (const ULONGLONG end = GetTickCount64() + 420000; got < 1440 && GetTickCount64() < end; Sleep(5)) {
-                const Shot s = shoot(h, "minute"); int n = 0, ones = 0;
-                for (int i = 0; i < 12; ++i) { const bool bit = GetGValue(s.get(ox + px(24 + i * 12), oy + px(8))) > 128; if (i < 11) { n |= bit << i; ones += bit; } else if (bit != (ones % 2 == 0)) n = 9999; }
-                if (n >= 1440 || seen[n]) continue;
-                seen[n] = 1; ++got; out.write(reinterpret_cast<const char*>(&n), sizeof n);
-                for (int y = 0; y < hh; ++y) out.write(reinterpret_cast<const char*>(&s.px[static_cast<size_t>(y0 + y) * s.w + x0]), w * 4);
-            }
-            std::printf("[proof] 모은 분 %d, dpi %u, 창 %dx%d\n", got, dpi, normal.w, normal.h); TerminateProcess(pi.hProcess, 0); return got == 1440 ? 0 : 1;
-        }
+        const Shot normal = shoot(h, "normal-before"); stamp("normal-before"); if (mode == "flip") { SYSTEMTIME t; GetLocalTime(&t); const WORD m = t.wMinute; while (t.wMinute == m) { rest(100); GetLocalTime(&t); } rest(1000); }
         const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE), exStyle = GetWindowLongPtrW(h, GWL_EXSTYLE);
         std::printf("[clear] 화면 %dx%d dpi %u, 원래 창 %dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), dpi, normal.w, normal.h);
 
@@ -185,13 +172,15 @@ int main(int argc, char** argv) {
             CHECK(GetWindowLongPtrW(h, GWL_STYLE) == style && GetWindowLongPtrW(h, GWL_EXSTYLE) == exStyle);
         }
         SetCursorPos(0, 0);
-        // 창 아래 시계(시:분)의 글자 자리: 오른쪽 반에서 아래부터 둘째 글자 줄(첫째는 AI 안내). 못 찾으면 빈 자리다
+        // 창 아래 시계(시:분)의 글자 자리: 오른쪽 반에서 아래부터 둘째 글자 줄(첫째는 AI 안내). 줄은 흐린 글자까지(28), 자리는 또렷한 글자만(40) 본다. 배경은 15 이하다
         auto clock = [&](const Shot& s) {
             RECT at{}; int line = 0; bool was = false;
             for (int y = s.h - px(10); y-- > 0;) {
-                int left = s.w, right = 0;
-                for (int x = s.w / 2; x < s.w - px(10); ++x) if (GetGValue(s.get(x, y)) >= 40) { left = (std::min)(left, x); right = x + 1; }
-                const bool lit = right > 0;
+                int left = s.w, right = 0; bool lit = false;
+                for (int x = s.w / 2; x < s.w - px(10); ++x) {
+                    const int bright = GetGValue(s.get(x, y)); lit = lit || bright >= 28;
+                    if (bright >= 40) { left = (std::min)(left, x); right = x + 1; }
+                }
                 if (lit && !was) ++line;
                 if (line == 2 && !lit) break;
                 if (line == 2) { const RECT row{left, y, right, y + 1}; UnionRect(&at, &at, &row); }
@@ -205,15 +194,19 @@ int main(int argc, char** argv) {
             size_t n = 0, all = 0; for (int y = px(10); y < a.h - px(10); ++y) for (int x = (std::max)(px(10), from); x < a.w - px(10); ++x) if (!PtInRect(&skip, {x, y})) { ++all; n += a.get(x, y) != b.get(x, y); }
             return static_cast<double>(n) / all;
         };
-        paintBack(RGB(255, 255, 255)); rest(1000); const Shot offWhite = shoot(h, "normal-after-white");
+        stamp("normal-after"); paintBack(RGB(255, 255, 255)); rest(1000); const Shot offWhite = shoot(h, "normal-after-white");
         paintBack(RGB(0, 0, 0)); rest(1000); const Shot offBlack = shoot(h, "normal-after-black");
-        // 두 화면을 찍는 사이에 분이 바뀔 수 있다. 시계의 글자 자리만 빼고 나머지는 한 점도 다르면 안 된다
-        const RECT before = clock(normal), after = clock(offWhite);
-        RECT digits; UnionRect(&digits, &before, &after); InflateRect(&digits, px(2), px(2));
+        // 두 화면을 찍는 사이에 분이 바뀔 수 있다. 첫 화면의 시계 글자와 그 둘레 3점만 빼고 나머지는 한 점도 다르면 안 된다. 나중 화면에 무엇이 생겨도 뺄 자리는 넓어지지 않는다
+        auto isClock = [&](const RECT& r) { const int w = r.right - r.left, high = r.bottom - r.top; return w >= px(24) && w <= px(36) && high >= px(4) && high <= px(9); };
+        RECT digits = clock(normal);
+        const bool shown = isClock(digits);  // 창이 낮으면 화면이 시계를 숨긴다. 그때는 아무것도 빼지 않는다
+        if (shown) InflateRect(&digits, px(3), px(3)); else SetRectEmpty(&digits);
+        const RECT later = clock(offWhite); RECT both; UnionRect(&both, &digits, &later);
         std::printf("[clear] 끈 뒤: 흰 바탕과 검은 바탕의 차이 %.5f, 켜기 전과의 차이(대화가 없는 오른쪽 반, 시계 %ldx%ld 를 뺌) %.5f\n", differ(offWhite, offBlack, 0, RECT{}), digits.right - digits.left, digits.bottom - digits.top, differ(normal, offWhite, normal.w / 2, digits));
         CHECK(differ(offWhite, offBlack, 0, RECT{}) < .001);  // 깜박이는 커서만 다를 수 있다
-        CHECK(!IsRectEmpty(&before) && !IsRectEmpty(&after) && digits.right - digits.left <= px(45) && digits.bottom - digits.top <= px(14));  // 뺀 자리는 시계 하나만 하다
+        CHECK(!shown || (isClock(later) && EqualRect(&both, &digits)));  // 시계가 사라지거나 옮겨지지 않았다
         CHECK(differ(normal, offWhite, normal.w / 2, digits) == 0);
+        std::printf("[proof] 고치기 전의 견주기 %.5f\n", differ(normal, offWhite, normal.w / 2, RECT{}));
         PostMessageW(h, WM_APP + 60, 0, 0);  // shell::kQuitMessage
     }
     if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) { CHECK(!"앱이 끝나지 않음"); TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); }
