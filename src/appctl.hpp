@@ -55,7 +55,7 @@ inline std::vector<std::string> keysOf(const std::string& name) {  // 말한 이
     if (w.empty()) return k;
     k.push_back(w);
     const auto add = [&](const auto& row) { if (std::any_of(row.begin(), row.end(), [&](const auto& x) { return w == x; })) for (const auto& x : row) if (std::string(x) != w) k.push_back(x); };
-    for (const pc::Name& r : pc::kNames()) add(r.words);
+    for (const auto* t : {&pc::kNames(), &pc::kSoundNames()}) for (const pc::Name& r : *t) add(r.words);
     for (const pc::Site& r : pc::kSites()) add(r.words);
     for (const auto& r : pc::kBrowsers()) add(r);
     return k;
@@ -96,6 +96,12 @@ inline std::string gameKey(const std::string& s) {  // 게임 이름을 견줄 �
     for (const std::string m : {"\xE2\x84\xA2", "\xC2\xAE", "\xC2\xA9", "\xE2\x80\x99", "\xE2\x80\x93", "\xE2\x80\x94", "\xEF\xBC\x9A"}) for (size_t p; (p = t.find(m)) != std::string::npos;) t.erase(p, m.size());
     for (const unsigned char c : t) if (c >= 0x80 || std::isalnum(c)) o += static_cast<char>(c);
     return o;
+}
+inline std::string bareGame(const std::string& name) {  // "별빛 항해 게임" → "별빛 항해". 이름 자체가 그렇게 끝나는 게임은 부른 쪽이 먼저 찾는다
+    std::string s = pc::trimmed(name);
+    for (const std::string t : {"이라는 게임", "라는 게임", "게임", "game"}) if (s.size() > t.size() && pc::endsWith(pc::lowerAscii(s), t)) { s = pc::trimmed(s.substr(0, s.size() - t.size())); break; }
+    for (const std::string h : {"스팀 게임 ", "스팀게임 ", "게임 "}) if (s.size() > h.size() && s.rfind(h, 0) == 0) { s = pc::trimmed(s.substr(h.size())); break; }
+    return s;
 }
 inline std::string clockText(double s) { char b[32]; const int n = static_cast<int>(s); if (n >= 3600) std::snprintf(b, sizeof b, "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60); else std::snprintf(b, sizeof b, "%d:%02d", n / 60, n % 60); return b; }
 
@@ -301,11 +307,12 @@ private:
     // ---- 스팀 게임(§6-4) ----
     pc::Found findGame(const std::string& words) {
         using pc::Failure;
-        std::vector<Game> all; const std::string said = pc::saidName(words), real = words.find('>') == std::string::npos ? std::string() : pc::trimmed(words.substr(words.find('>') + 1));
+        std::vector<Game> all; std::string said = pc::saidName(words), real = words.find('>') == std::string::npos ? std::string() : pc::trimmed(words.substr(words.find('>') + 1));
         if (!pc_->games(all)) return {Failure::NoTarget, "이 PC에서 스팀을 찾지 못했어.", {}};
         const auto by = [&](const std::string& name, bool whole) { std::vector<Game> v; const std::string k = gameKey(name); if (k.empty() || (!whole && k.size() < 4)) return v; for (const Game& g : all) { const std::string n = gameKey(g.name); if (whole ? n == k : n != k && n.find(k) != std::string::npos) v.push_back(g); } return v; };
         std::vector<Game> hits = by(said, true); bool same = true;
-        if (hits.empty()) { hits = by(real, true); for (const Game& g : by(said, false)) if (!hits.empty() && std::none_of(hits.begin(), hits.end(), [&](const Game& x) { return x.id == g.id; })) hits.push_back(g); }
+        if (hits.empty()) { said = bareGame(said); hits = by(said, true); }  // 이름 뒤에 붙인 "게임"은 뗀다
+        if (hits.empty()) { hits = by(real, true); if (hits.empty()) { real = bareGame(real); hits = by(real, true); } for (const Game& g : by(said, false)) if (!hits.empty() && std::none_of(hits.begin(), hits.end(), [&](const Game& x) { return x.id == g.id; })) hits.push_back(g); }
         if (hits.empty()) { same = false; hits = by(said, false); if (hits.empty()) hits = by(real, false); }
         if (hits.empty()) return {Failure::NoTarget, "설치된 스팀 게임 중에 " + say::i(said) + " 없어.", {}};
         pc::Found f; for (const Game& g : hits) { pc::Target t{g.name, "steam:" + g.id, "", 0, 0}; t.unsure = !same; f.items.push_back(t); }
