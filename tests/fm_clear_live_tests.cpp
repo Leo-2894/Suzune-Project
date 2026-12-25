@@ -61,7 +61,7 @@ static void type(const wchar_t* text) {
 }
 
 int main(int argc, char** argv) {
-    const std::string mode = argc > 1 ? argv[1] : "";  // 재현용: flip 이면 첫 화면을 찍은 뒤 분이 바뀌기를, same 이면 분이 바뀐 뒤 첫 화면을 찍기를 기다린다
+    const std::string mode = argc > 1 ? argv[1] : "";  // 재현용: flip 이면 첫 화면을 찍은 뒤 분이 바뀌기를, same 이면 화면의 시계가 새 분을 적은 뒤 첫 화면을 찍기를 기다린다
     auto nextMinute = [] { SYSTEMTIME t; GetLocalTime(&t); const WORD m = t.wMinute; while (t.wMinute == m) { rest(100); GetLocalTime(&t); } rest(1000); };
     auto stamp = [](const char* what) { SYSTEMTIME t; GetLocalTime(&t); std::printf("[proof] %s %02d:%02d:%02d\n", what, t.wHour, t.wMinute, t.wSecond); };
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -158,22 +158,45 @@ int main(int argc, char** argv) {
             CHECK(GetWindowLongPtrW(h, GWL_STYLE) == style && GetWindowLongPtrW(h, GWL_EXSTYLE) == exStyle);
         }
         SetCursorPos(0, 0);
-        // 다른 점의 비율. 화면에 보이지 않는 창 틀(크기를 바꾸는 테두리)은 뺀다
-        auto differ = [&](const Shot& a, const Shot& b, int from) {
+        // 창 아래 시계(시:분)의 글자 자리: 오른쪽 반에서 아래부터 둘째 글자 줄(첫째는 AI 안내). 못 찾으면 빈 자리다
+        auto clock = [&](const Shot& s) {
+            RECT at{}; int line = 0; bool was = false;
+            for (int y = s.h - px(10); y-- > 0;) {
+                int left = s.w, right = 0;
+                for (int x = s.w / 2; x < s.w - px(10); ++x) if (GetGValue(s.get(x, y)) >= 40) { left = (std::min)(left, x); right = x + 1; }
+                const bool lit = right > 0;
+                if (lit && !was) ++line;
+                if (line == 2 && !lit) break;
+                if (line == 2) { const RECT row{left, y, right, y + 1}; UnionRect(&at, &at, &row); }
+                was = lit;
+            }
+            return at;
+        };
+        // 다른 점의 비율. 화면에 보이지 않는 창 틀(크기를 바꾸는 테두리)과 skip 은 뺀다
+        auto differ = [&](const Shot& a, const Shot& b, int from, const RECT& skip) {
             if (a.px.size() != b.px.size()) return 1.;
-            size_t n = 0, all = 0; for (int y = px(10); y < a.h - px(10); ++y) for (int x = (std::max)(px(10), from); x < a.w - px(10); ++x, ++all) n += a.get(x, y) != b.get(x, y);
+            size_t n = 0, all = 0; for (int y = px(10); y < a.h - px(10); ++y) for (int x = (std::max)(px(10), from); x < a.w - px(10); ++x) if (!PtInRect(&skip, {x, y})) { ++all; n += a.get(x, y) != b.get(x, y); }
             return static_cast<double>(n) / all;
         };
         stamp("normal-after"); paintBack(RGB(255, 255, 255)); rest(1000); const Shot offWhite = shoot(h, "normal-after-white");
         paintBack(RGB(0, 0, 0)); rest(1000); const Shot offBlack = shoot(h, "normal-after-black");
-        std::printf("[clear] 끈 뒤: 흰 바탕과 검은 바탕의 차이 %.5f, 켜기 전과의 차이(대화가 없는 오른쪽 반) %.5f\n", differ(offWhite, offBlack, 0), differ(normal, offWhite, normal.w / 2));
-        if (normal.px.size() == offWhite.px.size()) {
-            size_t n = 0; int x0 = normal.w, y0 = normal.h, x1 = -1, y1 = -1;
-            for (int y = px(10); y < normal.h - px(10); ++y) for (int x = normal.w / 2; x < normal.w - px(10); ++x) if (normal.get(x, y) != offWhite.get(x, y)) { ++n; x0 = (std::min)(x0, x); x1 = (std::max)(x1, x); y0 = (std::min)(y0, y); y1 = (std::max)(y1, y); }
-            std::printf("[proof] 다른 점 %zu개, 자리 x %d~%d y %d~%d (창 %dx%d)\n", n, x0, x1, y0, y1, normal.w, normal.h);
+        // 두 화면을 찍는 사이에 분이 바뀔 수 있다. 시계의 글자 자리만 빼고 나머지는 한 점도 다르면 안 된다
+        const RECT before = clock(normal), after = clock(offWhite);
+        RECT digits; UnionRect(&digits, &before, &after); InflateRect(&digits, px(2), px(2));
+        std::printf("[clear] 끈 뒤: 흰 바탕과 검은 바탕의 차이 %.5f, 켜기 전과의 차이(대화가 없는 오른쪽 반, 시계 %ldx%ld 를 뺌) %.5f\n", differ(offWhite, offBlack, 0, RECT{}), digits.right - digits.left, digits.bottom - digits.top, differ(normal, offWhite, normal.w / 2, digits));
+        CHECK(differ(offWhite, offBlack, 0, RECT{}) < .001);  // 깜박이는 커서만 다를 수 있다
+        CHECK(!IsRectEmpty(&before) && !IsRectEmpty(&after) && digits.right - digits.left <= px(45) && digits.bottom - digits.top <= px(14));  // 뺀 자리는 시계 하나만 하다
+        CHECK(differ(normal, offWhite, normal.w / 2, digits) == 0);
+        std::printf("[proof] 고치기 전의 견주기 %.5f (0 이어야 통과), 뺀 자리 x %ld~%ld y %ld~%ld\n", differ(normal, offWhite, normal.w / 2, RECT{}), digits.left, digits.right - 1, digits.top, digits.bottom - 1);
+        {   // 시계가 아닌 곳의 한 점만 달라도 잡는가: 뺀 자리의 바로 바깥 둘레 전부와 흩어진 점들
+            size_t tried = 0, caught = 0, inside = 0; Shot one = normal;
+            auto poke = [&](int x, int y) { DWORD& d = one.px[static_cast<size_t>(y) * one.w + x]; const DWORD keep = d; d ^= 1; const bool hit = differ(normal, one, normal.w / 2, digits) > 0; d = keep; return hit; };
+            for (LONG x = digits.left - 1; x <= digits.right; ++x) for (const LONG y : {digits.top - 1, digits.bottom}) { ++tried; caught += poke(x, y); }
+            for (LONG y = digits.top; y < digits.bottom; ++y) for (const LONG x : {digits.left - 1, digits.right}) { ++tried; caught += poke(x, y); }
+            for (int y = px(10); y < normal.h - px(10); y += 41) for (int x = normal.w / 2; x < normal.w - px(10); x += 37) if (!PtInRect(&digits, {x, y})) { ++tried; caught += poke(x, y); }
+            for (LONG x = digits.left; x < digits.right; ++x) inside += poke(x, digits.top);
+            std::printf("[proof] 시계 밖의 한 점을 바꾼 것 %zu개 가운데 잡은 것 %zu개, 시계 자리 안에서 잡은 것 %zu개\n", tried, caught, inside);
         }
-        CHECK(differ(offWhite, offBlack, 0) < .001);  // 깜박이는 커서만 다를 수 있다
-        CHECK(differ(normal, offWhite, normal.w / 2) == 0);
         PostMessageW(h, WM_APP + 60, 0, 0);  // shell::kQuitMessage
     }
     if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) { CHECK(!"앱이 끝나지 않음"); TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); }
