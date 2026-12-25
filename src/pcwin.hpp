@@ -133,7 +133,9 @@ inline pc::Found launchTargets(const std::string& words, const std::vector<App>&
     const auto hits = s ? matchKeys({s->words.begin(), s->words.end()}, apps, true) : matchApps(words, apps);
     if (hits.empty()) {
         if (s) return {pc::Failure::None, "", {pc::Target{s->name, std::string("site:") + s->url, "", 0, 0}}};
-        return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
+        pc::Found none{pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};  // 문장 부호만 다른 앱은 켜지 않고 이름만 알린다(pc::fitApp 이 앱을 말했는지 볼 때 쓴다)
+        for (const App& x : apps) if (pc::bareSame(x.name, words)) none.items.push_back({x.name, appPath(x), "", 0, 0});
+        return none;
     }
     pc::Found f;
     const std::vector<std::string> keys = s ? std::vector<std::string>(s->words.begin(), s->words.end()) : keysFor(words);

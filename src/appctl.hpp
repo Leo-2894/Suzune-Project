@@ -70,7 +70,7 @@ inline Fit fit(const Group& g, const std::vector<std::string>& keys) {
     for (const std::string& raw : g.names) for (const std::string& k : keys) {
         const std::string n = pc::squash(raw); if (n.empty()) continue;
         if (n == k) return Fit::Same;
-        if ((k.size() >= 4 && n.find(k) != std::string::npos) || (n.size() >= 6 && k.find(n) != std::string::npos)) f = Fit::Part;
+        if ((k.size() >= 4 && n.find(k) != std::string::npos) || (n.size() >= 6 && k.find(n) != std::string::npos) || pc::bareSame(raw, k)) f = Fit::Part;  // 문장 부호만 다르면 묻는다
     }
     return f;
 }

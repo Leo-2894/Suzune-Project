@@ -3,6 +3,7 @@
 // 실제 동작(앱 실행·창 전면화·창 읽기·웹 검색)은 Executor 가 하고, 이 파일은 무엇을 언제 실행해도 되는지만 정한다.
 // 모델은 답 끝의 `[task:동작] 대상` 한 줄로 제안만 한다(chat.hpp splitTask). 승인은 화면의 단추(/api/task)로만 된다.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <functional>
 #include <iterator>
@@ -199,6 +200,22 @@ inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자
     for (char c : s) { if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue; o += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
     return o;
 }
+// 이름을 견줄 꼴: 빈칸, 문장 부호, 기호, 상표 표시를 뺀다("쿵짝!" → "쿵짝"). 로마 숫자와 동그라미 숫자는 이름의 일부라 남긴다
+inline std::string bareName(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]); const size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; if (i + n > s.size()) break;
+        unsigned cp = n == 1 ? c : c & (0xFFu >> (n + 1)); for (size_t k = 1; k < n; ++k) cp = cp << 6 | (static_cast<unsigned char>(s[i + k]) & 0x3Fu);
+        const auto in = [cp](unsigned a, unsigned b) { return cp >= a && cp <= b; };
+        if (n == 1) { if (in('A', 'Z')) o += static_cast<char>(c - 'A' + 'a'); else if (in('a', 'z') || in('0', '9')) o += s[i]; }
+        else if (!(in(0x80, 0xBF) || cp == 0xD7 || cp == 0xF7 || in(0x2000, 0x214F) || in(0x2190, 0x245F) || in(0x2500, 0x2BFF) || in(0x3000, 0x303F) || cp == 0x30FB || cp == 0x318D || in(0xFE00, 0xFE6F) || in(0xFF00, 0xFF0F) || in(0xFF1A, 0xFF20) || in(0xFF3B, 0xFF40) || in(0xFF5B, 0xFF65) || cp >= 0x1F000)) o.append(s, i, n);
+        i += n;
+    }
+    return o;
+}
+// 문장 부호만 다른 이름인가. 한글이 들었으면 두 글자, 영문과 숫자뿐이면 세 글자부터 본다("C++"와 "C#"은 다르다)
+inline bool bareLong(const std::string& b) { size_t n = 0; bool wide = false; for (const char c : b) { n += (static_cast<unsigned char>(c) & 0xC0) != 0x80; wide = wide || static_cast<unsigned char>(c) >= 0x80; } return n >= (wide ? 2u : 3u); }
+inline bool bareSame(const std::string& a, const std::string& b) { const std::string x = bareName(a); return bareLong(x) && x == bareName(b); }
 
 // 하지 말라는 말은 부탁이 아니다(PR #123 참고 A). 섞인 말("열지 말고 켜 줘")도 승인을 묻는 쪽으로 둔다. in 은 squash 한 글이다
 inline bool negated(const std::string& in) {
@@ -308,7 +325,8 @@ inline bool asksToRun(const std::string& input) {
 
 // 동작 낱말(ActionRow::words) 하나가 squash 한 입력에 있는가
 // 시키는 말 앞에 끼는 낱말("소리 얼른 꺼 줘")과 시키는 말의 끝. "꺼져 있어", "꺼 줘서 고마워", "꺼 달라고 했어"는 시키는 말이 아니다. 아래 두 정규식은 빈칸을 뺀 글을 본다
-constexpr const char* kSoon = "(?:좀|얼른|빨리|빠르게|어서|후딱|냉큼|즉시|당장|바로|지금|이제|조금만|조금|살짝|약간|잠깐만|잠깐|잠시만|잠시|한번만|한번|다시|도로|전부|모두|다|싹|확|완전히|완전|아예|그냥|일단|우선|제발|혹시|[0-9]{1,3}(?:초|분|시간)(?:만|동안)){0,4}";
+constexpr const char* kSoonWord = "(?:좀|얼른|빨리|빠르게|어서|후딱|냉큼|즉시|당장|바로|지금|이제|조금만|조금|살짝|약간|잠깐만|잠깐|잠시만|잠시|한번만|한번|다시|도로|전부|모두|다|싹|확|완전히|완전|아예|그냥|일단|우선|제발|혹시|[0-9]{1,3}(?:초|분|시간)(?:만|동안))";
+inline const std::string kSoon = std::string(kSoonWord) + "{0,4}";
 constexpr const char* kPlease = "(?!.{0,90}(?:취소|말고|아니|됐))(?:$|[.,!?~]|줘(?!라고|라는|라니|란|서|선|도|야|봐|봤|놓|놨)|주세|주실|주십|주시|주라|주면안|주면좋|줄래|줄수있|줬으면|봐(?!도|야|서|선|봤)|버려|놔|둬|라(?!고|는|니|서)|요)";
 inline bool stopsPlay(const std::string& in) {  // "중지해 줘", "중지시켜". "중지된 거야?", "중지하지 마", "안 중지해"는 아니다
     for (const char* k : {"이따", "나중", "언제", "왜", "뒤에", "후에"}) if (in.find(k) != std::string::npos) return false;  // 지금 하라는 말이 아니다
@@ -1257,9 +1275,14 @@ inline bool verbGo(const std::string& w) {
 }
 // 앞일을 말하는 낱말("켜서", "열어")처럼 끝나는가. 그렇게 끝나는 이름("○○ 플레이어")도 있다
 inline bool verbEnd(const std::string& s) { for (const char* t : {"서", "면", "니까", "해", "줘", "고", "어", "게", "요", "데", "워", "이라", "중", "니"}) if (endsWith(s, t)) return true; return false; }
+// 앱의 이름으로 보지 않는 흔한 말
+inline const std::set<std::string>& kFillWords() { static const std::set<std::string> s = {"좀", "더", "다", "그", "이", "저", "내", "줘", "봐", "지금", "빨리", "얼른", "다시", "그냥", "너무", "그리고"}; return s; }
+inline const std::set<std::string>& kPlainWords() { static const std::set<std::string> s = {"내", "컴퓨터", "pc", "피시", "피씨", "노트북", "전체", "시스템", "스피커", "기본", "윈도우", "이거", "이것", "조금", "잠깐", "잠시", "한번", "살짝", "약간"}; return s; }
+inline const std::set<std::string>& kCommonWords() { static const std::set<std::string> s = {"요즘", "오늘", "음악", "노래", "영상", "동영상", "게임", "방송", "화면", "알림", "너무", "더", "다", "아", "야", "제발", "빨리", "다시", "스즈네", "이", "그", "저", "미디어"}; return s; }
+constexpr std::array<const char*, 5> kSoundWords = {"음소거", "볼륨", "음량", "무음", "소리"};
 // v[i]에서 끝나는 한 낱말부터 세 낱말까지의 앱 이름. 긴 것부터 보고, 이름이 꼭 같을 때만이다. 끝 글자가 말끝("고·서·요·해")이나 조사("도·로")와 같은 이름도 여기서 찾는다
 inline std::string spanName(const std::vector<std::string>& v, size_t i, const std::string& bare, const IsApp& isApp, bool one = true) {
-    const auto other = [](const std::string& x) { static const std::set<std::string> no = {"좀", "더", "다", "그", "이", "저", "내", "줘", "봐", "지금", "빨리", "얼른", "다시", "그냥", "너무", "그리고"}; if (no.count(x)) return true; for (const char* k : {"음소거", "볼륨", "음량", "무음", "소리"}) if (x.find(k) != std::string::npos) return true; return false; };
+    const auto other = [](const std::string& x) { if (kFillWords().count(x)) return true; for (const char* k : {"음소거", "볼륨", "음량", "무음", "소리"}) if (x.find(k) != std::string::npos) return true; return false; };
     if (other(v[i])) return {};
     for (size_t n = (std::min)(i, size_t{2}) + 1; n-- > 0;) {
         if (n == 0 && (!one || v[i].size() < 6)) break;
@@ -1286,8 +1309,7 @@ inline std::vector<SoundPart> soundParts(const std::string& input, const IsApp& 
                       "줌", "zoom", "팀즈", "teams", "팟플레이어", "곰플레이어", "vlc", "마이크", "mic"});
     };
     bool just = false;  // "○○ 소리만": 소리 말에 "만"이 붙으면 앞 낱말이 모르는 이름이어도 앱이다
-    const std::set<std::string> plain = {"내", "컴퓨터", "pc", "피시", "피씨", "노트북", "전체", "시스템", "스피커", "기본", "윈도우", "이거", "이것", "조금", "잠깐", "잠시", "한번", "살짝", "약간"},
-        common = {"요즘", "오늘", "음악", "노래", "영상", "동영상", "게임", "방송", "화면", "알림", "너무", "더", "다", "아", "야", "제발", "빨리", "다시", "스즈네", "이", "그", "저", "미디어"};
+    const std::set<std::string>& plain = kPlainWords(); const std::set<std::string>& common = kCommonWords();
     auto names = [&](std::vector<std::string> v, SoundPart& part) {  // v 의 끝 낱말이 앱을 가리키는가. 그러면 part.app 을 적는다
         const std::string raw = v.back(); bool only = false; const std::string s = cut(raw, only); const auto is = [&](const std::string& n) { part.app = n; return true; };
         if (known(raw) || known(s)) return is(known(raw) ? raw : s);
@@ -1431,6 +1453,7 @@ inline AppWords appWords(Action a, const std::string& words) {
 inline std::string joined(const AppWords& w) { std::string s = w.said; for (const std::string& x : {w.real, w.value}) if (!x.empty()) s += (s.empty() ? "" : " > ") + x; return s; }
 inline bool sameName(const std::string& a, const std::string& b) {  // 빈칸·대소문자를 뺀 이름이 같거나 이름 표의 같은 줄이다
     const std::string x = squash(a), y = squash(b); if (x == y) return !x.empty();
+    if (bareSame(a, b)) return true;  // 문장 부호만 다르다
     const auto has = [](const auto& words, const std::string& n) { return std::any_of(words.begin(), words.end(), [&](const auto& w) { return n == w; }); };
     for (const auto* t : {&kNames(), &kSoundNames()}) for (const Name& r : *t) if (has(r.words, x) && has(r.words, y)) return true;
     for (const Site& r : kSites()) if (has(r.words, x) && has(r.words, y)) return true;
@@ -1552,9 +1575,87 @@ inline bool settingByUse(const Setting& r, const std::string& input) {
     return true;
 }
 
+// 소리 말이나 재생 말의 바로 앞에 있는 이름들(#144 v18 §6-1). 이름에 소리 말이나 문장 부호가 들어서 soundParts 와 appNear 가 놓친 앱을 찾는 마지막 확인이다. 이름이 그 자리에 통째로 있을 때만 보므로 "빗소리 줄여 줘", "야! 소리 꺼 줘"는 그대로다
+// near: 이 PC의 앱이면 그 앱의 이름, 아니면 빈 글. 한 자리에서 긴 이름부터 하나만 고른다
+// aside: 그 앱의 소리에는 다른 일을 시켰고 이번 일은 어디에 하라는지 말하지 않았다("○○ 소리 켜 놓고 시끄러워 줄여 줘")
+struct NamedAt { std::string said, app; bool aside = false; };
+inline std::vector<NamedAt> namesBefore(Action a, const std::string& input, const std::string& value, const std::function<std::string(const std::string&)>& near) {
+    std::vector<std::string> v; { std::istringstream ss(lowerAscii(input)); for (std::string x; ss >> x;) if (!bareName(x).empty()) v.push_back(x); }  // "가나 & 다라"의 "&"는 낱말로 세지 않는다
+    const bool sound = soundAction(a); using List = std::vector<std::string>;
+    static const List stop = {"멈", "정지", "중지", "중단", "끊", "일시", "꺼", "끄", "끌", "그만", "스톱", "stop", "pause"}, start = {"재생", "틀", "켜", "이어", "play"};
+    const auto verbsOf = [&](Action x) -> List {
+        switch (x) {
+            case Action::VolumeUp: return {"올려", "올리", "키워", "키우", "높여", "높이", "크게"};
+            case Action::VolumeDown: return {"내려", "내리", "줄여", "줄이", "낮춰", "낮추", "작게"};
+            case Action::Mute: return {"꺼", "끄", "음소거", "무음"};
+            case Action::Unmute: return {"켜", "풀", "해제"};
+            case Action::VolumeSet: return {value.empty() ? std::string("맞") : value.back() == '%' ? value.substr(0, value.size() - 1) : value};
+            case Action::MediaPause: return stop;
+            case Action::MediaPlay: return start;
+            case Action::MediaNext: return {"다음", "넘", "건너", "스킵", "next"};
+            case Action::MediaPrev: return {"이전", "되돌", "prev"};
+            case Action::MediaSeek: return {"뒤로", "앞으로", "되감", "되돌", "건너", "스킵", "빨리감", "초", "분"};
+            default: { List all = stop; all.insert(all.end(), start.begin(), start.end()); return all; }
+        }
+    };
+    const List verbs = verbsOf(a); List all;  // all: 소리나 재생에 시키는 모든 일
+    for (const Action x : sound ? std::vector<Action>{Action::VolumeUp, Action::VolumeDown, Action::Mute, Action::Unmute} : std::vector<Action>{Action::MediaToggle, Action::MediaNext, Action::MediaPrev, Action::MediaSeek}) for (const std::string& k : verbsOf(x)) all.push_back(k);
+    static const List tunes = {"노래", "음악", "영상", "동영상", "곡", "트랙"}, words(kSoundWords.begin(), kSoundWords.end());
+    const auto first = [](const std::string& x, const List& ks) { size_t p = std::string::npos; for (const std::string& k : ks) p = (std::min)(p, x.find(k)); return p; };
+    const auto last = [](const std::string& x, const List& ks) { size_t p = std::string::npos; for (const std::string& k : ks) if (const size_t q = x.rfind(k); q != std::string::npos && (p == std::string::npos || q > p)) p = q; return p; };
+    const auto when = [](const std::string& x) { for (const char* t : {"면", "뒤에", "후에"}) if (endsWith(bareName(x), t)) return true; return false; };  // "○○ 꺼지면"
+    const auto cut = [](const std::string& s) { for (const std::string j : {"에서만", "에서", "한테", "으로", "로", "에", "만", "의", "은", "는", "이", "가", "을", "를", "도"}) if (s.size() > j.size() && endsWith(s, j)) return s.substr(0, s.size() - j.size()); return s; };
+    const auto usual = [](const std::string& b) { static const std::regex soon(kSoonWord); return kFillWords().count(b) || kPlainWords().count(b) || kCommonWords().count(b) || std::find(kSoundWords.begin(), kSoundWords.end(), b) != kSoundWords.end() || (b.size() < 60 && std::regex_match(b, soon)); };
+    const auto gap = [&](const std::string& x) {  // 이름과 그 말 사이에 끼는 낱말
+        static const std::set<std::string> g = {"현재", "나는", "나오는", "들리는", "재생되는", "재생중인", "재생", "중인", "틀어진", "앱", "창", "탭", "어플", "프로그램", "다음", "이전", "전", "앞", "초", "분"};
+        const std::string b = bareName(x), c = cut(b); if (g.count(b) || g.count(c) || usual(b)) return true;
+        if (a != Action::MediaSeek) return false;
+        for (size_t i = 0; i < b.size();) { if (b[i] >= '0' && b[i] <= '9') { ++i; continue; } const std::string n = b.substr(i, 3); if (std::string("일이삼사오육칠팔구십한두세네열분초반").find(n) == std::string::npos || n.size() < 3) return false; i += 3; }
+        return true;  // "삼십 초"
+    };
+    struct Cue { size_t at, cutAt; bool aside; }; std::vector<Cue> cues;  // aside: 이번 일이 아닌 다른 일을 시킨 자리
+    const List& nouns = sound ? words : tunes; const size_t kGaps = 8;  // 사이에 끼는 낱말은 여덟까지 본다
+    const bool spoken = sound && std::any_of(v.begin(), v.end(), [&](const std::string& x) { return first(x, words) != std::string::npos; });  // 소리 말이 따로 있으면 그 앞만 본다("○○ 켜고 소리 줄여 줘")
+    bool told = false;  // 이번 일을 시킨 소리 말이 앞에 따로 있었는가("소리샘", "무음도"처럼 이름일 수 있는 것은 세지 않는다)
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (when(v[i])) continue;
+        const size_t noun = last(v[i], nouns), verb = first(v[i], verbs);
+        if (noun != std::string::npos) {  // 그 말부터 다음 같은 말이나 "줄이고"까지에 이번 일이 있거나 아무 일도 시키지 않았으면("○○ 소리 너무 커") 본다. "○○ 소리 줄이고 화면 꺼 줘"의 "꺼"는 그 소리에 시킨 일이 아니다
+            std::string text = v[i].substr(noun); bool end = verbGo(bareName(v[i])); for (size_t j = i + 1; !end && j < v.size() && first(v[j], nouns) == std::string::npos; ++j) { text += v[j]; end = verbGo(bareName(v[j])); }
+            const bool fits = first(text, verbs) != std::string::npos, other = !fits && first(text, all) != std::string::npos; told = told || (fits && first(v[i], verbs) == std::string::npos && std::find(nouns.begin(), nouns.end(), cut(bareName(v[i]))) != nouns.end());
+            if (!other || !told) cues.push_back({i, noun, other});  // "볼륨 30으로 하고 ○○ 소리 꺼 줘"의 볼륨은 이미 제자리에서 말했다
+        }
+        if (verb == std::string::npos) continue;
+        size_t only = i; while (only > 0 && i - only < kGaps && (usual(bareName(v[only - 1])) || !endsWith(bareName(v[only - 1]), "만")) && gap(v[only - 1])) --only;  // "○○만 좀 줄여 줘". "조금만"은 아니다
+        if (sound && only > 0 && endsWith(bareName(v[only - 1]), "만") && !usual(bareName(v[only - 1]))) { cues.push_back({only, 0, false}); continue; }
+        if (!spoken) cues.push_back({i, verb, false});
+    }
+    const bool whole = std::any_of(v.begin(), v.end(), [](const std::string& x) { for (const char* k : {"전체", "컴퓨터", "pc", "피시", "피씨", "노트북", "시스템"}) if (x.rfind(k, 0) == 0) return true; return false; });
+    if (whole) cues.erase(std::remove_if(cues.begin(), cues.end(), [](const Cue& c) { return c.aside; }), cues.end());  // "○○ 소리 켜고 전체 소리 줄여 줘"
+    std::vector<NamedAt> out;
+    for (const Cue& c : cues) {
+        List w(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(c.at)); if (c.cutAt) w.push_back(v[c.at].substr(0, c.cutAt));  // "○○소리"
+        for (size_t e = w.size(); e > 0 && w.size() - e <= kGaps; --e) {
+            NamedAt hit;
+            for (size_t n = (std::min)(e, size_t{3}); n > 0 && hit.app.empty(); --n) {
+                std::string head; for (size_t j = e - n; j + 1 < e; ++j) head += w[j] + " ";
+                for (const std::string& said : std::set<std::string>{head + w[e - 1], head + cut(w[e - 1])}) {
+                    const std::string b = bareName(said); if (!hit.app.empty() || !bareLong(b) || usual(b)) continue;
+                    if (const std::string turn = a == Action::MediaNext ? "다음" : a == Action::MediaPrev ? "이전" : ""; !turn.empty() && b == turn && (c.at >= v.size() || v[c.at].rfind(turn, 0) != 0)) continue;  // "다음 곡"의 "다음"은 시킨 일이다
+                    hit = {said, near(said), false};
+                }
+            }
+            if (!hit.app.empty()) { hit.aside = c.aside; out.push_back(hit); break; }
+            if (!gap(w[e - 1])) break;
+        }
+    }
+    return out;
+}
+
 // 제안을 사용자의 말에 맞춘다: 앱을 말했는데 대상에 빠졌으면 채우고, "멈춰"와 "틀어"를 가르고, 옮길 초를 말에서 읽는다. 앱을 말했는데 어느 것인지 모르면 까닭을 돌려준다(전체 소리나 다른 앱을 대신 바꾸지 않는다)
+// aside: 묻지 않고 하려던 때에만 물을 까닭(namesBefore). 어차피 묻는 말의 글은 바꾸지 않는다
 // doubt: 앱이 있을 자리에 모르는 이름이 있거나, 앱을 말했는데 그 앱에 하라는 말인지 모른다. 전체 소리나 지금 재생을 다루기 전에 이 말을 보이고 묻는다
-inline std::string fitApp(Executor& exec, Action& a, std::string& words, const std::string& input, std::string& doubt) {
+inline std::string fitApp(Executor& exec, Action& a, std::string& words, const std::string& input, std::string& doubt, std::string* aside = nullptr) {
     int looks = 24; std::map<std::string, bool> seen;  // shortcut: 한 번 찾는 데 15ms쯤 걸려서 이름 24개까지만 찾는다. 넘으면 모르는 이름으로 본다(말 하나에 이름 후보가 그만큼 나오면 늘린다)
     const auto whole = [](const Found& f) { return f.fail == Failure::None && std::any_of(f.items.begin(), f.items.end(), [](const Target& t) { return !t.unsure && !t.partly; }); };  // 이름이 일부만 같은 앱은 부른 것으로 보지 않는다
     const IsApp isApp = [&](const std::string& n, bool same) {
@@ -1598,7 +1699,7 @@ inline std::string fitApp(Executor& exec, Action& a, std::string& words, const s
         const auto fits = [&](const SoundPart& p) { const std::string t = squash(p.text); return verbs ? std::any_of(verbs->begin(), verbs->end(), [&](const char* v) { return t.find(v) != std::string::npos; }) : t.find(w.value.empty() ? std::string("\x01") : squash(w.value.back() == '%' ? w.value.substr(0, w.value.size() - 1) : w.value)) != std::string::npos; };
         if (std::any_of(parts.begin(), parts.end(), fits)) parts.erase(std::remove_if(parts.begin(), parts.end(), [&](const SoundPart& p) { return !fits(p); }), parts.end());
         if (sound && std::any_of(parts.begin(), parts.end(), [](const SoundPart& p) { return p.sound; })) parts.erase(std::remove_if(parts.begin(), parts.end(), [](const SoundPart& p) { return !p.sound; }), parts.end());  // "크롬 켜고 음소거 풀어"의 앞 토막은 소리 이야기가 아니다
-        const bool named = !w.said.empty() && saidIn(w.said, input);
+        const bool named = !w.said.empty() && saidIn(w.said, input); bool guess = w.said.empty();  // guess: 앱을 모델이 아니라 여기서 정했다
         if (std::none_of(parts.begin(), parts.end(), [&](const SoundPart& p) { return saidIn(w.said, p.text); })) {
             for (SoundPart& p : parts) if (p.app.empty() && (!sound || !p.sound)) p.app = appNear(p.text, sound, isApp, &p.odd);  // "디스코드 좀 줄여 줘", "스포티파이 멈춰"
             std::set<std::string> names; bool none = false;
@@ -1608,8 +1709,33 @@ inline std::string fitApp(Executor& exec, Action& a, std::string& words, const s
                 const std::string t = squash(p.text); bool spared = hasOne(t, {"그대로두", "놔두", "냅두", "내버려두"}); for (const char* k : {"빼고", "빼놓고", "제외하고", "말고"}) spared = spared || endsWith(t, k);
                 if (spared && ((named && saidIn(w.said, p.text)) || !appNear(p.text, false, isApp).empty())) return "그 앱만 빼고 하는 건 아직 못 해서 그대로 뒀어. 할 앱을 하나씩 말해 줘.";
             }
-            if (names.size() == 1) { w.said = *names.begin(); w.real.clear(); }
+            if (names.size() == 1) { w.said = *names.begin(); w.real.clear(); guess = true; }
             if (w.said.empty()) for (const SoundPart& p : parts) if (doubt.empty()) doubt = !p.odd.empty() ? p.odd + " 앱은 찾지 못했어." : !p.away.empty() ? p.away + " 소리만 바꾸라는 말인지 확실하지 않아." : "";
+        }
+        if (guess && doubt.empty() && w.said != kThisWindow) {  // 전체나 지금 재생, 말에서 짐작한 앱을 다루기 전에, 말 바로 앞에 다른 앱의 이름이 있는지 본다
+            const AppWords was = w; if (appWords(a, joined(w)).said.empty()) w.said.clear();  // "트랙", "365": 대상 글에서 앱으로 읽지 않는 이름이다
+            int more = 24; std::map<std::string, std::string> met; std::set<std::string> apps;
+            auto found = namesBefore(a, input, w.value, [&](const std::string& n) -> std::string {
+                if (!w.said.empty() && sameName(n, w.said)) return w.said;
+                const std::string key = bareName(n); if (const auto it = met.find(key); it != met.end()) return it->second;
+                std::string& got = met[key]; if (more-- <= 0) return got;
+                for (const Action look : {Action::Launch, sound ? Action::VolumeDown : Action::MediaPause}) if (got.empty() && exec.supports(look))  // "!": 숫자뿐인 이름을 값으로, "트랙"을 앱이 아닌 말로 읽지 않게 한다. 부호는 빼고 견준다
+                    for (const Target& t : exec.find(look, look == Action::Launch ? n : n + "!").items) if (const std::string label = look == Action::Launch ? t.label : t.title; got.empty() && sameName(label, n)) got = label;
+                return got;
+            });
+            if (const auto it = std::find_if(found.begin(), found.end(), [](const NamedAt& n) { return n.aside; }); it != found.end()) {
+                if (aside && w.said.empty() && std::all_of(found.begin(), found.end(), [](const NamedAt& n) { return n.aside; })) *aside = it->app + (sound ? " 소리만 바꾸라는 말인지 확실하지 않아." : "에 하라는 말인지 확실하지 않아.");
+                found.erase(std::remove_if(found.begin(), found.end(), [](const NamedAt& n) { return n.aside; }), found.end());
+            }
+            const bool kept = std::any_of(found.begin(), found.end(), [&](const NamedAt& n) { return n.app == w.said; });
+            for (const NamedAt& n : found) if (n.app != w.said) apps.insert(n.app);
+            if (apps.size() > 1 || (kept && !apps.empty())) return "어느 앱에 하라는 건지 확실하지 않아서 그대로 뒀어. 하나씩 말해 줘.";
+            if (!apps.empty()) {
+                const std::string app = *apps.begin(), said = std::find_if(found.begin(), found.end(), [&](const NamedAt& n) { return n.app == app; })->said;
+                const bool usable = appWords(a, joined({app, "", w.value})).said == app;  // "트랙"처럼 대상 글에서 앱으로 읽지 않는 이름이면 묻기만 한다
+                w.real.clear(); w.said = usable && (squash(said) == squash(app) || !saidIn(app, input)) ? app : std::string();  // 부호를 빼고 불렀으면 말에 없는 이름이라 묻는다
+                if (w.said.empty()) doubt = app + (sound ? " 소리만 바꾸라는 말인지 확실하지 않아." : "에 하라는 말인지 확실하지 않아.");
+            } else w = was;
         }
     }
     words = joined(w);
@@ -1736,10 +1862,10 @@ public:
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         if (!dot && (t.action == Action::WindowMin || t.action == Action::WindowMax || t.action == Action::WindowRestore) && squash(t.words).empty() && meant(t.action, "지금창", squash(input))) t.words = "지금 창";  // "이 창 키워 줘"에 모델이 대상을 비웠다
         t.external = external; t.voice = voice; t.dot = dot; t.input = input;
-        const bool apps = perApp(*exec_); std::string doubt;
+        const bool apps = perApp(*exec_); std::string doubt, aside;
         if (apps && !external) {  // 설치된 앱 하나를 다루는 제안을 사용자의 말에 맞춘다(#144 v18 §6). 앱을 찾으므로 잠금 밖에서 한다
             const auto exec = exec_; const Action was = t.action; std::string w = t.words; lk.unlock();
-            const std::string unclear = fitApp(*exec, t.action, w, input, doubt); lk.lock();
+            const std::string unclear = fitApp(*exec, t.action, w, input, doubt, &aside); lk.lock();
             if (t.action != was) t.name = actionCode(t.action);
             t.words = w;
             if (!unclear.empty()) { Task d = deny(t, Status::Rejected, Failure::NoTarget, unclear); d.say = unclear; return keep(d); }
@@ -1806,6 +1932,7 @@ public:
         t.choices = std::move(f.items);
         // 지운 알림은 되돌릴 수 없다: 지우라는 말이 없거나 사용자가 말한 알림이 아닐 수 있으면 하나뿐이어도, 승인한 계획 안에서도 묻는다(N5)
         const bool unsure = t.action == Action::RemindDelete && t.choices.size() == 1 && !alarms::pointsAt(t.choices[0].label, t.words, input);
+        if (!aside.empty() && doubt.empty() && !unsure && !needsApproval(t, pre)) { doubt = aside; t.origin = Origin::Model; }
         if (unsure || !doubt.empty() || needsApproval(t, pre)) {
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{}; t.say = doubt.empty() ? f.say : doubt + (soundAction(t.action) ? " PC 전체 소리가 바뀌어." : playAction(t.action) ? " 지금 재생 중인 것에 하게 돼." : "");
             t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"

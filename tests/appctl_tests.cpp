@@ -3,6 +3,7 @@
 #include <cstdio>
 #include "../src/appdesk.hpp"
 #include "../src/files.hpp"
+#include "../src/pcwin.hpp"
 #include "../src/steamlib.hpp"
 
 static int failures = 0;
@@ -246,6 +247,58 @@ int main() {
         for (const char* in : {"크롬으로 영상 보는데 소리 줄여 줘", "라마고 너무 시끄러워 소리 줄여 줘", "소리 줄여 줘 라마고", "라마고, 소리 줄여 줘", "디스코드, 소리 줄여 줘"}) { Rig r(kHome); r.menu->apps.push_back("라마고"); go(r, in, "volume.down", ""); CHECK(r.t.status == Status::Pending && has(r.said(), "소리만 바꾸라는 말인지 확실하지 않아. PC 전체 소리가 바뀌어.")); SAME(r.fake->log(), ""); }
         for (const char* in : {"이어폰 연결하는 화면 열어 줘", "이어폰 연결하는 설정 열지 마", "이어폰 연결하는 설정 안 열어도 돼", "이어폰 연결 잘 되게 설정해 줘", "디스코드 설정 열어 줘", "스즈네 설정 열어 줘", "이 앱 설정 열어 줘", "소리 설정 열어 줘", "이어폰 연결하는 설정이 어렵네", "설정 열어 줘 봐도 안 돼"}) still("넓힘", kHome, in, "settings.open", "블루투스");
         { Rig r(kHome); r.t = r.book.propose("settings.open", "블루투스", "이어폰 연결하는 설정 열어 줘", true, false, dot); CHECK(r.t.status == Status::Pending); SAME(r.fake->log(), ""); r.t = r.book.propose("mute", "", "소리 얼른 꺼 줘", true, false, dot); CHECK(r.t.status == Status::Pending); SAME(r.fake->log(), ""); }
+    }
+    // ---- 13. 라운드 3: 이름에 소리 말이나 문장 부호가 든 앱(R2-1) ----
+    struct Real : pc::Executor {  // 시작 메뉴를 제품의 규칙(pcwin::launchTargets)으로 찾는다
+        std::vector<pcwin::App> apps; explicit Real(const std::vector<std::string>& v) { for (const std::string& n : v) apps.push_back({n, pcwin::wide("시험:" + n), L"", true, L""}); }
+        bool supports(Action a) const override { return a == Action::Launch || a == Action::Focus; }
+        pc::Found find(Action, const std::string& w) override { return pcwin::launchTargets(w, apps, [](const std::wstring&) { return false; }); }
+        pc::Done run(Action, const pc::Target&) override { return {Failure::None, ""}; }
+    };
+    const std::vector<std::string> odd = {"소리샘", "볼륨마당", "빗소리", "벨소리", "빗소리 상자", "노래 상자", "가나 소리샘", "음소거 도우미", "쿵짝!", "하이! 튠", "Abc!", "T.O.P", "가나·다라", "라마 & 바사", "가나 & 다라 마바", "바사™", "다라-마바 (사아)", "크롬 놀이!", "가나, 라마", "멜로디.io", "3-6-5", "트랙", "라마고!", "라마서?"};
+    const auto plainOf = [](const std::string& n) { std::string o; for (const std::string& w : [&] { std::vector<std::string> v; std::istringstream ss(n); for (std::string x; ss >> x;) v.push_back(pc::bareName(x)); return v; }()) if (!w.empty()) o += (o.empty() ? "" : " ") + w; return o; };
+    const auto run13 = [&](const std::string& in, const std::string& a, const std::string& w, const std::string& state, const std::vector<std::string>& menu, bool dot) { auto fake = std::make_shared<appdesk::Fake>(); if (!fake->load(state).empty()) ++failures; pc::TaskBook b; b.use(appdesk::wrap(std::make_shared<Real>(menu), fake)); const pc::Task t = b.propose(a, w, in, false, false, dot); return std::pair<std::string, std::string>(fake->log(), say::result(t)); };
+    size_t turn13 = 0;  // 자리 셋과 길 둘의 여섯 짝을 돌려 가며 다섯에 하나씩 본다(모두 돌리면 20초가 넘는다)
+    for (const std::string& name : odd) for (const std::string& called : std::set<std::string>{name, plainOf(name)}) for (const int where : {0, 1, 2}) for (const bool dot : {false, true}) {  // 0 시작 메뉴에만, 1 소리와 재생에만, 2 둘 다
+        std::vector<std::string> menu = {"Google Chrome", "Discord", "메모장", "설정"}; if (where != 1) menu.push_back(name);
+        const std::string st = std::string(kHome) + (where ? "소리\t스피커\t" + name + "\tzzz.exe\t-\t50\t0\t1\n재생\t" + name + "\tzzz.exe\t재생\t100\t0\t300\t1\t0\n" : "");
+        for (const auto& c : std::vector<std::array<const char*, 3>>{{"mute", " 소리 꺼 줘", ""}, {"mute", " 소리만 꺼 줘", ""}, {"mute", "만 꺼 줘", ""}, {"mute", " 음소거해 줘", ""}, {"volume.down", " 소리 너무 커 소리 줄여 줘", ""}, {"volume.down", " 소리가 너무 크고 시끄러워 줄여 줘", ""}, {"mute", " 얼른 소리 꺼 줘", ""}, {"mute", " 소리 얼른 꺼 줘", ""}, {"mute", "의 소리 꺼 줘", ""}, {"volume.down", " 소리 좀 줄여 줘", ""}, {"volume.down", "만 좀 줄여 줘", ""}, {"volume.down", " 지금 나오는 소리 줄여 줘", ""}, {"volume.up", " 볼륨 올려 줘", ""}, {"volume.set", " 소리 30으로 맞춰 줘", "30"}, {"volume.set", "만 30으로 해 줘", "30"}, {"unmute", " 소리 다시 켜 줘", ""}, {"unmute", " 음소거 꺼 줘", ""},
+                 {"media.pause", " 멈춰 줘", ""}, {"media.pause", " 좀 멈춰 줘", ""}, {"media.pause", "만 멈춰 줘", ""}, {"media.toggle", " 정지시켜 줘", ""}, {"media.pause", " 노래 꺼 줘", ""}, {"media.pause", "에서 나오는 노래 멈춰 줘", ""}, {"media.play", " 다시 틀어 줘", ""}, {"media.play", " 재생해 줘", ""}, {"media.next", " 다음 곡 틀어 줘", ""}, {"media.next", " 다음으로 넘겨 줘", ""}, {"media.prev", " 이전 곡 틀어 줘", ""}, {"media.seek", " 30초 뒤로 돌려 줘", "-30"}, {"media.seek", " 삼십 초 앞으로 건너뛰어 줘", "+30"}, {"media.seek", " 1분 30초 뒤로", "-90"}}) {
+            if (++turn13 % 5) continue;
+            const std::string act = c[0]; std::string state = st;  // 전체나 다른 앱을 건드리면 드러나게, 이미 그 상태가 아니게 둔다
+            if (act == "unmute") state += "전체 볼륨\t50\t1\n"; if (act == "media.play") for (size_t q = 0; (q = state.find("\t재생\t", q)) != std::string::npos;) state.replace(q, std::string("\t재생\t").size(), "\t멈춤\t");
+            const auto r = run13(called + c[1], c[0], c[2], state, menu, dot); std::istringstream ss(r.first); std::string l; bool bad = false; while (std::getline(ss, l)) bad = bad || !has(l, "zzz");
+            if (bad) { std::printf("R2-1 1%s [%s] %s%s (%d) → %s / %s\n", dot ? "." : "", c[0], called.c_str(), c[1], where, r.second.c_str(), r.first.c_str()); ++failures; }
+        }
+    }
+    for (const bool dot : {false, true}) for (const bool on : {false, true}) {  // 그 앱들이 시작 메뉴에 있고 소리를 내도 앱을 말하지 않은 말은 그대로다
+        std::vector<std::string> menu = {"Google Chrome", "Discord", "메모장", "설정"}; std::string st = kHome; if (on) for (const std::string& n : [&] { auto v = odd; v.insert(v.end(), {"다시", "노래"}); return v; }()) { menu.push_back(n); st += "소리\t스피커\t" + n + "\tz" + std::to_string(menu.size()) + ".exe\t-\t50\t0\t1\n재생\t" + n + "\tz" + std::to_string(menu.size()) + ".exe\t재생\t100\t0\t300\t1\t0\n"; }
+        for (const auto& c : std::vector<std::array<const char*, 4>>{{"volume.down", "소리 조금만 줄여 줘", "", "전체 볼륨 40"}, {"unmute", "소리 다시 켜 줘", "", "전체 음소거 풀기"}, {"mute", "소리만 꺼 줘", "", "전체 음소거"}, {"mute", "볼륨 꺼 줘", "", "전체 음소거"}, {"volume.down", "노래 소리 줄여 줘", "", "전체 볼륨 40"}, {"mute", "벨소리 꺼 줘", "", "전체 음소거"}, {"volume.down", "빗소리 줄여 줘", "", "전체 볼륨 40"}, {"volume.down", "빗소리를 좀 줄여 줘", "", "전체 볼륨 40"}, {"volume.down", "물소리 나는데 소리 줄여 줘", "", "전체 볼륨 40"}, {"volume.down", "빗소리 나는데 소리 줄여 줘", "", "전체 볼륨 40"},
+                 {"mute", "야! 소리 꺼 줘", "", "전체 음소거"}, {"mute", "시끄러워! 소리 꺼 줘", "", "전체 음소거"}, {"mute", "전화 왔어. 소리 꺼 줘", "", "전체 음소거"}, {"volume.down", "아, 소리 줄여 줘", "", "전체 볼륨 40"}, {"volume.set", "안녕! 볼륨 30으로 해 줘", "30", "전체 볼륨 30"}, {"media.pause", "잠깐! 노래 멈춰 줘", "", "재생 chrome 멈춤"}, {"media.pause", "노래 멈춰 줘", "", "재생 chrome 멈춤"}, {"media.pause", "야! 멈춰", "", "재생 chrome 멈춤"}, {"media.pause", "소리 말고 노래 멈춰 줘", "", "재생 chrome 멈춤"}, {"media.play", "다시 틀어 줘", "", ""}, {"media.next", "다음 곡 틀어 줘", "", "재생 chrome 다음 곡"}, {"volume.down", "소리샘 켜고 소리 줄여 줘", "", "전체 볼륨 40"}, {"volume.down", "쿵짝! 꺼지면 소리 줄여 줘", "", "전체 볼륨 40"}, {"media.pause", "쿵짝! 켜고 노래 멈춰 줘", "", "재생 chrome 멈춤"}}) {
+            const auto r = run13(c[1], c[0], c[2], st, menu, dot); if (r.first != c[3] || (!*c[3] && !has(r.second, "이미"))) { std::printf("R2-1 3%s %s (%s) → %s / %s\n", dot ? "." : "", c[1], on ? "앱 있음" : "앱 없음", r.second.c_str(), r.first.c_str()); ++failures; }
+        }
+    }
+    for (const bool dot : {false, true}) {
+        const std::vector<std::string> menu = {"Google Chrome", "Discord", "소리샘", "쿵짝!", "하이! 튠", "다음", "빗소리", "무음도"}; const std::string st = std::string(kHome) + "소리\t스피커\t소리샘\ta.exe\t-\t50\t0\t1\n소리\t스피커\t쿵짝!\tb.exe\t-\t50\t0\t1\n재생\t소리샘\ta.exe\t재생\t10\t0\t100\t1\t0\n재생\t쿵짝!\tb.exe\t재생\t10\t0\t100\t1\t0\n재생\t다음\td.exe\t재생\t10\t0\t100\t1\t0\n";
+        const auto log = [&](const char* in, const char* a, const char* w = "") { return run13(in, a, w, st, menu, dot).first; }; const auto say13 = [&](const char* in, const char* a, const char* w = "") { return run13(in, a, w, st, menu, dot).second; };
+        SAME(log("소리샘 소리 꺼 줘", "mute"), "소리 스피커 a.exe 음소거"); SAME(log("쿵짝! 멈춰 줘", "media.pause"), "재생 b.exe 멈춤");  // 이름을 꼭 같게 말했으면 그 앱만 바로 한다
+        SAME(log("쿵짝 멈춰 줘", "media.pause"), ""); CHECK(has(say13("쿵짝 소리 꺼 줘", "mute"), "소리를 끌까?") && !has(say13("쿵짝 소리 꺼 줘", "mute"), "PC 전체"));                          // 부호를 빼고 부르면 그 앱을 다룰지 묻는다
+        SAME(log("디스코드 하는데 소리샘 멈춰 줘", "media.pause"), "재생 a.exe 멈춤"); SAME(log("소리샘 켜고 디스코드 소리 꺼 줘", "mute"), "소리 스피커 discord.exe 음소거");                       // 말 바로 앞의 이름이 먼저다
+        CHECK(has(say13("소리샘 소리 끄고 쿵짝! 소리 꺼 줘", "mute"), "하나씩 말해 줘") && log("소리샘 소리 끄고 쿵짝! 소리 꺼 줘", "mute").empty());
+        SAME(log("소리샘 소리 줄이고 전체 볼륨은 30으로 해", "volume.set", "30"), "전체 볼륨 30"); SAME(log("소리샘 소리 줄이고 전체 볼륨은 30으로 해", "volume.down"), "소리 스피커 a.exe 볼륨 40");
+        SAME(log("소리샘 소리 꺼 줘 전체 볼륨은 30으로 해 줘", "volume.set", "30"), "전체 볼륨 30"); for (const char* in : {"디스코드 소리 줄이고 화면 꺼 줘", "디스코드 소리줄이고 화면 꺼 줘"}) CHECK(!has(say13(in, "mute"), "디스코드 소리") && !has(say13(in, "mute"), "Discord"));
+        // 그 이름의 소리에 다른 일을 시키고 이번 일은 어디에 하라는지 말하지 않았으면 묻는다. "전체"라고 했거나 다른 앱을 말했으면 그대로 한다
+        for (const auto& c : std::vector<std::array<const char*, 3>>{{"소리샘 소리 켜 놓고 시끄러워 줄여 줘", "volume.down", ""}, {"디스코드 소리 켜고 줄여 줘", "volume.down", ""}, {"크롬 소리 켜고 줄여 줘", "volume.down", ""}, {"소리샘 줄이고 디스코드 소리 꺼 줘", "volume.down", ""}, {"무음도 소리 켜고 음소거해 줘", "mute", ""}, {"쿵짝! 키우고 크롬 볼륨 켜 줘", "volume.up", ""}, {"쿵짝! 소리 켜고 30으로 해 줘", "volume.set", "30"}, {"소리샘 소리 켜고 소리 줄여 줘", "volume.down", ""}, {"쿵짝! 노래 그만 듣고 다음 곡 틀어 줘", "media.next", ""}}) {
+            const auto r = run13(c[0], c[1], c[2], st, menu, dot); SAME(r.first, ""); CHECK(has(r.second, "확실하지 않아"));
+        }
+        for (const char* in : {"디스코드 줄이고 소리샘 소리 켜 줘", "디스코드 좀 줄이고 쿵짝! 소리는 켜 줘", "소리샘 소리 켜고 디스코드 줄여 줘"}) SAME(log(in, "volume.down"), "소리 스피커 discord.exe 볼륨 40");  // 다른 일을 시킨 앱에 이번 일을 하지 않는다
+        SAME(log("소리샘 소리가 너무 크고 시끄러워 줄여 줘", "volume.down"), "소리 스피커 a.exe 볼륨 40"); SAME(log("소리샘 소리 켜고 전체 소리 줄여 줘", "volume.down"), "전체 볼륨 40"); SAME(log("볼륨 30으로 하고 소리샘 소리 꺼 줘", "volume.set", "30"), "전체 볼륨 30"); SAME(log("소리샘 소리 켜 놓고 디스코드 소리 줄여 줘", "volume.down"), "소리 스피커 discord.exe 볼륨 40");
+        SAME(log("디스코드 하는데 소리샘 멈춰 줘", "media.pause", "스포티파이"), "재생 a.exe 멈춤"); SAME(log("쿵짝! 꺼지면 노래 꺼 줘", "media.pause"), "재생 chrome 멈춤");
+        { const auto r = run13("소리샘! 멈춰 줘", "media.pause", "", st, menu, dot); SAME(r.first, ""); CHECK(has(r.second, "멈출까?")); }  // 이름에 없는 부호를 붙여 말했으면 묻는다
+        SAME(log("빗소리 조금만 줄여 줘", "volume.down"), "전체 볼륨 40"); SAME(log("다음 곡 틀어 줘", "media.next"), "재생 chrome 다음 곡"); SAME(log("다음 곡", "media.next"), "재생 chrome 다음 곡"); CHECK(!has(say13("다음으로 넘겨 줘", "media.next"), "그 앱") && !has(log("다음으로 넘겨 줘", "media.next"), "d.exe")); SAME(log("다음 다음 곡 틀어 줘", "media.next"), "재생 d.exe 다음 곡");
+        CHECK(has(say13("소리샘 소리 줄이고 화면 꺼 줘", "mute"), "소리를 끌까?") && !has(say13("소리샘 소리 줄이고 화면 꺼 줘", "mute"), "소리샘 소리")); // 다른 일을 시킨 자리의 이름은 보지 않는다
+        CHECK(has(say13("하이 튠 켜 줘", "launch", "하이 튠"), "찾지 못했어"));                                                                      // 앱 켜기는 그대로다
+        { auto fake = std::make_shared<appdesk::Fake>(); CHECK(fake->load(st).empty()); pc::TaskBook b; b.use(appdesk::wrap(std::make_shared<Real>(menu), fake)); for (const char* in : {"소리샘 소리 꺼 줘", "쿵짝! 멈춰 줘"}) CHECK(b.propose(has(in, "멈춰") ? "media.pause" : "mute", "", in, true, false, dot).status == Status::Pending); SAME(fake->log(), ""); }
     }
     // ---- 11. 앱을 다루는 실행기가 없으면 전과 같다 ----
     { pc::TaskBook b; auto dev = std::make_shared<sysctl::Devices>(); b.use(std::make_shared<sysctl::SysExecutor>(nullptr, dev)); CHECK(has(b.propose("mute", "", "크롬 소리 꺼 줘", false).why, "앱 하나의 소리만 바꾸는 건 아직 못 해")); CHECK(b.propose("media.pause", "", "멈춰", false).status == Status::Rejected); }
