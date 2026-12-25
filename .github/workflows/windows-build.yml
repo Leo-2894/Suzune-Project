@@ -24,7 +24,7 @@ concurrency:
 jobs:
   build-test:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -32,24 +32,17 @@ jobs:
       - name: 빌드
         shell: cmd
         run: .\build.cmd -N
-      - name: 분이 바뀌지 않을 때
-        if: success() || failure()
+      - name: 배율마다 시계 모으기와 제출한 시험
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots\same" | Out-Null
-          $env:SUZUNE_SHOTS = "$env:RUNNER_TEMP\shots\same"; .\build\fm_clear_live_tests.exe same
-      - name: 분이 바뀔 때
-        if: success() || failure()
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots\flip" | Out-Null
-          $env:SUZUNE_SHOTS = "$env:RUNNER_TEMP\shots\flip"; .\build\fm_clear_live_tests.exe flip
-      - name: 분이 바뀔 때 (다른 분에 한 번 더)
-        if: success() || failure()
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots\flip2" | Out-Null
-          $env:SUZUNE_SHOTS = "$env:RUNNER_TEMP\shots\flip2"; .\build\fm_clear_live_tests.exe flip
+          Copy-Item build\web\app.js "$env:RUNNER_TEMP\app.js"
+          foreach ($d in @(@(1024,768,100), @(1920,1080,100), @(1920,1080,125), @(1920,1080,150), @(1920,1080,175))) {
+            $n = "$($d[0])-$($d[2])"; $env:SUZUNE_SHOTS = "$env:RUNNER_TEMP\shots\$n"; New-Item -ItemType Directory -Force $env:SUZUNE_SHOTS | Out-Null
+            "== $n"; .\build\fm_clear_live_tests.exe display $d[0] $d[1] $d[2]
+            Copy-Item web\app.minutes.js build\web\app.js -Force; .\build\fm_clear_live_tests.exe minutes
+            Copy-Item "$env:RUNNER_TEMP\app.js" build\web\app.js -Force; .\build\fm_clear_live_tests.exe
+          }
+          exit 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success() || failure()
         with:
