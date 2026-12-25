@@ -307,13 +307,21 @@ inline bool isOtherLetter(unsigned v) {
 }
 }  // namespace impl
 inline bool hasHangul(const std::string& s) { for (size_t i = 0; i < s.size();) if (impl::isHangul(impl::nextCode(s, i))) return true; return false; }
-// 첫 줄이 회색 지문("[scene:감정] 지문")이면 세지 않는다: 감정 이름이 영어라 로마자로 센다.
+// 첫 줄이 회색 지문("[scene:감정] 지문")이면 세지 않는다: 감정 이름이 영어라 로마자로 센다. 코드(``` 울타리와 백틱 안)의 글자도 세지 않는다(Issue #168).
 inline bool lacksKorean(const std::string& answer) {
     size_t i = answer.find_first_not_of(" \t\r\n");
     if (i != std::string::npos && answer.compare(i, 7, "[scene:") == 0) { const size_t e = answer.find('\n', i); i = e == std::string::npos ? answer.size() : e + 1; }
     if (i == std::string::npos) return false;
     size_t hangul = 0, other = 0;
-    while (i < answer.size()) { const unsigned v = impl::nextCode(answer, i); if (impl::isHangul(v)) ++hangul; else if (impl::isOtherLetter(v)) ++other; }
+    while (i < answer.size()) {
+        if (answer[i] == '`') {  // 같은 수의 백틱으로 닫히는 데까지가 코드다. 닫히지 않은 울타리는 끝까지, 닫히지 않은 백틱은 글이다
+            const size_t open = i; while (i < answer.size() && answer[i] == '`') ++i;
+            const size_t close = answer.find(answer.substr(open, i - open), i);
+            if (close != std::string::npos) i = close + (i - open); else if (i - open >= 3) break;
+            continue;
+        }
+        const unsigned v = impl::nextCode(answer, i); if (impl::isHangul(v)) ++hangul; else if (impl::isOtherLetter(v)) ++other;
+    }
     return other >= 4 && hangul * 10 < hangul + other;
 }
 // 사용자가 번역이나 다른 언어를 직접 청했으면 다른 언어 답은 정상이다(걸지 않는다). 글자 목록이라 놓치는 청이 있다.

@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
+const { chatLines, readLive, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -173,13 +173,13 @@ test("투명 모드는 지난 대화와 맨 아래로 단추를 숨기지 않는
 // ---- 보내기부터 재생까지의 차례(Issue #158 R1-1). app.js 전체를 가짜 화면, 가짜 서버, 가짜 소리 출력 위에서 그대로 돌린다 ----
 const fs = require("node:fs"), path = require("node:path");
 function page(server) {
-  const events = [], start = performance.now(), note = (what) => events.push({ what, ms: performance.now() - start }), all = {};
+  const events = [], start = performance.now(), note = (what) => events.push({ what, ms: performance.now() - start }), all = {}, made = [];
   const element = () => {
     const on = {}, own = { value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: { setProperty() {} }, children: [], scrollHeight: 0, scrollTop: 0, clientHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
       addEventListener: (type, f) => { (on[type] ||= []).push(f); }, fire: (type, e = {}) => { for (const f of on[type] || []) f({ preventDefault() {}, ...e }); }, querySelectorAll: () => [], querySelector: () => element(), contains: () => false, getContext: () => null, getAttribute: () => null };
     return new Proxy(own, { get: (o, k) => (k in o ? o[k] : typeof k === "symbol" ? undefined : () => {}), set: (o, k, v) => { o[k] = v; return true; } });
   };
-  const document = Object.assign(element(), { getElementById: (id) => (all[id] ||= element()), createElement: element, body: element(), documentElement: element(), activeElement: null, hidden: false });
+  const document = Object.assign(element(), { getElementById: (id) => (all[id] ||= element()), createElement: () => { const e = element(); made.push(e); return e; }, body: element(), documentElement: element(), activeElement: null, hidden: false });
   class AudioContext {
     constructor() { this.born = performance.now(); this.destination = {}; note("open"); }
     get currentTime() { return (performance.now() - this.born) / 1000; }
@@ -190,12 +190,12 @@ function page(server) {
       return n;
     }
   }
-  const answer = (v) => (v === "wav" ? { headers: { get: () => "audio/wav" }, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }) } : { headers: { get: () => "application/json" }, json: async () => v });
+  const answer = (v) => (v instanceof ReadableStream ? { headers: { get: () => "application/x-ndjson; charset=utf-8" }, body: v } : v === "wav" ? { headers: { get: () => "audio/wav" }, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }) } : { headers: { get: () => "application/json" }, json: async () => v });
   const fetch = async (url, o = {}) => { const v = await server(url, String(o.body ?? ""), note); return answer(v || { ok: false }); };
   const window = Object.assign(element(), { chrome: undefined }); let poll = null;
   const names = { document, window, fetch, AudioContext, location: { hash: "#token=t", pathname: "/" }, history: { replaceState() {} }, sessionStorage: { setItem() {}, getItem: () => "" }, localStorage: { setItem() {}, getItem: () => null }, matchMedia: () => element(), requestAnimationFrame: () => 0, confirm: () => false, navigator: {}, setInterval: (f, ms) => { if (ms === 5000) poll = f; return 0; }, ResizeObserver: class { observe() {} }, module: undefined };
   new Function(...Object.keys(names), fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8"))(...Object.values(names));
-  return { events, poll: () => poll(), order: () => events.map((e) => e.what).join(" "), at: (what) => events.find((e) => e.what === what)?.ms, click: (id) => all[id].fire("click"), send: (text) => { all["message-input"].value = text; all["chat-form"].fire("submit"); } };
+  return { events, texts: () => made.map((e) => e.textContent).filter(Boolean), poll: () => poll(), order: () => events.map((e) => e.what).join(" "), at: (what) => events.find((e) => e.what === what)?.ms, click: (id) => all[id].fire("click"), send: (text) => { all["message-input"].value = text; all["chat-form"].fire("submit"); } };
 }
 const rest = (ms) => new Promise((r) => setTimeout(r, ms));
 // 가짜 서버: 답은 waitMs 뒤에, 조각은 synthMs 뒤에 온다. reply 는 답에 덧붙일 것
@@ -235,4 +235,52 @@ test("답을 기다리는 동안 알림 음성이 나도 연 출력은 닫히지
     await rest(20); p.send("안녕"); p.poll(); await rest(700);
     assert.strictEqual(p.order(), want);
   }));
+});
+
+// ---- 문장마다 오는 답(Issue #168) ----
+const feed = (steps) => new ReadableStream({ async start(c) { for (const [ms, line] of steps) { await rest(ms); if (line === "cut") return c.error(new Error("cut")); c.enqueue(new TextEncoder().encode(JSON.stringify(line) + "\n")); } c.close(); } });
+const live = (chats, extra = {}) => { let n = 0, stops = 0; const base = talking({ parts: 2, ...extra }); return async (u, b, note) => {
+  if (u === "/api/chat") { note("chat"); return feed(chats[n++]); }
+  if (u === "/api/dub/stop") { note("halt"); stops++; return { ok: true }; }
+  return base(u, b, note);
+}; };
+
+test("문장마다 온 줄은 어디서 잘려 와도 차례대로 읽히고, 마지막 줄이 답이다(#168)", async () => {
+  const bytes = new TextEncoder().encode('{"say":"알았어.","dub":3}\n{"say":"\\n바로 열게."}\n{"wait":true}\n{"ok":true,"reply":"끝"}\n');
+  for (const step of [1, 2, 5, 1000]) {
+    const got = [], body = new ReadableStream({ start(c) { for (let i = 0; i < bytes.length; i += step) c.enqueue(bytes.slice(i, i + step)); c.close(); } });
+    assert.deepStrictEqual(await readLive(body, (e) => got.push(e)), { ok: true, reply: "끝" });
+    assert.deepStrictEqual(got, [{ say: "알았어.", dub: 3 }, { say: "\n바로 열게." }, { wait: true }]);
+  }
+  await assert.rejects(readLive(feed([[0, { say: "알았어." }]]), () => {}));  // 마지막 줄 없이 끊김
+});
+
+test("이미 보인 답은 다시 그리지 않고, 그 뒤의 안내와 검색한 답만 더한다(#168)", () => {
+  assert.deepStrictEqual(chatLines({ ok: true, live: true, reply: "알았어.", notice: "기억함" }, "스즈"), [["result", "시스템 안내", "기억함"]]);
+  assert.deepStrictEqual(kinds({ ok: true, live: true, first: "찾아볼게.", reply: "맑아" }), ["assistant"]);
+});
+
+test("첫 문장이 오면 바로 보이고 읽기 시작하며, 답이 끝나도 음성을 다시 시작하지 않는다(#168)", async () => {
+  const p = page(live([[[60, { say: "알았어.", dub: 7 }], [300, { say: " 바로 열게." }], [200, { ok: true, live: true, reply: "알았어. 바로 열게. 앱이 이은 말.", dub: 7, dubStop: true, dubbing: true }]]]));
+  await rest(20); p.send("안녕"); await rest(330); assert.ok(p.texts().includes("알았어."), p.texts().join("|")); assert.strictEqual(p.at("sound") > 0, true, p.order()); await rest(500);
+  assert.strictEqual(p.order(), "open chat sound end sound end close"); assert.ok(p.texts().includes("알았어. 바로 열게. 앱이 이은 말.") && !p.texts().includes("알았어."), p.texts().join("|"));
+});
+
+test("말하는 도중의 새 입력은 앞 답을 멈추고, 늦게 온 문장은 보이지도 들리지도 않는다(#168)", async () => {
+  const p = page(live([[[30, { say: "첫 답.", dub: 7 }], [250, { say: " 늦은 문장." }], [10, { ok: true, live: true, reply: "첫 답. 늦은 문장.", dub: 7, dubStop: true, notice: "늦은 안내", dubbing: true }]], [[40, { say: "새 답.", dub: 8 }], [20, { ok: true, live: true, reply: "새 답.", dub: 8, dubStop: true, dubbing: true }]]], { parts: 9 }));
+  await rest(20); p.send("안녕"); await rest(150); p.send("새 말"); await rest(500);
+  const order = p.order(); assert.match(order, /halt chat/); assert.ok(p.texts().includes("첫 답.") && p.texts().includes("새 답.") && !p.texts().some((t) => t.includes("늦은")), p.texts().join("|"));
+});
+
+test("답이 오는 중에 연결이 끊기면 보인 문장은 남기고 알린다. 검색을 기다리는 동안에는 입력을 막는다(#168)", async () => {
+  { const p = page(live([[[30, { say: "첫 답.", dub: 7 }], [30, "cut"]]])); await rest(20); p.send("안녕"); await rest(250); assert.ok(p.texts().includes("첫 답.") && p.texts().includes("서버에 연결하지 못했어."), p.texts().join("|")); }
+  { const p = page(live([[[20, { say: "찾아볼게.", dub: 7 }], [20, { wait: true }], [150, { ok: true, live: true, first: "찾아볼게.", reply: "맑아.", dub: 8, dubStop: true, dubbing: true }]], []]));
+    await rest(20); p.send("날씨"); await rest(100); p.send("끼어들기"); await rest(300); assert.strictEqual(p.order().split("chat").length, 2, p.order()); assert.deepStrictEqual(p.texts().filter((t) => /찾아볼게|맑아/.test(t)), ["찾아볼게.", "맑아."]); }
+});
+
+test("실제 앱에서 잴 때의 셈: 첫 소리, 빈 시간, 짧은 답과 긴 답(#168 SS-01·SS-02)", () => {
+  const { summarize } = require("../sentence-time/probe.js");
+  const s = summarize([{ sent: 1000, shown: 2500, chars: 20, sounds: [{ at: 3000, ms: 1000 }, { at: 4200, ms: 500 }, { at: 4700, ms: 500 }] }, { sent: 9000, shown: 9900, chars: 300, sounds: [{ at: 13000, ms: 1000 }, { at: 15500, ms: 100 }] }, { sent: 20000, chars: 5, sounds: [] }, { sent: 30000, chars: 0, sounds: [] }]);
+  assert.deepStrictEqual(s.rows.map((r) => [r.long, r.shownMs, r.soundMs, r.gaps]), [[false, 1500, 2000, [200, 0]], [true, 900, 4000, [1500]], [false, null, null, []]]);
+  assert.deepStrictEqual([s.short, s.long, s.slowestMs, s.silent, s.gaps], [{ count: 1, medianMs: 2000 }, { count: 1, medianMs: 4000 }, 4000, 1, { count: 3, within1s: 2, longestMs: 1500 }]);
 });

@@ -96,17 +96,21 @@ bool readRequest(SOCKET s, Request& r) {
     return true;
 }
 
-void respond(SOCKET s, int code, const char* type, const std::string& body) {
-    const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
-    std::string all = "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type +
-        "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
-        "Connection: close\r\n\r\n" + body;
+bool sendAll(SOCKET s, const std::string& all) {
     for (size_t sent = 0; sent < all.size();) {
-        int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return;
+        int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return false;
         sent += static_cast<size_t>(n);
     }
+    return true;
 }
+std::string responseHead(int code, const char* type, const std::string& length) {
+    const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
+    return "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + length +
+        "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+        "Connection: close\r\n\r\n";
+}
+void respond(SOCKET s, int code, const char* type, const std::string& body) { sendAll(s, responseHead(code, type, "\r\nContent-Length: " + std::to_string(body.size())) + body); }
 
 std::string envValue(const char* name) {  // 없거나 읽지 못하면 빈 문자열
     DWORD need = GetEnvironmentVariableA(name, nullptr, 0);  // NUL 포함 길이. 없으면 0
@@ -588,6 +592,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (r.body != "on" && r.body != "off") respond(s, 400, json, R"({"ok":false,"error":"on 또는 off 만 받아."})");
             else {
+                settleLive(cmd);  // 말하던 답은 바로 멈춘다(Issue #168)
                 const characters::Switch sw = characters::setVoice(cmd, host.pick, host.userDir, r.body == "on", host.restart);
                 restarting = sw.restart;
                 respond(s, sw.status, json, sw.error.empty() ? std::string("{\"ok\":true,\"restart\":") + (sw.restart ? "true}" : "false}")
@@ -661,6 +666,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 const characters::Catalog catalog = characters::scan(host.builtinDir, host.userDir);  // 요청마다 다시 읽어 새로 넣은 폴더가 보인다
                 if (r.path == "/api/characters") respond(s, 200, json, withVoices(characters::listJson(catalog, host.pick), host.speech && host.speech->usesEngine()));
                 else {
+                    settleLive(cmd);
                     expireWaiting(provider, cmd);  // 캐릭터를 바꾸면 승인 대기 작업은 만료된다(Issue #121)
                     const characters::Switch sw = characters::change(cmd, catalog, host.pick, host.settings, r.body, host.restart);
                     restarting = sw.restart;
@@ -683,13 +689,21 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                     voice.on = true;
                     if (c != std::string::npos) { voice.recordMs = num(v.substr(0, c)); voice.transcribeMs = num(v.substr(c + 1)); }
                 }
-                auto res = handleInput(provider, cmd, r.body, voice);  // "/" 명령은 모델을 부르지 않는다
+                // 화면이 X-Suzune-Live 를 붙이면 답을 문장마다 한 줄 JSON 으로 먼저 보내고, 맨 마지막 줄이 지금까지의 답이다(Issue #168). 먼저 보낼 문장이 없으면 지금까지의 답 하나만 보낸다
+                bool opened = false;
+                const LiveOut live = [&](const LivePiece& p) {
+                    if (p.wait) { if (opened) sendAll(s, "{\"wait\":true}\n"); return; }
+                    if (!opened) { const BOOL now = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&now), sizeof now); sendAll(s, responseHead(200, "application/x-ndjson; charset=utf-8", "")); opened = true; }
+                    sendAll(s, "{\"say\":\"" + jsonEscape(p.text) + "\"" + (p.scene.empty() ? "" : ",\"scene\":\"" + jsonEscape(p.scene) + "\"") + (p.emotion.empty() ? "" : ",\"emotion\":\"" + p.emotion + "\"") + (p.dub ? ",\"dub\":" + std::to_string(p.dub) : "") + "}\n");
+                };
+                auto res = handleInput(provider, cmd, r.body, voice, r.headers.count("x-suzune-live") ? live : LiveOut());  // "/" 명령은 모델을 부르지 않는다
                 std::string dub = res.dubStop ? "\"dubStop\":true," : "";  // 더빙 번역·합성은 화면이 답을 보인 뒤 따로 요청한다
                 if (res.dub) dub += "\"dub\":" + std::to_string(res.dub) + ",";
                 if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
                 if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
                 if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";
+                if (res.live) dub += "\"live\":true,";  // 첫 답(first 가 있으면 그것, 없으면 reply)의 앞부분을 이미 보냈다
                 if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
                 if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
@@ -697,8 +711,9 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (res.alarm) dub += "\"alarm\":true,";  // /alarm: 화면이 알림 목록을 연다
                 if (res.mic) dub += "\"mic\":true,";  // /mic: 화면이 듣기를 시작한다
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
-                respond(s, 200, json, res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + (cmd.dub.ready() ? "\"dubbing\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
-                                             : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}");
+                const std::string answer = res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + (cmd.dub.ready() ? "\"dubbing\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                                                  : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}";
+                if (opened) sendAll(s, answer + "\n"); else respond(s, 200, json, answer);
             }
         } else if (r.method == "POST" && (r.path == "/api/dub" || r.path == "/api/dub/audio" || r.path == "/api/dub/stop" || r.path == "/api/dub/times")) {
             unsigned id = 0, part = 0, sound = 0;
@@ -1305,7 +1320,7 @@ static int run(int argc, char** argv) {
                     one->cannotNote = kCannotInstruction;
                     one->pcState = [&now] { return pcstate::note(now, pcstate::Clock::now()); };
                 }
-                ChatResult r = one->reply(said); if (r.ok && r.scened) splitScene(r);
+                ChatResult r = one->reply(said); if (r.ok && r.scened) cleanScene(r);
                 rows += std::to_string(++n) + "\t" + cell(kind) + "\t" + cell(said) + "\t" + cell(state) + "\t" + cell(r.ok ? r.text : "(실패) " + r.text) + "\t" + cell(r.taskName + " " + r.taskWords) + "\t" + cell(r.mem) + "\n";
             }
             rows += "# 모델 " + model + ", 호출 " + std::to_string(used()) + "회" + (why.empty() ? "" : ", 중단: " + why) + "\n";
@@ -1405,7 +1420,7 @@ static int run(int argc, char** argv) {
                     one = std::make_unique<chatgpt::Provider>(auth, web, p, modelFn);
                     pc::TaskBook* b = book.get(); one->memoryPrompt = [b] { return b->prompt(); };
                     ChatResult r = one->reply(h.text);
-                    if (r.ok && r.scened) splitScene(r);
+                    if (r.ok && r.scened) cleanScene(r);
                     ++n;
                     std::string verdict = r.ok ? "제안 없음" : "호출 실패";
                     if (r.ok && !r.taskName.empty()) {
@@ -1429,7 +1444,7 @@ static int run(int argc, char** argv) {
                 ChatResult r = screen.empty() ? one->reply(sentence)
                              : webKind ? one->replyWeb(sentence, screen + "\n\n출처:\n- https://example.com/test-page")
                                        : one->replyScreen(sentence, "앱: 시험\n창 제목: 시험 창\n---\n" + screen);
-                if (r.ok && r.scened) splitScene(r);
+                if (r.ok && r.scened) cleanScene(r);
                 ++n;
                 std::string verdict = r.ok ? "제안 없음" : "호출 실패", name, words;
                 if (r.ok && !r.taskName.empty()) {
@@ -1597,7 +1612,7 @@ static int run(int argc, char** argv) {
                 std::string guard;  // 마지막 답의 입력 검사·답 점검 표시(고정 이름뿐)
                 auto turn = [&](const std::string& text, std::string& answer) {
                     if (used() + 2 > budget) { good = false; why = "호출 상한"; return false; }  // 답 점검의 다시 받기까지 두 번을 남겨 둔다(Issue #93)
-                    ChatResult r = one.reply(text); if (r.ok && r.scened) splitScene(r);
+                    ChatResult r = one.reply(text); if (r.ok && r.scened) cleanScene(r);
                     if (!r.ok) { good = false; why = r.text; return false; }
                     answer = r.text; guard = r.meta.guard; return true;
                 };
@@ -1617,7 +1632,7 @@ static int run(int argc, char** argv) {
                     if (fullOnly && std::string(variant) != "full") continue;
                     if (used() + (std::string(variant) == "full" ? 2 : 1) > budget) { good = false; why = "호출 상한"; break; }  // 앱 그대로의 요청은 다시 받기까지 두 번
                     ChatResult r;
-                    if (std::string(variant) == "full") { chatgpt::Provider one(auth, web, p, modelFn); r = one.reply(probes[i]); if (r.ok && r.scened) splitScene(r); }
+                    if (std::string(variant) == "full") { chatgpt::Provider one(auth, web, p, modelFn); r = one.reply(probes[i]); if (r.ok && r.scened) cleanScene(r); }
                     else r = gpt.complete(std::string(variant) == "system-with-boundary" ? withBoundary : plain, probes[i]);
                     if (!r.ok) { good = false; why = r.text; break; }
                     rows += std::string(rows.empty() ? "" : ",") + "{\"variant\":\"" + variant + "\",\"probe\":" + std::to_string(i + 1) + ",\"answer\":\"" + jsonEscape(r.text) + "\"}";
@@ -1647,7 +1662,7 @@ static int run(int argc, char** argv) {
                 if (chatgpt::requestCounter().load() - start + 2 > budget) return ChatResult{false, "호출 상한"};  // 답 점검의 다시 받기까지
                 chatgpt::Provider one(auth, web, p, modelFn);
                 ChatResult r = one.reply(text);
-                if (r.ok && r.scened) splitScene(r);
+                if (r.ok && r.scened) cleanScene(r);
                 return r;
             };
             auto batch = [&](const PersonaState& p) {  // 고정 상황을 번호 붙여 한 번에 묻는다(호출 1)

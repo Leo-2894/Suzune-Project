@@ -219,7 +219,7 @@ private:
 
 // ---- 음성으로 보낼 일본어에서 마크다운 기호 떼기 ----
 // `**`, 코드 울타리(언어 이름까지), 백틱, 줄 맨 앞의 `#`과 `-`와 그 뒤의 빈칸을 뗀다. 줄 맨 앞은 감정 표시 바로 뒤도 친다.
-// 하나뿐인 `*`, 낱말 안의 `#`, 영문자·숫자가 바로 붙은 `-`(명령어의 -m, 영하의 -5)는 둔다. 글자가 어디서 나뉘어 와도 결과가 같다.
+// 줄 맨 앞이 세로줄이면 표라서 그 줄을 통째로 뺀다(Issue #168). 하나뿐인 `*`, 낱말 안의 `#`, 영문자·숫자가 바로 붙은 `-`(명령어의 -m, 영하의 -5)는 둔다. 글자가 어디서 나뉘어 와도 결과가 같다.
 class Unmark {
 public:
     std::string feed(const std::string& d) { std::string out; letters_.feed(d, [&](const std::string& ch) { put(ch, out); }); return out; }
@@ -227,6 +227,7 @@ public:
 private:
     static bool word(const std::string& ch) { return ch.size() == 1 && ((ch[0] >= 'a' && ch[0] <= 'z') || (ch[0] >= 'A' && ch[0] <= 'Z') || (ch[0] >= '0' && ch[0] <= '9')); }
     void put(const std::string& ch, std::string& out) {
+        if (row_) { if (ch != "\n") return; row_ = false; }
         if (!run_.empty()) { if (ch.size() == 1 && ch[0] == run_[0]) { run_ += ch; return; } end(ch, out); }
         if (fence_) {  // 울타리 뒤의 언어 이름은 그 줄에 그것뿐일 때만 뗀다
             if (word(ch) || ch == "+" || ch == "#" || ch == "-" || ch == "_" || ch == ".") { info_ += ch; return; }
@@ -238,6 +239,7 @@ private:
         if (head_ && tag_) { out += ch; if (ch == "]" || ch == "］") tag_ = false; else if (!word(ch)) head_ = tag_ = false; return; }
         if (head_ && (ch == "[" || ch == "［")) { out += ch; tag_ = true; return; }
         if (head_ && (ch == " " || ch == "\t" || ch == "　")) { if (!bare_) out += ch; return; }
+        if (head_ && ch == "|") { row_ = true; return; }
         out += ch; head_ = false;
     }
     void end(const std::string& next, std::string& out) {  // 같은 기호가 이어지다 끝났다
@@ -247,7 +249,7 @@ private:
         else if (c == '-' && word(next)) { out += run; head_ = false; }
         else bare_ = true;
     }
-    Letters letters_; std::string run_, info_; bool head_ = true, tag_ = false, bare_ = false, fence_ = false;  // head_: 줄 맨 앞, tag_: 줄 앞의 감정 표시 안, bare_: 줄 앞의 기호를 뗀 뒤
+    Letters letters_; std::string run_, info_; bool head_ = true, tag_ = false, bare_ = false, fence_ = false, row_ = false;  // row_: 표의 줄 안, head_: 줄 맨 앞, tag_: 줄 앞의 감정 표시 안, bare_: 줄 앞의 기호를 뗀 뒤
 };
 
 // ---- 음성으로 보낼 일본어의 웹 주소 ----

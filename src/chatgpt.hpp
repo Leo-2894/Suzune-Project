@@ -699,9 +699,11 @@ public:
     std::function<bool()> dubbing;  // 지금 답을 일본어로 읽는가(Issue #158). Ollama 공급자와 같다
     std::function<std::string()> pcState, nameNote;  // 못 하는 일을 말하는 법, 지금 PC 상태, 자기 이름 읽는 법(Issue #162). Ollama 공급자와 같다
 
-    ChatResult reply(const std::string& input) override {
+    ChatResult reply(const std::string& input) override { return answer(input, nullptr); }
+    ChatResult replyLive(const std::string& input, const LiveSink& sink) override { return answer(input, &sink); }
+    ChatResult answer(const std::string& input, const LiveSink* sink) {
         const std::vector<std::string> hits = detectPersonaStrip(input);
-        ChatResult r = send(input, hits);
+        ChatResult r = send(input, hits, std::string(), false, false, sink);
         std::string names; for (size_t i = 0; i < hits.size(); ++i) names += (i ? "," : "") + hits[i];
         if (!names.empty()) r.meta.guard = names + (r.meta.guard.empty() ? "" : "," + r.meta.guard);
         return r;
@@ -817,7 +819,7 @@ private:
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }
     // 응답 요청 한 번(대화·번역·생성 공통). input 은 input 배열의 내용, tools 는 비었거나 "tools":[...], 이다.
-    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr, std::shared_ptr<onecall::Voice>* voice = nullptr) {
+    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr, std::shared_ptr<onecall::Voice>* voice = nullptr, LiveCall* live = nullptr) {
         const std::string model = model_ ? model_() : std::string();
         if (model.empty()) return failed({"model_missing"});
         Fail f; std::string token;
@@ -826,8 +828,8 @@ private:
         const std::string headers = "Accept: text/event-stream\r\nContent-Type: application/json\r\nAuthorization: Bearer " + token;
         ++requestCounter();
         if (voice) {  // 오는 대로 받는다: 한국어 쪽이 끝나면 돌아오고, 일본어는 voice 에 남아 이어서 온다
-            *voice = std::make_shared<onecall::Voice>([&web = web_, url = auth_.endpoints().responses, headers, body](Flow& flow) { return web.stream("POST", url, headers, body, flow); }, events());
-            const onecall::Voice::Answer a = (*voice)->answer();
+            *voice = std::make_shared<onecall::Voice>([&web = web_, url = auth_.endpoints().responses, headers, body](Flow& flow) { return web.stream("POST", url, headers, body, flow); }, events(), live ? live->reader : nullptr);
+            const onecall::Voice::Answer a = live ? live->pump(*voice) : (*voice)->answer();
             if (a.ok) { ChatResult ok{true, a.text}; ok.meta = a.meta; return ok; }
             if (!a.error.empty()) { ChatResult no{false, a.error}; no.meta.refused = a.meta.refused; return no; }
             if (a.res.err != HttpResponse::Err::None) return failed(transportFail(a.res));
@@ -854,7 +856,7 @@ private:
             error = failText(f); return onecall::Got::Failed;
         }};
     }
-    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool web = false, bool talk = false) {
+    ChatResult send(const std::string& input, const std::vector<std::string>& hits, const std::string& screen = std::string(), bool web = false, bool talk = false, const LiveSink* sink = nullptr) {
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         const std::string lang = answerLanguage(language ? language() : std::string());
@@ -883,16 +885,18 @@ private:
         items += requestNotes("developer", talk, context.crisis, cannotNote, pcNote);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         std::shared_ptr<onecall::Voice> voice;
-        ChatResult res = checkedAnswer([&](const char* note) {
-            ChatResult one = askWithVoice(voiced, !now.narration.empty(), askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) {
-                std::string all = items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail;
-                if (v) all.insert(slot, "{\"role\":\"developer\",\"content\":\"" + jsonEscape(onecall::instruction(now, nameNote ? nameNote() : std::string())) + "\"},");
-                return call(system, all, std::string(), nullptr, v);
-            });
-            if (!one.ok) return one;
-            if (one.text.empty() && one.taskName.empty()) return failed({"response_empty"});  // 작업 줄만 온 답은 정상(PR #123 R1-1)
-            return one;
+        const auto request = [&](const char* note, std::shared_ptr<onecall::Voice>* v, LiveCall* live) {
+            std::string all = items + (note ? "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"}," : std::string()) + tail;
+            const std::string name = nameNote ? nameNote() : std::string();
+            if (v && voiced) all.insert(slot, "{\"role\":\"developer\",\"content\":\"" + jsonEscape(live ? sentences::instruction(now, name) : onecall::instruction(now, name)) + "\"},");
+            return call(system, all, std::string(), nullptr, v, live);
+        };
+        const bool plain = screen.empty() && !talk, scened = !now.narration.empty();
+        ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced}, voice, request) : checkedAnswer([&](const char* note) {
+            const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });
+            return one.ok && nothing(one, plain) ? failed({"response_empty"}) : one;  // 작업·기억·알림 줄만 온 답은 정상(PR #123 R1-1, Issue #168)
         }, context);
+        if (res.ok && nothing(res, plain)) return failed({"response_empty"});
         if (!res.ok) return res;
         std::string& text = res.text;
         if (text.size() > kMaxReplyBytes) {
@@ -902,10 +906,11 @@ private:
         }
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!text.empty() || !res.taskName.empty()) { history_.emplace_back(talk ? "developer" : "user", screen.empty() ? input : input + materialMark(screen, web)); history_.emplace_back("assistant", historyReply(res, !screen.empty())); }  // chat.hpp 와 같다
+            history_.emplace_back(talk ? "developer" : "user", screen.empty() ? input : input + materialMark(screen, web));
+            history_.emplace_back("assistant", historyReply(res, !screen.empty()));  // chat.hpp 와 같다
             while (history_.size() > kMaxHistoryMessages) history_.erase(history_.begin(), history_.begin() + 2);
         }
-        res.scened = !now.narration.empty(); res.voice = std::move(voice);
+        res.scened = scened; res.voice = std::move(voice);
         noteSaid(res, pcNote, recent);
         return res;
     }

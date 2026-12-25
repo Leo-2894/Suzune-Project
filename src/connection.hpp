@@ -67,6 +67,11 @@ public:
         if (!p) return {false, failure()};
         return p->reply(input);
     }
+    ChatResult replyLive(const std::string& input, const LiveSink& sink) override {
+        ChatProvider* p = current();
+        if (!p) return {false, failure()};
+        return p->replyLive(input, sink);
+    }
     ChatResult replyScreen(const std::string& input, const std::string& screen) override {
         ChatProvider* p = current();
         if (!p) return {false, failure()};

@@ -317,7 +317,7 @@ private:
             ++s_.calls;
             ChatResult r = answer(s_.persona, it.situation);
             s_.calls += r.meta.extraCalls;  // 답 점검의 다시 받기(Issue #93)
-            if (r.ok && r.scened) splitScene(r);  // 지문은 빼고 대사만 채점한다
+            if (r.ok && r.scened) cleanScene(r);  // 지문은 빼고 대사만 채점한다
             if (!r.ok) return fail(code, 200, "답을 받지 못했어: " + r.text + " '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
             if (generator::trim(r.text).empty()) return fail(code, 200, "빈 답이 왔어. '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
             it.answer = generator::trim(r.text);
@@ -424,7 +424,7 @@ private:
             ++s_.calls;
             ChatResult r = answer(s_.persona, it.situation);
             s_.calls += r.meta.extraCalls;  // 답 점검의 다시 받기(Issue #93)
-            if (r.ok && r.scened) splitScene(r);
+            if (r.ok && r.scened) cleanScene(r);
             if (!r.ok) return fail(code, 200, "답을 받지 못했어: " + r.text + " '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
             if (generator::trim(r.text).empty()) return fail(code, 200, "빈 답이 왔어. '다시 받기'를 누르면 한 번 더 호출해.", s_.calls);
             s_.fresh[k] = generator::trim(r.text);
