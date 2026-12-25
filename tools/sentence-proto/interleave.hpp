@@ -3,6 +3,7 @@
 // 한국어는 문장이 끝날 때마다 앞 문장까지 합쳐 지금의 답 점검을 하고 화면으로 보낸다. 일본어는 오는 대로 제품의 규칙(dubtext)으로 조각내 음성으로 보낸다.
 // 보이지 않은 한국어의 일본어는 말하지 않는다. 작업·기억·알림 줄은 답이 끝까지 온 뒤에 제품의 함수로 해석만 한다.
 #include "../../src/chat.hpp"
+#include "hangul.hpp"
 
 namespace interleave {
 
@@ -24,7 +25,7 @@ inline std::string instruction(const PersonaState& persona, const std::string& n
            "[ja] [감정]그 문장들의 일본어\n"
            "(작업·알림·기억 줄)\n"
            "- 답의 언어, 길이, 형식, '맨 마지막 줄' 같은 규칙은 한국어와 줄에만 해당한다. 일본어는 앱이 소리로만 읽으니 답에서 그것을 언급하지 않는다. `[ja]`와 `[ko]`는 이 차례에만 쓴다.\n"
-           "- 새 문단으로 넘어갈 때는 `[ko]` 다음에 빈 줄을 하나 둔다. 목록은 두세 항목씩 묶는다. 코드 블록이나 표는 나누지 않고, 소개하는 문장과 함께 한 번에 쓴 뒤 `[ja]`에 그 문장의 일본어만 쓴다.\n"
+           "- 새 문단으로 넘어갈 때는 `[ko]` 다음에 빈 줄을 하나 둔다. 목록은 두세 항목씩 묶는다. 코드 블록이나 표는 나누지 않고, 소개하는 문장과 함께 한 번에 쓴 뒤 `[ja]`에 그 문장의 일본어만 쓴다. 다만 답이 코드 블록이나 표로 시작하면, 그 앞에 소개하는 한 문장을 먼저 쓰고 바로 `[ja]`에 그 문장의 일본어를 쓴 뒤 `[ko]` 다음 새 줄에 코드 블록이나 표를 쓴다. 코드 블록이나 표만 쓴 곳에는 `[ja]`를 쓰지 않는다.\n"
            "- 대사만 옮긴다. 다른 줄은 옮기지 않는다. 알림 줄은 ` | 같은 뜻의 일본어`까지 그 줄에 쓴다. 대사 없이 작업 줄만 쓴 답에는 `[ja]`를 쓰지 않는다.\n"
            "- 일본어에서만 문장마다 맨 앞에 감정 하나를 붙인다: [normal] [angry] [happy] [sad] [shy] [soft](다정함). 애매하면 normal이다. 다른 괄호, 설명, 로마자, 한글, 이모지는 쓰지 않는다.\n"
            "- 뜻은 더하거나 빼지 않는다. 말투는 한국어 글의 부드러움이 아니라 아래 말투 설명을 세기 그대로 따라, 1인칭, 상대를 부르는 말, 어미, 문장 길이만 들어도 누구인지 알게 한다. 거친 사람은 질문과 다정한 말도 거칠게(んだよ, じゃねぇ, ！), 차분한 사람은 절제해서 말한다. 1인칭과 상대를 부르는 말은 한국어에 없어도 자연스러우면 넣는다. "
@@ -37,7 +38,7 @@ struct Rules {
     answercheck::Context check; std::string said;  // said: 이번 말과 바로 앞의 사용자 말
     bool scened = false, hold = false, unchecked = false;  // unchecked: 답 점검에 걸린 답의 거르기 전 글을 볼 때, hold: 위기 대화와 정체를 떠보는 말은 다 받아 점검한 뒤 한꺼번에 내보낸다
 };
-struct Block { std::string korean, japanese; size_t heard = 0; };  // 한국어 한 덩어리와 그 일본어(받은 그대로). heard: 음성으로 보낸 조각 수
+struct Block { std::string korean, japanese; size_t heard = 0; bool left = false; };  // 한국어 한 덩어리와 그 일본어(받은 그대로). heard: 음성으로 보낸 조각 수, left: 읽을 대사인데 온 일본어로 읽지 못해 번역이 필요했다
 
 class Reader {
 public:
@@ -53,11 +54,12 @@ public:
     void finish(bool whole) {
         if (rules_.hold) { rules_.hold = false; if (!whole) { blocks.clear(); return; } feed(held_); }
         if (!tripped) {
-            if (!ja_) { if (whole || (!fence_ && !table_ && ended(unit_.substr(line_)))) take(); }
-            else { settle(whole); if (whole) endJapanese(); else if (!mute_) push(pieces_.stop()); }
+            if (ja_) { settle(); if (ja_ && whole) endJapanese(); else if (ja_ && !mute_) push(pieces_.stop()); }  // settle 이 한국어로 돌아오면 남은 글은 unit_ 에 있다
+            if (!tripped && !ja_ && (whole || (!fence_ && !table_ && ended(unit_.substr(line_))))) take();
         }
         endBlock();
         if (blocks.back().korean.empty() && blocks.back().japanese.empty()) blocks.pop_back();  // 앱의 줄만 있던 자리
+        if (!tripped) for (size_t i = from; i < blocks.size(); ++i) blocks[i].left = prosaic(blocks[i].korean);
         if (!whole || tripped) return;
         lines = {true, dubtext::withoutTags(raw_, rules_.said)}; splitMemory(lines); if (rules_.scened) splitScene(lines);
     }
@@ -67,6 +69,8 @@ public:
     ChatResult lines{false, ""};          // 답이 끝까지 왔을 때만: 제품의 함수로 뗀 줄. text 는 제품이 보일 대사다
     std::vector<Block> blocks{Block{}};
     std::vector<std::string> odd;         // 약속한 꼴과 다른 것
+    struct Kana { size_t block; std::string korean, read; };
+    std::vector<Kana> kana;               // 일본어에 섞여 와 가타카나로 바꿔 읽은 한글
     size_t from = npos;                   // 이 덩어리부터는 온 일본어로 말하지 못한다(빠짐, 차례가 틀림, 읽을 수 없음)
     // 따로 번역할 남은 한국어. 점검에 걸려 멈춘 답은 번역하지 않는다
     std::string rest() const {
@@ -190,14 +194,18 @@ private:
     // ---- 덩어리 ----
     void nextBlock() { endBlock(); if (!blocks.back().korean.empty() || !blocks.back().japanese.empty()) blocks.emplace_back(); ja_ = false; }
     void endBlock() {
-        const Block& b = blocks.back(); std::string prose, plain; dubtext::codeLines(b.korean, &prose);
+        const Block& b = blocks.back();
+        if (!b.heard && prosaic(b.korean)) { if (b.japanese.empty()) odd.push_back("일본어 빠짐"); from = (std::min)(from, blocks.size() - 1); }
+    }
+    static bool prosaic(const std::string& korean) {  // 코드와 표 말고 읽을 대사가 있는가
+        std::string prose, plain; dubtext::codeLines(korean, &prose);
         for (size_t at = 0; at < prose.size();) { const size_t nl = prose.find('\n', at), next = nl == npos ? prose.size() : nl + 1; const std::string line = trimmed(prose.substr(at, next - at)); at = next; if (!opens(line, "|")) plain += line; }
-        if (!b.heard && (dubtext::hasHangul(plain) || !dubtext::latinWords(plain).empty())) { if (b.japanese.empty()) odd.push_back("일본어 빠짐"); from = (std::min)(from, blocks.size() - 1); }
+        return dubtext::hasHangul(plain) || !dubtext::latinWords(plain).empty();
     }
 
     // ---- 일본어 ----
     void beginJapanese() {
-        ja_ = true; undecided_ = near_ = true; hangul_ = bracket_ = false; hold_.clear(); clean_ = {}; address_ = {};
+        ja_ = true; undecided_ = near_ = true; hangul_ = bracket_ = false; hold_.clear(); mixed_ = {}; clean_ = {}; address_ = {};
         const Block& b = blocks.back(); mute_ = b.korean.empty() || !b.japanese.empty();
         if (b.korean.empty()) { odd.push_back("한국어보다 먼저 온 일본어"); from = (std::min)(from, blocks.size()); }  // 어느 말의 일본어인지 믿을 수 없다. 뒤의 것도 쓰지 않는다
         else if (!b.japanese.empty()) odd.push_back("일본어가 겹침");
@@ -208,7 +216,7 @@ private:
         if (opening(ch) && !bracket_) { bracket_ = true; open_ = hold_.size() - ch.size(); word_ = hold_.size(); return; }
         if (bracket_) {
             const std::string word = dubtext::lower(hold_.substr(word_));
-            for (const char* w : {"task:", "mem:", "remind:", "scene:"}) if (word == w) { const std::string line = hold_.substr(open_); hold_.resize(open_); settle(true); if (ja_) toKorean(line); else replay(line); return; }
+            for (const char* w : {"task:", "mem:", "remind:", "scene:"}) if (word == w) { const std::string line = hold_.substr(open_); hold_.resize(open_); settle(); if (ja_) toKorean(line); else replay(line); return; }
             if (closing(ch)) {
                 bracket_ = false;
                 const Mark m = markOf(word.substr(0, word.size() - ch.size()));
@@ -222,26 +230,27 @@ private:
             if (answercheck::impl::isHangul(cp)) hangul_ = true;
             else if (dubtext::hasKana(ch) || (cp >= 0x3400 && cp <= 0x9FFF)) undecided_ = false;
         }
-        if (ch == "\n") { settle(true); if (ja_) { undecided_ = true; hangul_ = near_ = false; } return; }
+        if (ch == "\n") { settle(); if (ja_) { undecided_ = true; hangul_ = near_ = false; } return; }
         if (!undecided_) sink();
     }
     void leave(Mark m) {  // 일본어를 받다가 표시를 만났다
-        settle(true); colon_ = true;
-        if (!ja_) { unit_.clear(); line_ = 0; }
-        if (m == Mark::Ko) { if (ja_) endJapanese(); nextBlock(); fresh_ = true; gap_.clear(); }
+        settle(); if (!ja_) { turn(m, unit_.size()); return; }  // 그 줄은 표시를 빠뜨린 한국어였다
+        colon_ = true;
+        if (m == Mark::Ko) { endJapanese(); nextBlock(); fresh_ = true; gap_.clear(); }
         else { odd.push_back("일본어가 겹침"); undecided_ = true; hangul_ = false; }
     }
-    // 정하지 못한 줄이 끝났다. 가나 없이 한글로 시작한 줄은 `[ko]`를 빠뜨린 한국어다. `[ja]` 바로 뒤이거나 방금 쓴 한국어를 되풀이한 것이면 잘못 쓴 일본어다
-    void settle(bool whole) {
+    // 정하지 못한 줄이 끝났다(답이 끝나거나 끊긴 때도). 가나 없이 한글로 시작한 줄은 `[ko]`를 빠뜨린 한국어다. `[ja]` 바로 뒤이거나 방금 쓴 한국어를 되풀이한 것이면 잘못 쓴 일본어다
+    void settle() {
         bracket_ = false;
-        if (hangul_ && whole && !dubtext::hasKana(hold_) && !(near_ && trimmed(blocks.back().japanese).empty()) && trimmed(hold_) != blocks.back().korean) { std::string line; line.swap(hold_); toKorean(line); return; }
+        if (hangul_ && !dubtext::hasKana(hold_) && !(near_ && trimmed(blocks.back().japanese).empty()) && trimmed(hold_) != blocks.back().korean) { std::string line; line.swap(hold_); toKorean(line); return; }
         sink();
     }
     void toKorean(const std::string& line) { if (!tagged(line)) odd.push_back("한국어 표시 빠짐"); endJapanese(); nextBlock(); fresh_ = true; gap_.clear(); replay(line); }
     void replay(const std::string& line) { dubtext::Letters all; all.feed(line, [&](const std::string& ch) { put(ch); }); }
-    void sink() { std::string s; s.swap(hold_); blocks.back().japanese += s; if (!mute_) push(pieces_.feed(address_.feed(clean_.feed(s)))); }
+    void sink() { std::string s; s.swap(hold_); blocks.back().japanese += s; if (!mute_) push(pieces_.feed(address_.feed(clean_.feed(readable(mixed_.feed(s)))))); }
+    std::string readable(const std::string& s) { for (auto& [korean, read] : mixed_.read) kana.push_back({blocks.size() - 1, std::move(korean), std::move(read)}); mixed_.read.clear(); return s; }
     void endJapanese() {
-        sink(); if (!mute_) { const std::string left = clean_.finish(); push(pieces_.feed(address_.feed(left) + address_.finish(), true)); }
+        sink(); if (!mute_) { std::string left = clean_.feed(readable(mixed_.finish())); left += clean_.finish(); push(pieces_.feed(address_.feed(left) + address_.finish(), true)); }
         else pieces_.stop();
         Block& b = blocks.back(); b.japanese = trimmed(b.japanese); ja_ = false; undecided_ = false;
     }
@@ -256,7 +265,7 @@ private:
     Rules rules_; bool foreign_ = false; std::string held_; dubtext::Letters letters_;
     std::string unit_, gap_, raw_, scene_; size_t line_ = 0; bool fence_ = false, table_ = false, fresh_ = false, mid_ = false, colon_ = false;  // mid_: unit_ 이 줄의 가운데에서 시작한다, unit_: 아직 내보내지 않은 글, line_: 그 마지막 줄의 시작, raw_: 온 한국어 전부, fresh_: `[ko]` 바로 뒤
     std::string hold_; size_t open_ = 0, word_ = 0; bool ja_ = false, undecided_ = false, near_ = false, hangul_ = false, bracket_ = false, mute_ = false, first_ = true;  // hold_: 일본어인지 아직 모르는 글, near_: `[ja]`와 같은 줄
-    dubtext::Unmark clean_; dubtext::Addresses address_; dubtext::Pieces pieces_;
+    Mixed mixed_; dubtext::Unmark clean_; dubtext::Addresses address_; dubtext::Pieces pieces_;
 };
 
 }  // namespace interleave

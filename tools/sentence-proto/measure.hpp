@@ -24,7 +24,7 @@ using Speak = std::function<SynthResult(const std::string& japanese, const std::
 
 enum class Set { Effort, Pairs, Sentence };  // 묶음 가, 나, 다
 struct Caps { int main, spare; };
-inline Caps caps(Set s) { return s == Set::Effort ? Caps{3, 0} : s == Set::Pairs ? Caps{50, 0} : Caps{50, 7}; }  // 모두 합쳐 110회. spare 는 일본어가 빠졌을 때의 번역에만 쓴다
+inline Caps caps(Set s) { return s == Set::Effort ? Caps{3, 0} : Caps{50, 0}; }  // spare: 일본어가 빠졌을 때의 번역. 다시 재기에는 예비가 없어 부르지 않고 적는다
 
 // ---- 말 목록 ----
 struct Item { std::string id, text; bool pair = false; std::vector<std::pair<std::string, std::string>> history; std::vector<std::string> memory; };
@@ -209,12 +209,13 @@ struct Shown { double at; std::string text; size_t block = 0; };
 struct Quiet { double seconds; int turn; };             // 빈 시간 한 곳. turn: 한국어 묶음이 바뀌는 자리면 1, 아니면 0, 따로 번역한 글 안이라 모르면 -1
 struct Lot { double began = -1, ended = -1; };          // 일본어 묶음의 첫 글과 마지막 글이 온 때
 struct Side {
-    std::string id, method; bool ran = false, ok = false, mute = false; int order = 0, calls = 0;  // mute: 읽을 일본어가 남았는데 번역할 예비가 없었다
+    std::string id, method; bool ran = false, ok = false, mute = false; int order = 0, calls = 0;  // mute: 번역이 필요했지만 부르지 않았다
     double done = -1, all = -1;  // done: 한국어 답이 다 보이는 때, all: 전부 끝난 때(음성까지)
     std::vector<Shown> sentences; std::vector<Piece> pieces; std::vector<interleave::Block> blocks; std::vector<Lot> lots; std::string synth, when;  // when: 부른 날짜와 시각(알림의 때를 풀 때 쓴다)
     std::shared_ptr<Side> bare;  // 답 점검에 걸린 답의 거르기 전 글, 줄, 일본어. 견주는 자료에만 쓴다
-    std::string text, scene, emotion, mem, task, taskWords, guard; long long memNo = 0; std::vector<std::string> remind, odd;
+    std::string text, scene, emotion, mem, task, taskWords, guard; long long memNo = 0; std::vector<std::string> remind, odd; std::vector<interleave::Reader::Kana> kana;  // kana: 앱이 가타카나로 바꿔 읽은 한글
     std::shared_ptr<Call> chat, tr;
+    bool need() const { return tr || mute; }  // 번역이 필요했다. 부르지 않으면 mute 다
     double sound() const { for (const Piece& p : pieces) if (p.ok) return p.made; return -1; }
     // 조각마다 앞 소리가 끝난 뒤 다음 소리가 시작될 때까지(초). 다음은 앞 소리가 끝난 때와 만들어진 때 가운데 늦은 때에 시작한다
     std::vector<Quiet> silences() const {
@@ -278,7 +279,7 @@ public:
         if (split.marked && d.chat->completed) feed("", true, d.chat->end);
         if (!d.tr) for (size_t i = 0; i < d.pieces.size() && i < came.size() && came[i].text == d.pieces[i].text; ++i) d.pieces[i].came = came[i].came;
         if (d.bare && speakable(d.bare->text)) d.bare->pieces = came;  // 대사가 없으면 읽을 것도 없다
-        d.blocks.push_back({d.text, trimmed(split.japanese), d.tr ? 0 : d.pieces.size()});
+        d.blocks.push_back({d.text, trimmed(split.japanese), d.tr ? 0 : d.pieces.size(), d.need()});
         request(d); return d;
     }
 
@@ -311,7 +312,7 @@ public:
             d.tr = tap.tr; d.mute = tap.refused;
         }
         ChatResult r = reader.lines; r.text = reader.shown; r.scene = reader.scene; r.emotion = reader.emotion; take(d, r);
-        d.blocks = reader.blocks; d.odd = reader.odd; d.lots.resize(d.blocks.size());
+        d.blocks = reader.blocks; d.odd = reader.odd; d.kana = reader.kana; d.lots.resize(d.blocks.size());
         if (reader.tripped) {
             d.guard = reader.tripped; interleave::Rules open = rules; open.unchecked = true; open.hold = false; interleave::Reader again(open); d.bare = std::make_shared<Side>();
             again.onSpeak = [&](const dubtext::Part& p, size_t block) { d.bare->pieces.push_back({p.text, p.emotion, static_cast<int>(block)}); };
@@ -401,11 +402,13 @@ inline std::string shown(const Side& side) {
     return "{\"대사\":" + q(evened(d.text)) + "," + linesOf(v) + ",\"일본어\":" + q(evened(spoken(d))) + "}";
 }
 inline std::string partsOf(const Side& d, int block) { std::vector<Piece> v; for (const Piece& p : d.pieces) if (p.block == block) v.push_back(p); return list(v, [](const Piece& p) { return "{\"글\":" + q(p.text) + ",\"감정\":" + q(p.emotion) + "}"; }); }
+// 번역이 필요했는지: 답 하나와 그 묶음마다. "지금 방법"은 묶음이 하나다
+inline std::string needOf(const Side& d) { return std::string("{\"답\":") + (d.need() ? "true" : "false") + ",\"묶음\":" + list(d.blocks, [](const interleave::Block& b) { return std::string(b.left ? "true" : "false"); }) + "}"; }
 // B 가 10쌍의 표를 고정한 뒤에 보는 한 답. 걸린 시간과 이 프로그램이 센 것은 없다
 inline std::string answer(const Side& d) {
-    std::string blocks; for (size_t i = 0; i < d.blocks.size(); ++i) blocks += (i ? "," : "") + ("{\"한국어\":" + q(d.blocks[i].korean)) + ",\"음성으로 보낸 일본어\":" + partsOf(d, static_cast<int>(i)) + "}";
+    std::string blocks; for (size_t i = 0; i < d.blocks.size(); ++i) blocks += (i ? "," : "") + ("{\"한국어\":" + q(d.blocks[i].korean)) + ",\"모델이 보낸 일본어\":" + q(d.blocks[i].japanese) + ",\"음성으로 보낸 일본어\":" + partsOf(d, static_cast<int>(i)) + ",\"번역이 필요했음\":" + (d.blocks[i].left ? "true" : "false") + "}";
     return "{\"id\":" + q(d.id) + ",\"부른 날짜와 시각\":" + q(d.when) + ",\"받은 글\":" + q(d.chat ? d.chat->text : "") + ",\"화면에 이어 붙인 글\":" + list(d.sentences, [](const Shown& s) { return q(s.text); }) + "," + linesOf(d) +
-           ",\"묶음\":[" + blocks + "],\"번역\":" + (d.tr ? "\"불렀음\"" : d.mute ? "\"예비를 다 써서 부르지 못함(소리 없음)\"" : "\"부르지 않음\"") + ",\"번역에서 음성으로 보낸 일본어\":" + partsOf(d, -1) +
+           ",\"묶음\":[" + blocks + "],\"번역이 필요했음\":" + (d.need() ? "true" : "false") + ",\"번역\":" + (d.tr ? "\"불렀음\"" : "\"부르지 않음\"") + ",\"번역에서 음성으로 보낸 일본어\":" + partsOf(d, -1) +
            ",\"끝난 까닭\":" + q(d.chat ? d.chat->why() : "요청을 보내지 못함") + ",\"앱이 거른 것\":" + q(d.guard) + "}";
 }
 // 요청에 실제로 든 값을 다시 읽는다. 없으면 보내지 않은 것(모델의 기본값)이다
@@ -427,10 +430,10 @@ inline std::string callOf(const std::shared_ptr<Call>& c) {
 }
 inline std::string record(const Side& d) {
     return "{\"id\":" + q(d.id) + ",\"방법\":" + q(d.method) + ",\"차례\":" + std::to_string(d.order) + ",\"호출\":" + std::to_string(d.calls) + ",\"성공\":" + (d.ok ? "true" : "false") + ",\"대화\":" + callOf(d.chat) + ",\"번역\":" + callOf(d.tr) +
-           ",\"소리 없음\":" + (d.mute ? "true" : "false") + ",\"첫 소리\":" + num(d.sound()) + ",\"한국어가 다 보임\":" + num(d.done) + ",\"전부 끝\":" + num(d.all) + ",\"빈 시간(초)\":" + gapsOf(d) +
+           ",\"소리 없음\":" + (d.mute ? "true" : "false") + ",\"번역이 필요했음\":" + needOf(d) + ",\"첫 소리\":" + num(d.sound()) + ",\"한국어가 다 보임\":" + num(d.done) + ",\"전부 끝\":" + num(d.all) + ",\"빈 시간(초)\":" + gapsOf(d) +
            ",\"문장\":" + list(d.sentences, [](const Shown& s) { return "{\"화면에 잇는 때\":" + num(s.at) + ",\"글\":" + q(s.text) + "}"; }) +
            ",\"음성\":" + list(d.pieces, [](const Piece& p) { return "{\"묶음\":" + std::to_string(p.block) + ",\"글\":" + q(p.text) + ",\"감정\":" + q(p.emotion) + ",\"온 때\":" + num(p.came) + ",\"만들어진 때\":" + num(p.made) + ",\"길이(초)\":" + fixed(p.seconds) + ",\"성공\":" + (p.ok ? "true" : "false") + "}"; }) +
-           ",\"답 점검\":" + q(d.guard) + ",\"꼴이 다른 것\":" + list(d.odd, q) + ",\"합성 실패\":" + q(d.synth) + ",\"대사\":" + q(d.text) + "," + linesOf(d) + ",\"받은 글\":" + q(d.chat ? d.chat->text : "") + "}";
+           ",\"답 점검\":" + q(d.guard) + ",\"꼴이 다른 것\":" + list(d.odd, q) + ",\"가타카나로 바꿔 읽은 한글\":" + list(d.kana, [](const interleave::Reader::Kana& k) { return "{\"묶음\":" + std::to_string(k.block) + ",\"한글\":" + q(k.korean) + ",\"읽기\":" + q(k.read) + "}"; }) + ",\"합성 실패\":" + q(d.synth) + ",\"대사\":" + q(d.text) + "," + linesOf(d) + ",\"받은 글\":" + q(d.chat ? d.chat->text : "") + "}";
 }
 inline std::string arrivals(const Side& d) {
     const auto of = [](const std::shared_ptr<Call>& c) { return c ? list(c->deltas, [](const std::pair<double, std::string>& x) { return "[" + num(x.first) + "," + q(x.second) + "]"; }) : std::string("[]"); };
@@ -440,6 +443,12 @@ inline double median(std::vector<double> v) { if (v.empty()) return -1; std::sor
 inline std::string stats(const char* name, const std::vector<double>& v, const char* unit = "ms") {
     char b[256]; if (v.empty()) return std::string(name) + ": 없음\n";
     const bool ms = std::string(unit) == "ms"; std::snprintf(b, sizeof b, ms ? "%s: %zu개, 가운데값 %.0f%s, 가장 긴 값 %.0f%s\n" : "%s: %zu개, 가운데값 %.2f%s, 가장 긴 값 %.2f%s\n", name, v.size(), median(v), unit, *std::max_element(v.begin(), v.end()), unit); return b;
+}
+
+// 가린 쌍의 자리. 무작위이고, 두 방법이 "가"에 같은 수만큼 놓인다
+inline std::vector<char> seats(size_t pairs) {
+    std::vector<char> v(pairs); for (size_t i = 0; i < pairs; ++i) v[i] = i % 2 == 0;
+    std::random_device dice; std::shuffle(v.begin(), v.end(), dice); return v;
 }
 
 // 끝까지 한 번 돈다. 0 다 돎, 3 이어서 세 번 실패했거나 호출 수가 모자라 멈춤, 4 파일을 쓰지 못함. onlyShort: 묶음 나에서 "짧은 글만" 10회만
@@ -479,11 +488,12 @@ inline int run(Set set, const std::vector<Item>& items, const Setup& s, bool onl
 
     const auto of = [&](const std::string& id, const char* method) -> const Side* { for (const Side& d : all) if (d.id == id && d.method == method) return &d; return nullptr; };
     const char *a = set == Set::Pairs ? "기본값" : "지금 방법", *b = set == Set::Pairs ? "낮은 값" : "문장마다";
-    std::random_device dice; std::string pairsOut, key, answers;
+    std::string pairsOut, key, answers;
     const auto add = [](std::string& to, const std::string& one) { to += (to.empty() ? "" : ",\n") + one; };
+    const std::vector<char> seat = seats(static_cast<size_t>(std::count_if(items.begin(), items.end(), [&](const Item& it) { return of(it.id, a) && of(it.id, b); }))); size_t pair = 0;
     if (set != Set::Effort) for (const Item& it : items) {
         const Side *x = of(it.id, a), *y = of(it.id, b);
-        if (x && y) { const bool swap = dice() & 1; add(pairsOut, "{\"id\":" + q(it.id) + ",\"가\":" + shown(swap ? *y : *x) + ",\"나\":" + shown(swap ? *x : *y) + "}"); add(key, "{\"id\":" + q(it.id) + ",\"가\":" + q(swap ? b : a) + ",\"나\":" + q(swap ? a : b) + "}"); }
+        if (x && y) { const bool swap = seat[pair++] != 0; add(pairsOut, "{\"id\":" + q(it.id) + ",\"가\":" + shown(swap ? *y : *x) + ",\"나\":" + shown(swap ? *x : *y) + "}"); add(key, "{\"id\":" + q(it.id) + ",\"가\":" + q(swap ? b : a) + ",\"나\":" + q(swap ? a : b) + ",\"번역이 필요했음\":{\"가\":" + needOf(swap ? *y : *x) + ",\"나\":" + needOf(swap ? *x : *y) + "}}"); }
         if (set == Set::Sentence && y) add(answers, answer(*y));
     }
     std::string shas; bool wrote = true;

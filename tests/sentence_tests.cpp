@@ -29,9 +29,10 @@ static const std::vector<Case> cases = {
     {"일본어 빠짐: 전부", "알았어. 바로 열게.\n기다려.", "알았어. 바로 열게.\n기다려.", ""},
     {"순서 틀림: 일본어가 먼저", "[ja] [normal]わかったよ。\n[ko] 알았어.\n[ja] [normal]すぐ開くね。\n[ko] 바로 열게.", "알았어. 바로 열게.", ""},
     {"순서 틀림: 지문 뒤에 일본어가 먼저", "[scene:none] 창밖을 본다.\n[ja] [normal]わかったよ。\n[ko] 알았어.", "알았어.", ""},
-    {"한글 섞임: 첫 일본어", "알았어.\n[ja] [normal]わかった、메모장を開く。\n[ko] 기다려.\n[ja] [normal]待っててね。", "알았어. 기다려.", "わかった、|待っててね。"},
+    {"한글 섞임: 첫 일본어", "알았어.\n[ja] [normal]わかった、메모장を開く。\n[ko] 기다려.\n[ja] [normal]待っててね。", "알았어. 기다려.", "わかった、|メモジャンを開く。|待っててね。"},
     {"한글 섞임: 일본어 자리에 한국어", "알았어.\n[ja] 알았어.\n[ko] 기다려.\n[ja] [normal]待っててね。", "알았어. 기다려.", ""},
-    {"한글 섞임: 한글로 시작", "알았어.\n[ja] [normal]わかったよ。\n[ko] 메모장 열게.\n[ja] 메모장を開くよ。\n[ko] 끝.\n[ja] [normal]終わったよ、うん。", "알았어. 메모장 열게. 끝.", "わかったよ。"},
+    {"한글 섞임: 한글로 시작", "알았어.\n[ja] [normal]わかったよ。\n[ko] 메모장 열게.\n[ja] 메모장を開くよ。\n[ko] 끝.\n[ja] [normal]終わったよ、うん。", "알았어. 메모장 열게. 끝.", "わかったよ。| メモジャンを開くよ。|終わったよ、うん。"},
+    {"한글 섞임: 둘째 일본어 자리에 한국어", "알았어.\n[ja] [normal]わかったよ。\n[ko] 메모장 열게.\n[ja] 메모장 열어요.\n[ko] 끝.\n[ja] [normal]終わったよ、うん。", "알았어. 메모장 열게. 끝.", "わかったよ。"},
     {"한국어 표시 빠짐", "알았어.\n[ja] [normal]わかったよ。\n바로 열게. 기다려.\n[ja] [normal]すぐ開くからね。", "알았어. 바로 열게. 기다려.", "わかったよ。|すぐ開くからね。"},
     {"한국어 표시 빠짐: 표시 뒤 줄바꿈", "알았어.\n[ja]\n[normal]わかったよ。\n\n바로 열게.\n[ja]\n[normal]すぐ開くからね。\n", "알았어. 바로 열게.", "わかったよ。|すぐ開くからね。"},
     {"표시가 문장에 붙음", "알았어. [ja] [normal]わかったよ。 [ko] 바로 열게. [ja] [normal]すぐ開くからね。 [mem:new] 사용자는 차를 마신다.", "알았어. 바로 열게.", "わかったよ。|すぐ開くからね。"},
@@ -42,6 +43,7 @@ static const std::vector<Case> cases = {
      "이렇게 쓰면 돼. 아래 코드를 봐.\n```python\n# 인사. [ja] 아님\nprint('안녕. こんにちは')\n\nx = [1, 2]\n```\n끝이야.", "こう書けばいいよ。|下のコードを見て。|これで終わりだよ。"},
     {"코드만 있는 덩어리에는 일본어가 없어도 됨", "봐.\n[ja] [normal]見てごらん。\n[ko]\n```\nabc def\n```\n[ko] 됐지?\n[ja] [normal]これでいいよね？", "봐.\n```\nabc def\n```\n됐지?", "見てごらん。|これでいいよね？"},
     {"표", "정리했어.\n[ja] [normal]まとめたよ。\n[ko] 이걸 봐.\n| 이름 | 값. 큼 |\n|---|---|\n| 가 | 1. 나 |\n다음은 네 차례야.\n[ja] [normal]これを見て、次は君の番だよ。", "정리했어. 이걸 봐.\n| 이름 | 값. 큼 |\n|---|---|\n| 가 | 1. 나 |\n다음은 네 차례야.", "まとめたよ。|これを見て、次は君の番だよ。"},
+    {"표만 있는 덩어리에는 일본어가 없어도 됨", "정리했어.\n[ja] [normal]まとめたよ。\n[ko]\n| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n[ko] 더 볼까?\n[ja] [normal]もっと見る？", "정리했어.\n| 이름 | 값 |\n|---|---|\n| 가 | 1 |\n더 볼까?", "まとめたよ。|もっと見る？"},
     {"목록과 문단", "세 가지야.\n[ja] [normal]三つあるよ。\n[ko]\n1. 물을 끓여. 천천히.\n2. 잎을 넣어.\n[ja] [normal]お湯を沸かして、葉を入れる。\n[ko]\n\n그다음은 3.5분 기다려!\n[ja] [normal]そのあと三分半待ってね。", "세 가지야.\n1. 물을 끓여. 천천히.\n2. 잎을 넣어.\n\n그다음은 3.5분 기다려!", "三つあるよ。|お湯を沸かして、葉を入れる。|そのあと三分半待ってね。"},
     {"감정 표시가 한국어에 남음", "[normal] 알았어.\n[ja] [normal]わかったよ。", "알았어.", "わかったよ。"},
     {"깨진 표시: 닫히지 않음", "알았어.\n[ja\n[normal]わかったよ。\n[ko] 됐어.\n[ja] [normal]できたよ、うん。", "알았어. 됐어.", "わかったよ。|できたよ、うん。"},
@@ -55,6 +57,30 @@ static const std::vector<Case> cases = {
     {"백틱 안의 표시", "알았어. `[ja]`는 표시야.\n[ja] [normal]それは印だよ。", "알았어. `[ja]`는 표시야.", "それは印だよ。"},
     {"문장 뒤의 [일본어]는 답의 글", "좋아. [일본어] 칸을 골라.\n[ja] [normal]日本語の欄を選んでね。", "좋아. [일본어] 칸을 골라.", "日本語の欄を|選んでね。"},
     {"일본어 안의 앱 줄", "알았어.\n[ja] [normal]わかったよ。[task:launch] 메모장\n[ko] 됐어.\n[ja] [normal]できたよ、うん。", "알았어. 됐어.", "わかったよ。|できたよ、うん。"},
+    {"끝: 표시도 줄바꿈도 없음", "알았어.\n[ja] [normal]わかったよ。\n바로 열게.", "알았어. 바로 열게.", "わかったよ。"},
+    {"끝: 표시 없는 두 문장", "알았어.\n[ja] [normal]わかったよ。\nREADME를 열게. 잠깐이면 돼", "알았어. README를 열게. 잠깐이면 돼", "わかったよ。"},
+    {"끝: 표시 없이 표", "알았어.\n[ja] [normal]わかったよ。\n표로 볼게.\n| 가 | 나 |\n|---|---|\n| 1 | 2 |", "알았어. 표로 볼게.\n| 가 | 나 |\n|---|---|\n| 1 | 2 |", "わかったよ。"},
+    {"끝: 일본어 바로 뒤의 표", "알았어.\n[ja] [normal]わかったよ。\n| 가 | 나 |\n|---|---|\n| 1 | 2 |", "알았어.\n| 가 | 나 |\n|---|---|\n| 1 | 2 |", "わかったよ。"},
+    {"끝: 표시 없이 코드", "알았어.\n[ja] [normal]わかったよ。\n이렇게 써.\n```\nabc def\n```", "알았어. 이렇게 써.\n```\nabc def\n```", "わかったよ。"},
+    {"끝: 표시 없는 문장과 앱의 줄", "알았어.\n[ja] [normal]わかったよ。\n바로 열게.\n[task:launch] 메모장", "알았어. 바로 열게.", "わかったよ。"},
+    {"끝: 표시 없는 목록", "알았어.\n[ja] [normal]わかったよ。\n- 물 끓이기\n- 잎 넣기", "알았어.\n- 물 끓이기\n- 잎 넣기", "わかったよ。"},
+    {"표시 없는 문장 바로 뒤에 붙은 [ja]", "알았어.\n[ja] [normal]わかったよ。\n바로 열게. 조금만 기다려.[ja] [normal]すぐ開くからね。\n[ko] 됐어.\n[ja] [normal]できたよ、うん。", "알았어. 바로 열게. 조금만 기다려. 됐어.", "わかったよ。|すぐ開くからね。|できたよ、うん。"},
+    {"표시 없는 문장 바로 뒤에 붙은 [ko]", "알았어.\n[ja] [normal]わかったよ。\n바로 열게.[ko] 됐어.\n[ja] [normal]できたよ、うん。", "알았어. 바로 열게. 됐어.", "わかったよ。"},
+    // 일본어에 섞인 한글: 소리대로 가타카나로 읽는다. 문장이 한국어이면 읽지 않는다
+    {"한글 낱말: 문장 앞", "눌러.\n[ja] [normal]「저장」を押してね。", "눌러.", "「チョジャン」を|押してね。"},
+    {"한글 낱말: 가운데", "바꿔.\n[ja] [normal]画面の「설정」から変えられるよ。", "바꿔.", "画面の「ソルジョン」から変えられるよ。"},
+    {"한글 낱말: 끝", "골라.\n[ja] [normal]選ぶのは전화。", "골라.", "選ぶのはチョンファ。"},
+    {"한글 낱말: 조사와 붙음", "열게.\n[ja] [normal]메모장을 開いておくね。", "열게.", "メモジャンウル 開いておくね。"},
+    {"한글 낱말: 받침", "넣었어.\n[ja] [normal]「읽기 목록」に入れたよ。", "넣었어.", "「イルキ モンノク」に入れたよ。"},
+    {"한글 낱말: 괄호 안", "봐.\n[ja] [normal]設定（환경 설정）を見てね。", "봐.", "設定（ファンギョン ソルジョン）を|見てね。"},
+    {"한글 낱말: 두 낱말", "있어.\n[ja] [normal]「새 폴더」と「휴지통」があるよ。", "있어.", "「セ ポルド」と「ヒュジトン」があるよ。"},
+    {"한글 낱말: 숫자와 영어", "보냈어.\n[ja] [normal]「보고서2 final.txt」を送ったよ。", "보냈어.", "「ポゴソ2 final.txt」を送ったよ。"},
+    {"한글 낱말: 따옴표 속의 물음", "눌러.\n[ja] [normal]「닫을까요？」と出たら、「예」を押してね。", "눌러.", "「タドゥルカヨ？|」と出たら、「イェ」を押してね。"},
+    {"한글 낱말: 긴 낱말과 짧은 문장", "열게.\n[ja] [normal]작업표시줄を開く。", "열게.", "チャゴッピョシジュルを|開く。"},
+    {"한글 낱말: 부호 없이 끝남", "눌러.\n[ja] [normal]「저장」を押してね [ko] 봐.\n[ja] [normal]「목록」を見てね", "눌러. 봐.", "「チョジャン」を|押してね |「モンノク」を見てね"},
+    {"한글 낱말: 앞 덩어리가 읽다 막힘", "알았어.\n[ja] [normal]わかったよ。（need should must。\n[ko] 골라.\n[ja] [normal]選ぶのは전화。", "알았어. 골라.", "わかったよ。|選ぶのはチョンファ。"},
+    {"한글 문장: 전체가 한글", "알았어.\n[ja] [normal]わかったよ。바로 열게요。\n[ko] 됐어.\n[ja] [normal]できたよ、うん。", "알았어. 됐어.", "わかったよ。|できたよ、うん。"},
+    {"한글 문장: 대부분이 한글", "알았어.\n[ja] [normal]わかったよ。오늘은 ありがとう라고 말해 줘。", "알았어.", "わかったよ。"},
     {"기호와 주소", "봐.\n[ja] [normal]**見て**、https://example.com/a?b=1 だよ。", "봐.", "見て、画面のアドレス だよ。"},
 };
 static void splits() {
@@ -91,9 +117,9 @@ static void lines() {
     CHECK(find("일본어 뒤 한국어 덩어리에 붙은 줄")->reader.lines.taskName == "launch");
     CHECK(find("일본어 빠짐: 둘째 덩어리")->reader.rest() == "바로 열게. 기다려.\n다 됐어.");  // 이미 읽은 첫 문장은 다시 읽지 않는다
     CHECK(find("일본어 빠짐: 맨 끝")->reader.rest() == "바로 열게."); CHECK(find("순서 틀림: 일본어가 먼저")->reader.rest() == "알았어.\n바로 열게.");
-    CHECK(find("한글 섞임: 첫 일본어")->reader.rest().empty());  // 앞 조각을 이미 읽은 덩어리는 다시 읽지 않는다
-    CHECK(find("한글 섞임: 한글로 시작")->reader.rest() == "메모장 열게.\n끝.");
-    CHECK(odds(find("일본어 빠짐: 맨 끝")->reader) == "일본어 빠짐"); CHECK(find("코드만 있는 덩어리에는 일본어가 없어도 됨")->reader.odd.empty());
+    CHECK(find("한글 문장: 전체가 한글")->reader.rest().empty());  // 앞 조각을 이미 읽은 덩어리는 다시 읽지 않는다
+    CHECK(find("한글 섞임: 둘째 일본어 자리에 한국어")->reader.rest() == "메모장 열게.\n끝."); CHECK(find("한글 섞임: 한글로 시작")->reader.rest().empty() && find("한글 섞임: 한글로 시작")->reader.odd.empty());
+    CHECK(odds(find("일본어 빠짐: 맨 끝")->reader) == "일본어 빠짐"); CHECK(find("코드만 있는 덩어리에는 일본어가 없어도 됨")->reader.odd.empty()); CHECK(find("표만 있는 덩어리에는 일본어가 없어도 됨")->reader.odd.empty());
     CHECK(find("코드")->reader.odd.empty() && find("표")->reader.odd.empty() && find("목록과 문단")->reader.odd.empty());
 }
 // 이름이 어디서 나뉘어 와도 조각 하나에 온전히 들어, 제품의 이름 규칙이 가나로 바꾼다
@@ -141,9 +167,30 @@ static void cut() {
         CHECK(!h->reader.lines.ok && h->reader.lines.taskName.empty());
     }
 }
+// 표시도 줄바꿈도 없이 어느 글자에서 끝나도 받은 한국어는 모두 보인다. 끊긴 답은 온전한 문장까지만
+static void tail() {
+    const std::string head = "알았어.\n[ja] [normal]わかったよ。\n", rest = "바로 열게. 조금만 기다려!\n| 가 | 나 |\n|---|---|\n| 1 | 2 |\n그다음은 이거야.\n```\nabc\n```\n다 됐어.";
+    for (size_t n = 0; n <= rest.size(); ++n) {
+        if (n < rest.size() && (static_cast<unsigned char>(rest[n]) & 0xC0) == 0x80) continue;
+        const std::string part = rest.substr(0, n); const auto h = read(head + part, 1);
+        CHECK(packed(h->shown) == packed("알았어." + part)); CHECK(h->spoken == "わかったよ。"); CHECK(packed(h->reader.lines.text) == packed(h->shown));
+        const auto c = read(head + part, 1, {}, false); CHECK(packed("알았어." + rest).compare(0, packed(c->shown).size(), packed(c->shown)) == 0);
+    }
+    const auto end = [&](const char* part) { return read(head + part, 1, {}, false)->shown; };
+    CHECK(end("바로 열게.") == "알았어. 바로 열게." && end("바로 열") == "알았어." && end("바로 열게. 조금만 기다") == "알았어. 바로 열게.");
+    interleave::Rules hold; hold.hold = true; CHECK(read(head + "바로 열게.", 1, hold)->shown == "알았어. 바로 열게.");
+}
+// 소리대로 옮기기. 뜻은 본 표기와 견주어 손으로 적었다
+static void sounds() {
+    const std::vector<std::pair<const char*, const char*>> words = {{"가구", "カグ"}, {"한국어", "ハングゴ"}, {"학교", "ハッキョ"}, {"음악", "ウマク"}, {"옷", "オット"}, {"옷장", "オッチャン"}, {"값", "カプ"}, {"없어", "オプソ"}, {"많이", "マニ"}, {"좋다", "チョタ"}, {"축하", "チュカ"}, {"입학", "イパク"},
+        {"작년", "チャンニョン"}, {"합니다", "ハムニダ"}, {"신라", "シルラ"}, {"설날", "ソルラル"}, {"종로", "チョンノ"}, {"독립", "トンニプ"}, {"같이", "カチ"}, {"붙여넣기", "プチョノキ"}, {"회의", "フェイ"}, {"의자", "ウイジャ"}, {"희망", "ヒマン"}, {"사과", "サグワ"}, {"권한", "クウォンハン"}, {"귀", "クウィ"}, {"왜", "ウェ"},
+        {"예약", "イェヤク"}, {"시계", "シゲ"}, {"유튜브", "ユテュブ"}, {"쓰레기", "スレギ"}, {"빨리", "パルリ"}, {"딸기", "タルギ"}, {"짜장", "チャジャン"}, {"드라이브", "トゥライブ"}, {"디자인", "ティジャイン"}, {"삶", "サム"}, {"앉아", "アンジャ"}, {"못하다", "モタダ"}, {"부엌", "プオク"}, {"앞문", "アムムン"}};
+    for (const auto& [korean, kana] : words) if (const std::string got = interleave::pronounced(korean); got != kana) { std::printf("FAIL 소리 %s: %s\n", korean, got.c_str()); ++failures; }
+    for (char32_t c = 0xAC00; c <= 0xD7A3; ++c) for (const char32_t next : {U'\0', U'아', U'가', U'하', U'리'}) { std::u32string w(1, c); if (next) w += next; const std::u32string got = nameread::decode(interleave::pronounced(nameread::encode(w))); if (!nameread::allKana(got)) { std::printf("FAIL 가나가 아님 %s\n", nameread::encode(w).c_str()); ++failures; return; } }
+}
 // 바른 답을 아무렇게나 망가뜨려도 화면에 일본어나 표시가 새지 않고, 글이 어디서 나뉘어 와도 같다
 static void fuzz() {
-    const std::vector<std::string> bits = {"알았어.\n", "바로 열게. 기다려.\n", "[ja] ", "[ja]\n", "[ko] ", "[ko]\n", "[normal]わかったよ。\n", "[happy]すぐ開くからね！\n", "少しだけ待ってて。\n", "\n", "[task:launch] 메모장\n", "[mem:new] 차를 마신다.\n", "[JA] ", "[ja\n", "(ko) ", "ja: ", "[ja] 메모장を開く。\n"};
+    const std::vector<std::string> bits = {"알았어.\n", "바로 열게. 기다려.\n", "[ja] ", "[ja]\n", "[ko] ", "[ko]\n", "[normal]わかったよ。\n", "[happy]すぐ開くからね！\n", "少しだけ待ってて。\n", "\n", "[task:launch] 메모장\n", "[mem:new] 차를 마신다.\n", "[JA] ", "[ja\n", "(ko) ", "ja: ", "[ja] 메모장を開く。\n", "[normal]「설정」を見て。바로 열게요。\n"};
     std::mt19937 dice(168);
     for (int i = 0; i < 4000; ++i) {
         std::string raw; for (size_t k = 1 + dice() % 12; k--;) raw += bits[dice() % bits.size()];
@@ -223,13 +270,18 @@ static void pairsRun() {
     CHECK((std::vector<std::string>(order.begin(), order.begin() + 6) == std::vector<std::string>{"기", "낮", "짧", "낮", "기", "짧"}));
     const json::Value p = parsed(s.out / "first" / "pairs-effort.json"), k = parsed(s.out / "later" / "key-effort.json"), t = parsed(s.out / "later" / "times-effort.json");
     CHECK(p.items.size() == 20 && k.items.size() == 20 && t.items.size() == 50); int swapped = 0;
-    for (const json::Value& x : k.items) { swapped += x.str("가") == "낮은 값"; CHECK((x.str("가") == "낮은 값") != (x.str("나") == "낮은 값")); } CHECK(swapped > 0 && swapped < 20);
+    for (const json::Value& x : k.items) { swapped += x.str("가") == "낮은 값"; CHECK((x.str("가") == "낮은 값") != (x.str("나") == "낮은 값")); } CHECK(swapped == 10);
     for (const json::Value& x : t.items) { const json::Value* e = x.get("보낸 생각하는 정도"); CHECK((x.str("방법") == "낮은 값") == (e && e->s == "low")); }
     CHECK(has(report, "기본값에서 낮은 값를") && has(report, "같은 말 10개"));
     // 받아 주지 않았을 때: 짧은 글만 10회
     Rig only(measure::Set::Pairs); only.server.play = [](const std::string&) { return Play{"응."}; }; CHECK(measure::run(measure::Set::Pairs, items, only.setup("short"), true, report) == 0 && only.tap->calls == 10);
 }
-// 묶음 다: 문장마다 40회와 견줄 10회. 예비 7회를 다 써도 멈추지 않는다. 가린 쌍에서 방법이 드러나지 않는다
+// 가린 쌍의 자리는 반씩이고 뽑을 때마다 다르다
+static void seating() {
+    std::set<std::string> seen; for (int i = 0; i < 40; ++i) { const auto v = measure::seats(10); CHECK(v.size() == 10 && std::count(v.begin(), v.end(), 1) == 5); seen.insert(std::string(v.begin(), v.end())); }
+    CHECK(seen.size() > 20);  // 252가지 가운데 마흔 번
+}
+// 묶음 다: 문장마다 40회와 견줄 10회. 번역이 필요해도 부르지 않고 적으며 끝까지 돈다. 가린 쌍에서 방법이 드러나지 않는다
 static void sentenceRun() {
     Rig rig(measure::Set::Sentence); std::string report; std::vector<measure::Item> items; int tr = 0;
     for (int i = 0; i < 40; ++i) items.push_back(item("c" + std::to_string(i + 1), "말" + std::to_string(i + 1) + ".", i % 4 == 0));
@@ -239,7 +291,7 @@ static void sentenceRun() {
         return Play{sentenceBody(b) ? kMixed : kPlain, 1, 7};
     };
     CHECK(measure::fits(measure::Set::Sentence, items).empty()); const measure::Setup s = rig.setup("sentence", {"low"});
-    CHECK(measure::run(measure::Set::Sentence, items, s, false, report) == 0); CHECK(rig.tap->calls == 57 && rig.tap->spare == 7 && tr == 7);
+    CHECK(measure::run(measure::Set::Sentence, items, s, false, report) == 0); CHECK(rig.tap->calls == 50 && rig.tap->spare == 0 && tr == 0 && rig.server.bodies.size() == 50);
     const json::Value p = parsed(s.out / "first" / "pairs-sentence.json"), a = parsed(s.out / "second" / "answers-sentence.json"), t = parsed(s.out / "later" / "times-sentence.json"), k = parsed(s.out / "later" / "key-sentence.json"); parsed(s.out / "records.json"); parsed(s.out / "arrivals.json");
     CHECK(p.items.size() == 10 && k.items.size() == 10 && a.items.size() == 40 && t.items.size() == 50); if (a.items.size() != 40 || p.items.empty()) return;
     // 같은 내용이면 두 쪽이 글자 하나까지 같다: 묶음의 경계, 줄바꿈, 조각 수로 방법을 알 수 없다
@@ -249,16 +301,45 @@ static void sentenceRun() {
     for (const char* leak : {"ms", "초", "토큰", "방법", "문장마다", "지금", "low", "걸", "번역", "묶음", "[ja", "[ko", "[normal", "[happy"}) CHECK(!has(first, leak));
     std::vector<std::string> who; for (const json::Value& x : t.items) if (x.str("id") == "c1" || x.str("id") == "c5" || x.str("id") == "c9") who.push_back(x.str("방법"));
     CHECK((who == std::vector<std::string>{"문장마다", "지금 방법", "지금 방법", "문장마다", "문장마다", "지금 방법"}));  // 같은 말의 두 방법은 붙어 있고 앞뒤가 번갈아 바뀐다
-    // 40개의 답: 첫 말은 바른 꼴, 둘째 말은 일본어가 빠져 번역, 마지막 두 개는 예비가 없어 소리 없음
-    const json::Value &good = a.items[0], &gone = a.items[1], &mute = a.items[33];
+    int left = 0; for (const json::Value& x : k.items) left += x.str("가") == "문장마다"; CHECK(left == 5);
+    // 40개의 답: 첫 말은 바른 꼴, 둘째 말은 일본어가 빠져 번역이 필요했지만 부르지 않음
+    const json::Value &good = a.items[0], &mute = a.items[1];
     CHECK(good.str("받은 글") == kMixed && good.str("번역") == "부르지 않음" && good.get("묶음")->items.size() == 3 && good.get("화면에 이어 붙인 글")->items.size() == 5 && good.str("부른 날짜와 시각").size() == 25);
     CHECK(good.get("묶음")->items[1].str("한국어") == "바로 열게. 조금만 기다려." && good.get("묶음")->items[1].get("음성으로 보낸 일본어")->items.size() == 2 && good.get("작업")->str("동작") == "launch");
-    CHECK(gone.str("번역") == "불렀음" && gone.get("번역에서 음성으로 보낸 일본어")->items.size() == 1); CHECK(has(mute.str("번역"), "소리 없음") && mute.get("번역에서 음성으로 보낸 일본어")->items.empty());
+    CHECK(mute.get("번역이 필요했음")->b && mute.str("번역") == "부르지 않음" && mute.get("묶음")->items[0].get("음성으로 보낸 일본어")->items.size() == 1 && mute.get("묶음")->items[1].get("음성으로 보낸 일본어")->items.empty() && mute.get("번역에서 음성으로 보낸 일본어")->items.empty());
     const std::string second = slurp(s.out / "second" / "answers-sentence.json"); for (const char* leak : {"ms", "토큰", "다 만들어진", "일본어 빠짐", "꼴"}) CHECK(!has(second, leak));
     const json::Value& clock = t.items[0]; CHECK(clock.get("빈 시간")->items.size() + 1 == clock.get("음성 조각")->items.size() && clock.get("일본어 묶음이 온 때")->items.size() == 3 && clock.get("한국어를 이어 붙인 때")->items.size() == 5 && clock.str("보낸 생각하는 정도") == "low");
     CHECK(clock.get("보낸 때")->n <= clock.get("첫 글자")->n && clock.get("첫 글자")->n <= clock.get("첫 소리")->n && clock.get("생각 토큰")->n == 3);
-    CHECK(has(report, "모델 호출 57회(그중 번역 7회)") && !has(report, "알았어") && !has(report, "わか") && !has(report, "빠짐") && has(report, measure::shaOf(first))); CHECK(!has(slurp(s.out / "requests.txt"), "FAKEACCESS"));
+    CHECK(has(report, "모델 호출 50회(그중 번역 0회)") && !has(report, "알았어") && !has(report, "わか") && !has(report, "빠짐") && has(report, measure::shaOf(first))); CHECK(!has(slurp(s.out / "requests.txt"), "FAKEACCESS"));
     CHECK(measure::fs::exists(s.out / "wav"));
+}
+// 일본어에 섞인 한글: 번역 없이 읽고, 바꾼 곳은 A의 기록에만 센다. 40개의 답에는 받은 글과 음성으로 보낸 글이 모두 있고, 가린 쌍에는 바꾼 흔적이 없다
+static void mixedWords() {
+    Rig rig(measure::Set::Sentence); const measure::Setup s = rig.setup("mixed"); measure::Runner run(s);
+    const std::string raw = "눌러.\n[ja] [normal]「저장」を押してね。\n[ko] 새 폴더도 봐.\n[ja] [normal]「새 폴더」も見てね。"; rig.server.play = [&](const std::string&) { return Play{raw, 1, 1}; };
+    const measure::Side n = run.sentence(item("j1", "가"), ""); CHECK(n.ok && !n.tr && !n.mute && n.odd.empty() && rig.tap->calls == 1); CHECK(measure::spoken(n) == "「チョジャン」を押してね。「セ ポルド」も見てね。");
+    json::Value r, a; CHECK(json::parse(measure::record(n), r) && json::parse(measure::answer(n), a)); const json::Value* k = r.get("가타카나로 바꿔 읽은 한글");
+    CHECK(k && k->items.size() == 3 && k->items[0].str("한글") == "저장" && k->items[0].str("읽기") == "チョジャン" && k->items[2].str("한글") == "폴더" && k->items[2].get("묶음")->n == 1);
+    CHECK(a.str("받은 글") == raw && a.get("묶음")->items[0].get("음성으로 보낸 일본어")->items[0].str("글") == "「チョジャン」を" && !a.get("가타카나로 바꿔 읽은 한글"));
+    const std::string two = measure::shown(n); CHECK(has(two, "「チョジャン」を押してね。「セ ポルド」も見てね。") && !has(two, "저장") && !has(two, "읽기"));
+}
+// 번역이 필요했는지를 답과 묶음마다 적는다. 40개의 답과 key 에만 있고 가린 쌍에는 없다. 모델이 보낸 그대로의 일본어도 묶음마다 남는다
+static void needs() {
+    Rig rig(measure::Set::Sentence); std::string report; std::vector<measure::Item> items; for (int i = 0; i < 40; ++i) items.push_back(item("k" + std::to_string(i + 1), "말" + std::to_string(i + 1) + ".", i < 10));
+    rig.server.play = [&](const std::string& b) {
+        const bool fresh = sentenceBody(b);
+        if (!fresh && has(b, "말1.\"")) return Play{"알았어. 바로 열게."};
+        if (fresh && has(b, "말2.\"")) return Play{"눌러.\n[ja] [normal]「저장」を押してね。\n[ko] 바로 열게.\n[ko]\n| 가 | 나 |\n[ko] 됐어.\n[ja] [normal]できたよ、うん。"};
+        return Play{fresh ? kMixed : kPlain};
+    };
+    const measure::Setup s = rig.setup("needs"); CHECK(measure::run(measure::Set::Sentence, items, s, false, report) == 0 && rig.tap->calls == 50 && rig.tap->spare == 0);
+    const json::Value k = parsed(s.out / "later" / "key-sentence.json"), a = parsed(s.out / "second" / "answers-sentence.json"), rec = parsed(s.out / "records.json"); CHECK(k.items.size() == 10 && a.items.size() == 40);
+    const auto of = [](const json::Value* n) { std::string t = n && n->get("답") && n->get("답")->b ? "예:" : "아니요:"; if (n) for (const json::Value& x : n->get("묶음")->items) t += x.b ? "1" : "0"; return t; };
+    for (const json::Value& x : k.items) for (const char* side : {"가", "나"}) { const bool fresh = x.str(side) == "문장마다"; CHECK(of(x.get("번역이 필요했음")->get(side)) == (x.str("id") == "k1" && !fresh ? "예:1" : x.str("id") == "k2" && fresh ? "예:0101" : fresh ? "아니요:000" : "아니요:0")); }
+    for (const json::Value& x : a.items) { const bool two = x.str("id") == "k2"; CHECK(x.get("번역이 필요했음")->b == two); std::string t; for (const json::Value& b : x.get("묶음")->items) t += b.get("번역이 필요했음")->b ? "1" : "0"; CHECK(t == (two ? "0101" : "000")); }
+    const json::Value& b = a.items[1].get("묶음")->items[0]; CHECK(b.str("모델이 보낸 일본어") == "[normal]「저장」を押してね。" && b.get("음성으로 보낸 일본어")->items[0].str("글") == "「チョジャン」を");
+    int asked = 0; for (const json::Value& x : rec.get("말")->items) asked += x.get("번역이 필요했음")->get("답")->b; CHECK(asked == 2);
+    const std::string first = slurp(s.out / "first" / "pairs-sentence.json"); CHECK(!has(first, "필요") && !has(first, "번역") && !has(first, "저장") && has(first, "チョジャン")); CHECK(!has(report, "필요"));
 }
 // 문장마다는 답이 끝나기 전에 말하기 시작하고, 빈 시간은 앞 소리가 끝난 뒤부터 센다
 static void timing() {
@@ -317,7 +398,9 @@ static void sameBodies() {
     measure::Item it = item("a1", "메모장 열어 줘"); it.history = {{"user", "앞말"}, {"assistant", "앞답"}}; it.memory = {"사용자는 차를 좋아한다."};
     run.today(it, "", true); run.today(it, "low", true); run.sentence(it, "low"); run.alone("a1", it.text, ""); const auto& b = rig.server.bodies; CHECK(b.size() == 4); if (b.size() != 4) return;
     CHECK(measure::shaOf(b[0]) == "0de3f2bcfba284ca459763265e584efa4d0b074a73899c5c774c1b59ba7fa4ca"); CHECK(measure::shaOf(b[1]) == "42060bd7a54891c561d16c712881ae09bc71a358e7cd2d9e88f986f711f3ce27");
-    CHECK(measure::shaOf(b[2]) == "4e0545ab0e5225375c58fc6b2aac54887ab476a9d7be1537fd6bc95be0784849"); CHECK(measure::shaOf(b[3]) == "cb60bb5a020bf2a8685349a069b5d2137dbf1bd3c84aba8a91d926fa84f7e078");
+    std::string old = b[2]; const std::string added = jsonEscape(" 다만 답이 코드 블록이나 표로 시작하면, 그 앞에 소개하는 한 문장을 먼저 쓰고 바로 `[ja]`에 그 문장의 일본어를 쓴 뒤 `[ko]` 다음 새 줄에 코드 블록이나 표를 쓴다. 코드 블록이나 표만 쓴 곳에는 `[ja]`를 쓰지 않는다.");
+    if (const size_t at = old.find(added); at != std::string::npos) old.erase(at, added.size());  // "문장마다"의 지시는 라운드 2에서 이 두 문장만 늘었다
+    CHECK(old != b[2]); CHECK(measure::shaOf(old) == "4e0545ab0e5225375c58fc6b2aac54887ab476a9d7be1537fd6bc95be0784849"); CHECK(measure::shaOf(b[3]) == "cb60bb5a020bf2a8685349a069b5d2137dbf1bd3c84aba8a91d926fa84f7e078");
 }
 // 새벽에도 요청 속의 날짜와 시각이 모두 한 때를 가리킨다. 때를 주지 않으면 제품과 같은 PC 의 지역 시각이다
 static void clocks() {
@@ -342,8 +425,8 @@ static void failing() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    splits(); same(); lines(); names(); early(); checks(); cut(); fuzz();
-    requests(); efforts(); pairsRun(); sentenceRun(); timing(); caught(); onlyLines(); brokenAnswer(); sameBodies(); clocks(); failing();
+    splits(); same(); lines(); names(); early(); checks(); cut(); tail(); sounds(); fuzz();
+    requests(); efforts(); pairsRun(); seating(); sentenceRun(); mixedWords(); needs(); timing(); caught(); onlyLines(); brokenAnswer(); sameBodies(); clocks(); failing();
     std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures);
     return failures ? 1 : 0;
 }
