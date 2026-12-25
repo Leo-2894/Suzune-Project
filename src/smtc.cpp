@@ -70,4 +70,56 @@ bool pause(const std::string& app, const std::string& title) {
     } catch (...) { return false; }
 }
 
+static double seconds(winrt::Windows::Foundation::TimeSpan t) { return std::chrono::duration<double>(t).count(); }
+
+// 답하지 않는 앱 하나 때문에 다른 앱까지 멈추지 않게, 2초 안에 답하지 않으면 그만둔다
+template <class Op> static auto soon(const Op& op) {
+    if (op.wait_for(std::chrono::seconds(2)) != winrt::Windows::Foundation::AsyncStatus::Completed) { op.Cancel(); throw winrt::hresult_canceled(); }
+    return op.GetResults();
+}
+
+bool players(std::vector<Player>& out) {
+    out.clear();
+    try {
+        const auto mgr = soon(GlobalSystemMediaTransportControlsSessionManager::RequestAsync());
+        if (!mgr) return false;
+        const auto cur = mgr.GetCurrentSession(); std::string app, title;
+        if (cur) try { app = winrt::to_string(cur.SourceAppUserModelId()); if (const auto p = soon(cur.TryGetMediaPropertiesAsync())) title = winrt::to_string(p.Title()); } catch (...) {}
+        bool marked = !cur;
+        for (const auto& s : mgr.GetSessions()) {
+            try {  // 읽는 사이에 닫힌 앱 하나 때문에 다른 앱까지 못 찾지 않는다
+                Player x; x.app = winrt::to_string(s.SourceAppUserModelId());
+                if (const auto p = soon(s.TryGetMediaPropertiesAsync())) { x.title = winrt::to_string(p.Title()); x.artist = winrt::to_string(p.Artist()); }
+                const auto info = s.GetPlaybackInfo(); x.playing = info.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                if (const auto r = info.PlaybackRate()) x.rate = r.Value();
+                if (const auto c = info.Controls()) x.seekable = c.IsPlaybackPositionEnabled();
+                const auto t = s.GetTimelineProperties(); x.pos = seconds(t.Position()); x.start = seconds(t.StartTime()); x.end = seconds(t.EndTime());
+                if (t.LastUpdatedTime().time_since_epoch().count() > 0) x.age = (std::max)(0.0, seconds(winrt::clock::now() - t.LastUpdatedTime()));
+                if (!marked && x.app == app && x.title == title) x.current = marked = true;
+                out.push_back(x);
+            } catch (...) {}
+        }
+        return true;
+    } catch (...) { out.clear(); return false; }
+}
+
+bool act(const Player& who, int nth, Do what, double to) {
+    try {
+        const auto mgr = soon(GlobalSystemMediaTransportControlsSessionManager::RequestAsync());
+        if (mgr) for (const auto& s : mgr.GetSessions()) {
+            if (winrt::to_string(s.SourceAppUserModelId()) != who.app) continue;
+            const auto p = soon(s.TryGetMediaPropertiesAsync());
+            if ((p ? winrt::to_string(p.Title()) : std::string()) != who.title || (p ? winrt::to_string(p.Artist()) : std::string()) != who.artist || nth-- > 0) continue;
+            switch (what) {
+                case Do::Play: return soon(s.TryPlayAsync());
+                case Do::Pause: return soon(s.TryPauseAsync());
+                case Do::Next: return soon(s.TrySkipNextAsync());
+                case Do::Prev: return soon(s.TrySkipPreviousAsync());
+                case Do::Seek: return soon(s.TryChangePlaybackPositionAsync(static_cast<int64_t>(to * 10000000.0)));
+            }
+        }
+        return false;
+    } catch (...) { return false; }
+}
+
 }  // namespace smtc

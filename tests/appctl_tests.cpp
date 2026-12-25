@@ -1,0 +1,187 @@
+// 설치된 앱 하나의 소리·재생, 설정 화면, 스팀 게임(Issue #144 v18 §6). 가짜 PC만 쓴다: 이 PC의 소리·재생·창·스팀을 읽거나 바꾸지 않는다. 앱과 게임 이름은 지어낸 것이거나 흔한 이름이다.
+#include <cstdio>
+#include "../src/appdesk.hpp"
+#include "../src/files.hpp"
+#include "../src/steamlib.hpp"
+
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::printf("FAIL %d: %s\n", __LINE__, #x); ++failures; } } while (0)
+#define SAME(a, b) do { const std::string x_ = (a), y_ = (b); if (x_ != y_) { std::printf("FAIL %d\n  나온 것: %s\n  기대: %s\n", __LINE__, x_.c_str(), y_.c_str()); ++failures; } } while (0)
+static bool has(const std::string& s, const std::string& k) { return s.find(k) != std::string::npos; }
+using pc::Action; using pc::Failure; using pc::Status;
+
+struct Menu : pc::Executor {  // 시작 메뉴. 켠 앱을 적는다
+    std::vector<std::string> apps = {"Google Chrome", "Discord", "Spotify", "Steam", "설정", "가나다 플레이어", "메모장"}, ran;
+    bool supports(Action a) const override { return a == Action::Launch || a == Action::Focus || a == Action::OpenUrl; }
+    pc::Found find(Action a, const std::string& w) override {
+        if (a == Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{Failure::Unsupported, files::badUrl(w), {}} : pc::Found{Failure::None, "", {{u, u, "", 0, 0}}}; }
+        for (const std::string& x : {pc::saidName(w), w.find('>') == std::string::npos ? std::string() : pc::trimmed(w.substr(w.find('>') + 1))}) for (const std::string& a2 : apps) if (!x.empty() && pc::sameName(x, a2)) return {Failure::None, "", {{a2, "앱:" + a2, "", 0, 0}}};
+        return {Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
+    }
+    pc::Done run(Action a, const pc::Target& t) override { ran.push_back(std::string(pc::actionCode(a)) + " " + t.path); return {Failure::None, ""}; }
+};
+struct Rig {
+    std::shared_ptr<appdesk::Fake> fake = std::make_shared<appdesk::Fake>(); std::shared_ptr<Menu> menu = std::make_shared<Menu>(); pc::TaskBook book; pc::Task t;
+    explicit Rig(const std::string& state) { const std::string bad = fake->load(state); if (!bad.empty()) { std::printf("상태가 틀림: %s\n", bad.c_str()); ++failures; } book.use(appdesk::wrap(menu, fake)); }
+    pc::Task chat(const std::string& in, const std::string& a, const std::string& w = {}) { return t = book.propose(a, w, in, false); }
+    pc::Task dot(const std::string& in, const std::string& a, const std::string& w = {}) { return t = book.propose(a, w, in, false, false, true); }
+    std::string said() const { return say::result(t); }
+    std::string left() const { return fake->changes(); }   // 처음과 달라진 것 전부
+};
+static const char* kHome =
+    "소리\t스피커\t디스코드\tDiscord.exe\t-\t50\t0\t1\n"
+    "소리\t스피커\tGoogle Chrome\tchrome.exe\t-\t80\t0\t1\n"
+    "소리\t스피커\tSpotify\tSpotify.exe\t-\t60\t0\t1\n"
+    "소리\t스피커\t-\tmsedgewebview2.exe\tsuzune.exe\t90\t0\t1\n"
+    "재생\tSpotify\tSpotify.exe\t재생\t100\t20\t300\t1\t0\n"
+    "재생\tGoogle Chrome\tChrome\t재생\t600\t0\t1200\t1\t1\n"
+    "설정 창\t열림\n"
+    "스팀\t101\t별빛 항해\t1\n스팀\t102\t별빛 항해 2\t0\n스팀\t103\tMoon Garden\t1\n";
+
+int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // ---- 1. 말한 앱의 소리만 바뀐다 ----
+    { Rig r(kHome); r.chat("디스코드 소리만 줄여 줘", "volume.down", "디스코드 > Discord"); CHECK(r.t.status == Status::Succeeded); SAME(r.said(), "디스코드 소리를 40으로 줄였어."); SAME(r.left(), "소리 스피커 discord.exe 50→40"); }
+    for (const char* words : {"", "소리", "디코"}) { Rig r(kHome); r.chat("디스코드 소리만 줄여 줘", "volume.down", words); SAME(r.left(), "소리 스피커 discord.exe 50→40"); }  // 모델이 앱을 빠뜨려도
+    { Rig r(kHome); r.chat("디코 소리 25로 맞춰 줘", "volume.set", "25"); SAME(r.said(), "디코 소리를 25로 맞췄어."); SAME(r.left(), "소리 스피커 discord.exe 50→25"); }
+    { Rig r(kHome); r.dot("크롬 소리 20 올려", "volume.up", "크롬 > 20"); SAME(r.said(), "크롬 소리를 100으로 올렸어."); }
+    { Rig r(kHome); r.dot("크롬 음소거", "mute"); SAME(r.said(), "크롬 소리를 껐어."); SAME(r.left(), "소리 스피커 chrome.exe 음소거"); r.dot("크롬 음소거", "mute", "크롬"); SAME(r.said(), "크롬 소리는 이미 꺼져 있어."); r.dot("크롬 소리 다시 켜 줘", "unmute", "크롬"); SAME(r.said(), "크롬 소리를 다시 켰어."); SAME(r.left(), ""); }
+    { Rig r(kHome); r.chat("볼륨 좀 줄여 줘", "volume.down"); SAME(r.left(), "전체 볼륨 50→40"); }  // 앱을 말하지 않으면 전처럼 전체다
+    { Rig r(kHome); r.chat("컴퓨터 전체 소리 30으로 해 줘", "volume.set", "30"); SAME(r.left(), "전체 볼륨 50→30"); }
+    // ---- 2. 찾지 못하거나 여럿이면 아무것도 바꾸지 않는다 ----
+    for (const char* act : {"volume.down", "mute", "volume.up", "unmute", "volume.set"}) for (const char* app : {"팟플레이어", "슬랙", "가나다"}) {
+        const std::string n = act, in = std::string(app) + " 소리만 " + (n == "volume.down" ? "줄여 줘" : n == "mute" ? "꺼 줘" : n == "volume.up" ? "올려 줘" : n == "unmute" ? "켜 줘" : "30으로 해 줘");
+        for (const std::string& w : {std::string(), n == "volume.set" ? std::string("30") : std::string(app), n == "volume.set" ? std::string(app) + " > 30" : std::string(app) + " > Potplayer"}) for (const bool dot : {false, true}) {
+            Rig r(kHome); dot ? r.dot(in, act, w) : r.chat(in, act, w);
+            if (r.t.status == Status::Succeeded || !r.left().empty() || (!(n == "volume.set" && w.empty()) && !has(r.said(), "지금 소리를 내는 앱 중에 " + say::i(app) + " 없어."))) { std::printf("없는 앱: %s [%s|%s] → %s / %s\n", in.c_str(), act, w.c_str(), r.said().c_str(), r.left().c_str()); ++failures; }
+        }
+    }
+    { Rig r("소리\t스피커\t가나다\tone.exe\t-\t50\t0\t1\n소리\t스피커\t가나다\ttwo.exe\t-\t70\t0\t1\n"); r.dot("가나다 소리 줄여", "volume.down", "가나다"); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 2 && r.t.choices[0].label != r.t.choices[1].label); SAME(r.left(), ""); r.t = r.book.approve(r.t.id, 1); SAME(r.left(), "소리 스피커 two.exe 70→60"); }
+    { Rig r("소리\t스피커\t가나다 플레이어\tone.exe\t-\t50\t0\t1\n"); r.dot("가나다 소리 줄여", "volume.down", "가나다"); CHECK(r.t.status == Status::Pending); SAME(r.left(), ""); }  // 이름이 일부만 같다
+    for (const bool dot : {false, true}) for (const char* in : {"가나다 소리 줄여 줘", "가나다 좀 줄여 줘"}) { Rig r(kHome); dot ? r.dot(in, "volume.down") : r.chat(in, "volume.down"); CHECK(r.t.status == Status::Failed || (r.t.status == Status::Pending && has(r.said(), has(in, "소리") ? "가나다 앱은 찾지 못했어. PC 전체 소리가 바뀌어." : "볼륨을 내릴까?"))); SAME(r.left(), ""); }  // 모르는 이름인데 모델이 앱을 빠뜨렸다: 전체를 바로 바꾸지 않는다
+    for (const char* in : {"너무 시끄러워 소리 줄여 줘", "밤이라 소리 좀 줄여 줘", "음악 소리 줄여", "노래 소리 좀 줄여 줘", "컴퓨터 소리 줄여", "소리 줄여", "지금 소리 너무 커 줄여 줘"}) { Rig r(kHome); r.chat(in, "volume.down"); SAME(r.left(), "전체 볼륨 50→40"); }
+    { Rig r(kHome); r.t = r.book.propose("volume.down", "", "가나다 소리 줄이고 노래 멈춰", false, false, true, true); CHECK(r.t.status == Status::Pending); SAME(r.left(), ""); CHECK(r.book.asked(Action::VolumeDown, "디스코드 > Discord", "디스코드 소리 줄이고 노래 멈춰", "") && !r.book.asked(Action::VolumeDown, "스포티파이", "소리 줄이고 노래 멈춰", "")); }  // 계획의 단계도 같다
+    { Rig r(kHome); r.dot("이 창 소리 줄여", "volume.down"); CHECK(r.t.status == Status::Rejected); SAME(r.left(), ""); }
+    { Rig r(kHome); r.dot("디스코드랑 놀다가 소리 줄여", "volume.down", "스포티파이"); CHECK(r.t.status == Status::Pending); SAME(r.left(), ""); }  // 말에 없는 앱을 모델이 골랐다
+    { Rig r(kHome); r.book.propose("volume.down", "디스코드", "디스코드 소리 줄여 줘", true); SAME(r.left(), ""); }              // 자료가 든 호출
+    { Rig r(kHome); r.chat("디스코드 소리 줄이지 마", "volume.down", "디스코드"); CHECK(r.t.status == Status::Pending); SAME(r.left(), ""); }
+    // 여러 일을 시킨 말에서 앱을 뒤바꾸지 않는다
+    { const char* in = "디스코드 소리 줄이고 전체 볼륨은 30으로 해"; Rig r(kHome); r.dot(in, "volume.down", "디스코드"); r.dot(in, "volume.set", "30"); SAME(r.left(), "전체 볼륨 50→30\n소리 스피커 discord.exe 50→40"); }
+    { const char* in = "디스코드 소리 줄이고 크롬 소리는 키워"; Rig r(kHome); r.dot(in, "volume.down"); r.dot(in, "volume.up"); SAME(r.left(), "소리 스피커 discord.exe 50→40\n소리 스피커 chrome.exe 80→90"); }
+    { Rig r(kHome); r.dot("크롬 켜고 소리 줄여", "volume.down"); SAME(r.left(), "전체 볼륨 50→40"); }
+    { Rig r(kHome); r.dot("크롬 켜고 음소거 풀어", "unmute"); CHECK(r.t.status == Status::Succeeded); SAME(r.left(), ""); }
+    { Rig r(kHome); r.dot("디스코드 좀 줄여 줘", "volume.down"); CHECK(!has(r.left(), "전체")); }
+    // ---- 3. 한 앱의 여러 소리, 여러 장치, 다시 읽어 확인 ----
+    {
+        const std::string many = "소리\t스피커\t크롬\tchrome.exe\t-\t80\t0\t1\n소리\t스피커\t크롬\tchrome.exe\t-\t40\t0\t0\n소리\t헤드셋\t크롬\tchrome.exe\t-\t70\t0\t1\n소리\t모니터\t크롬\tchrome.exe\t-\t60\t0\t0\n소리\t헤드셋\t디스코드\tdiscord.exe\t-\t70\t0\t1\n";
+        Rig r(many); r.dot("크롬 소리 30으로", "volume.set", "크롬 > 30"); SAME(r.left(), "소리 스피커 chrome.exe 80→30\n소리 스피커 chrome.exe 40→30\n소리 헤드셋 chrome.exe 70→30"); SAME(r.said(), "크롬 소리를 30으로 맞췄어.");
+        Rig q(many); q.dot("크롬 소리 줄여", "volume.down", "크롬"); SAME(q.said(), "크롬 소리를 줄였어. 소리가 여럿이라 30~70이야.");
+    }
+    { Rig r("소리\t스피커\t크롬\tchrome.exe\t-\t80\t0\t1\t안 바뀜\n"); r.dot("크롬 소리 줄여", "volume.down", "크롬"); CHECK(r.t.status == Status::Failed); CHECK(has(r.said(), "못 내렸어") && has(r.said(), "그대로야")); }
+    { Rig r("소리\t스피커\t크롬\tchrome.exe\t-\t80\t0\t1\t안 바뀜\n소리\t헤드셋\t크롬\tchrome.exe\t-\t80\t0\t1\n"); r.dot("크롬 음소거", "mute", "크롬"); CHECK(r.t.status == Status::Failed && has(r.said(), "일부만")); }
+    { Rig r("소리\t스피커\t크롬\tchrome.exe\t-\t80\t0\t0\n"); r.dot("크롬 소리 줄여", "volume.down", "크롬"); SAME(r.said(), "크롬 소리를 70으로 줄였어. 지금은 소리를 내고 있지 않아."); }
+    { Rig r("소리\t스피커\t크롬\tchrome.exe\t-\t100\t1\t1\n"); r.dot("크롬 소리 키워", "volume.up", "크롬"); SAME(r.said(), "크롬 소리는 이미 100이야. 아직 음소거라 소리는 안 나."); }
+    // ---- 4. 스즈네의 목소리는 엣지의 소리가 아니다. 다른 앱 안의 웹 화면은 그 앱의 소리다 ----
+    for (const char* own : {"msedgewebview2.exe\tsuzune.exe", "msedge.exe\tsuzune.exe", "msedgewebview2.exe\t-"}) for (const char* in : {"엣지 소리 줄여", "마이크로소프트 엣지 소리 줄여", "브라우저 소리 줄여", "유튜브 소리만 줄여"}) {
+        Rig r(std::string("소리\t스피커\tMicrosoft Edge WebView2\t") + own + "\t90\t0\t1\n"); r.dot(in, "volume.down", ""); if (r.t.status != Status::Failed || !r.left().empty()) { std::printf("목소리: %s %s\n", own, in); ++failures; }
+    }
+    { Rig r(std::string(kHome) + "소리\t스피커\tMicrosoft Edge\tmsedge.exe\t-\t70\t0\t1\n"); r.dot("엣지 소리 줄여", "volume.down", "엣지 > Microsoft Edge"); SAME(r.left(), "소리 스피커 msedge.exe 70→60"); }
+    { Rig r("소리\t스피커\t-\tmsedgewebview2.exe\tGanada.exe\t70\t0\t1\n소리\t스피커\tMicrosoft Edge\tmsedge.exe\t-\t70\t0\t1\n"); r.dot("ganada 소리 줄여", "volume.down", "ganada"); SAME(r.left(), "소리 스피커 msedgewebview2.exe 70→60"); }
+    // ---- 5. 사이트의 소리는 브라우저 전체가 바뀐다고 알리고 묻는다. 브라우저를 말하면 바로 한다 ----
+    for (const char* w : {"", "유튜브", "유튜브 > YouTube"}) { Rig r(kHome); r.chat("유튜브 소리만 줄여 줘", "volume.down", w); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 1); CHECK(has(r.said(), "유튜브 소리만 따로 바꿀 수는 없어. 크롬 전체 소리가 바뀌어.")); SAME(r.left(), ""); r.t = r.book.approve(r.t.id, 0); SAME(r.left(), "소리 스피커 chrome.exe 80→70"); SAME(r.said(), "크롬 소리를 70으로 줄였어."); }
+    { Rig r(std::string(kHome) + "소리\t스피커\t웨일\twhale.exe\t-\t70\t0\t1\n"); r.dot("유튜브 소리만 꺼", "mute"); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 2); r.dot("브라우저 소리 꺼", "mute"); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 2); SAME(r.left(), ""); }
+    // ---- 6. 재생: 멈춰는 멈춤만, 틀어는 재생만 ----
+    for (const char* act : {"media.toggle", "media.pause", "media.play"}) for (const char* w : {"", "스포티파이", "스포티파이 > Spotify"}) {
+        Rig r(kHome); r.chat("스포티파이 멈춰", act, w); SAME(r.said(), "스포티파이를 멈췄어."); SAME(r.left(), "재생 spotify.exe 멈춤"); r.chat("스포티파이 멈춰", act, w); SAME(r.said(), "스포티파이는 이미 멈춰 있어."); SAME(r.left(), "재생 spotify.exe 멈춤");
+        r.chat("스포티파이 다시 틀어 줘", act, w); SAME(r.said(), "스포티파이를 재생했어."); SAME(r.left(), ""); r.chat("스포티파이 틀어 줘", act, w); SAME(r.said(), "스포티파이는 이미 재생 중이야."); SAME(r.left(), "");
+    }
+    { Rig r(kHome); r.chat("노래 멈춰 줘", "media.toggle"); SAME(r.said(), "멈췄어."); SAME(r.left(), "재생 chrome 멈춤"); r.dot("멈춰", "media.toggle"); SAME(r.said(), "이미 멈춰 있어."); r.dot("재생", "media.toggle"); SAME(r.said(), "재생했어."); }  // 앱을 말하지 않으면 Windows가 고른 것
+    { Rig r(kHome); r.dot("노래 멈추고 유튜브 틀어", "media.pause"); SAME(r.left(), "재생 chrome 멈춤"); Rig q(kHome); q.dot("노래 멈추고 영상 틀어", "media.toggle"); CHECK(q.t.status == Status::Rejected); SAME(q.left(), ""); }
+    { Rig r(kHome); r.chat("슬랙 멈춰 줘", "media.pause", ""); CHECK(has(r.said(), "지금 재생을 다룰 수 있는 앱 중에 슬랙이 없어.")); SAME(r.left(), ""); }
+    { Rig r(kHome); r.dot("가나다 플레이어 멈춰", "media.pause", "가나다 플레이어"); CHECK(r.t.status == Status::Failed); SAME(r.left(), ""); }
+    { Rig r(kHome); r.chat("스포티파이 다음 곡 틀어 줘", "media.next", ""); SAME(r.said(), "스포티파이를 다음 곡으로 넘겼어."); SAME(r.left(), "재생 spotify.exe 다음 곡"); }
+    { Rig r(kHome); r.dot("유튜브 멈춰", "media.pause", "유튜브"); SAME(r.said(), "크롬을 멈췄어."); SAME(r.left(), "재생 chrome 멈춤"); }
+    { Rig r("재생\t크롬\tChrome\t재생\t10\t0\t100\t1\t0\n재생\t크롬\tChrome\t재생\t50\t0\t100\t1\t1\n재생\t크롬\tChrome\t멈춤\t50\t0\t100\t1\t0\n"); r.dot("크롬 멈춰", "media.pause", "크롬"); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 2); SAME(r.left(), ""); }
+    { Rig r("재생\t크롬\tChrome\t재생\t10\t0\t100\t1\t1\t안 바뀜\n"); r.dot("크롬 멈춰", "media.pause", "크롬"); CHECK(r.t.status == Status::Failed && !has(r.said(), "크롬을 멈췄어") && has(r.said(), "확인하지 못했어")); }
+    // ---- 7. 앞뒤로 옮기기 ----
+    for (const char* act : {"media.seek", "media.prev"}) { Rig r(kHome); r.chat("30초 뒤로", act, std::string(act) == "media.seek" ? "-30" : ""); SAME(r.said(), "30초 되감았어."); SAME(r.left(), "재생 chrome 600→570초"); }
+    { Rig r(kHome); r.chat("스포티파이 1분 30초 앞으로 건너뛰어 줘", "media.seek", "스포티파이 > +30"); SAME(r.said(), "스포티파이를 1분 30초 앞으로 옮겼어."); SAME(r.left(), "재생 spotify.exe 120→210초"); }  // 적은 지 20초 지난 자리
+    { Rig r(kHome); r.dot("30초 뒤로", "media.seek", "+30"); SAME(r.left(), "재생 chrome 600→570초"); }          // 방향은 사용자의 말을 따른다
+    { Rig r("재생\t크롬\tChrome\t멈춤\t12\t50\t100\t1\t1\n"); r.dot("30초 뒤로", "media.seek", "-30"); SAME(r.said(), "처음까지 되감았어."); SAME(r.left(), "재생 chrome 12→0초"); r.dot("30초 뒤로", "media.seek", "-30"); SAME(r.said(), "이미 처음이야."); }
+    { Rig r("재생\t크롬\tChrome\t멈춤\t90\t0\t100\t1\t1\n"); r.dot("30초 앞으로", "media.seek", "+30"); SAME(r.said(), "끝까지 옮겼어."); SAME(r.left(), "재생 chrome 90→100초"); }
+    for (const char* no : {"재생\t크롬\tChrome\t재생\t90\t0\t100\t0\t1\n", "재생\t크롬\tChrome\t재생\t90\t0\t0\t1\t1\n"}) { Rig r(no); r.dot("크롬 10초 앞으로", "media.seek", "크롬 > +10"); CHECK(has(r.said(), "크롬은 앞뒤로 옮기는 걸 안 받아 줘.")); SAME(r.left(), ""); }
+    { Rig r("재생\t크롬\tChrome\t재생\t50\t0\t100\t1\t1\t안 바뀜\n"); r.dot("5초 앞으로", "media.seek", "+5"); CHECK(r.t.status == Status::Failed && has(r.said(), "확인하지 못했어")); }  // 저절로 흐른 5초를 옮긴 것으로 보지 않는다
+    for (const char* in : {"30초 뒤에 알려 줘", "조금 뒤로 가 줘", "영상 뒤로 가기 싫다", "30초 뒤로 가지 마"}) { Rig r(kHome); r.dot(in, "media.seek", "-30"); CHECK(r.t.status == Status::Pending); SAME(r.left(), ""); }
+    CHECK(pc::seekOf("삼십 초 뒤로") == -30 && pc::seekOf("이십오 초 앞으로") == 25 && pc::seekOf("한 분 뒤로") == -60 && pc::seekOf("1분 반 앞으로") == 90 && pc::seekOf("10초 되감아") == -10 && pc::seekOf("30초 뒤에 알려 줘") == 0 && pc::seekOf("창 앞으로") == 0);
+    // ---- 8. Windows 설정 화면: 표에 있는 것만 ----
+    CHECK(pc::kSettings().size() == 16); { std::set<std::string> u; for (const pc::Setting& s : pc::kSettings()) { u.insert(s.uri); CHECK(std::string(s.uri).rfind("ms-settings:", 0) == 0 && pc::settingOf(s.name) == &s); } CHECK(u.size() == 16); }
+    for (const pc::Setting& s : pc::kSettings()) { Rig r(kHome); r.chat(std::string(s.name) + " 설정 열어 줘", "settings.open", s.name); SAME(r.said(), std::string(s.name) + " 설정을 열었어."); SAME(r.fake->log(), std::string("설정 열기 ") + s.uri); }
+    { Rig r(kHome); r.chat("윈도우 업데이트 화면 열어 줘", "settings.open", "Windows 업데이트"); CHECK(r.t.status == Status::Succeeded); r.dot("블루투스 설정 열어", "launch", "블루투스 설정 > Bluetooth settings"); CHECK(has(r.fake->log(), "ms-settings:bluetooth") && r.menu->ran.empty()); }
+    { Rig r(kHome); r.chat("설정 열어 줘", "settings.open", "설정"); CHECK(r.t.action == Action::Launch && r.menu->ran.size() == 1); }
+    for (const bool dot : {false, true}) { Rig r("설정 창\t안 열림\n"); dot ? r.dot("소리 설정 열어", "settings.open", "소리") : r.chat("소리 설정 열어", "settings.open", "소리"); CHECK(r.t.status == Status::Failed && !has(r.t.why, "앞에 온 것을 확인했어")); SAME(r.said(), "소리 설정을 열라고 했어. 설정 창이 앞에 왔는지는 확인하지 못했어."); SAME(r.fake->log(), "설정 열기 ms-settings:sound"); }  // 화면이 잠겨 있으면 주소는 열려도 창은 앞에 오지 않는다: 열었다고 하지 않는다
+    for (const char* bad : {"개인 정보", "ms-settings:bluetooth", "ms-settings:privacy", "블루투스&x", "계정", "", "steam://run/101"}) { Rig r(kHome); r.dot(std::string(bad) + " 설정 열어", "settings.open", bad); CHECK(r.t.status != Status::Succeeded && r.t.status != Status::Pending); SAME(r.fake->log(), ""); }
+    { Rig r(kHome); r.chat("오늘 블루투스 얘기를 했어", "settings.open", "블루투스"); CHECK(r.t.status == Status::Pending); r.chat("블루투스 설정 열지 마", "settings.open", "블루투스"); CHECK(r.t.status == Status::Pending); SAME(r.fake->log(), ""); }
+    // ---- 9. 스팀 게임: 설치 목록에 있는 것만 ----
+    { Rig r(kHome); r.chat("스팀에서 별빛 항해 켜 줘", "steam.play", "별빛 항해"); SAME(r.said(), "별빛 항해 켰어."); SAME(r.fake->log(), "스팀 켜기 101"); r.chat("스팀에서 별빛 항해 켜 줘", "steam.play", "별빛 항해"); SAME(r.said(), "별빛 항해는 이미 켜져 있어."); SAME(r.fake->log(), "스팀 켜기 101"); }
+    { Rig r(kHome); r.chat("스팀에서 문가든 실행해 줘", "launch", "문가든 > Moon Garden"); SAME(r.said(), "Moon Garden 켰어."); CHECK(r.menu->ran.empty()); }
+    { Rig r(kHome); r.dot("스팀에서 별빛 항해 2 켜", "steam.play", "별빛 항해 2"); SAME(r.said(), "스팀에 켜 달라고 했어. 켜졌는지는 확인하지 못했어."); CHECK(r.t.status == Status::Failed && r.fake->clock() >= 30); }
+    { Rig r(kHome); r.dot("스팀에서 별빛 켜", "steam.play", "별빛"); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 2); Rig q(kHome); q.dot("스팀에서 가든 켜", "steam.play", "가든 > Garden"); CHECK(q.t.status == Status::Pending && q.t.choices.size() == 1); SAME(r.fake->log() + q.fake->log(), ""); }
+    { Rig r("스팀\t7\t쌍둥이\t1\n스팀\t8\t쌍둥이\t1\n"); r.dot("스팀에서 쌍둥이 켜", "steam.play", "쌍둥이"); CHECK(r.t.status == Status::Pending && r.t.choices.size() == 2 && r.t.choices[0].label != r.t.choices[1].label); r.t = r.book.approve(r.t.id, 1); SAME(r.fake->log(), "스팀 켜기 8"); }
+    for (const char* bad : {"없는 모험", "104", "101", "steam://rungameid/101", "steam://install/104", "rungameid/101"}) { Rig r(kHome); r.dot(std::string("스팀에서 ") + bad + " 켜", "steam.play", bad); CHECK(r.t.status == Status::Failed && has(r.said(), "설치된 스팀 게임 중에")); SAME(r.fake->log(), ""); }
+    { Rig r("설정 창\t열림\n"); r.dot("스팀에서 별빛 항해 켜", "steam.play", "별빛 항해"); CHECK(r.t.status == Status::Failed && has(r.said(), "스팀을 찾지 못했어")); SAME(r.fake->log(), ""); }
+    { Rig r(kHome); r.chat("스팀 켜 줘", "launch", "스팀 > Steam"); CHECK(r.menu->ran.size() == 1 && r.t.action == Action::Launch); SAME(r.fake->log(), ""); }
+    { auto fake = std::make_shared<appdesk::Fake>(); fake->load(kHome); appctl::Executor x(nullptr, fake); CHECK(x.run(Action::SteamPlay, {"x", "steam:104", "", 0, 0}).fail != Failure::None && x.run(Action::SteamPlay, {"x", "101", "", 0, 0}).fail != Failure::None && x.run(Action::SettingsOpen, {"x", "ms-settings:bluetooth", "", 0, 0}).fail != Failure::None && x.run(Action::SettingsOpen, {"x", "setting:개인 정보", "", 0, 0}).fail != Failure::None); SAME(fake->log(), ""); }
+    // ---- 10. 밖에서 적은 다른 프로그램 주소는 어느 동작으로도 열리지 않는다 ----
+    for (const char* u : {"steam://rungameid/101", "steam://run/101", "STEAM://install/104", "ms-settings:bluetooth", "ms-settings:privacy-webcam", "MS-Settings:display", " ms-settings:sound", "steam:101", "https:ms-settings:sound"}) for (const char* act : {"open.url", "launch", "settings.open", "steam.play", "focus"}) for (const bool dot : {false, true}) {
+        Rig r(kHome); const std::string in = std::string(u) + " 열어 줘"; dot ? r.dot(in, act, u) : r.chat(in, act, u);
+        if (r.t.status == Status::Pending) r.t = r.book.approve(r.t.id, 0);
+        if (r.t.status == Status::Succeeded || !r.fake->log().empty() || !r.menu->ran.empty()) { std::printf("밖에서 적은 주소: %s %s\n", act, u); ++failures; }
+    }
+    {   // 스팀이 디스크에 적어 둔 목록(지어낸 파일)
+        namespace fs = std::filesystem; const fs::path root = fs::temp_directory_path() / (L"suzune-steam-" + std::to_wstring(GetCurrentProcessId())), more = root / L"다른 드라이브"; std::error_code ec;
+        const auto put = [](const fs::path& p, const std::string& s) { std::error_code e; fs::create_directories(p.parent_path(), e); std::ofstream(p, std::ios::binary) << s; };
+        const auto game = [&](const fs::path& at, const std::string& id, const std::string& name, const std::string& flags, const std::string& dir) { put(at / "steamapps" / ("appmanifest_" + id + ".acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"" + id + "\"\n\t\"name\"\t\t\"" + name + "\"\n\t\"StateFlags\"\t\t\"" + flags + "\"\n\t\"installdir\"\t\t\"" + dir + "\"\n\t\"UserConfig\"\n\t{\n\t\t\"language\"\t\t\"koreana\"\n\t}\n}\n"); };
+        std::vector<steamlib::Game> v; CHECK(!steamlib::installed(root, v)); put(root / "steam.exe", ""); CHECK(steamlib::installed(root, v) && v.empty());
+        std::string path = more.u8string(), twice; for (const char c : path) { twice += c; if (c == '\\') twice += c; }
+        put(root / "steamapps" / "libraryfolders.vdf", "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\nowhere\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"" + twice + "\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"202\"\t\t\"1\"\n\t\t}\n\t}\n}\n");
+        game(root, "201", "별빛 항해", "4", "Star"); game(more, "202", "달 \\\"정원\\\"", "6", "Moon"); game(root, "203", "받는 중", "1026", "Half"); game(root, "228980", "Steamworks Common Redistributables", "4", "Shared"); game(root, "205", "깨진 폴더 이름", "4", "\xFF\xFE"); game(root, "206", "다른 자리", "4", "C:\\\\Windows"); game(root, "20x", "틀린 번호", "4", "X"); game(root, "204", "밖으로", "4", "..\\\\..\\\\x"); put(root / "steamapps" / "appmanifest_9.acf", "깨진 글 \"appid"); put(root / "steamapps" / "memo.txt", "x");
+        CHECK(steamlib::installed(root, v) && v.size() == 2); if (v.size() == 2) { SAME(v[0].id + v[0].name, "201별빛 항해"); SAME(v[1].id + v[1].name, "202달 \"정원\""); CHECK(v[1].dir == more / "steamapps" / "common" / "Moon"); }
+        fs::remove_all(root, ec);
+    }
+    // ---- 10-2. 한 겹이 뚫려도 다른 겹이 막는다 ----
+    { Rig r(kHome); const pc::Done d = appdesk::wrap(r.menu, r.fake)->run(Action::Mute, {"x", "sound:suzune", "x", 0, 0}); CHECK(d.fail == Failure::NoTarget); SAME(r.fake->log(), ""); }  // 목소리를 바로 가리켜도 바꾸지 않는다
+    { Rig r("재생\t크롬\tChrome\t재생\t90\t0\t100\t0\t1\n"); r.dot("크롬 10초 앞으로", "media.seek", "크롬 > +10"); SAME(r.fake->log(), ""); }  // 안 받는 앱에는 시키지도 않는다
+    for (const char* act : {"media.next", "media.prev"}) { Rig r("재생\t크롬\tChrome\t재생\t10\t0\t100\t1\t1\t안 바뀜\n"); r.dot(std::string(act) == "media.next" ? "다음 곡" : "이전 곡", act); CHECK(r.t.status == Status::Failed && has(r.said(), "곡이 바뀌지 않았어")); }
+    for (const char* w : {"", "디스코드", "스포티파이"}) for (const bool dot : {false, true}) { Rig r(kHome); const char* in = "디스코드 소리 줄이고 크롬 소리 줄여 줘"; dot ? r.dot(in, "volume.down", w) : r.chat(in, "volume.down", w); CHECK(!has(r.fake->log(), "전체") && !has(r.fake->log(), "spotify")); if (!*w) { CHECK(r.t.status == Status::Rejected); SAME(r.fake->log(), ""); } }
+    for (const char* w : {"디스코드", "디스코드 > Discord", "스즈네"}) for (const bool dot : {false, true}) { Rig r(kHome); dot ? r.dot("크롬 소리 줄여 줘", "volume.down", w) : r.chat("크롬 소리 줄여 줘", "volume.down", w); SAME(r.left(), "소리 스피커 chrome.exe 80→70"); }  // 모델이 다른 앱을 적어도 말한 앱만
+    {   // 다른 프로그램이 바로 되돌려 놓은 것: 달라지기는 했지만 시킨 값이 아니다
+        struct Drift : appdesk::Fake { bool setVolume(const appctl::Voice& x, int n) override { return Fake::setVolume(x, n + 7); } };
+        auto fake = std::make_shared<Drift>(); CHECK(fake->load(kHome).empty()); pc::TaskBook b; b.use(appdesk::wrap(nullptr, fake)); const pc::Task t = b.propose("volume.set", "디스코드 > Discord > 20", "디스코드 소리 20으로", false, false, true); CHECK(t.status == Status::Failed && has(say::result(t), "시킨 값이 아니야"));
+    }
+    // ---- 10-3. 모델이 잘못 적거나 빠뜨려도 말하지 않은 앱을 다루지 않는다 ----
+    for (const bool dot : {false, true}) {
+        const auto go = [dot](Rig& r, const char* in, const char* a, const char* w) { dot ? r.dot(in, a, w) : r.chat(in, a, w); };
+        { Rig r(kHome); go(r, "유튜브 소리만 줄여 줘", "volume.down", "유튜브 > Google Chrome"); CHECK(r.t.status == Status::Pending && has(r.said(), "유튜브 소리만 따로 바꿀 수는 없어")); SAME(r.fake->log(), ""); }
+        { Rig r(kHome); go(r, "멜론 멈춰 줘", "media.pause", "멜론 > Spotify"); CHECK(r.t.status == Status::Failed); SAME(r.fake->log(), ""); }
+        { Rig r(kHome); go(r, "가나다 플레이어 소리만 줄여 줘", "volume.down", ""); CHECK(has(r.said(), "지금 소리를 내는 앱 중에 가나다 플레이어가 없어")); SAME(r.fake->log(), ""); }
+        { Rig r(kHome); go(r, "가나다 플레이어 소리 줄여 줘", "volume.down", ""); CHECK(has(r.said(), "지금 소리를 내는 앱 중에 가나다 플레이어가 없어")); SAME(r.fake->log(), ""); }
+        for (const char* in : {"라마바 뷰어 소리만 줄여 줘", "OBS 소리만 줄여 줘", "OBS 소리 줄여 줘", "톡 소리만 줄여 줘"}) { Rig r(kHome); go(r, in, "volume.down", ""); if (r.t.status == Status::Succeeded || !r.fake->log().empty()) { std::printf("전체가 바뀜: %s → %s\n", in, r.said().c_str()); ++failures; } }
+        for (const char* a : {"media.pause", "media.toggle"}) for (const char* in : {"라마바 멈춰 줘", "라마바에서 나오는 거 멈춰 줘", "라마바 노래 멈춰 줘"}) { Rig r(kHome); go(r, in, a, ""); CHECK(r.t.status == Status::Pending && has(r.said(), "라마바 앱은 찾지 못했어. 지금 재생 중인 것에 하게 돼.")); SAME(r.fake->log(), ""); }
+        { Rig r(kHome); go(r, "라마바 다음 곡", "media.next", ""); CHECK(r.t.status == Status::Pending); SAME(r.fake->log(), ""); go(r, "라마바 30초 뒤로", "media.seek", "-30"); CHECK(r.t.status == Status::Pending); SAME(r.fake->log(), ""); }
+        for (const char* in : {"시끄러운 노래 멈춰 줘", "당장 멈춰 줘", "듣기 싫어 멈춰 줘", "지금 나오는 노래 좀 멈춰 줘", "신나는 음악 멈춰 줘"}) { Rig r(kHome); go(r, in, "media.pause", ""); SAME(r.fake->log(), "재생 chrome 멈춤"); }
+        { Rig r(kHome); go(r, "삼십 초 뒤로 돌려 줘", "media.seek", "-30"); SAME(r.fake->log(), "재생 chrome 옮기기 570초"); }
+        { Rig r(kHome); go(r, "스포티파이 재생/일시정지 눌러 줘", "media.toggle", "스포티파이 > Spotify"); SAME(r.fake->log(), "재생 spotify.exe 멈춤"); }
+        { Rig r(kHome); go(r, "디스코드는 그대로 두고 크롬 소리 줄여 줘", "volume.down", "디스코드"); SAME(r.fake->log(), "소리 스피커 chrome.exe 볼륨 70"); }
+        for (const char* w : {"디스코드", ""}) for (const char* in : {"디스코드 빼고 소리 꺼 줘", "디스코드 말고 다 음소거해 줘", "디스코드는 그대로 두고 소리 꺼 줘"}) { Rig r(kHome); go(r, in, "mute", w); if (r.t.status == Status::Succeeded || !r.fake->log().empty()) { std::printf("빼 달라는 앱: %s [%s] → %s / %s\n", in, w, r.said().c_str(), r.fake->log().c_str()); ++failures; } }
+        { Rig r(kHome); go(r, "이거 말고 다음 곡 틀어 줘", "media.next", ""); SAME(r.fake->log(), "재생 chrome 다음 곡"); }
+        { Rig r("재생\t크롬\tChrome\t재생\t97\t0\t100\t1\t1\t안 바뀜\n"); go(r, "30초 앞으로", "media.seek", "+30"); CHECK(r.t.status == Status::Failed && has(r.said(), "확인하지 못했어")); }  // 저절로 끝에 닿은 것
+        { Rig r("소리\t스피커\t크롬\tchrome.exe\t-\t50\t0\t1\t안 바뀜\n"); go(r, "크롬 소리 1 올려 줘", "volume.up", "크롬 > 1"); CHECK(r.t.status == Status::Failed && has(r.said(), "그대로야")); }
+    }
+    SAME(pc::pastWhen("디스코드 꺼지면 노래 멈춰"), "노래 멈춰"); SAME(pc::pastWhen("10분 뒤에 크롬 멈춰"), "크롬 멈춰"); SAME(pc::pastWhen("노래 멈춰"), "노래 멈춰");
+    // ---- 11. 앱을 다루는 실행기가 없으면 전과 같다 ----
+    { pc::TaskBook b; auto dev = std::make_shared<sysctl::Devices>(); b.use(std::make_shared<sysctl::SysExecutor>(nullptr, dev)); CHECK(has(b.propose("mute", "", "크롬 소리 꺼 줘", false).why, "앱 하나의 소리만 바꾸는 건 아직 못 해")); CHECK(b.propose("media.pause", "", "멈춰", false).status == Status::Rejected); }
+
+    if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
+    std::printf("appctl_tests ok\n");
+    return 0;
+}

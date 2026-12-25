@@ -1,7 +1,9 @@
 // 기다렸다가 이어서 하기(Issue #142 §4-1, A3-02). 조건 판정은 흉내 낸 폴더·프로세스·배터리·시계로만 본다. 실제 다운로드 폴더, 모델, 창, 소리 없음. 파일 이름은 모두 지어낸 것이다.
+#include <array>
 #include <cstdio>
 #include <map>
 #include "../src/commands.hpp"
+#include "../src/appdesk.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL wait_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -352,6 +354,14 @@ int main() {
         CHECK(pc.desk->ran.size() == 1 && has(pc.desk->ran[0], "volume.set"));
         CHECK(pc.tick(15000, true).lines.empty());
         CHECK(has(all(pc.tick(20000, false)), "미뤄 둔 일") && pc.desk->ran.size() == 2 && pc.desk->ran[1] == "open.file D:\\받은 파일\\c.zip");
+    }
+    {  // 앱별 재생이 되는 실행기(#144 v18 §6-2): 때를 말한 앱이 아니라 할 일의 앱을 멈춘다
+        for (const auto& c : std::vector<std::array<const char*, 3>>{{"크롬 꺼지면 노래 멈춰", "", "재생 spotify.exe 멈춤"}, {"다운로드 끝나면 크롬 멈춰", "크롬", "재생 chrome 멈춤"}, {"크롬 꺼지면 소리 줄여", "", "전체 볼륨 40"}}) {
+            Pc pc; auto fake = std::make_shared<appdesk::Fake>(); CHECK(fake->load("재생\tSpotify\tSpotify.exe\t재생\t100\t0\t300\t1\t1\n재생\tGoogle Chrome\tChrome\t재생\t600\t0\t1200\t1\t0\n소리\t스피커\tGoogle Chrome\tchrome.exe\t-\t80\t0\t1\n").empty());
+            pc.ctx.tasks.use(appdesk::wrap(nullptr, fake)); const bool sound = std::string(c[2]).rfind("전체", 0) == 0;
+            const std::string line = waitStep(pc.ctx, {sound ? "volume.down" : "media.pause", c[1]}, "", c[0]);
+            CHECK(line.rfind("✗", 0) != 0 && fake->log() == c[2]);
+        }
     }
     {  // 재생 멈춤: 재생 중일 때만 누른다
         Pc pc; pc.f->pct = 50;
