@@ -18,12 +18,12 @@ else (() => {
   window.fetch = async function (url, options) {
     if (url !== "/api/chat") return real.apply(this, arguments);
     const turn = { sent: performance.now(), sounds: [], chars: 0 }; turns.push(turn);
-    const response = await real.apply(this, arguments);
+    const response = await real.apply(this, arguments).catch((e) => { turn.done = true; throw e; });
     (async () => {
       const reader = response.clone().body.getReader(), text = new TextDecoder(); let all = "";
       for (;;) { const { done, value } = await reader.read(); if (value && turn.shown === undefined) turn.shown = performance.now(); if (done) break; all += text.decode(value, { stream: true }); }
       const last = JSON.parse(all.trim().split("\n").pop()); if (last.ok && !last.system) turn.chars = (last.reply || "").replace(/\s/g, "").length;
-    })().catch(() => {});
+    })().catch(() => {}).finally(() => { turn.done = true; });
     return response;
   };
   AudioContext.prototype.createBufferSource = function () {
@@ -34,7 +34,7 @@ else (() => {
   window.suzuneTimes = () => { const s = summarize(turns); console.table(s.rows); return s; };
   window.suzuneAsk = async (list) => {
     const input = document.getElementById("message-input"), dub = document.getElementById("dub"), rest = (ms) => new Promise((r) => setTimeout(r, ms));
-    for (const text of list) { input.value = text; document.getElementById("chat-form").requestSubmit(); for (let quiet = 0; quiet < 15;) { await rest(100); quiet = input.disabled || !dub.hidden || !turns.at(-1)?.chars ? 0 : quiet + 1; } }
+    for (const text of list) { input.value = text; document.getElementById("chat-form").requestSubmit(); for (let quiet = 0; quiet < 15;) { await rest(100); quiet = input.disabled || !dub.hidden || !turns.at(-1)?.done ? 0 : quiet + 1; } }
     return window.suzuneTimes();
   };
 })();
