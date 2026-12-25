@@ -1,4 +1,5 @@
 // 설치된 앱 하나의 소리·재생, 설정 화면, 스팀 게임(Issue #144 v18 §6). 가짜 PC만 쓴다: 이 PC의 소리·재생·창·스팀을 읽거나 바꾸지 않는다. 앱과 게임 이름은 지어낸 것이거나 흔한 이름이다.
+#include <windows.h>  // 제품(main.cpp)처럼 맨 먼저. windows.h 의 매크로(near, far, small)가 우리 이름을 지우면 여기서 드러난다
 #include <array>
 #include <cstdio>
 #include "../src/appdesk.hpp"

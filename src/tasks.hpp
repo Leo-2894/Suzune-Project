@@ -1576,10 +1576,10 @@ inline bool settingByUse(const Setting& r, const std::string& input) {
 }
 
 // 소리 말이나 재생 말의 바로 앞에 있는 이름들(#144 v18 §6-1). 이름에 소리 말이나 문장 부호가 들어서 soundParts 와 appNear 가 놓친 앱을 찾는 마지막 확인이다. 이름이 그 자리에 통째로 있을 때만 보므로 "빗소리 줄여 줘", "야! 소리 꺼 줘"는 그대로다
-// near: 이 PC의 앱이면 그 앱의 이름, 아니면 빈 글. 한 자리에서 긴 이름부터 하나만 고른다
+// appNamed: 이 PC의 앱이면 그 앱의 이름, 아니면 빈 글. 한 자리에서 긴 이름부터 하나만 고른다
 // aside: 그 앱의 소리에는 다른 일을 시켰고 이번 일은 어디에 하라는지 말하지 않았다("○○ 소리 켜 놓고 시끄러워 줄여 줘")
 struct NamedAt { std::string said, app; bool aside = false; };
-inline std::vector<NamedAt> namesBefore(Action a, const std::string& input, const std::string& value, const std::function<std::string(const std::string&)>& near) {
+inline std::vector<NamedAt> namesBefore(Action a, const std::string& input, const std::string& value, const std::function<std::string(const std::string&)>& appNamed) {
     std::vector<std::string> v; { std::istringstream ss(lowerAscii(input)); for (std::string x; ss >> x;) if (!bareName(x).empty()) v.push_back(x); }  // "가나 & 다라"의 "&"는 낱말로 세지 않는다
     const bool sound = soundAction(a); using List = std::vector<std::string>;
     static const List stop = {"멈", "정지", "중지", "중단", "끊", "일시", "꺼", "끄", "끌", "그만", "스톱", "stop", "pause"}, start = {"재생", "틀", "켜", "이어", "play"};
@@ -1642,7 +1642,7 @@ inline std::vector<NamedAt> namesBefore(Action a, const std::string& input, cons
                 for (const std::string& said : std::set<std::string>{head + w[e - 1], head + cut(w[e - 1])}) {
                     const std::string b = bareName(said); if (!hit.app.empty() || !bareLong(b) || usual(b)) continue;
                     if (const std::string turn = a == Action::MediaNext ? "다음" : a == Action::MediaPrev ? "이전" : ""; !turn.empty() && b == turn && (c.at >= v.size() || v[c.at].rfind(turn, 0) != 0)) continue;  // "다음 곡"의 "다음"은 시킨 일이다
-                    hit = {said, near(said), false};
+                    hit = {said, appNamed(said), false};
                 }
             }
             if (!hit.app.empty()) { hit.aside = c.aside; out.push_back(hit); break; }
