@@ -29,42 +29,24 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: 빌드와 창 없는 시험
+      - name: 빌드
         shell: cmd
-        run: .\build.cmd -LE window
-      # 앱 실행·창 전면화 시험(Issue #121 PC-06)의 Electron 앱: 이 CI 안에서만 설치하고 시작 메뉴에 바로 가기를 둔다.
-      - name: 시험용 Electron 앱 설치 (CI 안에서만)
+        run: .\build.cmd -N
+      - name: 분이 바뀌지 않을 때
         if: success() || failure()
         shell: pwsh
         run: |
-          $d = Join-Path $env:RUNNER_TEMP 'electron-app'
-          New-Item -ItemType Directory -Force $d | Out-Null
-          npm install --prefix $d --no-save --no-audit --no-fund electron@33.2.1
-          $exe = Join-Path $d 'node_modules\electron\dist\electron.exe'
-          if (-not (Test-Path $exe)) { throw 'electron.exe 없음' }
-          $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
-          $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Suzune Electron Test.lnk'))
-          $link.TargetPath = $exe
-          $link.Save()
-          'SUZUNE_PC_ELECTRON=Suzune Electron Test' >> $env:GITHUB_ENV
-      # 암호 칸 시험(Issue #126 범위 0-1)의 VS Code: 공식 압축본을 이 CI 안에서만 받아 풀고, 받은 파일의 해시를 로그에 남긴다. Edge 는 이미지에 있다.
-      - name: 시험용 VS Code 받기 (CI 안에서만)
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots\same" | Out-Null
+          $env:SUZUNE_SHOTS = "$env:RUNNER_TEMP\shots\same"; .\build\fm_clear_live_tests.exe same
+      - name: 분이 바뀔 때
         if: success() || failure()
         shell: pwsh
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'vscode.zip'
-          Invoke-WebRequest -Uri 'https://update.code.visualstudio.com/latest/win32-x64-archive/stable' -OutFile $zip
-          "vscode.zip SHA256 $((Get-FileHash $zip -Algorithm SHA256).Hash)"
-          $d = Join-Path $env:RUNNER_TEMP 'vscode'
-          tar -xf $zip -C (New-Item -ItemType Directory -Force $d).FullName
-          $exe = Join-Path $d 'Code.exe'
-          if (-not (Test-Path $exe)) { throw 'Code.exe 없음' }
-          "SUZUNE_PC_VSCODE=$exe" >> $env:GITHUB_ENV
-      - name: 실제 창을 만드는 시험 (window)
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots\flip" | Out-Null
+          $env:SUZUNE_SHOTS = "$env:RUNNER_TEMP\shots\flip"; .\build\fm_clear_live_tests.exe flip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success() || failure()
-        shell: cmd
-        env:
-          SUZUNE_PC_REQUIRE: win32,uwp,browser,electron
-          SUZUNE_PC_SECRET: edge,vscode
-          SUZUNE_PC_SOURCE: close
-        run: ctest --test-dir build -L window --output-on-failure -V  # -V: 통과해도 [secret:]·[source] 줄을 남긴다(읽은 글은 찍지 않고 글자 수·판정만 찍는다)
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 14

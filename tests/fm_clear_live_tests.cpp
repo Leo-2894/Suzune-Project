@@ -60,7 +60,10 @@ static void type(const wchar_t* text) {
     keys({VK_RETURN});
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const std::string mode = argc > 1 ? argv[1] : "";  // 재현용: flip 이면 첫 화면을 찍은 뒤 분이 바뀌기를, same 이면 분이 바뀐 뒤 첫 화면을 찍기를 기다린다
+    auto nextMinute = [] { SYSTEMTIME t; GetLocalTime(&t); const WORD m = t.wMinute; while (t.wMinute == m) { rest(100); GetLocalTime(&t); } rest(1000); };
+    auto stamp = [](const char* what) { SYSTEMTIME t; GetLocalTime(&t); std::printf("[proof] %s %02d:%02d:%02d\n", what, t.wHour, t.wMinute, t.wSecond); };
     setvbuf(stdout, nullptr, _IONBF, 0);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSEXW wc{}; wc.cbSize = sizeof wc; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(nullptr); wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); wc.lpszClassName = L"SuzuneClearTestBehind"; RegisterClassExW(&wc);
@@ -92,7 +95,8 @@ int main() {
         CHECK(eventually([&] { return GetRValue(pixel(200, -1)) < 60; }, 20000)); rest(2000);
         const UINT dpi = GetDpiForWindow(h);
         auto px = [&](int dip) { return MulDiv(dip, static_cast<int>(dpi), 96); };
-        const Shot normal = shoot(h, "normal-before");
+        if (mode == "same") { nextMinute(); press((GetSystemMetrics(SM_CXSCREEN)) / 2, 12); keys({VK_F5}); rest(5000); SetCursorPos(0, 0); rest(500); }
+        stamp("normal-before"); const Shot normal = shoot(h, "normal-before"); if (mode == "flip") nextMinute();
         const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE), exStyle = GetWindowLongPtrW(h, GWL_EXSTYLE);
         std::printf("[clear] 화면 %dx%d dpi %u, 원래 창 %dx%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), dpi, normal.w, normal.h);
 
@@ -160,9 +164,14 @@ int main() {
             size_t n = 0, all = 0; for (int y = px(10); y < a.h - px(10); ++y) for (int x = (std::max)(px(10), from); x < a.w - px(10); ++x, ++all) n += a.get(x, y) != b.get(x, y);
             return static_cast<double>(n) / all;
         };
-        paintBack(RGB(255, 255, 255)); rest(1000); const Shot offWhite = shoot(h, "normal-after-white");
+        stamp("normal-after"); paintBack(RGB(255, 255, 255)); rest(1000); const Shot offWhite = shoot(h, "normal-after-white");
         paintBack(RGB(0, 0, 0)); rest(1000); const Shot offBlack = shoot(h, "normal-after-black");
         std::printf("[clear] 끈 뒤: 흰 바탕과 검은 바탕의 차이 %.5f, 켜기 전과의 차이(대화가 없는 오른쪽 반) %.5f\n", differ(offWhite, offBlack, 0), differ(normal, offWhite, normal.w / 2));
+        if (normal.px.size() == offWhite.px.size()) {
+            size_t n = 0; int x0 = normal.w, y0 = normal.h, x1 = -1, y1 = -1;
+            for (int y = px(10); y < normal.h - px(10); ++y) for (int x = normal.w / 2; x < normal.w - px(10); ++x) if (normal.get(x, y) != offWhite.get(x, y)) { ++n; x0 = (std::min)(x0, x); x1 = (std::max)(x1, x); y0 = (std::min)(y0, y); y1 = (std::max)(y1, y); }
+            std::printf("[proof] 다른 점 %zu개, 자리 x %d~%d y %d~%d (창 %dx%d)\n", n, x0, x1, y0, y1, normal.w, normal.h);
+        }
         CHECK(differ(offWhite, offBlack, 0) < .001);  // 깜박이는 커서만 다를 수 있다
         CHECK(differ(normal, offWhite, normal.w / 2) == 0);
         PostMessageW(h, WM_APP + 60, 0, 0);  // shell::kQuitMessage
