@@ -152,6 +152,10 @@ target_compile_definitions(task_tests PRIVATE WEB_DIR="${CMAKE_SOURCE_DIR}/web")
 add_test(NAME task_tests COMMAND task_tests)
 set_tests_properties(task_tests PROPERTIES TIMEOUT 60)
 # 앱 실행·창 전면화(Issue #121 ②)의 이름 맞추기·관리자 권한 판정. 앱을 실행하거나 창을 바꾸지 않는다(시스템 실행 파일의 매니페스트만 읽는다).
+# 단추 하나 누르기와 글 읽기의 규칙(Issue #160 순서 0, 시제품). 창과 모델을 쓰지 않는다
+add_executable(press_tests tests/press_tests.cpp)
+target_link_libraries(press_tests PRIVATE normaliz user32)
+add_test(NAME press_tests COMMAND press_tests)
 add_executable(pcwin_tests tests/pcwin_tests.cpp)
 target_link_libraries(pcwin_tests PRIVATE ole32 shell32 user32 dwmapi userenv)
 add_test(NAME pcwin_tests COMMAND pcwin_tests)
@@ -176,6 +180,14 @@ add_test(NAME clip_live_tests COMMAND clip_live_tests)
 set_tests_properties(clip_live_tests PROPERTIES TIMEOUT 60)
 set_tests_properties(sysctl_tests PROPERTIES TIMEOUT 60)
 # 실제 앱 실행·창 전면화(Issue #121 PC-06). 시작 메뉴의 앱을 실제로 열고, 연 창만 닫는다. 시험 전부터 열려 있던 앱은 건드리지 않고 건너뛴다.
+# 단추 이름의 목록을 보이고 눌린 것을 세는 시험용 창과, 그 창·Windows에 든 앱으로 하는 실제 누르기 시험(Issue #160 순서 0, 시제품). 시험은 창이 뜨므로 CI에서만 돌린다
+add_executable(press_window WIN32 tools/press-window/main.cpp)
+target_link_libraries(press_window PRIVATE user32 gdi32 normaliz)
+add_executable(press_live_tests tests/press_live_tests.cpp)
+target_link_libraries(press_live_tests PRIVATE ole32 oleaut32 shell32 user32 dwmapi userenv advapi32 normaliz)
+add_dependencies(press_live_tests press_window)
+add_test(NAME press_live_tests COMMAND press_live_tests $<TARGET_FILE:press_window>)
+set_tests_properties(press_live_tests PROPERTIES TIMEOUT 300)
 add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
 target_link_libraries(pcwin_live_tests PRIVATE ole32 shell32 user32 dwmapi userenv advapi32 ws2_32)
 add_test(NAME pcwin_live_tests COMMAND pcwin_live_tests)
@@ -242,9 +254,9 @@ target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DI
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(press_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test press_tests press_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

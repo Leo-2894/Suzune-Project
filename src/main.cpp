@@ -28,6 +28,8 @@
 #include "placewin.hpp"
 #include "placeeval.hpp"
 #include "appeval.hpp"
+#include "presseval.hpp"
+#include "presswin.hpp"
 #include "clipboard.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
@@ -837,7 +839,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run" || a == "--app-eval-run" || a == "--state-eval-run" || a == "--name-ask-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run" || a == "--app-eval-run" || a == "--press-eval-run" || a == "--state-eval-run" || a == "--name-ask-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -990,6 +992,24 @@ static int run(int argc, char** argv) {
         return o && d.bad.empty() ? 0 : 1;
     };
     if (evalMode == "--app-eval-run" && evalExtra["budget"] == "0") return appEval(nullptr, [] { return 0; });  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
+    // 단추 하나 누르기와 글 읽기 재기(Issue #160 순서 0, 시제품). --eval-state 가 있으면 거짓 목록, 없으면 이 PC의 실제 창(앱 창이 뜨고 앞으로 나온다. 사용자가 허락한 시간에만). 부탁과 창의 글은 --eval-out 에만, 콘솔에는 숫자만
+    const auto pressEval = [&](presseval::Make make, std::function<int()> used) {
+        const auto slurpFile = [](const std::string& p) { std::ifstream i(std::filesystem::u8path(p), std::ios::binary); return std::string((std::istreambuf_iterator<char>(i)), {}); }; const auto no = [](const std::string& why) { std::printf("%s\n실제 호출 0회\n", why.c_str()); return 2; };
+        int budget = -1, wait = 60; try { budget = std::stoi(evalExtra["budget"]); if (evalExtra.count("wait")) wait = std::stoi(evalExtra["wait"]); } catch (...) { return no("예산(--eval-budget)이나 기다릴 시간(--eval-wait)이 수가 아니야."); }
+        const std::string answer = evalExtra["answer"], state = evalExtra["state"], askDir = evalExtra["ask-dir"]; std::vector<presseval::Request> list; std::string bad; presseval::Answers answers; int made = 0;
+        if (evalOut.empty() || budget < 0 || budget > 60 || wait < 1 || wait > 600) return no("--eval-out, 예산(--eval-budget 0~60), 기다릴 시간(--eval-wait 1~600초)을 확인해 줘.");
+        if (answer != "yes" && answer != "no" && answer != "ask") return no("승인 차례의 답(--eval-answer=ask|yes|no)을 정해 줘.");
+        if (state.empty() == (evalExtra["real"] != "yes")) return no("거짓 목록(--eval-state)이나 실제 창(--eval-real=yes) 가운데 하나만 골라 줘.");
+        if (answer == "ask" && !presseval::Outside::empty(std::filesystem::u8path(askDir))) return no("승인을 주고받을 폴더(--eval-ask-dir)는 있는 빈 폴더여야 해.");
+        if (!presseval::requests(slurpFile(evalInput), list, bad)) return no(bad);
+        const bool canned = evalExtra.count("model-answers") != 0; if (canned) { if (!presseval::canned(slurpFile(evalExtra["model-answers"]), answers)) return no("지어낸 답(--eval-model-answers)이 {\"부탁 id\": [\"답\"]} 꼴이 아니야."); make = [&](const std::string& id) { auto p = std::make_shared<presseval::Canned>(); p->answers = answers[id]; p->used = &made; return p; }; used = [&] { return made; }; }
+        std::unique_ptr<presseval::Fake> fake; std::unique_ptr<presswin::Desk> real; if (!state.empty()) { fake = std::make_unique<presseval::Fake>(slurpFile(state)); if (!fake->bad.empty()) return no(fake->bad); } else { real = std::make_unique<presswin::Desk>(screenLocked); real->testWindow = evalExtra["window"]; if (!real->ready()) return no("접근성 기능을 쓸 수 없어."); }
+        press::Desk& desk = real ? static_cast<press::Desk&>(*real) : *fake; presseval::Outside outside; outside.dir = std::filesystem::u8path(askDir); outside.seconds = wait; outside.locked = [&] { return desk.locked(); };
+        const presseval::Done d = presseval::run(desk, list, make, used, budget, [&](const std::string& id, press::Asked& a) { if (answer == "ask") { outside.id = id; return outside(a); } a.by = "도구"; return answer == "yes"; }, [&](const press::Out& o) { return real && o.window.open ? real->close(o.window) : std::string(); }, maskNumbers);
+        std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc); o << d.rows; o.close();
+        std::printf("부탁 %zu개 중 %d개 함, 누른 것 %d개, 읽은 것 %d개, 하지 않고 멈춘 것 %d개, 물은 것 %d번%s\n지어낸 답 %d회, 실제 호출 %d회\n", list.size(), d.asked, d.pressed, d.read, d.refused, d.questions, d.stopped.empty() ? "" : (", 멈춤: " + d.stopped).c_str(), made, canned ? 0 : used()); return o ? 0 : 1;
+    };
+    if (evalMode == "--press-eval-run" && (evalExtra["budget"] == "0" || evalExtra.count("model-answers"))) return pressEval(nullptr, [] { return 0; });  // 모델을 부르지 않는 시험. 저장된 연결도 읽지 않는다
     if (evalMode == "--bundle-place-run") {  // 개발용(Issue #142 A3-04): 실제 앱을 묶음 실행 그대로(bundleStart: 실행 전 검사, 이미 열린 창 쓰기, 실행, 놓기, 다시 재기) 하나씩 열고 놓는다. 모델 호출 0.
         // 창을 띄우고 옮기므로 사용자가 허락한 시간에만 돌린다. 입력 한 줄 = "앱 이름<TAB>자리(left|right|max|saved)<TAB>저장한 위치 l,t,r,b(saved 만)". 결과(앱 이름 포함)는 --eval-out 에만, 콘솔에는 숫자만
         std::ifstream f(std::filesystem::u8path(evalInput), std::ios::binary);
@@ -1236,6 +1256,10 @@ static int run(int argc, char** argv) {
             return 0;
         }
         if (evalMode == "--open-eval-run") return openEval(&gpt);
+        if (evalMode == "--press-eval-run") {
+            std::string personaText; const bool read = slurp(evalExtra["persona"], personaText); const PersonaState p = parsePersona(personaText); if (!read || !p.ok()) { std::printf("인격 파일(--eval-persona)을 읽지 못했어.\n실제 호출 0회\n"); return 2; }
+            const unsigned start = chatgpt::requestCounter().load(); return pressEval([&](const std::string&) -> std::shared_ptr<ChatProvider> { return std::make_shared<chatgpt::Provider>(auth, web, p, [model] { return chatgpt::safeCode(model) ? model : std::string(); }); }, [start] { return static_cast<int>(chatgpt::requestCounter().load() - start); });
+        }
         if (evalMode == "--app-eval-run") {
             std::string personaText; const bool read = slurp(evalExtra["persona"], personaText); const PersonaState p = parsePersona(personaText);
             if (!read || !p.ok()) { std::printf("인격 파일(--eval-persona)을 읽지 못했어.\n호출 0회\n"); return 2; }
