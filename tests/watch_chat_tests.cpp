@@ -64,7 +64,8 @@ static void lists() {
         { Desk d; d.on(); CHECK(ask(d, "알림 온 앱 있어?").text == "켜 둔 동안 본 건 없어. 작업 표시줄에 없는 앱은 모를 수 있어."); }
         { Desk d; d.on(); d.flash({talk, misc}); const ChatResult r = ask(d, "알림 온 앱 있어?"); CHECK(has(r.text, "카카오톡, 가나 편집기") && has(r.text, "내용인지는 몰라") && r.taskJson.empty() && d.did.empty() && d.m.calls == 1 && d.clean()); CHECK(!has(ask(d, "메신저 알림 온 거 있어?").text, "가나")); CHECK(d.clean()); }
     }
-    Desk d; d.on(); d.flash({talk}); const ChatResult r = d.say("새 메시지 왔어?", "read"); CHECK(has(r.text, "카카오톡") && r.first == "확인해 볼게." && r.taskJson.empty() && d.clean());  // 창 읽기를 제안하지 않는다
+    Desk d; d.on(); d.flash({talk}); const ChatResult r = d.say("새 메시지 왔어?", "read"); CHECK(has(r.text, "카카오톡") && r.first == "확인해 볼게." && r.taskJson.empty() && d.clean());
+    d.m.plan = "read|지금 창"; const ChatResult q = d.say(".새 메시지 왔어?"); CHECK(has(q.text, "카카오톡") && q.taskJson.empty() && d.clean());  // 창 읽기를 제안하지 않는다
 }
 static void fronts() {  // WT-11 의 규칙
     for (const bool dot : {false, true}) {
@@ -97,7 +98,8 @@ static void told() {  // 먼저 말하기: 문장과 목소리, 모델 호출 0
     { Desk q; q.on(); l = watchTick(q.ctx, s, e, false); CHECK(l && l->speech.empty()); }
     { Desk q; q.on(); q.ctx.dub.on = false; l = watchTick(q.ctx, s, e, true); CHECK(l && l->speech.empty()); }
     { Desk q; q.on(); proactive::Env k = e; k.locked = true; CHECK(!watchTick(q.ctx, s, k, true)); k.locked = false; CHECK(watchTick(q.ctx, s, k, true)); }
-    { Desk q; q.on(); proactive::Env a = e; a.now = 9000; l = watchTick(q.ctx, s, a, true); CHECK(l && !l->speech.empty()); }  // 자리를 비운 것만으로는 달라지지 않는다
+    { Desk q; q.on(); proactive::Env a = e; a.now = 9301; a.lastInput = 9000; q.flash({talk, talk}); CHECK(!watchTick(q.ctx, s, a, true)); a.lastInput = 9301; l = watchTick(q.ctx, s, a, true); CHECK(l && !l->speech.empty() && has(l->text, "카카오톡") && has(l->text, "C 드라이브") && !watchTick(q.ctx, s, a, true)); }  // 자리를 비운 동안 모았다가 다시 쓰면 한 번에(결정 8093872700)
+    { Desk q; q.on(); proactive::Env a = e; a.now = 9300; a.lastInput = 9000; CHECK(watchTick(q.ctx, s, a, true)); }  // 5분을 넘어야 비운 것이다
 }
 static void voices() {  // 물어서 답한 말: 정해 둔 일본어만 읽고 번역을 부르지 않는다. 앱 이름은 읽는 글에도 없다
     Desk d; auto v = std::make_shared<Voice>(); d.ctx.dub.synth = v; 

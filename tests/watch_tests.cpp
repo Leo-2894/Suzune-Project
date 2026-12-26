@@ -71,6 +71,8 @@ static void when() {  // WT-03
         p.e.locked = false; CHECK(p.at(905) == "카카오톡에 새 알림이 왔어. 디스코드에 새 알림이 왔어. C 드라이브가 1GB밖에 안 남았어. " + kRam);
         CHECK(p.last->speech == "お知らせです。メッセンジャーに新しいお知らせが来ています。ディスクの空きが、残り少なくなっています。メモリを五分ほど、ほとんど使い切っています。"); CHECK(p.until(1400).empty());
     }
+    { Pc p; p.e.away = true; p.s.disks[0].freeGb = 1; p.flash(talk); CHECK(p.until(900).empty()); p.e.away = false; CHECK(p.at(905) == "카카오톡에 새 알림이 왔어. C 드라이브가 1GB밖에 안 남았어." && !p.last->speech.empty() && p.until(1400).empty()); }  // 자리 비움도 잠금과 같다(결정 8093872700)
+    { Pc p; p.e.fullscreen = true; p.s.disks[0].freeGb = 1; p.at(5); p.e.fullscreen = false; CHECK(p.until(900).empty()); }  // 화면에만 보인 것도 말한 것이다
     { Pc p; p.e.locked = true; p.s.pc.ramPercent = 95; p.until(400); p.s.pc.ramPercent = 40; p.until(500); p.e.locked = false; CHECK(p.until(600).empty()); }  // 잠긴 사이에 나아졌다
 }
 static void chats() {  // WT-04
@@ -91,6 +93,10 @@ static void asks() {
     for (const char* in : {"알림 온 앱 앞으로 가져와", "알림 울린 거 켜 줘", "알림 온 앱 앞으로 가져와 줘", "메신저 알림 온 거 띄워 줘", "알림 온 메신저 열어 줘", "방금 알림 온 앱 열어 줄래?", "깜빡이는 앱 앞으로 가져와 줘", "메시지 온 앱 켜 줘"}) { if (!plainlyAsked(in)) std::printf("  부탁: %s\n", in); CHECK(plainlyAsked(in)); }
     for (const char* in : {"알림 온 앱 열지 마", "알림 온 앱 앞으로 가져와 줘 아 그냥 둬", "알림 온 앱 켜 줘 취소해 줘", "알림 온 앱 있어?", "알림 온 앱은 내가 켤게", "심심해", "알림 소리가 너무 커"}) { if (plainlyAsked(in)) std::printf("  부탁 아님: %s\n", in); CHECK(!plainlyAsked(in)); }
     for (const char* in : {"알림 온 거 있어?", "새 메시지 왔어?", "메신저 연락 온 거 있나", "카톡 왔어?"}) CHECK(asksAlerts(in));
+    for (const char* w : {"알림 ", "메신저", "깜빡", "새 ", "알림온", "켜 줘 ", "가"}) for (const size_t n : {90, 290, 1000, 4000, 30000}) {  // 긴 글에도 예외가 나지 않는다
+        std::string in; while (in.size() < n) in += w;
+        try { said(in); asksAlerts(in); plainlyAsked(in); plainlyAsked(in + "알림 온 앱 켜 줘"); picked(all, in); } catch (const std::exception& x) { std::printf("  예외 %s x%zu: %s\n", w, n, x.what()); CHECK(false); }
+    }
     for (const char* in : {"이 창 내용 읽어 줘", "알림 창에 뭐라고 써 있어?", "카톡 온 내용 읽어 줘", "맞춘 알림 있어?", "화면에 알림 뜬 거 있어?"}) CHECK(!asksAlerts(in));
 }
 

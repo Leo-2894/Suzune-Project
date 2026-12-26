@@ -96,15 +96,16 @@ inline std::vector<App> picked(const std::vector<App>& seen, const std::string& 
 }
 // 앞으로 가져오라고 분명히 부탁했는가. "알림 온 앱"을 이름 하나로 바꿔 #155의 앱 켜기 판정에 그대로 넣는다(하지 말라는 말, 거둔 말도 거기서 본다)
 inline bool plainlyAsked(const std::string& input) {
+    if (input.size() > 300) return false;  // 긴 글은 정규식의 셈 한도에 걸린다. 바로 하지 않고 묻는다
     static const std::regex what("(?:(?:새|방금|아까|지금) ?)*(?:메신저 ?|알림|알람|메시지|메세지|연락|톡|카톡|디코)[^.!?,]*?(?:앱|거|것|걸|게|데|곳|애|메신저|창|프로그램)(?=[ 을를은는이가도만부좀]|$)|(?:깜빡|반짝)[^.!?,]*?(?:앱|거|것|걸|게|데|곳|애|메신저|창|프로그램)(?=[ 을를은는이가도만부좀]|$)|메신저");
     const std::string name = "가나다마";
-    const std::string s = std::regex_replace(input.substr(0, 1000), what, " " + name + " ", std::regex_constants::format_first_only);
+    const std::string s = std::regex_replace(input, what, " " + name + " ", std::regex_constants::format_first_only);
     return s != input && pc::originOf(pc::Action::Focus, name, s) == pc::Origin::User;
 }
 constexpr const char* kNoneText = "켜 둔 동안 본 건 없어. 작업 표시줄에 없는 앱은 모를 수 있어.";
 
 // ---- 살피기 ----
-struct Env { bool quiet = false, fullscreen = false, locked = false; };
+struct Env { bool quiet = false, fullscreen = false, locked = false, away = false; };
 struct Line { std::string text, speech; };  // speech 가 비면 화면에만 보인다. 앱 이름은 넣지 않는다
 
 class Book {
@@ -140,7 +141,7 @@ public:
                 look_ = now; check(s, now);
             }
         }
-        if (e.locked) return std::nullopt;  // 모아 두었다가 풀리면 한 번에 말한다
+        if (e.locked || e.away) return std::nullopt;  // 모아 두었다가 풀리거나 다시 쓰면 한 번에 말한다(자리 비움은 결정 8093872700)
         if (!front.empty()) forget(front);
         if (lines_.empty()) return std::nullopt;
         Line out; std::vector<std::string> spoken;

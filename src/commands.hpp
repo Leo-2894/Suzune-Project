@@ -633,7 +633,7 @@ inline std::optional<ChatResult> watchAfter(ChatProvider& provider, CommandConte
 // 화면이 묻는 때마다: 할 말이 있으면 한 번에. voice: 목소리로도 말해도 되는가
 inline std::optional<watching::Line> watchTick(CommandContext& ctx, const proactive::Settings& s, const proactive::Env& env, bool voice) {
     if (!ctx.watchPc || !ctx.watch.settings().on) return std::nullopt;
-    const auto line = ctx.watch.tick(ctx.watchPc->state, {proactive::quiet(s, env.secOfDay), env.fullscreen, env.locked}, env.locked ? std::string() : ctx.watchPc->front(), ctx.watchNow());
+    const auto line = ctx.watch.tick(ctx.watchPc->state, {proactive::quiet(s, env.secOfDay), env.fullscreen, env.locked, env.now - env.lastInput > proactive::kAwaySec}, env.locked ? std::string() : ctx.watchPc->front(), ctx.watchNow());
     if (!line || (voice && ctx.dub.on && ctx.noVoice.empty())) return line;
     return watching::Line{line->text, {}};
 }
@@ -899,6 +899,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         for (size_t i = 0; i < plan.steps.size(); ++i) s += "\n" + std::to_string(i + 1) + ". " + stepLine(plan.steps[i]);
         return end("한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘.", s, s);
     }
+    if (plan.steps.size() == 1 && pc::actionOf(plan.steps[0].action) == pc::Action::Read && watching::asksAlerts(body)) plan.steps[0] = {watching::kList, ""};  // 새 알림을 묻는 말에 창을 읽지 않는다
     if (std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) {  // 알림 온 앱(#159)
         if (plan.steps.size() > 1) return end("알림 온 앱은 다른 일과 함께 못 해서 아무것도 안 했어. 따로 시켜 줘.");
         return watchTell(provider, ctx, ticket, "." + body, watchDo(ctx, watching::kindOf(plan.steps[0].action), body));
