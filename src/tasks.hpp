@@ -1216,18 +1216,37 @@ inline bool meant(Action a, const std::string& w, const std::string& in) {
 
 // ---- 부탁했다가 거둔 말(#164 §2 가) ----
 inline bool hardToUndo(Action a) { return a == Action::WindowClose || a == Action::FileCopy || a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew; }
+// w 의 i 번째 낱말에서 이 동작의 부탁이 끝나는가. asksAt 이 모르는 말끝까지 본다: "가져와", "켜라", "켜 놔", "실행", "다음 곡으로", "볼륨 30". "켜고", "켜서", "메모장은"은 끝이 아니다. letBe 만 쓴다(asksAt 은 dropped 도 써서 늘리지 않는다)
+inline bool askEnds(Action a, const std::string& words, std::vector<std::string> w, size_t i) {
+    if (settled(w, i) || asksAt(a, w, i)) return true;
+    std::string& x = w[i]; const auto cut = [&x](std::initializer_list<const char*> ks) { for (const std::string k : ks) if (x.size() > k.size() && endsWith(x, k)) { x.resize(x.size() - k.size()); return true; } return false; };
+    if (!cut({"십시오", "시오", "거라", "라", "렴", "요", "하기"})) cut({"으로", "로", "%", "퍼센트"});
+    const auto verb = [](const std::string& s) { return endsOne(s, {"켜", "열어", "띄워", "가져와", "불러", "불러와", "데려와", "끌어와", "올려", "내려", "당겨", "꺼내", "보내", "옮겨", "빼", "키워", "줄여", "낮춰", "높여", "맞춰", "바꿔", "틀어", "멈춰", "꺼", "돌려", "넘겨", "뛰어", "풀어", "보여", "들려", "시켜", "넘어가", "들어가", "가져오", "가져오자"}); };
+    if (verb(x) || endsOne(x, {"켜기", "열기", "띄우기", "가져오기", "끄기", "올리기", "내리기", "키우기", "줄이기", "높이기", "낮추기", "맞추기", "멈추기", "틀기", "넘기기"}) || oneOf(x, {"실행", "전환", "이동", "시작", "오픈", "접속", "재생", "설정", "해제", "업", "다운", "크게", "작게"})) return true;
+    if ((a == Action::Focus || a == Action::Launch || a == Action::MediaSeek) && oneOf(x, {"앞", "뒤"})) return true;  // "앞으로", "10초 뒤로"
+    if ((a == Action::VolumeSet || a == Action::BrightnessSet) && x.find_first_not_of("0123456789") == std::string::npos) return true;
+    { std::istringstream row(actionRow(a).words); const std::string tail = (i ? w[i - 1] : "") + x; for (std::string k; row >> k;) if (endsWith(tail, k)) return true; }
+    if (i == 0) return false;
+    if (oneOf(x, {"놔", "둬", "와", "가", "주", "좀", "부탁", "다오", "주게", "달라고", "나와", "빨리", "얼른", "지금", "당장", "제발"})) return askEnds(a, words, w, i - 1);  // "켜 놔", "당겨 와", "켜 다오"
+    if (oneOf(x, {"돼", "되"}) && i > 1 && w[i - 1] == "안") { w.erase(w.begin() + static_cast<std::ptrdiff_t>(i) - 1); return askEnds(a, words, w, i - 1); }  // "켜 주면 안 돼"
+    if (oneOf(x, {"돼", "되"}) && endsOne(w[i - 1], {"면", "도"})) { w[i - 1].resize(w[i - 1].size() - 3); return askEnds(a, words, w, i - 1); }  // "켜면 돼"
+    for (const std::string k : {"놔", "둬", "주"}) if (x.size() > 3 && endsWith(x, k) && verb(x.substr(0, x.size() - 3))) return true;  // "켜놔"
+    std::string name; std::vector<std::string> names; { std::istringstream all(words); for (std::string n; std::getline(all, n, '>');) names.push_back(squash(n)); }
+    for (size_t k = i; k > 0; --k) { name = w[k] + name; if (std::find(names.begin(), names.end(), name) != names.end()) return askEnds(a, "", w, k - 1); }  // "켜 줘 메모장"
+    return false;
+}
 // 부탁이 끝난 바로 뒤의 "그냥 둬" 여섯 꼴. 이 여섯 말고는 늘리지 않는다. "메모장은 그냥 둬"는 다른 것을 두라는 말이다
-inline bool letBe(Action a, const std::string& input) {
+inline bool letBe(Action a, const std::string& words, const std::string& input) {
     static const std::regex six(" (?:(?:아 됐어 |아 |됐고 )?그냥 ?둬|아니에요 그냥 ?두세요|아니에요 됐어요)(?= |$)");
     const std::string t = spaced(input).substr(0, 3000);
     for (std::sregex_iterator m(t.begin(), t.end(), six), end; m != end; ++m)
-        if (const auto w = wordsOf(t.substr(0, static_cast<size_t>(m->position()))); !w.empty() && (settled(w, w.size() - 1) || asksAt(a, w, w.size() - 1))) return true;
+        if (const auto w = wordsOf(t.substr(0, static_cast<size_t>(m->position()))); !w.empty() && askEnds(a, words, w, w.size() - 1)) return true;
     return false;
 }
 // 되돌리기 어려운 일은 시키는 말 뒤에 거두는 말이 있기만 하면 그렇다고 본다. 무엇을 취소하라는 말인지 몰라도 묻는다. 그 밖의 일은 "그냥 둬" 여섯 꼴만 여기서 보고, 나머지는 전처럼 dropped 가 본다
 inline bool takenBack(Action a, const std::string& words, const std::string& input) {
-    if (!hardToUndo(a)) return (lightAction(a) || a == Action::Launch || a == Action::Focus || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::MediaSeek || a == Action::YoutubePlay || a == Action::YoutubeNext || a == Action::SettingsOpen || a == Action::SteamPlay) && letBe(a, input);
-    static const std::regex back(std::string(kUndone) + "|(?:^| )(?:아니(?:다|야|요|에요)|아냐|아뇨|됐(?:고|다|네|습니다)|말자|말래|그만|관두자|관둘래|관둘게|포기|패스|그냥 ?(?:둬|두세요)|잘못 ?말했|안 ?할(?:래|게))");
+    if (!hardToUndo(a)) return (lightAction(a) || a == Action::Launch || a == Action::Focus || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::MediaSeek || a == Action::YoutubePlay || a == Action::YoutubeNext || a == Action::SettingsOpen || a == Action::SteamPlay) && letBe(a, words, input);
+    static const std::regex back(std::string(kUndone) + "|(?:^| )(?:아니(?:다|야|요|에요)|아냐|아뇨|됐(?:고|다|네|습니다)|말자|말래|그만|관두자|관둘래|관둘게|포기|패스|그냥 ?(?:둬|두세요)|잘못 ?말했|안 ?할(?:래|게)|이따 ?(?:그냥 |직접 )?(?:할게|할래|하자|하지 뭐))");  // kUndone 의 "이따가?"는 "이따"를 모른다. 그 정규식은 dropped 도 써서 고치지 않고 여기서만 "이따가"와 같게 본다
     std::vector<std::string> names; for (size_t p = 0; p <= words.size();) { const size_t q = (std::min)(words.find('>', p), words.size()); names.push_back(squash(words.substr(p, q - p))); p = q + 1; }
     const std::string t = marked(spaced(input), names); size_t at = std::string::npos;  // 이름 속의 "취소"는 거둔 말이 아니다
     for (const char* k : a == Action::WindowClose ? std::vector<const char*>{"닫", "꺼", "끄", "종료"} : a == Action::FileCopy ? std::vector<const char*>{"복사"} : a == Action::FileMove ? std::vector<const char*>{"옮", "이동"} : a == Action::FileRename ? std::vector<const char*>{"바꿔", "바꾸", "변경"} : std::vector<const char*>{"만들", "생성"}) at = (std::min)(at, t.find(k));
@@ -1779,9 +1798,9 @@ template <class F> inline Origin appOrigin(Action a, const std::string& words, c
     if (a == Action::SteamPlay) return judge(saidName(words));
     const AppWords w = appWords(a, words);
     if (!w.said.empty() && !saidIn(w.said, input)) return Origin::Model;
-    if (a == Action::MediaPause && !w.said.empty() && stopsPlay(squash(input)) && !refuses(input)) return Origin::User;
+    if (a == Action::MediaPause && !w.said.empty() && stopsPlay(squash(input)) && !refuses(input)) return takenBack(a, words, input) ? Origin::Model : Origin::User;
     if (a != Action::MediaSeek) return judge(w.value);
-    const int sec = seekOf(input); return sec && w.value == (sec > 0 ? "+" : "") + std::to_string(sec) && !refuses(input) ? Origin::User : Origin::Model;
+    const int sec = seekOf(input); return sec && w.value == (sec > 0 ? "+" : "") + std::to_string(sec) && !refuses(input) && !takenBack(a, words, input) ? Origin::User : Origin::Model;
 }
 
 // §3 의 표 승인 열(음성·글). 글 열의 "있음"은 `.` 명령이면 없음이다.
