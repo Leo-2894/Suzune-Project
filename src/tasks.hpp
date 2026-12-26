@@ -661,11 +661,13 @@ inline bool fixedRead(Action a, const std::string& input) {
 // 새 텍스트 파일: 모델이 붙인 확장자 .txt 는 빼고 입력과 견준다("메모 파일" ↔ "메모.txt")
 inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch ? w.substr(0, w.find('>')) : w; }  // 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
 
+inline bool takenBack(Action a, const std::string& words, const std::string& input);
 // #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.
 // 웹 검색은 `.검색`과 같이 요청 글을 그대로 보낸다. 화면·클립보드를 읽는 동작은 대상 글과 상관없이 입력이 고정 문장 꼴이어야 한다(fixedRead, R5)
 // earlier 는 결정 호출에 함께 준 앞 대화다. 알릴 말에 거기서만 온 낱말이 있으면 모델 제안이다
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input, const std::string& earlier = {}) {
     const std::string w = asTyped(a, squash(words)), in = squash(withoutUrls(input, {}, true));  // 주소 속의 글자는 대상이 아니다
+    if (takenBack(a, words, input)) return Origin::Model;
     if (a == Action::Search || onlyTells(a) || docAction(a)) return Origin::User;  // 문서 읽기는 늘 그 문서의 승인 칸에서 묻고(needsApproval), 이어 묻기는 이미 승인한 문서와 이번 입력만 쓴다
     if (readsLocal(a)) return fixedRead(a, input) ? Origin::User : Origin::Model;
     if (a == Action::RemindAdd) return alarms::said(words, input) && !alarms::borrowed(alarms::splitSpec(words).text, input, earlier) ? Origin::User : Origin::Model;  // 때와 알릴 말이 입력에 있는가
@@ -823,6 +825,8 @@ inline About aboutOf(const std::string& pre, bool denies, const Subject& of) {
     }
     return part ? About::Target : About::Unsaid;
 }
+// 부탁한 뒤에 거두는 말의 꼴. dropped 와 takenBack 이 함께 쓴다
+inline constexpr const char* kUndone = "(?:^| )(?:(?:방금|아까|지금)? ?(?:말한|부탁한|시킨|한) (?:거|것|건|말) )?(?:취소|무시해|관둬|그만둬|그만둘|그만해|잊어(?= |$| ?줘| ?버려)|(?:내버려|놔|냅) ?둬|없던 ?일로|(?:이런 |그런 )?말(?:은|을)? ?(?:한 ?적 ?없|안 ?했)|안 ?해(?: ?줘)?도 ?(?:돼|되|괜찮)|(?:이제 )?필요 ?없(?:어|겠|을)|(?:나중에|이따가?|다음에|내가|직접) ?(?:그냥 |직접 )?(?:할게|할래|하자|하지 뭐))";
 // 동작의 낱말(verbs)로 시킨 일을 하지 말라고 했는가. 낱말 앞의 "안·못", 뒤의 "~지는 말았으면", "~면 안돼", "~ㄹ 필요가 없어", "~ 달라는 말 아니야", "안 해도 돼", "말고", 부탁한 뒤의 "아니다 됐어"를 본다.
 // shortcut: 말끝 목록이라 돌려 말한 거절("올리는 건 좀 그래")은 모른다. 모델이 그 말에 제안을 내는 일이 보이면 늘린다
 inline bool dropped(const std::string& sentence, const std::vector<std::string>& verbs, const Subject& of = {}, Heard* heard = nullptr) {
@@ -846,7 +850,7 @@ inline bool dropped(const std::string& sentence, const std::vector<std::string>&
     static const std::string turn = "(?:(?:아니다|아니야|아냐|아니|앗|아|근데|그냥|역시) ?)", okay = "(?:됐어|됐다|됐네|됐습니다|괜찮아|괜찮습니다|괜찮을 것 같아)", drop = "(?:취소|취소해|취소할래|취소해 ?줘|안 ?해 ?(?:줘)?도 ?(?:돼|되|괜찮아)|하지 ?마|하지 ?말자|필요 ?(?:가 ?)?없어|필요 ?없겠(?:다|어)|관둬|그만|그만둬|그만해|놔둬|냅둬|말자|말래|없던 ?일로 ?해 ?줘)";
     static const std::regex back("^ ?(?:" + turn + "*(?:아니다|아니야|아냐|" + okay + ")|(?:" + turn + "|이제 ?)*" + drop + ") ?(?:요)?$"), undo("(?:^| )(?:아니다|아니야|아냐|아니) ?(?:" + okay + "|" + drop + ")(?:요)?(?= |$)"),
         gone("^ ?" + turn + "*(?:아니다|아니야|아냐|아뇨|아니요)(?= |$|아냐)(?! (?:빨리|얼른|어서|바로|당장)(?: |$))|^ ?아니 ?" + okay + "(?= |$)|^ ?됐어 (?:됐어|안|내가|그냥|나중에|이따|하지)(?= |$)"),
-        undone("(?:^| )(?:(?:방금|아까|지금)? ?(?:말한|부탁한|시킨|한) (?:거|것|건|말) )?(?:취소|무시해|관둬|그만둬|그만둘|그만해|잊어(?= |$| ?줘| ?버려)|(?:내버려|놔|냅) ?둬|없던 ?일로|(?:이런 |그런 )?말(?:은|을)? ?(?:한 ?적 ?없|안 ?했)|안 ?해(?: ?줘)?도 ?(?:돼|되|괜찮)|(?:이제 )?필요 ?없(?:어|겠|을)|(?:나중에|이따가?|다음에|내가|직접) ?(?:그냥 |직접 )?(?:할게|할래|하자|하지 뭐))");  // 부탁한 바로 뒤에 거뒀다. 뒤에 말이 더 있어도 그렇다("아니다 됐어 내가 할게"). undone 은 앞에 다른 것의 이름이 없을 때만이다("알람 취소해 줘")
+        undone(kUndone);  // 부탁한 바로 뒤에 거뒀다. 뒤에 말이 더 있어도 그렇다("아니다 됐어 내가 할게"). undone 은 앞에 다른 것의 이름이 없을 때만이다("알람 취소해 줘")
     // 까닭을 말하는 "안 올리니까·못 찾아서"는 부정이 아니다. "안 올렸으면 좋겠어"는 부정이다
     const auto reason = [&t](size_t from) {
         const size_t e = (std::min)(t.find(' ', from), t.size()); const std::string w = t.substr(from, e - from), after = t.substr(e);
@@ -1210,7 +1214,29 @@ inline bool meant(Action a, const std::string& w, const std::string& in) {
     return false;
 }
 
+// ---- 부탁했다가 거둔 말(#164 §2 가) ----
+inline bool hardToUndo(Action a) { return a == Action::WindowClose || a == Action::FileCopy || a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew; }
+// 부탁이 끝난 바로 뒤의 "그냥 둬" 여섯 꼴. 이 여섯 말고는 늘리지 않는다. "메모장은 그냥 둬"는 다른 것을 두라는 말이다
+inline bool letBe(Action a, const std::string& input) {
+    static const std::regex six(" (?:(?:아 됐어 |아 |됐고 )?그냥 ?둬|아니에요 그냥 ?두세요|아니에요 됐어요)(?= |$)");
+    const std::string t = spaced(input).substr(0, 3000);
+    for (std::sregex_iterator m(t.begin(), t.end(), six), end; m != end; ++m)
+        if (const auto w = wordsOf(t.substr(0, static_cast<size_t>(m->position()))); !w.empty() && (settled(w, w.size() - 1) || asksAt(a, w, w.size() - 1))) return true;
+    return false;
+}
+// 되돌리기 어려운 일은 시키는 말 뒤에 거두는 말이 있기만 하면 그렇다고 본다. 무엇을 취소하라는 말인지 몰라도 묻는다. 그 밖의 일은 "그냥 둬" 여섯 꼴만 여기서 보고, 나머지는 전처럼 dropped 가 본다
+inline bool takenBack(Action a, const std::string& words, const std::string& input) {
+    if (!hardToUndo(a)) return (lightAction(a) || a == Action::Launch || a == Action::Focus || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::MediaSeek || a == Action::YoutubePlay || a == Action::YoutubeNext || a == Action::SettingsOpen || a == Action::SteamPlay) && letBe(a, input);
+    static const std::regex back(std::string(kUndone) + "|(?:^| )(?:아니(?:다|야|요|에요)|아냐|아뇨|됐(?:고|다|네|습니다)|말자|말래|그만|관두자|관둘래|관둘게|포기|패스|그냥 ?(?:둬|두세요)|잘못 ?말했|안 ?할(?:래|게))");
+    std::vector<std::string> names; for (size_t p = 0; p <= words.size();) { const size_t q = (std::min)(words.find('>', p), words.size()); names.push_back(squash(words.substr(p, q - p))); p = q + 1; }
+    const std::string t = marked(spaced(input), names); size_t at = std::string::npos;  // 이름 속의 "취소"는 거둔 말이 아니다
+    for (const char* k : a == Action::WindowClose ? std::vector<const char*>{"닫", "꺼", "끄", "종료"} : a == Action::FileCopy ? std::vector<const char*>{"복사"} : a == Action::FileMove ? std::vector<const char*>{"옮", "이동"} : a == Action::FileRename ? std::vector<const char*>{"바꿔", "바꾸", "변경"} : std::vector<const char*>{"만들", "생성"}) at = (std::min)(at, t.find(k));
+    const std::string rest = at == std::string::npos ? t : t.substr(at);
+    return refuses(rest) || std::regex_search(rest.substr(0, 3000), back);
+}
+
 inline Origin originOf(Action a, const std::string& words, const std::string& raw, const std::string& who = {}, const std::function<bool(const std::string&)>& known = {}, bool* wider = nullptr, const std::function<bool(const std::string&)>& exact = {}) {  // known: 설치된 앱이나 목록 사이트의 이름인가. wider: 라운드 7에서 새로 부탁으로 본 말이다
+    if (takenBack(a, words, raw)) return Origin::Model;
     static const std::regex tell("는지([ \t]*)말[ \t]*해"), tells("는지([ \t]*)말[ \t]*하");  // "되는지 말해 줘"의 "지 말"은 하지 말라는 말이 아니다. 두 동작에서만 "알려 줘"로 읽는다
     const std::string typed = a == Action::Launch || a == Action::Focus ? std::regex_replace(std::regex_replace(raw, tell, "는지$1알려"), tells, "는지$1알리") : raw;
     // 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다(#155 §3-1). 같은 일이나 같은 대상을 하지 말라고 했으면 그대로 부정이다. 창 닫기와 파일 정리는 전과 같다
@@ -1934,8 +1960,9 @@ public:
         const bool unsure = t.action == Action::RemindDelete && t.choices.size() == 1 && !alarms::pointsAt(t.choices[0].label, t.words, input);
         if (!aside.empty() && doubt.empty() && !unsure && !needsApproval(t, pre)) { doubt = aside; t.origin = Origin::Model; }
         if (unsure || !doubt.empty() || needsApproval(t, pre)) {
+            const bool back = !pre && !t.external && t.origin == Origin::Model && takenBack(t.action, t.words, input);
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{}; t.say = doubt.empty() ? f.say : doubt + (soundAction(t.action) ? " PC 전체 소리가 바뀌어." : playAction(t.action) ? " 지금 재생 중인 것에 하게 돼." : "");
-            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (f.why.empty() ? "" : " " + f.why);
             return keep(t);

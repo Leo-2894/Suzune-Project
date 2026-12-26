@@ -1028,7 +1028,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
     run->body = body; run->steps = steps;
     run->found.resize(steps.size()); run->from.resize(steps.size()); run->material.resize(steps.size()); run->shown.resize(steps.size());
     std::string head = "계획(" + std::to_string(steps.size()) + "단계):", windows, logged, names;
-    bool ask = false, reads = false, unsure = false;
+    bool ask = false, reads = false, unsure = false, back = false;
     for (size_t i = 0; i < steps.size(); ++i) {
         head += "\n" + std::to_string(i + 1) + ". " + stepLine(steps[i]);
         const pc::Action a = pc::actionOf(steps[i].action);
@@ -1050,12 +1050,12 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
             w.erase(w.find('@'), 2);
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
-        if (!ctx.tasks.asked(a, w, body, earlier)) ask = true;
+        if (!ctx.tasks.asked(a, w, body, earlier)) ask = true, back = back || pc::takenBack(a, w, body);
         if (googleKind(steps[i], body).split) ask = unsure = true;  // 뜻이 갈리는 구글 검색(#155 라운드 6)
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.plan = run; }
     if (ask) {
-        const std::string why = reads ? "계획 안에 화면·클립보드를 읽는 단계가 있어서 전체를 한 번 승인받아야 해." : unsure ? "계획 안에 가지 않는 종류의 말일 수 있는 검색이 있어서 전체를 한 번 승인받아야 해." : "계획 안에 `.` 명령에 없는 대상·동작이 있어서 전체를 한 번 승인받아야 해.";
+        const std::string why = reads ? "계획 안에 화면·클립보드를 읽는 단계가 있어서 전체를 한 번 승인받아야 해." : unsure ? "계획 안에 가지 않는 종류의 말일 수 있는 검색이 있어서 전체를 한 번 승인받아야 해." : back ? "부탁을 거둔 말이 함께 있는 것 같아서 전체를 한 번 승인받아야 해." : "계획 안에 `.` 명령에 없는 대상·동작이 있어서 전체를 한 번 승인받아야 해.";
         pc::Task g = ctx.tasks.hold("여러 단계 계획", why + windows, {pc::Target{"계획 " + std::to_string(steps.size()) + "단계 모두 실행", "", "", 0, 0}}, body);
         run->wait = g.id;
         const std::string shown = head + windows + "\n" + pc::resultText(g), json = pendingJson(g);
