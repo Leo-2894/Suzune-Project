@@ -4,6 +4,7 @@
 #include "../src/proactive.hpp"
 #include "../src/memory.hpp"
 #include "../src/commands.hpp"
+#include "../src/screenlock.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -174,6 +175,21 @@ int main() {
         CommandContext ctx; MockProvider mock(false);
         const ChatResult r = talkReply(mock, ctx, 60);
         CHECK(r.ok && has(r.text, "모의 말 걸기"));
+    }
+
+    {  // 화면 잠금 값의 해석: "안 잠김"이라고 분명히 나온 때만 말을 건다. 값은 Microsoft 문서의 숫자(잠김 0, 안 잠김 1, 모름 0xFFFFFFFF)다
+        WTSINFOEXW info{}; info.Level = 1;
+        auto flags = [&](LONG v) { info.Data.WTSInfoExLevel1.SessionFlags = v; return screenlock::locked(&info, sizeof info); };
+        CHECK(flags(0)); CHECK(!flags(1));
+        for (const LONG odd : {-1L, 2L, 3L, -2L, 0x10001L}) CHECK(flags(odd));
+        flags(1);
+        CHECK(screenlock::locked(nullptr, 0) && screenlock::locked(nullptr, sizeof info));  // 읽지 못함
+        CHECK(screenlock::locked(&info, 0) && screenlock::locked(&info, sizeof info - 1));  // 잘린 답
+        for (const DWORD level : {0ul, 2ul}) { info.Level = level; CHECK(screenlock::locked(&info, sizeof info)); }  // 모르는 꼴
+        // 잠긴 동안은 다른 조건이 다 맞아도 말을 걸지 않고, 풀리면 건다
+        Settings s; s.on = true; Env e; e.secOfDay = at1430; e.now = e.lastInput = 100000; info.Level = 1;
+        e.locked = flags(0); CHECK(decide(s, e, 0) == Why::Locked);
+        e.locked = flags(1); CHECK(decide(s, e, 0) == Why::Go);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
