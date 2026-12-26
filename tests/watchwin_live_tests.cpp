@@ -7,10 +7,11 @@
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { ++failures; std::printf("FAILED %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
-constexpr UINT kBlink = WM_APP + 1;
+constexpr UINT kBlink = WM_APP + 1, kAllow = WM_APP + 2;
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == kBlink) { FLASHWINFO f{sizeof f, h, FLASHW_ALL, 2, 60}; FlashWindowEx(&f); return 0; }
+    if (m == kAllow) return AllowSetForegroundWindow(ASFW_ANY);  // 앞에 선 창이 시험 프로그램에 앞으로 가져올 권한을 넘긴다
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(h, m, w, l);
 }
@@ -54,7 +55,8 @@ int main(int argc, char** argv) {
         ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); chat.blink(); Sleep(300); const watching::App one = of(chat);
         CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h && !IsIconic(chat.h)); Sleep(500); CHECK(names().empty());
         app.blink(3); Sleep(300); CHECK(names() == "gana"); CHECK(tick().empty());  // 표에 없는 앱은 먼저 말하지 않는다
-        chat.blink(2); CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(500); CHECK(names().empty());  // 보이는 창
+        chat.blink(2); CHECK(SendMessageW(chat.h, kAllow, 0, 0) != 0);  // 실제 앱에서는 스즈네 창이 앞에 있어 권한이 있다
+        CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(500); CHECK(names().empty());  // 보이는 창
         ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); Sleep(500);
         // 숨은 창(트레이)과 닫힌 창: 다른 창을 가져오지 않고, 시작 메뉴에 없는 앱은 켜지 않는다
         const watching::App two = of(app); ShowWindowAsync(app.h, SW_HIDE); Sleep(500); CHECK(!eyes.focus(two) && GetForegroundWindow() == chat.h && !eyes.launch(two));
