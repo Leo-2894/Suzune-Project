@@ -56,7 +56,7 @@ public:
     void finish(bool whole) override {
         if (!tripped) {
             if (ja_) { settle(); if (ja_ && whole) endJapanese(); else if (ja_ && !mute_) { std::string held = clean_.feed(mixed_.finish()); held += clean_.finish(); held = address_.feed(held); push(pieces_.stop(held + address_.cut())); } }  // settle 이 한국어로 돌아오면 남은 글은 unit_ 에 있다
-            if (!tripped && !ja_ && (whole || (!fence_ && !table_ && ended(unit_.substr(line_))))) take();
+            if (!tripped && !ja_ && (whole || (!fence_ && !table_ && ended(unit_.substr(line_)) && !unsure(unit_.substr(line_))))) take();
         }
         endBlock();
         if (!whole || tripped) return;
@@ -67,7 +67,7 @@ public:
     const char* tripped = nullptr;        // 걸린 점검의 이름. 걸린 문장부터는 보이지도 말하지도 않는다
     bool flagged = false;                 // 걸린 것이 답 점검(answercheck)인가. 아니면 망가진 답이다
     ChatResult lines{false, ""};          // 답이 끝까지 왔을 때만: 앱의 줄을 뗀 것. 화면과 맥락에는 lines.text 가 아니라 shown 을 쓴다
-    std::string omitted;                  // 화면에서 뺀 일본어: 감정 표시가 없어 더빙인지 답의 글인지 알 수 없는 것
+    std::string omitted;                  // 화면에서 뺀 일본어: 그 줄에 감정 표시가 없어 더빙인지 답의 글인지 알 수 없는 것
     std::vector<Block> blocks{Block{}};
     size_t from = npos;                   // 이 덩어리부터는 온 일본어로 말하지 못한다(빠짐, 차례가 틀림, 읽을 수 없음)
     // 따로 번역할 남은 한국어. 점검에 걸려 멈춘 답은 번역하지 않는다
@@ -137,14 +137,17 @@ private:
         unit_ += ch;
         if (rules_.voiced && closing(ch) && marked(ch.size())) return;
         if (rules_.voiced && !fence_ && !table_ && !mid_) if (const Mark m = loose(unit_.substr(line_)); m != Mark::None) { turn(m, line_); return; }
-        const std::string line = unit_.substr(line_), t = trimmed(line);
+        const std::string line = unit_.substr(line_), t = untagged(trimmed(line));
         if (ch == "\n") {
             if (opens(t, "```") && !oneLineFence(t)) { fence_ = !fence_; if (!fence_) { take(); return; } }
             else if (!fence_ && opens(t, "|")) table_ = true;
             else if (!fence_ && (table_ || !t.empty())) { take(); return; }
             line_ = unit_.size();
-        } else if (gap(ch) && !fence_ && !opens(t, "|") && !opens(t, "```") && ended(line) && !tagged(line)) { take(); mid_ = true; }
+        } else if (gap(ch) && !fence_ && !opens(t, "|") && !opens(t, "```") && ended(line) && !tagged(line) && !unsure(line)) { take(); mid_ = true; }
     }
+    static std::string untagged(const std::string& s) { return opens(s, "[") || opens(s, "［") ? trimmed(dubtext::withoutTags(s, {})) : s; }  // 앞의 감정 표시를 뗀 것
+    // 감정 표시로 시작했거나 그런 줄에 이어진 줄은, 한글이나 가나가 나와 어느 말인지 알 때까지 나누지 않는다: `[normal] **1. 材料のじゅんび**`(PR #172 R2-2)
+    bool unsure(const std::string& line) const { const std::string t = trimmed(line); return rules_.voiced && !foreign_ && (stray_ || untagged(t) != t) && !dubtext::hasHangul(line) && !dubtext::hasKana(line); }
     // 방금 닫힌 괄호가 `[ja]`나 `[ko]`이면 거기서 나눈다. 백틱 안과 코드 안(줄 맨 앞이 아닐 때)은 답의 글이다
     // shortcut: 답이 백틱 없이 보여 주는 `[ja]`도 표시로 본다. 앱의 더빙 표시를 설명하는 답이 잦아지면 넓힌다
     bool marked(size_t close) {
@@ -159,11 +162,11 @@ private:
         turn(m, line_ + (head ? 0 : at)); return true;
     }
     void turn(Mark m, size_t keep) {  // keep: 표시 앞에 남길 글의 길이
-        unit_.resize(keep); take(); gap_.clear(); fresh_ = colon_ = true; loose_ = npos;
+        unit_.resize(keep); take(); stray_ = false; gap_.clear(); fresh_ = colon_ = true; loose_ = npos;
         if (!tripped) { if (m == Mark::Ja) beginJapanese(); else nextBlock(); }
     }
-    void take() { std::string s; s.swap(unit_); line_ = 0; fence_ = table_ = mid_ = false; emit(s); }
-    void emit(const std::string& unit) {
+    void take() { std::string s; s.swap(unit_); const bool mid = mid_; line_ = 0; fence_ = table_ = mid_ = false; emit(s, mid); }
+    void emit(const std::string& unit, bool mid) {  // mid: 앞 조각과 같은 줄이다
         const size_t a = unit.find_first_not_of(" \t\r\n"); if (a == npos) { gap_ += unit; return; }
         const size_t b = unit.find_last_not_of(" \t\r\n"); const std::string body = unit.substr(a, b - a + 1);
         std::string sep = gap_ + unit.substr(0, a); gap_ = unit.substr(b + 1);
@@ -176,8 +179,11 @@ private:
         if (shown.empty()) sep.clear();
         if (raw_.empty() && rules_.scened && opens(body, "[scene:")) { raw_ = scene_ = body; return; }
         ChatResult u{true, clean(body)}; splitMemory(u);
-        if (rules_.voiced && !foreign_ && !opens(body, "```") && dubtext::hasKana(u.text) && !dubtext::hasHangul(u.text) && dubbed(body, u.text)) {  // 표시 없이 온 일본어. 바로 앞의 앱 줄도 일본어 안의 것이었다
-            if (u.text == body) omitted += (omitted.empty() ? "" : "\n") + u.text;  // 감정 표시가 없으면 더빙인지 답의 글인지 알 수 없다. 말없이 버리지 않는다(PR #172 R1-3)
+        const bool tag = u.text != body && !tagged(body), same = stray_ && mid;
+        if (dubtext::hasHangul(u.text)) stray_ = false;
+        else if (rules_.voiced && !foreign_ && !opens(body, "```") && (same || (tag && trimmed(u.text).empty()) || (dubtext::hasKana(u.text) && (stray_ || dubbed(body, u.text))) || (stray_ && dubtext::hasHan(u.text)))) {  // 표시 없이 온 일본어. 바로 앞의 앱 줄도 일본어 안의 것이었다
+            if (tag) stray_ = true;  // 감정 표시로 시작한 줄은 끝까지, 표는 마지막 줄까지 더빙이다. 그 뒤의 줄은 한글이나 `[ko]`가 올 때까지 더빙이 이어진 것일 수 있다(PR #172 R2-2)
+            else if (!same && u.text == body) omitted += (omitted.empty() ? "" : "\n") + u.text;  // 감정 표시가 없으면 더빙인지 답의 글인지 알 수 없다. 말없이 버리지 않는다(PR #172 R1-3)
             if (loose_ != npos) { raw_.resize(loose_); loose_ = npos; }
             return;
         }
@@ -293,7 +299,7 @@ private:
     }
 
     Rules rules_; bool foreign_ = false, full_ = false; dubtext::Letters letters_;
-    std::string unit_, gap_, raw_, scene_; size_t line_ = 0; bool fence_ = false, table_ = false, fresh_ = false, mid_ = false, colon_ = false;  // mid_: unit_ 이 줄의 가운데에서 시작한다, unit_: 아직 내보내지 않은 글, line_: 그 마지막 줄의 시작, raw_: 온 한국어 전부, fresh_: `[ko]` 바로 뒤
+    std::string unit_, gap_, raw_, scene_; size_t line_ = 0; bool fence_ = false, table_ = false, fresh_ = false, mid_ = false, colon_ = false, stray_ = false;  // stray_: `[ja]` 없이 온 더빙 뒤다, mid_: unit_ 이 줄의 가운데에서 시작한다, unit_: 아직 내보내지 않은 글, line_: 그 마지막 줄의 시작, raw_: 온 한국어 전부, fresh_: `[ko]` 바로 뒤
     std::string hold_; size_t open_ = 0, word_ = 0, loose_ = npos; bool ja_ = false, undecided_ = false, near_ = false, hangul_ = false, bracket_ = false, mute_ = false, first_ = true, skip_ = false;  // hold_: 일본어인지 아직 모르는 글, near_: `[ja]`와 같은 줄, skip_: 버리는 앱 줄, loose_: 표시 없이 일본어 뒤에 온 앱 줄이 raw_ 에서 시작하는 곳
     hangulread::Mixed mixed_; dubtext::Unmark clean_; dubtext::Addresses address_; dubtext::Pieces pieces_;
 };

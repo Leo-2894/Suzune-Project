@@ -168,7 +168,10 @@ struct CommandContext {
     int windowWaitMs = 5000;          // 여러 단계에서 방금 연 파일·폴더의 창이 뜨기를 기다리는 시간
     std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
     std::shared_ptr<frame::Job> job = std::make_shared<frame::Job>();  // 마지막 입력이 시킨 일의 한도와 진행(mu 로 보호, Issue #139 §3). 승인 뒤에는 같은 일을 이어서 한다
-    std::shared_ptr<frame::Job> work() { std::lock_guard<std::mutex> lk(mu); return job; }
+    std::shared_ptr<frame::Job> front;  // 문장마다 보이던 답이 하는 일(mu 로 보호). 새 입력이 와도 끝날 때까지 진행 줄과 멈춤은 이 일의 것이다(PR #172 R2-1)
+    inline static thread_local std::shared_ptr<frame::Job> mine;  // 이 스레드가 처리하는 일. 그 사이 새 입력이 와도 일의 한도와 진행은 제 것에 적는다
+    std::shared_ptr<frame::Job> work() { if (mine) return mine; std::lock_guard<std::mutex> lk(mu); return front ? front : job; }
+    bool latest(const std::shared_ptr<frame::Job>& j) { std::lock_guard<std::mutex> lk(mu); return j == job; }  // 그 뒤로 다른 입력이 없었는가
     // 결정 호출에 참고로 주는 앞 대화(mu 로 보호, #131 결정 7734443826 §1): 사용자가 타이핑한 글과 앱이 만든 작업 결과 문장만. 캐릭터·자료 답, 경로, 목록은 넣지 않는다
     struct Earlier { std::string user, result; };
     std::vector<Earlier> earlier;
@@ -217,7 +220,7 @@ struct CommandContext {
 };
 
 // 입력 하나나 승인 단추 하나를 처리하는 동안만 일의 시간이 간다
-struct Working { std::shared_ptr<frame::Job> job; explicit Working(std::shared_ptr<frame::Job> j) : job(std::move(j)) { job->run(); } ~Working() { job->rest(); } };
+struct Working { std::shared_ptr<frame::Job> job, outer; explicit Working(std::shared_ptr<frame::Job> j) : job(std::move(j)), outer(CommandContext::mine) { job->run(); CommandContext::mine = job; } ~Working() { CommandContext::mine = outer; job->rest(); } };
 
 constexpr size_t kMaxEarlierTurns = 6;     // 결정 호출에 주는 앞 대화: 최근 6턴
 constexpr size_t kMaxEarlierText = 400;    // 글 하나의 상한(바이트). 넘으면 낱말 경계에서 자른다
@@ -554,7 +557,7 @@ constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 // 음성 입력은 받아쓴 글 앞의 `.`·`…`를 지운다(#131 §1-3: 말로는 `.` 명령을 만들 수 없다).
 // live 를 주면 대화의 답을 문장마다 넘긴다(Issue #168). `.` 명령과 자료가 든 답은 지금까지처럼 돌려주는 값에만 있다. 돌려준 답의 live 가 참이면 text 앞부분은 이미 넘긴 글이다.
-struct LivePiece { std::string text, scene, emotion; unsigned dub = 0; bool wait = false; };  // text: 화면에 이을 글, dub: 그 답의 더빙 번호, wait: 글은 끝났고 앱이 일을 더 한다(웹 검색)
+struct LivePiece { std::string text, scene, emotion; unsigned dub = 0; bool wait = false; };  // text: 화면에 이을 글, dub: 그 답의 더빙 번호, wait: 글은 끝났고 앱이 일을 더 한다
 using LiveOut = std::function<void(const LivePiece&)>;
 inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
     const std::string input = voice.on ? dot::stripVoiceDot(heard) : heard;
@@ -577,6 +580,8 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         const unsigned ticket = ctx.dub.cancel();  // 새 입력은 이전 음성을 취소하고, 문장마다 오던 답을 멈춘다
         if (!talking.try_lock()) { talking.lock(); expireWaiting(provider, ctx); }  // 멈춘 앞 답이 기록되기를 기다렸다. 그 답이 마저 낸 승인 칸도 닫는다
         if (!live) talking.unlock();
+        struct Front { CommandContext& c; std::shared_ptr<frame::Job> j; ~Front() { std::lock_guard<std::mutex> lk(c.mu); if (j && c.front == j) c.front.reset(); } } front{ctx, live ? job : nullptr};
+        if (live) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.front = job; }
         {
             std::lock_guard<std::mutex> lk(ctx.mu);
             if (ctx.resetPending) {
@@ -638,14 +643,18 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 log += (log.empty() ? "" : "\n") + pc::resultText(say::redacted(t));
                 noteResult(provider, ctx, say::record(t));
             };
+            if (live && r.ok && (!r.taskName.empty() || !r.remind.empty())) {  // 일을 시작하기 전에 알린다. 화면은 끝날 때까지 입력을 막고 진행 줄과 "멈춤"을 보인다(PR #172 R1-1, R2-1)
+                const pc::Action first = r.taskName.empty() ? pc::Action::RemindAdd : pc::actionOf(r.taskName);
+                job->show(first == pc::Action::Unknown ? std::string("화면을 여는 중이야") : std::string(pc::actionName(first)) + " 하는 중이야");
+                live({{}, {}, {}, 0, true});
+            }
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
                 if (const std::optional<ChatResult> s = screenDo(ctx, r.taskName, r.taskWords, sent)) {  // 검색 화면(#155 §4): 열었는지는 앱이 말한다. 웹 검색과 답하기는 부르지 않는다
                     r.text = told.empty() ? s->text : told + "\n" + s->text;  // 이미 나간 문장은 두고 그 뒤에 잇는다
                     r.taskJson = s->taskJson;
-                    r.notice += (r.notice.empty() ? "" : "\n") + s->notice; log = s->notice;
+                    r.notice += (r.notice.empty() ? "" : "\n") + s->notice; log += (log.empty() ? "" : "\n") + s->notice;
                     noteResult(provider, ctx, s->text);
                 } else {
-                    if (live && pc::actionOf(r.taskName) == pc::Action::Search) live({{}, {}, {}, 0, true});  // 찾기 전에 알린다. 화면은 답이 올 때까지 입력을 막는다(PR #172 R1-1)
                     const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on, false, false, {}, ctx.info.persona);
                     keep(t);
                     if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
@@ -672,7 +681,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             turn.dub = r.dub;
             { std::lock_guard<std::mutex> lk(ctx.mu); r.turn = keepTurn(ctx, std::move(turn), r); }
             letGo(ctx, r, r.turn);
-            if (live && !r.taskJson.empty() && ctx.work() != job) expireWaiting(provider, ctx);  // 이 일을 하는 동안 다른 입력이 왔다. 그 입력은 이 승인 칸이 생기기 전에 만료를 지나갔다(PR #172 R1-2)
+            if (live && !r.taskJson.empty() && !ctx.latest(job)) expireWaiting(provider, ctx);  // 이 일을 하는 동안 다른 입력이 왔다. 그 입력은 이 승인 칸이 생기기 전에 만료를 지나갔다(PR #172 R1-2)
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
             const unsigned own = ctx.dub.cancel(live ? ticket : 0);

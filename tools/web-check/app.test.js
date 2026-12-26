@@ -193,9 +193,9 @@ function page(server) {
   const answer = (v) => (v instanceof ReadableStream ? { headers: { get: () => "application/x-ndjson; charset=utf-8" }, body: v } : v === "wav" ? { headers: { get: () => "audio/wav" }, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }) } : { headers: { get: () => "application/json" }, json: async () => v });
   const fetch = async (url, o = {}) => { const v = await server(url, String(o.body ?? ""), note); return answer(v || { ok: false }); };
   const window = Object.assign(element(), { chrome: undefined }); let poll = null;
-  const names = { document, window, fetch, AudioContext, location: { hash: "#token=t", pathname: "/" }, history: { replaceState() {} }, sessionStorage: { setItem() {}, getItem: () => "" }, localStorage: { setItem() {}, getItem: () => null }, matchMedia: () => element(), requestAnimationFrame: () => 0, confirm: () => false, navigator: {}, setInterval: (f, ms) => { if (ms === 5000) poll = f; return 0; }, ResizeObserver: class { observe() {} }, module: undefined };
+  const names = { document, window, fetch, AudioContext, location: { hash: "#token=t", pathname: "/" }, history: { replaceState() {} }, sessionStorage: { setItem() {}, getItem: () => "" }, localStorage: { setItem() {}, getItem: () => null }, matchMedia: () => element(), requestAnimationFrame: () => 0, confirm: () => false, navigator: {}, setInterval: (f, ms) => { if (ms === 5000) poll = f; return ms === 700 ? setInterval(f, 30) : 0; }, ResizeObserver: class { observe() {} }, module: undefined };
   new Function(...Object.keys(names), fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8"))(...Object.values(names));
-  return { events, texts: () => made.map((e) => e.textContent).filter(Boolean), poll: () => poll(), order: () => events.map((e) => e.what).join(" "), at: (what) => events.find((e) => e.what === what)?.ms, click: (id) => all[id].fire("click"), send: (text) => { all["message-input"].value = text; all["chat-form"].fire("submit"); } };
+  return { events, texts: () => made.map((e) => e.textContent).filter(Boolean), poll: () => poll(), order: () => events.map((e) => e.what).join(" "), at: (what) => events.find((e) => e.what === what)?.ms, click: (id) => all[id].fire("click"), part: (id) => all[id], send: (text) => { all["message-input"].value = text; all["chat-form"].fire("submit"); } };
 }
 const rest = (ms) => new Promise((r) => setTimeout(r, ms));
 // 가짜 서버: 답은 waitMs 뒤에, 조각은 synthMs 뒤에 온다. reply 는 답에 덧붙일 것
@@ -313,4 +313,40 @@ test("실제 앱에서 잴 때의 셈: 첫 소리, 빈 시간, 짧은 답과 긴
   const s = summarize([{ sent: 1000, shown: 2500, chars: 20, sounds: [{ at: 3000, ms: 1000 }, { at: 4200, ms: 500 }, { at: 4700, ms: 500 }] }, { sent: 9000, shown: 9900, chars: 300, sounds: [{ at: 13000, ms: 1000 }, { at: 15500, ms: 100 }] }, { sent: 20000, chars: 5, sounds: [] }, { sent: 30000, chars: 0, sounds: [] }]);
   assert.deepStrictEqual(s.rows.map((r) => [r.long, r.shownMs, r.soundMs, r.gaps]), [[false, 1500, 2000, [200, 0]], [true, 900, 4000, [1500]], [false, null, null, []]]);
   assert.deepStrictEqual([s.short, s.long, s.slowestMs, s.silent, s.gaps], [{ count: 1, medianMs: 2000 }, { count: 1, medianMs: 4000 }, 4000, 1, { count: 3, within1s: 2, longestMs: 1500 }]);
+});
+
+// PR #172 R2-1: 첫 문장이 나간 뒤 앱이 오래 일한다. at 은 일을 시작한다고 알리는 때, 일은 멈추거나 endMs 가 되면 끝난다
+const working = (chats, { at = 20, endMs = 5000 } = {}) => { let n = 0, on = false, over = false, asked = []; const base = talking({ parts: 2 });
+  const server = async (u, b, note) => {
+    if (u === "/api/job") { asked.push(b); if (b === "stop" && on) over = true; return { ok: true, line: on ? (over ? "멈추는 중이야" : "창이 보이면 이어서 할게") : "" }; }
+    if (u !== "/api/chat") return base(u, b, note);
+    if (n++) return feed(chats[n - 2]);
+    return new ReadableStream({ async start(c) {
+      const put = (line) => c.enqueue(new TextEncoder().encode(JSON.stringify(line) + "\n"));
+      put({ say: "골라 볼게.", dub: 1 }); await rest(at); on = true; put({ wait: true });
+      for (const t0 = performance.now(); performance.now() - t0 < endMs && !over;) await rest(10);
+      await rest(40); on = false; put({ ok: true, live: true, dubbing: true, dub: 1, reply: "골라 볼게.", notice: over ? "작업 안 함: 유튜브" : "작업 완료: 유튜브" }); c.close();
+    } });
+  };
+  return { server, asked }; };
+
+test("앱이 오래 일하는 동안 진행 줄과 멈춤이 보이고, 누르면 멈추고, 끝나면 입력이 풀린다(PR #172 R2-1)", async () => {
+  for (const stop of [true, false]) {
+    const w = working([], { endMs: 600 }), p = page(w.server), count = (t) => p.texts().filter((x) => x.includes(t)).length;
+    await rest(20); p.send("틀어 줘"); await rest(200);
+    assert.ok(!p.part("working").hidden && !p.part("job-stop").hidden && p.part("working-text").textContent === "창이 보이면 이어서 할게", p.part("working-text").textContent);
+    p.send("새 말"); assert.strictEqual(count("새 말"), 0);  // 일하는 동안은 입력을 막는다
+    if (stop) { p.click("job-stop"); await rest(200); assert.ok(w.asked.includes("stop")); } else await rest(700);
+    assert.ok(p.part("working").hidden && p.part("job-stop").hidden); assert.strictEqual(count(stop ? "작업 안 함: 유튜브" : "작업 완료: 유튜브"), 1);
+    await rest(200); assert.ok(!p.order().includes("stop") && p.order().split(" ").filter((x) => x === "end").length === 2, p.order());  // 첫 문장의 소리는 끝까지 난다
+    p.part("message-input").value = "다음"; p.part("message-input").fire("input"); assert.strictEqual(p.part("send-button").disabled, false);
+  }
+});
+
+test("일을 시작한다는 알림보다 먼저 보낸 말이 있어도 앞 일의 진행 줄과 멈춤이 남는다(PR #172 R2-1)", async () => {
+  const w = working([[[20, { ok: true, system: true, reply: "도움말", dubbing: true }]]], { at: 100 }), p = page(w.server), count = (t) => p.texts().filter((x) => x.includes(t)).length;
+  await rest(20); p.send("틀어 줘"); await rest(40); p.send("/help"); await rest(250); assert.strictEqual(count("도움말"), 1);
+  assert.ok(!p.part("working").hidden && !p.part("job-stop").hidden && p.part("working-text").textContent === "창이 보이면 이어서 할게", p.part("working-text").textContent);
+  p.part("message-input").value = "다음"; p.part("message-input").fire("input"); assert.strictEqual(p.part("send-button").disabled, false);  // 새 말은 할 수 있다
+  p.click("job-stop"); await rest(200); assert.ok(p.part("working").hidden && p.part("job-stop").hidden); assert.strictEqual(count("작업 안 함: 유튜브"), 1);
 });

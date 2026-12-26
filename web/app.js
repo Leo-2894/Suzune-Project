@@ -345,7 +345,9 @@ typeof document !== "undefined" && (() => {
     document.querySelector(".terminal-window").setAttribute("aria-label", (n || "Suzune") + " 채팅");
     $("avatar-img").alt = (n ? n + " " : "") + "아바타 (정지 그림)";
   }
-  function setBusy(b) { busy = b; working.hidden = !b; $("character-open").disabled = b; updateCount(); if (b) job.start(); else job.end(); }
+  let apart = 0;  // 새 말에 밀려났지만 앱이 아직 하고 있는 앞 답의 일. 입력은 풀려 있어도 진행 줄과 "멈춤"은 남는다(PR #172 R2-1)
+  function setBusy(b) { busy = b; updateCount(); showWork(); }
+  function showWork() { const on = busy || apart > 0; working.hidden = !on; $("character-open").disabled = on; if (on) job.start(); else job.end(); }
   const job = jobWatcher((body) => post("/api/job", body), (line) => {
     $("working-text").textContent = line || (name ? name + "의 " : "") + "답을 정리하고 있어요";
     $("job-stop").hidden = !line; if (!line) $("job-stop").disabled = false;
@@ -1183,8 +1185,10 @@ typeof document !== "undefined" && (() => {
     setEmotion(""); setThinking(talk || /^\/(search|검색)\s/i.test(text));  // /search 는 모델을 부른다(검색 1회 + 답 1회)
     let mic = false, held = true, line = null, dub = 0;  // held: 입력을 막고 기다리는 중, line: 문장을 이어 붙이는 줄, dub: 이미 읽고 있는 더빙
     const hold = (on) => { if (held !== on) { held = on; setBusy(on); setThinking(on); if (!on) input.focus(); } };
+    let late = false; const alone = (on) => { if (late !== on) { late = on; apart += on ? 1 : -1; if (!restarting) showWork(); } };
     const piece = (p) => {
-      if (run !== chatRun || restarting) return;
+      if (restarting) return;
+      if (run !== chatRun) { if (p.wait) alone(true); return; }
       flowing = !p.wait; hold(!!p.wait);  // 첫 문장이 보이면 바로 다음 말을 할 수 있다
       if (p.wait) return;
       if (line) rewrite(line, line.textContent + p.say); else { line = add("assistant", name || "응답", p.say, p.scene); setEmotion(p.emotion || ""); }
@@ -1193,6 +1197,7 @@ typeof document !== "undefined" && (() => {
     try {
       if (cutting) await post("/api/dub/stop", "").catch(() => {});
       const j = await post("/api/chat", text, { "X-Suzune-Live": "1", ...(voice ? { "X-Suzune-Voice": Math.max(0, voice.recordMs | 0) + "," + Math.max(0, voice.transcribeMs | 0) } : {}) }, piece);
+      alone(false);
       if (restarting) return;
       if (run !== chatRun) { for (const [cls, who, said] of lateLines(j, name || "응답")) add(cls, who, said, "", asked[run + 1]); return; }
       mic = !!j.mic;
@@ -1209,7 +1214,7 @@ typeof document !== "undefined" && (() => {
       if (j.alarm) openTalk();  // /alarm(Issue #131 §6)
       if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
       if (j.dub && j.dub === dub) { /* 첫 문장부터 읽고 있다 */ } else if (j.dub) playDub(j.dub, sent); else if (j.dubNote) showDub(j.dubNote, false); else if (talk) player.close();
-    } catch (_) { if (run !== chatRun || restarting) return; awaiting = false; if (talk && !dub) player.close(); add("result failed", "실패", "서버에 연결하지 못했어."); }
+    } catch (_) { alone(false); if (run !== chatRun || restarting) return; awaiting = false; if (talk && !dub) player.close(); add("result failed", "실패", "서버에 연결하지 못했어."); }
     flowing = false;
     if (held) { setThinking(false); setBusy(false); input.focus(); }
     if (mic) toggleMic();  // /mic

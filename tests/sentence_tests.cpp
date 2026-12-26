@@ -166,6 +166,16 @@ static void inline_() {
         {"읽어 봐.\n[ja] [normal]読んでみて。\n[ko]\nあ い う え お\nか き く け こ\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "읽어 봐. あ い う え お\nか き く け こ 끝.", ""},
         {"알았어.\n[normal]わかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。", "알았어. 바로 열게.", ""},
         {"알았어.\nわかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。", "알았어. 바로 열게.", "わかったよ。"},
+        // PR #172 R2-2: `[ja]`만 빠진 줄은 감정 표시부터 줄 끝까지, 표는 마지막 줄까지 한 더빙이다
+        {"준비부터 하자.\n[normal] **1. 材料のじゅんび**\n[ko] 물을 끓여.\n[ja] [normal]お湯をわかすの。", "준비부터 하자. 물을 끓여.", ""},
+        {"준비부터 하자.\n[normal] **STEP 1.** 材料のじゅんび **OK!** 完了\n[ko] 물을 끓여.\n[ja] [normal]お湯をわかすの。", "준비부터 하자. 물을 끓여.", ""},
+        {"준비부터 하자. [soft]じゅんびから。 つぎは水よ\n[ko] 물을 끓여.\n[ja] [normal]お湯をわかすの。", "준비부터 하자. 물을 끓여.", ""},
+        {"정리했어.\n[normal] | 材料 | 分量 |\n|---|---|\n| お米 | 200 |\n| 水 | 300 |\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "정리했어. 끝.", ""},
+        {"정리했어.\n[normal]\n| 材料 | 分量 |\n|---|---|\n| お米 | 200 |\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "정리했어. 끝.", ""},
+        {"준비부터 하자.\n[normal] **1. 材料のじゅんび**\n- お米\n- 水\n\n**2. お湯をわかす**\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "준비부터 하자. 끝.", "- お米\n- 水\n**2. お湯をわかす**"},  // 표시 없는 다음 줄: 더빙이 이어진 것일 수 있어 빼되 알린다
+        {"준비부터 하자.\n[normal] **1. 材料のじゅんび**\n물을 끓여.\n- さくら\n[ja] [normal]お湯をわかすの。", "준비부터 하자.\n물을 끓여.\n- さくら", ""},  // 한글이 오면 답으로 돌아온다
+        {"준비부터 하자.\n[normal] **1. 材料のじゅんび**\n[ko]\n- さくら\n- もみじ\n[ja] [normal]花の名前よ。", "준비부터 하자.\n- さくら\n- もみじ", ""},  // `[ko]`가 와도 그렇다
+        {"[normal] **1. 재료 준비**\n[normal] | 재료 | 양 |\n|---|---|\n| 쌀 | 200 |\n[ja] [normal]材料のじゅんびよ。", "**1. 재료 준비**\n| 재료 | 양 |\n|---|---|\n| 쌀 | 200 |", ""},  // 한국어에 붙은 표시는 떼기만 한다
         {"이렇게 인사해. おはよう。 こんばんは！ 어때?\n[ja] [normal]こう言うの。", "이렇게 인사해. 어때?", "おはよう。\nこんばんは！"},
     }) for (const size_t step : {size_t(0), size_t(1), size_t(4)}) {
         const auto h = read(c.raw, step);
@@ -308,6 +318,12 @@ static void spoiled(bool gpt) {
     { App a(gpt); int n = 0; a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[normal]" + kOther} : ++n == 1 ? Play{"\n[ja] [normal]開くわね、うん。"} : Play{"그래."}; }; const App::Told t = a.tell("안녕"); CHECK(t.r.ok && t.r.text == "그래." && n == 2 && a.voiced() == kOther); }
 }
 
+struct Desk : pc::Executor {
+    std::vector<std::string> opened, ran;
+    bool supports(pc::Action a) const override { return a == pc::Action::OpenUrl || a == pc::Action::VolumeSet; }
+    pc::Found find(pc::Action a, const std::string& w) override { const std::string u = a == pc::Action::OpenUrl ? files::normalUrl(pc::urlOf(w)) : w; return {pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
+    pc::Done run(pc::Action a, const pc::Target& t) override { (a == pc::Action::OpenUrl ? opened : ran).push_back(t.label); return {pc::Failure::None, "했어"}; }
+};
 // PR #172 R1-3: 답에 든 일본어 문장, 목록, 표는 화면, 맥락, /debug 에 모두 남는다. 더빙인지 알 수 없어 뺀 것은 뺐다고 알리고 /debug 에 남긴다
 static void kept(bool gpt) {
     const std::string tail = "\n[ko] 끝.\n[ja] [normal]終わりよ、うん。\n[mem:new] 사용자는 저녁에 차를 마신다.";
@@ -321,6 +337,10 @@ static void kept(bool gpt) {
     }
     App a(gpt); a.server.play = answering({"알았어.\nわかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。", 1}); const App::Told t = a.tell("안녕");
     CHECK(t.shown == "알았어. 바로 열게." && !leaked(t.r.notice) && has(t.r.notice, "일본어") && has(debugMarkdown(a.ctx), "わかったよ。") && !has(a.next(), "わかったよ"));
+    // PR #172 R2-3: 뺐다는 안내가 나온 답이 검색 화면도 열면 /debug 에 뺀 글과 연 결과가 함께 있다
+    App b(gpt); b.ctx.tasks.use(std::make_shared<Desk>()); b.ctx.placePc = std::make_shared<CommandContext::PlacePc>(); b.ctx.placePc->inner = [](const std::string&) { return false; };
+    b.server.play = answering({"알았어.\nわかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。\n[task:search] 네이버 우산", 1}); const App::Told u = b.tell("네이버에서 우산 검색해 줘"); const std::string log = debugMarkdown(b.ctx);
+    CHECK(has(u.r.notice, "/debug에서 볼 수 있어") && has(u.r.notice, "주소: ") && has(log, "화면에서 뺀 일본어: わかったよ。") && has(log, "주소: "));
 }
 
 // PR #172 R1-4: 온전히 받은 마지막 일본어 문장은 어떤 부호로 끝나도 읽는다
@@ -379,12 +399,6 @@ static void held(bool gpt) {
 }
 
 // SS-06, SS-08: 앱의 줄과 앱이 자기 문장으로 답하는 부탁
-struct Desk : pc::Executor {
-    std::vector<std::string> opened, ran;
-    bool supports(pc::Action a) const override { return a == pc::Action::OpenUrl || a == pc::Action::VolumeSet; }
-    pc::Found find(pc::Action a, const std::string& w) override { const std::string u = a == pc::Action::OpenUrl ? files::normalUrl(pc::urlOf(w)) : w; return {pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
-    pc::Done run(pc::Action a, const pc::Target& t) override { (a == pc::Action::OpenUrl ? opened : ran).push_back(t.label); return {pc::Failure::None, "했어"}; }
-};
 static void tasks(bool gpt) {
     const auto desk = [](App& a) { auto d = std::make_shared<Desk>(); a.ctx.tasks.use(d); auto p = std::make_shared<CommandContext::PlacePc>(); p->inner = [](const std::string&) { return false; }; a.ctx.placePc = p; return d; };
     {
@@ -429,7 +443,7 @@ static void searching(bool gpt) {
     });
     for (const int how : {0, 1, 2, 3}) all.emplace_back([gpt, how, until] {  // 중단: 0 검색 중, 1 찾은 것으로 답하는 중, 2 검색 중 진행 줄의 멈춤, 3 검색 중 캐릭터 변경
         App a(gpt); const auto s = seeker(a, 500); App::Told t; std::thread old([&] { t = a.tell("오늘 날씨 찾아 줘"); });
-        CHECK(until([&] { return how == 1 ? s->done > 0 : s->began > 0; })); Sleep(50); if (how == 2) a.ctx.work()->stop(); else if (how == 3) settleLive(a.ctx); else a.ctx.dub.cancel(); old.join();
+        CHECK(until([&] { return how == 1 ? s->done > 0 : s->began > 0; })); Sleep(50); if (how != 1) CHECK(a.ctx.work()->line() == "웹 검색 하는 중이야"); if (how == 2) a.ctx.work()->stop(); else if (how == 3) settleLive(a.ctx); else a.ctx.dub.cancel(); old.join();
         CHECK(!has(t.r.text, "맑아") && !has(t.shown, "맑아") && !has(a.voiced(), kOther) && !has(debugMarkdown(a.ctx), "오늘은 맑아.") && has(how % 3 ? t.r.first : t.r.text, "찾아볼게.")); size_t asked = 0; for (const auto& b : a.server.sent()) asked += !translating(b); CHECK(asked == (gpt && how == 1 ? 2u : 1u));
         CHECK(has(t.r.notice, "웹 검색"));  // 이미 한 일은 보인다
         const App::Told u = a.tell("새 말이야"); CHECK(u.r.ok && u.shown == "그래.");
@@ -454,6 +468,50 @@ static void busy(bool gpt) {
         CHECK(u.ok && t.r.ok && t.r.live && t.shown == "응, 해 볼게." && t.r.cut.empty()); CHECK(how == 2 ? t.r.added == "네이버에서 '우산' 검색 화면을 열었어." : t.r.added.empty());
         CHECK(has(t.r.notice, how == 0 ? "작업 완료" : how == 1 ? "작업 안 함" : how == 2 ? "주소: " : "승인 대기")); CHECK(how != 3 || (!t.r.taskJson.empty() && a.ctx.tasks.expire().empty() && has(debugMarkdown(a.ctx), "승인 칸: 누르지 않음")));
     }
+}
+
+// PR #172 R2-1: 첫 문장이 나간 뒤 앱이 하는 일은 모두, 시작하기 전에 화면에 알린다. 그동안 진행 줄이 보이고 "멈춤"이 듣는다
+struct Tube : yt::Eyes {  // 창이 가려진 가짜 유튜브. free 가 되면 목록이 보인다
+    std::atomic<bool> free{false}; std::atomic<int> opens{0}; std::function<void()> onOpen; std::mutex m; std::string at;
+    std::string defaultBrowser() override { return "chrome"; }
+    bool installed(const std::string&) override { return true; }
+    bool open(const std::string& u, const std::string&) override { if (!opens && onOpen) onOpen(); std::lock_guard<std::mutex> lk(m); at = u; ++opens; return true; }
+    std::vector<yt::Doc> docs() override { std::lock_guard<std::mutex> lk(m); return at.empty() ? std::vector<yt::Doc>{} : std::vector<yt::Doc>{{"d" + std::to_string(opens), at}}; }
+    std::string url(const std::string&) override { std::lock_guard<std::mutex> lk(m); return at; }
+    std::vector<yt::Node> nodes(const std::string&) override { std::vector<yt::Node> v; if (free) for (int i = 1; i <= 6; ++i) v.push_back({yt::Kind::Link, "노래 " + std::to_string(i) + " 3분 1" + std::to_string(i) + "초", "https://www.youtube.com/watch?v=abcdefgh00" + std::to_string(i) + "&pp=x"}); return v; }
+    bool hidden(const std::string&) override { return !free; }
+    bool media(std::vector<yt::Session>& s) override { s.clear(); if (opens > 1) s.push_back({"Chrome", "노래 1", true, 191}); return true; }
+};
+struct Finder : Desk { CommandContext& c; std::string ask; explicit Finder(CommandContext& x) : c(x) {} bool supports(pc::Action a) const override { return Desk::supports(a) || a == pc::Action::Search; } pc::Found find(pc::Action a, const std::string& w) override { ask = c.work()->ask; return Desk::find(a, w); } };
+static void waiting(bool gpt) {
+    const auto until = [](const auto& ready) { for (int i = 0; i < 1500 && !ready(); ++i) Sleep(10); return ready(); };
+    const auto count = [](const std::string& s, const char* w) { size_t n = 0; for (size_t p = s.find(w); p != std::string::npos; p = s.find(w, p + 1)) ++n; return n; };
+    std::vector<std::thread> all;
+    for (const int how : {0, 1, 2, 3}) all.emplace_back([=] {  // 0 멈춤, 1 끝까지, 2 그 사이의 새 말, 3 그 사이의 명령
+        App a(gpt); auto tube = std::make_shared<Tube>(); auto finder = std::make_shared<Finder>(a.ctx); a.ctx.tasks.use(youtubeExecutor(a.ctx, finder, a.model(), tube));
+        a.server.play = [](const std::string& b) { return translating(b) ? Play{"[normal]" + kOther} : has(b, "새 말이야") ? Play{"그래.\n[ja] [normal]そうね、うん。"} : has(b, "노래 3") ? Play{"1"} : Play{"골라 볼게.\n[ja] [normal]選んでみるわ。\n[task:youtube.play] 잔잔한 노래", 1}; };
+        App::Told t; std::atomic<int> waits{0}, before{-1}; tube->onOpen = [&] { before = waits.load(); }; std::string shown;
+        std::thread old([&] { std::thread reading; t.r = handleInput(a.model(), a.ctx, "유튜브에서 잔잔한 노래 틀어 줘", {}, [&](const LivePiece& p) { if (p.wait) { ++waits; return; } t.shown += p.text; if (p.dub && !t.dub) { t.dub = p.dub; reading = std::thread([&, id = p.dub] { t.read = a.read(id); }); } }); if (reading.joinable()) reading.join(); });
+        const auto covered = [&] { return a.ctx.work()->line() == yt::kHiddenNow; };
+        CHECK(until(covered)); CHECK(before == 1); CHECK(until([&] { return has(a.voiced(), "選んでみるわ。"); }));  // 이미 나온 첫 문장은 일하는 동안에도 읽는다
+        App::Told u; std::thread later;
+        if (how == 2) { later = std::thread([&] { u.r = handleInput(a.model(), a.ctx, "새 말이야", {}, [&](const LivePiece& p) { u.shown += p.text; }); }); Sleep(200); CHECK(covered()); }  // 새 말이 기다리는 동안에도 앞 일의 진행 줄이다
+        if (how == 3) { CHECK(a.say("/help").ok); a.say("/search 우산"); CHECK(finder->ask == "/search 우산"); CHECK(covered()); }  // 새 명령의 일은 앞 일의 한도와 진행을 쓰지 않는다
+        if (how == 1) tube->free = true; else CHECK(a.ctx.work()->stop());
+        old.join(); if (later.joinable()) later.join();
+        CHECK(t.shown == "골라 볼게." && t.r.ok && t.r.live && waits == 1); CHECK(count(t.r.notice, how == 1 ? "작업 완료" : "작업 안 함") == 1 && tube->opens == (how == 1 ? 2 : 1));
+        if (how < 2) CHECK(t.read.played == 1 && a.ctx.work()->line().empty());
+        if (how == 2) CHECK(u.r.ok && u.shown == "그래.");
+    });
+    for (auto& t : all) t.join();
+    // 유튜브 말고도 같다: 바로 하는 일, 검색 화면, 승인 칸을 만드는 일, 알림
+    struct Look : Desk { std::function<void()> on; pc::Found find(pc::Action a, const std::string& w) override { on(); return Desk::find(a, w); } bool supports(pc::Action a) const override { return Desk::supports(a) || a == pc::Action::WindowClose || a == pc::Action::RemindAdd; } };
+    for (const auto& [ask, line] : std::vector<std::pair<std::string, std::string>>{{"볼륨 35로 해 줘", "[task:volume.set] 35"}, {"네이버에서 우산 검색해 줘", "[task:search] 네이버 우산"}, {"창 좀 정리해 줘", "[task:window.close] 메모장"}, {"30분 뒤에 알려 줘", "[remind:+30] 차 마실 시간이야."}}) {
+        App a(gpt); auto d = std::make_shared<Look>(); a.ctx.tasks.use(d); a.ctx.placePc = std::make_shared<CommandContext::PlacePc>(); a.ctx.placePc->inner = [](const std::string&) { return false; };
+        int waits = 0, before = -1; std::string shown; d->on = [&] { if (before < 0) { before = waits; shown = a.ctx.work()->line(); } }; a.server.play = answering({"응, 해 볼게.\n[ja] [normal]うん、やるわ。\n" + line, 1});
+        handleInput(a.model(), a.ctx, ask, {}, [&](const LivePiece& p) { waits += p.wait; }); if (waits != 1 || before != 1 || shown.empty()) { std::printf("FAIL 알림 없이 시작함 %s %d %d\n", line.c_str(), waits, before); ++failures; }
+    }
+    { App a(gpt); a.server.play = answering({"응.\n[ja] [normal]うん、そうよ。\n[mem:new] 사용자는 저녁에 차를 마신다.", 1}); CHECK(a.tell("안녕").waits == 0); }  // 할 일이 없으면 알리지 않는다
 }
 
 // SS-09: 더빙이 꺼졌거나 음성 없는 캐릭터에는 일본어 지시를 보내지 않는다. 한국어는 문장마다 보인다
@@ -484,7 +542,7 @@ int main() {
     SetConsoleOutputCP(CP_UTF8);
     splits(); same(); lines(); inside(); names(); early(); checks(); inline_(); endings(); cut(); tail(); sounds(); fuzz();
     std::vector<std::thread> all;  // 앱 한 벌마다 서버와 폴더가 따로다. 두 공급자를 나란히 본다
-    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); mute(gpt); after(gpt); engines(gpt); });
+    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); waiting(gpt); mute(gpt); after(gpt); engines(gpt); });
     for (auto& t : all) t.join();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("모두 통과\n");
     return failures != 0;
