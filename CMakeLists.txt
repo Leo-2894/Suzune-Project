@@ -227,6 +227,14 @@ add_executable(suzune_input tools/input/main.cpp)
 target_link_libraries(suzune_input PRIVATE user32 imm32)
 add_executable(input_driver_tests tests/input_driver_tests.cpp)
 add_test(NAME input_driver_tests COMMAND input_driver_tests)
+# 메신저가 깜빡임 신호를 보내는지 보는 작은 프로그램(제품이 아니다, Issue #159 순서 0)과 스스로 깜빡이는 창으로 하는 확인(window 라벨)
+add_executable(flash_probe tools/flash-probe/main.cpp)
+target_link_libraries(flash_probe PRIVATE user32)
+add_executable(flash_live_tests tests/flash_live_tests.cpp)
+target_link_libraries(flash_live_tests PRIVATE user32)
+add_dependencies(flash_live_tests flash_probe)
+add_test(NAME flash_live_tests COMMAND flash_live_tests)
+set_tests_properties(flash_live_tests PROPERTIES TIMEOUT 60)
 # 막힌 센서 호출에서도 종료가 끝나는지(실제 창·스레드. 검사 동안 오버레이 창이 잠깐 보인다). 멈추면 60초에 실패한다.
 add_executable(overlay_window_tests tests/overlay_window_tests.cpp)
 target_link_libraries(overlay_window_tests PRIVATE user32 gdi32)
@@ -242,9 +250,9 @@ target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DI
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(flash_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
