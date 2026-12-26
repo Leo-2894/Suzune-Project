@@ -36,10 +36,10 @@ struct Test {  // 시험 창 하나
 };
 
 int main(int argc, char** argv) {
-    if (argc > 1 && std::string(argv[1]) == "--window") return child();
+    if ((argc > 1 && std::string(argv[1]) == "--window") || flash::baseName(flash::pathOf(GetCurrentProcessId())) == L"raba.exe") return child();  // raba 는 앱 켜기로 켜서 인자가 없다
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / (L"suzune-watch-live-" + std::to_wstring(GetCurrentProcessId()));
     std::filesystem::create_directories(dir);
-    for (const wchar_t* n : {L"Discord.exe", L"gana.exe"}) std::filesystem::copy_file(flash::pathOf(GetCurrentProcessId()), dir / n);
+    for (const wchar_t* n : {L"Discord.exe", L"gana.exe", L"raba.exe"}) std::filesystem::copy_file(flash::pathOf(GetCurrentProcessId()), dir / n);
     {
         Test chat((dir / L"Discord.exe").wstring()), app((dir / L"gana.exe").wstring());
         watching::Book book; book.use({true, false, true}); const auto now = [] { return pcstate::Clock::now(); };
@@ -61,10 +61,15 @@ int main(int argc, char** argv) {
         CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(500); if (!names().empty()) std::printf("  남은 앱: %s\n", names().c_str()); CHECK(names().empty());  // 보이는 창
         ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); Sleep(500);
         {   // 막힌 앞으로 가져오기: Windows 가 그 앱을 깜빡이게 한다. 스즈네 때문에 생긴 깜빡임이라 새 알림이 아니다
-            std::mutex mu; std::vector<ULONGLONG> at; const HWND want = app.h; flash::Signal raw; CHECK(raw.start([&](HWND h) { if (h == want) { std::lock_guard<std::mutex> lk(mu); at.push_back(GetTickCount64()); } }));
-            const ULONGLONG t0 = GetTickCount64(); const LRESULT locked = SendMessageW(chat.h, kLock, 0, 0); const bool moved = eyes.focus(of(app)); const ULONGLONG t1 = GetTickCount64() - t0; Sleep(8000); raw.stop();
-            std::printf("  막힘 재기: 잠금 %d, 가져옴 %d(%llums), 신호 %zu개:", static_cast<int>(locked), moved ? 1 : 0, t1, at.size()); for (const ULONGLONG t : at) std::printf(" %llu", t - t0); std::printf(", 새 알림 '%s'\n", names().c_str());
-            CHECK(!moved && !at.empty() && names().empty());
+            std::mutex mu; std::vector<ULONGLONG> at; std::wstring want; ULONGLONG t0 = 0; flash::Signal raw;
+            CHECK(raw.start([&](HWND h) { const std::wstring n = flash::baseName(flash::pathOf(flash::processOf(h))); std::lock_guard<std::mutex> lk(mu); if (n == want) at.push_back(GetTickCount64() - t0); }));
+            const auto watch = [&](const wchar_t* exe) { std::lock_guard<std::mutex> lk(mu); want = exe; at.clear(); t0 = GetTickCount64(); };
+            const auto seen = [&](const char* what, bool done) { std::lock_guard<std::mutex> lk(mu); std::printf("  막힘 재기(%s): 됨 %d, 신호 %zu개:", what, done ? 1 : 0, at.size()); for (const ULONGLONG t : at) std::printf(" %llu", t); std::printf(", 새 알림 '%s'\n", names().c_str()); return at.size(); };
+            CHECK(SendMessageW(chat.h, kLock, 0, 0) != 0); watch(L"gana.exe"); const bool moved = eyes.focus(of(app)); Sleep(8500); CHECK(seen("앞으로", moved) > 0 && !moved && names().empty());
+            Sleep(1500); app.blink(); Sleep(300); CHECK(names() == "gana");  // 그 뒤에 온 진짜 깜빡임은 센다
+            book.viewed(of(app).key); watch(L"raba.exe"); pcwin::WinExecutor pc; const bool up = pc.run(pc::Action::Launch, {"raba", pcwin::utf8((dir / L"raba.exe").wstring()), "", 0, 0}).fail == pc::Failure::None; Sleep(8500); seen("켜기", up); CHECK(up && names().empty());
+            raw.stop(); for (HWND x = nullptr; (x = FindWindowExW(nullptr, x, L"SuzuneWatchTest", nullptr)) != nullptr;) if (flash::baseName(flash::pathOf(flash::processOf(x))) == L"raba.exe") { PostMessageW(x, WM_CLOSE, 0, 0); break; }
+            Sleep(1000);
         }
         // 숨은 창(트레이)과 닫힌 창: 다른 창을 가져오지 않고, 시작 메뉴에 없는 앱은 켜지 않는다
         const watching::App two = of(app); ShowWindowAsync(app.h, SW_HIDE); Sleep(500); CHECK(!eyes.focus(two) && GetForegroundWindow() == chat.h && !eyes.launch(two));

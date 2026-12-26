@@ -75,6 +75,10 @@ static void fronts() {  // WT-11 의 규칙
         { Desk d; d.on(); d.flash({talk}); const ChatResult r = ask(d, in); CHECK(r.text == "카카오톡을 앞으로 가져왔어." && (d.did == V{"앞 카카오톡"}) && r.taskJson.empty() && d.ctx.watch.seen().empty() && d.clean()); }
         { Desk d; d.on(); d.flash({talk}); d.shut = {"카카오톡"}; const ChatResult r = ask(d, in); CHECK((d.did == V{"앞 카카오톡", "켜기 카카오톡"}) && has(r.text, "가져왔어") && d.clean()); }  // 닫혔거나 트레이
         { Desk d; d.on(); d.flash({talk}); d.shut = d.dead = {"카카오톡"}; const ChatResult r = ask(d, in); CHECK((d.did == V{"앞 카카오톡", "켜기 카카오톡"}) && has(r.text, "못했어") && d.ctx.watch.seen().size() == 1 && d.clean()); }
+        {   // 켤 앱을 하나로 정하지 못해 켜 보지 않았으면 켜 봤다고 하지 않는다(R1-4)
+            Desk d; d.on(); d.flash({misc}); d.shut = {"가나 편집기"}; ChatResult r = ask(d, in); CHECK(has(r.text, "가져왔어")); d.flash({misc}); d.dead = {"가나 편집기"}; r = ask(d, in); CHECK(has(r.text, "켜 보기도 했는데"));
+            d.ctx.watchPc->launch = [](const App&) { return std::optional<bool>(); }; r = ask(d, in); CHECK(has(r.text, "못했어") && has(r.text, "켜 보지 않았어") && !has(r.text, "켜 보기도") && d.ctx.watch.seen().size() == 1 && d.clean());
+        }
         {   // 여럿이면 이름을 대고 묻는다
             Desk d; d.on(); d.flash({talk, disc, misc}); ChatResult r = ask(d, in); CHECK(d.did.empty() && has(r.text, "카카오톡, 디스코드, 가나 편집기") && !r.taskJson.empty()); r = d.press(1);
             CHECK((d.did == V{"앞 디스코드"}) && has(r.text, "디스코드") && d.clean() && watching::names(d.ctx.watch.seen()) == "카카오톡, 가나 편집기");
@@ -102,7 +106,7 @@ static void told() {  // 먼저 말하기: 문장과 목소리, 모델 호출 0
     { Desk q; q.on(); proactive::Env a = e; a.now = 9300; a.lastInput = 9000; CHECK(watchTick(q.ctx, s, a, true)); }  // 5분을 넘어야 비운 것이다
 }
 static void voices() {  // 물어서 답한 말: 정해 둔 일본어만 읽고 번역을 부르지 않는다. 앱 이름은 읽는 글에도 없다
-    Desk d; auto v = std::make_shared<Voice>(); d.ctx.dub.synth = v; 
+    Desk d; auto v = std::make_shared<Voice>(); d.ctx.dub.synth = v;
     d.on(); d.flash({talk}); d.m.text.clear(); const ChatResult r = d.say("알림 온 앱 있어?", "alert.list"); const int calls = d.m.calls;
     CHECK(r.dub != 0); const DubParts p = d.ctx.dub.translate(r.dub, d.m, {}); CHECK(p.ok && p.parts > 0 && d.m.calls == calls);
     for (size_t n = 0; n < p.parts; ++n) d.ctx.dub.audio(r.dub, n);

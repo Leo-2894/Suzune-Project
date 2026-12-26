@@ -16,6 +16,19 @@ int main() {
         CHECK(uncovered(me, {{0, 0, 100, 99}}) && uncovered(me, {{1, 0, 100, 100}}) && uncovered(me, {{200, 0, 300, 100}}));
         CHECK(!uncovered(me, {{0, 0, 50, 100}, {50, 0, 100, 100}}) && uncovered(me, {{0, 0, 50, 100}, {51, 0, 100, 100}}));
     }
+    {   // 알림 온 앱을 켤 항목(#159, R1-4): 그 앱 하나로 정해질 때만. 다른 항목을 켜지 않는다
+        const auto item = [](const char* name, const wchar_t* exe, const wchar_t* args = L"") { App a; a.name = name; a.exe = exe; a.args = args; return a; };
+        const auto pick = [](const std::vector<App>& apps, const char* messenger = "") { const auto t = alertApp(apps, "c:\\g\\gana.exe", messenger, [](const std::wstring&) { return false; }); return t ? t->label + "=" + t->path : std::string("-"); };
+        const wchar_t* exe = L"C:\\G\\Gana.exe"; const std::string gana = "가나=C:\\G\\Gana.exe";
+        const App plain = item("가나", exe), safe = item("가나 안전 모드", exe, L"--safe"), tools = item("추가 도구 설치", exe, L"install.js"), undo = item("가나 제거", exe), reset = item("가나 초기화", exe, L"/reset");
+        CHECK(pick({plain}) == gana && pick({safe, tools, plain, reset}) == gana && pick({undo, plain}) == gana && pick({plain, plain}) == gana);  // 순서와 상관없이 인자 없는 항목 하나
+        CHECK(pick({safe}) == "-" && pick({safe, tools}) == "-" && pick({undo}) == "-" && pick({}) == "-" && pick({plain, item("가나 2", exe)}) == "-");
+        CHECK(pick({item("가나", exe, L"--safe"), plain}) == "-");  // 켜기는 이름과 파일이 같은 첫 항목의 인자를 쓴다
+        App store = plain; store.packaged = true; store.id = L"G!App"; CHECK(pick({store}) == "-");
+        // 표의 메신저는 켜는 파일이 달라도(시작기) 그 이름의 항목 하나면 켠다. 이름이 일부만 같거나 사이트면 켜지 않는다
+        const App starter = item("디스코드", L"C:\\d\\Update.exe", L"--start"); CHECK(pick({starter}, "디스코드") == "디스코드=C:\\d\\Update.exe" && pick({starter}) == "-");
+        CHECK(pick({item("온라인 게임", L"C:\\o\\o.exe")}, "라인") == "-" && pick({item("디스코드 제거", L"C:\\d\\u.exe")}, "디스코드") == "-" && pick({}, "디스코드") == "-" && pick({safe, starter}, "디스코드") == "-");
+    }
     // 줄임말 표: 한국어 이름·줄임말이 영어 표시 이름으로도 이어진다
     const auto k = keysFor("크롬 창");
     CHECK(k.size() > 1 && k[0] == "크롬" && std::find(k.begin(), k.end(), std::string("googlechrome")) != k.end());

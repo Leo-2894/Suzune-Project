@@ -2039,7 +2039,7 @@ static int run(int argc, char** argv) {
     }
     if (!mock || pcFake) {  // 지켜보기(Issue #159). 기본 꺼짐. 모의 모드(--pc-fake)는 신호를 받지도 창을 만지지도 않는다
         auto w = std::make_shared<CommandContext::WatchPc>();
-        if (mock) { w->listen = [](auto, auto) { return true; }; w->mute = [] {}; w->state = [] { return pcstate::State{}; }; w->front = [] { return std::string(); }; w->focus = w->launch = [](const watching::App&) { return false; }; }
+        if (mock) { w->listen = [](auto, auto) { return true; }; w->mute = [] {}; w->state = [] { return pcstate::State{}; }; w->front = [] { return std::string(); }; w->focus = [](const watching::App&) { return false; }; w->launch = [](const watching::App&) { return std::optional<bool>(); }; }
         else {
             const auto eyes = std::make_shared<watchwin::Eyes>(screenLocked);
             w->listen = [eyes](auto flashed, auto viewed) { return eyes->listen(std::move(flashed), std::move(viewed)); }; w->mute = [eyes] { eyes->mute(); };

@@ -144,6 +144,24 @@ inline pc::Found launchTargets(const std::string& words, const std::vector<App>&
     return f;
 }
 
+// 알림 온 앱(실행 파일 key)을 켤 시작 메뉴 항목(#159). 그 앱 하나로 정해질 때만이다: 그 파일을 인자 없이 여는 항목이 하나이거나, 그 파일의 항목이 없는 표의 메신저(messenger)이고 이름이 꼭 같은 항목이 하나
+inline std::optional<pc::Target> alertApp(const std::vector<App>& apps, const std::string& key, const std::string& messenger, const std::function<bool(const std::wstring&)>& needsAdmin) {
+    bool known = false; std::vector<App> own;
+    for (const App& x : apps) if (!x.packaged && pc::lowerAscii(utf8(x.exe)) == key) {
+        known = true;
+        if (x.args.empty() && !undoing(x.name) && std::none_of(own.begin(), own.end(), [&](const App& o) { return o.name == x.name; })) own.push_back(x);
+    }
+    if (known) {
+        if (own.size() != 1) return std::nullopt;
+        for (const App& x : apps) if (x.name == own[0].name && !x.packaged && pc::lowerAscii(utf8(x.exe)) == key && !x.args.empty()) return std::nullopt;  // 켜기(launch)는 이름과 파일로 항목을 다시 찾아 그 인자를 쓴다
+        return pc::Target{own[0].name, appPath(own[0]), "", 0, 0};
+    }
+    if (messenger.empty()) return std::nullopt;
+    const pc::Found f = launchTargets(messenger, apps, needsAdmin);
+    if (f.fail != pc::Failure::None || f.items.size() != 1 || f.items[0].unsure || f.items[0].partly || pc::opensSite(pc::Action::Launch, f)) return std::nullopt;
+    return f.items[0];
+}
+
 // 지금 열린 창 하나.
 struct Win {
     unsigned long long handle = 0;
@@ -437,7 +455,27 @@ inline std::string appName(const WinInfo& i, const std::vector<App>& apps) {
     return best.empty() ? knownName(i.w.exe) : best;
 }
 
+// 스즈네가 앞으로 가져오려 했거나 켠 창. Windows 가 막으면 그 창을 작업 표시줄에서 몇 번 깜빡이게 하는데(CI 에서 잰 것: 약 1초마다 8번), 그것은 새 알림이 아니다. 지켜보기(#159)가 본다
+struct Pulled { std::mutex m; std::map<HWND, ULONGLONG> until; int launching = 0; };
+inline Pulled& pulled() { static Pulled p; return p; }
+inline void pulling(HWND h) {
+    UINT count = 0; SystemParametersInfoW(SPI_GETFOREGROUNDFLASHCOUNT, 0, &count, 0); if (count < 1 || count > 20) count = 7;
+    UINT blink = GetCaretBlinkTime(); if (blink == 0 || blink == INFINITE) blink = 530;
+    Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); const ULONGLONG now = GetTickCount64();
+    for (auto it = p.until.begin(); it != p.until.end();) it = it->second < now ? p.until.erase(it) : std::next(it);
+    p.until[h] = now + (count + 2) * 2ull * blink;
+}
+inline void pullOver(HWND h) { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); p.until.erase(h); }  // 그 창이 앞에 왔다. 그 뒤의 깜빡임은 그 앱의 것이다
+inline bool ownFlash(HWND h) {  // 켜는 중이면 새 창을 찾아 적을 때까지 잠시 기다린다
+    for (int i = 0;; ++i) {
+        { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); const auto it = p.until.find(h); if (it != p.until.end() && GetTickCount64() < it->second) return true; if (!p.launching || i >= 30) return false; }
+        Sleep(50);
+    }
+}
+struct Launching { Launching() { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); ++p.launching; } ~Launching() { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); --p.launching; } };
+
 inline void pullFront(HWND h) {
+    pulling(h);
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
     if (SetForegroundWindow(h)) return;  // 스즈네가 앞에 있지 않으면 Windows 가 막는다. 앞 창의 입력 스레드에 잠시 붙어 다시 시도한다
     const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
@@ -597,7 +635,7 @@ private:
 
     pc::Done launch(const pc::Target& t) {
         if (t.path.rfind("site:", 0) == 0) return openUrl(t.path.substr(5)) ? pc::Done{pc::Failure::None, "기본 브라우저로 첫 화면을 열었어."} : pc::Done{pc::Failure::ExecFailed, "브라우저를 열지 못했어."};
-        std::set<unsigned long long> before;
+        const Launching mark; std::set<unsigned long long> before;
         for (const auto& i : openWindows()) before.insert(i.w.handle);
         const HWND front = GetForegroundWindow();  // 켜기 전에 앞에 있던 창은 "앞에 왔다"고 치지 않는다(새 창이 뜨기 전에 사용자 창을 잡지 않게)
         FILETIME since{}; GetSystemTimeAsFileTime(&since);
@@ -642,6 +680,7 @@ private:
                 if (!fresh && (reinterpret_cast<HWND>(i.w.handle) != fg || fg == front)) continue;
                 const bool kin = fresh && (i.w.pid == pid || (!belongs(i, t) && launchedBy(i.w.pid, pid, since)));
                 if (!launchedWindow(i, t, appId, fresh, kin, belongs(i, t) || kin ? L"" : windowAppId(reinterpret_cast<HWND>(i.w.handle)))) continue;
+                if (fresh) pulling(reinterpret_cast<HWND>(i.w.handle));
                 pc::Done d = fresh ? pc::told("새 창이 열린 것을 확인했어.", "") : pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
                 d.opened = windowTarget(i.w, t.label);
                 return d;
