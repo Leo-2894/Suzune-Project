@@ -45,7 +45,8 @@ int main(int argc, char** argv) {
         const auto names = [&] { return watching::names(book.seen()); };
         const auto of = [&](const Test& t) { return watchwin::appAt(t.h); };
         CHECK(of(chat).name == "디스코드" && of(chat).chat && of(app).name == "gana" && !of(app).chat && watchwin::appAt(nullptr).key.empty());
-        CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(1500);  // 켤 때의 깜빡임이 지나간 뒤부터 본다
+        // CI 에서는 콘솔이 앞에 있어 Windows 가 보이는 창을 앞으로 가져오지 못하게 막는다. 최소화한 창은 되므로 그것으로 시작한다(실제 앱에서는 스즈네 창이 앞에 있다)
+        ShowWindowAsync(app.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(1500);  // 켤 때의 깜빡임이 지나간 뒤부터 본다
         CHECK(eyes.listen([&](const watching::App& a, bool viewing) { book.flashed(a, viewing, now()); }, [&](const std::string& k) { book.viewed(k); }));
         chat.blink(20); Sleep(300); CHECK(names() == "디스코드"); CHECK(tick() == "디스코드에 새 알림이 왔어." && tick().empty());
         app.blink(3); Sleep(300); CHECK(names() == "디스코드");  // 보고 있는 창은 넣지 않는다
@@ -53,6 +54,8 @@ int main(int argc, char** argv) {
         ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); chat.blink(); Sleep(300); const watching::App one = of(chat);
         CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h && !IsIconic(chat.h)); Sleep(500); CHECK(names().empty());
         app.blink(3); Sleep(300); CHECK(names() == "gana"); CHECK(tick().empty());  // 표에 없는 앱은 먼저 말하지 않는다
+        chat.blink(2); CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(500); CHECK(names().empty());  // 보이는 창
+        ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); Sleep(500);
         // 숨은 창(트레이)과 닫힌 창: 다른 창을 가져오지 않고, 시작 메뉴에 없는 앱은 켜지 않는다
         const watching::App two = of(app); ShowWindowAsync(app.h, SW_HIDE); Sleep(500); CHECK(!eyes.focus(two) && GetForegroundWindow() == chat.h && !eyes.launch(two));
         chat.close(); app.close(); Sleep(300); CHECK(!eyes.focus(one) && !eyes.focus(two) && !eyes.launch(two));
