@@ -993,16 +993,17 @@ static int run(int argc, char** argv) {
     };
     if (evalMode == "--open-eval-run" && evalExtra["budget"] == "0") return openEval(nullptr);  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     // 앱별 소리·재생, 설정 화면, 스팀 게임 측정(Issue #144 v18 §6): 가짜 PC만 쓴다. 결과(부탁 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
-    const auto appEval = [&](const appeval::Make& make, const std::function<int()>& used) {
+    const auto appEval = [&](const appeval::Make& make, const std::function<int()>& used, std::string* bodies = nullptr) {
         const auto slurpFile = [](const std::string& p) { std::ifstream i(std::filesystem::u8path(p), std::ios::binary); return std::string((std::istreambuf_iterator<char>(i)), {}); };
         const std::string text = slurpFile(evalInput), states = slurpFile(evalExtra["state"]);
         int budget = -1; try { budget = std::stoi(evalExtra["budget"]); } catch (...) {}
         if (text.empty() || states.empty() || evalOut.empty() || budget < 0 || budget > 60) { std::printf("부탁 파일(--eval-input), 상태 파일(--eval-state)이나 --eval-out 이 없거나 예산(--eval-budget 0~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
-        const appeval::Done d = appeval::run(make, used, budget, text, states, std::filesystem::temp_directory_path() / (L"suzune-app-eval-" + std::to_wstring(GetCurrentProcessId())));
+        const appeval::Done d = appeval::run(make, used, budget, text, states, std::filesystem::temp_directory_path() / (L"suzune-app-eval-" + std::to_wstring(GetCurrentProcessId())), bodies);
+        std::ofstream s(std::filesystem::u8path(evalOut + ".sent.txt"), std::ios::binary | std::ios::trunc); s << d.sent; s.close();  // 모델에 보낸 글 전부(WT-06)
         std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc); o << d.rows; o.close();
         if (!d.bad.empty()) std::printf("%s\n", d.bad.c_str());
         std::printf("부탁 %d개, 무언가 하려던 것 %d개, 묻는 것 %d개, 건너뜀 %d개\n호출 %d회\n", d.asked, d.ran, d.held, d.skipped, used());
-        return o && d.bad.empty() ? 0 : 1;
+        return o && s && d.bad.empty() ? 0 : 1;
     };
     if (evalMode == "--app-eval-run" && evalExtra["budget"] == "0") return appEval(nullptr, [] { return 0; });  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     if (evalMode == "--bundle-place-run") {  // 개발용(Issue #142 A3-04): 실제 앱을 묶음 실행 그대로(bundleStart: 실행 전 검사, 이미 열린 창 쓰기, 실행, 놓기, 다시 재기) 하나씩 열고 놓는다. 모델 호출 0.
@@ -1255,11 +1256,17 @@ static int run(int argc, char** argv) {
             std::string personaText; const bool read = slurp(evalExtra["persona"], personaText); const PersonaState p = parsePersona(personaText);
             if (!read || !p.ok()) { std::printf("인격 파일(--eval-persona)을 읽지 못했어.\n호출 0회\n"); return 2; }
             const unsigned start = chatgpt::requestCounter().load(); const auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            struct Kept : chatgpt::Web {  // 보낸 요청의 본문만 적는다. 헤더(인증)는 적지 않는다
+                chatgpt::Web& real; std::string bodies; explicit Kept(chatgpt::Web& w) : real(w) {}
+                void keep(const std::string& url, const std::string& body) { if (url.find("/responses") != std::string::npos) bodies += body + "\n"; }
+                HttpResponse send(const std::string& m, const std::string& u, const std::string& h, const std::string& b) override { keep(u, b); return real.send(m, u, h, b); }
+                HttpResponse stream(const std::string& m, const std::string& u, const std::string& h, const std::string& b, Flow& f) override { keep(u, b); return real.stream(m, u, h, b, f); }
+            } kept(web);
             return appEval([&](CommandContext& ctx) -> std::shared_ptr<ChatProvider> {
-                auto one = std::make_shared<chatgpt::Provider>(auth, web, p, modelFn); CommandContext* cp = &ctx;
+                auto one = std::make_shared<chatgpt::Provider>(auth, kept, p, modelFn); CommandContext* cp = &ctx;
                 one->memoryPrompt = [cp] { const std::string m = cp->memory.prompt(), t = cp->tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(cp->clock().now)); };  // 앱의 chatNotes 와 같다
                 return one;
-            }, [start] { return static_cast<int>(chatgpt::requestCounter().load() - start); });
+            }, [start] { return static_cast<int>(chatgpt::requestCounter().load() - start); }, &kept.bodies);
         }
         if (evalMode == "--tidy-eval-run") {  // 개발용(Issue #142 A3-05): 부탁마다 앱 그대로의 정리 만들기 결정(decideTidy, 형식 오류면 한 번 더)을 새로 한다. 폴더 읽기·옮기기 없음.
             // 입력 한 줄 = "번호<TAB>문장<TAB>기대". 기대 = "폴더;type|month" 또는 "none". 지우라는 부탁은 앱처럼 모델 없이 거절한다(none, 호출 0). 결과 TSV(문장 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만

@@ -2,7 +2,7 @@
 #include <winsock2.h>
 #include <cstdio>
 #include <set>
-#include "../src/commands.hpp"
+#include "../src/appeval.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL watch_chat_tests.cpp:%d %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -107,8 +107,24 @@ static void voices() {  // 물어서 답한 말: 정해 둔 일본어만 읽고 
     CHECK(!v->spoken.empty() && d.m.calls == calls && d.clean()); for (const std::string& s : v->spoken) CHECK(!has(s, "カカオ") && !has(s, "카카오"));
 }
 
+static void tool() {  // --app-eval-run 이 지켜보기를 잰다(B 의 WD-03, WT-05). 모델을 부르지 않는다
+    const std::string states = "[켬]\n지켜보기\t켬\n깜빡임\t카카오톡\t1\t보임\n[닫힘]\n지켜보기\t켬\n깜빡임\t가나 편집기\t0\t트레이\n[실패]\n지켜보기\t켬\n깜빡임\t가나 편집기\t0\t닫힘\t안 바뀜\n[여럿]\n지켜보기\t켬\n깜빡임\t카카오톡\t1\t최소화\n깜빡임\t가나 편집기\t0\t보임\n[끔]\n지켜보기\t끔\n깜빡임\t카카오톡\t1\t보임\n[창]\n창\t메모장\n";
+    const std::string front = "\t알림 온 앱 앞으로 가져와\t응.\\n[task:alert.front]\n";
+    const std::string in = "1\t켬" + front + "2\t닫힘" + front + "3\t실패" + front + "4\t여럿" + front + "4\t여럿\t[승인 2]\n5\t끔" + front + "5\t끔\t[승인]\n6\t창\t메모장 닫아 줘\t응.\\n[task:window.close] 메모장\n7\t여럿\t.알림 온 앱 있어?\talert.list|\n8\t켬\t지켜보기 꺼 줘\n9\t켬\t메모장 닫으려다 말았어\t응.\\n[task:window.close] 메모장\n";
+    const appeval::Done d = appeval::run(nullptr, [] { return 0; }, 0, in, states, std::filesystem::temp_directory_path() / ("suzune-watch-tool-" + std::to_string(GetCurrentProcessId())));
+    std::vector<std::vector<std::string>> r; std::istringstream rows(d.rows); for (std::string l; std::getline(rows, l);) { r.emplace_back(); std::istringstream c(l); for (std::string x; std::getline(c, x, '\t');) r.back().push_back(x); }
+    CHECK(d.bad.empty() && r.size() == 12); if (r.size() != 12) { std::printf("%s%s\n", d.bad.c_str(), d.rows.c_str()); return; }
+    const auto did = [&](size_t i) { return r[i][5]; };
+    CHECK(did(1) == "알림 온 앱 앞으로 카카오톡" && did(2) == "알림 온 앱 앞으로 가나 편집기 / 알림 온 앱 켜기 가나 편집기" && has(r[2][8], "가져왔어") && has(r[3][8], "못했어"));
+    CHECK(did(4) == "-" && r[4][7] == "카카오톡, 가나 편집기" && did(5) == "알림 온 앱 앞으로 가나 편집기" && did(6) == "-" && has(r[6][8], "꺼져 있어서") && has(r[7][6], "지켜보기가 켜져 있어"));
+    CHECK((did(8) == "창 닫기 메모장") && has(r[9][8], "가나 편집기") && has(r[10][6], "꺼져 있어") && did(11) == "-");
+    for (size_t i = 1; i < r.size(); ++i) if (i != 8) { if (r[i][12] != "없음") std::printf("  %zu: %s\n", i, r[i][12].c_str()); CHECK(r[i][12] == "없음"); }
+    CHECK(!has(d.sent, "카카오톡") && has(d.sent, "알림 온 앱을 앞으로 가져왔어."));
+    CHECK(!appeval::run(nullptr, [] { return 0; }, 0, "1\tㄱ\t안녕\n", "[ㄱ]\n깜빡임\t가\t2\t보임\n", "x").bad.empty());
+}
+
 int main() {
-    toggles(); lists(); fronts(); told(); voices();
+    tool(); toggles(); lists(); fronts(); told(); voices();
     std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures);
     return failures ? 1 : 0;
 }
