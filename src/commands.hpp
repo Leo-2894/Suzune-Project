@@ -224,7 +224,8 @@ struct CommandContext {
         std::function<pcstate::State()> state;                     // 앱이 뒤에서 잰 값
         std::function<std::string()> front;                        // 지금 앞에 있는 앱의 key
         std::function<bool(const watching::App&)> focus;                  // 창을 앞으로 가져온다. 앞에 온 것을 확인했으면 참
-        std::function<std::optional<bool>(const watching::App&)> launch;  // 앱 켜기로 한 번 켠다. 비면 켤 앱을 하나로 정하지 못해 켜 보지 않은 것이다
+        std::function<bool(const watching::App&)> shown;                  // 그 앱의 창이 열려 있는가. 닫혔거나 트레이로 숨었으면 거짓. 없으면 모르는 것이라 닫힌 것으로 본다
+        std::function<std::optional<bool>(const watching::App&)> launch;  // 앱 켜기로 한 번 켠다. 앞에 온 것을 확인했으면 참, 비면 켤 앱을 하나로 정하지 못해 켜 보지 않은 것이다
         std::function<bool(const std::string& key, const std::string& value)> save;
     };
     watching::Book watch;
@@ -590,9 +591,12 @@ inline std::string watchSet(CommandContext& ctx, watching::Ask ask) {
 }
 // 화면에 할 말(said)과, 대화 맥락·/debug·더빙에 남길 말(kept). kept 에는 앱 이름을 넣지 않는다. ja 는 정해 둔 일본어라 번역 호출이 없다
 struct WatchSaid { std::string said, kept, ja, json; };
-inline WatchSaid watchBring(CommandContext& ctx, const watching::App& a) {  // 창을 앞으로, 안 되면 앱 켜기로 한 번
-    if (!ctx.watchPc->focus(a)) if (const std::optional<bool> opened = ctx.watchPc->launch(a); !opened.value_or(false))
-        return {a.name + (opened ? " 창을 앞으로 가져오지 못했어. 켜 보기도 했는데 안 됐어." : " 창을 앞으로 가져오지 못했어. 시작 메뉴에서 그 앱을 하나로 정하지 못해서 켜 보지 않았어."), "알림 온 앱을 앞으로 가져오지 못했어.", "[normal]前に持ってこられなかったよ。", {}};
+inline WatchSaid watchBring(CommandContext& ctx, const watching::App& a) {  // 창을 앞으로. 창이 닫혔거나 트레이로 숨었을 때만 앱 켜기로 한 번. 앞에 온 것을 확인했을 때만 가져왔다고 하고 새 알림에서 뺀다
+    const bool front = ctx.watchPc->focus(a);
+    if (!front && ctx.watchPc->shown && ctx.watchPc->shown(a))
+        return {a.name + " 창은 열려 있는데 앞으로 가져오지 못했어. Windows가 막았을 수 있어. 새로 켜지는 않았고 새 알림에 남겨 뒀어.", "알림 온 앱을 앞으로 가져오지 못했어.", "[normal]前に持ってこられなかったよ。", {}};
+    if (!front) if (const std::optional<bool> opened = ctx.watchPc->launch(a); !opened.value_or(false))
+        return {a.name + (opened ? " 창을 앞으로 가져오지 못했어. 켜 보기도 했는데 앞에 온 것을 확인하지 못했어." : " 창을 앞으로 가져오지 못했어. 시작 메뉴에서 그 앱을 하나로 정하지 못해서 켜 보지 않았어."), "알림 온 앱을 앞으로 가져오지 못했어.", "[normal]前に持ってこられなかったよ。", {}};
     ctx.watch.viewed(a.key);
     return {say::eul(a.name) + " 앞으로 가져왔어.", "알림 온 앱을 앞으로 가져왔어.", "[normal]前に持ってきたよ。", {}};
 }

@@ -2044,7 +2044,7 @@ static int run(int argc, char** argv) {
             const auto eyes = std::make_shared<watchwin::Eyes>(screenLocked);
             w->listen = [eyes](auto flashed, auto viewed) { return eyes->listen(std::move(flashed), std::move(viewed)); }; w->mute = [eyes] { eyes->mute(); };
             w->state = [pcWatch] { return pcWatch->latest(); }; w->front = [] { return watchwin::keyOf(GetForegroundWindow()); };
-            w->focus = [eyes](const watching::App& a) { return eyes->focus(a); }; w->launch = [eyes](const watching::App& a) { return eyes->launch(a); };
+            w->focus = [eyes](const watching::App& a) { return eyes->focus(a); }; w->shown = [eyes](const watching::App& a) { return eyes->shown(a); }; w->launch = [eyes](const watching::App& a) { return eyes->launch(a); };
         }
         if (!host->settings.empty()) w->save = [file = host->settings](const std::string& k, const std::string& v) { return characters::writeSetting(file, k, v); };
         cmd->watchPc = w;

@@ -75,6 +75,12 @@ static void fronts() {  // WT-11 의 규칙
         { Desk d; d.on(); d.flash({talk}); const ChatResult r = ask(d, in); CHECK(r.text == "카카오톡을 앞으로 가져왔어." && (d.did == V{"앞 카카오톡"}) && r.taskJson.empty() && d.ctx.watch.seen().empty() && d.clean()); }
         { Desk d; d.on(); d.flash({talk}); d.shut = {"카카오톡"}; const ChatResult r = ask(d, in); CHECK((d.did == V{"앞 카카오톡", "켜기 카카오톡"}) && has(r.text, "가져왔어") && d.clean()); }  // 닫혔거나 트레이
         { Desk d; d.on(); d.flash({talk}); d.shut = d.dead = {"카카오톡"}; const ChatResult r = ask(d, in); CHECK((d.did == V{"앞 카카오톡", "켜기 카카오톡"}) && has(r.text, "못했어") && d.ctx.watch.seen().size() == 1 && d.clean()); }
+        {   // 창이 보이는데 막혔으면 켜지 않고, 못 가져왔다고 하고, 새 알림에 남긴다. 창이 없어졌으면 켠다(R2-3)
+            Desk d; d.on(); d.flash({talk, misc}); d.shut = {"카카오톡", "가나 편집기"}; std::set<std::string> open = {"카카오톡", "가나 편집기"}; d.ctx.watchPc->shown = [&](const App& a) { return open.count(a.name) > 0; };
+            ask(d, in); ChatResult r = d.press(1); CHECK((d.did == V{"앞 가나 편집기"}) && has(r.text, "못했어") && has(r.text, "새로 켜지는 않았") && !has(r.text, "가져왔어") && d.ctx.watch.seen().size() == 2 && d.clean());
+            r = ask(d, "카톡 알림 온 거 앞으로 가져와"); CHECK((d.did == V{"앞 카카오톡"}) && has(r.text, "못했어") && !has(r.text, "가져왔어") && d.ctx.watch.seen().size() == 2 && d.clean());
+            open.clear(); r = ask(d, "카톡 알림 온 거 앞으로 가져와"); CHECK((d.did == V{"앞 카카오톡", "켜기 카카오톡"}) && has(r.text, "가져왔어") && d.ctx.watch.seen().size() == 1 && d.clean());
+        }
         {   // 켤 앱을 하나로 정하지 못해 켜 보지 않았으면 켜 봤다고 하지 않는다(R1-4)
             Desk d; d.on(); d.flash({misc}); d.shut = {"가나 편집기"}; ChatResult r = ask(d, in); CHECK(has(r.text, "가져왔어")); d.flash({misc}); d.dead = {"가나 편집기"}; r = ask(d, in); CHECK(has(r.text, "켜 보기도 했는데"));
             d.ctx.watchPc->launch = [](const App&) { return std::optional<bool>(); }; r = ask(d, in); CHECK(has(r.text, "못했어") && has(r.text, "켜 보지 않았어") && !has(r.text, "켜 보기도") && d.ctx.watch.seen().size() == 1 && d.clean());

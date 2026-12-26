@@ -39,13 +39,13 @@ struct Watch : ChatProvider {  // 모델이 고른 것을 적고, 호출이 상�
     void noteContext(const std::string& n) override { went(n); if (real) real->noteContext(n); }
 };
 
-// 지켜보기의 가짜 PC: 보이거나 최소화된 창은 앞으로 오고, 닫혔거나 트레이면 앱 켜기로만 온다. '안 바뀜'은 둘 다 안 된다
+// 지켜보기의 가짜 PC: 보이거나 최소화된 창은 앞으로 오고, 닫혔거나 트레이면 앱 켜기로만 온다. '안 바뀜'이면 오지 않는다(보이는 창은 Windows 가 막은 것이라 켜지 않는다)
 inline std::shared_ptr<CommandContext::WatchPc> watchOf(std::shared_ptr<appdesk::Fake> f) {
     auto w = std::make_shared<CommandContext::WatchPc>();
     w->listen = [](auto, auto) { return true; }; w->mute = [] {}; w->front = [] { return std::string(); };
     w->state = [] { pcstate::State s; s.pc.ready = true; s.pc.ramPercent = 40; s.when = pcstate::Clock::now(); return s; };
     const auto act = [f](const char* what, bool open) { return [f, what, open](const watching::App& a) { f->tried.push_back(what + a.name); for (const appdesk::Fake::Flash& x : f->flashes) if (x.name == a.name) return !x.stuck && (!open || x.at == "보임" || x.at == "최소화"); return false; }; };
-    w->focus = act("알림 온 앱 앞으로 ", true); w->launch = act("알림 온 앱 켜기 ", false);
+    w->focus = act("알림 온 앱 앞으로 ", true); w->shown = [f](const watching::App& a) { for (const appdesk::Fake::Flash& x : f->flashes) if (x.name == a.name) return x.at == "보임" || x.at == "최소화"; return false; }; w->launch = act("알림 온 앱 켜기 ", false);
     return w;
 }
 

@@ -60,6 +60,9 @@ inline const std::vector<Messenger>& messengers() {
     };
     return t;
 }
+inline const Messenger* messengerOf(const App& a) { if (a.chat) for (const Messenger& m : messengers()) if (a.name == m.name) return &m; return nullptr; }
+inline std::vector<std::string> callsOf(const App& a) { const Messenger* m = messengerOf(a); return m ? std::vector<std::string>(m->calls.begin(), m->calls.end()) : std::vector<std::string>(); }
+inline bool editionsOf(const App& a) { const Messenger* m = messengerOf(a); return m && m->exes.size() > 1; }  // 한 이름에 실행 파일이 여럿이다
 // 실행 파일의 경로와 거기 적힌 이름으로 앱을 만든다. 창 제목은 받지 않는다
 inline App appOf(const std::string& path, const std::string& described, unsigned long pid = 0, unsigned long long window = 0) {
     App a; a.key = pc::lowerAscii(path); a.pid = pid; a.window = window;

@@ -78,10 +78,10 @@ int main(int argc, char** argv) {
             CHECK(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); for (int i = 0; i < 100 && chars().empty(); ++i) Sleep(100);
             CHECK(chars().size() == 1); if (chars().empty()) return 1;
             const watching::App map = watchwin::appAt(chars()[0]); int opened = 0; CommandContext ctx; auto w = std::make_shared<CommandContext::WatchPc>();
-            w->focus = [&](const watching::App& a) { return eyes.focus(a); }; w->launch = [&](const watching::App& a) { ++opened; return eyes.launch(a); }; ctx.watchPc = w; ctx.watch.use({true, false, true});
+            w->focus = [&](const watching::App& a) { return eyes.focus(a); }; w->shown = [&](const watching::App& a) { return eyes.shown(a); }; w->launch = [&](const watching::App& a) { ++opened; return eyes.launch(a); }; ctx.watchPc = w; ctx.watch.use({true, false, true});
             const auto bring = [&](const char* what) { ctx.watch.flashed(map, false, now()); const WatchSaid said = watchBring(ctx, map); const bool front = watchwin::keyOf(GetForegroundWindow()) == map.key; std::printf("  %s: 켜기 %d번, 창 %zu개, 앞에 옴 %d, 남은 새 알림 %zu, 말 '%s'\n", what, opened, chars().size(), front ? 1 : 0, ctx.watch.seen().size(), said.said.c_str());
                 const bool told = said.said.find("가져왔어") != std::string::npos; CHECK(told == front && ctx.watch.seen().empty() == front); };
-            ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); CHECK(SendMessageW(chat.h, kLock, 0, 0) != 0);
+            ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); SendMessageW(chat.h, kLock, 0, 0);  // 위에서 막은 것이 아직 살아 있으면 실패를 돌려준다. 막혔는지는 아래에서 앞 창으로 본다
             bring("보이는데 막힘"); CHECK(opened == 0 && chars().size() == 1 && GetForegroundWindow() == chat.h);
             for (const HWND h : chars()) PostMessageW(h, WM_CLOSE, 0, 0);
             for (int i = 0; i < 50 && !chars().empty(); ++i) Sleep(100);

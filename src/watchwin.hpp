@@ -26,19 +26,25 @@ public:
     void mute() { signal_.stop(); }
     bool on() const { return signal_.on(); }
     // 깜빡인 창, 없어졌거나 숨었으면 그 앱의 다른 열린 창
-    bool focus(const watching::App& a) {
-        const HWND h = reinterpret_cast<HWND>(a.window);
-        if (IsWindow(h) && IsWindowVisible(h) && keyOf(h) == a.key) return front({a.name, "", "", a.pid, a.window});
-        for (const pcwin::WinInfo& i : pcwin::openWindows()) if (keyOf(reinterpret_cast<HWND>(i.w.handle)) == a.key) return front({a.name, "", "", i.w.pid, i.w.handle});
-        return false;
-    }
-    // 지금의 앱 켜기로 한 번. 그 앱 하나로 정해지지 않으면 켜 보지 않고 빈 값을 돌려준다(다른 앱을 켜지 않는다)
+    bool focus(const watching::App& a) { const HWND h = windowOf(a); return h && front(at(a.name, h)); }
+    bool shown(const watching::App& a) { return windowOf(a) != nullptr; }  // 열려 있는 창이 있다(최소화한 것도). 닫혔거나 트레이로 숨었으면 거짓
+    // 지금의 앱 켜기로 한 번. 그 앱 하나로 정해지지 않으면 켜 보지 않고 빈 값을 돌려준다(다른 앱을 켜지 않는다). 그 앱의 창이 앞에 온 것을 확인했을 때만 참이다
     std::optional<bool> launch(const watching::App& a) {
-        const auto t = pcwin::alertApp(pcwin::startApps(), a.key, a.chat ? a.name : std::string(), [](const std::wstring& exe) { return pcwin::needsAdmin(exe); });
+        const auto t = pcwin::alertApp(pcwin::startApps(), a.key, a.chat ? a.name : std::string(), [](const std::wstring& exe) { return pcwin::needsAdmin(exe); }, watching::callsOf(a), watching::editionsOf(a));
         if (!t) return std::nullopt;
-        return pc_.run(pc::Action::Launch, *t).fail == pc::Failure::None;
+        const pc::Done d = pc_.run(pc::Action::Launch, *t); if (d.fail != pc::Failure::None) return false;
+        const auto file = [](const std::string& key) { return key.substr(key.find_last_of("\\/") + 1); };
+        const auto mine = [&](HWND h) { const std::string k = keyOf(h); return !k.empty() && (k == a.key || (reinterpret_cast<unsigned long long>(h) == d.opened.window && file(k) == file(a.key))); };  // 켜면서 새 판으로 바뀌면 폴더가 달라진다
+        for (int i = 0; i < 10; ++i, Sleep(100)) if (mine(GetForegroundWindow())) return true;
+        const HWND h = reinterpret_cast<HWND>(d.opened.window); return mine(h) && front(d.opened);  // 새 창이 뒤에 떴다. 한 번 앞으로 가져온다
     }
 private:
+    static HWND windowOf(const watching::App& a) {
+        const HWND h = reinterpret_cast<HWND>(a.window); if (IsWindow(h) && IsWindowVisible(h) && keyOf(h) == a.key) return h;
+        for (const pcwin::WinInfo& i : pcwin::openWindows()) if (const HWND w = reinterpret_cast<HWND>(i.w.handle); keyOf(w) == a.key) return w;
+        return nullptr;
+    }
+    static pc::Target at(const std::string& name, HWND h) { DWORD pid = 0; GetWindowThreadProcessId(h, &pid); return {name, "", "", pid, reinterpret_cast<unsigned long long>(h)}; }
     bool front(const pc::Target& t) { return pc_.run(pc::Action::Focus, t).fail == pc::Failure::None; }
     std::function<bool()> locked_; pcwin::WinExecutor pc_; flash::Signal signal_;
 };
