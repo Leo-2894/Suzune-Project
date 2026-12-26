@@ -103,8 +103,11 @@ int main() {
         CHECK(x.ok && x.text.empty() && x.taskName == "focus" && x.taskWords == "크롬");
         f.resp = http(200, R"({"message":{"content":"응"}})"); handleChat(p, "다음");
         CHECK(f.body.find("크롬 창 앞으로") != std::string::npos && f.body.find(R"("role":"assistant","content":"작업 제안: focus · 크롬")") != std::string::npos && f.body.find(R"("role":"assistant","content":"")") == std::string::npos);
-        f.resp = http(200, R"({"message":{"content":"[mem:new] 기억만"}})");  // 작업도 대사도 없으면 전처럼 형식 오류
-        CHECK(!handleChat(p, "a").ok);
+        f.resp = http(200, R"({"message":{"content":"[mem:new] 기억만"}})");  // 기억 줄만 온 답도 정상이다(Issue #168)
+        x = handleChat(p, "a"); CHECK(x.ok && x.text.empty() && x.mem == "기억만");
+        for (const char* none : {"", "[mem:new]"}) {  // 작업도 대사도 기억·알림 줄도 없으면 전처럼 형식 오류
+            f.resp = http(200, std::string(R"({"message":{"content":")") + none + R"("}})"); x = handleChat(p, "a"); CHECK(!x.ok && x.text.find("응답 형식 오류") != std::string::npos);
+        }
         f.resp = http(200, "{\"message\":{\"content\":\"" + std::string(kMaxReplyBytes + 500, '\xEA') + "\"}}");
         x = handleChat(p, "a"); CHECK(x.ok && x.text.size() <= kMaxReplyBytes);
         // 3바이트 한글로 8000바이트 경계가 문자 중간에 걸려도(8000 = 3*2666+2) 온전한 문자만 남긴다

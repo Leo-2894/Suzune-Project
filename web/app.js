@@ -3,12 +3,34 @@
 // 대화 답 한 건(/api/chat)을 화면 줄 [종류, 이름, 글, 지문] 로 바꾼다. 창 없이 시험하려고 밖에 둔다(tools/web-check/app.test.js).
 function chatLines(j, who) {
   const out = [];
-  if (j.first && !j.system) out.push(["assistant", who, j.first]);  // 대화로 검색을 부탁했을 때 검색 전의 첫 답(#126 범위 0-2)
+  const told = !!j.live;  // 첫 답은 문장마다 이미 보였다(Issue #168)
+  if (j.first && !j.system && !told) out.push(["assistant", who, j.first]);  // 대화로 검색을 부탁했을 때 검색 전의 첫 답(#126 범위 0-2)
   if (j.ok && j.system) out.push(["result", "시스템 안내", j.reply]);
-  else if (j.ok) { if (j.reply) out.push(["assistant", who, j.reply, j.scene]); }  // 대사 없이 작업만 온 답도 정상이다(PR #123 R2-1)
+  else if (j.ok) { if (j.reply && (!told || j.first)) out.push(["assistant", who, j.reply, j.scene]); }  // 대사 없이 작업만 온 답도 정상이다(PR #123 R2-1)
   else out.push(["result failed", "실패", j.error || "알 수 없는 오류"]);
   if (j.notice) out.push(["result", "시스템 안내", j.notice]);
   return out;
+}
+// 새 입력으로 멈춘 답의 마지막 줄에서 보일 것: 이미 한 일의 결과뿐이다(PR #172 R1-2). 늦게 온 문장과 끊김 안내는 보이지 않는다
+function lateLines(j, who) {
+  const out = [], notice = (j.notice || "").split("\n").filter((l) => l !== j.cut).join("\n");
+  if (j.added) out.push(["assistant", who, j.added]);
+  if (notice) out.push(["result", "시스템 안내", notice]);
+  if (j.task) out.push(["result", "시스템 안내", "다음 입력이 와서 이 승인 칸은 닫혔어. 하지 않았으니 필요하면 다시 부탁해 줘."]);
+  return out;
+}
+// 문장마다 오는 답(Issue #168): 한 줄에 JSON 하나. 문장({say} 또는 {wait})마다 each 를 부르고, 맨 마지막 줄(/api/chat 의 답)을 돌려준다. 그 줄 없이 끊기면 던진다
+async function readLive(body, each) {
+  const reader = body.getReader(), text = new TextDecoder();
+  let left = "", last = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    left += done ? text.decode() : text.decode(value, { stream: true });
+    for (let at; (at = left.indexOf("\n")) >= 0; left = left.slice(at + 1)) { const j = JSON.parse(left.slice(0, at)); if ("ok" in j) last = j; else each(j); }
+    if (done) break;
+  }
+  if (!last) throw new Error("live");
+  return last;
 }
 // 긴 목록을 접어 둘 안내 줄(Issue #142 §4-3 폴더 정리의 파일별 목록). "▼ "로 시작하는 줄부터 끝까지를 접는다. 없으면 null
 function foldText(text) {
@@ -101,7 +123,7 @@ function voicePlayer(make, wakeMs = 250) {
   };
   return { open, hush, close, play };
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -126,7 +148,7 @@ typeof document !== "undefined" && (() => {
     send.disabled = busy || n === 0 || n > maxBytes;
   }
 
-  function add(cls, who, text, scene) {
+  function add(cls, who, text, scene, before) {  // before: 이 줄의 앞에 넣는다. 없으면 맨 아래
     const follow = atBottom() || cls === "user";
     const d = document.createElement("div"); d.className = "entry " + cls;
     if (cls.includes("failed")) d.setAttribute("role", "alert");
@@ -144,8 +166,14 @@ typeof document !== "undefined" && (() => {
       box.className = "fold"; sum.textContent = fold.label; body.className = "speech"; body.textContent = fold.body;
       box.append(sum, body); d.appendChild(box);
     }
-    log.appendChild(d);
+    log.insertBefore(d, before || null);
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
+    return p;
+  }
+  function rewrite(p, text) {  // 문장마다 오는 답을 같은 줄에 잇는다
+    const follow = atBottom();
+    p.textContent = text;
+    if (follow) log.scrollTop = log.scrollHeight; else toBottom.hidden = false;
   }
 
   // 할 일의 답 단추(Issue #139 §4-3). 누르면 그 줄이 앱이 저장한 결과로 바뀐다. 실패하면 이유를 보이고 단추는 남는다
@@ -317,7 +345,9 @@ typeof document !== "undefined" && (() => {
     document.querySelector(".terminal-window").setAttribute("aria-label", (n || "Suzune") + " 채팅");
     $("avatar-img").alt = (n ? n + " " : "") + "아바타 (정지 그림)";
   }
-  function setBusy(b) { busy = b; working.hidden = !b; $("character-open").disabled = b; updateCount(); if (b) job.start(); else job.end(); }
+  let apart = 0;  // 새 말에 밀려났지만 앱이 아직 하고 있는 앞 답의 일. 입력은 풀려 있어도 진행 줄과 "멈춤"은 남는다(PR #172 R2-1)
+  function setBusy(b) { busy = b; updateCount(); showWork(); }
+  function showWork() { const on = busy || apart > 0; working.hidden = !on; $("character-open").disabled = on; if (on) job.start(); else job.end(); }
   const job = jobWatcher((body) => post("/api/job", body), (line) => {
     $("working-text").textContent = line || (name ? name + "의 " : "") + "답을 정리하고 있어요";
     $("job-stop").hidden = !line; if (!line) $("job-stop").disabled = false;
@@ -325,9 +355,9 @@ typeof document !== "undefined" && (() => {
   $("job-stop").addEventListener("click", () => { $("job-stop").disabled = true; job.stop(); });  // 다음 단계 앞에서 멈춘다
   function showError(msg) { errorBar.hidden = !msg; errorBar.textContent = msg || ""; }
 
-  async function post(path, body, extra) {
+  async function post(path, body, extra, each) {  // each: 문장마다 오는 답(readLive)의 문장을 받는다
     const r = await fetch(path, { method: "POST", headers: { "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8", ...(extra || {}) }, body });
-    const j = await r.json();
+    const j = each && (r.headers.get("content-type") || "").startsWith("application/x-ndjson") ? await readLive(r.body, each) : await r.json();
     if (/^\/api\/(chat$|calibration\/|characters\/generate$)/.test(path)) refreshRequests();  // ChatGPT 요청 누적 수(Issue #87): 호출을 일으킬 수 있는 요청 뒤에 상태에서 다시 읽는다
     return j;
   }
@@ -1138,6 +1168,8 @@ typeof document !== "undefined" && (() => {
   // shortcut: 브라우저 앱 창(WebView2 런타임이 없을 때)은 화면 타이머로 묻는다. 뒤에 두면 최대 1분 늦을 수 있다. 서버가 화면에 알리는 길이 생기면 바꾼다
   if (!window.chrome?.webview) setInterval(pollTalk, 5000);
 
+  const asked = [];  // 차례마다 사용자의 줄. 늦게 온 결과를 그 답 아래, 다음 말 위에 넣는다
+  let chatRun = 0, flowing = false;  // chatRun: 지금 보이는 답을 부탁한 차례. flowing: 답이 문장마다 오는 중이다
   async function submit(fixed, voice) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
     if (busy || restarting || !text.trim() || bytes(text) > maxBytes) return;
@@ -1145,19 +1177,35 @@ typeof document !== "undefined" && (() => {
     const talk = !text.startsWith("/") || text.startsWith("//");  // 모델에게 가는 말
     if (choosing && talk) return openCharacters();  // 고르기 전에는 보내지 않는다(서버도 막는다). 입력은 남긴다
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
-    showError(""); hideTask(); add("user", "YOU", text); setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
-    if (talk) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
+    const run = ++chatRun, cutting = flowing; flowing = false;  // 문장마다 오던 앞 답은 여기서 멈춘다. 늦게 온 문장은 보이지 않는다
+    showError(""); hideTask(); add("user", "YOU", text); asked[run] = log.lastElementChild; setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
+    if (talk || cutting) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
     awaiting = talk && dubbing; if (awaiting) wake();
     const sent = performance.now();
     setEmotion(""); setThinking(talk || /^\/(search|검색)\s/i.test(text));  // /search 는 모델을 부른다(검색 1회 + 답 1회)
-    let mic = false;
+    let mic = false, held = true, line = null, dub = 0;  // held: 입력을 막고 기다리는 중, line: 문장을 이어 붙이는 줄, dub: 이미 읽고 있는 더빙
+    const hold = (on) => { if (held !== on) { held = on; setBusy(on); setThinking(on); if (!on) input.focus(); } };
+    let late = false; const alone = (on) => { if (late !== on) { late = on; apart += on ? 1 : -1; if (!restarting) showWork(); } };
+    const piece = (p) => {
+      if (restarting) return;
+      if (run !== chatRun) { if (p.wait) alone(true); return; }
+      flowing = !p.wait; hold(!!p.wait);  // 첫 문장이 보이면 바로 다음 말을 할 수 있다
+      if (p.wait) return;
+      if (line) rewrite(line, line.textContent + p.say); else { line = add("assistant", name || "응답", p.say, p.scene); setEmotion(p.emotion || ""); }
+      if (p.dub && !dub) { dub = p.dub; awaiting = false; playDub(dub, sent); }
+    };
     try {
-      const j = await post("/api/chat", text, voice ? { "X-Suzune-Voice": Math.max(0, voice.recordMs | 0) + "," + Math.max(0, voice.transcribeMs | 0) } : undefined);
+      if (cutting) await post("/api/dub/stop", "").catch(() => {});
+      const j = await post("/api/chat", text, { "X-Suzune-Live": "1", ...(voice ? { "X-Suzune-Voice": Math.max(0, voice.recordMs | 0) + "," + Math.max(0, voice.transcribeMs | 0) } : {}) }, piece);
+      alone(false);
+      if (restarting) return;
+      if (run !== chatRun) { for (const [cls, who, said] of lateLines(j, name || "응답")) add(cls, who, said, "", asked[run + 1]); return; }
       mic = !!j.mic;
       if (j.ok) dubbing = !!j.dubbing;  // 실패한 답에는 이 값이 없다
-      if (j.dubStop) stopDub();  // 기다리던 출력은 둔다. 이 답을 그 위에서 읽는다
+      if (j.dubStop && !(dub && j.dub === dub)) stopDub();  // 기다리던 출력은 둔다. 이 답을 그 위에서 읽는다
       awaiting = false;
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
+      if (j.live && line) rewrite(line, j.first || j.reply);  // 앱이 뒤에 이은 문장까지
       for (const l of chatLines(j, name || "응답")) add(...l);
       addChores(choresOf(j));
       addSources(j);
@@ -1165,9 +1213,10 @@ typeof document !== "undefined" && (() => {
       if (j.task) showTask(j.task);
       if (j.alarm) openTalk();  // /alarm(Issue #131 §6)
       if (j.calibrate) openCalibration(currentId);  // /cal(Issue #81)  // 기억 안내. 음성으로 읽지 않는다(번역은 답만 한다)
-      if (j.dub) playDub(j.dub, sent); else if (j.dubNote) showDub(j.dubNote, false); else if (talk) player.close();
-    } catch (_) { awaiting = false; if (talk) player.close(); add("result failed", "실패", "서버에 연결하지 못했어."); }
-    setThinking(false); setBusy(false); input.focus();
+      if (j.dub && j.dub === dub) { /* 첫 문장부터 읽고 있다 */ } else if (j.dub) playDub(j.dub, sent); else if (j.dubNote) showDub(j.dubNote, false); else if (talk) player.close();
+    } catch (_) { alone(false); if (run !== chatRun || restarting) return; awaiting = false; if (talk && !dub) player.close(); add("result failed", "실패", "서버에 연결하지 못했어."); }
+    flowing = false;
+    if (held) { setThinking(false); setBusy(false); input.focus(); }
     if (mic) toggleMic();  // /mic
   }
 

@@ -73,6 +73,12 @@ target_link_libraries(onecall_tests PRIVATE ws2_32 bcrypt winhttp advapi32 ole32
 target_compile_definitions(onecall_tests PRIVATE REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" INSTRUCTION_SHA="7480e4cde75a7232abb512e9ddfdb008d2e0f109646b9d8adf79fa5d20fcaa63")
 add_test(NAME onecall_tests COMMAND onecall_tests)
 set_tests_properties(onecall_tests PROPERTIES TIMEOUT 90)
+# 문장마다 보이고 말하기(Issue #168): 위와 같은 가짜 서버와 가짜 음성 엔진만 쓴다
+add_executable(sentence_tests tests/sentence_tests.cpp tests/quiet.cpp)
+target_link_libraries(sentence_tests PRIVATE ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid crypt32 normaliz)
+target_compile_definitions(sentence_tests PRIVATE REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt")
+add_test(NAME sentence_tests COMMAND sentence_tests)
+set_tests_properties(sentence_tests PROPERTIES TIMEOUT 90)
 # 음성 설치(Issue #103): 임시 폴더와 가짜 내려받기만 쓴다. 실제 네트워크·런타임 없음.
 add_executable(voiceinstall_tests tests/voiceinstall_tests.cpp)
 target_compile_definitions(voiceinstall_tests PRIVATE KOKORO_DIR="${CMAKE_SOURCE_DIR}/tools/kokoro")

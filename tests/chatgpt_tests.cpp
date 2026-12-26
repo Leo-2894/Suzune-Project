@@ -338,7 +338,8 @@ int main() {
             CHECK(sent.size() == 2 && has(sent[1], ".다음 곡\\u000a(앱 기록: 창 닫기는 하지 않았어.)") && has(sent[1], "다음 곡으로 못 넘겼어."));
             conn.gpt = &gpt;
             say = {"[mem:new] 기억만"};
-            auto empty = fresh(); CHECK(!empty->reply("a").ok);  // 작업도 대사도 없으면 전처럼 실패
+            auto empty = fresh(); a = empty->reply("a"); CHECK(a.ok && a.text.empty() && a.mem == "기억만");  // 기억 줄만 온 답도 정상이다(Issue #168)
+            say = {"[mem:new]"}; CHECK(!fresh()->reply("a").ok);  // 작업도 대사도 기억·알림 줄도 없으면 전처럼 실패
             // Issue #121 ③ PC-08: 화면 자료는 그 요청에만 developer 메시지로 들어가고, 웹 검색 도구가 없고, 기억 후보는 버리고, 다음 요청에는 원문 대신 표시만 있다
             say = {std::string(answercase::kPlain) + "\n[mem:new] 화면 기억"};
             auto screen = fresh(); a = screen->replyScreen("이 창 요약해 줘", "앱: notepad\n창 제목: t\n---\n화면비밀77");

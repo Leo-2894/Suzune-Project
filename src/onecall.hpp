@@ -31,13 +31,26 @@ inline std::string instruction(const PersonaState& persona, const std::string& n
 enum class Got { More, Done, Failed };
 struct Wire { std::string end; std::function<Got(const std::string& block, std::string& delta, ResponseMeta& meta, std::string& error)> read; };
 
+// 문장마다 보이고 말하는 답을 가르는 쪽(sentences.hpp, Issue #168). Voice 가 자기 잠금 안에서 부른다.
+struct Sentences {
+    std::function<void(const std::string& text)> onShow;      // 점검을 지나 화면에 이을 글(앞 문장과의 사이까지)
+    std::function<void(const dubtext::Part& part)> onSpeak;   // 음성으로 만들 조각. 화면에 이미 보인 문장의 것이다
+    virtual ~Sentences() = default;
+    virtual void feed(const std::string& delta) = 0;
+    virtual void finish(bool whole) = 0;
+    virtual bool stopped() const = 0;     // 점검에 걸렸다. 더 받지 않는다
+    virtual std::string rest() const = 0; // 보였지만 온 일본어로 읽지 못한 글
+};
+
 // 응답 하나. 만들면 뒤 스레드가 받기 시작하고, 버리면 연결을 끊고 그 스레드가 끝나기를 기다린다. send 가 쓰는 전송 계층은 이 객체보다 오래 있어야 한다.
 class Voice {
 public:
     struct Answer { bool ok = false; HttpResponse res; std::string text, error; ResponseMeta meta; };  // ok 가 아니면 res 나 error 가 이유다
 
-    Voice(std::function<HttpResponse(Flow&)> send, Wire wire) : s_(std::make_shared<State>()) {
-        s_->wire = std::move(wire);
+    // sentences 를 주면 문장마다 받는다: shown() 과 whole() 로 읽고, 일본어 조각은 그대로 next() 로 읽는다. 끝나면 seal() 을 불러야 한다
+    Voice(std::function<HttpResponse(Flow&)> send, Wire wire, std::shared_ptr<Sentences> sentences = {}) : s_(std::make_shared<State>()) {
+        s_->wire = std::move(wire); s_->live = std::move(sentences);
+        if (s_->live) { s_->live->onShow = [s = s_.get()](const std::string& t) { s->shows.push_back(t); }; s_->live->onSpeak = [s = s_.get()](const dubtext::Part& p) { s->ready.push_back(p); }; }
         s_->flow.onData = [s = s_.get()](int status, const std::string& bytes) { s->data(status, bytes); };
         worker_ = std::thread([s = s_, send = std::move(send)] {
             HttpResponse r; r.err = HttpResponse::Err::Connect;
@@ -57,6 +70,23 @@ public:
         if (a.ok) { a.text = s_->split.korean; a.meta.contentLen = a.text.size(); }
         return a;
     }
+    // 문장마다 받기: 다음에 보일 글을 기다린다. 더 없으면 false(끝, 끊김, 점검에 걸림, 중단)
+    bool shown(std::string& text) {
+        std::unique_lock<std::mutex> lk(s_->m); s_->cv.wait(lk, [&] { return !s_->shows.empty() || s_->over(); });
+        if (s_->shows.empty()) return false;
+        text = std::move(s_->shows.front()); s_->shows.pop_front(); return true;
+    }
+    // shown() 이 false 를 준 뒤: 답이 끝까지 왔으면 ok 다. 길이 한도에서 끝난 답도 아니다. text 는 비어 있다
+    Answer whole() const { std::lock_guard<std::mutex> lk(s_->m); Answer a; a.res = s_->res; a.error = s_->error; a.meta = s_->meta; a.ok = s_->completed && !s_->dropped && s_->meta.doneReason != "length"; return a; }
+    bool live() const { return s_->live != nullptr; }
+    bool halted() const { std::lock_guard<std::mutex> lk(s_->m); return s_->dropped; }
+    // 답 뒤에 앱이 이은 문장까지 정해졌다. 그때부터 rest() 가 따로 번역할 글을 안다
+    void seal(const std::string& tail) { std::lock_guard<std::mutex> lk(s_->m); s_->tail = tail; s_->sealed = true; s_->cv.notify_all(); }
+    std::string rest() {
+        std::unique_lock<std::mutex> lk(s_->m); s_->cv.wait(lk, [&] { return s_->dropped || (s_->sealed && s_->over()); });
+        if (s_->dropped) return {};
+        const std::string left = s_->live->rest(); return left + (left.empty() || s_->tail.empty() ? "" : "\n") + s_->tail;
+    }
     bool marked() const { std::lock_guard<std::mutex> lk(s_->m); return s_->split.marked; }
 
     std::string said;  // 이 일본어가 옮긴 대사. 화면에 보인 대사와 다르면 읽지 않는다(Dub::offer)
@@ -71,7 +101,7 @@ public:
         p = std::move(s_->ready.front()); s_->ready.pop_front(); return true;
     }
     // 그만 받고 남은 일본어를 버린다. 기다리지 않는다
-    void halt() { std::lock_guard<std::mutex> lk(s_->m); s_->flow.stop = true; s_->dropped = true; s_->ready.clear(); s_->cv.notify_all(); }
+    void halt() { std::lock_guard<std::mutex> lk(s_->m); s_->flow.stop = true; s_->dropped = true; s_->ready.clear(); s_->shows.clear(); s_->cv.notify_all(); }
     // 응답이 끝나면 토큰 수가 든 메타로 한 번 부른다. 이미 끝났으면 바로 부른다(중간에 버렸으면 수는 모름이다)
     void whenDone(std::function<void(const ResponseMeta&)> fn) {
         ResponseMeta meta;
@@ -82,7 +112,7 @@ public:
 private:
     struct State {
         mutable std::mutex m; std::condition_variable cv; Flow flow; Wire wire; HttpResponse res; std::string error; ResponseMeta meta;
-        dubtext::Splitter split; std::deque<dubtext::Part> ready;
+        dubtext::Splitter split; std::deque<dubtext::Part> ready; std::shared_ptr<Sentences> live; std::deque<std::string> shows; std::string tail; bool sealed = false;
         bool completed = false, failed = false, ended = false, dropped = false, bad = false, first = true;
         std::function<void(const ResponseMeta&)> done;
 
@@ -102,7 +132,7 @@ private:
             {
                 std::lock_guard<std::mutex> lk(m);
                 if (r.err == HttpResponse::Err::None && r.status == 200 && !over() && !buffer_.empty()) take(buffer_);  // 끝 표시 없이 온 마지막 덩이
-                if (split.marked && !completed && !dropped) push(pieces_.stop());  // 끊겼다: 온전한 문장까지만
+                if (!completed && !failed) cut();
                 res = std::move(r); ended = true; fn = std::move(done); last = meta;
                 cv.notify_all();
             }
@@ -111,14 +141,22 @@ private:
         void take(const std::string& block) {
             std::string delta; const Got got = wire.read(block, delta, meta, error);
             if (!delta.empty()) { flow.begun = true; add(delta); }
-            if (got == Got::Failed) failed = true;
+            if (live && live->stopped()) { failed = flow.stop = true; return; }  // 점검에 걸렸다: 연결을 끊는다. 앞 문장의 일본어는 끝까지 읽는다
+            if (got == Got::Failed) { cut(); failed = true; }  // 이미 온 온전한 일본어 문장을 넘긴 뒤에 끝을 알린다(Issue #168)
             if (got != Got::Done) return;
-            completed = true; split.finish();
+            completed = true;
+            if (live) { live->finish(meta.doneReason != "length"); return; }
+            split.finish();
             if (!split.marked) return;
             push(pieces_.feed(address_.feed(clean_.finish()) + address_.finish(), meta.doneReason != "length"));
             if (meta.doneReason == "length") push(pieces_.stop());
         }
+        void cut() {  // 끊겼다: 온전한 문장까지만
+            if (dropped) return;
+            if (live) { if (!live->stopped()) live->finish(false); } else if (split.marked) push(pieces_.stop(address_.feed(clean_.finish()) + address_.cut()));
+        }
         void add(const std::string& delta) {
+            if (live) { live->feed(delta); return; }
             const bool before = split.marked; const size_t had = split.japanese.size();
             split.feed(delta);
             if (split.marked) push(pieces_.feed(address_.feed(clean_.feed(split.japanese.substr(before ? had : 0)))));

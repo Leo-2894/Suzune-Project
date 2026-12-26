@@ -44,13 +44,19 @@ public:
     bool ready() const { return on && synth && synth->unavailable().empty(); }  // 지금 답을 읽을 수 있는가
     void warm() { if (ready()) synth->warm(); }  // 꺼짐·런타임 없음에서는 켜지 않는다
 
-    unsigned cancel() {
-        std::shared_ptr<onecall::Voice> old;  // 끊기를 기다리는 일은 잠금 밖에서 한다
+    // only 를 주면 그 번호가 아직 살아 있을 때만 새 번호를 준다. 그 사이에 취소됐으면 아무것도 건드리지 않고 0 이다
+    unsigned cancel(unsigned only = 0) {
+        std::shared_ptr<onecall::Voice> old, live;  // 끊기를 기다리는 일은 잠금 밖에서 한다
         std::lock_guard<std::mutex> lk(m_);
+        if (only && only != current_) return 0;
         old.swap(voice_); if (old) old->halt();
-        korean_.clear(); parts_.clear(); again_ = nullptr; next_ = 0;
+        if ((live = live_.lock())) live->halt();  // 문장마다 받던 답은 화면의 글도 거기서 멈춘다
+        live_.reset();
+        korean_.clear(); parts_.clear(); again_ = nullptr; next_ = base_ = 0;
         return ++current_;
     }
+
+    bool holds(unsigned ticket) { std::lock_guard<std::mutex> lk(m_); return ticket == current_; }  // 그 사이에 새 입력이나 중단이 없었는가
 
     // 성공한 모델 답변의 더빙을 예약한다. ticket 은 그 입력에서 부른 cancel() 값이라, 그 사이에 취소됐으면 예약하지 않는다.
     // voice 는 답과 한 호출로 온 일본어다. 그것이 옮긴 대사가 korean(화면에 보일 대사)과 다르면 쓰지 않는다. fixed 는 앱의 고정 문장에 붙은 일본어다.
@@ -65,6 +71,17 @@ public:
         parts_ = dubtext::tagged(fixed);
     }
 
+    // 문장마다 받는 답(Issue #168). follow: 받기 시작했다. 취소되면 이것도 멈춘다. offerLive: 첫 문장이 보였다. 그 일본어를 오는 대로 읽는다
+    void follow(unsigned ticket, const std::shared_ptr<onecall::Voice>& voice) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (ticket != current_) voice->halt(); else live_ = voice;
+    }
+    void offerLive(unsigned ticket, unsigned& id) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!on || !synth || ticket != current_) return;
+        if ((voice_ = live_.lock())) id = ticket;
+    }
+
     // 읽을 일본어를 준비한다. 답과 함께 온 일본어가 있으면 첫 조각을 기다리고, 없거나 잘못됐으면 번역을 부른다. 번역은 답변당 많아야 한 번이다(자동 재시도 없음).
     // count 는 성공한 모델 호출의 토큰을 센다(검사에서 버려져도 사용량은 생겼다).
     DubParts translate(unsigned id, ChatProvider& provider, const std::function<void(const ResponseMeta&)>& count) {
@@ -72,18 +89,22 @@ public:
         std::string korean; std::shared_ptr<onecall::Voice> voice;
         {
             std::lock_guard<std::mutex> lk(m_);
+            if (id == current_ && voice_ && voice_->live()) {  // 답이 아직 오는 중일 수 있다. 읽지 못한 문장은 audio 가 번역을 부른다
+                again_ = [&provider](const std::string& rest) { return provider.translate(rest); }; count_ = count;
+                out.ok = out.live = true; return out;
+            }
             if (id == current_) korean.swap(korean_);
             if (!korean.empty() && on && synth) {
                 voice = voice_;
                 if (!parts_.empty()) { out.ok = true; out.parts = parts_.size(); return out; }
-                again_ = [&provider, korean] { return provider.translate(korean); }; count_ = count;
+                again_ = [&provider](const std::string& rest) { return provider.translate(rest); }; count_ = count;
             }
         }
         if (korean.empty() || !on || !synth) { out.cancelled = true; return out; }
         const std::string why = synth->unavailable();
         if (!why.empty()) { out.error = "음성 없음: " + why; return out; }
         if (voice && voice->ready()) { out.ok = out.live = true; return out; }
-        return byCall(id);
+        return byCall(id, korean);
     }
 
     // 합성을 기다리는 일본어 조각. 개발용 확인(Issue #107)만 읽는다
@@ -97,12 +118,24 @@ public:
             std::lock_guard<std::mutex> lk(m_);
             if (id != current_ || !on || !synth) { out.cancelled = true; return out; }
             if (voice_ && index == next_) { voice = voice_; ++next_; }
-            else if (!voice_ && index < parts_.size()) part.text.swap(parts_[index].text), part.emotion = parts_[index].emotion;
+            else if (!voice_ && index >= base_ && index - base_ < parts_.size()) part.text.swap(parts_[index - base_].text), part.emotion = parts_[index - base_].emotion;
+        }
+        if (voice && voice->live()) {  // 온 일본어를 다 읽었으면 읽지 못한 문장과 앱이 이은 문장을 한 번에 번역해 이어 읽는다. 이미 읽은 문장은 다시 읽지 않는다
+            if (!voice->next(part)) {
+                const std::string rest = voice->rest(); voice.reset();
+                if (rest.empty()) { out.cancelled = true; return out; }
+                const DubParts t = byCall(id, rest, index); out.translateMs = t.ms;
+                if (!t.ok) { out.cancelled = t.cancelled; out.error = t.error; return out; }
+                std::lock_guard<std::mutex> lk(m_);
+                if (id != current_) { out.cancelled = true; return out; }
+                part.text.swap(parts_[0].text); part.emotion = parts_[0].emotion;
+            }
+            speak(id, part, out); return out;
         }
         // 소리를 내기 전에 일본어가 잘못됐거나 끊긴 것을 알면 버리고 번역을 한 번 부른다. 소리를 낸 뒤에는 다시 읽지 않고, 읽을 수 있는 데서 끝낸다(결정 7992793337 ②)
         const auto instead = [&] {
-            voice.reset(); part = {};
-            const DubParts t = byCall(id); out.translateMs = t.ms;
+            const std::string korean = voice->said; voice.reset(); part = {};
+            const DubParts t = byCall(id, korean); out.translateMs = t.ms;
             if (!t.ok) { out.cancelled = t.cancelled; out.error = t.error; return false; }
             std::lock_guard<std::mutex> lk(m_);
             if (id != current_) { out.cancelled = true; return false; }
@@ -129,15 +162,15 @@ private:
         out.error = s.err == E::Missing ? "음성 없음: " : s.err == E::Timeout ? "합성 시간 초과: " : "합성 실패: ";
         out.error += s.detail.empty() ? std::string("음성을 만들지 못했어.") : s.detail;
     }
-    // 답을 따로 번역한다. 답과 함께 온 일본어는 버린다
-    DubParts byCall(unsigned id) {
-        DubParts out; std::function<ChatResult()> again; std::function<void(const ResponseMeta&)> count; std::shared_ptr<onecall::Voice> old;
-        { std::lock_guard<std::mutex> lk(m_); if (id == current_) { again.swap(again_); count = count_; old.swap(voice_); } }
+    // 읽을 글을 따로 번역한다. 답과 함께 온 일본어는 버린다. 번역의 첫 조각은 base 번째로 읽는다
+    DubParts byCall(unsigned id, const std::string& korean, size_t base = 0) {
+        DubParts out; std::function<ChatResult(const std::string&)> again; std::function<void(const ResponseMeta&)> count; std::shared_ptr<onecall::Voice> old;
+        { std::lock_guard<std::mutex> lk(m_); if (id == current_) { again.swap(again_); count = count_; old.swap(voice_); base_ = base; } }
         if (!again) { out.cancelled = true; return out; }
         old.reset();
         ChatResult r{false, "처리 중 오류가 났어."};
         const auto start = std::chrono::steady_clock::now();
-        try { r = again(); } catch (const std::exception&) {}
+        try { r = again(korean); } catch (const std::exception&) {}
         out.ms = msSince(start);
         if (r.ok && count) count(r.meta);
         std::lock_guard<std::mutex> lk(m_);
@@ -154,6 +187,7 @@ private:
     unsigned current_ = 0;
     std::string korean_;                // 일본어를 기다리는 답변
     std::vector<dubtext::Part> parts_;  // 합성을 기다리는 일본어 조각
-    std::shared_ptr<onecall::Voice> voice_; size_t next_ = 0;  // 답과 함께 오는 일본어와 다음에 줄 조각
-    std::function<ChatResult()> again_; std::function<void(const ResponseMeta&)> count_;  // 그 답의 번역 호출. 한 번 쓰면 비운다
+    std::shared_ptr<onecall::Voice> voice_; size_t next_ = 0, base_ = 0;  // 답과 함께 오는 일본어와 다음에 줄 조각, parts_ 의 첫 조각이 몇 번째인가
+    std::weak_ptr<onecall::Voice> live_;  // 문장마다 받고 있는 답
+    std::function<ChatResult(const std::string&)> again_; std::function<void(const ResponseMeta&)> count_;  // 그 답의 번역 호출. 한 번 쓰면 비운다
 };

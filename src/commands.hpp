@@ -147,6 +147,8 @@ struct CommandContext {
     std::atomic<bool> avatarOn{true};   // 2D 아바타 패널이 열려 있는가(기본 On). 패널 버튼과 /2dOn·/2dOff 가 같은 값을 쓴다
     std::function<std::string()> now = [] { return nowStamp(); };
     std::function<std::string()> fileStamp = [] { return nowStamp(true); };
+    Turn early{};       // 답이 아직 오는 중에 먼저 온 더빙 시간(mu 로 보호). 그 답을 기록할 때 옮긴다(Issue #168)
+    std::mutex live;    // 문장마다 받는 답 하나를 받고 적는 동안 잡는다. 그 도중의 새 입력은 앞 답이 맥락에 남은 뒤에 간다
     TokenTally tokens;  // 이번 실행의 성공한 모델 응답 토큰 합계(mu 로 보호). 상태 오버레이가 읽는다
     TokenTally tokenTally() { std::lock_guard<std::mutex> lk(mu); return tokens; }
     Dub dub;  // 일본어 더빙. 합성기(dub.synth)는 서버 시작 전에 한 번 넣는다
@@ -166,7 +168,10 @@ struct CommandContext {
     int windowWaitMs = 5000;          // 여러 단계에서 방금 연 파일·폴더의 창이 뜨기를 기다리는 시간
     std::shared_ptr<PlanRun> plan;    // 승인을 기다리는 여러 단계 계획(mu 로 보호)
     std::shared_ptr<frame::Job> job = std::make_shared<frame::Job>();  // 마지막 입력이 시킨 일의 한도와 진행(mu 로 보호, Issue #139 §3). 승인 뒤에는 같은 일을 이어서 한다
-    std::shared_ptr<frame::Job> work() { std::lock_guard<std::mutex> lk(mu); return job; }
+    std::shared_ptr<frame::Job> front;  // 문장마다 보이던 답이 하는 일(mu 로 보호). 새 입력이 와도 끝날 때까지 진행 줄과 멈춤은 이 일의 것이다(PR #172 R2-1)
+    inline static thread_local std::shared_ptr<frame::Job> mine;  // 이 스레드가 처리하는 일. 그 사이 새 입력이 와도 일의 한도와 진행은 제 것에 적는다
+    std::shared_ptr<frame::Job> work() { if (mine) return mine; std::lock_guard<std::mutex> lk(mu); return front ? front : job; }
+    bool latest(const std::shared_ptr<frame::Job>& j) { std::lock_guard<std::mutex> lk(mu); return j == job; }  // 그 뒤로 다른 입력이 없었는가
     // 결정 호출에 참고로 주는 앞 대화(mu 로 보호, #131 결정 7734443826 §1): 사용자가 타이핑한 글과 앱이 만든 작업 결과 문장만. 캐릭터·자료 답, 경로, 목록은 넣지 않는다
     struct Earlier { std::string user, result; };
     std::vector<Earlier> earlier;
@@ -215,7 +220,7 @@ struct CommandContext {
 };
 
 // 입력 하나나 승인 단추 하나를 처리하는 동안만 일의 시간이 간다
-struct Working { std::shared_ptr<frame::Job> job; explicit Working(std::shared_ptr<frame::Job> j) : job(std::move(j)) { job->run(); } ~Working() { job->rest(); } };
+struct Working { std::shared_ptr<frame::Job> job, outer; explicit Working(std::shared_ptr<frame::Job> j) : job(std::move(j)), outer(CommandContext::mine) { job->run(); CommandContext::mine = job; } ~Working() { CommandContext::mine = outer; job->rest(); } };
 
 constexpr size_t kMaxEarlierTurns = 6;     // 결정 호출에 주는 앞 대화: 최근 6턴
 constexpr size_t kMaxEarlierText = 400;    // 글 하나의 상한(바이트). 넘으면 낱말 경계에서 자른다
@@ -411,6 +416,8 @@ inline void noteDubTime(CommandContext& ctx, unsigned id, long long Turn::*field
     if (ms < 0) return;
     std::lock_guard<std::mutex> lk(ctx.mu);
     for (auto it = ctx.turns.rbegin(); it != ctx.turns.rend(); ++it) if (it->dub == id) { (*it).*field = ms; return; }
+    if (ctx.early.dub != id) { ctx.early = {}; ctx.early.dub = id; }
+    ctx.early.*field = ms;
 }
 
 // 화면이 잰 시간(보낸 때부터의 ms): 답이 보인 때와 첫 소리가 재생되기 시작한 때. 수만 받는다(DB-01, DB-08)
@@ -431,7 +438,7 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 }
 
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
-inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done, unsigned own = 0);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
@@ -459,6 +466,7 @@ inline size_t logTurn(CommandContext& ctx, Turn&& turn) {
 // 모델 답이 나간 대화(일반 대화, 자료 답, 말 걸기)를 기록하는 공통 지점. 말 걸기 시간도 여기서 다시 센다(PR #132 R1 F3). ctx.mu 를 잡고 부른다
 inline size_t keepTurn(CommandContext& ctx, Turn&& turn, const ChatResult& r) {
     ctx.lastChat = ctx.clock().now;
+    if (turn.dub && turn.dub == ctx.early.dub) for (const auto field : {&Turn::translateMs, &Turn::synthMs, &Turn::shownMs, &Turn::soundMs}) turn.*field = ctx.early.*field;
     if (r.ok && !r.voice) ctx.tokens.add(r.meta);  // 일본어가 이어서 오는 중이면 토큰 수는 letGo 가 센다
     return logTurn(ctx, std::move(turn));
 }
@@ -539,17 +547,26 @@ inline ChatResult fmSaid(CommandContext& ctx, fm::Ask ask) {
     }
     return out;
 }
+// 문장마다 오는 답이 있으면 멈추고, 그 답이 기록될 때까지 기다린다(캐릭터나 더빙 설정을 바꾸기 전). 없으면 아무 일도 하지 않는다
+inline void settleLive(CommandContext& ctx) {
+    std::unique_lock<std::mutex> talking(ctx.live, std::try_to_lock);
+    if (!talking) { ctx.dub.cancel(); talking.lock(); }
+}
 // 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
 constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 // 음성 입력은 받아쓴 글 앞의 `.`·`…`를 지운다(#131 §1-3: 말로는 `.` 명령을 만들 수 없다).
-inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}) {
+// live 를 주면 대화의 답을 문장마다 넘긴다(Issue #168). `.` 명령과 자료가 든 답은 지금까지처럼 돌려주는 값에만 있다. 돌려준 답의 live 가 참이면 text 앞부분은 이미 넘긴 글이다.
+struct LivePiece { std::string text, scene, emotion; unsigned dub = 0; bool wait = false; };  // text: 화면에 이을 글, dub: 그 답의 더빙 번호, wait: 글은 끝났고 앱이 일을 더 한다
+using LiveOut = std::function<void(const LivePiece&)>;
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
     const std::string input = voice.on ? dot::stripVoiceDot(heard) : heard;
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
         ++ctx.waiting;
     }
+    std::unique_lock<std::mutex> talking(ctx.live, std::defer_lock);  // done 보다 늦게 푼다
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     auto job = std::make_shared<frame::Job>(input);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.job = job; }
@@ -560,7 +577,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     const bool isCmd = input[0] == '/' && !escaped;
     if (!isCmd) {
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);  // 기억에도 대화 기록에도 넣지 않는다
-        const unsigned ticket = ctx.dub.cancel();  // 새 입력은 이전 음성을 취소한다
+        const unsigned ticket = ctx.dub.cancel();  // 새 입력은 이전 음성을 취소하고, 문장마다 오던 답을 멈춘다
+        if (!talking.try_lock()) { talking.lock(); expireWaiting(provider, ctx); }  // 멈춘 앞 답이 기록되기를 기다렸다. 그 답이 마저 낸 승인 칸도 닫는다
+        if (!live) talking.unlock();
+        struct Front { CommandContext& c; std::shared_ptr<frame::Job> j; ~Front() { std::lock_guard<std::mutex> lk(c.mu); if (j && c.front == j) c.front.reset(); } } front{ctx, live ? job : nullptr};
+        if (live) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.front = job; }
         {
             std::lock_guard<std::mutex> lk(ctx.mu);
             if (ctx.resetPending) {
@@ -594,15 +615,26 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             return r;
         }
         job->count();
-        ChatResult r = handleChat(provider, sent);
+        unsigned dub = 0; std::shared_ptr<onecall::Voice> flowing;
+        const LiveSink sink{[&](const std::shared_ptr<onecall::Voice>& v) { flowing = v; ctx.dub.follow(ticket, v); },
+                            [&](const std::string& text, const std::string& scene, const std::string& emotion, bool voiced) { if (voiced && !dub) ctx.dub.offerLive(ticket, dub); live({text, scene, emotion, dub}); }};
+        struct Sealed { std::shared_ptr<onecall::Voice>& v; std::string tail; ~Sealed() { if (v) v->seal(tail); } } sealed{flowing, {}};  // 어떻게 끝나도 남은 번역이 기다리지 않게 한다
+        ChatResult r = handleChat(provider, sent, live ? &sink : nullptr);
+        const std::string told = r.live ? r.text : std::string();  // 이미 나간 글(지문 줄까지)
         rememberUser(ctx, voice.on ? std::string() : sent);  // 타이핑한 글만. 받아쓴 글은 주변 소리가 섞일 수 있어 넣지 않는다
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
             const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem, r.pcNote, r.said);  // 실패한 답에서도 지시 기억은 저장한다
             r.pcNote.clear(); r.said.clear();
             r.notice = saved;
+            if (!r.cut.empty()) r.notice += (saved.empty() ? "" : "\n") + r.cut;
+            if (r.ok && r.text.empty() && r.taskName.empty() && r.remind.empty() && r.notice.empty()) r.notice = "새로 저장한 기억은 없어.";  // 기억 줄만 온 답
             if (!r.remind.empty() && pc::actionOf(r.taskName) == pc::Action::RemindAdd) r.taskName.clear();  // 같은 알림을 두 줄로 쓴 답
             std::string log;  // /debug 에 남길 작업 결과 줄. 맥락에는 실제 결과만 남긴다(경로·목록 없음)
+            if (!r.omitted.empty()) {
+                r.notice += (r.notice.empty() ? "" : "\n") + std::string("답에 일본어가 표시 없이 섞여 와서 화면에서는 뺐어. /debug에서 볼 수 있어.");
+                log = "화면에서 뺀 일본어: " + r.omitted;
+            }
             auto keep = [&](const pc::Task& t) {
                 const bool song = pc::shownOnly(t.action) && t.status == pc::Status::Succeeded;
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t) + (song && !t.material.empty() ? "\n" + t.material : "");
@@ -611,10 +643,16 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 log += (log.empty() ? "" : "\n") + pc::resultText(say::redacted(t));
                 noteResult(provider, ctx, say::record(t));
             };
+            if (live && r.ok && (!r.taskName.empty() || !r.remind.empty())) {  // 일을 시작하기 전에 알린다. 화면은 끝날 때까지 입력을 막고 진행 줄과 "멈춤"을 보인다(PR #172 R1-1, R2-1)
+                const pc::Action first = r.taskName.empty() ? pc::Action::RemindAdd : pc::actionOf(r.taskName);
+                job->show(first == pc::Action::Unknown ? std::string("화면을 여는 중이야") : std::string(pc::actionName(first)) + " 하는 중이야");
+                live({{}, {}, {}, 0, true});
+            }
             if (r.ok && !r.taskName.empty()) {  // 작업 제안(Issue #121). 이 호출에는 화면·웹 자료가 없어 external 은 false 다
                 if (const std::optional<ChatResult> s = screenDo(ctx, r.taskName, r.taskWords, sent)) {  // 검색 화면(#155 §4): 열었는지는 앱이 말한다. 웹 검색과 답하기는 부르지 않는다
-                    r.text = s->text; r.taskJson = s->taskJson;
-                    r.notice += (r.notice.empty() ? "" : "\n") + s->notice; log = s->notice;
+                    r.text = told.empty() ? s->text : told + "\n" + s->text;  // 이미 나간 문장은 두고 그 뒤에 잇는다
+                    r.taskJson = s->taskJson;
+                    r.notice += (r.notice.empty() ? "" : "\n") + s->notice; log += (log.empty() ? "" : "\n") + s->notice;
                     noteResult(provider, ctx, s->text);
                 } else {
                     const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on, false, false, {}, ctx.info.persona);
@@ -635,16 +673,27 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             r.meta.time = ctx.now();
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
             turn.voice = voice; turn.notice = log;
-            if (r.ok && r.scened) splitScene(r);
-            if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
+            sealed.tail = r.live ? r.text.substr(told.size()) : std::string();
+            if (const size_t a = sealed.tail.find_first_not_of(" \n"); a != std::string::npos) r.added = sealed.tail.substr(a);
+            if (r.ok && r.scened) cleanScene(r);
+            if (dub) r.dub = dub;  // 첫 문장부터 이미 읽고 있다. 앱이 이은 문장은 그 뒤에 읽는다
+            else if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
             { std::lock_guard<std::mutex> lk(ctx.mu); r.turn = keepTurn(ctx, std::move(turn), r); }
             letGo(ctx, r, r.turn);
+            if (live && !r.taskJson.empty() && !ctx.latest(job)) expireWaiting(provider, ctx);  // 이 일을 하는 동안 다른 입력이 왔다. 그 입력은 이 승인 칸이 생기기 전에 만료를 지나갔다(PR #172 R1-2)
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
-            ChatResult w = materialReply(provider, ctx, searched);
+            const unsigned own = ctx.dub.cancel(live ? ticket : 0);
+            if (!own) {  // 찾는 동안 멈췄거나 새 말이 왔다. 찾은 일은 남기고, 그것으로 답하지 않는다
+                noteResult(provider, ctx, "사용자가 멈춰서 찾은 것으로 답하지 않았어.");
+                r.cut = kStoppedAnswer; r.notice += "\n" + r.cut;
+                return stopped(r);
+            }
+            if (live) talking.unlock();
+            ChatResult w = materialReply(provider, ctx, searched, live ? own : 0);
             if (!w.ok) noteResult(provider, ctx, kNoAnswer);
-            w.first = r.text;
+            w.first = r.text; w.live = r.live;
             w.notice = r.notice + (w.notice.empty() ? "" : "\n" + w.notice);
             return w;
         }
@@ -1044,7 +1093,8 @@ inline std::string translateAsk(const std::string& input, const std::string& mat
     return std::string("\n(앱 안내: 복사해 둔 글을 ") + (letters && hangul * 2 > letters ? "영어" : "한국어") + "로 번역해 줘.)";
 }
 
-inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
+// own: 부른 쪽이 받아 둔 더빙 번호(문장마다 보이던 답에 이어 하는 답). 기다리는 동안 그 번호가 취소되면(중단, 새 입력) 온 답을 버린다
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read, unsigned own) {
     const bool web = read.action == pc::Action::Search, clipped = pc::clipAction(read.action);
     const std::string material = web ? read.material : maskNumbers(read.material);  // §5: 화면·클립보드 자료의 카드·계좌 번호 모양 숫자는 보내기 전에 가린다
     const std::string ask = read.input + (read.action == pc::Action::ClipTranslate ? translateAsk(read.input, read.material) : std::string());
@@ -1054,7 +1104,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
         ++ctx.waiting;
     }
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
-    const unsigned ticket = ctx.dub.cancel();
+    const unsigned ticket = own ? own : ctx.dub.cancel();
     ChatResult r;
     std::string log;  // 이 답이 낸 제안의 결과 줄
     const std::shared_ptr<frame::Job> job = ctx.work();
@@ -1062,9 +1112,9 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     job->show("읽은 것으로 답하는 중이야");
     try { r = web ? provider.replyWeb(ask, material) : provider.replyScreen(ask, material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
-    if (r.ok && job->stopped()) {  // 기다리는 동안 멈춤을 눌렀다: 온 답을 버린다. 공급자 맥락에는 이미 들어가 있어 보이지 않았다고 적는다
+    if (r.ok && (job->stopped() || (own && !ctx.dub.holds(own)))) {  // 기다리는 동안 멈춤을 눌렀다: 온 답을 버린다. 공급자 맥락에는 이미 들어가 있어 보이지 않았다고 적는다
         provider.noteContext("사용자가 멈춰서 이 답은 보여 주지 않았어.");
-        r = {false, job->over()};
+        r = {false, job->stopped() ? job->over() : kStoppedAnswer};
     }
     r.mem.clear(); r.memNo = 0; r.remind.clear();  // 자료가 든 답의 알림 줄은 쓰지 않는다(숨은 지시가 알림을 만들지 못한다)
     // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)
@@ -1086,7 +1136,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     size_t chars = 0; for (unsigned char c : read.material) chars += (c & 0xC0) != 0x80;
     Turn turn{read.input + (web ? " [웹 자료: 출처 " + std::to_string(read.sources.size()) + "곳" : clipped ? std::string(" [클립보드 자료")
                                 : " [화면 자료: " + read.material.substr(0, std::min<size_t>(app, 80))) + ", " + std::to_string(chars) + "자]", r.ok, r.text, r.meta, r.meta.time};
-    if (r.ok && r.scened) splitScene(r);
+    if (r.ok && r.scened) cleanScene(r);
     if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);
     turn.dub = r.dub; turn.notice = log;
     if (web) { r.sources = read.sources; r.queries = read.queries; }  // 답이 실패해도 무엇을 검색했는지는 보인다
@@ -1118,7 +1168,7 @@ inline ChatResult talkReply(ChatProvider& provider, CommandContext& ctx, long lo
     if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
     r.meta.time = ctx.now();
     Turn turn{"[먼저 말 걸기: " + std::to_string(idleMinutes) + "분 조용함]", r.ok, r.text, r.meta, r.meta.time};
-    if (r.ok && r.scened) splitScene(r);
+    if (r.ok && r.scened) cleanScene(r);
     if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);
     turn.dub = r.dub;
     size_t no = 0;
