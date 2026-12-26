@@ -154,17 +154,40 @@ int main() {
             CHECK(GetWindowLongPtrW(h, GWL_STYLE) == style && GetWindowLongPtrW(h, GWL_EXSTYLE) == exStyle);
         }
         SetCursorPos(0, 0);
-        // 다른 점의 비율. 화면에 보이지 않는 창 틀(크기를 바꾸는 테두리)은 뺀다
-        auto differ = [&](const Shot& a, const Shot& b, int from) {
+        // 창 아래 시계(시:분)의 글자 자리: 오른쪽 반에서 아래부터 둘째 글자 줄(첫째는 AI 안내). 줄은 흐린 글자까지(28), 자리는 또렷한 글자만(40) 본다. 배경은 15 이하다
+        auto clock = [&](const Shot& s) {
+            RECT at{}; int line = 0; bool was = false;
+            for (int y = s.h - px(10); y-- > 0;) {
+                int left = s.w, right = 0; bool lit = false;
+                for (int x = s.w / 2; x < s.w - px(10); ++x) {
+                    const int bright = GetGValue(s.get(x, y)); lit = lit || bright >= 28;
+                    if (bright >= 40) { left = (std::min)(left, x); right = x + 1; }
+                }
+                if (lit && !was) ++line;
+                if (line == 2 && !lit) break;
+                if (line == 2) { const RECT row{left, y, right, y + 1}; UnionRect(&at, &at, &row); }
+                was = lit;
+            }
+            return at;
+        };
+        // 다른 점의 비율. 화면에 보이지 않는 창 틀(크기를 바꾸는 테두리)과 skip 은 뺀다
+        auto differ = [&](const Shot& a, const Shot& b, int from, const RECT& skip) {
             if (a.px.size() != b.px.size()) return 1.;
-            size_t n = 0, all = 0; for (int y = px(10); y < a.h - px(10); ++y) for (int x = (std::max)(px(10), from); x < a.w - px(10); ++x, ++all) n += a.get(x, y) != b.get(x, y);
+            size_t n = 0, all = 0; for (int y = px(10); y < a.h - px(10); ++y) for (int x = (std::max)(px(10), from); x < a.w - px(10); ++x) if (!PtInRect(&skip, {x, y})) { ++all; n += a.get(x, y) != b.get(x, y); }
             return static_cast<double>(n) / all;
         };
         paintBack(RGB(255, 255, 255)); rest(1000); const Shot offWhite = shoot(h, "normal-after-white");
         paintBack(RGB(0, 0, 0)); rest(1000); const Shot offBlack = shoot(h, "normal-after-black");
-        std::printf("[clear] 끈 뒤: 흰 바탕과 검은 바탕의 차이 %.5f, 켜기 전과의 차이(대화가 없는 오른쪽 반) %.5f\n", differ(offWhite, offBlack, 0), differ(normal, offWhite, normal.w / 2));
-        CHECK(differ(offWhite, offBlack, 0) < .001);  // 깜박이는 커서만 다를 수 있다
-        CHECK(differ(normal, offWhite, normal.w / 2) == 0);
+        // 두 화면을 찍는 사이에 분이 바뀔 수 있다. 첫 화면의 시계 글자와 그 둘레 3점만 빼고 나머지는 한 점도 다르면 안 된다. 나중 화면에 무엇이 생겨도 뺄 자리는 넓어지지 않는다
+        auto isClock = [&](const RECT& r) { const int w = r.right - r.left, high = r.bottom - r.top; return w >= px(24) && w <= px(36) && high >= px(4) && high <= px(9); };
+        RECT digits = clock(normal);
+        const bool shown = isClock(digits);  // 창이 낮으면 화면이 시계를 숨긴다. 그때는 아무것도 빼지 않는다
+        if (shown) InflateRect(&digits, px(3), px(3)); else SetRectEmpty(&digits);
+        const RECT later = clock(offWhite); RECT both; UnionRect(&both, &digits, &later);
+        std::printf("[clear] 끈 뒤: 흰 바탕과 검은 바탕의 차이 %.5f, 켜기 전과의 차이(대화가 없는 오른쪽 반, 시계 %ldx%ld 를 뺌) %.5f\n", differ(offWhite, offBlack, 0, RECT{}), digits.right - digits.left, digits.bottom - digits.top, differ(normal, offWhite, normal.w / 2, digits));
+        CHECK(differ(offWhite, offBlack, 0, RECT{}) < .001);  // 깜박이는 커서만 다를 수 있다
+        CHECK(!shown || (isClock(later) && EqualRect(&both, &digits)));  // 시계가 사라지거나 옮겨지지 않았다
+        CHECK(differ(normal, offWhite, normal.w / 2, digits) == 0);
         PostMessageW(h, WM_APP + 60, 0, 0);  // shell::kQuitMessage
     }
     if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) { CHECK(!"앱이 끝나지 않음"); TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); }

@@ -19,6 +19,7 @@
 #include "evaldesk.hpp"
 #include "ytwin.hpp"
 #include "pcwin.hpp"
+#include "screenlock.hpp"
 #include "syswin.hpp"
 #include "files.hpp"
 #include "waitwin.hpp"
@@ -303,10 +304,10 @@ bool shortName(const std::string& n) { return namecall::validName(n) && n.size()
 std::string listJson(const std::vector<std::string>& v) { std::string s = "["; for (size_t i = 0; i < v.size(); ++i) s += (i ? ",\"" : "\"") + jsonEscape(v[i]) + "\""; return s + "]"; }
 
 // ---- 먼저 말 걸기(Issue #126 범위 3) ----
-bool screenLocked() {  // 잠금 화면(입력 데스크톱을 열 수 없음)
+bool screenLocked() {  // 잠금 화면. 입력 데스크톱은 잠겨 있어도 열릴 수 있어(실측) 열리면 세션의 잠금 값을 읽는다. 열 수 없으면(권한 확인 창 등) 전처럼 잠긴 것으로 본다
     HDESK d = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
     if (!d) return true;
-    CloseDesktop(d); return false;
+    CloseDesktop(d); return screenlock::locked();
 }
 proactive::Env proactiveEnv(CommandContext& cmd) {
     const proactive::Clock c = cmd.clock();
