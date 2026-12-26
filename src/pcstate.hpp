@@ -75,7 +75,7 @@ private:
         STORAGE_PROPERTY_QUERY q{StorageDeviceProperty, PropertyStandardQuery, {}}; alignas(STORAGE_DEVICE_DESCRIPTOR) BYTE b[1024]{}; DWORD n = 0;
         const bool ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, b, sizeof b, &n, nullptr) != 0; CloseHandle(h);
         const STORAGE_BUS_TYPE bus = reinterpret_cast<STORAGE_DEVICE_DESCRIPTOR*>(b)->BusType;
-        return ok && (bus == BusTypeUsb || bus == BusType1394 || bus == BusTypeSd || bus == BusTypeMmc);
+        return ok && (bus == BusTypeUsb || bus == BusType1394);  // SD·MMC 로 나오는 고정 디스크는 노트북의 내장 eMMC 다
     }
     overlay::PcSampler pc_; overlay::PcSnapshot last_;
 };
