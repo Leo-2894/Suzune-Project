@@ -171,6 +171,7 @@ inline Task redacted(Task t) {
     if (pc::docAction(t.action)) t.words.clear();
     if ((t.action == Action::YoutubePlay || t.action == Action::YoutubeNext) && t.status == Status::Succeeded) t.why.clear();  // 영상 제목·채널도 밖에서 온 글이다
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
+    if (t.name == "알림 온 앱 앞으로 가져오기") t.target.label.clear();  // 본 앱의 이름은 /debug 에 남기지 않는다(Issue #159)
     if (t.external) { t.why = whyOf(t); t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
     return t;
 }

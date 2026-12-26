@@ -27,16 +27,16 @@ inline DWORD processOf(HWND h) {
     return at.app ? at.app : at.frame;
 }
 
-// 신호를 받는 보이지 않는 창과 그 스레드. 켠 동안만 있다. 알림 함수는 그 스레드에서 부른다
+// 신호를 받는 보이지 않는 창과 그 스레드. 켠 동안만 있다. 알림 함수는 그 스레드에서 부른다. fronted: 창이 앞에 왔다
 class Signal {
 public:
     Signal() = default;
     Signal(const Signal&) = delete; Signal& operator=(const Signal&) = delete;
     ~Signal() { stop(); }
-    bool start(std::function<void(HWND)> flashed) {
+    bool start(std::function<void(HWND)> flashed, std::function<void(HWND)> fronted = {}) {
         if (thread_.joinable()) return true;
         std::promise<HWND> made; auto ready = made.get_future();
-        thread_ = std::thread([made = std::move(made), flashed = std::move(flashed)]() mutable {
+        thread_ = std::thread([made = std::move(made), flashed = std::move(flashed), fronted = std::move(fronted)]() mutable {
             const UINT shell = RegisterWindowMessageW(L"SHELLHOOK");
             const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);  // 메시지 전용 창은 이 신호를 받지 못한다
             const bool ok = w && shell && RegisterShellHookWindow(w);
@@ -47,6 +47,7 @@ public:
             for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;) {
                 if (m.hwnd == w && m.message == WM_APP) break;
                 if (m.hwnd == w && m.message == shell && m.wParam == HSHELL_FLASH) flashed(reinterpret_cast<HWND>(m.lParam));
+                else if (fronted && m.hwnd == w && m.message == shell && (m.wParam == HSHELL_WINDOWACTIVATED || m.wParam == HSHELL_RUDEAPPACTIVATED)) fronted(reinterpret_cast<HWND>(m.lParam));
                 else DispatchMessageW(&m);
             }
             DeregisterShellHookWindow(w); DestroyWindow(w);

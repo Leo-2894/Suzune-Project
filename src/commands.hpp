@@ -27,6 +27,7 @@
 #include "bundles.hpp"
 #include "tidy.hpp"
 #include "places.hpp"
+#include "watch.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -56,7 +57,7 @@ inline const std::vector<Command>& commandTable() {
         {"/3dOn", {}, "3D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/3dOff", {}, "3D 아바타 끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
         {"/3dm", {}, "3D 아바타 추가 기능 켜기/끄기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
-        {"/mro", {}, "화면 모니터링 켜기.", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
+        {"/mro", {}, "PC 상태와 메신저 알림 지켜보기. 화면은 보지 않아. `/mro`로 켜고 끄고(기본 꺼짐), \"지켜보기 켜 줘\", \"메신저 지켜보기 꺼 줘\"라고 해도 돼.", true, ""},
         {"/mrx", {}, "화면 모니터링 끄기(기본값).", false, "화면 보기 기능이 아직 없어서 지원하지 않아. 별도 작업으로 예정이야."},
         {"/fm", {}, "투명 모드 켜기/끄기(자체 앱 창에서만). \"투명 모드 켜 줘\", \"투명 모드 꺼 줘\"라고 해도 돼.", true, ""},
         {"/dubOn", {}, "일본어 더빙을 켜(기본값). 일본어는 답과 한 번에 받고, 못 받았을 때만 번역을 한 번 더 불러.", true, ""},
@@ -216,6 +217,20 @@ struct CommandContext {
     places::Choice::Way placeWay = places::Choice::Pass;  // 마지막 부탁에서 고른 길. 시험 도구(placeeval.hpp)가 읽는다
     std::string placeLook;
     std::optional<PlaceAsk> placeAsk;  // 저장·처음 가는 곳·사이트 고르기 승인을 기다리는 것(mu 로 보호)
+    // 지켜보기(Issue #159). watchPc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 본 앱은 watch 의 메모리에만 있다
+    struct WatchPc {
+        std::function<bool(std::function<void(const watching::App&, bool viewing)> flashed, std::function<void(const std::string& key)> viewed)> listen;  // 신호 받기. 이미 받고 있으면 그대로 참
+        std::function<void()> mute;                                // 신호 그만 받기
+        std::function<pcstate::State()> state;                     // 앱이 뒤에서 잰 값
+        std::function<std::string()> front;                        // 지금 앞에 있는 앱의 key
+        std::function<bool(const watching::App&)> focus, launch;   // 창을 앞으로 가져온다 · 앱 켜기로 한 번 켠다. 앞에 온 것을 확인했으면 참
+        std::function<bool(const std::string& key, const std::string& value)> save;
+    };
+    watching::Book watch;
+    std::mutex watchMu;  // 켜고 끄기는 하나씩
+    std::function<watching::Time()> watchNow = [] { return pcstate::Clock::now(); };
+    std::shared_ptr<WatchPc> watchPc;  // watch 뒤에 둔다: 신호를 먼저 끊는다
+    long long watchAsk = 0;  // 지켜보기를 켤지, 어느 앱을 가져올지 묻는 승인 칸(mu 로 보호)
     std::optional<TidyAsk> tidyAsk;  // 승인을 기다리는 정리 계획(mu 로 보호). 승인 칸이 끝나도 남아 `.정리 3 빼고`로 다시 보일 수 있다
 };
 
@@ -495,11 +510,11 @@ inline void noteResult(ChatProvider& provider, CommandContext& ctx, const std::s
 // said 만 음성과 맥락으로 간다(정해 둔 말은 그 일본어를 바로 읽고, 그 밖은 번역한다). shown 은 답 아래 안내 줄, log 는 /debug 에 남길 안내 줄이다.
 // after: 승인 칸의 결과라 새로 주고받은 말이 아니다. 앞말에 덧붙인다(noteContext). kept: 앞 대화에 남길 결과(비면 said. 모델이 쓴 이유가 든 답은 앱이 쓴 부분만 준다)
 inline ChatResult tell(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& said, const std::string& shown = {},
-                       const std::string& log = {}, const std::string& json = {}, bool after = false, const std::string& kept = {}) {
+                       const std::string& log = {}, const std::string& json = {}, bool after = false, const std::string& kept = {}, const std::string& ja = {}) {
     ChatResult r{true, said};
     r.notice = shown; r.taskJson = json;
     r.meta.contentLen = said.size(); r.meta.time = ctx.now();
-    ctx.dub.offer(ticket, said, r.dub, r.dubNote, {}, say::spoken(said));
+    ctx.dub.offer(ticket, said, r.dub, r.dubNote, {}, ja.empty() ? say::spoken(said) : ja);
     if (after) provider.noteContext(said); else { provider.addContext(asked, said); rememberUser(ctx, asked); }
     rememberResult(ctx, kept.empty() ? said : kept);
     Turn turn{asked, true, said, r.meta, r.meta.time};
@@ -554,6 +569,75 @@ inline void settleLive(CommandContext& ctx) {
 }
 // 맥락 초기화·기억 삭제는 지우는 일이라 받아쓴 "확인"으로는 하지 않는다(잘못 들은 말이 지울 수 있다).
 constexpr const char* kSpokenConfirm = "말로 한 '확인'은 받지 않아서 취소했어. 지우려면 명령을 다시 보내고 '확인'을 타이핑해 줘.";
+// ---- 지켜보기(Issue #159) ----
+// 신호는 켜져 있을 때만 받는다. 켤 때 무엇을 보고 무엇을 보지 않는지 말한다
+inline bool watchUse(CommandContext& ctx, watching::Settings s) {  // ctx.watchMu 를 잡고 부른다. 신호를 받지 못하면 거짓
+    ctx.watch.use(s);
+    if (!s.chatOn()) { ctx.watchPc->mute(); return true; }
+    return ctx.watchPc->listen([&ctx](const watching::App& a, bool viewing) { ctx.watch.flashed(a, viewing, ctx.watchNow()); }, [&ctx](const std::string& key) { ctx.watch.viewed(key); });
+}
+inline std::string watchSet(CommandContext& ctx, watching::Ask ask) {
+    using watching::Ask;
+    if (!ctx.watchPc) return "이 실행에서는 지켜보기를 아직 지원하지 않아.";
+    std::lock_guard<std::mutex> one(ctx.watchMu);
+    const watching::Settings was = ctx.watch.settings(), s = watching::changed(was, ask);
+    if (ask == Ask::State || (s.on == was.on && s.pc == was.pc && s.chat == was.chat)) return (ask == Ask::State ? "" : "이미 그렇게 돼 있어. ") + watching::stateText(was);
+    const bool heard = watchUse(ctx, s);
+    const bool kept = !ctx.watchPc->save || (ctx.watchPc->save("watch", s.on ? "on" : "off") && ctx.watchPc->save("watchPc", s.pc ? "on" : "off") && ctx.watchPc->save("watchChat", s.chat ? "on" : "off"));
+    const bool more = s.on && (!was.on || (s.pc && !was.pc) || (s.chat && !was.chat));
+    return (more ? watching::onText(s) : s.on ? watching::stateText(s) : std::string("지켜보기를 껐어. 이제 PC 상태도 메신저 알림도 보지 않아.")) + (heard ? "" : " 그런데 Windows가 알림 신호를 주지 않아서 메신저는 볼 수 없어.") + (kept ? "" : " 설정을 저장하지 못해서 앱을 다시 켜면 되돌아가.");
+}
+// 화면에 할 말(said)과, 대화 맥락·/debug·더빙에 남길 말(kept). kept 에는 앱 이름을 넣지 않는다. ja 는 정해 둔 일본어라 번역 호출이 없다
+struct WatchSaid { std::string said, kept, ja, json; };
+inline WatchSaid watchBring(CommandContext& ctx, const watching::App& a) {  // 창을 앞으로, 안 되면 앱 켜기로 한 번
+    if (!ctx.watchPc->focus(a) && !ctx.watchPc->launch(a)) return {a.name + " 창을 앞으로 가져오지 못했어. 켜 보기도 했는데 안 됐어.", "알림 온 앱을 앞으로 가져오지 못했어.", "[normal]前に持ってこられなかったよ。", {}};
+    ctx.watch.viewed(a.key);
+    return {say::eul(a.name) + " 앞으로 가져왔어.", "알림 온 앱을 앞으로 가져왔어.", "[normal]前に持ってきたよ。", {}};
+}
+constexpr const char *kWatchOn = "지켜보기 켜기", *kWatchFront = "알림 온 앱 앞으로 가져오기";  // 승인 칸의 이름. say::redacted 가 이 칸의 앱 이름을 지운다
+inline WatchSaid watchHold(CommandContext& ctx, const char* name, const std::string& why, std::vector<pc::Target> choices, const std::string& input, WatchSaid w) {
+    const pc::Task g = ctx.tasks.hold(name, why, std::move(choices), input);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.watchAsk = g.id; }
+    w.json = pendingJson(g); return w;
+}
+inline WatchSaid watchDo(CommandContext& ctx, watching::Kind kind, const std::string& input) {
+    const auto same = [](const std::string& s, const char* ja) { return WatchSaid{s, s, ja, {}}; };
+    if (!ctx.watchPc) return same("이 실행에서는 지켜보기를 쓸 수 없어서 몰라.", "[normal]今は分からないよ。");
+    if (const watching::Settings s = ctx.watch.settings(); !s.chatOn()) {
+        const bool part = s.on || !s.chat; const std::string what = part ? "메신저 알림 지켜보기" : "지켜보기";
+        return watchHold(ctx, kWatchOn, "꺼져 있어서 켤지 묻는 거야.", {pc::Target{what + " 켜기", part ? "chat" : "all", "", 0, 0}}, input, same(what + "가 꺼져 있어서 몰라. 켤까? 켜려면 아래 단추를 눌러 줘.", "[normal]見守りがオフだから、分からないよ。オンにする?"));
+    }
+    const std::vector<watching::App> all = ctx.watch.seen(), v = watching::picked(all, input);
+    if (v.empty()) return same(all.empty() ? watching::kNoneText : std::string("켜 둔 동안 말한 앱에서 본 건 없어. 작업 표시줄에 없는 앱은 모를 수 있어."), "[normal]見ていた間は、何もなかったよ。");
+    if (kind == watching::Kind::List) return {"켜 둔 동안 새 알림으로 깜빡인 앱: " + watching::names(v) + ". 무슨 내용인지는 몰라.", "켜 둔 동안 알림이 온 앱을 화면에 알려 줬어. 앱 이름과 내용은 여기 적지 않아.", "[normal]お知らせが来たアプリを、画面に書いておいたよ。", {}};
+    if (v.size() == 1 && watching::plainlyAsked(input)) return watchBring(ctx, v[0]);
+    std::vector<pc::Target> choices; for (const watching::App& a : v) choices.push_back({a.name, a.key, "", 0, 0});
+    return watchHold(ctx, kWatchFront, v.size() > 1 ? "여럿이라 하나를 골라 줘." : "가져와 달라는 말인지 확실하지 않아서 승인이 필요해.", std::move(choices), input,
+                     {v.size() > 1 ? "알림 온 앱이 여럿이야: " + watching::names(v) + ". 어느 걸 가져올까?" : say::eul(v[0].name) + " 앞으로 가져올까?", "알림 온 앱 가운데 어느 것을 가져올지 화면에서 물어봤어.", "[normal]どれを前に持ってくる?", {}});
+}
+// asked 가 비면 앞말에 덧붙인다(대화의 부탁은 이미 기록됐고, 승인 칸은 새로 주고받은 말이 아니다)
+inline ChatResult watchTell(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const WatchSaid& w) {
+    ChatResult r = tell(provider, ctx, ticket, asked.empty() ? "[지켜보기]" : asked, w.kept, {}, {}, w.json, asked.empty(), {}, w.ja);
+    r.text = w.said;
+    return r;
+}
+inline std::optional<ChatResult> watchAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.watchAsk || ctx.watchAsk != t.id || t.already || t.status == pc::Status::Pending) return std::nullopt; ctx.watchAsk = 0; }
+    const unsigned ticket = ctx.dub.cancel();
+    const auto end = [&](const WatchSaid& w) { return watchTell(provider, ctx, ticket, "", w); };
+    if (t.status != pc::Status::Succeeded) { const std::string s = t.status == pc::Status::Expired ? "승인 시간이 지나서 아무것도 하지 않았어." : "알겠어, 아무것도 하지 않았어."; return end({s, s, "[normal]分かった、何もしなかったよ。", {}}); }
+    if (t.name == kWatchOn) { const std::string s = watchSet(ctx, t.target.path == "all" ? watching::Ask::On : watching::Ask::ChatOn); return end({s, s, "[normal]見守りをオンにしたよ。", {}}); }
+    for (const watching::App& a : ctx.watch.seen()) if (a.key == t.target.path) return end(watchBring(ctx, a));
+    return end({"그사이 그 앱의 알림이 사라져서 아무것도 하지 않았어.", "그사이 알림이 사라져서 아무것도 하지 않았어.", "[normal]何もしなかったよ。", {}});
+}
+// 화면이 묻는 때마다: 할 말이 있으면 한 번에. voice: 목소리로도 말해도 되는가
+inline std::optional<watching::Line> watchTick(CommandContext& ctx, const proactive::Settings& s, const proactive::Env& env, bool voice) {
+    if (!ctx.watchPc || !ctx.watch.settings().on) return std::nullopt;
+    const auto line = ctx.watch.tick(ctx.watchPc->state, {proactive::quiet(s, env.secOfDay), env.fullscreen, env.locked}, env.locked ? std::string() : ctx.watchPc->front(), ctx.watchNow());
+    if (!line || (voice && ctx.dub.on && ctx.noVoice.empty())) return line;
+    return watching::Line{line->text, {}};
+}
+
 // 명령이면 앱이 직접 처리하고(모델 호출 없음, 맥락에 안 넣음), 아니면 handleChat 으로 보낸다.
 // 음성 입력은 받아쓴 글 앞의 `.`·`…`를 지운다(#131 §1-3: 말로는 `.` 명령을 만들 수 없다).
 // live 를 주면 대화의 답을 문장마다 넘긴다(Issue #168). `.` 명령과 자료가 든 답은 지금까지처럼 돌려주는 값에만 있다. 돌려준 답의 live 가 참이면 text 앞부분은 이미 넘긴 글이다.
@@ -601,6 +685,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         if (clearMemory) return stopped(sys(input == "확인" && voice.on ? std::string(kSpokenConfirm) : input == "확인" ? ctx.memory.clear() : std::string("기억 삭제를 취소했어. 방금 입력은 보내지 않았으니 다시 보내.")));
         const dot::Classified cmd = voice.on ? dot::Classified{} : dot::classify(input);  // #131 §1-1 판별 표. 받아쓴 글은 명령이 되지 않는다(§1-3)
         if (const auto ask = fm::said(cmd.kind == dot::Kind::Command ? cmd.body : input)) return stopped(fmSaid(ctx, *ask));
+        if (const auto ask = watching::said(cmd.kind == dot::Kind::Command ? cmd.body : input)) return stopped(sys(watchSet(ctx, *ask)));
         if (cmd.kind == dot::Kind::Empty) return tell(provider, ctx, ticket, input, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘.", "예: `.볼륨 30`", "예: `.볼륨 30`");
         if (ChatResult r{false, ""}; !escaped && choreReply(provider, ctx, ticket, input, cmd.kind == dot::Kind::Command ? cmd.body : input, r)) {
             if (voice.on && !r.system) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
@@ -622,6 +707,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         ChatResult r = handleChat(provider, sent, live ? &sink : nullptr);
         const std::string told = r.live ? r.text : std::string();  // 이미 나간 글(지문 줄까지)
         rememberUser(ctx, voice.on ? std::string() : sent);  // 타이핑한 글만. 받아쓴 글은 주변 소리가 섞일 수 있어 넣지 않는다
+        watching::Kind alerts = watching::Kind::None;  // 알림 온 앱을 묻거나 가져오라는 부탁(#159)
         pc::Task searched;  // 승인 없이 끝난 웹 검색: 그 결과로 한 번 더 답한다
         if (!r.system) {
             const std::string saved = ctx.memory.remember(sent, r.ok, r.memNo, r.mem, r.pcNote, r.said);  // 실패한 답에서도 지시 기억은 저장한다
@@ -630,6 +716,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (!r.cut.empty()) r.notice += (saved.empty() ? "" : "\n") + r.cut;
             if (r.ok && r.text.empty() && r.taskName.empty() && r.remind.empty() && r.notice.empty()) r.notice = "새로 저장한 기억은 없어.";  // 기억 줄만 온 답
             if (!r.remind.empty() && pc::actionOf(r.taskName) == pc::Action::RemindAdd) r.taskName.clear();  // 같은 알림을 두 줄로 쓴 답
+            if (r.ok) alerts = watching::kindOf(r.taskName);
+            if (r.ok && pc::actionOf(r.taskName) == pc::Action::Read && watching::asksAlerts(sent)) alerts = watching::Kind::List;
+            if (alerts != watching::Kind::None) { r.taskName.clear(); r.taskWords.clear(); }  // 어느 앱인지는 앱이 채운다. 작업 기록에도 넣지 않는다
             std::string log;  // /debug 에 남길 작업 결과 줄. 맥락에는 실제 결과만 남긴다(경로·목록 없음)
             if (!r.omitted.empty()) {
                 r.notice += (r.notice.empty() ? "" : "\n") + std::string("답에 일본어가 표시 없이 섞여 와서 화면에서는 뺐어. /debug에서 볼 수 있어.");
@@ -682,6 +771,13 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             { std::lock_guard<std::mutex> lk(ctx.mu); r.turn = keepTurn(ctx, std::move(turn), r); }
             letGo(ctx, r, r.turn);
             if (live && !r.taskJson.empty() && !ctx.latest(job)) expireWaiting(provider, ctx);  // 이 일을 하는 동안 다른 입력이 왔다. 그 입력은 이 승인 칸이 생기기 전에 만료를 지나갔다(PR #172 R1-2)
+        }
+        if (alerts != watching::Kind::None) {  // 처음 답을 먼저, 앱이 아는 것을 그 아래에 보인다. 모델을 부르지 않는다
+            const unsigned own = ctx.dub.cancel(live ? ticket : 0);
+            if (!own) { r.cut = kStoppedAnswer; r.notice += (r.notice.empty() ? "" : "\n") + r.cut; return stopped(r); }  // 그사이 멈췄으면 하지 않는다
+            ChatResult w = watchTell(provider, ctx, own, "", watchDo(ctx, alerts, sent));
+            w.first = r.text; w.live = r.live; w.notice = r.notice;
+            return w;
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
             const unsigned own = ctx.dub.cancel(live ? ticket : 0);
@@ -802,6 +898,10 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         std::string s = "앞 3단계 계획:";
         for (size_t i = 0; i < plan.steps.size(); ++i) s += "\n" + std::to_string(i + 1) + ". " + stepLine(plan.steps[i]);
         return end("한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘.", s, s);
+    }
+    if (std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) {  // 알림 온 앱(#159)
+        if (plan.steps.size() > 1) return end("알림 온 앱은 다른 일과 함께 못 해서 아무것도 안 했어. 따로 시켜 줘.");
+        return watchTell(provider, ctx, ticket, "." + body, watchDo(ctx, watching::kindOf(plan.steps[0].action), body));
     }
     if (query.empty() && plan.steps.size() == 1) if (const std::optional<ChatResult> s = screenDo(ctx, plan.steps[0].action, plan.steps[0].words, body)) return end(s->text, s->notice, s->notice, s->taskJson);  // ".한라산 검색해 줘"(#155 §4)
     if (std::optional<ChatResult> p = placePlan(provider, ctx, body, plan.steps, earlier, tries, ticket)) return *p;  // 묻거나 열기 전에 본다
@@ -1001,11 +1101,13 @@ inline std::optional<ChatResult> waitAfter(ChatProvider& provider, CommandContex
 inline std::optional<ChatResult> bundleAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline std::optional<ChatResult> tidyAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline std::optional<ChatResult> placeAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
+inline std::optional<ChatResult> watchAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
     if (std::optional<ChatResult> w = waitAfter(provider, ctx, t)) return *w;
     if (std::optional<ChatResult> b = bundleAfter(provider, ctx, t)) return *b;
     if (std::optional<ChatResult> d = tidyAfter(provider, ctx, t)) return *d;
     if (std::optional<ChatResult> o = placeAfter(provider, ctx, t)) return *o;
+    if (std::optional<ChatResult> w = watchAfter(provider, ctx, t)) return *w;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -1364,6 +1466,11 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input) {
         if (want == "?" || !extra.empty()) return sys("사용법: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`.");
         if (!ctx.listen) return sys("이 실행에서는 호출 대기를 쓸 수 없어.", false);
         return sys(ctx.listen(want));
+    }
+    if (n == "/mro") {  // 지켜보기(Issue #159). 모델을 부르지 않는다
+        const std::string more = pc::squash(input.substr(token.size()));
+        const auto ask = more.empty() ? std::optional<watching::Ask>(watching::Ask::Toggle) : watching::said(input);
+        return sys(ask ? watchSet(ctx, *ask) : std::string("무슨 말인지 몰라서 지켜보기를 바꾸지 않았어. `/mro`, `지켜보기 켜 줘`, `메신저 지켜보기 꺼 줘`처럼 말해 줘."));
     }
     if (n == "/cal") {  // 보정 대화(Issue #81)는 화면의 창에서 진행한다. 여기서는 모델을 부르지 않는다
         if (!ctx.blocked.empty()) return sys(ctx.blocked, false);

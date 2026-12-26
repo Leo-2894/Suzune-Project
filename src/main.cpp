@@ -40,6 +40,7 @@
 #include "guard.hpp"
 #include "overlay_window.hpp"
 #include "pcstate.hpp"
+#include "watchwin.hpp"
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
 #include "voiceinput.hpp"
@@ -161,6 +162,7 @@ struct CharacterHost {
         proactive::Talker talker;
         std::map<unsigned, std::string> say;  // 화면이 가져갈 알림 음성(일본어 고정 틀). 가져가면 지운다
         bool talking = false;
+        unsigned watchNo = 0;  // 지켜보기의 음성 번호
     };
     std::shared_ptr<Proactive> proactive = std::make_shared<Proactive>();
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
@@ -354,6 +356,12 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         const WaitNews news = waitTick(cmd, env.fullscreen);  // 기다리기(#142 §4-1): 모델 호출 없음
         for (const std::string& l : news.lines) fired += std::string(fired.empty() ? "" : ",") + "{\"id\":0,\"wait\":true,\"text\":\"" + jsonEscape(l) + "\",\"voice\":false}";
         if (!news.power.empty()) power = ",\"power\":" + news.power;
+        watching::Line seen; { proactive::Settings s; { std::lock_guard<std::mutex> lk(p.m); s = p.s; } if (const auto l = watchTick(cmd, s, env, host.speech && host.speech->unavailable().empty())) seen = *l; }
+        if (!seen.text.empty()) {  // 지켜보기(Issue #159): 모델 호출 없음. 실행 기록에 글을 찍지 않는다
+            unsigned no = 0;
+            if (!seen.speech.empty()) { std::lock_guard<std::mutex> lk(p.m); no = 900000000 + p.watchNo++ % 1000; p.say[no] = seen.speech; }  // 알림 번호와 겹치지 않는다
+            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(no) + ",\"watch\":true,\"text\":\"" + jsonEscape(seen.text) + "\",\"voice\":" + (no ? "true" : "false") + "}";
+        }
         for (const auto& r : ringing.ring) {
             const bool speak = !r.speech.empty();
             if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = r.speech; }
@@ -383,6 +391,11 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         const Pressed done = pressChore(provider, cmd, arg);
         if (!done.ok) { code = 409; return "{\"ok\":false,\"error\":\"" + jsonEscape(done.say) + "\"}"; }
         chores = ",\"say\":\"" + jsonEscape(done.say) + "\",\"chore\":" + done.json;
+    } else if (verb == "watch") {  // 지켜보기 켜고 끄기: "watch on|off|pc on|pc off|chat on|chat off"
+        static const std::map<std::string, watching::Ask> asks = {{"on", watching::Ask::On}, {"off", watching::Ask::Off}, {"pc on", watching::Ask::PcOn}, {"pc off", watching::Ask::PcOff}, {"chat on", watching::Ask::ChatOn}, {"chat off", watching::Ask::ChatOff}};
+        const auto it = asks.find(arg);
+        if (it == asks.end()) { code = 400; return R"({"ok":false,"error":"지켜보기 설정은 watch on|off, watch pc on|off, watch chat on|off 만 받아."})"; }
+        chores = ",\"say\":\"" + jsonEscape(watchSet(cmd, it->second)) + "\"";
     } else if (verb != "state") {
         std::string key, value, error;
         { std::lock_guard<std::mutex> lk(p.m); error = proactive::change(p.s, body, key, value); }
@@ -392,10 +405,12 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
     std::string list;
     const std::string problem = cmd.reminders.problem();  // 알림 파일을 쓸 수 없는 이유
     { for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + jsonEscape(alarms::whenLabel(r, clk.now)) + "\",\"text\":\"" + jsonEscape(alarms::textLabel(r)) + "\"}"; }
+    std::string watch;
+    if (cmd.watchPc) { const watching::Settings w = cmd.watch.settings(); const auto flag = [](bool b) { return b ? "true" : "false"; }; watch = std::string(",\"watch\":{\"on\":") + flag(w.on) + ",\"pc\":" + flag(w.pc) + ",\"chat\":" + flag(w.chat) + ",\"unread\":" + listJson(cmd.watch.unread()) + "}"; }
     std::lock_guard<std::mutex> lk(p.m);
     return std::string("{\"ok\":true,\"on\":") + (p.s.on ? "true" : "false") + ",\"minutes\":" + std::to_string(p.s.minutes) + ",\"cap\":" + std::to_string(p.s.dailyCap) +
            ",\"quietFrom\":" + std::to_string(p.s.quietFrom / 60) + ",\"quietTo\":" + std::to_string(p.s.quietTo / 60) + ",\"today\":" + std::to_string(p.talker.today()) +
-           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + chores + power + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + talk + "}";
+           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + chores + power + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + watch + talk + "}";
 }
 
 std::string standbyJson(const CharacterHost& host) {
@@ -2015,6 +2030,21 @@ static int run(int argc, char** argv) {
         if (cloud) cloud->pcState = pcState;
         if (gpt) gpt->pcState = pcState;
     }
+    if (!mock || pcFake) {  // 지켜보기(Issue #159). 기본 꺼짐. 모의 모드(--pc-fake)는 신호를 받지도 창을 만지지도 않는다
+        auto w = std::make_shared<CommandContext::WatchPc>();
+        if (mock) { w->listen = [](auto, auto) { return true; }; w->mute = [] {}; w->state = [] { return pcstate::State{}; }; w->front = [] { return std::string(); }; w->focus = w->launch = [](const watching::App&) { return false; }; }
+        else {
+            const auto eyes = std::make_shared<watchwin::Eyes>(screenLocked);
+            w->listen = [eyes](auto flashed, auto viewed) { return eyes->listen(std::move(flashed), std::move(viewed)); }; w->mute = [eyes] { eyes->mute(); };
+            w->state = [pcWatch] { return pcWatch->latest(); }; w->front = [] { return watchwin::keyOf(GetForegroundWindow()); };
+            w->focus = [eyes](const watching::App& a) { return eyes->focus(a); }; w->launch = [eyes](const watching::App& a) { return eyes->launch(a); };
+        }
+        if (!host->settings.empty()) w->save = [file = host->settings](const std::string& k, const std::string& v) { return characters::writeSetting(file, k, v); };
+        cmd->watchPc = w;
+        const auto saved = [&](const char* k) { return host->settings.empty() ? std::string() : characters::readSetting(host->settings, k); };
+        if (saved("watch") == "on") watchUse(*cmd, {true, saved("watchPc") != "off", saved("watchChat") != "off"});
+        else cmd->watch.use({false, saved("watchPc") != "off", saved("watchChat") != "off"});
+    }
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 저장소 루트의 runtime/kokoro, 앱이 설치한 %LOCALAPPDATA%\Suzune\kokoro 순서다. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), places.repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
@@ -2154,7 +2184,7 @@ static int run(int argc, char** argv) {
         if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
         if (host->standby->svc) { host->standby->svc.reset(); std::printf("호출 대기: 앱 종료로 마이크 닫음\n"); std::fflush(stdout); }  // VO-06
         { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
-        cmd->dub.cancel(); if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
+        cmd->dub.cancel(); if (cmd->watchPc) cmd->watchPc->mute(); if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
         std::printf("Suzune (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;

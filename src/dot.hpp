@@ -254,6 +254,7 @@ inline Plan parsePlan(const std::string& text) {
             return p;
         }
         const pc::Action a = pc::actionOf(action);
+        if (action == "alert.list" || action == "alert.front") { p.steps.push_back({action, ""}); continue; }  // 알림 온 앱(#159). 대상은 앱이 채운다
         if (a == pc::Action::Unknown) return fail("the action is not in the list");
         if (words.empty() && !pc::actionRow(a).targetless) return fail("`" + action + "` needs a target");
         if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
@@ -317,6 +318,8 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else s += r.targetless ? " (no target)" : " (target: required)";
         s += "\n";
     }
+    s += "- alert.list : 알림 온 앱이 있는지 묻기 (no target) which apps have new notifications, e.g. 알림 온 앱 있어? Not the alarms the user set (`remind.list`)\n"
+         "- alert.front : 알림 온 앱 앞으로 가져오기 (no target) opens or brings up whichever app has a new notification, when the user does not name the app, e.g. 알림 온 앱 앞으로 가져와. The app knows which one\n";
     if (!today.empty()) s += "Today is " + today + ".\n";
     s += docOpen ? "A document is open now: a question about its content, or a request to summarize it again, is `doc.ask`.\n" : "No document is open now: do not use `doc.ask` unless `doc.read` comes before it.\n";
     return s + "Examples (command => answer):\n크롬 열어 =>\nlaunch|크롬 > Google Chrome\n볼륨 30에 다음 곡 =>\nvolume.set|30\nmedia.next|\n디스코드 소리 40으로 =>\nvolume.set|디스코드 > Discord > 40\n30초 뒤로 =>\nmedia.seek|-30\n블루투스 설정 열어 =>\nsettings.open|블루투스\n보고서 찾아서 열어 =>\nfind.file|보고서\nopen.file|@1\n"
