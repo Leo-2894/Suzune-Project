@@ -9,6 +9,7 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 #include "pcstate.hpp"
 #include "tasks.hpp"
@@ -97,7 +98,7 @@ inline std::vector<App> picked(const std::vector<App>& seen, const std::string& 
 // 앞으로 가져오라고 분명히 부탁했는가. "알림 온 앱"을 이름 하나로 바꿔 #155의 앱 켜기 판정에 그대로 넣는다(하지 말라는 말, 거둔 말도 거기서 본다)
 inline bool plainlyAsked(const std::string& input) {
     if (input.size() > 300) return false;  // 긴 글은 정규식의 셈 한도에 걸린다. 바로 하지 않고 묻는다
-    static const std::regex what("(?:(?:새|방금|아까|지금) ?)*(?:메신저 ?|알림|알람|메시지|메세지|연락|톡|카톡|디코)[^.!?,]*?(?:앱|거|것|걸|게|데|곳|애|메신저|창|프로그램)(?=[ 을를은는이가도만부좀]|$)|(?:깜빡|반짝)[^.!?,]*?(?:앱|거|것|걸|게|데|곳|애|메신저|창|프로그램)(?=[ 을를은는이가도만부좀]|$)|메신저");
+    static const std::regex what("(?:(?:새|방금|아까|지금) ?)*(?:메신저 ?|알림|알람|메시지|메세지|연락|톡|카톡|디코)[^.!?,]*?(?:앱|거|것|걸|게|데|곳|애|메신저|창|프로그램)(?= |을|를|은|는|이|가|도|만|부터|좀|으로|로|들|랑|$)|(?:깜빡|반짝)[^.!?,]*?(?:앱|거|것|걸|게|데|곳|애|메신저|창|프로그램)(?= |을|를|은|는|이|가|도|만|부터|좀|으로|로|들|랑|$)|메신저");
     const std::string name = "가나다마";
     const std::string s = std::regex_replace(input, what, " " + name + " ", std::regex_constants::format_first_only);
     return s != input && pc::originOf(pc::Action::Focus, name, s) == pc::Origin::User;
@@ -118,14 +119,13 @@ public:
         if (!s_.chatOn()) { drop([](const std::string& k) { return k.rfind(kChat, 0) == 0; }); seen_.clear(); }  // 끄면 본 것을 잊는다
     }
     // 앱이 깜빡였다. viewing: 지금 그 앱을 보고 있다
-    void flashed(const App& a, bool viewing, Time now) {
+    void flashed(const App& a, bool viewing, Time) {
         std::lock_guard<std::mutex> lk(m_);
         if (!s_.chatOn() || a.key.empty()) return;
         if (viewing) { forget(a.key); return; }
         const auto it = std::find_if(seen_.begin(), seen_.end(), [&](const App& x) { return x.key == a.key; });
         if (it == seen_.end()) seen_.push_back(a); else *it = a;
-        const auto last = chatSaid_.find(a.key);
-        if (a.chat && (last == chatSaid_.end() || now - last->second >= minutes(10))) queue(kChat + a.key, {a.name + "에 새 알림이 왔어.", "メッセンジャーに新しいお知らせが来ています。"});
+        if (a.chat) queue(kChat + a.key, {a.name + "에 새 알림이 왔어.", "メッセンジャーに新しいお知らせが来ています。"});
     }
     void viewed(const std::string& key) { std::lock_guard<std::mutex> lk(m_); forget(key); }
     std::vector<App> seen() const { std::lock_guard<std::mutex> lk(m_); return seen_; }
@@ -135,43 +135,52 @@ public:
     std::optional<Line> tick(const std::function<pcstate::State()>& read, const Env& e, const std::string& front, Time now) {
         std::lock_guard<std::mutex> lk(m_);
         if (!s_.on) return std::nullopt;
-        if (s_.pc && (!look_ || now - *look_ >= minutes(1))) {
+        const bool hold = e.locked || e.away, freed = std::exchange(held_, hold) && !hold;
+        if (s_.pc && (!look_ || now - *look_ >= minutes(1) || (freed && !lines_.empty()))) {  // 모아 둔 것을 말하기 전에는 지금의 값을 다시 본다
             if (const pcstate::State s = read(); s.pc.ready) {
                 if (look_ && now - *look_ > seconds(150)) for (auto& p : problems_) p.second.since.reset();  // 그사이는 보지 못했다(절전 등). 이어진 것으로 세지 않는다
                 look_ = now; check(s, now);
             }
         }
-        if (e.locked || e.away) return std::nullopt;  // 모아 두었다가 풀리거나 다시 쓰면 한 번에 말한다(자리 비움은 결정 8093872700)
+        if (hold) return std::nullopt;  // 모아 두었다가 풀리거나 다시 쓰면 한 번에 말한다(자리 비움은 결정 8093872700)
         if (!front.empty()) forget(front);
-        if (lines_.empty()) return std::nullopt;
-        Line out; std::vector<std::string> spoken;
-        for (const auto& [key, l] : lines_) {
+        Line out; std::vector<std::string> spoken; std::vector<std::pair<std::string, Line>> blind;
+        for (const auto& [key, l] : lines_) {  // 말한 기록(told, toldAt, chatSaid_)은 여기서, 실제로 내보낼 때만 남긴다
+            if (key.rfind(kChat, 0) == 0) {
+                const std::string app = key.substr(std::string(kChat).size()); const auto last = chatSaid_.find(app);
+                if (last != chatSaid_.end() && now - last->second < minutes(10)) continue;  // 말한 지 10분이 안 됐다. 물으면 답한다
+                chatSaid_[app] = now;
+            } else {
+                Problem& p = problems_[key]; if (!p.seen) { blind.push_back({key, l}); continue; }  // 지금 값을 읽지 못한다. 읽힐 때 다시 본다
+                p.told = true; p.toldAt = now;
+            }
             out.text += (out.text.empty() ? "" : " ") + l.text;
             if (std::find(spoken.begin(), spoken.end(), l.speech) == spoken.end()) spoken.push_back(l.speech);
-            if (key.rfind(kChat, 0) == 0) chatSaid_[key.substr(std::string(kChat).size())] = now;
         }
+        lines_ = std::move(blind);
+        if (out.text.empty()) return std::nullopt;
         if (!e.quiet && !e.fullscreen) { out.speech = "お知らせです。"; for (const std::string& s : spoken) out.speech += s; }
-        lines_.clear();
         return out;
     }
 
 private:
     static constexpr const char* kChat = "chat:";
-    struct Problem { std::optional<Time> since, toldAt; bool told = false; };  // told: 이번에 말했고 아직 나아지지 않았다
+    struct Problem { std::optional<Time> since, toldAt; bool told = false, seen = false; };  // told: 이번에 말했고 아직 나아지지 않았다. seen: 방금 읽혔다
     void queue(const std::string& key, const Line& l) { for (auto& x : lines_) if (x.first == key) { x.second = l; return; } lines_.push_back({key, l}); }
     template <class F> void drop(F f) { lines_.erase(std::remove_if(lines_.begin(), lines_.end(), [&](const auto& x) { return f(x.first); }), lines_.end()); }
     void forget(const std::string& key) { seen_.erase(std::remove_if(seen_.begin(), seen_.end(), [&](const App& a) { return a.key == key; }), seen_.end()); drop([&](const std::string& k) { return k == kChat + key; }); }
     void judge(const std::string& key, bool readable, bool bad, bool good, minutes hold, const Line& l, Time now) {
         Problem& p = problems_[key];
-        if (!readable || !bad) p.since.reset();
-        if (readable && good) { p.told = false; drop([&](const std::string& k) { return k == key; }); }  // 말하기 전에 나아졌으면 말하지 않는다
+        p.seen = readable; if (!readable || !bad) p.since.reset();
+        if (readable && good) p.told = false;
+        if (readable && !bad) drop([&](const std::string& k) { return k == key; });  // 말하기 전에 기준을 벗어났으면 말하지 않는다
         if (!readable || !bad) return;
         if (!p.since) p.since = now;
-        if (now - *p.since < hold || p.told || (p.toldAt && now - *p.toldAt < hours(6))) return;
-        p.told = true; p.toldAt = now; queue(key, l);
+        const bool kept = std::any_of(lines_.begin(), lines_.end(), [&](const auto& x) { return x.first == key; });  // 모아 둔 것은 값만 지금 것으로 바꾼다
+        if (kept || (now - *p.since >= hold && !p.told && !(p.toldAt && now - *p.toldAt < hours(6)))) queue(key, l);
     }
     void check(const pcstate::State& s, Time now) {
-        blind_.clear();
+        blind_.clear(); for (auto& p : problems_) p.second.seen = false;
         const bool fresh = now - s.when <= std::chrono::milliseconds(pcstate::kStaleMs);
         const bool disks = fresh && s.disksRead && !s.disks.empty();
         if (!disks) blind_.push_back("저장 공간");
@@ -190,7 +199,7 @@ private:
 
     mutable std::mutex m_;
     Settings s_; std::vector<App> seen_; std::map<std::string, Problem> problems_; std::map<std::string, Time> chatSaid_;
-    std::vector<std::pair<std::string, Line>> lines_; std::vector<std::string> blind_; std::optional<Time> look_;
+    std::vector<std::pair<std::string, Line>> lines_; std::vector<std::string> blind_; std::optional<Time> look_; bool held_ = false;
 };
 
 }  // namespace watching

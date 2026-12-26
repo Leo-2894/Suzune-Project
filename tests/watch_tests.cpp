@@ -75,6 +75,42 @@ static void when() {  // WT-03
     { Pc p; p.e.fullscreen = true; p.s.disks[0].freeGb = 1; p.at(5); p.e.fullscreen = false; CHECK(p.until(900).empty()); }  // 화면에만 보인 것도 말한 것이다
     { Pc p; p.e.locked = true; p.s.pc.ramPercent = 95; p.until(400); p.s.pc.ramPercent = 40; p.until(500); p.e.locked = false; CHECK(p.until(600).empty()); }  // 잠긴 사이에 나아졌다
 }
+static const std::string kTalk = "카카오톡에 새 알림이 왔어.", kD9 = "C 드라이브가 9GB밖에 안 남았어.";
+static void held() {  // R1-3: 말한 기록은 내보낸 때에만 남고, 값도 그때의 값이다. 잠금과 자리 비움이 같다
+    for (const bool away : {false, true}) {
+        const auto hold = [away](Pc& p, bool on) { (away ? p.e.away : p.e.locked) = on; };
+        {   // ① 8시간 뒤 풀려 말하고, 나아졌다가 다시 나빠지면 그때부터 6시간 뒤
+            Pc p; hold(p, true); p.s.disks[0].freeGb = 9; CHECK(p.until(8 * 3600, 60).empty()); hold(p, false); CHECK(p.at(8 * 3600 + 5) == kD9);
+            p.s.disks[0].freeGb = 50; p.until(8 * 3600 + 305, 60); p.s.disks[0].freeGb = 9; CHECK(p.until(14 * 3600 - 60, 60).empty()); CHECK(p.until(14 * 3600 + 65, 60) == kD9);
+        }
+        for (const bool ram : {false, true}) {  // ② 모아 둔 사이 나아졌다가 다시 나빠졌다
+            Pc p; hold(p, true); const auto bad = [&](bool b) { if (ram) p.s.pc.ramPercent = b ? 95 : 40; else p.s.disks[0].freeGb = b ? 9 : 50; };
+            bad(true); p.until(600); bad(false); p.until(1200); bad(true); CHECK(p.until(2400).empty()); hold(p, false); CHECK(p.at(2405) == (ram ? kRam : kD9)); CHECK(p.until(7200, 60).empty());
+        }
+        { Pc p; hold(p, true); p.s.disks[0].freeGb = 9.5; p.until(300); p.s.disks[0].freeGb = 2.5; hold(p, false); CHECK(p.at(305) == "C 드라이브가 2GB밖에 안 남았어."); }  // ③ 풀릴 때의 값
+        { Pc p; hold(p, true); p.s.disks[0].freeGb = 9.5; p.until(300); p.s.disks[0].freeGb = 11; hold(p, false); CHECK(p.until(900).empty()); p.s.disks[0].freeGb = 9.5; CHECK(p.until(1020) == kD9); }  // 지금은 기준 아래가 아니다
+        { Pc p; hold(p, true); p.s.pc.ramPercent = 95; p.until(600); p.s.pc.ramPercent = 87; p.until(720); hold(p, false); CHECK(p.until(1200).empty()); }
+        { Pc p; hold(p, true); p.s.disks[0].freeGb = 9.5; p.until(300); p.s.disks[0].freeGb = -1; hold(p, false); CHECK(p.until(600).empty()); p.s.disks[0].freeGb = 9.5; CHECK(p.until(720) == kD9); }  // 읽지 못하는 동안은 말하지 않는다
+        {   // ④ 메신저의 10분도 내보내는 때에 잰다
+            Pc p; p.flash(talk); CHECK(p.at(0) == kTalk); p.at(540); hold(p, true); p.flash(talk); CHECK(p.until(7200, 60).empty()); hold(p, false); CHECK(p.at(7205) == kTalk && p.until(9000, 60).empty());
+            Pc q; q.flash(talk); CHECK(q.at(0) == kTalk); hold(q, true); q.t = 60; q.flash(talk); q.until(300); hold(q, false); CHECK(q.until(1800).empty() && q.book.seen().size() == 1);  // 말한 지 10분 안에 풀렸다. 물으면 답한다
+            Pc r; r.flash(talk); CHECK(r.at(0) == kTalk); r.t = 300; r.flash(talk); CHECK(r.until(1800).empty());  // 잠그지 않았을 때
+        }
+    }
+    // 마구 섞은 차례: 간격은 내보낸 때부터 재고, 내보낸 값은 그때의 값이고, 말할 것을 빠뜨리지 않는다
+    unsigned seed = 7; const auto roll = [&seed](unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; };
+    for (int run = 0; run < 60; ++run) {
+        Pc p; p.s.disks = {{"C:", 50}}; long long told = -1, talked = -1, badSince = -1, waiting = -1; bool episode = false;
+        for (long long t = 60; t < 40 * 3600; t += 60) {
+            if (!roll(40)) p.s.disks[0].freeGb = roll(3) ? 1.0 + roll(9) : 50; if (!roll(60)) p.e.locked = !p.e.locked; if (!roll(60)) p.e.away = !p.e.away; p.t = t; if (!roll(20)) { p.flash(talk); waiting = t; }
+            const double gb = p.s.disks[0].freeGb; const bool bad = gb < 10; if (!bad) { episode = false; badSince = -1; } else if (badSince < 0) badSince = t;
+            const std::string got = p.at(t), line = "C 드라이브가 " + std::to_string(static_cast<int>(gb)) + "GB밖에 안 남았어."; const bool disk = got.find("드라이브") != std::string::npos, chat = got.find(kTalk) != std::string::npos, free = !p.e.locked && !p.e.away;
+            const bool wantDisk = free && bad && !episode && (told < 0 || t - told >= 6 * 3600), wantChat = free && waiting >= 0 && (talked < 0 || t - talked >= 600);
+            if (disk != wantDisk || chat != wantChat || (disk && got.find(line) == std::string::npos)) { std::printf("  차례 %d, %lld초: '%s'\n", run, t, got.c_str()); CHECK(false); break; }
+            if (disk) { told = t; episode = true; } if (chat) talked = t; if (free) waiting = -1;
+        }
+    }
+}
 static void chats() {  // WT-04
     CHECK(talk.name == "카카오톡" && talk.chat && other.name == "가나 편집기" && !other.chat && appOf("C:\\a.b\\Raba.exe", "").name == "Raba" && !appOf("C:\\Discord.exe\\note.exe", "Discord 메모").chat);
     Pc p; for (int i = 0; i < 20; ++i) { p.flash(talk); p.flash(other); }
@@ -90,8 +126,8 @@ static void asks() {
     const auto pick = [&](const char* in) { return names(picked(all, in)); };
     CHECK(pick("알림 온 앱 있어?") == "카카오톡, 디스코드, 가나 편집기" && pick("메신저 알림 온 거 있어?") == "카카오톡, 디스코드" && pick("메신저 말고 알림 온 앱 가져와") == "가나 편집기");
     CHECK(pick("알림 온 카톡 앞으로 가져와") == "카카오톡" && pick("텔레그램 왔어?").empty() && pick("온라인 알림 온 앱 있어?") == "카카오톡, 디스코드, 가나 편집기" && pick("가나편집기 알림 왔어?") == "가나 편집기");
-    for (const char* in : {"알림 온 앱 앞으로 가져와", "알림 울린 거 켜 줘", "알림 온 앱 앞으로 가져와 줘", "메신저 알림 온 거 띄워 줘", "알림 온 메신저 열어 줘", "방금 알림 온 앱 열어 줄래?", "깜빡이는 앱 앞으로 가져와 줘", "메시지 온 앱 켜 줘"}) { if (!plainlyAsked(in)) std::printf("  부탁: %s\n", in); CHECK(plainlyAsked(in)); }
-    for (const char* in : {"알림 온 앱 열지 마", "알림 온 앱 앞으로 가져와 줘 아 그냥 둬", "알림 온 앱 켜 줘 취소해 줘", "알림 온 앱 있어?", "알림 온 앱은 내가 켤게", "심심해", "알림 소리가 너무 커"}) { if (plainlyAsked(in)) std::printf("  부탁 아님: %s\n", in); CHECK(!plainlyAsked(in)); }
+    for (const char* in : {"알림 온 앱 앞으로 가져와", "알림 울린 거 켜 줘", "알림 온 앱 앞으로 가져와 줘", "메신저 알림 온 거 띄워 줘", "알림 온 메신저 열어 줘", "방금 알림 온 앱 열어 줄래?", "깜빡이는 앱 앞으로 가져와 줘", "메시지 온 앱 켜 줘", "알림 온 앱으로 전환해 줘", "알림 온 앱을 앞으로 가져와 줘", "알림 온 앱부터 켜 줘"}) { if (!plainlyAsked(in)) std::printf("  부탁: %s\n", in); CHECK(plainlyAsked(in)); }
+    for (const char* in : {"알림 온 앱 열지 마", "알림 온 앱 앞으로 가져와 줘 아 그냥 둬", "알림 온 앱 켜 줘 취소해 줘", "알림 온 앱 있어?", "알림 온 앱은 내가 켤게", "알림 온 앱스토어 켜 줘", "알림 온 앱 앞으로 가져와 아 됐어 그냥 둬", "알림 온 앱 앞으로 가져와 그냥 둬", "알림 온 앱 앞으로 가져와 아 그냥 둬", "알림 온 앱 앞으로 가져와 아니에요 그냥 두세요", "알림 온 앱 앞으로 가져와 됐고 그냥 둬", "알림 온 앱 앞으로 가져와 아니에요 됐어요", "알림 온 앱 앞으로 가져와라 그냥 둬", "알림 온 앱 앞으로 불러와 아 그냥 둬", "심심해", "알림 소리가 너무 커"}) { if (plainlyAsked(in)) std::printf("  부탁 아님: %s\n", in); CHECK(!plainlyAsked(in)); }
     for (const char* in : {"알림 온 거 있어?", "새 메시지 왔어?", "메신저 연락 온 거 있나", "카톡 왔어?"}) CHECK(asksAlerts(in));
     for (const char* w : {"알림 ", "메신저", "깜빡", "새 ", "알림온", "켜 줘 ", "가"}) for (const size_t n : {90, 290, 1000, 4000, 30000}) {  // 긴 글에도 예외가 나지 않는다
         std::string in; while (in.size() < n) in += w;
@@ -101,7 +137,7 @@ static void asks() {
 }
 
 int main() {
-    switches(); values(); when(); chats(); asks();
+    switches(); values(); when(); held(); chats(); asks();
     std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures);
     return failures ? 1 : 0;
 }
