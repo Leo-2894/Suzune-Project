@@ -1,6 +1,7 @@
 // 지켜보기가 실제 창에서 하는 일(Issue #159, WT-04·WT-11): 깜빡인 앱의 이름, 보고 있는 창, 최소화·숨김·닫힘, 여럿. 창이 뜨므로 window 라벨로 CI 에서만 돈다.
 // 자기를 다른 이름으로 복사해 시험 창으로 켠다. 실제 메신저는 켜지 않는다.
 #include <winsock2.h>
+#include "../src/commands.hpp"
 #include "../src/watchwin.hpp"
 #include <cstdio>
 #include <filesystem>
@@ -70,6 +71,23 @@ int main(int argc, char** argv) {
             book.viewed(of(app).key); watch(L"raba.exe"); pcwin::WinExecutor pc; const bool up = pc.run(pc::Action::Launch, {"raba", pcwin::utf8((dir / L"raba.exe").wstring()), "", 0, 0}).fail == pc::Failure::None; Sleep(8500); seen("켜기", up); CHECK(up && names().empty());
             raw.stop(); for (HWND x = nullptr; (x = FindWindowExW(nullptr, x, L"SuzuneWatchTest", nullptr)) != nullptr;) if (flash::baseName(flash::pathOf(flash::processOf(x))) == L"raba.exe") { PostMessageW(x, WM_CLOSE, 0, 0); break; }
             Sleep(1000);
+        }
+        {   // 창이 보이는데 막힌 앱(R2-3): 새로 켜지 않고, 가져왔다고 하지 않고, 새 알림에 남긴다. 시작 메뉴에 있는 문자표로 본다
+            const auto chars = [] { std::vector<HWND> v; for (const pcwin::WinInfo& i : pcwin::openWindows()) if (const HWND h = reinterpret_cast<HWND>(i.w.handle); flash::baseName(watchwin::pathOf(h)) == L"charmap.exe") v.push_back(h); return v; };
+            CHECK(chars().empty()); wchar_t sys[MAX_PATH] = L""; GetSystemDirectoryW(sys, MAX_PATH); std::wstring line = L"\"" + std::wstring(sys) + L"\\charmap.exe\""; STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{};
+            CHECK(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); for (int i = 0; i < 100 && chars().empty(); ++i) Sleep(100);
+            CHECK(chars().size() == 1); if (chars().empty()) return 1;
+            const watching::App map = watchwin::appAt(chars()[0]); int opened = 0; CommandContext ctx; auto w = std::make_shared<CommandContext::WatchPc>();
+            w->focus = [&](const watching::App& a) { return eyes.focus(a); }; w->launch = [&](const watching::App& a) { ++opened; return eyes.launch(a); }; ctx.watchPc = w; ctx.watch.use({true, false, true});
+            const auto bring = [&](const char* what) { ctx.watch.flashed(map, false, now()); const WatchSaid said = watchBring(ctx, map); const bool front = watchwin::keyOf(GetForegroundWindow()) == map.key; std::printf("  %s: 켜기 %d번, 창 %zu개, 앞에 옴 %d, 남은 새 알림 %zu, 말 '%s'\n", what, opened, chars().size(), front ? 1 : 0, ctx.watch.seen().size(), said.said.c_str());
+                const bool told = said.said.find("가져왔어") != std::string::npos; CHECK(told == front && ctx.watch.seen().empty() == front); };
+            ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); CHECK(SendMessageW(chat.h, kLock, 0, 0) != 0);
+            bring("보이는데 막힘"); CHECK(opened == 0 && chars().size() == 1 && GetForegroundWindow() == chat.h);
+            for (const HWND h : chars()) PostMessageW(h, WM_CLOSE, 0, 0);
+            for (int i = 0; i < 50 && !chars().empty(); ++i) Sleep(100);
+            opened = 0; bring("닫힘"); CHECK(opened == 1 && chars().size() == 1);  // 닫혔으면 켠다. 앞에 온 것을 확인했을 때만 가져왔다고 한다
+            for (const HWND h : chars()) PostMessageW(h, WM_CLOSE, 0, 0);
+            Sleep(500); ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one)); ctx.watchPc.reset();
         }
         // 숨은 창(트레이)과 닫힌 창: 다른 창을 가져오지 않고, 시작 메뉴에 없는 앱은 켜지 않는다
         const watching::App two = of(app); ShowWindowAsync(app.h, SW_HIDE); Sleep(500); CHECK(!eyes.focus(two) && GetForegroundWindow() == chat.h && !eyes.launch(two));
