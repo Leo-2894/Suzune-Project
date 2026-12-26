@@ -251,10 +251,10 @@ int main() {
         std::string longReply; for (int i = 0; i < 3000; ++i) longReply += "가";
         f.reply(longReply + "\n[mem:new] 긴 답 뒤의 기억"); r = handleInput(p, c, "길게 말해");
         CHECK(r.ok && r.text.size() <= kMaxReplyBytes && !has(r.text, "mem") && has(r.notice, "긴 답 뒤의 기억"));
-        // 요약 줄뿐인 답은 실패다. 지시 입력은 원문을 저장한다
+        // 요약 줄뿐인 답도 정상이다(Issue #168). 모델이 적은 줄을 저장한다
         f.reply("[mem:new] 대사 없는 답"); r = handleInput(p, c, "이건 외워 둬");
-        CHECK(!r.ok && has(r.text, "응답 형식 오류") && r.notice == "기억함: 이건 외워 둬");
-        f.reply("응."); handleInput(p, c, "다음"); CHECK(!has(f.body, "대사 없는 답"));
+        CHECK(r.ok && r.text.empty() && r.notice == "기억함: 대사 없는 답");
+        f.reply("응."); handleInput(p, c, "다음"); CHECK(has(f.body, "대사 없는 답"));
         // 호출 실패(키 없음·연결 실패·402·429)에도 지시 기억은 저장하고, 자동 기억은 없다
         OllamaProvider noKey(f, [] { return std::string(); }, persona);
         int n = 0;

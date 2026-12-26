@@ -325,8 +325,9 @@ static void tasks(bool gpt) {
     { App a(gpt); const auto d = desk(a); a.server.play = answering({"[task:volume.set] 35", 1}); const App::Told t = a.tell("볼륨 35로 해 줘"); CHECK(t.r.ok && !t.pieces && d->ran.size() == 1 && a.voiced().empty() && a.server.sent().size() == 1); }
     for (const bool live : {true, false}) {
         App a(gpt); a.server.play = answering({"[mem:new] 사용자는 저녁에 차를 마신다.", 1}); const ChatResult r = live ? a.tell("저녁에 차 마시는 거 기억해").r : a.say("저녁에 차 마시는 거 기억해");
-        CHECK(r.ok && r.text.empty() && has(r.notice, "차를 마신다") && has(a.ctx.memory.prompt(), "차를 마신다") && a.server.sent().size() == 1); const std::string next = a.next(); CHECK(has(next, "\"기억할 말을 적음\""));
-        App b(gpt); b.server.play = answering({"[remind:+30분] 차 마실 시간이야. | お茶の時間よ。", 1}); const ChatResult q = live ? b.tell("30분 뒤에 차 마시라고 알려 줘").r : b.say("30분 뒤에 차 마시라고 알려 줘"); CHECK(q.ok && q.text.empty() && !q.notice.empty() && !leaked(q.notice) && b.server.sent().size() == 1);
+        CHECK(!r.dub && a.voiced().empty()); CHECK(r.ok && r.text.empty() && has(r.notice, "차를 마신다") && has(a.ctx.memory.prompt(), "차를 마신다") && a.server.sent().size() == 1); const std::string next = a.next(); CHECK(has(next, "\"기억할 말을 적음\""));
+        App c(gpt); c.server.play = answering({"[mem:new]", 1}); const ChatResult e = live ? c.tell("안녕").r : c.say("안녕"); CHECK(!e.ok && !e.dub && c.voiced().empty());  // 대사도 앱의 줄도 없는 답은 실패다
+        App b(gpt); b.server.play = answering({"[remind:+30분] 차 마실 시간이야. | お茶の時間よ。", 1}); const ChatResult q = live ? b.tell("30분 뒤에 차 마시라고 알려 줘").r : b.say("30분 뒤에 차 마시라고 알려 줘"); CHECK(!q.dub && b.voiced().empty()); CHECK(q.ok && q.text.empty() && !q.notice.empty() && !leaked(q.notice) && b.server.sent().size() == 1);
     }
 }
 

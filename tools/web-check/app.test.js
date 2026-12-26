@@ -278,6 +278,13 @@ test("답이 오는 중에 연결이 끊기면 보인 문장은 남기고 알린
     await rest(20); p.send("날씨"); await rest(100); p.send("끼어들기"); await rest(300); assert.strictEqual(p.order().split("chat").length, 2, p.order()); assert.deepStrictEqual(p.texts().filter((t) => /찾아볼게|맑아/.test(t)), ["찾아볼게.", "맑아."]); }
 });
 
+test("대사 없이 기억이나 알림 줄만 온 답은 안내만 그리고, 빈 말풍선도 소리도 없다(#168)", async () => {
+  for (const [answer, notice] of [[{ ok: true, reply: "", notice: "기억함: 차", dubbing: true }, "기억함: 차"], [{ ok: true, live: true, reply: "", notice: "알림 만들기", dubbing: true }, "알림 만들기"]]) {
+    const p = page(live([[[30, answer]]])); await rest(20); const before = p.texts().length; p.send("안녕"); await rest(200);
+    assert.deepStrictEqual(p.texts().slice(before).filter((t) => !/^\d\d:\d\d$/.test(t)), ["YOU", "안녕", "시스템 안내", notice]); assert.strictEqual(p.order(), "open chat close");
+  }
+});
+
 test("실제 앱에서 잴 때의 셈: 첫 소리, 빈 시간, 짧은 답과 긴 답(#168 SS-01·SS-02)", () => {
   const { summarize } = require("../sentence-time/probe.js");
   const s = summarize([{ sent: 1000, shown: 2500, chars: 20, sounds: [{ at: 3000, ms: 1000 }, { at: 4200, ms: 500 }, { at: 4700, ms: 500 }] }, { sent: 9000, shown: 9900, chars: 300, sounds: [{ at: 13000, ms: 1000 }, { at: 15500, ms: 100 }] }, { sent: 20000, chars: 5, sounds: [] }, { sent: 30000, chars: 0, sounds: [] }]);
