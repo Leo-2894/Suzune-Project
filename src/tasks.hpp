@@ -1805,13 +1805,14 @@ inline bool needsApproval(const Task& t, bool pre = false) {
 }
 
 // 검색 화면 열기의 이름. 동작 표에는 없다: 앱이 주소 목록의 틀로 주소를 만들어 open.url 로 연다(places::screen, #155 §4). 주소를 만들지 못하면 표에 없는 동작으로 거절된다
-constexpr const char* kOpenSearch = "open.search";
+constexpr const char *kOpenSearch = "open.search", *kNoGo = "막을 곳";  // kNoGo: 모델이 가지 않는 종류라고 본 검색의 사이트 자리(#164 §2 다)
 // 대화 요청에 붙이는 제안 형식 지시. 지원하는 동작만 적고, 지원하는 동작이 없으면 빈 문자열(요청이 전과 같다).
 inline std::string instruction(const Executor& e) {
     std::string list;  // 알림 만들기는 [알림 형식] 줄(proactive::instruction)로만 받는다
     for (const ActionRow& r : actionTable()) if (r.action != Action::Unknown && r.action != Action::RemindAdd && e.supports(r.action)) list += std::string(list.empty() ? "" : ", ") + r.code + "(" + r.name + ")";
     if (list.empty()) return {};
     const std::string look = !e.supports(Action::OpenUrl) ? "" : std::string("검색 화면을 여는 것은 `[task:") + kOpenSearch + "] 사이트 > 찾을 말` 한 줄이고, 사이트를 말하지 않았으면 `구글 > 찾을 말`, 사진이나 이미지 검색이면 `구글 이미지 > 찾을 말`로 쓴다. "
+                             "찾는 것이 불법 영상·웹툰 공유, 불법 도박, 성인물, 불법 거래, 해킹·크랙 파일을 쓰거나 구하는 곳이면 거절하는 말 대신 `" + kNoGo + " > 찾을 말`로 쓴다. 뉴스, 피해, 예방, 뜻처럼 알아보려는 검색은 그런 곳이 아니니 평소처럼 쓴다. "
                              "'검색해 줘'와 어느 사이트에서 '찾아 줘'는 " + kOpenSearch + ", '알아봐 줘'·'찾아서 알려 줘'·'요약해 줘'와 질문은 search 다. 찾을 말은 사용자가 쓴 낱말만 쓰고, 검색 주소를 직접 적지 않는다. ";
     const std::string apps = !perApp(e) ? "" : "볼륨·음소거·재생 동작은 대상을 비우면 PC 전체 소리나 지금 재생을 바꾼다. 앱이나 사이트 하나를 말했으면 빠뜨리지 말고 꼭 `디스코드 > Discord`처럼 쓰고(`이 창`이라고 했으면 `이 창`), 볼륨 값은 `디스코드 > Discord > 40`처럼 끝에 쓴다. "
                              "재생을 '멈춰'는 media.pause, '틀어'는 media.play 다. 앞뒤로 옮기기는 media.seek 이고 대상은 초다: '30초 뒤로'는 `-30`, '앞으로'는 `+30`, 앱을 말했으면 `스포티파이 > Spotify > -30`. '30초 뒤에 알려 줘'는 알림이다. "
