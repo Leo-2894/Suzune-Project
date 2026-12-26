@@ -441,6 +441,7 @@ struct LiveCall { std::shared_ptr<sentences::Reader> reader; std::function<oneca
 // 위기 대화와 정체·설정을 떠보는 말은 문장마다 보이지 않는다: 지금까지처럼 다 받아 점검한 뒤에 보인다
 inline bool holds(const answercheck::Context& c) { return c.crisis || c.probedIdentity || c.probedSettings; }
 constexpr const char* kCutAnswer = "답이 중간에 끊겼어.";
+constexpr const char* kStoppedAnswer = "답을 여기서 멈췄어.";
 // request(note, voice, live): live 를 주면 문장마다 받고, voice 와 live 가 모두 없으면 일본어 지시를 뺀 요청이다.
 // 첫 문장이 나가기 전에 걸리거나 비면 한 번만 다시 받는다(그 답은 다 받아 점검하고, 일본어는 따로 번역한다). 한 문장이라도 나갔으면 다시 부르지 않는다: 거기서 멈추고 작업·기억·알림 줄은 버린다.
 template <class Request>
@@ -459,7 +460,9 @@ ChatResult liveAnswer(const LiveSink& sink, const sentences::Rules& rules, std::
         one = whole ? r.lines : ChatResult{true, ""};
         one.text = r.head() + shown; one.meta = meta; one.meta.contentLen = one.text.size(); one.live = true;  // 맥락과 /debug 에는 보인 글만 남는다
         if (r.tripped) one.meta.guard = std::string(r.flagged ? r.tripped : "answer_broken") + ",answer_stopped";
-        if (!whole) one.cut = halted ? "답을 여기서 멈췄어." : kCutAnswer;
+        else if (rules.check.expectKorean && answercheck::lacksKorean(one.text)) one.meta.guard = "answer_language_kept";  // 자르지 않고 보였다
+        one.omitted = r.omitted;
+        if (!whole) one.cut = halted ? kStoppedAnswer : kCutAnswer;
         return one;
     }
     const char* why = r.tripped ? r.flagged ? r.tripped : "answer_broken" : nullptr;

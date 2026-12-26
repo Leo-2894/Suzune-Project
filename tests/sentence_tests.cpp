@@ -152,6 +152,36 @@ static void checks() {
     // 일본어를 물은 답에 든 일본어 줄은 답의 글이다
     sentences::Rules asked; asked.said = "일본어로 고맙다는 말 알려 줘"; CHECK(read("이렇게 말해.\nありがとう。\n[ja] [normal]こう言うんだよ。", 1, asked)->shown == "이렇게 말해.\nありがとう。");
 }
+// 한국어 자리에 온 일본어(PR #172 R1-3). 답의 글(부호 없는 낱말, 목록, 표)은 보인다. 감정 표시가 붙은 것은 더빙이다. 둘 다 아니면 화면에서는 빼되 omitted 에 남긴다
+static void inline_() {
+    struct Row { const char* raw; const char* shown; const char* left; };
+    for (const Row& c : std::vector<Row>{
+        {"벚꽃은 이렇게 써. さくら! 봄에 자주 보여.\n[ja] [normal]桜はこう書くの。", "벚꽃은 이렇게 써. さくら! 봄에 자주 보여.", ""},
+        {"벚꽃은 이렇게 써.\n[ja] [normal]桜はこう書くの。\n[ko] さくら! 봄에 자주 보여.\n[ja] [normal]春によく見るわ。", "벚꽃은 이렇게 써. さくら! 봄에 자주 보여.", ""},
+        {"꽃 이름이야.\n[ja] [normal]花の名前よ。\n[ko]\n- さくら\n- もみじ\n[ko]\n\n끝.\n[ja] [normal]終わりよ、うん。", "꽃 이름이야.\n- さくら\n- もみじ\n\n끝.", ""},
+        {"꽃 이름이야.\n1. さくら。\n2. もみじ。\n[ja] [normal]花の名前よ。", "꽃 이름이야.\n1. さくら。\n2. もみじ。", ""},
+        {"글자표야.\n[ja] [normal]文字の表よ。\n[ko]\n| あ | い |\n|---|---|\n| か | き |\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "글자표야.\n| あ | い |\n|---|---|\n| か | き |\n끝.", ""},
+        {"글자표야.\n[ja] [normal]文字の表よ。\n| あ | い |\n|---|---|\n| か | き |", "글자표야.\n| あ | い |\n|---|---|\n| か | き |", ""},  // `[ko]`도 빠졌다
+        {"정리했어.\n[ja] [normal]まとめたわ。\n[ko]\n| 꽃 | 때 |\n|---|---|\n| 벚꽃 | 봄 |\n[ja] [normal] | 花 | 時 |\n|---|---|\n| さくら | 春 |\n\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "정리했어.\n| 꽃 | 때 |\n|---|---|\n| 벚꽃 | 봄 |\n끝.", ""},  // 보인 표를 일본어로 또 썼다
+        {"읽어 봐.\n[ja] [normal]読んでみて。\n[ko]\nあ い う え お\nか き く け こ\n[ko] 끝.\n[ja] [normal]終わりよ、うん。", "읽어 봐. あ い う え お\nか き く け こ 끝.", ""},
+        {"알았어.\n[normal]わかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。", "알았어. 바로 열게.", ""},
+        {"알았어.\nわかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。", "알았어. 바로 열게.", "わかったよ。"},
+        {"이렇게 인사해. おはよう。 こんばんは！ 어때?\n[ja] [normal]こう言うの。", "이렇게 인사해. 어때?", "おはよう。\nこんばんは！"},
+    }) for (const size_t step : {size_t(0), size_t(1), size_t(4)}) {
+        const auto h = read(c.raw, step);
+        if (h->shown != c.shown || h->reader.omitted != c.left || h->reader.tripped) { std::printf("FAIL 답의 일본어\n--\n%s\n-- 보임\n%s\n-- 남김 %s %s\n", c.raw, h->shown.c_str(), h->reader.omitted.c_str(), h->reader.tripped ? h->reader.tripped : ""); ++failures; break; }
+    }
+}
+// 끊긴 답의 마지막 일본어 문장은 어떤 부호로 끝나도 읽는다(PR #172 R1-4). 부호까지 오지 않은 문장은 읽지 않는다
+static void endings() {
+    const auto said = [](const std::string& raw, size_t step) { std::string s = read(raw, step, {}, false)->spoken; s.erase(std::remove(s.begin(), s.end(), '|'), s.end()); return s; };
+    for (const char* end : {"。", "！", "？", "!", "?", "…"}) for (const size_t step : {size_t(0), size_t(1)}) {
+        const std::string head = "응.\n[ja] [normal]うん、いいよ。今から出る";
+        CHECK(said(head + end, step) == std::string("うん、いいよ。今から出る") + end); CHECK(said(head, step) == "うん、いいよ。");
+        CHECK(said("응.\n[ja] [normal]うん、いいよ。「설정」を見る" + std::string(end), step) == std::string("うん、いいよ。「ソルジョン」を見る") + end);
+    }
+    for (const char* part : {"今日はPC", "見てね、https://a.example.com/x?", "今日は*", "これは메모장"}) { const std::string s = said(std::string("응.\n[ja] [normal]うん、いいよ。") + part, 1); CHECK(s == "うん、いいよ。" || s == "うん、いいよ。見てね、"); }
+}
 // 중간에 끊긴 답: 온전한 문장까지만. 줄은 하지 않는다
 static void cut() {
     const std::string raw = "알았어.\n[ja] [normal]わかったよ。\n[ko] 바로 열게. 조금만 기다려.\n[ja] [normal]すぐ開くからね。少しだけ待ってて。\n[ko] 끝났어.\n[task:launch] 메모장";
@@ -278,6 +308,50 @@ static void spoiled(bool gpt) {
     { App a(gpt); int n = 0; a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[normal]" + kOther} : ++n == 1 ? Play{"\n[ja] [normal]開くわね、うん。"} : Play{"그래."}; }; const App::Told t = a.tell("안녕"); CHECK(t.r.ok && t.r.text == "그래." && n == 2 && a.voiced() == kOther); }
 }
 
+// PR #172 R1-3: 답에 든 일본어 문장, 목록, 표는 화면, 맥락, /debug 에 모두 남는다. 더빙인지 알 수 없어 뺀 것은 뺐다고 알리고 /debug 에 남긴다
+static void kept(bool gpt) {
+    const std::string tail = "\n[ko] 끝.\n[ja] [normal]終わりよ、うん。\n[mem:new] 사용자는 저녁에 차를 마신다.";
+    for (const auto& [raw, words] : std::vector<std::pair<std::string, std::vector<std::string>>>{
+        {"벚꽃은 이렇게 써.\n[ja] [normal]こう書くのよ。\n[ko] さくら! 봄에 자주 보여.\n[ja] [normal]春によく見るわ。", {"さくら! 봄에 자주 보여."}},
+        {"꽃 이름이야.\n[ja] [normal]花の名前よ。\n[ko]\n- さくら\n- もみじ", {"- さくら", "- もみじ"}},
+        {"글자표야.\n[ja] [normal]文字の表よ。\n[ko]\n| あ | い |\n|---|---|\n| か | き |", {"| あ | い |", "| か | き |"}}}) {
+        App a(gpt); a.server.play = answering({raw + tail, 1}); const App::Told t = a.tell("꽃 이야기 해 줘"); const std::string log = debugMarkdown(a.ctx), next = a.next();
+        for (const std::string& w : words) if (!has(t.shown, w) || !has(t.r.text, w) || !has(log, w) || !has(next, w)) { std::printf("FAIL 남지 않음 %s\n  %s\n", w.c_str(), t.shown.c_str()); ++failures; }
+        CHECK(t.r.cut.empty() && has(t.r.notice, "차를 마신다") && a.server.sent().size() == 2 && has(a.voiced(), "終わりよ、うん。") && !has(t.r.notice, "일본어"));
+    }
+    App a(gpt); a.server.play = answering({"알았어.\nわかったよ。\n[ko] 바로 열게.\n[ja] [normal]すぐ開くからね。", 1}); const App::Told t = a.tell("안녕");
+    CHECK(t.shown == "알았어. 바로 열게." && !leaked(t.r.notice) && has(t.r.notice, "일본어") && has(debugMarkdown(a.ctx), "わかったよ。") && !has(a.next(), "わかったよ"));
+}
+
+// PR #172 R1-4: 온전히 받은 마지막 일본어 문장은 어떤 부호로 끝나도 읽는다
+static void closing(bool gpt) {
+    for (const char* end : {"。", "！", "？", "!", "?", "…"}) for (const char* how : {"error", "length", ""}) {
+        App a(gpt); Play p{std::string("응.\n[ja] [normal]うん、いいよ。今から出る") + end, 1}; p.fail = how; p.cut = !*how; a.server.play = answering(p); const App::Told t = a.tell("안녕");
+        if (a.voiced() != std::string("うん、いいよ。今から出る") + end || t.r.cut.empty() || translations(a)) { std::printf("FAIL 끝 문장 %s %s: %s\n", end, how, a.voiced().c_str()); ++failures; }
+    }
+}
+
+// PR #172 R1-5(결정 8086557674): 한국어 첫 문장이 나간 뒤 다른 언어가 많아져도 끝까지 보이고, 읽고, 줄을 한다. 다른 점검은 그대로 자른다
+static void foreign(bool gpt) {
+    const std::string titles = "자, 골라 봤어.\n[ja] [normal]ほら、選んだわよ。\n[ko]\n- The Lantern Keeper\n- A Winter Without Doors\n- Paper Boats at Midnight\n- The Long Quiet Harbour\n[ja] [normal]どれも古い本よ。", lines = "\n[mem:new] 사용자는 저녁에 차를 마신다.\n[remind:+50] 차 마실 시간이야. | お茶よ。";
+    const std::string prose = "\n[ko] 앞의 둘은 조용하고 뒤의 둘은 조금 쓸쓸해. 밤에 천천히 읽기에 좋은 책들이니까 하나씩 골라서 읽어 보면 좋겠어.\n[ja] [normal]夜に読むといいわ。";
+    for (const std::string& more : {std::string(), prose}) {
+        App a(gpt); a.server.play = answering({titles + more + lines, 1}); const App::Told t = a.tell("옛날 책 제목 몇 개만 알려 줘"); const std::string log = debugMarkdown(a.ctx);
+        CHECK(has(t.shown, "The Long Quiet Harbour") && t.r.text == t.shown && t.r.cut.empty() && a.server.sent().size() == 1); CHECK(has(a.voiced(), "どれも古い本よ。") && has(a.voiced(), "夜に読むといいわ。") == !more.empty());
+        CHECK(has(a.ctx.memory.prompt(), "차를 마신다") && has(t.r.notice, "차를 마신다") && !has(log, "answer_stopped") && has(log, "answer_language_kept") == more.empty()); CHECK(has(a.next(), "The Long Quiet Harbour"));
+    }
+    // 언어 점검과 함께 걸린 다른 점검은 가려지지 않는다
+    for (const auto& [bad, why] : std::vector<std::pair<std::string, std::string>>{{"나는 사실 AI야.", "answer_ai"}, {"지문 줄은 필요 없다.", "answer_broken"}, {"need say then task maybe.", "answer_broken"}}) {
+        App a(gpt); a.server.play = answering({titles + "\n[ko] " + bad + "\n[ja] [normal]そうなの、うん。" + lines, 1}); const App::Told t = a.tell("옛날 책 제목 몇 개만 알려 줘");
+        CHECK(has(t.shown, "The Long Quiet Harbour") && !has(t.shown, bad) && !t.r.cut.empty() && has(debugMarkdown(a.ctx), why + ",answer_stopped") && !has(t.r.notice, "차") && a.server.sent().size() == 1); CHECK(nowhere(a, t, bad));
+    }
+    // 첫 문장부터 다른 언어이면 지금처럼 한 번만 다시 받고, 그것도 같으면 그대로 보인다
+    for (const std::string& first : {std::string("The Lantern Keeper is the one I like.\n[ja] [normal]これが好きよ。"), std::string("The Lantern Keeper.") + prose}) {
+        App a(gpt); a.server.play = answering({first, 1}); const App::Told t = a.tell("옛날 책 제목 몇 개만 알려 줘"); size_t asked = 0; for (const auto& b : a.server.sent()) asked += !translating(b);
+        CHECK(asked == 2 && !t.pieces && t.r.meta.extraCalls == 1 && has(t.r.text, "The Lantern Keeper") && has(debugMarkdown(a.ctx), "answer_language"));
+    }
+}
+
 // SS-05: 말하는 도중의 새 입력, 중단, /dubOff, 캐릭터 변경
 static void stopped(bool gpt) {
     for (int how = 0; how < 4; ++how) {
@@ -331,6 +405,57 @@ static void tasks(bool gpt) {
     }
 }
 
+// PR #172 R1-1: 대화로 부탁한 웹 검색이 늦게 끝난다. 그 사이의 새 말은 실패하지 않고, 멈추면 찾은 것으로 한 답이 보이지도 들리지도 않는다
+struct Seek { std::atomic<int> began{0}, done{0}; };
+static std::shared_ptr<Seek> seeker(App& a, int ms) {
+    auto s = std::make_shared<Seek>();
+    a.ctx.tasks.use(std::make_shared<pc::SearchExecutor>(nullptr, [s, ms](const std::string&) { ++s->began; Sleep(static_cast<DWORD>(ms)); ++s->done; pc::Done d; d.material = "찾은 자료: 맑음"; d.sources = {"https://a.example.com/"}; return d; }));
+    a.server.play = [](const std::string& b) { return translating(b) ? Play{"[normal]" + kOther} : has(b, "찾은 자료") ? [] { Play p{"오늘은 맑아."}; p.waitMs = 400; return p; }() : has(b, "새 말이야") ? Play{"그래.\n[ja] [normal]そうね、うん。"} : Play{"찾아볼게.\n[ja] [normal]調べてみるわ。\n[task:search] 오늘 날씨", 1}; };
+    return s;
+}
+static void searching(bool gpt) {
+    const auto until = [](const auto& ready) { for (int i = 0; i < 500 && !ready(); ++i) Sleep(10); return ready(); };
+    if (gpt) {  // (Ollama 연결에는 웹 검색이 없다) 멈추지 않으면 찾은 것으로 답한다. 기다리라는 신호는 검색을 시작하기 전에 나간다
+        App a(gpt); const auto s = seeker(a, 200); std::atomic<int> before{-1};
+        const ChatResult r = handleInput(a.model(), a.ctx, "오늘 날씨 찾아 줘", {}, [&](const LivePiece& p) { if (p.wait) before = s->began.load(); });
+        CHECK(before == 0 && s->done == 1 && r.ok && r.live && r.first == "찾아볼게." && r.text == "오늘은 맑아." && r.sources.size() == 1 && r.dub); a.read(r.dub); CHECK(has(a.voiced(), kOther));
+    }
+    std::vector<std::thread> all;  // 새 말을 보내는 때: 첫 문장이 보인 뒤 0 ~ 1200ms (검색 500ms, 그 뒤의 답 400ms)
+    for (const int ms : {0, 20, 100, 300, 480, 520, 700, 1200}) all.emplace_back([gpt, ms, until] {
+        App a(gpt); const auto s = seeker(a, 500); std::atomic<bool> first{false}; a.onPiece = [&](const LivePiece&) { first = true; }; App::Told t;
+        std::thread old([&] { t = a.tell("오늘 날씨 찾아 줘"); }); CHECK(until([&] { return first.load(); })); Sleep(static_cast<DWORD>(ms)); const bool seeking = !s->done; const App::Told u = [&] { App::Told x; std::string shown; x.r = handleInput(a.model(), a.ctx, "새 말이야", {}, [&](const LivePiece& p) { x.shown += p.text; }); return x; }(); old.join();
+        if (!u.r.ok || u.shown != "그래.") { std::printf("FAIL 검색 중의 새 말 %dms: %s\n", ms, u.r.text.c_str()); ++failures; }
+        if (seeking) CHECK(!has(t.r.text, "맑아") && !has(a.voiced(), kOther)); CHECK(s->began == s->done);
+    });
+    for (const int how : {0, 1, 2, 3}) all.emplace_back([gpt, how, until] {  // 중단: 0 검색 중, 1 찾은 것으로 답하는 중, 2 검색 중 진행 줄의 멈춤, 3 검색 중 캐릭터 변경
+        App a(gpt); const auto s = seeker(a, 500); App::Told t; std::thread old([&] { t = a.tell("오늘 날씨 찾아 줘"); });
+        CHECK(until([&] { return how == 1 ? s->done > 0 : s->began > 0; })); Sleep(50); if (how == 2) a.ctx.work()->stop(); else if (how == 3) settleLive(a.ctx); else a.ctx.dub.cancel(); old.join();
+        CHECK(!has(t.r.text, "맑아") && !has(t.shown, "맑아") && !has(a.voiced(), kOther) && !has(debugMarkdown(a.ctx), "오늘은 맑아.") && has(how % 3 ? t.r.first : t.r.text, "찾아볼게.")); size_t asked = 0; for (const auto& b : a.server.sent()) asked += !translating(b); CHECK(asked == (gpt && how == 1 ? 2u : 1u));
+        CHECK(has(t.r.notice, "웹 검색"));  // 이미 한 일은 보인다
+        const App::Told u = a.tell("새 말이야"); CHECK(u.r.ok && u.shown == "그래.");
+    });
+    for (auto& t : all) t.join();
+}
+
+// PR #172 R1-2: 작업이 도는 동안 새 입력이 와도 앞 작업의 결과는 앞 답에 실려 온다. 화면이 쓸 것: added(앱이 뒤에 이은 말), notice, cut(notice 에 든 끊김 안내). 승인 칸은 새 입력이 닫는다
+struct Slow : Desk {
+    bool supports(pc::Action a) const override { return Desk::supports(a) || a == pc::Action::WindowClose; }
+    pc::Done run(pc::Action a, const pc::Target& t) override { ++began; Sleep(250); const pc::Done d = Desk::run(a, t); return fails ? pc::Done{pc::Failure::ExecFailed, "열지 못했어"} : d; }
+    pc::Found find(pc::Action a, const std::string& w) override { if (a == pc::Action::WindowClose) { ++began; Sleep(250); } return Desk::find(a, w); }
+    std::atomic<int> began{0}; bool fails = false;
+};
+static void busy(bool gpt) {
+    for (const int how : {0, 1, 2, 3}) for (const char* next : {"새 말이야", "/help"}) {  // 0 성공, 1 실패, 2 앱이 자기 말로 답하는 부탁, 3 승인 칸
+        App a(gpt); auto d = std::make_shared<Slow>(); d->fails = how == 1; a.ctx.tasks.use(d); auto p = std::make_shared<CommandContext::PlacePc>(); p->inner = [](const std::string&) { return false; }; a.ctx.placePc = p;
+        const std::string line = how == 2 ? "search] 네이버 우산" : how == 3 ? "window.close] 메모장" : "volume.set] 35";
+        a.server.play = [&](const std::string& b) { return translating(b) ? Play{"[normal]" + kOther} : has(b, "새 말이야") ? Play{"그래.\n[ja] [normal]そうね、うん。"} : Play{"응, 해 볼게.\n[ja] [normal]うん、やるわ。\n[task:" + line, 1}; };
+        App::Told t; std::thread old([&] { t = a.tell(how == 2 ? "네이버에서 우산 검색해 줘" : how == 3 ? "창 좀 정리해 줘" : "볼륨 35로 해 줘"); });
+        for (int i = 0; i < 500 && !d->began; ++i) Sleep(10); a.ctx.dub.cancel(); const ChatResult u = a.tell(next).r; old.join();
+        CHECK(u.ok && t.r.ok && t.r.live && t.shown == "응, 해 볼게." && t.r.cut.empty()); CHECK(how == 2 ? t.r.added == "네이버에서 '우산' 검색 화면을 열었어." : t.r.added.empty());
+        CHECK(has(t.r.notice, how == 0 ? "작업 완료" : how == 1 ? "작업 안 함" : how == 2 ? "주소: " : "승인 대기")); CHECK(how != 3 || (!t.r.taskJson.empty() && a.ctx.tasks.expire().empty() && has(debugMarkdown(a.ctx), "승인 칸: 누르지 않음")));
+    }
+}
+
 // SS-09: 더빙이 꺼졌거나 음성 없는 캐릭터에는 일본어 지시를 보내지 않는다. 한국어는 문장마다 보인다
 static void mute(bool gpt) {
     for (int how = 0; how < 3; ++how) {
@@ -357,9 +482,9 @@ static void engines(bool gpt) { App a(gpt); auto other = std::make_shared<OtherS
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    splits(); same(); lines(); inside(); names(); early(); checks(); cut(); tail(); sounds(); fuzz();
+    splits(); same(); lines(); inside(); names(); early(); checks(); inline_(); endings(); cut(); tail(); sounds(); fuzz();
     std::vector<std::thread> all;  // 앱 한 벌마다 서버와 폴더가 따로다. 두 공급자를 나란히 본다
-    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); stopped(gpt); held(gpt); tasks(gpt); mute(gpt); after(gpt); engines(gpt); });
+    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); mute(gpt); after(gpt); engines(gpt); });
     for (auto& t : all) t.join();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("모두 통과\n");
     return failures != 0;

@@ -267,9 +267,32 @@ test("첫 문장이 오면 바로 보이고 읽기 시작하며, 답이 끝나�
 });
 
 test("말하는 도중의 새 입력은 앞 답을 멈추고, 늦게 온 문장은 보이지도 들리지도 않는다(#168)", async () => {
-  const p = page(live([[[30, { say: "첫 답.", dub: 7 }], [250, { say: " 늦은 문장." }], [10, { ok: true, live: true, reply: "첫 답. 늦은 문장.", dub: 7, dubStop: true, notice: "늦은 안내", dubbing: true }]], [[40, { say: "새 답.", dub: 8 }], [20, { ok: true, live: true, reply: "새 답.", dub: 8, dubStop: true, dubbing: true }]]], { parts: 9 }));
+  const p = page(live([[[30, { say: "첫 답.", dub: 7 }], [250, { say: " 늦은 문장." }], [10, { ok: true, live: true, reply: "첫 답. 늦은 문장.", dub: 7, dubStop: true, notice: "답을 여기서 멈췄어.", cut: "답을 여기서 멈췄어.", dubbing: true }]], [[40, { say: "새 답.", dub: 8 }], [20, { ok: true, live: true, reply: "새 답.", dub: 8, dubStop: true, dubbing: true }]]], { parts: 9 }));
   await rest(20); p.send("안녕"); await rest(150); p.send("새 말"); await rest(500);
-  const order = p.order(); assert.match(order, /halt chat/); assert.ok(p.texts().includes("첫 답.") && p.texts().includes("새 답.") && !p.texts().some((t) => t.includes("늦은")), p.texts().join("|"));
+  const order = p.order(); assert.match(order, /halt chat/); assert.ok(p.texts().includes("첫 답.") && p.texts().includes("새 답.") && !p.texts().some((t) => /늦은|멈췄어/.test(t)), p.texts().join("|"));
+});
+
+test("작업이 도는 동안 새 말을 보내도 앞 작업의 결과는 한 번 보이고, 늦은 문장과 끊김 안내는 보이지 않는다(PR #172 R1-2)", async () => {
+  const say = { say: "응, 해 볼게.", dub: 1 }, late = { say: " 늦은 문장." }, end = (more) => ({ ok: true, live: true, dubbing: true, dub: 1, reply: "응, 해 볼게. 늦은 문장.", ...more });
+  const count = (p, w) => p.texts().filter((t) => t.includes(w)).length;
+  for (const [more, seen, unseen] of [
+    [{ notice: "작업 완료: 앱 실행 · 메모장" }, ["작업 완료: 앱 실행 · 메모장"], []],
+    [{ notice: "작업 안 함(실행 실패): 앱 실행 · 메모장\n열지 못했어" }, ["작업 안 함(실행 실패)"], []],
+    [{ reply: "응, 해 볼게.\n검색 화면을 열었어.", added: "검색 화면을 열었어.", notice: "주소: https://a.example.com/" }, ["검색 화면을 열었어.", "주소: https://a.example.com/"], []],
+    [{ notice: "승인 대기: 창 닫기", task: { id: 7, action: "창 닫기", why: "", choices: ["메모장"] } }, ["승인 대기: 창 닫기", "승인 칸은 닫혔어"], ["승인이 필요해", "실행: 메모장"]],
+    [{ notice: "기억했어: 차\n답을 여기서 멈췄어.", cut: "답을 여기서 멈췄어." }, ["기억했어: 차"], ["답을 여기서 멈췄어."]],
+    [{ notice: "답을 여기서 멈췄어.", cut: "답을 여기서 멈췄어." }, [], ["답을 여기서 멈췄어."]],
+  ]) {
+    const p = page(live([[[20, say], [100, late], [60, end(more)]], [[140, { say: "그래.", dub: 2 }], [10, { ok: true, live: true, dubbing: true, dub: 2, reply: "그래." }]]]));
+    await rest(20); p.send("해 줘"); await rest(60); p.send("새 말"); await rest(400);
+    for (const w of seen) assert.strictEqual(count(p, w), 1, w + " / " + p.texts().join(" | "));
+    for (const w of [...unseen, "늦은 문장"]) assert.strictEqual(count(p, w), 0, w + " / " + p.texts().join(" | "));
+    assert.strictEqual(count(p, "그래."), 1);
+  }
+  {  // 새 말이 없으면 지금처럼: 끊김 안내와 승인 칸이 보인다
+    const p = page(live([[[20, say], [40, end({ reply: "응, 해 볼게.", notice: "답을 여기서 멈췄어.", cut: "답을 여기서 멈췄어.", task: { id: 7, action: "창 닫기", why: "", choices: ["메모장"], seconds: 1 } })]]]));  // seconds: 시험이 승인 칸의 2분을 기다리지 않게
+    await rest(20); p.send("해 줘"); await rest(150); assert.strictEqual(count(p, "답을 여기서 멈췄어."), 1); assert.strictEqual(count(p, "실행: 메모장"), 1); assert.strictEqual(count(p, "승인 칸은 닫혔어"), 0);
+  }
 });
 
 test("답이 오는 중에 연결이 끊기면 보인 문장은 남기고 알린다. 검색을 기다리는 동안에는 입력을 막는다(#168)", async () => {

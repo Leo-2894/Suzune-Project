@@ -11,6 +11,14 @@ function chatLines(j, who) {
   if (j.notice) out.push(["result", "시스템 안내", j.notice]);
   return out;
 }
+// 새 입력으로 멈춘 답의 마지막 줄에서 보일 것: 이미 한 일의 결과뿐이다(PR #172 R1-2). 늦게 온 문장과 끊김 안내는 보이지 않는다
+function lateLines(j, who) {
+  const out = [], notice = (j.notice || "").split("\n").filter((l) => l !== j.cut).join("\n");
+  if (j.added) out.push(["assistant", who, j.added]);
+  if (notice) out.push(["result", "시스템 안내", notice]);
+  if (j.task) out.push(["result", "시스템 안내", "다음 입력이 와서 이 승인 칸은 닫혔어. 하지 않았으니 필요하면 다시 부탁해 줘."]);
+  return out;
+}
 // 문장마다 오는 답(Issue #168): 한 줄에 JSON 하나. 문장({say} 또는 {wait})마다 each 를 부르고, 맨 마지막 줄(/api/chat 의 답)을 돌려준다. 그 줄 없이 끊기면 던진다
 async function readLive(body, each) {
   const reader = body.getReader(), text = new TextDecoder();
@@ -115,7 +123,7 @@ function voicePlayer(make, wakeMs = 250) {
   };
   return { open, hush, close, play };
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, readLive, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -140,7 +148,7 @@ typeof document !== "undefined" && (() => {
     send.disabled = busy || n === 0 || n > maxBytes;
   }
 
-  function add(cls, who, text, scene) {
+  function add(cls, who, text, scene, before) {  // before: 이 줄의 앞에 넣는다. 없으면 맨 아래
     const follow = atBottom() || cls === "user";
     const d = document.createElement("div"); d.className = "entry " + cls;
     if (cls.includes("failed")) d.setAttribute("role", "alert");
@@ -158,7 +166,7 @@ typeof document !== "undefined" && (() => {
       box.className = "fold"; sum.textContent = fold.label; body.className = "speech"; body.textContent = fold.body;
       box.append(sum, body); d.appendChild(box);
     }
-    log.appendChild(d);
+    log.insertBefore(d, before || null);
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
     return p;
   }
@@ -1158,6 +1166,7 @@ typeof document !== "undefined" && (() => {
   // shortcut: 브라우저 앱 창(WebView2 런타임이 없을 때)은 화면 타이머로 묻는다. 뒤에 두면 최대 1분 늦을 수 있다. 서버가 화면에 알리는 길이 생기면 바꾼다
   if (!window.chrome?.webview) setInterval(pollTalk, 5000);
 
+  const asked = [];  // 차례마다 사용자의 줄. 늦게 온 결과를 그 답 아래, 다음 말 위에 넣는다
   let chatRun = 0, flowing = false;  // chatRun: 지금 보이는 답을 부탁한 차례. flowing: 답이 문장마다 오는 중이다
   async function submit(fixed, voice) {
     const text = typeof fixed === "string" ? fixed : input.value.replace(/\s+$/, "");  // 앞 공백은 남긴다: 앞이 공백이면 "/" 명령이 아니다
@@ -1167,7 +1176,7 @@ typeof document !== "undefined" && (() => {
     if (choosing && talk) return openCharacters();  // 고르기 전에는 보내지 않는다(서버도 막는다). 입력은 남긴다
     if (typeof fixed !== "string") input.value = "";  // 단추로 보낸 명령은 입력창을 건드리지 않는다
     const run = ++chatRun, cutting = flowing; flowing = false;  // 문장마다 오던 앞 답은 여기서 멈춘다. 늦게 온 문장은 보이지 않는다
-    showError(""); hideTask(); add("user", "YOU", text); setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
+    showError(""); hideTask(); add("user", "YOU", text); asked[run] = log.lastElementChild; setBusy(true);  // 새 입력은 승인 대기를 끝낸다(서버도 만료한다)
     if (talk || cutting) stopDub();  // 새 말은 답을 기다리지 않고 바로 멈춘다. 명령은 서버의 dubStop 을 따른다
     awaiting = talk && dubbing; if (awaiting) wake();
     const sent = performance.now();
@@ -1184,7 +1193,8 @@ typeof document !== "undefined" && (() => {
     try {
       if (cutting) await post("/api/dub/stop", "").catch(() => {});
       const j = await post("/api/chat", text, { "X-Suzune-Live": "1", ...(voice ? { "X-Suzune-Voice": Math.max(0, voice.recordMs | 0) + "," + Math.max(0, voice.transcribeMs | 0) } : {}) }, piece);
-      if (run !== chatRun || restarting) return;
+      if (restarting) return;
+      if (run !== chatRun) { for (const [cls, who, said] of lateLines(j, name || "응답")) add(cls, who, said, "", asked[run + 1]); return; }
       mic = !!j.mic;
       if (j.ok) dubbing = !!j.dubbing;  // 실패한 답에는 이 값이 없다
       if (j.dubStop && !(dub && j.dub === dub)) stopDub();  // 기다리던 출력은 둔다. 이 답을 그 위에서 읽는다

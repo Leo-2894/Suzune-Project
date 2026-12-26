@@ -55,7 +55,7 @@ public:
     // whole: 답이 끝까지 왔다. 아니면(끊김, 길이 한도) 온전한 문장까지만 쓰고 작업·기억·알림은 버린다
     void finish(bool whole) override {
         if (!tripped) {
-            if (ja_) { settle(); if (ja_ && whole) endJapanese(); else if (ja_ && !mute_) push(pieces_.stop()); }  // settle 이 한국어로 돌아오면 남은 글은 unit_ 에 있다
+            if (ja_) { settle(); if (ja_ && whole) endJapanese(); else if (ja_ && !mute_) { std::string held = clean_.feed(mixed_.finish()); held += clean_.finish(); held = address_.feed(held); push(pieces_.stop(held + address_.cut())); } }  // settle 이 한국어로 돌아오면 남은 글은 unit_ 에 있다
             if (!tripped && !ja_ && (whole || (!fence_ && !table_ && ended(unit_.substr(line_))))) take();
         }
         endBlock();
@@ -67,6 +67,7 @@ public:
     const char* tripped = nullptr;        // 걸린 점검의 이름. 걸린 문장부터는 보이지도 말하지도 않는다
     bool flagged = false;                 // 걸린 것이 답 점검(answercheck)인가. 아니면 망가진 답이다
     ChatResult lines{false, ""};          // 답이 끝까지 왔을 때만: 앱의 줄을 뗀 것. 화면과 맥락에는 lines.text 가 아니라 shown 을 쓴다
+    std::string omitted;                  // 화면에서 뺀 일본어: 감정 표시가 없어 더빙인지 답의 글인지 알 수 없는 것
     std::vector<Block> blocks{Block{}};
     size_t from = npos;                   // 이 덩어리부터는 온 일본어로 말하지 못한다(빠짐, 차례가 틀림, 읽을 수 없음)
     // 따로 번역할 남은 한국어. 점검에 걸려 멈춘 답은 번역하지 않는다
@@ -175,7 +176,8 @@ private:
         if (shown.empty()) sep.clear();
         if (raw_.empty() && rules_.scened && opens(body, "[scene:")) { raw_ = scene_ = body; return; }
         ChatResult u{true, clean(body)}; splitMemory(u);
-        if (rules_.voiced && !foreign_ && !opens(body, "```") && dubtext::hasKana(u.text) && !dubtext::hasHangul(u.text)) {  // 표시 없이 온 일본어. 바로 앞의 앱 줄도 일본어 안의 것이었다
+        if (rules_.voiced && !foreign_ && !opens(body, "```") && dubtext::hasKana(u.text) && !dubtext::hasHangul(u.text) && dubbed(body, u.text)) {  // 표시 없이 온 일본어. 바로 앞의 앱 줄도 일본어 안의 것이었다
+            if (u.text == body) omitted += (omitted.empty() ? "" : "\n") + u.text;  // 감정 표시가 없으면 더빙인지 답의 글인지 알 수 없다. 말없이 버리지 않는다(PR #172 R1-3)
             if (loose_ != npos) { raw_.resize(loose_); loose_ = npos; }
             return;
         }
@@ -192,10 +194,26 @@ private:
         }
         const std::string next = shown + sep + text, all = head() + next;
         if (all.size() > kMaxReplyBytes) { full_ = true; from = (std::min)(from, blocks.size() - 1); return; }  // 화면의 길이 상한. 보이지 않은 글은 말하지도 않는다
-        if (const char* why = answercheck::violation(all, rules_.check)) { tripped = why; flagged = true; return; }
-        if (rules_.voiced) if (const char* why = dubtext::broken(next, rules_.said, true)) { tripped = why; return; }
+        answercheck::Context check = rules_.check; if (!shown.empty()) check.expectKorean = false;  // 첫 문장이 나간 뒤에는 언어 점검으로 자르지 않는다(Issue #168 결정 8086557674). 다른 점검은 그대로 본다
+        if (const char* why = answercheck::violation(all, check)) { tripped = why; flagged = true; return; }
+        if (rules_.voiced) if (const char* why = dubtext::broken(next, rules_.said, true, true)) { tripped = why; return; }
         shown = next; Block& block = blocks.back(); block.korean += (block.korean.empty() ? "" : sep) + text;
         if (onShow) onShow(sep + text);
+    }
+
+    // 한국어 자리에 온 일본어가 `[ja]`를 빠뜨린 더빙인가: 감정 표시가 붙었거나, 일본어 부호로 끝난 문장이다. 목록, 표, 부호 없는 낱말은 답의 글이다
+    // shortcut: 일본어 부호로 끝난 예문은 답의 글이어도 화면에서 빠지고 omitted 에만 남는다. 예문을 청하는 일이 잦아지면 뒤에 오는 일본어와 견준다
+    static bool dubbed(const std::string& body, const std::string& text) {
+        if (text != body) return true;
+        if (structured(body)) return false;
+        for (const char* w : {"。", "！", "？", "…"}) { const size_t n = std::strlen(w); if (body.size() >= n && body.compare(body.size() - n, n, w) == 0) return true; }
+        return false;
+    }
+
+    static bool rowed(const std::string& s) {  // 마지막 줄이 표의 줄인가. 줄 앞의 감정 표시는 뺀다
+        const std::string t = trimmed(s); const size_t nl = t.rfind('\n'); std::string line = t.substr(nl == npos ? 0 : nl + 1);
+        if (line[0] == '[') if (const size_t e = line.find(']'); e != npos) line = trimmed(line.substr(e + 1));
+        return line[0] == '|';
     }
 
     // ---- 덩어리 ----
@@ -254,7 +272,7 @@ private:
     // 정하지 못한 줄이 끝났다(답이 끝나거나 끊긴 때도). 가나 없이 한글로 시작한 줄은 `[ko]`를 빠뜨린 한국어다. `[ja]` 바로 뒤이거나 방금 쓴 한국어를 되풀이한 것이면 잘못 쓴 일본어다
     void settle() {
         bracket_ = false; if (skip_) { skip_ = false; hold_.clear(); return; }
-        if (const std::string row = trimmed(hold_); undecided_ && row[0] == '|' && (dubtext::hasHangul(row) || (!dubtext::hasKana(row) && !dubtext::hasHan(row)))) { std::string line; line.swap(hold_); toKorean(line); return; }  // 일본어로 또 쓴 표는 음성에서 뺀다(Unmark)
+        if (const std::string row = trimmed(hold_); undecided_ && row[0] == '|' && (dubtext::hasHangul(row) || (!dubtext::hasKana(row) && !dubtext::hasHan(row) && !rowed(blocks.back().japanese)) || (shown[0] != '|' && !has(shown, "\n|")))) { std::string line; line.swap(hold_); toKorean(line); return; }  // 보인 표를 일본어로 또 쓴 것은 음성에서 뺀다(Unmark). 보인 표가 없으면 답의 표다
         if (hangul_ && !dubtext::hasKana(hold_) && !(near_ && trimmed(blocks.back().japanese).empty()) && trimmed(hold_) != blocks.back().korean) { std::string line; line.swap(hold_); toKorean(line); return; }
         sink();
     }

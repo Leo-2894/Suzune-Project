@@ -706,6 +706,8 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (!res.scene.empty()) dub += "\"scene\":\"" + jsonEscape(res.scene) + "\",";
                 if (!res.emotion.empty()) dub += "\"emotion\":\"" + res.emotion + "\",";  // 정해진 영어 이름뿐이다
                 if (!res.notice.empty()) dub += "\"notice\":\"" + jsonEscape(res.notice) + "\",";
+                if (!res.cut.empty()) dub += "\"cut\":\"" + jsonEscape(res.cut) + "\",";  // notice 에 든 끊김 안내와 같은 글. 새 말로 멈춘 답에서는 화면이 뺀다(PR #172 R1-2)
+                if (!res.added.empty()) dub += "\"added\":\"" + jsonEscape(res.added) + "\",";  // 보인 답 뒤에 앱이 이은 말
                 if (res.live) dub += "\"live\":true,";  // 첫 답(first 가 있으면 그것, 없으면 reply)의 앞부분을 이미 보냈다
                 if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)

@@ -435,7 +435,7 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 }
 
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
-inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done);
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done, unsigned own = 0);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
@@ -626,6 +626,10 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (r.ok && r.text.empty() && r.taskName.empty() && r.remind.empty() && r.notice.empty()) r.notice = "새로 저장한 기억은 없어.";  // 기억 줄만 온 답
             if (!r.remind.empty() && pc::actionOf(r.taskName) == pc::Action::RemindAdd) r.taskName.clear();  // 같은 알림을 두 줄로 쓴 답
             std::string log;  // /debug 에 남길 작업 결과 줄. 맥락에는 실제 결과만 남긴다(경로·목록 없음)
+            if (!r.omitted.empty()) {
+                r.notice += (r.notice.empty() ? "" : "\n") + std::string("답에 일본어가 표시 없이 섞여 와서 화면에서는 뺐어. /debug에서 볼 수 있어.");
+                log = "화면에서 뺀 일본어: " + r.omitted;
+            }
             auto keep = [&](const pc::Task& t) {
                 const bool song = pc::shownOnly(t.action) && t.status == pc::Status::Succeeded;
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t) + (song && !t.material.empty() ? "\n" + t.material : "");
@@ -641,6 +645,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                     r.notice += (r.notice.empty() ? "" : "\n") + s->notice; log = s->notice;
                     noteResult(provider, ctx, s->text);
                 } else {
+                    if (live && pc::actionOf(r.taskName) == pc::Action::Search) live({{}, {}, {}, 0, true});  // 찾기 전에 알린다. 화면은 답이 올 때까지 입력을 막는다(PR #172 R1-1)
                     const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on, false, false, {}, ctx.info.persona);
                     keep(t);
                     if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
@@ -660,16 +665,24 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             Turn turn{sent, r.ok, r.text, r.meta, r.meta.time};  // /debug 에는 지문을 나누기 전의 모델 원문
             turn.voice = voice; turn.notice = log;
             sealed.tail = r.live ? r.text.substr(told.size()) : std::string();
+            if (const size_t a = sealed.tail.find_first_not_of(" \n"); a != std::string::npos) r.added = sealed.tail.substr(a);
             if (r.ok && r.scened) cleanScene(r);
             if (dub) r.dub = dub;  // 첫 문장부터 이미 읽고 있다. 앱이 이은 문장은 그 뒤에 읽는다
             else if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);  // 대사만 번역한다. 시스템 안내·실패 문구는 번역하지 않는다
             turn.dub = r.dub;
             { std::lock_guard<std::mutex> lk(ctx.mu); r.turn = keepTurn(ctx, std::move(turn), r); }
             letGo(ctx, r, r.turn);
+            if (live && !r.taskJson.empty() && ctx.work() != job) expireWaiting(provider, ctx);  // 이 일을 하는 동안 다른 입력이 왔다. 그 입력은 이 승인 칸이 생기기 전에 만료를 지나갔다(PR #172 R1-2)
         }
         if (searched.id) {  // 화면에는 처음 답("찾아볼게", 대사만)을 먼저, 검색 결과로 한 답을 그 아래에 보인다(#126 범위 0-2). 음성은 뒤의 답만 읽는다
-            if (live) { talking.unlock(); live({{}, {}, {}, 0, true}); }
-            ChatResult w = materialReply(provider, ctx, searched);
+            const unsigned own = ctx.dub.cancel(live ? ticket : 0);
+            if (!own) {  // 찾는 동안 멈췄거나 새 말이 왔다. 찾은 일은 남기고, 그것으로 답하지 않는다
+                noteResult(provider, ctx, "사용자가 멈춰서 찾은 것으로 답하지 않았어.");
+                r.cut = kStoppedAnswer; r.notice += "\n" + r.cut;
+                return stopped(r);
+            }
+            if (live) talking.unlock();
+            ChatResult w = materialReply(provider, ctx, searched, live ? own : 0);
             if (!w.ok) noteResult(provider, ctx, kNoAnswer);
             w.first = r.text; w.live = r.live;
             w.notice = r.notice + (w.notice.empty() ? "" : "\n" + w.notice);
@@ -1071,7 +1084,8 @@ inline std::string translateAsk(const std::string& input, const std::string& mat
     return std::string("\n(앱 안내: 복사해 둔 글을 ") + (letters && hangul * 2 > letters ? "영어" : "한국어") + "로 번역해 줘.)";
 }
 
-inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read) {
+// own: 부른 쪽이 받아 둔 더빙 번호(문장마다 보이던 답에 이어 하는 답). 기다리는 동안 그 번호가 취소되면(중단, 새 입력) 온 답을 버린다
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read, unsigned own) {
     const bool web = read.action == pc::Action::Search, clipped = pc::clipAction(read.action);
     const std::string material = web ? read.material : maskNumbers(read.material);  // §5: 화면·클립보드 자료의 카드·계좌 번호 모양 숫자는 보내기 전에 가린다
     const std::string ask = read.input + (read.action == pc::Action::ClipTranslate ? translateAsk(read.input, read.material) : std::string());
@@ -1081,7 +1095,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
         ++ctx.waiting;
     }
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
-    const unsigned ticket = ctx.dub.cancel();
+    const unsigned ticket = own ? own : ctx.dub.cancel();
     ChatResult r;
     std::string log;  // 이 답이 낸 제안의 결과 줄
     const std::shared_ptr<frame::Job> job = ctx.work();
@@ -1089,9 +1103,9 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     job->show("읽은 것으로 답하는 중이야");
     try { r = web ? provider.replyWeb(ask, material) : provider.replyScreen(ask, material); }
     catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
-    if (r.ok && job->stopped()) {  // 기다리는 동안 멈춤을 눌렀다: 온 답을 버린다. 공급자 맥락에는 이미 들어가 있어 보이지 않았다고 적는다
+    if (r.ok && (job->stopped() || (own && !ctx.dub.holds(own)))) {  // 기다리는 동안 멈춤을 눌렀다: 온 답을 버린다. 공급자 맥락에는 이미 들어가 있어 보이지 않았다고 적는다
         provider.noteContext("사용자가 멈춰서 이 답은 보여 주지 않았어.");
-        r = {false, job->over()};
+        r = {false, job->stopped() ? job->over() : kStoppedAnswer};
     }
     r.mem.clear(); r.memNo = 0; r.remind.clear();  // 자료가 든 답의 알림 줄은 쓰지 않는다(숨은 지시가 알림을 만들지 못한다)
     // 방금 끝낸 것과 같은 동작(검색 뒤 검색, 읽기 뒤 읽기)은 원래 부탁을 다시 본 모델이 되풀이한 것이라 버린다(PR #125 R1-1)

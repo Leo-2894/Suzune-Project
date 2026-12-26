@@ -153,7 +153,7 @@ private:
         }
         void cut() {  // 끊겼다: 온전한 문장까지만
             if (dropped) return;
-            if (live) { if (!live->stopped()) live->finish(false); } else if (split.marked) push(pieces_.stop());
+            if (live) { if (!live->stopped()) live->finish(false); } else if (split.marked) push(pieces_.stop(address_.feed(clean_.finish()) + address_.cut()));
         }
         void add(const std::string& delta) {
             if (live) { live->feed(delta); return; }

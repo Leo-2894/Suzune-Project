@@ -44,15 +44,19 @@ public:
     bool ready() const { return on && synth && synth->unavailable().empty(); }  // 지금 답을 읽을 수 있는가
     void warm() { if (ready()) synth->warm(); }  // 꺼짐·런타임 없음에서는 켜지 않는다
 
-    unsigned cancel() {
+    // only 를 주면 그 번호가 아직 살아 있을 때만 새 번호를 준다. 그 사이에 취소됐으면 아무것도 건드리지 않고 0 이다
+    unsigned cancel(unsigned only = 0) {
         std::shared_ptr<onecall::Voice> old, live;  // 끊기를 기다리는 일은 잠금 밖에서 한다
         std::lock_guard<std::mutex> lk(m_);
+        if (only && only != current_) return 0;
         old.swap(voice_); if (old) old->halt();
         if ((live = live_.lock())) live->halt();  // 문장마다 받던 답은 화면의 글도 거기서 멈춘다
         live_.reset();
         korean_.clear(); parts_.clear(); again_ = nullptr; next_ = base_ = 0;
         return ++current_;
     }
+
+    bool holds(unsigned ticket) { std::lock_guard<std::mutex> lk(m_); return ticket == current_; }  // 그 사이에 새 입력이나 중단이 없었는가
 
     // 성공한 모델 답변의 더빙을 예약한다. ticket 은 그 입력에서 부른 cancel() 값이라, 그 사이에 취소됐으면 예약하지 않는다.
     // voice 는 답과 한 호출로 온 일본어다. 그것이 옮긴 대사가 korean(화면에 보일 대사)과 다르면 쓰지 않는다. fixed 는 앱의 고정 문장에 붙은 일본어다.

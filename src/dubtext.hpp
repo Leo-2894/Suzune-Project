@@ -266,6 +266,7 @@ public:
         return out;
     }
     std::string finish() { std::string out; flush(out); return out; }
+    std::string cut() { const std::string out = finish(); return out.find(kAddressWord) == npos ? out : std::string(); }  // 끊긴 글에서 쥐고 있던 것. 주소 끝의 `?`는 문장의 끝인지 주소의 가운데인지 알 수 없어 버린다
 private:
     static constexpr size_t npos = std::string::npos;
     static bool alnum(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
@@ -335,13 +336,14 @@ public:
         if (last) { release(out); for (auto& p : tagged(rest_)) out.push_back(std::move(p)); rest_.clear(); }
         return out;
     }
-    // 글이 중간에 끊겼다: 남은 것 가운데 온전한 문장까지만 내보내고 토막은 버린다
-    std::vector<Part> stop() {
-        std::vector<Part> out; release(out);  // 먼저: 짧은 앞 문장이 rest_ 에 함께 남아 있을 수 있다
-        size_t end = 0; Letters all; std::string seen; all.feed(rest_, [&](const std::string& ch) { seen += ch; if (ender(ch)) end = seen.size(); });
-        for (auto& p : tagged(rest_.substr(0, end))) out.push_back(std::move(p)); rest_.clear(); return out;
+    // 글이 중간에 끊겼다: 남은 것 가운데 온전한 문장까지만 내보내고 토막은 버린다. held: 앞의 거름(주소, 한글, 꾸밈)이 쥐고 있던 글. 그 안에 문장의 끝이 있을 수 있다
+    std::vector<Part> stop(const std::string& held = {}) {
+        std::vector<Part> out; if (const size_t n = whole(held)) out = feed(held.substr(0, n));
+        release(out);  // 먼저: 짧은 앞 문장이 rest_ 에 함께 남아 있을 수 있다
+        for (auto& p : tagged(rest_.substr(0, whole(rest_)))) out.push_back(std::move(p)); rest_.clear(); return out;
     }
 private:
+    static size_t whole(const std::string& s) { size_t end = 0; Letters all; std::string seen; all.feed(s, [&](const std::string& ch) { seen += ch; if (ender(ch)) end = seen.size(); }); return end; }  // 온전한 문장까지의 길이
     std::vector<Part> tagged(const std::string& s) const { return dubtext::tagged(led(s)); }
     std::string led(const std::string& s) const { return "[" + emotion_ + "]" + s; }
     static bool ender(const std::string& ch) { for (const char* e : {"!", "?", "\n", "。", "！", "？", "…"}) if (ch == e) return true; return false; }
@@ -434,9 +436,9 @@ inline bool speakable(const std::string& text) {
 }
 
 // 망가진 답인가(메모 같은 글이 답으로 온 것). 까닭을 돌려주고, 멀쩡하면 nullptr. dialogue 는 앱의 줄을 뗀 대사, said 는 이번 말과 바로 앞의 사용자 말이다.
-// 다른 언어, 코드, 영어 글에 대해 물은 말의 답은 보지 않는다.
+// 다른 언어, 코드, 영어 글에 대해 물은 말의 답은 보지 않는다. sorted: 한국어 자리의 일본어를 이미 가렸다(sentences.hpp). 남은 일본어 줄은 답의 글이다
 // shortcut: 낱말로만 본다. 앱의 말이 들지 않은 한글 메모는 놓친다. 놓치는 답이 재기에서 보이면 규칙을 넓힌다
-inline const char* broken(const std::string& dialogue, const std::string& said, bool marked) {
+inline const char* broken(const std::string& dialogue, const std::string& said, bool marked, bool sorted = false) {
     const std::string asked = lower(said);
     if (answercheck::asksOtherLanguage(said) || hasKana(said) || latinWords(said).size() >= 3) return nullptr;
     for (const char* w : {"코드", "스크립트", "명령어", "함수", "파이썬", "자바", "일본", "외국", "python", "html", "css", "sql", "json", "c++"}) if (asked.find(w) != std::string::npos) return nullptr;
@@ -446,7 +448,7 @@ inline const char* broken(const std::string& dialogue, const std::string& said, 
         const std::string line = dialogue.substr(at, next - at); at = next;
         if (line.find("```") != std::string::npos) { fenced = !fenced; continue; }
         if (fenced) continue;
-        if (hasKana(line) && !hasHangul(line)) return "일본어 줄이 답에 섞임";
+        if (!sorted && hasKana(line) && !hasHangul(line)) return "일본어 줄이 답에 섞임";
         prose += line;
     }
     for (const char* w : {"작업 줄", "지문 줄", "알림 줄", "기억 줄", "한국어 부분", "일본어 부분"}) if (prose.find(w) != std::string::npos && said.find(w) == std::string::npos) return "지시에 대한 메모";
