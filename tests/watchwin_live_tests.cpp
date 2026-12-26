@@ -4,14 +4,16 @@
 #include "../src/watchwin.hpp"
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { ++failures; std::printf("FAILED %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
-constexpr UINT kBlink = WM_APP + 1, kAllow = WM_APP + 2;
+constexpr UINT kBlink = WM_APP + 1, kAllow = WM_APP + 2, kLock = WM_APP + 3;
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == kBlink) { FLASHWINFO f{sizeof f, h, FLASHW_ALL, 2, 60}; FlashWindowEx(&f); return 0; }
     if (m == kAllow) return AllowSetForegroundWindow(ASFW_ANY);  // 앞에 선 창이 시험 프로그램에 앞으로 가져올 권한을 넘긴다
+    if (m == kLock) return LockSetForegroundWindow(LSFW_LOCK);  // 앞에 선 창이 다른 프로그램의 앞으로 가져오기를 막는다
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(h, m, w, l);
 }
@@ -58,6 +60,12 @@ int main(int argc, char** argv) {
         CHECK(SendMessageW(chat.h, kAllow, 0, 0) != 0);  // 실제 앱에서는 스즈네 창이 앞에 있어 권한이 있다
         CHECK(eyes.focus(of(app)) && GetForegroundWindow() == app.h); Sleep(500); if (!names().empty()) std::printf("  남은 앱: %s\n", names().c_str()); CHECK(names().empty());  // 보이는 창
         ShowWindowAsync(chat.h, SW_MINIMIZE); Sleep(500); CHECK(eyes.focus(one) && GetForegroundWindow() == chat.h); Sleep(500);
+        {   // 막힌 앞으로 가져오기: Windows 가 그 앱을 깜빡이게 한다. 스즈네 때문에 생긴 깜빡임이라 새 알림이 아니다
+            std::mutex mu; std::vector<ULONGLONG> at; const HWND want = app.h; flash::Signal raw; CHECK(raw.start([&](HWND h) { if (h == want) { std::lock_guard<std::mutex> lk(mu); at.push_back(GetTickCount64()); } }));
+            const ULONGLONG t0 = GetTickCount64(); const LRESULT locked = SendMessageW(chat.h, kLock, 0, 0); const bool moved = eyes.focus(of(app)); const ULONGLONG t1 = GetTickCount64() - t0; Sleep(8000); raw.stop();
+            std::printf("  막힘 재기: 잠금 %d, 가져옴 %d(%llums), 신호 %zu개:", static_cast<int>(locked), moved ? 1 : 0, t1, at.size()); for (const ULONGLONG t : at) std::printf(" %llu", t - t0); std::printf(", 새 알림 '%s'\n", names().c_str());
+            CHECK(!moved && !at.empty() && names().empty());
+        }
         // 숨은 창(트레이)과 닫힌 창: 다른 창을 가져오지 않고, 시작 메뉴에 없는 앱은 켜지 않는다
         const watching::App two = of(app); ShowWindowAsync(app.h, SW_HIDE); Sleep(500); CHECK(!eyes.focus(two) && GetForegroundWindow() == chat.h && !eyes.launch(two));
         chat.close(); app.close(); Sleep(300); CHECK(!eyes.focus(one) && !eyes.focus(two) && !eyes.launch(two));
