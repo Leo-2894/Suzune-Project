@@ -30,7 +30,7 @@ struct Base : pc::Executor {  // 앱 시작·창·읽기·검색
     }
     void add(const std::string& n) { if (find(pc::Action::Launch, n).fail == pc::Failure::None) return;  // "크롬"과 "Google Chrome"처럼 같은 앱을 둘로 넣으면 후보 여럿으로 묻는다
         apps.push_back({n, pcwin::wide("dry:" + n), L"", true}); }
-    bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }
+    bool supports(pc::Action a) const override { return a != pc::Action::Unknown && !pc::newAction(a); }  // 설치된 앱의 소리·재생은 appctl 이 더한다
     pc::Found find(pc::Action a, const std::string& w) override {
         if (a == pc::Action::Launch) return pcwin::launchTargets(w, apps, [](const std::wstring&) { return false; });
         return {pc::Failure::None, "", {{w, "dry:" + w, "", 0, 0}}};
@@ -49,14 +49,15 @@ struct Desk : pc::Executor {
     std::wstring dir;
     bool fail = false;  // 다음 실행들을 실패로 끝낸다(앞 대화의 "실패")
 
+    // pcBase: 앱·소리·재생을 맡을 다른 가짜(appeval.hpp). 없으면 전처럼 메모리 속 장치다
     // work 는 비어 있는 시험 폴더다. 그 안에 허용 폴더 이름의 폴더를 만든다
-    Desk(CommandContext& ctx, ChatProvider& provider, const std::filesystem::path& work) : dir(work.wstring()) {
+    Desk(CommandContext& ctx, ChatProvider& provider, const std::filesystem::path& work, std::shared_ptr<pc::Executor> pcBase = nullptr) : dir(work.wstring()) {
         std::vector<files::Root> roots;
         for (const auto& names : {std::vector<std::wstring>{L"바탕화면", L"바탕 화면", L"desktop"}, {L"문서", L"내 문서", L"documents"}, {L"다운로드", L"downloads"}, {L"사진", L"pictures"}, {L"음악", L"music"}, {L"동영상", L"비디오", L"videos"}}) {
             std::error_code ec; std::filesystem::create_directories(work / names[0], ec);
             roots.push_back({names, (work / names[0]).wstring()});
         }
-        fx = std::make_shared<files::FileExecutor>(std::make_shared<sysctl::SysExecutor>(base, std::make_shared<Dev>()), roots, std::vector<std::wstring>{});
+        fx = std::make_shared<files::FileExecutor>(pcBase ? pcBase : std::make_shared<sysctl::SysExecutor>(base, std::make_shared<Dev>()), roots, std::vector<std::wstring>{});
         fx->open = [](const std::wstring&, const std::wstring&) { return true; };
         fx->browser = [](const std::wstring& exe) { return L"dry:" + exe; };
         top = alarmExecutor(ctx, fx, provider);

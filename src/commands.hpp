@@ -1028,7 +1028,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
             w.erase(w.find('@'), 2);
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
-        if (pc::dotOrigin(a, w, body, earlier) == pc::Origin::Model) ask = true;
+        if (!ctx.tasks.asked(a, w, body, earlier)) ask = true;
         if (googleKind(steps[i], body).split) ask = unsure = true;  // 뜻이 갈리는 구글 검색(#155 라운드 6)
     }
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.plan = run; }
@@ -1498,13 +1498,16 @@ inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const st
 inline std::string waitStep(CommandContext& ctx, const dot::Step& s, const std::string& file, const std::string& said) {
     std::string a = s.action, w = s.words;
     if (w == waits::kWaited) w = a == "open.folder" ? file.substr(0, file.find_last_of('\\')) : file;
-    if (a == "media.pause") {  // 재생 중일 때만 재생/멈춤을 누른다
+    const bool perApp = ctx.tasks.supports(pc::Action::MediaPause);  // 멈춤만 하는 동작이 있으면 그대로 쓴다
+    if (a == "media.pause" && !perApp) {  // 재생 중일 때만 재생/멈춤을 누른다
         const pc::Task n = ctx.tasks.propose("media.now", "", said, false, false, true, true);
         if (n.status != pc::Status::Succeeded) return "✗ 재생 멈춤 — " + n.why;
         if (n.why.rfind("재생 중", 0) != 0) return "✓ 재생 멈춤 — 이미 멈춰 있었어.";
         a = "media.toggle";
     }
-    const pc::Task t = ctx.tasks.propose(a, w, said, false, false, true, true);
+    std::string part = said;  // "디스코드 꺼지면 노래 멈춰": 소리와 재생의 앱은 때를 말한 토막 뒤에서만 찾는다
+    if (const pc::Action act = pc::actionOf(a); perApp && (pc::soundAction(act) || pc::playAction(act))) part = pc::pastWhen(said);
+    const pc::Task t = ctx.tasks.propose(a, w, part, false, false, true, true);
     if (t.status == pc::Status::Pending) { ctx.tasks.cancel(t.id); return "✗ " + std::string(pc::actionName(t.action)) + " — 확인이 필요해져서 하지 않았어."; }
     return pc::resultText(t);
 }

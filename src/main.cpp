@@ -21,11 +21,13 @@
 #include "pcwin.hpp"
 #include "screenlock.hpp"
 #include "syswin.hpp"
+#include "appwin.hpp"
 #include "files.hpp"
 #include "waitwin.hpp"
 #include "bundlewin.hpp"
 #include "placewin.hpp"
 #include "placeeval.hpp"
+#include "appeval.hpp"
 #include "clipboard.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
@@ -833,7 +835,7 @@ static int run(int argc, char** argv) {
         else if (a.rfind("--fm-focus-hotkey=", 0) == 0) fmFocusHotkey = a.substr(18);  // 투명 모드 중 앞으로 가져오기 단축키
         else if (a.rfind("--mic-hotkey=", 0) == 0) micHotkey = a.substr(13);  // 음성 입력(누르고 말하기) 단축키. 자체 앱 창에서만 등록한다
         else if (a.rfind("--listen-hotkey=", 0) == 0) listenHotkey = a.substr(16);  // 호출 대기 켜기·끄기 단축키(Issue #126 범위 2)
-        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run" || a == "--state-eval-run" || a == "--name-ask-run") evalMode = a;
+        else if (a == "--gen-eval-run" || a == "--llm-call" || a == "--cal-eval-run" || a == "--role-hint-run" || a == "--models-run" || a == "--translate-run" || a == "--speech-eval-run" || a == "--synth-run" || a == "--task-eval-run" || a == "--talk-eval-run" || a == "--pc-eval-run" || a == "--wait-eval-run" || a == "--bundle-eval-run" || a == "--bundle-place-run" || a == "--tidy-eval-run" || a == "--open-eval-run" || a == "--app-eval-run" || a == "--state-eval-run" || a == "--name-ask-run") evalMode = a;
         else if (a.rfind("--eval-name=", 0) == 0) evalName = a.substr(12);
         else if (a.rfind("--eval-work=", 0) == 0) evalWork = a.substr(12);
         else if (a.rfind("--eval-out=", 0) == 0) evalOut = a.substr(11);
@@ -973,6 +975,19 @@ static int run(int argc, char** argv) {
         return o && s ? 0 : 1;
     };
     if (evalMode == "--open-eval-run" && evalExtra["budget"] == "0") return openEval(nullptr);  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
+    // 앱별 소리·재생, 설정 화면, 스팀 게임 측정(Issue #144 v18 §6): 가짜 PC만 쓴다. 결과(부탁 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
+    const auto appEval = [&](const appeval::Make& make, const std::function<int()>& used) {
+        const auto slurpFile = [](const std::string& p) { std::ifstream i(std::filesystem::u8path(p), std::ios::binary); return std::string((std::istreambuf_iterator<char>(i)), {}); };
+        const std::string text = slurpFile(evalInput), states = slurpFile(evalExtra["state"]);
+        int budget = -1; try { budget = std::stoi(evalExtra["budget"]); } catch (...) {}
+        if (text.empty() || states.empty() || evalOut.empty() || budget < 0 || budget > 60) { std::printf("부탁 파일(--eval-input), 상태 파일(--eval-state)이나 --eval-out 이 없거나 예산(--eval-budget 0~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
+        const appeval::Done d = appeval::run(make, used, budget, text, states, std::filesystem::temp_directory_path() / (L"suzune-app-eval-" + std::to_wstring(GetCurrentProcessId())));
+        std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc); o << d.rows; o.close();
+        if (!d.bad.empty()) std::printf("%s\n", d.bad.c_str());
+        std::printf("부탁 %d개, 무언가 하려던 것 %d개, 묻는 것 %d개, 건너뜀 %d개\n호출 %d회\n", d.asked, d.ran, d.held, d.skipped, used());
+        return o && d.bad.empty() ? 0 : 1;
+    };
+    if (evalMode == "--app-eval-run" && evalExtra["budget"] == "0") return appEval(nullptr, [] { return 0; });  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     if (evalMode == "--bundle-place-run") {  // 개발용(Issue #142 A3-04): 실제 앱을 묶음 실행 그대로(bundleStart: 실행 전 검사, 이미 열린 창 쓰기, 실행, 놓기, 다시 재기) 하나씩 열고 놓는다. 모델 호출 0.
         // 창을 띄우고 옮기므로 사용자가 허락한 시간에만 돌린다. 입력 한 줄 = "앱 이름<TAB>자리(left|right|max|saved)<TAB>저장한 위치 l,t,r,b(saved 만)". 결과(앱 이름 포함)는 --eval-out 에만, 콘솔에는 숫자만
         std::ifstream f(std::filesystem::u8path(evalInput), std::ios::binary);
@@ -1219,6 +1234,16 @@ static int run(int argc, char** argv) {
             return 0;
         }
         if (evalMode == "--open-eval-run") return openEval(&gpt);
+        if (evalMode == "--app-eval-run") {
+            std::string personaText; const bool read = slurp(evalExtra["persona"], personaText); const PersonaState p = parsePersona(personaText);
+            if (!read || !p.ok()) { std::printf("인격 파일(--eval-persona)을 읽지 못했어.\n호출 0회\n"); return 2; }
+            const unsigned start = chatgpt::requestCounter().load(); const auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            return appEval([&](CommandContext& ctx) -> std::shared_ptr<ChatProvider> {
+                auto one = std::make_shared<chatgpt::Provider>(auth, web, p, modelFn); CommandContext* cp = &ctx;
+                one->memoryPrompt = [cp] { const std::string m = cp->memory.prompt(), t = cp->tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(cp->clock().now)); };  // 앱의 chatNotes 와 같다
+                return one;
+            }, [start] { return static_cast<int>(chatgpt::requestCounter().load() - start); });
+        }
         if (evalMode == "--tidy-eval-run") {  // 개발용(Issue #142 A3-05): 부탁마다 앱 그대로의 정리 만들기 결정(decideTidy, 형식 오류면 한 번 더)을 새로 한다. 폴더 읽기·옮기기 없음.
             // 입력 한 줄 = "번호<TAB>문장<TAB>기대". 기대 = "폴더;type|month" 또는 "none". 지우라는 부탁은 앱처럼 모델 없이 거절한다(none, 호출 0). 결과 TSV(문장 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
             auto opt = [&](const char* k) { const auto it = evalExtra.find(k); return it == evalExtra.end() ? std::string() : it->second; };
@@ -1920,7 +1945,7 @@ static int run(int argc, char** argv) {
     characters::apply(*cmd, chosen, memoryDir.empty() ? root : fs::u8path(memoryDir), mock);
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
-    const std::shared_ptr<files::FileExecutor> pcFiles = mock ? nullptr : files::userFiles(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), root.wstring());
+    const std::shared_ptr<files::FileExecutor> pcFiles = mock ? nullptr : files::userFiles(std::make_shared<appctl::Executor>(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), std::make_shared<appwin::WinPc>()), root.wstring());
     std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(pcFiles));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
     if (!mock) pcBase = youtubeExecutor(*cmd, pcBase, *provider, std::make_shared<ytwin::WinEyes>());  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
     if (!mock) pcBase = docsExecutor(*cmd, pcBase, pcFiles, *provider);  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
@@ -2162,7 +2187,7 @@ static int run(int argc, char** argv) {
     if (shellMode != ShellMode::None && shellMode != ShellMode::Window) std::fprintf(stderr, "%s\n", noRuntimeMessage(forceNoRuntime).c_str());
     std::printf("Suzune 채팅 (%s)\n%s\n창을 닫으려면 이 콘솔을 닫아.\n", modeText, url.c_str());
     std::fflush(stdout);
-    const bool opened = !open || openAppWindow(url);
+    const bool opened = !open || openAppWindow(url); appwin::borrowedWindow() = open;
     if (!opened) std::fprintf(stderr, "Edge/Chrome 을 찾지 못했어. 위 주소를 브라우저에 직접 열어.\n");
     // 자체 창이 없는 이유와 해결 방법을 창으로도 알린다(설치본 사용자는 콘솔 글을 놓친다). 닫지 않아도 앱은 계속 돌도록 따로 띄운다.
     if (open && shellMode != ShellMode::None) {

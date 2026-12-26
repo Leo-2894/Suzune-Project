@@ -26,6 +26,7 @@ inline int finalSound(const std::string& w) {
 }
 inline std::string eul(const std::string& w) { return w + (finalSound(w) ? "을" : "를"); }
 inline std::string eun(const std::string& w) { return w + (finalSound(w) ? "은" : "는"); }
+inline std::string i(const std::string& w) { return w + (finalSound(w) ? "이" : "가"); }
 inline std::string ro(const std::string& w) { const int f = finalSound(w); return w + (f && f != 8 ? "으로" : "로"); }
 
 // 사용자가 입력한 말이면 그 말(경로를 입력했으면 마지막 이름만), 아니면 빈 글
@@ -45,7 +46,9 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
     const std::string one = typed(words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
     auto or_ = [](const std::string& s, const char* other) { return s.empty() ? std::string(other) : s; };
     auto kind = [](const std::string& s, const std::string& k) { return s.empty() ? "그 " + k : pc::endsWith(s, k) ? s : s + " " + k; };  // "크롬" → "크롬 창"
-    const std::string win = eul(kind(one, "창")) + " ", level = one.empty() || one.find_first_not_of("0123456789%") != std::string::npos ? std::string() : ro(one) + " ";
+    const pc::AppWords own = pc::soundAction(a) || pc::playAction(a) ? pc::appWords(a, words) : pc::AppWords{};  // 앱 하나를 말했으면 그 이름을 붙인다
+    const std::string who = typed(own.said, input), of = who.empty() ? own.said.empty() ? "" : "그 앱 " : who + " ", media = own.said.empty() ? "" : eul(who.empty() ? "그 앱" : who) + " ";
+    const std::string win = eul(kind(one, "창")) + " ", amount = own.value.empty() ? one : typed(own.value, input), level = amount.empty() || amount.find_first_not_of("0123456789%") != std::string::npos ? std::string() : ro(amount) + " ";
     switch (a) {
         case Action::Launch: return {eul(gt != std::string::npos && !app.empty() ? app : or_(one, app.empty() ? "그 앱" : app.c_str())) + " ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::Focus: return {win + "앞으로 ", "가져왔어", "못 가져왔어", "가져올까?", "가져오는"};
@@ -60,17 +63,22 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::OpenUrl: return {"그 주소를 ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::FindFile: return {eul(kind(one, "파일")) + " ", "찾았어", "못 찾았어", "열까?", "찾는"};
         case Action::FindRecent: return {"최근 파일을 ", "찾았어", "못 찾았어", "열까?", "찾는"};
-        case Action::VolumeSet: return {"볼륨을 " + level, "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
-        case Action::VolumeUp: return {"볼륨을 ", "올렸어", "못 올렸어", "올릴까?", "올리는"};
-        case Action::VolumeDown: return {"볼륨을 ", "내렸어", "못 내렸어", "내릴까?", "내리는"};
-        case Action::Mute: return {"소리를 ", "껐어", "못 껐어", "끌까?", "끄는"};
-        case Action::Unmute: return {"소리를 다시 ", "켰어", "못 켰어", "켤까?", "켜는"};
+        case Action::VolumeSet: return {of + "볼륨을 " + level, "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
+        case Action::VolumeUp: return {of + "볼륨을 ", "올렸어", "못 올렸어", "올릴까?", "올리는"};
+        case Action::VolumeDown: return {of + "볼륨을 ", "내렸어", "못 내렸어", "내릴까?", "내리는"};
+        case Action::Mute: return {of + "소리를 ", "껐어", "못 껐어", "끌까?", "끄는"};
+        case Action::Unmute: return {of + "소리를 다시 ", "켰어", "못 켰어", "켤까?", "켜는"};
         case Action::BrightnessSet: return {"화면 밝기를 " + level, "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
         case Action::BrightnessUp: return {"화면 밝기를 ", "올렸어", "못 올렸어", "올릴까?", "올리는"};
         case Action::BrightnessDown: return {"화면 밝기를 ", "내렸어", "못 내렸어", "내릴까?", "내리는"};
         case Action::MediaToggle: return {"재생 상태를 ", "바꿨어", "못 바꿨어", "바꿀까?", "바꾸는"};
-        case Action::MediaNext: return {"다음 곡으로 ", "넘겼어", "못 넘겼어", "넘길까?", "넘기는"};
-        case Action::MediaPrev: return {"이전 곡으로 ", "돌렸어", "못 돌렸어", "돌릴까?", "돌리는"};
+        case Action::MediaNext: return {media + "다음 곡으로 ", "넘겼어", "못 넘겼어", "넘길까?", "넘기는"};
+        case Action::MediaPrev: return {media + "이전 곡으로 ", "돌렸어", "못 돌렸어", "돌릴까?", "돌리는"};
+        case Action::MediaPlay: return {media + "재생", "했어", " 못 했어", "할까?", "하는"};
+        case Action::MediaPause: return {media.empty() ? "재생을 " : media, "멈췄어", "못 멈췄어", "멈출까?", "멈추는"};
+        case Action::MediaSeek: return {media.empty() ? "재생 자리를 " : (who.empty() ? "그 앱" : who) + "의 재생 자리를 ", "옮겼어", "못 옮겼어", "옮길까?", "옮기는"};
+        case Action::SettingsOpen: return {(one.empty() ? "그" : one) + (pc::endsWith(one, "설정") ? "을 " : " 설정을 "), "열었어", "못 열었어", "열까?", "여는"};
+        case Action::SteamPlay: return {eul(or_(one, "그 게임")) + " ", "켰어", "못 켰어", "켤까?", "켜는"};
         case Action::MediaNow: return {"지금 곡을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::FileCopy: return {eul(or_(one, "그 파일")) + " " + ro(or_(two, "그 폴더")) + " ", "복사했어", "복사하지 못했어", "복사할까?", "복사하는"};
         case Action::FileMove: return {eul(or_(one, "그 파일")) + " " + ro(or_(two, "그 폴더")) + " ", "옮겼어", "못 옮겼어", "옮길까?", "옮기는"};
@@ -128,7 +136,7 @@ inline std::string result(const Task& t, const std::string& words, const std::st
         // 자료에서 온 값(볼륨·밝기·알림의 때)은 말하지 않는다. 안내 줄에만 보인다
         case Status::Succeeded: return t.say.empty() || (t.external && (t.action == Action::VolumeSet || t.action == Action::BrightnessSet || t.action == Action::RemindAdd)) ? f.head + f.done + "." + unasked(t) : t.say;
         case Status::Pending:
-            return f.head + f.ask + (t.choices.size() > 1 ? " 후보가 여럿이라 골라 줘야 해." : "") + (pc::overwrites(t) ? " 같은 이름 파일을 덮어쓰게 돼." : "") + " 아래 단추를 누르면 할게.";
+            return (t.say.empty() ? "" : t.say + " ") + f.head + f.ask + (t.choices.size() > 1 ? " 후보가 여럿이라 골라 줘야 해." : "") + (pc::overwrites(t) ? " 같은 이름 파일을 덮어쓰게 돼." : "") + " 아래 단추를 누르면 할게.";
         case Status::Cancelled: return "알겠어, 취소했어. " + eun(title(t)) + " 하지 않았어.";
         case Status::Expired: return "승인을 받지 못해서 " + eun(title(t)) + " 하지 않았어.";
         default: return t.say.empty() ? f.head + f.cannot + "." + reason(whyOf(t)) : t.say;  // 어디까지 했는지 실행기가 확인해 쓴 문장
@@ -199,6 +207,24 @@ inline constexpr Spoken kSpoken[] = {
     {"재생 상태를 바꿨어.", "[normal]再生を切り替えたよ。"},
     {"다음 곡으로 넘겼어.", "[normal]次の曲にしたよ。"},
     {"이전 곡으로 돌렸어.", "[normal]前の曲に戻したよ。"},
+    {"재생을 멈췄어.", "[normal]再生を止めたよ。"},
+    {"재생 자리를 옮겼어.", "[normal]再生位置を動かしたよ。"},
+    {"그 설정을 열었어.", "[normal]その設定を開いたよ。"},
+    {"그 게임을 켰어.", "[normal]そのゲームを起動したよ。"},
+    {"이미 재생 중이야.", "[normal]もう再生しているよ。"},
+    {"이미 멈춰 있어.", "[normal]もう止まっているよ。"},
+    {"이미 처음이야.", "[normal]もう最初だよ。"},
+    {"이미 끝이야.", "[normal]もう終わりだよ。"},
+    {"처음까지 되감았어.", "[normal]最初まで戻したよ。"},
+    {"끝까지 옮겼어.", "[normal]最後まで進めたよ。"},
+    {"지금은 소리를 내고 있지 않아.", "[normal]今は音を出していないよ。"},
+    {"스팀에 켜 달라고 했어.", "[normal]スチームに起動を頼んだよ。"},
+    {"켜졌는지는 확인하지 못했어.", "[normal]起動したかは確かめられなかったよ。"},
+    {"틀라는 건지 멈추라는 건지 확실하지 않아서 그대로 뒀어.", "[normal]流すのか止めるのか分からなかったから、そのままにしたよ。"},
+    {"어느 앱에 하라는 건지 확실하지 않아서 그대로 뒀어.", "[normal]どのアプリのことか分からなかったから、そのままにしたよ。"},
+    {"하나씩 말해 줘.", "[normal]一つずつ言ってね。"},
+    {"어느 앱인지 이름으로 말해 줘.", "[normal]どのアプリか名前で言ってね。"},
+    {"전체 소리는 그대로 뒀어.", "[normal]全体の音はそのままにしたよ。"},
     // 묻는 말과 이어지는 말
     {"아래 단추를 누르면 할게.", "[normal]下のボタンを押せばやるよ。"},
     {"후보가 여럿이라 골라 줘야 해.", "[normal]候補がいくつかあるから、選んでね。"},
@@ -247,6 +273,11 @@ inline constexpr Spoken kSpoken[] = {
     {"재생 상태를 바꿀까?", "[normal]再生を切り替えようか？"},
     {"다음 곡으로 넘길까?", "[normal]次の曲にしようか？"},
     {"이전 곡으로 돌릴까?", "[normal]前の曲に戻そうか？"},
+    {"재생할까?", "[normal]再生しようか？"},
+    {"재생을 멈출까?", "[normal]再生を止めようか？"},
+    {"재생 자리를 옮길까?", "[normal]再生位置を動かそうか？"},
+    {"그 설정을 열까?", "[normal]その設定を開こうか？"},
+    {"그 게임을 켤까?", "[normal]そのゲームを起動しようか？"},
     {"지금 곡을 확인했어.", "[normal]今の曲を確かめたよ。"},
     {"지금 곡을 확인할까?", "[normal]今の曲を確かめようか？"},
     {"그 파일을 그 폴더로 복사했어.", "[normal]そのファイルをそのフォルダーにコピーしたよ。"},
@@ -306,6 +337,11 @@ inline constexpr Spoken kSpoken[] = {
     {"재생/멈춤은 하지 않았어.", "[normal]再生は切り替えなかったよ。"},
     {"다음 곡은 하지 않았어.", "[normal]次の曲にはしなかったよ。"},
     {"이전 곡은 하지 않았어.", "[normal]前の曲には戻さなかったよ。"},
+    {"재생은 하지 않았어.", "[normal]再生はしなかったよ。"},
+    {"재생 멈춤은 하지 않았어.", "[normal]再生は止めなかったよ。"},
+    {"재생 앞뒤로 옮기기는 하지 않았어.", "[normal]再生位置は動かさなかったよ。"},
+    {"Windows 설정 화면 열기는 하지 않았어.", "[normal]設定画面は開かなかったよ。"},
+    {"스팀 게임 켜기는 하지 않았어.", "[normal]スチームのゲームは起動しなかったよ。"},
     {"지금 재생 중인 곡은 하지 않았어.", "[normal]今の曲は確かめなかったよ。"},
     {"창 최소화는 하지 않았어.", "[normal]ウィンドウは下げなかったよ。"},
     {"창 최대화는 하지 않았어.", "[normal]ウィンドウは大きくしなかったよ。"},
@@ -535,6 +571,11 @@ inline constexpr Spoken kSpoken[] = {
     {"재생 상태를 바꾸는 건 할 수 있어.", "[normal]再生を切り替えるのはできるよ。"},
     {"다음 곡으로 넘기는 건 할 수 있어.", "[normal]次の曲にするのはできるよ。"},
     {"이전 곡으로 돌리는 건 할 수 있어.", "[normal]前の曲に戻すのはできるよ。"},
+    {"재생하는 건 할 수 있어.", "[normal]再生するのはできるよ。"},
+    {"재생을 멈추는 건 할 수 있어.", "[normal]再生を止めるのはできるよ。"},
+    {"재생 자리를 옮기는 건 할 수 있어.", "[normal]再生位置を動かすのはできるよ。"},
+    {"설정을 여는 건 할 수 있어.", "[normal]その設定を開くのはできるよ。"},
+    {"게임을 켜는 건 할 수 있어.", "[normal]そのゲームを起動するのはできるよ。"},
     {"지금 곡을 알려 주는 건 할 수 있어.", "[normal]今の曲を教えるのはできるよ。"},
     {"창을 내리는 건 할 수 있어.", "[normal]ウィンドウを下げるのはできるよ。"},
     {"창을 크게 키우는 건 할 수 있어.", "[normal]ウィンドウを大きくするのはできるよ。"},
@@ -577,6 +618,11 @@ inline constexpr Spoken kSpoken[] = {
     {"이어서 재생 상태를 바꿀까?", "[normal]続けて、再生を切り替えようか？"},
     {"이어서 다음 곡으로 넘길까?", "[normal]続けて、次の曲にしようか？"},
     {"이어서 이전 곡으로 돌릴까?", "[normal]続けて、前の曲に戻そうか？"},
+    {"이어서 재생할까?", "[normal]続けて、再生しようか？"},
+    {"이어서 재생을 멈출까?", "[normal]続けて、再生を止めようか？"},
+    {"이어서 재생 자리를 옮길까?", "[normal]続けて、再生位置を動かそうか？"},
+    {"이어서 그 설정을 열까?", "[normal]続けて、その設定を開こうか？"},
+    {"이어서 그 게임을 켤까?", "[normal]続けて、そのゲームを起動しようか？"},
     {"이어서 지금 곡을 확인할까?", "[normal]続けて、今の曲を確かめようか？"},
     {"이어서 그 창을 내릴까?", "[normal]続けて、そのウィンドウを下げようか？"},
     {"이어서 그 창을 크게 키울까?", "[normal]続けて、そのウィンドウを大きくしようか？"},
@@ -647,6 +693,11 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 재생/멈춤은 하지 않았어.", "[normal]返事の時間が過ぎたから、再生は切り替えなかったよ。"},
     {"승인 시간이 지나서 다음 곡은 하지 않았어.", "[normal]返事の時間が過ぎたから、次の曲にはしなかったよ。"},
     {"승인 시간이 지나서 이전 곡은 하지 않았어.", "[normal]返事の時間が過ぎたから、前の曲には戻さなかったよ。"},
+    {"승인 시간이 지나서 재생은 하지 않았어.", "[normal]返事の時間が過ぎたから、再生はしなかったよ。"},
+    {"승인 시간이 지나서 재생 멈춤은 하지 않았어.", "[normal]返事の時間が過ぎたから、再生は止めなかったよ。"},
+    {"승인 시간이 지나서 재생 앞뒤로 옮기기는 하지 않았어.", "[normal]返事の時間が過ぎたから、再生位置は動かさなかったよ。"},
+    {"승인 시간이 지나서 Windows 설정 화면 열기는 하지 않았어.", "[normal]返事の時間が過ぎたから、設定画面は開かなかったよ。"},
+    {"승인 시간이 지나서 스팀 게임 켜기는 하지 않았어.", "[normal]返事の時間が過ぎたから、スチームのゲームは起動しなかったよ。"},
     {"승인 시간이 지나서 지금 재생 중인 곡은 하지 않았어.", "[normal]返事の時間が過ぎたから、今の曲は確かめなかったよ。"},
     {"승인 시간이 지나서 창 최소화는 하지 않았어.", "[normal]返事の時間が過ぎたから、ウィンドウは下げなかったよ。"},
     {"승인 시간이 지나서 창 최대화는 하지 않았어.", "[normal]返事の時間が過ぎたから、ウィンドウは大きくしなかったよ。"},
@@ -690,6 +741,11 @@ inline constexpr Spoken kSpoken[] = {
     {"재생 상태를 못 바꿨어.", "[normal]再生を切り替えられなかったよ。"},
     {"다음 곡으로 못 넘겼어.", "[normal]次の曲にできなかったよ。"},
     {"이전 곡으로 못 돌렸어.", "[normal]前の曲に戻せなかったよ。"},
+    {"재생 못 했어.", "[normal]再生できなかったよ。"},
+    {"재생을 못 멈췄어.", "[normal]再生を止められなかったよ。"},
+    {"재생 자리를 못 옮겼어.", "[normal]再生位置を動かせなかったよ。"},
+    {"그 설정을 못 열었어.", "[normal]その設定を開けなかったよ。"},
+    {"그 게임을 못 켰어.", "[normal]そのゲームを起動できなかったよ。"},
     {"지금 곡을 못 읽었어.", "[normal]今の曲が読めなかったよ。"},
     {"그 창을 못 내렸어.", "[normal]そのウィンドウを下げられなかったよ。"},
     {"그 창을 크게 못 키웠어.", "[normal]そのウィンドウを大きくできなかったよ。"},
@@ -733,6 +789,11 @@ inline constexpr Spoken kSpoken[] = {
     {"그런데 재생 상태를 못 바꿨어.", "[normal]でも、再生を切り替えられなかったよ。"},
     {"그런데 다음 곡으로 못 넘겼어.", "[normal]でも、次の曲にできなかったよ。"},
     {"그런데 이전 곡으로 못 돌렸어.", "[normal]でも、前の曲に戻せなかったよ。"},
+    {"그런데 재생 못 했어.", "[normal]でも、再生できなかったよ。"},
+    {"그런데 재생을 못 멈췄어.", "[normal]でも、再生を止められなかったよ。"},
+    {"그런데 재생 자리를 못 옮겼어.", "[normal]でも、再生位置を動かせなかったよ。"},
+    {"그런데 그 설정을 못 열었어.", "[normal]でも、その設定を開けなかったよ。"},
+    {"그런데 그 게임을 못 켰어.", "[normal]でも、そのゲームを起動できなかったよ。"},
     {"그런데 지금 곡을 못 읽었어.", "[normal]でも、今の曲が読めなかったよ。"},
     {"그런데 그 창을 못 내렸어.", "[normal]でも、そのウィンドウを下げられなかったよ。"},
     {"그런데 그 창을 크게 못 키웠어.", "[normal]でも、そのウィンドウを大きくできなかったよ。"},

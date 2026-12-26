@@ -133,7 +133,9 @@ inline pc::Found launchTargets(const std::string& words, const std::vector<App>&
     const auto hits = s ? matchKeys({s->words.begin(), s->words.end()}, apps, true) : matchApps(words, apps);
     if (hits.empty()) {
         if (s) return {pc::Failure::None, "", {pc::Target{s->name, std::string("site:") + s->url, "", 0, 0}}};
-        return {pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};
+        pc::Found none{pc::Failure::NoTarget, "시작 메뉴에서 그 이름의 앱을 찾지 못했어.", {}};  // 문장 부호만 다른 앱은 켜지 않고 이름만 알린다(pc::fitApp 이 앱을 말했는지 볼 때 쓴다)
+        for (const App& x : apps) if (pc::bareSame(x.name, words)) none.items.push_back({x.name, appPath(x), "", 0, 0});
+        return none;
     }
     pc::Found f;
     const std::vector<std::string> keys = s ? std::vector<std::string>(s->words.begin(), s->words.end()) : keysFor(words);
@@ -435,6 +437,13 @@ inline std::string appName(const WinInfo& i, const std::vector<App>& apps) {
     return best.empty() ? knownName(i.w.exe) : best;
 }
 
+inline void pullFront(HWND h) {
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    if (SetForegroundWindow(h)) return;  // 스즈네가 앞에 있지 않으면 Windows 가 막는다. 앞 창의 입력 스레드에 잠시 붙어 다시 시도한다
+    const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
+    if (fg && fg != mine && AttachThreadInput(mine, fg, TRUE)) { SetForegroundWindow(h); AttachThreadInput(mine, fg, FALSE); }
+}
+
 // 출처 주소를 기본 브라우저로 연다(/api/open, Issue #121 ④). 주소 검사(검색 결과로 받은 http(s) 주소만)는 부르는 쪽(openSource)이 한다.
 inline bool openUrl(const std::string& u) {
     return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide(u).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
@@ -578,11 +587,7 @@ private:
         HWND h = reinterpret_cast<HWND>(t.window);
         DWORD pid = 0;
         if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {pc::Failure::NoTarget, "그 창이 닫혀서 앞으로 가져오지 못했어."};
-        if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-        if (!SetForegroundWindow(h)) {  // 스즈네가 앞에 있지 않으면 Windows 가 막는다. 앞 창의 입력 스레드에 잠시 붙어 다시 시도한다
-            const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
-            if (fg && fg != mine && AttachThreadInput(mine, fg, TRUE)) { SetForegroundWindow(h); AttachThreadInput(mine, fg, FALSE); }
-        }
+        pullFront(h);
         for (int i = 0; i < 20; ++i) {
             if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == h || GetForegroundWindow() == h) return {pc::Failure::None, "창이 앞에 온 것을 확인했어."};
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
