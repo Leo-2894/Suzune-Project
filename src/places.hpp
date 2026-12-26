@@ -844,6 +844,7 @@ inline Route route(const std::string& body) {
     if (has({"지워", "지우", "삭제", "없애"})) { r.kind = Route::Delete; r.sure = has({"저장한화면", "저장한주소"}); r.name = cutEnds(body, {".", "!", "줘", "해", "지워", "지우기", "삭제", "없애", "좀"}); for (const char* j : {"을", "를"}) if (ends(r.name, j)) { r.name.resize(r.name.size() - 3); break; } for (const char* h : {"저장한 화면 ", "저장한 주소 "}) if (r.name.rfind(h, 0) == 0) r.name = r.name.substr(std::char_traits<char>::length(h)); return r; }
     if (!address.empty() || has({"유튜브", "youtube"})) return r;  // 주소 열기와 유튜브는 지금 기능 그대로
     if (has({"폴더", "파일", "클립보드", "볼륨", "음소거", "알림", "알람", "타이머", "라고알려", "하라고", "라고말해", "크롬", "엣지", "웨일", "chrome", "edge", "지금창", "이창"})) return r;
+    if (has({"스팀", "steam", "윈도우업데이트", "windows업데이트", "시작앱", "기본앱", "설치된앱"}) || pc::seekOf(body)) return r;  // 스팀 게임, Windows 설정 화면, 앞뒤로 옮기기(#144 v18 §6)는 장소가 아니다
     const auto v = bundles::words(body);
     for (const std::string& w : v) if (w == "앱" || w == "앱을" || w == "앱에서" || w == "앱으로" || w == "창" || w == "창을") return r;
     const bool wants = has({"열어", "열기", "보여", "보러", "보고싶", "찾", "검색", "틀어", "재생", "골라", "알려", "띄워", "가줘", "가자", "들어가", "추천", "비교", "담아", "주문", "예약", "예매", "결제", "사줘", "써줘", "올려", "읽어", "요약", "뭐", "어디", "얼마", "있어", "궁금"});
