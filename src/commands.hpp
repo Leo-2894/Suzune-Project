@@ -628,7 +628,7 @@ inline std::optional<ChatResult> watchAfter(ChatProvider& provider, CommandConte
     if (t.status != pc::Status::Succeeded) { const std::string s = t.status == pc::Status::Expired ? "승인 시간이 지나서 아무것도 하지 않았어." : "알겠어, 아무것도 하지 않았어."; return end({s, s, "[normal]分かった、何もしなかったよ。", {}}); }
     if (t.name == kWatchOn) { const std::string s = watchSet(ctx, t.target.path == "all" ? watching::Ask::On : watching::Ask::ChatOn); return end({s, s, "[normal]見守りをオンにしたよ。", {}}); }
     for (const watching::App& a : ctx.watch.seen()) if (a.key == t.target.path) return end(watchBring(ctx, a));
-    return end({"그사이 그 앱의 알림이 사라져서 아무것도 하지 않았어.", "그사이 알림이 사라져서 아무것도 하지 않았어.", "[normal]何もしなかったよ。", {}});
+    return end({"그사이 그 앱의 알림이 사라져서 아무것도 하지 않았어.", "그사이 알림이 사라져서 아무것도 하지 않았어.", {}, {}});
 }
 // 화면이 묻는 때마다: 할 말이 있으면 한 번에. voice: 목소리로도 말해도 되는가
 inline std::optional<watching::Line> watchTick(CommandContext& ctx, const proactive::Settings& s, const proactive::Env& env, bool voice) {
