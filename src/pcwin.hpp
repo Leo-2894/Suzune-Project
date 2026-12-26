@@ -144,8 +144,17 @@ inline pc::Found launchTargets(const std::string& words, const std::vector<App>&
     return f;
 }
 
+// 이 항목이 여는 것이 실행 파일 key(소문자 경로)인가. 시작기(Update.exe)로 여는 앱은 인자에 적힌 실행 파일로, 스토어 앱은 key 가 든 패키지 폴더로 본다. 둘 다 없으면 항목의 이름이 그 파일의 이름과 같을 때만이다("Discord"와 discord.exe)
+inline bool opensFile(const App& x, const std::string& key) {
+    const std::string file = key.substr(key.find_last_of("\\/") + 1), stem = file.substr(0, file.rfind('.'));
+    if (x.packaged) { const std::string id = pc::lowerAscii(utf8(x.id)); const size_t cut = id.find('_'); return cut != std::string::npos && key.find("\\" + id.substr(0, cut) + "_") != std::string::npos; }
+    static const std::regex exe("([^ \"\\\\/=]+\\.exe)"); std::smatch m; const std::string args = pc::lowerAscii(utf8(x.args));
+    if (std::regex_search(args, m, exe)) return m[1].str() == file;
+    return pc::squash(pc::lowerAscii(x.name)) == stem;
+}
 // 알림 온 앱(실행 파일 key)을 켤 시작 메뉴 항목(#159). 그 앱 하나로 정해질 때만이다: 그 파일을 인자 없이 여는 항목이 하나이거나, 그 파일의 항목이 없는 표의 메신저(messenger)이고 이름이 꼭 같은 항목이 하나
-inline std::optional<pc::Target> alertApp(const std::vector<App>& apps, const std::string& key, const std::string& messenger, const std::function<bool(const std::wstring&)>& needsAdmin) {
+// calls: 그 메신저를 부르는 다른 이름("LINE"). editions: 같은 이름을 쓰는 실행 파일이 여럿인 메신저(디스코드와 그 시험판, 옛 팀즈와 새 팀즈)다. 이때는 그 항목이 깜빡인 판을 여는 것이 분명해야 한다
+inline std::optional<pc::Target> alertApp(const std::vector<App>& apps, const std::string& key, const std::string& messenger, const std::function<bool(const std::wstring&)>& needsAdmin, const std::vector<std::string>& calls = {}, bool editions = false) {
     bool known = false; std::vector<App> own;
     for (const App& x : apps) if (!x.packaged && pc::lowerAscii(utf8(x.exe)) == key) {
         known = true;
@@ -157,9 +166,16 @@ inline std::optional<pc::Target> alertApp(const std::vector<App>& apps, const st
         return pc::Target{own[0].name, appPath(own[0]), "", 0, 0};
     }
     if (messenger.empty()) return std::nullopt;
-    const pc::Found f = launchTargets(messenger, apps, needsAdmin);
-    if (f.fail != pc::Failure::None || f.items.size() != 1 || f.items[0].unsure || f.items[0].partly || pc::opensSite(pc::Action::Launch, f)) return std::nullopt;
-    return f.items[0];
+    std::vector<std::string> names = {messenger}; names.insert(names.end(), calls.begin(), calls.end());
+    std::vector<pc::Target> hits;
+    for (const std::string& n : names) {
+        const pc::Found f = launchTargets(n, apps, needsAdmin); if (f.fail != pc::Failure::None || pc::opensSite(pc::Action::Launch, f) || f.items[0].partly) continue;  // 꼭 같은 이름이 있으면 그것만 온다
+        if (f.items.size() != 1 || f.items[0].unsure) return std::nullopt;
+        if (hits.empty() || hits[0].label != f.items[0].label || hits[0].path != f.items[0].path) hits.push_back(f.items[0]);
+    }
+    if (hits.size() != 1) return std::nullopt;
+    if (editions) for (const App& x : apps) if (x.name == hits[0].label && appPath(x) == hits[0].path && !opensFile(x, key)) return std::nullopt;
+    return hits[0];
 }
 
 // 지금 열린 창 하나.

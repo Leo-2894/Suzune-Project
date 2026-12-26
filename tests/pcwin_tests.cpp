@@ -1,9 +1,11 @@
 // 앱 실행·창 전면화(Issue #121 ②)의 이름 맞추기와 관리자 권한 판정. 앱을 실행하거나 창을 바꾸지 않는다.
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
 #include "../src/pcwin.hpp"
 #include "../src/say.hpp"
+#include "../src/watch.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -28,6 +30,27 @@ int main() {
         // 표의 메신저는 켜는 파일이 달라도(시작기) 그 이름의 항목 하나면 켠다. 이름이 일부만 같거나 사이트면 켜지 않는다
         const App starter = item("디스코드", L"C:\\d\\Update.exe", L"--start"); CHECK(pick({starter}, "디스코드") == "디스코드=C:\\d\\Update.exe" && pick({starter}) == "-");
         CHECK(pick({item("온라인 게임", L"C:\\o\\o.exe")}, "라인") == "-" && pick({item("디스코드 제거", L"C:\\d\\u.exe")}, "디스코드") == "-" && pick({}, "디스코드") == "-" && pick({safe, starter}, "디스코드") == "-");
+    }
+    {   // 한 이름에 실행 파일이 여럿인 메신저(R2-2): 깜빡인 그 판을 여는 것이 분명할 때만 켠다. 순서와 상관없다
+        const auto item = [](const char* name, const wchar_t* exe, const wchar_t* args = L"") { App a; a.name = name; a.exe = exe; a.args = args; return a; };
+        const auto store = [](const char* name, const wchar_t* id) { App a; a.name = name; a.id = id; a.packaged = true; return a; };
+        const auto pick = [](std::vector<App> apps, const char* path) {
+            const auto one = [&] { const watching::App a = watching::appOf(path, "x"); const auto t = alertApp(apps, a.key, a.name, [](const std::wstring&) { return false; }, watching::callsOf(a), watching::editionsOf(a)); return t ? t->label : std::string("-"); };
+            const std::string first = one(); std::reverse(apps.begin(), apps.end()); CHECK(one() == first); return first;
+        };
+        const char *dc = "C:\\U\\Discord\\app-1\\Discord.exe", *ptb = "C:\\U\\DiscordPTB\\app-1\\DiscordPTB.exe", *canary = "C:\\U\\DiscordCanary\\app-1\\DiscordCanary.exe";
+        const App d = item("Discord", L"C:\\U\\Discord\\Update.exe", L"--processStart Discord.exe"), p = item("Discord PTB", L"C:\\U\\DiscordPTB\\Update.exe", L"--processStart DiscordPTB.exe"), plain = item("Discord", L"C:\\U\\Discord\\Update.exe");
+        CHECK(pick({d}, dc) == "Discord" && pick({d, p}, dc) == "Discord" && pick({plain, p}, dc) == "Discord" && pick({p}, dc) == "-");
+        for (const char* other : {ptb, canary}) CHECK(pick({d}, other) == "-" && pick({d, p}, other) == "-" && pick({plain}, other) == "-" && pick({plain, p}, other) == "-");
+        CHECK(pick({d, item("Discord", L"C:\\U\\Discord\\Update.exe", L"--processStart DiscordPTB.exe")}, dc) == "-");  // 이름이 같은 항목 가운데 어느 것이 켜질지 모른다
+        const char *old = "C:\\U\\Teams\\current\\Teams.exe", *now = "C:\\Program Files\\WindowsApps\\MSTeams_24.1.2.3_x64__8wekyb3d8bbwe\\ms-teams.exe";
+        const App classic = item("Microsoft Teams", L"C:\\U\\Teams\\Update.exe", L"--processStart \"Teams.exe\" --process-start-args \"x\""), fresh = store("Microsoft Teams", L"MSTeams_8wekyb3d8bbwe!MSTeams");
+        CHECK(pick({classic}, old) == "Microsoft Teams" && pick({fresh}, now) == "Microsoft Teams" && pick({fresh}, old) == "-" && pick({classic}, now) == "-" && pick({classic, fresh}, old) == "-" && pick({classic, fresh}, now) == "-");
+        CHECK(pick({item("Microsoft Teams", L"C:\\U\\Teams\\Update.exe")}, old) == "-");
+        // 영어 이름으로 된 항목도 찾는다. 이름이 일부만 같은 앱은 아니다
+        const char* line = "C:\\U\\LINE\\bin\\current\\LINE.exe"; const App l = item("LINE", L"C:\\U\\LINE\\bin\\LineLauncher.exe");
+        CHECK(pick({l, item("온라인 게임", L"C:\\o\\o.exe"), item("Online Game", L"C:\\o\\n.exe")}, line) == "LINE" && pick({item("온라인 게임", L"C:\\o\\o.exe"), item("Online Game", L"C:\\o\\n.exe")}, line) == "-");
+        CHECK(pick({l, item("라인", L"C:\\x\\x.exe")}, line) == "-" && pick({item("Slack", L"C:\\s\\slack.exe")}, "C:\\s\\app-4\\slack.exe") == "Slack");
     }
     // 줄임말 표: 한국어 이름·줄임말이 영어 표시 이름으로도 이어진다
     const auto k = keysFor("크롬 창");
