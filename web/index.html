@@ -14,7 +14,7 @@
   <main class="terminal-window" aria-label="Suzune 채팅">
     <header class="titlebar">
       <div class="window-title"><span class="terminal-icon" aria-hidden="true">&gt;_</span><span>SUZUNE<span id="title-separator" class="title-separator" hidden> / </span><span id="title-name"></span></span></div>
-      <div class="window-actions"><span id="talk-status" class="listen-status talk-status" role="status" aria-live="polite" hidden></span><button id="talk-button" type="button" class="listen-button" aria-haspopup="dialog" title="먼저 말 걸기·알림 목록 · /alarm">알림</button><span id="listen-status" class="listen-status" role="status" aria-live="polite" hidden></span><button id="listen-button" type="button" class="listen-button" aria-haspopup="dialog" aria-pressed="false" title="이름 불러 호출하기 · /listen">호출</button><button id="fm-close" type="button" class="fm-close" title="원래 창으로 돌아가기 (/fm, /n)">원래 창</button><button id="settings-button" type="button" aria-haspopup="dialog" aria-label="연결 (공급자·모델)" title="연결 · 공급자와 모델 고르기">⚙</button><button id="help-button" type="button" class="soon" disabled aria-disabled="true" aria-label="명령 도움말 (준비 중)" title="명령 도움말 · 준비 중">?</button><button id="close-button" type="button" class="soon" disabled aria-disabled="true" aria-label="세션 종료 (준비 중)" title="세션 종료 · 준비 중">×</button></div>
+      <div class="window-actions"><span id="talk-status" class="listen-status talk-status" role="status" aria-live="polite" hidden></span><span id="watch-status" class="listen-status talk-status" role="status" title="PC 상태와 메신저 알림을 지켜보는 중. 화면은 보지 않아" hidden>지켜보기 켜짐</span><button id="talk-button" type="button" class="listen-button" aria-haspopup="dialog" title="먼저 말 걸기·알림 목록 · /alarm">알림</button><span id="listen-status" class="listen-status" role="status" aria-live="polite" hidden></span><button id="listen-button" type="button" class="listen-button" aria-haspopup="dialog" aria-pressed="false" title="이름 불러 호출하기 · /listen">호출</button><button id="fm-close" type="button" class="fm-close" title="원래 창으로 돌아가기 (/fm, /n)">원래 창</button><button id="settings-button" type="button" aria-haspopup="dialog" aria-label="연결 (공급자·모델)" title="연결 · 공급자와 모델 고르기">⚙</button><button id="help-button" type="button" class="soon" disabled aria-disabled="true" aria-label="명령 도움말 (준비 중)" title="명령 도움말 · 준비 중">?</button><button id="close-button" type="button" class="soon" disabled aria-disabled="true" aria-label="세션 종료 (준비 중)" title="세션 종료 · 준비 중">×</button></div>
     </header>
     <section class="session-bar" aria-label="세션 상태">
       <div><span id="connection-dot" class="dot"></span><span id="connection">연결 중</span><span class="divider">/</span><span id="model">-</span><span class="divider" id="requests-divider" hidden>/</span><span id="requests" hidden title="앱을 켠 뒤 ChatGPT 에 보낸 요청의 누적 수(내용은 저장하지 않고 앱을 끄면 0)"></span></div>
@@ -71,6 +71,13 @@
       <label>하루 최대(회) <input id="talk-cap" type="number" min="1" max="20" inputmode="numeric"></label>
       <label>방해 금지 시작(시) <input id="talk-quiet-from" type="number" min="0" max="23" inputmode="numeric"></label>
       <label>방해 금지 끝(시) <input id="talk-quiet-to" type="number" min="0" max="23" inputmode="numeric"></label>
+    </div>
+    <div id="watch-box" hidden><!-- 지켜보기(Issue #159). 기본 꺼짐. 누르면 바로 바뀐다 -->
+      <label class="listen-field"><input id="watch-on" type="checkbox"> 지켜보기 켜기 (기본 꺼짐)</label>
+      <label class="listen-field"><input id="watch-pc" type="checkbox"> PC 상태: 저장 공간, 메모리, 그래픽카드 온도에 문제가 생기면 말하기</label>
+      <label class="listen-field"><input id="watch-chat" type="checkbox"> 메신저: 작업 표시줄에서 깜빡이면 말하기</label>
+      <p class="character-note">화면과 창의 글, 알림의 내용이나 보낸 사람은 보지 않아. 본 앱 이름은 저장하거나 모델에 보내지 않아.</p>
+      <p id="watch-unread" class="character-note" hidden></p>
     </div>
     <p id="talk-note" class="character-note" role="status"></p>
     <div class="dialog-actions"><button id="talk-save" type="button">저장</button><button id="talk-close" type="button">닫기</button></div>

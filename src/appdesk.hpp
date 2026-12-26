@@ -11,6 +11,8 @@ struct Fake : appctl::Pc {
     struct Play { appctl::Player p; bool was = false, stuck = false; int song = 0; std::string moved; };
     struct Steam { appctl::Game g; bool starts = false, running = false; };
     std::vector<Sound> sounds; std::vector<Play> plays; std::vector<Steam> steam; std::vector<std::string> tried, menu;
+    struct Flash { std::string name, at; bool chat = false, stuck = false; };  // 알림으로 깜빡인 앱(#159). at: 보임, 최소화, 닫힘, 트레이
+    std::vector<Flash> flashes; std::vector<std::string> windows; bool watching = false;  // windows: 열린 창의 이름
     int master = 50, masterWas = 50, dark = 0, darkWas = 0; bool steamHere = false, opens = true, front = false; double time = 0;
 
     std::string load(const std::string& state) {  // 상태 글. 틀리면 까닭을 돌려준다
@@ -34,7 +36,12 @@ struct Fake : appctl::Pc {
                 p.p.playing = p.was = f[3] == "재생"; p.p.pos = num(4, 999999); p.p.at = -num(5, 999999); p.p.end = num(6, 999999); p.p.seekable = num(7, 1) == 1; p.p.current = num(8, 1) == 1; p.stuck = stuck; plays.push_back(p);
             } else if (f[0] == "설정 창" && f.size() == 2 && (f[1] == "열림" || f[1] == "안 열림")) opens = f[1] == "열림";
             else if (f[0] == "앱" && f.size() == 2 && !f[1].empty()) menu.push_back(f[1]);  // 시작 메뉴에 더 있는 앱(--app-eval-run)
-            else if (f[0] == "스팀" && f.size() == 2 && f[1] == "비어 있음") steamHere = true;
+            else if (f[0] == "창" && f.size() == 2 && !f[1].empty()) windows.push_back(f[1]);  // 열린 창(--app-eval-run)
+            else if (f[0] == "지켜보기" && f.size() == 2 && (f[1] == "켬" || f[1] == "끔")) watching = f[1] == "켬";
+            else if (f[0] == "깜빡임") {
+                if ((f.size() != 4 && !(f.size() == 5 && stuck)) || f[1].empty() || num(2, 1) < 0 || (f[3] != "보임" && f[3] != "최소화" && f[3] != "닫힘" && f[3] != "트레이")) return bad + "깜빡임 줄은 앱 이름, 표에 있는가(0·1), 보임·최소화·닫힘·트레이야(끝에 '안 바뀜'을 더할 수 있어)";
+                flashes.push_back({f[1], f[3], num(2, 1) == 1, stuck}); if (f[3] == "보임" || f[3] == "최소화") windows.push_back(f[1]);
+            } else if (f[0] == "스팀" && f.size() == 2 && f[1] == "비어 있음") steamHere = true;
             else if (f[0] == "스팀" && f.size() == 4 && num(1, 999999) >= 0 && num(3, 1) >= 0) { steamHere = true; steam.push_back({{f[1], f[2]}, num(3, 1) == 1, false}); }
             else if (f[0] == "전체 볼륨" && f.size() == 3 && num(1, 100) >= 0 && num(2, 1) >= 0) { master = masterWas = num(1, 100); dark = darkWas = num(2, 1); }
             else return bad + "모르는 줄이야";

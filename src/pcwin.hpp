@@ -144,6 +144,40 @@ inline pc::Found launchTargets(const std::string& words, const std::vector<App>&
     return f;
 }
 
+// 이 항목이 여는 것이 실행 파일 key(소문자 경로)인가. 시작기(Update.exe)로 여는 앱은 인자에 적힌 실행 파일로, 스토어 앱은 key 가 든 패키지 폴더로 본다. 둘 다 없으면 항목의 이름이 그 파일의 이름과 같을 때만이다("Discord"와 discord.exe)
+inline bool opensFile(const App& x, const std::string& key) {
+    const std::string file = key.substr(key.find_last_of("\\/") + 1), stem = file.substr(0, file.rfind('.'));
+    if (x.packaged) { const std::string id = pc::lowerAscii(utf8(x.id)); const size_t cut = id.find('_'); return cut != std::string::npos && key.find("\\" + id.substr(0, cut) + "_") != std::string::npos; }
+    static const std::regex exe("([^ \"\\\\/=]+\\.exe)"); std::smatch m; const std::string args = pc::lowerAscii(utf8(x.args));
+    if (std::regex_search(args, m, exe)) return m[1].str() == file;
+    return pc::squash(pc::lowerAscii(x.name)) == stem;
+}
+// 알림 온 앱(실행 파일 key)을 켤 시작 메뉴 항목(#159). 그 앱 하나로 정해질 때만이다: 그 파일을 인자 없이 여는 항목이 하나이거나, 그 파일의 항목이 없는 표의 메신저(messenger)이고 이름이 꼭 같은 항목이 하나
+// calls: 그 메신저를 부르는 다른 이름("LINE"). editions: 같은 이름을 쓰는 실행 파일이 여럿인 메신저(디스코드와 그 시험판, 옛 팀즈와 새 팀즈)다. 이때는 그 항목이 깜빡인 판을 여는 것이 분명해야 한다
+inline std::optional<pc::Target> alertApp(const std::vector<App>& apps, const std::string& key, const std::string& messenger, const std::function<bool(const std::wstring&)>& needsAdmin, const std::vector<std::string>& calls = {}, bool editions = false) {
+    bool known = false; std::vector<App> own;
+    for (const App& x : apps) if (!x.packaged && pc::lowerAscii(utf8(x.exe)) == key) {
+        known = true;
+        if (x.args.empty() && !undoing(x.name) && std::none_of(own.begin(), own.end(), [&](const App& o) { return o.name == x.name; })) own.push_back(x);
+    }
+    if (known) {
+        if (own.size() != 1) return std::nullopt;
+        for (const App& x : apps) if (x.name == own[0].name && !x.packaged && pc::lowerAscii(utf8(x.exe)) == key && !x.args.empty()) return std::nullopt;  // 켜기(launch)는 이름과 파일로 항목을 다시 찾아 그 인자를 쓴다
+        return pc::Target{own[0].name, appPath(own[0]), "", 0, 0};
+    }
+    if (messenger.empty()) return std::nullopt;
+    std::vector<std::string> names = {messenger}; names.insert(names.end(), calls.begin(), calls.end());
+    std::vector<pc::Target> hits;
+    for (const std::string& n : names) {
+        const pc::Found f = launchTargets(n, apps, needsAdmin); if (f.fail != pc::Failure::None || pc::opensSite(pc::Action::Launch, f) || f.items[0].partly) continue;  // 꼭 같은 이름이 있으면 그것만 온다
+        if (f.items.size() != 1 || f.items[0].unsure) return std::nullopt;
+        if (hits.empty() || hits[0].label != f.items[0].label || hits[0].path != f.items[0].path) hits.push_back(f.items[0]);
+    }
+    if (hits.size() != 1) return std::nullopt;
+    if (editions) for (const App& x : apps) if (x.name == hits[0].label && appPath(x) == hits[0].path && !opensFile(x, key)) return std::nullopt;
+    return hits[0];
+}
+
 // 지금 열린 창 하나.
 struct Win {
     unsigned long long handle = 0;
@@ -437,7 +471,27 @@ inline std::string appName(const WinInfo& i, const std::vector<App>& apps) {
     return best.empty() ? knownName(i.w.exe) : best;
 }
 
+// 스즈네가 앞으로 가져오려 했거나 켠 창. Windows 가 막으면 그 창을 작업 표시줄에서 몇 번 깜빡이게 하는데(CI 에서 잰 것: 약 1초마다 8번), 그것은 새 알림이 아니다. 지켜보기(#159)가 본다
+struct Pulled { std::mutex m; std::map<HWND, ULONGLONG> until; int launching = 0; };
+inline Pulled& pulled() { static Pulled p; return p; }
+inline void pulling(HWND h) {
+    UINT count = 0; SystemParametersInfoW(SPI_GETFOREGROUNDFLASHCOUNT, 0, &count, 0); if (count < 1 || count > 20) count = 7;
+    UINT blink = GetCaretBlinkTime(); if (blink == 0 || blink == INFINITE) blink = 530;
+    Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); const ULONGLONG now = GetTickCount64();
+    for (auto it = p.until.begin(); it != p.until.end();) it = it->second < now ? p.until.erase(it) : std::next(it);
+    p.until[h] = now + (count + 2) * 2ull * blink;
+}
+inline void pullOver(HWND h) { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); p.until.erase(h); }  // 그 창이 앞에 왔다. 그 뒤의 깜빡임은 그 앱의 것이다
+inline bool ownFlash(HWND h) {  // 켜는 중이면 새 창을 찾아 적을 때까지 잠시 기다린다
+    for (int i = 0;; ++i) {
+        { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); const auto it = p.until.find(h); if (it != p.until.end() && GetTickCount64() < it->second) return true; if (!p.launching || i >= 30) return false; }
+        Sleep(50);
+    }
+}
+struct Launching { Launching() { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); ++p.launching; } ~Launching() { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); --p.launching; } };
+
 inline void pullFront(HWND h) {
+    pulling(h);
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
     if (SetForegroundWindow(h)) return;  // 스즈네가 앞에 있지 않으면 Windows 가 막는다. 앞 창의 입력 스레드에 잠시 붙어 다시 시도한다
     const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
@@ -589,7 +643,7 @@ private:
         if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {pc::Failure::NoTarget, "그 창이 닫혀서 앞으로 가져오지 못했어."};
         pullFront(h);
         for (int i = 0; i < 20; ++i) {
-            if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == h || GetForegroundWindow() == h) return {pc::Failure::None, "창이 앞에 온 것을 확인했어."};
+            if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == h || GetForegroundWindow() == h) { pullOver(h); return {pc::Failure::None, "창이 앞에 온 것을 확인했어."}; }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         return {pc::Failure::VerifyFailed, "창을 앞으로 가져오지 못했어. Windows 가 막았을 수 있어."};
@@ -597,7 +651,7 @@ private:
 
     pc::Done launch(const pc::Target& t) {
         if (t.path.rfind("site:", 0) == 0) return openUrl(t.path.substr(5)) ? pc::Done{pc::Failure::None, "기본 브라우저로 첫 화면을 열었어."} : pc::Done{pc::Failure::ExecFailed, "브라우저를 열지 못했어."};
-        std::set<unsigned long long> before;
+        const Launching mark; std::set<unsigned long long> before;
         for (const auto& i : openWindows()) before.insert(i.w.handle);
         const HWND front = GetForegroundWindow();  // 켜기 전에 앞에 있던 창은 "앞에 왔다"고 치지 않는다(새 창이 뜨기 전에 사용자 창을 잡지 않게)
         FILETIME since{}; GetSystemTimeAsFileTime(&since);
@@ -642,6 +696,7 @@ private:
                 if (!fresh && (reinterpret_cast<HWND>(i.w.handle) != fg || fg == front)) continue;
                 const bool kin = fresh && (i.w.pid == pid || (!belongs(i, t) && launchedBy(i.w.pid, pid, since)));
                 if (!launchedWindow(i, t, appId, fresh, kin, belongs(i, t) || kin ? L"" : windowAppId(reinterpret_cast<HWND>(i.w.handle)))) continue;
+                if (fresh && reinterpret_cast<HWND>(i.w.handle) != fg) pulling(reinterpret_cast<HWND>(i.w.handle));
                 pc::Done d = fresh ? pc::told("새 창이 열린 것을 확인했어.", "") : pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
                 d.opened = windowTarget(i.w, t.label);
                 return d;

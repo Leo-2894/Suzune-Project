@@ -40,6 +40,7 @@
 #include "guard.hpp"
 #include "overlay_window.hpp"
 #include "pcstate.hpp"
+#include "watchwin.hpp"
 #include "kokoro.hpp"
 #include "voiceinstall.hpp"
 #include "voiceinput.hpp"
@@ -161,6 +162,7 @@ struct CharacterHost {
         proactive::Talker talker;
         std::map<unsigned, std::string> say;  // 화면이 가져갈 알림 음성(일본어 고정 틀). 가져가면 지운다
         bool talking = false;
+        unsigned watchNo = 0;  // 지켜보기의 음성 번호
     };
     std::shared_ptr<Proactive> proactive = std::make_shared<Proactive>();
     bool showDubText = false;  // 개발용(Issue #107): --chatgpt-dir 실행에서만 번역한 일본어 문장을 /api/dub 응답에 싣는다
@@ -354,6 +356,12 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         const WaitNews news = waitTick(cmd, env.fullscreen);  // 기다리기(#142 §4-1): 모델 호출 없음
         for (const std::string& l : news.lines) fired += std::string(fired.empty() ? "" : ",") + "{\"id\":0,\"wait\":true,\"text\":\"" + jsonEscape(l) + "\",\"voice\":false}";
         if (!news.power.empty()) power = ",\"power\":" + news.power;
+        watching::Line seen; { proactive::Settings s; { std::lock_guard<std::mutex> lk(p.m); s = p.s; } if (const auto l = watchTick(cmd, s, env, host.speech && host.speech->unavailable().empty())) seen = *l; }
+        if (!seen.text.empty()) {  // 지켜보기(Issue #159): 모델 호출 없음. 실행 기록에 글을 찍지 않는다
+            unsigned no = 0;
+            if (!seen.speech.empty()) { std::lock_guard<std::mutex> lk(p.m); no = 900000000 + p.watchNo++ % 1000; p.say[no] = seen.speech; }  // 알림 번호와 겹치지 않는다
+            fired += std::string(fired.empty() ? "" : ",") + "{\"id\":" + std::to_string(no) + ",\"watch\":true,\"text\":\"" + jsonEscape(seen.text) + "\",\"voice\":" + (no ? "true" : "false") + "}";
+        }
         for (const auto& r : ringing.ring) {
             const bool speak = !r.speech.empty();
             if (speak) { std::lock_guard<std::mutex> lk(p.m); p.say[r.id] = r.speech; }
@@ -383,6 +391,11 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         const Pressed done = pressChore(provider, cmd, arg);
         if (!done.ok) { code = 409; return "{\"ok\":false,\"error\":\"" + jsonEscape(done.say) + "\"}"; }
         chores = ",\"say\":\"" + jsonEscape(done.say) + "\",\"chore\":" + done.json;
+    } else if (verb == "watch") {  // 지켜보기 켜고 끄기: "watch on|off|pc on|pc off|chat on|chat off"
+        static const std::map<std::string, watching::Ask> asks = {{"on", watching::Ask::On}, {"off", watching::Ask::Off}, {"pc on", watching::Ask::PcOn}, {"pc off", watching::Ask::PcOff}, {"chat on", watching::Ask::ChatOn}, {"chat off", watching::Ask::ChatOff}};
+        const auto it = asks.find(arg);
+        if (it == asks.end()) { code = 400; return R"({"ok":false,"error":"지켜보기 설정은 watch on|off, watch pc on|off, watch chat on|off 만 받아."})"; }
+        chores = ",\"say\":\"" + jsonEscape(watchSet(cmd, it->second)) + "\"";
     } else if (verb != "state") {
         std::string key, value, error;
         { std::lock_guard<std::mutex> lk(p.m); error = proactive::change(p.s, body, key, value); }
@@ -392,10 +405,12 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
     std::string list;
     const std::string problem = cmd.reminders.problem();  // 알림 파일을 쓸 수 없는 이유
     { for (const auto& r : cmd.reminders.list()) list += std::string(list.empty() ? "" : ",") + "{\"id\":" + std::to_string(r.id) + ",\"at\":\"" + jsonEscape(alarms::whenLabel(r, clk.now)) + "\",\"text\":\"" + jsonEscape(alarms::textLabel(r)) + "\"}"; }
+    std::string watch;
+    if (cmd.watchPc) { const watching::Settings w = cmd.watch.settings(); const auto flag = [](bool b) { return b ? "true" : "false"; }; watch = std::string(",\"watch\":{\"on\":") + flag(w.on) + ",\"pc\":" + flag(w.pc) + ",\"chat\":" + flag(w.chat) + ",\"unread\":" + listJson(cmd.watch.unread()) + "}"; }
     std::lock_guard<std::mutex> lk(p.m);
     return std::string("{\"ok\":true,\"on\":") + (p.s.on ? "true" : "false") + ",\"minutes\":" + std::to_string(p.s.minutes) + ",\"cap\":" + std::to_string(p.s.dailyCap) +
            ",\"quietFrom\":" + std::to_string(p.s.quietFrom / 60) + ",\"quietTo\":" + std::to_string(p.s.quietTo / 60) + ",\"today\":" + std::to_string(p.talker.today()) +
-           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + chores + power + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + talk + "}";
+           (verb == "poll" ? std::string(",\"why\":\"") + whyName(why) + "\"" : std::string()) + ",\"reminders\":[" + list + "],\"fired\":[" + fired + "]" + (missed.empty() ? "" : ",\"missed\":\"" + jsonEscape(missed) + "\"") + chores + power + (problem.empty() ? "" : ",\"problem\":\"" + jsonEscape(problem) + "\"") + watch + talk + "}";
 }
 
 std::string standbyJson(const CharacterHost& host) {
@@ -978,16 +993,17 @@ static int run(int argc, char** argv) {
     };
     if (evalMode == "--open-eval-run" && evalExtra["budget"] == "0") return openEval(nullptr);  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     // 앱별 소리·재생, 설정 화면, 스팀 게임 측정(Issue #144 v18 §6): 가짜 PC만 쓴다. 결과(부탁 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
-    const auto appEval = [&](const appeval::Make& make, const std::function<int()>& used) {
+    const auto appEval = [&](const appeval::Make& make, const std::function<int()>& used, std::string* bodies = nullptr) {
         const auto slurpFile = [](const std::string& p) { std::ifstream i(std::filesystem::u8path(p), std::ios::binary); return std::string((std::istreambuf_iterator<char>(i)), {}); };
         const std::string text = slurpFile(evalInput), states = slurpFile(evalExtra["state"]);
         int budget = -1; try { budget = std::stoi(evalExtra["budget"]); } catch (...) {}
         if (text.empty() || states.empty() || evalOut.empty() || budget < 0 || budget > 60) { std::printf("부탁 파일(--eval-input), 상태 파일(--eval-state)이나 --eval-out 이 없거나 예산(--eval-budget 0~60)이 올바르지 않아.\n호출 0회\n"); return 2; }
-        const appeval::Done d = appeval::run(make, used, budget, text, states, std::filesystem::temp_directory_path() / (L"suzune-app-eval-" + std::to_wstring(GetCurrentProcessId())));
+        const appeval::Done d = appeval::run(make, used, budget, text, states, std::filesystem::temp_directory_path() / (L"suzune-app-eval-" + std::to_wstring(GetCurrentProcessId())), bodies);
+        std::ofstream s(std::filesystem::u8path(evalOut + ".sent.txt"), std::ios::binary | std::ios::trunc); s << d.sent; s.close();  // 모델에 보낸 글 전부(WT-06)
         std::ofstream o(std::filesystem::u8path(evalOut), std::ios::binary | std::ios::trunc); o << d.rows; o.close();
         if (!d.bad.empty()) std::printf("%s\n", d.bad.c_str());
         std::printf("부탁 %d개, 무언가 하려던 것 %d개, 묻는 것 %d개, 건너뜀 %d개\n호출 %d회\n", d.asked, d.ran, d.held, d.skipped, used());
-        return o && d.bad.empty() ? 0 : 1;
+        return o && s && d.bad.empty() ? 0 : 1;
     };
     if (evalMode == "--app-eval-run" && evalExtra["budget"] == "0") return appEval(nullptr, [] { return 0; });  // 지어낸 답만 쓰는 시험. 저장된 연결도 읽지 않는다
     if (evalMode == "--bundle-place-run") {  // 개발용(Issue #142 A3-04): 실제 앱을 묶음 실행 그대로(bundleStart: 실행 전 검사, 이미 열린 창 쓰기, 실행, 놓기, 다시 재기) 하나씩 열고 놓는다. 모델 호출 0.
@@ -1240,11 +1256,17 @@ static int run(int argc, char** argv) {
             std::string personaText; const bool read = slurp(evalExtra["persona"], personaText); const PersonaState p = parsePersona(personaText);
             if (!read || !p.ok()) { std::printf("인격 파일(--eval-persona)을 읽지 못했어.\n호출 0회\n"); return 2; }
             const unsigned start = chatgpt::requestCounter().load(); const auto modelFn = [model] { return chatgpt::safeCode(model) ? model : std::string(); };
+            struct Kept : chatgpt::Web {  // 보낸 요청의 본문만 적는다. 헤더(인증)는 적지 않는다
+                chatgpt::Web& real; std::string bodies; explicit Kept(chatgpt::Web& w) : real(w) {}
+                void keep(const std::string& url, const std::string& body) { if (url.find("/responses") != std::string::npos) bodies += body + "\n"; }
+                HttpResponse send(const std::string& m, const std::string& u, const std::string& h, const std::string& b) override { keep(u, b); return real.send(m, u, h, b); }
+                HttpResponse stream(const std::string& m, const std::string& u, const std::string& h, const std::string& b, Flow& f) override { keep(u, b); return real.stream(m, u, h, b, f); }
+            } kept(web);
             return appEval([&](CommandContext& ctx) -> std::shared_ptr<ChatProvider> {
-                auto one = std::make_shared<chatgpt::Provider>(auth, web, p, modelFn); CommandContext* cp = &ctx;
+                auto one = std::make_shared<chatgpt::Provider>(auth, kept, p, modelFn); CommandContext* cp = &ctx;
                 one->memoryPrompt = [cp] { const std::string m = cp->memory.prompt(), t = cp->tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(cp->clock().now)); };  // 앱의 chatNotes 와 같다
                 return one;
-            }, [start] { return static_cast<int>(chatgpt::requestCounter().load() - start); });
+            }, [start] { return static_cast<int>(chatgpt::requestCounter().load() - start); }, &kept.bodies);
         }
         if (evalMode == "--tidy-eval-run") {  // 개발용(Issue #142 A3-05): 부탁마다 앱 그대로의 정리 만들기 결정(decideTidy, 형식 오류면 한 번 더)을 새로 한다. 폴더 읽기·옮기기 없음.
             // 입력 한 줄 = "번호<TAB>문장<TAB>기대". 기대 = "폴더;type|month" 또는 "none". 지우라는 부탁은 앱처럼 모델 없이 거절한다(none, 호출 0). 결과 TSV(문장 원문 포함)는 --eval-out 에만, 콘솔에는 숫자만
@@ -2015,6 +2037,21 @@ static int run(int argc, char** argv) {
         if (cloud) cloud->pcState = pcState;
         if (gpt) gpt->pcState = pcState;
     }
+    if (!mock || pcFake) {  // 지켜보기(Issue #159). 기본 꺼짐. 모의 모드(--pc-fake)는 신호를 받지도 창을 만지지도 않는다
+        auto w = std::make_shared<CommandContext::WatchPc>();
+        if (mock) { w->listen = [](auto, auto) { return true; }; w->mute = [] {}; w->state = [] { return pcstate::State{}; }; w->front = [] { return std::string(); }; w->focus = [](const watching::App&) { return false; }; w->launch = [](const watching::App&) { return std::optional<bool>(); }; }
+        else {
+            const auto eyes = std::make_shared<watchwin::Eyes>(screenLocked);
+            w->listen = [eyes](auto flashed, auto viewed) { return eyes->listen(std::move(flashed), std::move(viewed)); }; w->mute = [eyes] { eyes->mute(); };
+            w->state = [pcWatch] { return pcWatch->latest(); }; w->front = [] { return watchwin::keyOf(GetForegroundWindow()); };
+            w->focus = [eyes](const watching::App& a) { return eyes->focus(a); }; w->shown = [eyes](const watching::App& a) { return eyes->shown(a); }; w->launch = [eyes](const watching::App& a) { return eyes->launch(a); };
+        }
+        if (!host->settings.empty()) w->save = [file = host->settings](const std::string& k, const std::string& v) { return characters::writeSetting(file, k, v); };
+        cmd->watchPc = w;
+        const auto saved = [&](const char* k) { return host->settings.empty() ? std::string() : characters::readSetting(host->settings, k); };
+        if (saved("watch") == "on") watchUse(*cmd, {true, saved("watchPc") != "off", saved("watchChat") != "off"});
+        else cmd->watch.use({false, saved("watchPc") != "off", saved("watchChat") != "off"});
+    }
     // 일본어 더빙 합성기: 런타임은 SUZUNE_KOKORO_RUNTIME, 저장소 루트의 runtime/kokoro, 앱이 설치한 %LOCALAPPDATA%\Suzune\kokoro 순서다. 작업자는 앱을 켤 때 뒤에서 미리 켠다.
     kokoro::Kokoro::Config voice;
     const kokoro::Location at = kokoro::locateRuntime(kokoro::envWide(L"SUZUNE_KOKORO_RUNTIME"), places.repoRuntime, kokoro::envWide(L"LOCALAPPDATA"));
@@ -2154,7 +2191,7 @@ static int run(int argc, char** argv) {
         if (host->listener) host->listener->stop();  // 듣는 중이면 마이크를 닫는다
         if (host->standby->svc) { host->standby->svc.reset(); std::printf("호출 대기: 앱 종료로 마이크 닫음\n"); std::fflush(stdout); }  // VO-06
         { std::lock_guard<std::mutex> lk(host->stt->mu); if (host->stt->installer) host->stt->installer->cancel(); }
-        cmd->dub.cancel(); if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
+        cmd->dub.cancel(); if (cmd->watchPc) cmd->watchPc->mute(); if (speech) speech->shutdown(); const bool measured = pcWatch->stop(), clean = statusOverlay.stop() && measured; std::fflush(stdout); overlay::exitAfterStop(clean, 0); };
     if (shellMode == ShellMode::Window) {
         std::printf("Suzune (%s) · WebView2 %s · 창을 닫으면 종료돼.\n", modeText, runtimeVersion.c_str()); std::fflush(stdout);
         std::string why;

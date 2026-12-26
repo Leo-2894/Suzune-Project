@@ -171,6 +171,7 @@ inline Task redacted(Task t) {
     if (pc::docAction(t.action)) t.words.clear();
     if ((t.action == Action::YoutubePlay || t.action == Action::YoutubeNext) && t.status == Status::Succeeded) t.why.clear();  // 영상 제목·채널도 밖에서 온 글이다
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
+    if (t.name == "알림 온 앱 앞으로 가져오기") t.target.label.clear();  // 본 앱의 이름은 /debug 에 남기지 않는다(Issue #159)
     if (t.external) { t.why = whyOf(t); t.words.clear(); t.target.label = "(자료에서 온 대상)"; t.why = t.status == Status::Succeeded ? std::string() : t.why.substr(0, t.why.find('\n')); }
     return t;
 }
@@ -188,6 +189,9 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 아무것도 하지 않았어.", "[normal]返事の時間が過ぎたから、何もしなかったよ。"},
     {"승인 시간이 지나서 아무것도 옮기지 않았어.", "[normal]返事の時間が過ぎたから、何も移さなかったよ。"},
     {"승인 시간이 지나서 기다리기를 만들지 않았어.", "[normal]返事の時間が過ぎたから、待つのはやめておいたよ。"},
+    {"그사이 그 앱의 알림이 사라져서 아무것도 하지 않았어.", "[normal]その間にお知らせが消えたから、何もしなかったよ。"},  // 지켜보기(Issue #159)
+    {"그사이 알림이 사라져서 아무것도 하지 않았어.", "[normal]その間にお知らせが消えたから、何もしなかったよ。"},
+    {"알림 온 앱은 다른 일과 함께 못 해서 아무것도 안 했어. 따로 시켜 줘.", "[normal]お知らせが来たアプリのことは、ほかのお願いと一緒にはできないから、何もしなかったよ。別に頼んでね。"},
     {"알겠어, 아무것도 하지 않았어.", "[normal]分かった、何もしなかったよ。"},
     {"알겠어, 아무것도 옮기지 않았어.", "[normal]分かった、何も移さなかったよ。"},
     {"알겠어, 기다리기를 만들지 않았어.", "[normal]分かった、待つのはやめておいたよ。"},

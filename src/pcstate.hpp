@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 #include "overlay_window.hpp"
+#include <winioctl.h>
 
 namespace pcstate {
 
@@ -17,7 +18,7 @@ using Clock = std::chrono::steady_clock;
 constexpr int kEveryMs = 5000;
 constexpr int kStaleMs = 30000;  // 재는 일이 멈췄으면 옛 값을 지금 값처럼 보내지 않는다
 
-struct Disk { std::string name; double freeGb = -1; };  // 음수면 읽지 못함
+struct Disk { std::string name; double freeGb = -1; bool external = false; };  // freeGb 음수면 읽지 못함. external: USB 등으로 이은 디스크
 struct Battery { enum class State { None, Unread, Ok } state = State::None; int percent = -1; bool charging = false; };
 struct State { overlay::PcSnapshot pc; std::vector<Disk> disks; bool disksRead = true; Battery battery; Clock::time_point when{}; };
 
@@ -54,13 +55,13 @@ public:
     Reader() { pc_.baseline(); }
     State operator()() {
         State s; s.pc = overlay::stampMeasurement(pc_.sample(), last_, clockNow()); last_ = s.pc;
-        // shortcut: 윈도우가 고정 디스크라고 하는 것을 모두 넣는다(`.용량`과 같다). USB 외장 하드도 들 수 있다. 문제가 되면 연결 방식을 묻는다
+        // 윈도우가 고정 디스크라고 하는 것을 모두 넣는다(`.용량`과 같다). USB 외장 하드도 들어서, 지켜보기는 external 을 뺀다
         wchar_t names[256]{}; const DWORD n = GetLogicalDriveStringsW(255, names);
         s.disksRead = n > 0 && n < 256;
         for (const wchar_t* d = names; s.disksRead && *d; d += wcslen(d) + 1) {
             if (GetDriveTypeW(d) != DRIVE_FIXED) continue;
             ULARGE_INTEGER left{}; const bool ok = GetDiskFreeSpaceExW(d, &left, nullptr, nullptr) != 0;
-            s.disks.push_back({std::string(1, static_cast<char>(d[0])) + ":", ok ? static_cast<double>(left.QuadPart) / (1024.0 * 1024.0 * 1024.0) : -1.0});
+            s.disks.push_back({std::string(1, static_cast<char>(d[0])) + ":", ok ? static_cast<double>(left.QuadPart) / (1024.0 * 1024.0 * 1024.0) : -1.0, external(d[0])});
         }
         SYSTEM_POWER_STATUS b{};
         if (!GetSystemPowerStatus(&b) || b.BatteryFlag == 255) s.battery.state = Battery::State::Unread;
@@ -68,6 +69,14 @@ public:
         return s;
     }
 private:
+    static bool external(wchar_t letter) {  // 연결 방식만 묻는다(내용을 읽지 않고 권한도 필요 없다). 모르면 내장으로 본다
+        const HANDLE h = CreateFileW((std::wstring(L"\\\\.\\") + letter + L":").c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        STORAGE_PROPERTY_QUERY q{StorageDeviceProperty, PropertyStandardQuery, {}}; alignas(STORAGE_DEVICE_DESCRIPTOR) BYTE b[1024]{}; DWORD n = 0;
+        const bool ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, b, sizeof b, &n, nullptr) != 0; CloseHandle(h);
+        const STORAGE_BUS_TYPE bus = reinterpret_cast<STORAGE_DEVICE_DESCRIPTOR*>(b)->BusType;
+        return ok && (bus == BusTypeUsb || bus == BusType1394);  // SD·MMC 로 나오는 고정 디스크는 노트북의 내장 eMMC 다
+    }
     overlay::PcSampler pc_; overlay::PcSnapshot last_;
 };
 
