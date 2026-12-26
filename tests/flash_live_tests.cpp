@@ -27,7 +27,8 @@ int main() {
     const HWND quiet = window(L"secret title one", 100), other = window(L"secret title two", 400);
     std::mutex m; std::vector<HWND> seen;
     flash::Signal s; CHECK(!s.on()); CHECK(s.start([&](HWND h) { std::lock_guard<std::mutex> lk(m); seen.push_back(h); })); CHECK(s.on());
-    SetForegroundWindow(other); pump(1000);
+    pump(1500); { std::lock_guard<std::mutex> lk(m); seen.clear(); }  // 새 창이 앞에 서지 못하면 Windows 가 대신 깜빡인다. 그것이 지나간 뒤부터 본다
+    pump(1000);
     { std::lock_guard<std::mutex> lk(m); CHECK(seen.empty()); }  // 깜빡이지 않으면 오지 않는다
     blink(quiet); pump(1500);
     size_t got = 0;
