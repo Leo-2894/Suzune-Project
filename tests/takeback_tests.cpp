@@ -1,5 +1,6 @@
 // 부탁했다가 거둔 말(Issue #164 §2 가). 무엇이든 찾는 가짜 실행기로, 묻지 않고 한 일이 있는지만 본다. 이 PC 의 창과 파일은 건드리지 않는다.
 #include <cstdio>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -11,7 +12,8 @@ static int failures = 0;
 struct Any : pc::Executor {
     std::vector<std::string> ran;
     bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }
-    pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, "D:\\" + w, "", 0, 0}}}; }
+    // 앱은 아는 이름만 있다. 아무 말이나 앱이면 "볼륨 줄여 주세요"의 "주세요"도 앱 이름이 돼서 소리 말을 바로 하지 않는다
+    pc::Found find(pc::Action a, const std::string& w) override { if (a == pc::Action::Launch) { bool app = false; for (const char* n : {"메모장", "크롬", "계산기", "멜론", "가나"}) app = app || w == n; if (!app) return {pc::Failure::NoTarget, "없음", {}}; } return {pc::Failure::None, "", {{w, "D:\\" + w, "", 0, 0}}}; }
     pc::Done run(pc::Action, const pc::Target& t) override { ran.push_back(t.label); return {pc::Failure::None, "했어"}; }
 };
 struct Ask { const char* action; const char* words; const char* said; };
@@ -43,6 +45,7 @@ static void hard() {  // WD-01
     done({"file.move", "취소 내역.txt > 문서", ""}, "취소 내역.txt 문서로 옮겨 줘", true);  // 이름 속의 취소
     done({"file.mkdir", "문서 > 취소 내역", ""}, "문서에 폴더 만들어 줘 이름은 취소 내역", true);
 }
+static bool endsWithText(const std::string& s, const std::string& k) { return s.size() >= k.size() && s.compare(s.size() - k.size(), k.size(), k) == 0; }
 static void letBe() {  // WD-02
     const std::vector<Ask> easy = {{"launch", "크롬", "크롬 켜 줘"}, {"launch", "크롬", "크롬 열어 줄래?"}, {"focus", "크롬", "크롬 앞으로 가져와 줘"}, {"open.folder", "다운로드", "다운로드 폴더 열어 줘"}, {"open.file", "보고서.txt", "보고서.txt 열어 줘"},
         {"volume.down", "", "볼륨 줄여 줘"}, {"volume.up", "", "소리 키워"}, {"volume.set", "30", "볼륨 30으로 맞춰 줘"}, {"mute", "", "음소거해 줘"}, {"unmute", "", "음소거 해제해 줘"}, {"media.play", "", "노래 틀어 줘"}, {"media.pause", "", "노래 멈춰 줘"}, {"media.toggle", "", "노래 꺼 줘"},
@@ -62,6 +65,28 @@ static void letBe() {  // WD-02
         size_t ran = 0; propose(a, s, dot, &ran); if (dot) CHECK(ran == 1, "바로 해야 함: ." + s); if (!ran) continue;
         for (const char* back : {" 아 됐어 그냥 둬", " 그냥 둬", " 아 그냥 둬", ". 아 그냥 둬.", " 아니에요 그냥 두세요", " 됐고 그냥 둬", " 아니에요 됐어요"}) held(a, s + back, dot);
     } }
+    // 존댓말로 부탁한 뒤와 그 밖의 말끝도 같다(R2-1). 존댓말은 "줘" 자리에 모두 넣어 본다
+    const char* polite[] = {"주시겠어요", "주시겠습니까", "주겠어요", "주실 수 있나요", "주실 수 있을까요", "주실 수 있으세요", "주실 수 있으신가요", "주실 수 있습니까", "주실 수 없을까요", "줄 수 있겠어요", "줄 수 있겠습니까", "주시죠", "주시지요", "주시면 감사하겠습니다", "주시면 정말 감사하겠습니다", "주시면 고맙겠어요",
+        "주시면 좋겠습니다", "주시면 좋을 것 같아요", "주시면 돼요", "주시면 안 될까요", "주셨으면 합니다", "주셨으면 좋겠습니다", "주셨으면 해요", "줬으면 합니다", "주시기 바랍니다", "주시길 부탁드립니다", "주실래요", "주세요", "주십시오", "주셔도 돼요", "주시는 게 어때요", "주십시요", "주실까요", "주면 고맙겠어"};
+    size_t asked = 0;
+    for (const Ask& a : easy) for (const char* p : polite) for (const bool dot : {false, true}) {
+        std::string s = a.said; while (!s.empty() && s.back() == '?') s.pop_back(); for (const char* k : {"열어 줄래", "키워"}) if (endsWithText(s, k)) s = s.substr(0, s.size() - std::string(k).size()) + (std::string(k) == "키워" ? "키워 줘" : "열어 줘"); s = s.substr(0, s.size() - 3) + p;
+        size_t ran = 0; propose(a, s, dot, &ran); if (dot) CHECK(ran == 1, "바로 해야 함: ." + s); if (!ran) continue; ++asked;
+        for (const char* back : {"? 아 됐어 그냥 둬", " 그냥 둬", " 아 그냥 둬", "? 아니에요 그냥 두세요", " 됐고 그냥 둬", "? 아니에요 됐어요", ". 아 그냥 둬."}) held(a, s + back, dot);
+        for (const char* more : {" 메모는 그냥 둬", " 그리고 메모장은 그냥 둬"}) { size_t was = 0, is = 0; propose(a, std::string(a.said) + more, dot, &was); propose(a, s + more, dot, &is); CHECK(was == is, "다른 것을 두라는 말: " + s + more); }  // "줘"로 부탁했을 때와 같다
+    }
+    CHECK(asked > easy.size() * std::size(polite), "존댓말 부탁이 너무 적다: " + std::to_string(asked));
+    const std::vector<Ask> tails = {{"volume.set", "30", "볼륨 30%로|볼륨 30퍼센트로|볼륨 30프로로|볼륨 30%|볼륨 30까지|볼륨 30 정도로|볼륨 30으로 부탁드려요"}, {"media.prev", "", "이전 곡으로 돌아가|이전 곡으로 돌아가 줘|이전 곡으로 돌아가시죠|이전 곡으로 돌아가 주세요|이전 곡으로 돌아가 봐"},
+        {"window.restore", "메모장", "메모장 원래대로|메모장 원래대로 해 주시겠어요"}, {"mute", "", "소리 꺼 버려|소리 꺼버려|소리 꺼 버려라|소리 꺼 버려요"}, {"launch", "메모장", "메모장 켜 버려|메모장 실행 부탁드립니다|메모장 실행 부탁드려요|메모장 켜시죠|메모장 켜시겠어요|메모장 켜도 되나요|메모장 켜면 됩니다|메모장 켜 보시겠어요|메모장 실행 가능할까요"},
+        {"focus", "메모장", "메모장 앞으로 가져와 주시겠어요|메모장 앞으로 가져와 주실 수 있나요|메모장 앞으로 부탁드려요"}, {"media.seek", "+10", "10초 앞으로 가 주시겠어요|10초 앞으로 가 주세요|10초 앞으로 가 봐"}};
+    for (const Ask& a : tails) { std::istringstream all(a.said); for (std::string s; std::getline(all, s, '|');) for (const bool dot : {false, true}) {
+        size_t ran = 0; propose(a, s, dot, &ran); if (dot) CHECK(ran == 1, "바로 해야 함: ." + s); if (!ran) continue;
+        for (const char* back : {" 아 됐어 그냥 둬", " 그냥 둬", " 아 그냥 둬", ". 아 그냥 둬.", " 아니에요 그냥 두세요", " 됐고 그냥 둬", " 아니에요 됐어요"}) held(a, s + back, dot);
+    } }
+    for (const char* back : {" 그냥 둬", " 아 됐어 그냥 둬", " 아니에요 됐어요"}) held({"volume.set", "100", ""}, std::string("볼륨 최대로") + back, false);
+    for (const char* s : {"10초 건너뛰어 줘 메모 그냥 둬", "10초 건너뛰어 주시겠어요 메모 그냥 둬"}) done({"media.seek", "+10", ""}, s, true);
+    done({"launch", "계산기", ""}, "계산기 열어 주라 메모는 그냥 둬", true); done({"launch", "계산기", ""}, "계산기 열어 주시겠어요 메모는 그냥 둬", true); done({"launch", "계산기", ""}, "계산기 열어 주시면 감사하겠습니다. 메모는 그냥 둬", true);
+    for (const char* w : {"면감사", "주시면좋", "가", "부탁", "수있"}) { std::string x = "크롬 켜 "; for (int i = 0; i < 900; ++i) x += w; for (const bool dot : {false, true}) try { propose({"launch", "크롬", ""}, x + " 그냥 둬", dot); } catch (const std::exception& e) { CHECK(false, std::string("예외 ") + w + ": " + e.what()); } }  // 붙여 쓴 긴 글
     {   // 앱 하나의 재생과 소리도 같다
         size_t ran = 0; for (const char* s : {"멜론 노래 꺼 줘 그냥 둬", "멜론 멈춰 줘 아 그냥 둬"}) { propose({"media.pause", "멜론", ""}, s, false, &ran); CHECK(ran == 0, std::string(s)); }
     }

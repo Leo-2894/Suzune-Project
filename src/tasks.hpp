@@ -1216,23 +1216,35 @@ inline bool meant(Action a, const std::string& w, const std::string& in) {
 
 // ---- 부탁했다가 거둔 말(#164 §2 가) ----
 inline bool hardToUndo(Action a) { return a == Action::WindowClose || a == Action::FileCopy || a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew; }
+// 존댓말로 부탁하는 말끝인가: "켜 주시겠어요", "주실 수 있나요", "켜시죠", "주시면 감사하겠습니다", "켜 주셔도 돼요", "부탁드립니다". "켜 줘"와 같이 다룬다. 글의 끝만 본다: 부탁이 끝난 뒤에 다른 말("켜 주시겠어요 메모는")이 오면 아니다
+inline bool politeEnd(const std::string& s) {
+    static const std::string like = "(?: ?것 ?같(?:아|아요|습니다|은데|은데요))?", very = " ?(?:참 |정말 |진짜 |너무 |대단히 )?";
+    static const std::regex end("(?:(?:시|주)겠(?:어|니|나|냐|어요|나요|습니까)|(?:시|주)(?:죠|지요)|주시지|(?:십|주)쇼|십시요|셔요|주시오|시렵니까|실(?:까|래|는지|런지)(?:요)?|"
+        "(?:실|줄) ?수 ?(?:있|없)(?:어|니|나|냐|지|죠|을까|을지|는지|는가|겠어|겠니|겠나|으세|으신가|으신지|으실까|으실지|습니까|겠습니까)(?:요)?|"
+        "면" + very + "(?:감사|고맙|고마)[^ ]*" + like + "|(?:시|주|셨으|줬으)면" + very + "(?:안 ?)?(?:좋|돼|되|될|됩|해요|합니다|하는데|싶)[^ ]*" + like + "|(?:셔|줘)도 ?(?:돼|되|될|됩|괜찮|좋)[^ ]*|(?:시|주)는 ?(?:거|것|건|게) ?(?:좀 ?)?(?:어때|어떨|어떠|좋|가능)[^ ]*|"
+        "(?:시기|주기|시길|주길) ?(?:바라|바랍|바래|부탁|원)[^ ]*|부탁(?:해|할게|합니다|드려|드립니다|드릴게|드리겠습니다|드릴까|드려도 ?(?:될까|되나|돼|되겠습니까))(?:요)?|가능(?:해|할까|한가|한지|하신가|하실까|합니까)(?:요)?|"
+        "(?:좋겠|싶)(?:습니다|네요|는데요|은데요|군요|죠)|야 ?(?:돼요|해요|됩니다|합니다|하는데요|겠습니다|겠네요))$");
+    return std::regex_search(s.substr(s.size() - (std::min)(s.size(), size_t{200})), end);  // 긴 낱말에서 정규식의 셈 한도에 걸리지 않게 끝만 본다
+}
 // w 의 i 번째 낱말에서 이 동작의 부탁이 끝나는가. asksAt 이 모르는 말끝까지 본다: "가져와", "켜라", "켜 놔", "실행", "다음 곡으로", "볼륨 30". "켜고", "켜서", "메모장은"은 끝이 아니다. letBe 만 쓴다(asksAt 은 dropped 도 써서 늘리지 않는다)
 inline bool askEnds(Action a, const std::string& words, std::vector<std::string> w, size_t i) {
     if (settled(w, i) || asksAt(a, w, i)) return true;
-    std::string& x = w[i]; const auto cut = [&x](std::initializer_list<const char*> ks) { for (const std::string k : ks) if (x.size() > k.size() && endsWith(x, k)) { x.resize(x.size() - k.size()); return true; } return false; };
-    if (!cut({"십시오", "시오", "거라", "라", "렴", "요", "하기"})) cut({"으로", "로", "%", "퍼센트"});
-    const auto verb = [](const std::string& s) { return endsOne(s, {"켜", "열어", "띄워", "가져와", "불러", "불러와", "데려와", "끌어와", "올려", "내려", "당겨", "꺼내", "보내", "옮겨", "빼", "키워", "줄여", "낮춰", "높여", "맞춰", "바꿔", "틀어", "멈춰", "꺼", "돌려", "넘겨", "뛰어", "풀어", "보여", "들려", "시켜", "넘어가", "들어가", "가져오", "가져오자"}); };
+    { std::string tail; for (size_t k = i < 5 ? 0 : i - 5; k <= i; ++k) tail += (tail.empty() ? "" : " ") + w[k]; if (politeEnd(tail)) return true; }
+    const std::string whole = w[i]; std::string& x = w[i]; const auto cut = [&x](std::initializer_list<const char*> ks) { for (const std::string k : ks) if (x.size() > k.size() && endsWith(x, k)) { x.resize(x.size() - k.size()); return true; } return false; };
+    if (!cut({"십시오", "시오", "거라", "라", "렴", "요", "하기"})) cut({"퍼센트로", "프로로", "%로", "대로", "퍼센트", "프로", "%", "까지", "으로", "로"});  // "30%로", "원래대로"
+    const auto verb = [](const std::string& s) { return endsOne(s, {"켜", "열어", "띄워", "가져와", "불러", "불러와", "데려와", "끌어와", "올려", "내려", "당겨", "꺼내", "보내", "옮겨", "빼", "키워", "줄여", "낮춰", "높여", "맞춰", "바꿔", "틀어", "멈춰", "꺼", "돌려", "넘겨", "뛰어", "감아", "돌아가", "건너가", "풀어", "보여", "들려", "시켜", "넘어가", "들어가", "가져오", "가져오자"}); };
     if (verb(x) || endsOne(x, {"켜기", "열기", "띄우기", "가져오기", "끄기", "올리기", "내리기", "키우기", "줄이기", "높이기", "낮추기", "맞추기", "멈추기", "틀기", "넘기기"}) || oneOf(x, {"실행", "전환", "이동", "시작", "오픈", "접속", "재생", "설정", "해제", "업", "다운", "크게", "작게"})) return true;
     if ((a == Action::Focus || a == Action::Launch || a == Action::MediaSeek) && oneOf(x, {"앞", "뒤"})) return true;  // "앞으로", "10초 뒤로"
-    if ((a == Action::VolumeSet || a == Action::BrightnessSet) && x.find_first_not_of("0123456789") == std::string::npos) return true;
+    if ((a == Action::VolumeSet || a == Action::BrightnessSet) && (x.find_first_not_of("0123456789") == std::string::npos || oneOf(whole, {"반으로", "절반으로", "반만", "절반", "최대로", "최대", "끝까지"}))) return true;
     { std::istringstream row(actionRow(a).words); const std::string tail = (i ? w[i - 1] : "") + x; for (std::string k; row >> k;) if (endsWith(tail, k)) return true; }
     if (i == 0) return false;
-    if (oneOf(x, {"놔", "둬", "와", "가", "주", "좀", "부탁", "다오", "주게", "달라고", "나와", "빨리", "얼른", "지금", "당장", "제발"})) return askEnds(a, words, w, i - 1);  // "켜 놔", "당겨 와", "켜 다오"
+    if (oneOf(x, {"놔", "둬", "와", "가", "주", "좀", "부탁", "다오", "주게", "달라고", "나와", "빨리", "얼른", "지금", "당장", "제발", "버려", "봐", "주세", "정도"})) return askEnds(a, words, w, i - 1);  // "켜 놔", "당겨 와", "켜 다오"
     if (oneOf(x, {"돼", "되"}) && i > 1 && w[i - 1] == "안") { w.erase(w.begin() + static_cast<std::ptrdiff_t>(i) - 1); return askEnds(a, words, w, i - 1); }  // "켜 주면 안 돼"
-    if (oneOf(x, {"돼", "되"}) && endsOne(w[i - 1], {"면", "도"})) { w[i - 1].resize(w[i - 1].size() - 3); return askEnds(a, words, w, i - 1); }  // "켜면 돼"
-    for (const std::string k : {"놔", "둬", "주"}) if (x.size() > 3 && endsWith(x, k) && verb(x.substr(0, x.size() - 3))) return true;  // "켜놔"
+    if (oneOf(x, {"돼", "되", "되나", "되니", "되지", "되죠", "됩니다", "됩니까", "되겠어", "되겠니", "되겠습니까"}) && endsOne(w[i - 1], {"면", "도"})) { w[i - 1].resize(w[i - 1].size() - 3); return askEnds(a, words, w, i - 1); }  // "켜면 돼"
+    for (const std::string k : {"놔", "둬", "주", "버려"}) if (x.size() > k.size() && endsWith(x, k) && verb(x.substr(0, x.size() - k.size()))) return true;  // "켜놔"
+    if (a == Action::MediaSeek) return false;  // words 의 앱 이름은 앱이 이 글에서 짐작해 넣은 것일 수 있다: "10초 건너뛰어 줘 메모 그냥 둬"의 "메모"
     std::string name; std::vector<std::string> names; { std::istringstream all(words); for (std::string n; std::getline(all, n, '>');) names.push_back(squash(n)); }
-    for (size_t k = i; k > 0; --k) { name = w[k] + name; if (std::find(names.begin(), names.end(), name) != names.end()) return askEnds(a, "", w, k - 1); }  // "켜 줘 메모장"
+    for (size_t k = i; k > 0; --k) { name = (k == i ? whole : w[k]) + name; if (std::find(names.begin(), names.end(), name) != names.end()) return askEnds(a, "", w, k - 1); }  // "켜 줘 메모장"
     return false;
 }
 // 부탁이 끝난 바로 뒤의 "그냥 둬" 여섯 꼴. 이 여섯 말고는 늘리지 않는다. "메모장은 그냥 둬"는 다른 것을 두라는 말이다
