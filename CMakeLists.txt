@@ -50,7 +50,7 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_SOU
 if(SUZUNE_GIT_RC EQUAL 0 AND SUZUNE_GIT_SHA)
   target_compile_definitions(suzune PRIVATE SUZUNE_BUILD_SHA="${SUZUNE_GIT_SHA}")
 endif()
-target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv winmm wbemuuid windowsapp normaliz)
+target_link_libraries(suzune PRIVATE ws2_32 bcrypt winhttp ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib version wtsapi32 advapi32 ole32 oleaut32 shell32 user32 shlwapi gdi32 windowscodecs dwmapi userenv winmm wbemuuid windowsapp normaliz)
 # 웹 UI 파일을 실행 파일 옆에 둔다. 서버는 실행 파일 기준 web/ 에서 읽는다.
 # 스즈네 인격은 내장 목록에서 빠졌다(Issue #79, 수작업 기준본은 docs/reference/). 이전 빌드가 남긴 복사본을 지운다.
 add_custom_command(TARGET suzune POST_BUILD
