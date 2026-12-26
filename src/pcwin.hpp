@@ -627,7 +627,7 @@ private:
         if (!IsWindow(h) || (GetWindowThreadProcessId(h, &pid), pid != t.pid)) return {pc::Failure::NoTarget, "그 창이 닫혀서 앞으로 가져오지 못했어."};
         pullFront(h);
         for (int i = 0; i < 20; ++i) {
-            if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == h || GetForegroundWindow() == h) return {pc::Failure::None, "창이 앞에 온 것을 확인했어."};
+            if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == h || GetForegroundWindow() == h) { pullOver(h); return {pc::Failure::None, "창이 앞에 온 것을 확인했어."}; }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         return {pc::Failure::VerifyFailed, "창을 앞으로 가져오지 못했어. Windows 가 막았을 수 있어."};
@@ -680,7 +680,7 @@ private:
                 if (!fresh && (reinterpret_cast<HWND>(i.w.handle) != fg || fg == front)) continue;
                 const bool kin = fresh && (i.w.pid == pid || (!belongs(i, t) && launchedBy(i.w.pid, pid, since)));
                 if (!launchedWindow(i, t, appId, fresh, kin, belongs(i, t) || kin ? L"" : windowAppId(reinterpret_cast<HWND>(i.w.handle)))) continue;
-                if (fresh) pulling(reinterpret_cast<HWND>(i.w.handle));
+                if (fresh && reinterpret_cast<HWND>(i.w.handle) != fg) pulling(reinterpret_cast<HWND>(i.w.handle));
                 pc::Done d = fresh ? pc::told("새 창이 열린 것을 확인했어.", "") : pc::told("이미 열려 있던 앱 창이 앞에 온 것을 확인했어.", "이미 열려 있어서 그 창을 앞으로 가져왔어.");
                 d.opened = windowTarget(i.w, t.label);
                 return d;
