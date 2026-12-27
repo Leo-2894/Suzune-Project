@@ -722,6 +722,7 @@ inline Words piecesOf(const std::string& s) { Words out{""}; for (const char c :
 inline bool oneOf(const std::string& s, const Words& v) { return std::find(v.begin(), v.end(), s) != v.end(); }
 // 적을 글, 파일, 폴더가 모두 이번 입력에 있는가. 글은 낱말마다 본다(순서와 이음말은 달라도 된다). 모델이 지은 글이면 거짓이라 묻는다
 inline bool clipMeant(const std::string& words, const std::string& input);
+inline std::string withoutBody(Action a, const std::string& words, std::string input);
 inline bool writtenIn(Action a, const std::string& words, const std::string& input) {
     if (a == Action::ClipSet && !clipMeant(words, input)) return false;
     const Written w = writtenOf(a, words); const std::string in = squash(input); std::string name = squash(w.name), one; if (w.text.empty()) return false;
@@ -817,10 +818,13 @@ inline bool pointsTalk(const Written& w, const std::string& input, int count) {
 inline bool clipMeant(const std::string& words, const std::string& input) {
     const std::string in = squash(input), text = writtenOf(Action::ClipSet, words).text, t = squash(text);
     if (in.find(t + "라고") != std::string::npos || in.find(t + "이라고") != std::string::npos) return true;
-    for (const char* k : {"파일", "폴더", "링크", "주소", "사진", "그림", "이미지", "화면", "문서", "영상"}) if (in.find(k) != std::string::npos) return false;
+    if (text == kLastAnswer) return true;  // 어느 글인지는 pointsLast 가 본다
+    for (const std::string q : {"'", "\"", "‘", "“"}) if (input.find(q + text) != std::string::npos) return in.find("클립보드") != std::string::npos;  // 따옴표로 묶었으면 그 글이다
+    const std::string rest = squash(withoutBody(Action::ClipSet, words, input));  // 넣을 글 속의 "문서"는 문서를 말한 것이 아니다. 글의 끝말이면("가나 링크") 그것을 말한 것일 수 있다
+    for (const std::string k : {"파일", "폴더", "링크", "주소", "사진", "그림", "이미지", "화면", "문서", "영상"}) if (rest.find(k) != std::string::npos || endsWith(t, k)) return false;
     const size_t dot = text.rfind('.'), tail = dot == std::string::npos ? 0 : text.size() - dot - 1;  // "표.docx"
-    if (text.find("://") == std::string::npos && tail && tail <= 5 && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(dot) + 1, text.end(), [](unsigned char c) { return c < 128 && isalnum(c); })) return false;
-    return text == kLastAnswer || in.find("클립보드") != std::string::npos || in.find("clipboard") != std::string::npos;
+    if (text.find("://") == std::string::npos && tail && tail <= 5 && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(dot) + 1, text.end(), [](unsigned char c) { return c < 128 && isalnum(c); }) && std::any_of(text.begin() + static_cast<std::ptrdiff_t>(dot) + 1, text.end(), [](unsigned char c) { return isalpha(c); })) return false;  // "1.25"는 파일 이름이 아니다
+    return in.find("클립보드") != std::string::npos || in.find("clipboard") != std::string::npos;
 }
 // 적어 달라는 부탁이 아니라 묻는 말인가. rest 는 적을 글을 뺀 입력이다
 inline bool asksAbout(const std::string& rest) {
