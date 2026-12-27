@@ -57,6 +57,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::WindowMax: return {win + "크게 ", "키웠어", "못 키웠어", "키울까?", "키우는"};
         case Action::WindowRestore: return {win + "원래 크기로 ", "돌렸어", "못 돌렸어", "돌릴까?", "돌리는"};
         case Action::WindowPair: return {(one.empty() || two.empty() ? "두 창을" : one == two ? one + " 창 둘을" : rang(one) + " " + two + " 창을") + " 나란히 ", "놓았어", "놓지 못했어", "놓을까?", "놓는"};
+        case Action::WindowList: return {"켜진 앱을 ", "확인했어", "확인하지 못했어", "확인할까?", "알려 주는"};
         case Action::WindowClose: return {win, "닫았어", "못 닫았어", "닫을까?", "닫는"};
         case Action::Read: return {"지금 창 글을 ", "읽었어", "못 읽었어", "읽을까?", "읽는"};
         case Action::Search: return {"웹에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
@@ -158,6 +159,7 @@ inline std::string detail(const Task& t) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
         case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileZip: case Action::FileUnzip: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::MediaNow: return t.material;  // 제목·가수
+        case Action::WindowList: return t.material;  // 앱 이름
         case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
@@ -260,6 +262,16 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 창 나란히 놓기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ウィンドウは並べなかったよ。"},
     {"두 창을 나란히 놓지 못했어.", "[normal]二つのウィンドウを並べられなかったよ。"},
     {"그런데 두 창을 나란히 놓지 못했어.", "[normal]でも、二つのウィンドウを並べられなかったよ。"},
+    // 켜진 앱 알려 주기(#175)
+    {"켜진 앱을 확인했어.", "[normal]開いているアプリを確認したよ。"},
+    {"켜진 앱을 확인할까?", "[normal]開いているアプリを確認しようか？"},
+    {"이어서 켜진 앱을 확인할까?", "[normal]続けて、開いているアプリを確認しようか？"},
+    {"켜진 앱을 알려 주는 건 할 수 있어.", "[normal]開いているアプリを教えるのはできるよ。"},
+    {"켜진 앱 확인은 하지 않았어.", "[normal]開いているアプリは確認しなかったよ。"},
+    {"승인 시간이 지나서 켜진 앱 확인은 하지 않았어.", "[normal]返事の時間が過ぎたから、開いているアプリは確認しなかったよ。"},
+    {"켜진 앱을 확인하지 못했어.", "[normal]開いているアプリを確認できなかったよ。"},
+    {"그런데 켜진 앱을 확인하지 못했어.", "[normal]でも、開いているアプリを確認できなかったよ。"},
+    {"켜진 앱을 아래에 적어 뒀어. 창이 없는 앱은 빠져 있어.", "[normal]開いているアプリを下に書いておいたよ。ウィンドウがないアプリは入ってないよ。"},
     {"그 창을 원래 크기로 돌렸어.", "[normal]そのウィンドウを元の大きさに戻したよ。"},
     {"그 창을 원래 크기로 돌릴까?", "[normal]そのウィンドウを元の大きさに戻そうか？"},
     {"지금 창 글을 읽었어.", "[normal]今のウィンドウの文章を読んだよ。"},

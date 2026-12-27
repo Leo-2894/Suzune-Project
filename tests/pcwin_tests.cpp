@@ -247,6 +247,11 @@ int main() {
     CHECK(titles(matchWindows("vscode", wins)) == "3");
     CHECK(titles(matchWindows("작업관리자", wins)) == "5" && matchWindows("작업관리자", wins)[0].elevated);
     CHECK(matchWindows("없는창", wins).empty());
+    {  // 켜진 앱 알려 주기(#175): 같은 앱은 한 번, 이름을 모르는 창은 수만. 이름은 material 에만 있다
+        const pc::Done d = openApps({"메모장", "Google Chrome", "메모장", "", "applicationframehost"});
+        CHECK(d.fail == pc::Failure::None && d.material == "메모장, Google Chrome\n이름을 알 수 없는 창 2개" && d.detail == "켜진 앱 2개" && d.say.find("메모장") == std::string::npos);
+        CHECK(openApps({}).fail == pc::Failure::NoTarget && openApps({"", ""}).material == "이름을 알 수 없는 창 2개");
+    }
     const pc::Target t = windowTarget(wins[1]);
     CHECK(t.pid == 20 && t.window == 2 && t.title == "새 탭 - Google Chrome" && t.label == "새 탭 - Google Chrome (크롬)");
     // U-4: 승인 칸에는 사용자가 아는 이름. 시작 메뉴 이름이 먼저, 없으면 이름 표, 둘 다 없으면 실행 파일 이름

@@ -304,6 +304,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
         else if (r.action == pc::Action::FileZip) s += " (target: `file or folder`, or `file or folder > destination folder or new name` only if the user said it. Makes one .zip)";
         else if (r.action == pc::Action::FileUnzip) s += " (target: `zip file`, or `zip file > destination folder` only if the user said it)";
+        else if (r.action == pc::Action::WindowList) s += " (no target) tells which apps have a window open now. The app writes the names itself";
         else if (r.action == pc::Action::WindowPair) s += " (target: `left window > right window`, both names as the user wrote them, in the order the user said them. Puts two open windows side by side, half the screen each. It does not open apps: if the user also asks to open them, write `launch` lines first and still use the names here, not `@N`)";
         else if (r.action == pc::Action::Launch) s += " (target: always `the app name as the user wrote it > the app's original name`, e.g. `피씨 매니저 > PC Manager`; only the user's name if you do not know the original name)";
         else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";

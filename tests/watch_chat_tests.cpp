@@ -135,7 +135,21 @@ static void tool() {  // --app-eval-run 이 지켜보기를 잰다(B 의 WD-03, 
     CHECK(!appeval::run(nullptr, [] { return 0; }, 0, "1\tㄱ\t안녕\n", "[ㄱ]\n깜빡임\t가\t2\t보임\n", "x").bad.empty());
 }
 
-int main() {
+// 켜진 앱 알려 주기(Issue #175): 이름은 화면의 안내 줄에만 있고, 모델로 가는 글, /debug, 기억, 앞 대화에는 없다
+static void openAppList() {
+    struct Pc : pc::Executor {
+        bool supports(pc::Action a) const override { return a == pc::Action::WindowList || a == pc::Action::VolumeUp; }
+        pc::Found find(pc::Action, const std::string&) override { return {pc::Failure::None, "", {pc::Target{"", "", "", 0, 0}}}; }
+        pc::Done run(pc::Action a, const pc::Target&) override { return a == pc::Action::WindowList ? pcwin::openApps({"가나 편집기", "디스코드"}) : pc::told("볼륨", "볼륨을 올렸어."); }
+    };
+    for (const char* in : {"지금 켜진 앱 뭐 있어?", ".켜진 앱 알려 줘", ".켜진 앱 알려 주고 소리 키워 줘"}) {
+        Desk d; d.ctx.tasks.use(std::make_shared<Pc>()); d.m.plan = has(in, "소리") ? "window.list|\nvolume.up|" : "window.list|"; const ChatResult r = d.say(in, "window.list");
+        CHECK(has(r.notice, "가나 편집기, 디스코드") && !has(r.text, "디스코드") && has(r.text, "아래에 적어 뒀어") && r.taskJson.empty() && d.clean());
+        d.say("고마워"); CHECK(d.clean());
+    }
+    CHECK(pc::originOf(pc::Action::WindowList, "", "요즘 앱이 너무 많아") == pc::Origin::Model && pc::originOf(pc::Action::WindowList, "", "켜진 앱 알려 줘") == pc::Origin::User);
+}
+int main() { openAppList();
     tool(); toggles(); lists(); fronts(); told(); voices();
     std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures);
     return failures ? 1 : 0;
