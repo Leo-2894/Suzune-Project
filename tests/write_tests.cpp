@@ -31,6 +31,13 @@ int main() {
     CHECK(go(" > 정리.md > 늦지 말기", "정리.md에 늦지 말기라고 적어 줘").status == Status::Succeeded && get(home / L"정리.md") == "늦지 말기");  // 적을 글 속의 "지 말"은 하지 말라는 말이 아니다
     CHECK(go("값 비교 > a > b", "값 비교에 적어 줘 a b").fail == Failure::NoTarget && go(" > 부등호 > a > b", "부등호에 a > b 적어 줘").status == Status::Succeeded && get(home / L"부등호.txt") == "a > b");
     CHECK(go(" > 1.2 회의 > 확인", "1.2 회의에 확인 적어 줘").status == Status::Succeeded && get(home / L"1.2 회의.txt") == "확인");
+    // 말에 그대로 있는 \\n 은 줄바꿈이 아니다
+    CHECK(go(" > 경로 > C:\\new\\notes", "경로에 C:\\new\\notes 적어 줘").status == Status::Succeeded && get(home / L"경로.txt") == "C:\\new\\notes");
+    // 묻는 말, 적을 글이 아니라 다른 것을 가리키는 말은 묻는다. "~라고"면 글이다. 지은 글은 끝까지 보인다
+    const size_t before = count();
+    for (const auto& [w, in] : std::vector<std::pair<const char*, const char*>>{{" > > 우유", "우유 어떻게 저장해?"}, {" > > 우유", ".우유 메모 어떻게 해"}, {" > > 이 링크", "이 링크 저장해 줘"}, {" > > 복사한 글", "복사한 글 저장해 줘"}}) CHECK(go(w, in, in[0] == '.').status == Status::Pending && count() == before);
+    CHECK(go(" > 할것 > 이 닦기", "할것에 이 닦기라고 적어 줘").status == Status::Succeeded && get(home / L"할것.txt") == "이 닦기" && go(" > 산것 > 우유", "산것에 우유 적어 줄래?").status == Status::Succeeded);
+    CHECK(has(go((" > 긴것 > " + std::string(3000, 'x') + "끝").c_str(), "길게 써서 저장해 줘").why, "x끝"));
     // 모델이 지은 글이나 말하지 않은 이름, 음성, 거둔 말은 글을 보이고 묻는다
     const size_t n = count();
     t = go(" > > 바다는 넓고 푸르다", "바다로 짧은 시 하나 써서 저장해 줘"); CHECK(t.status == Status::Pending && has(t.why, "적을 글: 바다는 넓고 푸르다") && count() == n);

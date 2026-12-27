@@ -597,7 +597,7 @@ struct FileExecutor : pc::Executor {
         if (a == Action::FileMkdir) return mkdir(p, wide(t.to));
         if (a == Action::FileNew) return newFile(p, wide(t.to));
         if (a == Action::FileAppend) return append(p, t);
-        if (a == Action::FileWrite) return putNew(wide(t.to), windowsLines(t.title));
+        if (a == Action::FileWrite) { pc::Done d = putNew(wide(t.to), windowsLines(t.title)); if (d.fail == Failure::None) d.detail += "\n적은 글: " + pc::briefBody(t.title); return d; }
         if (a == Action::FileZip || a == Action::FileUnzip) return pack(p, wide(t.to), a == Action::FileUnzip);
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
         if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
