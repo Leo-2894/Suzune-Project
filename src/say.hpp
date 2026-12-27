@@ -85,6 +85,8 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::FileRename: return {or_(one, "그 파일") + " 이름을 " + ro(or_(two, "새 이름")) + " ", "바꿨어", "못 바꿨어", "바꿀까?", "바꾸는"};
         case Action::FileMkdir: return {or_(one, "그 폴더") + "에 " + eul(two.empty() ? "새 폴더" : kind(two, "폴더")) + " ", "만들었어", "못 만들었어", "만들까?", "만드는"};
         case Action::FileNew: return {or_(one, "그 폴더") + "에 " + (two.empty() ? "새 텍스트 파일을" : eul(kind(two, "파일"))) + " ", "만들었어", "못 만들었어", "만들까?", "만드는"};
+        case Action::FileZip: return {eul(or_(one, "그 파일")) + " ", "압축했어", "압축하지 못했어", "압축할까?", "압축하는"};
+        case Action::FileUnzip: return {(one.empty() ? "그 압축 파일" : one) + "의 압축을 ", "풀었어", "못 풀었어", "풀까?", "푸는"};
         case Action::SysTime: return {"시각을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::SysBattery: return {"배터리를 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::SysDisk: return {"남은 공간을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
@@ -152,7 +154,7 @@ inline std::string detail(const Task& t) {
     if (t.status != Status::Succeeded) return t.why.find('\n') == std::string::npos ? std::string() : t.why;
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
-        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
+        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileZip: case Action::FileUnzip: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
@@ -292,6 +294,23 @@ inline constexpr Spoken kSpoken[] = {
     {"그 파일 이름을 새 이름으로 바꿀까?", "[normal]そのファイルの名前を新しい名前に変えようか？"},
     {"그 폴더에 새 폴더를 만들었어.", "[normal]そのフォルダーに新しいフォルダーを作ったよ。"},
     {"그 폴더에 새 폴더를 만들까?", "[normal]そのフォルダーに新しいフォルダーを作ろうか？"},
+    // 압축하기와 풀기(#175)
+    {"그 파일을 압축했어.", "[normal]そのファイルを圧縮したよ。"},
+    {"그 파일을 압축할까?", "[normal]そのファイルを圧縮しようか？"},
+    {"이어서 그 파일을 압축할까?", "[normal]続けて、そのファイルを圧縮しようか？"},
+    {"파일을 압축하는 건 할 수 있어.", "[normal]ファイルを圧縮するのはできるよ。"},
+    {"압축하기는 하지 않았어.", "[normal]圧縮はしなかったよ。"},
+    {"승인 시간이 지나서 압축하기는 하지 않았어.", "[normal]返事の時間が過ぎたから、圧縮はしなかったよ。"},
+    {"그 파일을 압축하지 못했어.", "[normal]そのファイルを圧縮できなかったよ。"},
+    {"그런데 그 파일을 압축하지 못했어.", "[normal]でも、そのファイルを圧縮できなかったよ。"},
+    {"그 압축 파일의 압축을 풀었어.", "[normal]その圧縮ファイルを解凍したよ。"},
+    {"그 압축 파일의 압축을 풀까?", "[normal]その圧縮ファイルを解凍しようか？"},
+    {"이어서 그 압축 파일의 압축을 풀까?", "[normal]続けて、その圧縮ファイルを解凍しようか？"},
+    {"압축 파일의 압축을 푸는 건 할 수 있어.", "[normal]圧縮ファイルを解凍するのはできるよ。"},
+    {"압축 풀기는 하지 않았어.", "[normal]解凍はしなかったよ。"},
+    {"승인 시간이 지나서 압축 풀기는 하지 않았어.", "[normal]返事の時間が過ぎたから、解凍はしなかったよ。"},
+    {"그 압축 파일의 압축을 못 풀었어.", "[normal]その圧縮ファイルを解凍できなかったよ。"},
+    {"그런데 그 압축 파일의 압축을 못 풀었어.", "[normal]でも、その圧縮ファイルを解凍できなかったよ。"},
     {"그 폴더에 새 텍스트 파일을 만들었어.", "[normal]そのフォルダーに新しいテキストファイルを作ったよ。"},
     {"그 폴더에 새 텍스트 파일을 만들까?", "[normal]そのフォルダーに新しいテキストファイルを作ろうか？"},
     {"시각을 확인했어.", "[normal]時刻を確かめたよ。"},

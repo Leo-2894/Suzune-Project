@@ -301,6 +301,8 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::SettingsOpen) s += " (target: exactly one of " + pc::settingList() + ". Any other settings page cannot be opened. Plain `설정` is `launch|설정 > Settings`)";
         else if (r.action == pc::Action::SteamPlay) s += " (target: `game name as the user wrote it > original name`. Only when the user said 스팀 or calls it a Steam game. Opening Steam itself is `launch|스팀 > Steam`)";
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
+        else if (r.action == pc::Action::FileZip) s += " (target: `file or folder`, or `file or folder > destination folder or new name` only if the user said it. Makes one .zip)";
+        else if (r.action == pc::Action::FileUnzip) s += " (target: `zip file`, or `zip file > destination folder` only if the user said it)";
         else if (r.action == pc::Action::Launch) s += " (target: always `the app name as the user wrote it > the app's original name`, e.g. `피씨 매니저 > PC Manager`; only the user's name if you do not know the original name)";
         else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";
         else if (r.action == pc::Action::FileMkdir) s += " (target: `parent folder > new folder name`)";

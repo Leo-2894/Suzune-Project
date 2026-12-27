@@ -50,12 +50,7 @@ inline std::wstring monthOf(unsigned long long written) {
     return b;
 }
 // 같은 이름이 있을 때의 이름: "a.pdf" → "a (2).pdf". n 이 1 이면 그대로
-inline std::wstring numbered(const std::wstring& name, int n) {
-    if (n <= 1) return name;
-    const size_t dot = name.rfind(L'.');
-    const bool ext = dot != std::wstring::npos && dot > 0;
-    return (ext ? name.substr(0, dot) : name) + L" (" + std::to_wstring(n) + L")" + (ext ? name.substr(dot) : std::wstring());
-}
+using files::numbered;
 
 // ---- 만들 때의 결정(모델 1회, 형식 오류면 한 번 더). 모델에는 사용자의 부탁 글만 간다 ----
 struct Ask { std::string folder; By by = By::Type; bool error = false; std::string why, cannot; };

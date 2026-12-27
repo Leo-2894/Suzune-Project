@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 #include "tasks.hpp"
+#include "zip.hpp"
+#include <set>
 
 namespace files {
 
@@ -161,6 +163,14 @@ inline bool under(const std::wstring& p, const std::wstring& root) {
 }
 inline bool network(const std::wstring& p) { return p.size() >= 2 && (p[0] == L'\\' || p[0] == L'/') && (p[1] == L'\\' || p[1] == L'/'); }
 
+// 같은 이름이 있을 때의 이름: "a.pdf" → "a (2).pdf". n 이 1 이면 그대로
+inline std::wstring numbered(const std::wstring& name, int n) {
+    if (n <= 1) return name;
+    const size_t dot = name.rfind(L'.');
+    const bool ext = dot != std::wstring::npos && dot > 0;
+    return (ext ? name.substr(0, dot) : name) + L" (" + std::to_wstring(n) + L")" + (ext ? name.substr(dot) : std::wstring());
+}
+
 enum class Where { Inside, Root, Outside, Denied, Hidden, Missing };
 struct Spot { Where where = Where::Missing; std::wstring path; DWORD attrs = 0; FILETIME written{}; unsigned long long size = 0; size_t root = 0; };
 
@@ -221,7 +231,7 @@ struct FileExecutor : pc::Executor {
 
     static bool mine(Action a) {
         return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
-               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew;
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileZip || a == Action::FileUnzip;
     }
     bool supports(Action a) const override { return mine(a) || base->supports(a); }
     const std::vector<Root>& roots() const { return roots_; }
@@ -352,6 +362,7 @@ struct FileExecutor : pc::Executor {
             case Action::FindFile: case Action::FindRecent: return findList(a == Action::FindRecent ? std::wstring() : trimW(w));
             case Action::OpenFile: case Action::OpenFolder: return findOpen(a == Action::OpenFolder, w);
             case Action::FileMkdir: case Action::FileNew: return findMkdir(w, a == Action::FileNew);
+            case Action::FileZip: case Action::FileUnzip: return findZip(w, a == Action::FileUnzip);
             default: return findMove(a, w);
         }
     }
@@ -491,6 +502,43 @@ struct FileExecutor : pc::Executor {
         return refuse(Where::Missing);
     }
 
+    // 압축하기 "파일이나 폴더", 풀기 "압축 파일"(#175). 뒤에 "> 둘 폴더"나 (압축할 때만) "> 새 이름"을 붙일 수 있다. 만든 것은 원본 옆에, 같은 이름이 있으면 번호를 붙여 둔다
+    pc::Found findZip(const std::wstring& w, bool unzip) const {
+        const size_t gt = w.find(L'>'); const std::wstring from = trimW(w.substr(0, gt)), rest = gt == std::wstring::npos ? std::wstring() : trimW(w.substr(gt + 1));
+        std::vector<std::wstring> found = paths(from, !unzip, true), dests; std::wstring name;
+        if (unzip && found.empty()) found = paths(from + L".zip", false, true);  // "보고서 압축 풀어 줘"
+        if (!rest.empty()) {
+            dests = paths(rest, true, false);
+            if (dests.empty()) {
+                if (unzip || !validName(rest)) return refuse(Where::Missing, "그 폴더");
+                name = extOf(rest) == L"zip" ? rest : rest + L".zip";
+            }
+        }
+        pc::Found f; Where worst = Where::Missing; std::string why;
+        for (const std::wstring& p : found) {
+            const Spot s = spot(p); const bool dir = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (s.where == Where::Root && !unzip) { why = "허용 폴더 전체는 압축하지 않아. 그 안의 폴더를 말해 줘."; continue; }
+            if (s.where != Where::Inside) { if (s.where != Where::Missing) worst = s.where; continue; }
+            if (unzip && (dir || extOf(s.path) != L"zip")) { why = dir ? "폴더라서 풀 것이 없어." : "zip 파일만 풀 수 있어."; continue; }
+            if (onlineOnly(s.attrs)) { why = "온라인 전용 파일이라 하지 않아."; continue; }
+            const std::wstring whole = baseName(s.path), stem = dir || whole.rfind(L'.') == 0 ? whole : whole.substr(0, whole.rfind(L'.'));
+            for (const std::wstring& dp : dests.empty() ? std::vector<std::wstring>{parentOf(s.path)} : dests) {
+                const Spot d = spot(dp);
+                if (d.where != Where::Inside && d.where != Where::Root) { if (d.where != Where::Missing) worst = d.where; continue; }
+                if (!(d.attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+                if (dir && under(d.path, s.path)) { why = "압축할 폴더 안에는 만들 수 없어."; continue; }
+                std::wstring to;
+                for (int n = 1; n < 100 && to.empty(); ++n) if (const std::wstring t = d.path + L"\\" + (unzip ? stem + (n > 1 ? L" (" + std::to_wstring(n) + L")" : L"") : numbered(!name.empty() ? name : stem + L".zip", n)); GetFileAttributesW(t.c_str()) == INVALID_FILE_ATTRIBUTES) to = t;
+                if (to.empty() || !validName(baseName(to))) { why = "같은 이름이 너무 많아서 만들지 않았어."; continue; }
+                f.items.push_back(target(shown(s) + L" → " + baseName(to) + (sameW(d.path, parentOf(s.path)) ? L"" : L" · " + (d.where == Where::Root ? roots_[d.root].names[0] : shown(d))), s.path, to));
+            }
+        }
+        if (!f.items.empty()) return f;
+        if (worst != Where::Missing) return refuse(worst);
+        if (!why.empty()) return {Failure::Unsupported, why, {}};
+        return refuse(Where::Missing);
+    }
+
     // ---- 실행: 같은 경로를 다시 열어 최종 경로가 찾을 때와 같아야 한다 ----
     pc::Done run(Action a, const pc::Target& t) override {
         if (!mine(a)) return base->run(a, t);
@@ -503,6 +551,7 @@ struct FileExecutor : pc::Executor {
         const std::wstring p = wide(t.path);
         if (a == Action::FileMkdir) return mkdir(p, wide(t.to));
         if (a == Action::FileNew) return newFile(p, wide(t.to));
+        if (a == Action::FileZip || a == Action::FileUnzip) return pack(p, wide(t.to), a == Action::FileUnzip);
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
         if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
         const Spot s = spot(p);
@@ -657,7 +706,143 @@ struct FileExecutor : pc::Executor {
         return {Failure::None, "새 파일: " + utf8(at)};
     }
 
+    // ---- 압축(#175). 임시 이름으로 다 만든 뒤에만 이름을 바꾼다. 중간에 그만두면 임시 것만 지운다 ----
+    uint64_t zipBytes = 2ull << 30; size_t zipFiles = 10000; unsigned long long zipMs = 110000;  // 넣거나 풀 크기의 합, 항목 수, 걸리는 시간의 상한(시험이 줄인다)
+    static std::wstring longPath(const std::wstring& p) { return L"\\\\?\\" + p; }  // 임시 이름 안에서는 260자를 넘을 수 있다
+    struct Scrap {  // 만들다 만 것. 다 만들면 made 를 비운다. 남아 있으면 만든 것만 거꾸로 지운다
+        std::vector<std::pair<std::wstring, bool>> made; ~Scrap() { for (auto it = made.rbegin(); it != made.rend(); ++it) it->second ? RemoveDirectoryW(longPath(it->first).c_str()) : DeleteFileW(longPath(it->first).c_str()); }
+    };
+    pc::Done pack(const std::wstring& from, const std::wstring& to, bool unzip) {
+        Handle dir = holdDir(parentOf(to));
+        if (!dir.ok()) return {Failure::NoPermission, "둘 폴더를 다시 확인하지 못해 하지 않았어."};
+        const Spot s = spot(from);
+        if (!sameW(s.path, from) || s.where != Where::Inside) return changed(s);
+        if (onlineOnly(s.attrs)) return {Failure::Unsupported, "온라인 전용 파일이라 하지 않아."};
+        if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) return {Failure::ExecFailed, "그사이 같은 이름이 생겨서 하지 않았어. 다시 시켜 줘."};
+        const std::wstring tmp = parentOf(to) + L"\\.~suzune-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".tmp";
+        Scrap scrap; std::string note;
+        if (pc::Done d = unzip ? unpackTo(s, tmp, scrap, note) : packTo(s, tmp, scrap, note); d.fail != Failure::None) return d;
+        Handle h = openPath(tmp, DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE);
+        if (!h.ok() || !sameW(finalPath(h.h), tmp)) return {Failure::NoPermission, "만든 것의 자리를 다시 확인하지 못해 하지 않았어."};
+        bool moved = renameTo(h.h, to, false);
+        for (int i = 0; i < 10 && !moved && (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_SHARING_VIOLATION); ++i) { Sleep(200); moved = renameTo(h.h, to, false); }  // 백신이 방금 만든 파일을 보는 동안은 폴더 이름을 못 바꾼다
+        if (!moved) return busy(GetLastError(), unzip ? "풀지" : "압축하지");
+        scrap.made.clear();
+        const Spot e = spot(to);
+        if (!sameW(e.path, to) || e.where != Where::Inside || ((e.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) != unzip) return {Failure::VerifyFailed, "만든 것을 확인하지 못했어."};
+        return {Failure::None, (unzip ? "푼 폴더: " : "압축 파일: ") + utf8(e.path) + note};
+    }
+
 private:
+    pc::Done tooBig(const char* what) const { return {Failure::Unsupported, std::string(what) + " 너무 커서 하지 않았어(" + std::to_string(zipBytes >> 30) + "GB, " + std::to_string(zipFiles) + "개까지)."}; }
+    pc::Done packTo(const Spot& s, const std::wstring& tmp, Scrap& scrap, std::string& note) const {
+        struct Item { std::wstring path, name; bool dir; FILETIME at; };
+        const bool folder = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0; const std::wstring top = baseName(s.path);
+        std::vector<Item> items{{s.path, top, folder, s.written}}; uint64_t total = folder ? 0 : s.size; size_t left = 0;
+        for (size_t i = 0; i < items.size() && folder; ++i) {  // 폴더 안. 찾기와 같은 잣대로 숨김·시스템·링크는 넣지도 들어가지도 않는다
+            if (!items[i].dir) continue;
+            const std::wstring at = items[i].path, name = items[i].name; WIN32_FIND_DATAW d;
+            HANDLE h = FindFirstFileExW((at + L"\\*").c_str(), FindExInfoBasic, &d, FindExSearchNameMatch, nullptr, 0);
+            if (h == INVALID_HANDLE_VALUE) return busy(GetLastError(), "압축할 폴더를 읽지");
+            do {
+                if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..")) continue;
+                const std::wstring p = at + L"\\" + d.cFileName;
+                if (!walkable(d.dwFileAttributes, d.dwReserved0) || judge(p) != Where::Inside) { ++left; continue; }
+                const bool sub = (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                if (!sub && onlineOnly(attrsOf(p, d.dwFileAttributes))) { FindClose(h); return {Failure::Unsupported, "온라인 전용 파일이 들어 있어서 압축하지 않아."}; }
+                if (!sub) total += static_cast<uint64_t>(d.nFileSizeHigh) << 32 | d.nFileSizeLow;
+                items.push_back({p, name + L"/" + d.cFileName, sub, d.ftLastWriteTime});
+                if (items.size() > zipFiles || total > zipBytes) { FindClose(h); return tooBig("압축할 것이"); }
+            } while (FindNextFileW(h, &d));
+            FindClose(h);
+        }
+        if (total > zipBytes) return tooBig("압축할 것이");
+        Handle out(CreateFileW(longPath(tmp).c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!out.ok()) return busy(GetLastError(), "압축 파일을 만들지");
+        scrap.made.push_back({tmp, false});
+        const unsigned long long until = GetTickCount64() + zipMs;
+        zip::Writer z([&](const unsigned char* p, size_t n) { DWORD k = 0; return WriteFile(out.h, p, static_cast<DWORD>(n), &k, nullptr) && k == n; });
+        zip::Bytes buf(1 << 20);
+        for (const Item& it : items) {
+            FILETIME local{}; WORD day = 0x21, time = 0; if (!FileTimeToLocalFileTime(&it.at, &local) || !FileTimeToDosDateTime(&local, &day, &time)) { day = 0x21; time = 0; }
+            Handle in;
+            if (!it.dir) {
+                in = openPath(it.path, GENERIC_READ, FILE_SHARE_READ);
+                if (!in.ok()) return busy(GetLastError(), "압축하지");
+                const std::wstring now = finalPath(in.h);
+                if (!sameW(now, it.path) || judge(now) != Where::Inside) return {Failure::NoTarget, "압축하는 사이 파일이 바뀌어 하지 않았어. 다시 시켜 줘."};
+            }
+            bool ok = z.open(utf8(it.name) + (it.dir ? "/" : ""), it.dir, time, day);
+            for (DWORD n = 1; ok && !it.dir && n;) {
+                if (GetTickCount64() > until) return {Failure::ExecFailed, "너무 오래 걸려서 그만뒀어."};
+                if (!ReadFile(in.h, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr)) return busy(GetLastError(), "압축할 파일을 읽지");
+                if (n) ok = z.write(buf.data(), n);
+            }
+            if (!ok || !z.close()) return {Failure::ExecFailed, "압축 파일에 쓰지 못했어. 디스크 공간을 확인해 줘."};
+        }
+        if (!z.end()) return {Failure::ExecFailed, "압축 파일에 쓰지 못했어. 디스크 공간을 확인해 줘."};
+        if (left) note = "\n숨김 파일과 링크 " + std::to_string(left) + "개는 뺐어.";
+        return {};
+    }
+    // 묶음 속 이름을 풀 자리의 상대 경로로. 밖으로 나가거나 Windows 에서 쓸 수 없는 이름이면 빈 글. UTF-8 이라는 표시가 없으면 한국어 Windows 의 옛 묶음으로 읽는다
+    static std::wstring innerName(const zip::Entry& e) {
+        const UINT page = e.utf8 ? CP_UTF8 : 949; const int size = static_cast<int>(e.name.size());
+        int n = size ? MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, e.name.data(), size, nullptr, 0) : 0;
+        if (n <= 0) return {};
+        std::wstring w(static_cast<size_t>(n), L'\0'), out; MultiByteToWideChar(page, 0, e.name.data(), size, w.data(), n);
+        for (wchar_t& c : w) if (c == L'/') c = L'\\';
+        if (e.folder) w.pop_back();
+        for (size_t p = 0; p <= w.size();) { const size_t q = (std::min)(w.find(L'\\', p), w.size()); if (!validName(w.substr(p, q - p))) return {}; p = q + 1; }
+        return w.size() > 1000 ? std::wstring() : w;
+    }
+    pc::Done unpackTo(const Spot& s, const std::wstring& tmp, Scrap& scrap, std::string&) const {
+        Handle in = openPath(s.path, GENERIC_READ, FILE_SHARE_READ); LARGE_INTEGER size{};
+        if (!in.ok() || !GetFileSizeEx(in.h, &size)) return busy(GetLastError(), "압축 파일을 읽지");
+        if (!sameW(finalPath(in.h), s.path)) return changed(spot(s.path));
+        const zip::ReadAt read = [&](uint64_t at, unsigned char* p, size_t n) { OVERLAPPED o{}; o.Offset = static_cast<DWORD>(at); o.OffsetHigh = static_cast<DWORD>(at >> 32); DWORD k = 0; return ReadFile(in.h, p, static_cast<DWORD>(n), &k, &o) && k == n; };
+        const uint64_t whole = static_cast<uint64_t>(size.QuadPart); std::vector<zip::Entry> v;
+        if (!zip::list(whole, read, v, zipFiles)) return {Failure::Unsupported, "zip 파일이 아니거나 망가져서 풀지 못했어."};
+        if (v.empty()) return {Failure::Unsupported, "안이 비어 있는 압축 파일이야."};
+        uint64_t total = 0; std::vector<std::wstring> names; std::set<std::wstring> seen;  // 하나라도 걸리면 아무것도 풀지 않는다
+        for (const zip::Entry& e : v) {
+            if (e.locked) return {Failure::Unsupported, "암호가 걸린 압축 파일이라 풀지 못해."};
+            if (!e.folder && e.method != 0 && e.method != 8) return {Failure::Unsupported, "모르는 방식으로 압축돼 있어서 풀지 못해."};
+            const std::wstring n = innerName(e);
+            if (e.link || n.empty()) return {Failure::Unsupported, "폴더 밖을 가리키거나 Windows에서 쓸 수 없는 이름이 들어 있어서 풀지 않았어."};
+            if (!seen.insert(key(n)).second && !e.folder) return {Failure::Unsupported, "같은 이름의 파일이 두 번 들어 있어서 풀지 않았어."};
+            names.push_back(n); total += e.size;
+        }
+        if (v.size() > zipFiles || total > zipBytes || (total > (100ull << 20) && total / 200 > whole)) return tooBig("풀면");  // 200배 넘게 커지는 것은 압축 폭탄으로 본다
+        char zone[4096]; DWORD zoned = 0;  // 인터넷에서 받은 파일이라는 표시는 푼 파일에도 붙인다
+        if (Handle z = openPath(s.path + L":Zone.Identifier", GENERIC_READ, FILE_SHARE_READ); z.ok() && !ReadFile(z.h, zone, sizeof zone, &zoned, nullptr)) zoned = 0;
+        const unsigned long long until = GetTickCount64() + zipMs; bool late = false; std::set<std::wstring> dirs;
+        const auto folder = [&](const std::wstring& rel) {  // 상위 폴더부터 하나씩
+            for (size_t p = 0; p <= rel.size();) {
+                const size_t q = (std::min)(rel.find(L'\\', p), rel.size()); const std::wstring one = rel.substr(0, q); p = q + 1;
+                if (one.empty() || dirs.count(key(one))) continue;
+                if (!CreateDirectoryW(longPath(tmp + L"\\" + one).c_str(), nullptr)) return false;
+                dirs.insert(key(one)); scrap.made.push_back({tmp + L"\\" + one, true});
+            }
+            return true;
+        };
+        if (!CreateDirectoryW(tmp.c_str(), nullptr)) return busy(GetLastError(), "폴더를 만들지");
+        scrap.made.push_back({tmp, true});
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (!folder(v[i].folder ? names[i] : parentOf(names[i]))) return {Failure::ExecFailed, "폴더를 만들지 못해서 풀지 않았어."};
+            if (v[i].folder) continue;
+            const std::wstring p = tmp + L"\\" + names[i];
+            Handle out(CreateFileW(longPath(p).c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+            if (!out.ok()) return busy(GetLastError(), "파일을 만들지");
+            scrap.made.push_back({p, false});
+            const bool ok = zip::extract(whole, read, v[i], [&](const unsigned char* b, size_t n) { DWORD k = 0; late = late || GetTickCount64() > until; return !late && WriteFile(out.h, b, static_cast<DWORD>(n), &k, nullptr) && k == n; });
+            if (!ok) return late ? pc::Done{Failure::ExecFailed, "너무 오래 걸려서 그만뒀어."} : pc::Done{Failure::ExecFailed, "압축 파일이 망가졌거나 디스크 공간이 모자라서 풀지 못했어."};
+            FILETIME local{}, at{}; if (DosDateTimeToFileTime(v[i].date, v[i].time, &local) && LocalFileTimeToFileTime(&local, &at)) SetFileTime(out.h, nullptr, nullptr, &at);
+            out = Handle();
+            if (zoned) { DWORD k = 0; Handle z(CreateFileW(longPath(p + L":Zone.Identifier").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); if (z.ok()) WriteFile(z.h, zone, zoned, &k, nullptr); }
+        }
+        return {};
+    }
+
     std::vector<Root> roots_;
     std::vector<std::wstring> deny_;
 };
