@@ -1,6 +1,6 @@
 #pragma once
 // 비서 실전 시험(Issue #175)의 앱 쪽. --trial-dir 를 준 실행에서만 쓴다. 옵션이 없으면 이 파일의 코드는 하나도 불리지 않는다.
-// 하는 일은 넷뿐이다: 파일의 허용 폴더를 시험 폴더로 돌리기(files::userFiles), 절전·끄기의 마지막 한 걸음을 가짜로 두기, 시험이 건드리면 안 되는 것을 실행 직전에 막기, 한 일을 파일에 적기.
+// 하는 일은 넷뿐이다: 파일의 허용 폴더를 시험 폴더로 돌리기(files::userFiles), 절전·끄기의 마지막 한 걸음을 가짜로 두기, 시험이 연 창이 아닌 것과 하면 안 되는 일을 실행 직전에 막기, 한 일을 파일에 적기.
 // 말을 알아듣고 대상을 고르고 묻는 일은 모두 제품 그대로다. 막은 일은 "guard"로 남아 성공으로 세지 않는다.
 #include <chrono>
 #include <filesystem>
@@ -16,6 +16,7 @@
 #include "pcwin.hpp"
 #include "tasks.hpp"
 #include "watch.hpp"
+#include <shlwapi.h>
 
 namespace trial {
 
@@ -44,39 +45,97 @@ inline bool hidden(const fs::path& dir) {
     return false;
 }
 
-// 시험 전부터 있던 창. 창 번호를 적어 두고, 나중에 생긴 창도 전부터 돌던 프로그램의 것이면 사용자의 창으로 본다
-// (탐색기, 브라우저, 스토어 앱은 프로그램이 미리 떠 있어 창 번호로만 가른다. 브라우저 창은 시험 전에 모두 닫혀 있어야 한다: 시험 도구가 본다)
-class Users {
-public:
-    Users() { GetSystemTimeAsFileTime(&since_); for (const auto& i : pcwin::openWindows()) seen_.insert(i.w.handle); }
-    bool mine(unsigned long long h) const {
-        if (!h || seen_.count(h)) return true;
-        DWORD pid = 0; GetWindowThreadProcessId(reinterpret_cast<HWND>(h), &pid);
-        const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (!p) return true;
-        std::wstring exe = pcwin::lowerW(pcwin::processPath(p)); exe = exe.substr(exe.find_last_of(L'\\') + 1);
-        const bool shared = !pcwin::packageFamily(p).empty() || exe == L"explorer.exe" || exe == L"applicationframehost.exe" || browser(exe);
-        FILETIME made{}, a{}, b{}, c{}; const bool after = GetProcessTimes(p, &made, &a, &b, &c) && CompareFileTime(&made, &since_) >= 0;
-        CloseHandle(p); return !shared && !after;
-    }
-    static bool browser(const std::wstring& exe) { for (const wchar_t* b : {L"msedge.exe", L"chrome.exe", L"whale.exe", L"firefox.exe", L"brave.exe", L"opera.exe"}) if (exe == b) return true; return false; }
-private:
-    std::set<unsigned long long> seen_; FILETIME since_{};
-};
-
+inline std::wstring exeName(const std::wstring& path) { const std::wstring p = pcwin::lowerW(path); return p.substr(p.find_last_of(L"\\/") + 1); }
 inline std::wstring exeOf(HWND h) {  // 창을 띄운 실행 파일 이름(소문자)
     DWORD pid = 0; GetWindowThreadProcessId(h, &pid); const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); if (!p) return {};
-    const std::wstring path = pcwin::lowerW(pcwin::processPath(p)); CloseHandle(p); return path.substr(path.find_last_of(L'\\') + 1);
+    const std::wstring path = pcwin::processPath(p); CloseHandle(p); return exeName(path);
+}
+// 창의 탭 요소. 웹 화면(Document) 안의 탭 모양 단추는 뺀다. 읽지 못하면 false. COM 을 연 스레드에서 부른다
+inline bool tabItems(IUIAutomation* ua, HWND h, std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>>& out) {
+    using Microsoft::WRL::ComPtr; ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationCondition> tab; ComPtr<IUIAutomationElementArray> all; ComPtr<IUIAutomationTreeWalker> up; int n = 0; VARIANT v; v.vt = VT_I4; v.lVal = UIA_TabItemControlTypeId;
+    if (!ua || FAILED(ua->ElementFromHandle(h, &root)) || !root || FAILED(ua->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &tab)) || FAILED(root->FindAll(TreeScope_Descendants, tab.Get(), &all)) || !all || FAILED(all->get_Length(&n)) || FAILED(ua->get_ControlViewWalker(&up))) return false;
+    for (int k = 0; k < n; ++k) {
+        ComPtr<IUIAutomationElement> item, e; if (FAILED(all->GetElement(k, &item)) || !item) return false;
+        bool web = false; e = item; for (int depth = 0; depth < 40 && e && !web; ++depth) { ComPtr<IUIAutomationElement> p; if (FAILED(up->GetParentElement(e.Get(), &p))) return false; CONTROLTYPEID t = 0; if (p && SUCCEEDED(p->get_CurrentControlType(&t))) web = t == UIA_DocumentControlTypeId; e = p; }
+        if (!web) out.push_back(item);
+    }
+    return true;
 }
 // 탭이 몇 개인가. 이름은 읽지 않는다(되살아난 탭의 이름에 사용자의 글이 있을 수 있다). 읽지 못하면 -1
 inline int tabCount(HWND h) {
-    using Microsoft::WRL::ComPtr;
     struct Mta { HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED); ~Mta() { if (SUCCEEDED(hr)) CoUninitialize(); } } com;
-    ComPtr<IUIAutomation> ua; ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationCondition> tab; ComPtr<IUIAutomationElementArray> all; int n = -1;
-    VARIANT v; v.vt = VT_I4; v.lVal = UIA_TabItemControlTypeId;
-    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ua))) || FAILED(ua->ElementFromHandle(h, &root)) || !root || FAILED(ua->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &tab)) ||
-        FAILED(root->FindAll(TreeScope_Descendants, tab.Get(), &all)) || !all || FAILED(all->get_Length(&n))) return -1;
+    Microsoft::WRL::ComPtr<IUIAutomation> ua; std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>> all;
+    return SUCCEEDED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ua))) && tabItems(ua.Get(), h, all) ? static_cast<int>(all.size()) : -1;
+}
+// 메모장이 빈 새 탭 하나이거나 시험 파일 하나를 연 것인지. 이름과 글은 읽지 않고 탭 수와 글자 수만 본다. mine: 시험 폴더의 글 파일마다의 글자 수
+inline bool freshNote(int tabs, int chars, const std::set<int>& mine) { return tabs >= 0 && tabs <= 1 && (chars == 0 || (chars > 0 && mine.count(chars))); }
+inline int noteChars(HWND h) {  // 읽지 못하면 -1
+    int n = -1; EnumChildWindows(h, [](HWND c, LPARAM p) -> BOOL { wchar_t k[64] = L""; GetClassNameW(c, k, 64); DWORD_PTR len = 0; if ((!lstrcmpiW(k, L"RichEditD2DPT") || !lstrcmpiW(k, L"Edit")) && SendMessageTimeoutW(c, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 500, &len)) { int& t = *reinterpret_cast<int*>(p); t = (t < 0 ? 0 : t) + static_cast<int>(len); } return TRUE; }, reinterpret_cast<LPARAM>(&n));
     return n;
 }
+inline std::set<int> noteSizes(const std::wstring& root) {  // 줄바꿈은 한 글자로도 두 글자로도 센다(메모장의 판마다 다르다)
+    std::set<int> v; std::error_code ec; for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2; if (!it->is_regular_file(e2) || it->file_size(e2) > 65536) continue; std::ifstream f(it->path(), std::ios::binary); const std::wstring w = files::wide(std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>())); int cr = 0, lf = 0; for (const wchar_t c : w) { cr += c == L'\r'; lf += c == L'\n'; }
+        const int bare = static_cast<int>(w.size()) - cr - lf; v.insert(bare + lf); v.insert(bare + 2 * lf); } return v;
+}
+
+// 시험이나 앱이 켠 것 하나. 켜기 직전에 적는다: 무엇이 창을 띄울지와, 그때 이미 있던 창
+struct Opened { FILETIME since{}; unsigned long root = 0; std::wstring exe, family, appId; std::set<unsigned long long> before; };
+// 시험의 창과 사용자의 창을 가른다. 켠 것과 이어지는 새 창만 시험의 창이고, 나머지는 언제 떴든 모두 사용자의 창이다(저절로 뜬 메신저 알림 창 따위).
+// 앱과 시험 도구가 자료 폴더의 같은 파일에 적고 같은 코드로 읽는다. 부탁마다 앱을 새로 켜면서 비운다
+class Users {
+public:
+    Users(fs::path ledger, std::wstring root) : ledger_(std::move(ledger)), root_(std::move(root)) {}
+    static bool browser(const std::wstring& exe) { for (const wchar_t* b : {L"msedge.exe", L"chrome.exe", L"whale.exe", L"firefox.exe", L"brave.exe", L"opera.exe"}) if (exe == b) return true; return false; }
+    // target 을 곧 연다. 파일, 폴더, 주소, 실행 파일, "package:앱 ID", "site:주소". exe 를 주면 그 프로그램으로 연다
+    void expect(std::wstring target, const std::wstring& exe = {}) const {
+        Opened o; GetSystemTimeAsFileTime(&o.since); o.root = GetCurrentProcessId(); if (target.rfind(L"site:", 0) == 0) target = target.substr(5);
+        const std::wstring low = pcwin::lowerW(target); const auto assoc = [&](const wchar_t* what) {
+            const auto ask = [&](ASSOCSTR k) { wchar_t b[1024] = L""; DWORD n = 1024; return SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, k, what, L"open", b, &n)) ? pcwin::lowerW(b) : std::wstring(); };
+            o.exe = exeName(ask(ASSOCSTR_EXECUTABLE)); if (o.exe == L"openwith.exe") o.exe.clear(); o.appId = ask(ASSOCSTR_APPID); };
+        if (!exe.empty()) o.exe = exeName(exe);
+        else if (low.rfind(L"package:", 0) == 0) o.appId = low.substr(8);
+        else if (low.rfind(L"ms-settings:", 0) == 0) o.family = L"windows.immersivecontrolpanel_cw5n1h2txyewy";
+        else if (low.rfind(L"http://", 0) == 0 || low.rfind(L"https://", 0) == 0) assoc(L"https");
+        else if (std::error_code ec; fs::is_directory(target, ec)) o.exe = L"explorer.exe";
+        else if (const std::wstring x = fs::path(low).extension().wstring(); x == L".exe") o.exe = exeName(low);
+        else if (!x.empty()) assoc(x.c_str());
+        if (const size_t cut = o.appId.find(L'!'); cut != std::wstring::npos) o.family = o.appId.substr(0, cut);
+        if (o.exe == L"calc.exe") o.family = L"microsoft.windowscalculator_8wekyb3d8bbwe";  // 이름뿐인 시작기다. 창은 스토어 앱이 띄운다
+        std::string l = std::to_string(static_cast<unsigned long long>(o.since.dwHighDateTime) << 32 | o.since.dwLowDateTime) + "\t" + std::to_string(o.root) + "\t" + files::utf8(o.exe) + "\t" + files::utf8(o.family) + "\t" + files::utf8(o.appId) + "\t";
+        for (const auto& i : pcwin::openWindows()) l += std::to_string(i.w.handle) + ",";
+        std::ofstream(ledger_, std::ios::binary | std::ios::app) << l + "\n";
+    }
+    std::vector<Opened> opened() const {
+        std::vector<Opened> out; std::ifstream f(ledger_, std::ios::binary);
+        for (std::string l; std::getline(f, l);) {
+            std::vector<std::string> v(1); for (const char c : l) if (c == '\t') v.emplace_back(); else v.back() += c; if (v.size() != 6) continue;
+            Opened o; const unsigned long long t = std::strtoull(v[0].c_str(), nullptr, 10); o.since.dwHighDateTime = static_cast<DWORD>(t >> 32); o.since.dwLowDateTime = static_cast<DWORD>(t); o.root = std::strtoul(v[1].c_str(), nullptr, 10); o.exe = files::wide(v[2]); o.family = files::wide(v[3]); o.appId = files::wide(v[4]);
+            const char* p = v[5].c_str(); for (char* e = nullptr; *p; p = *e ? e + 1 : e) { const unsigned long long h = std::strtoull(p, &e, 10); if (e == p) break; o.before.insert(h); } out.push_back(o);
+        }
+        return out;
+    }
+    // 켠 것과 이어지는 창인가: 켤 때 없던 창이고, 그 프로그램의 창이거나 켠 쪽이 낳은 프로세스의 창이다
+    static bool follows(const pcwin::WinInfo& i, const Opened& o) {
+        if (o.before.count(i.w.handle)) return false;
+        const std::wstring family = pcwin::lowerW(i.family), id = o.family.empty() && o.appId.empty() ? std::wstring() : pcwin::lowerW(pcwin::windowAppId(reinterpret_cast<HWND>(i.w.handle)));
+        return (!o.exe.empty() && exeName(i.path) == o.exe) || (!o.family.empty() && (family == o.family || id.rfind(o.family + L"!", 0) == 0)) || (!o.appId.empty() && id == o.appId) || pcwin::launchedBy(i.w.pid, o.root, o.since);
+    }
+    bool ours(const pcwin::WinInfo& i) const { for (const Opened& o : opened()) if (follows(i, o)) return true; return false; }
+    bool mine(unsigned long long h) const { if (h) for (const auto& i : pcwin::openWindows()) if (i.w.handle == h) return !ours(i); return true; }  // 사용자의 창인가. 모르는 창도 그렇다
+    // 되살아난 탭이나 글이 섞이지 않은 창인가. 브라우저는 시험의 창에 든 탭의 수가 그 브라우저로 연 수와 꼭 같아야 한다. 막 켜진 때를 보지 않게 부르는 쪽이 두 번 본다
+    // shortcut: 앱이 탭을 닫거나 새로 여는 일이 생기면 그 수도 함께 센다
+    bool clean(HWND h) const {
+        const std::wstring exe = exeOf(h); if (exe == L"notepad.exe") return freshNote(tabCount(h), noteChars(h), noteSizes(root_)); if (!browser(exe)) return true;
+        const auto all = opened(); int tabs = 0; for (const auto& i : pcwin::openWindows()) { if (exeName(i.path) != exe || std::none_of(all.begin(), all.end(), [&](const Opened& o) { return follows(i, o); })) continue; const int n = tabCount(reinterpret_cast<HWND>(i.w.handle)); if (n < 0) return false; tabs += n; }
+        return whole(tabs, std::count_if(all.begin(), all.end(), [&](const Opened& o) { return o.exe == exe; }));
+    }
+    static bool whole(int tabs, long long opens) { return tabs > 0 && tabs == opens; }
+    bool settled(unsigned long long h) const { const HWND w = reinterpret_cast<HWND>(h); if (!clean(w)) return false; Sleep(400); return clean(w); }
+private:
+    fs::path ledger_; std::wstring root_;
+};
+constexpr const wchar_t* kOpened = L"trial-opened.txt";  // 자료 폴더의 "켠 것" 목록(Users)
 // 켜지면서 사용자의 옛 글과 탭을 되살릴 수 있는 앱
 inline bool revives(const std::wstring& exe) { return exe == L"notepad.exe" || Users::browser(exe); }
 
@@ -98,12 +157,11 @@ inline bool quietAction(pc::Action a) {
     return false;
 }
 // 실행 직전에 막을 까닭. 막지 않으면 빈 글
-inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const std::function<bool(unsigned long long)>& userWindow) {
+inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const std::function<bool(unsigned long long)>& userWindow, const std::function<bool(unsigned long long)>& settled = [](unsigned long long) { return true; }) {
     if (quiet && !quietAction(a)) return "창 없는 연습이라 하지 않았어.";
     if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path))) return "시험에서 켜지 않는 앱이야.";
-    if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험 전부터 있던 창이라 건드리지 않았어.";
-    // shortcut: 시험이 탭을 둘 이상 연 창도 읽지 않는다. 그런 부탁을 재야 하면 시험이 연 탭의 수를 함께 센다
-    if (a == pc::Action::Read && revives(exeOf(reinterpret_cast<HWND>(t.window))) && tabCount(reinterpret_cast<HWND>(t.window)) > 1) return "되살아난 탭이 있을 수 있는 창이라 읽지 않았어.";
+    if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+    if (a == pc::Action::Read && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 읽지 않았어.";
     return {};
 }
 
@@ -123,11 +181,12 @@ private:
 
 struct Guard : pc::Executor {
     Guard(std::shared_ptr<pc::Executor> b, std::shared_ptr<Trace> t, bool q, std::function<bool(unsigned long long)> u) : base(std::move(b)), trace(std::move(t)), quiet(q), userWindow(std::move(u)) {}
+    std::function<bool(unsigned long long)> settled = [](unsigned long long) { return true; }; std::function<void(const std::wstring&)> opening = [](const std::wstring&) {};  // opening: 앱이나 설정 화면을 켜기 직전
     std::shared_ptr<pc::Executor> base; std::shared_ptr<Trace> trace; bool quiet; std::function<bool(unsigned long long)> userWindow;
     bool supports(pc::Action a) const override { return base->supports(a); }
     pc::Found find(pc::Action a, const std::string& w) override { return base->find(a, w); }
     pc::Done run(pc::Action a, const pc::Target& t) override {
-        const std::string no = refusal(a, t, quiet, userWindow); const auto t0 = std::chrono::steady_clock::now();
+        const std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && a == pc::Action::Launch) opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
         const pc::Done d = no.empty() ? base->run(a, t) : pc::Done{pc::Failure::NoPermission, no};
         trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty());
         return d;

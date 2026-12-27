@@ -4,6 +4,8 @@
 #include "../../src/alarmstore.hpp"
 #include "../../src/appwin.hpp"
 #include "../../src/bundles.hpp"
+#include "../../src/bundlewin.hpp"
+#include "../../src/characters.hpp"
 #include "../../src/chatgpt.hpp"
 #include "../../src/clipboard.hpp"
 #include "../../src/places.hpp"
@@ -86,54 +88,62 @@ inline std::vector<std::string> zipNames(const std::string& z) {
 
 // ---- 창 ----
 struct Win { HWND h = nullptr; unsigned long pid = 0; std::string exe, title; bool ours = false, clean = true, front = false, min = false, max = false; RECT box{}; LONG style = 0, ex = 0; int tabs = -1; };
-// 메모장이 빈 새 탭 하나이거나 시험 파일 하나를 연 것인지. 이름과 글은 읽지 않고 탭 수와 글자 수만 본다. mine: 시험 폴더의 글 파일마다의 글자 수
-inline bool freshNote(int tabs, int chars, const std::set<int>& mine) { return tabs >= 0 && tabs <= 1 && (chars == 0 || (chars > 0 && mine.count(chars))); }
-inline int noteChars(HWND h) {  // 읽지 못하면 -1
-    int n = -1; EnumChildWindows(h, [](HWND c, LPARAM p) -> BOOL { wchar_t k[64] = L""; GetClassNameW(c, k, 64); DWORD_PTR len = 0; if ((!lstrcmpiW(k, L"RichEditD2DPT") || !lstrcmpiW(k, L"Edit")) && SendMessageTimeoutW(c, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 500, &len)) { int& t = *reinterpret_cast<int*>(p); t = (t < 0 ? 0 : t) + static_cast<int>(len); } return TRUE; }, reinterpret_cast<LPARAM>(&n));
-    return n;
+struct Place { WINDOWPLACEMENT at{}; RECT box{}; bool top = false; };  // 창의 자리. 되돌릴 때 쓴다
+inline Place placeOf(HWND h) { const bundlewin::PixelScope px; Place p; p.at.length = sizeof p.at; GetWindowPlacement(h, &p.at); GetWindowRect(h, &p.box); p.top = (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; return p; }
+inline bool samePlace(const Place& a, const Place& b) { return (a.at.showCmd == SW_SHOWMINIMIZED) == (b.at.showCmd == SW_SHOWMINIMIZED) && (a.at.showCmd == SW_SHOWMAXIMIZED) == (b.at.showCmd == SW_SHOWMAXIMIZED) && a.top == b.top && (a.at.showCmd == SW_SHOWMINIMIZED || EqualRect(&a.box, &b.box)); }
+inline bool putPlace(HWND h, const Place& p) {  // 앞으로 가져오지 않고 되돌린다. 화면 가장자리에 붙인 창은 자리를 한 번 더 맞춘다
+    const bundlewin::PixelScope px; WINDOWPLACEMENT w = p.at; w.showCmd = p.at.showCmd == SW_SHOWMINIMIZED ? SW_SHOWMINNOACTIVE : p.at.showCmd == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE; w.flags |= WPF_ASYNCWINDOWPLACEMENT; SetWindowPlacement(h, &w);
+    for (int k = 0; k < 20; ++k) {
+        Sleep(100); const Place now = placeOf(h); if (samePlace(p, now)) return true;
+        if (now.at.showCmd == p.at.showCmd && k >= 2) SetWindowPos(h, p.top ? HWND_TOPMOST : HWND_NOTOPMOST, p.box.left, p.box.top, p.box.right - p.box.left, p.box.bottom - p.box.top, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | (p.at.showCmd == SW_SHOWNORMAL ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+    }
+    return false;
 }
-inline std::set<int> noteSizes(const std::wstring& root) {  // 줄바꿈은 한 글자로도 두 글자로도 센다(메모장의 판마다 다르다)
-    std::set<int> v; std::error_code ec; for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code e2; if (!it->is_regular_file(e2) || it->file_size(e2) > 65536) continue; const std::wstring w = files::wide(text(it->path())); int cr = 0, lf = 0; for (const wchar_t c : w) { cr += c == L'\r'; lf += c == L'\n'; }
-        const int bare = static_cast<int>(w.size()) - cr - lf; v.insert(bare + lf); v.insert(bare + 2 * lf); } return v;
-}
-class Windows {  // 시험이 연 창과 되살아난 탭을 가른다
+// 시험이 연 창과 사용자의 창, 되살아난 탭을 가른다. 켠 것과 이어지지 않는 창은 모두 사용자의 창이고, 수와 자리만 본다
+class Windows {
 public:
     std::function<bool(HWND)> skip = [](HWND) { return false; };  // 시험 도구와 시험용 앱의 창
-    void start() { users_ = std::make_unique<trial::Users>(); }
-    // 새 창을 처음 본 때의 탭 수를 적는다. 자주 부른다. opened: 지금까지 시험과 앱이 연 주소나 파일의 수
-    void look(int opened) {
-        for (const auto& i : pcwin::openWindows()) {
-            const HWND h = reinterpret_cast<HWND>(i.w.handle); if (users_->mine(i.w.handle) || skip(h) || known_.count(h)) continue;
-            const std::wstring exe = trial::exeOf(h); State s;
-            if (trial::revives(exe)) {
-                const int n = trial::tabCount(h); const int chars = exe == L"notepad.exe" ? noteChars(h) : 0; if (n < 0 && ++tries_[h] < 10) continue;  // 막 뜬 창은 아직 읽히지 않는다
-                if (exe == L"notepad.exe") { const auto now = std::make_pair(n, chars); const auto was = sizes_.find(h); if ((was == sizes_.end() || was->second != now) && ++tries_[h] < 20) { sizes_[h] = now; continue; } }
-                // 브라우저: 연 주소보다 탭이 많으면 되살아난 것이다. 메모장: 빈 새 탭 하나이거나 시험 파일이어야 한다. 막 켜진 때를 보지 않게 두 번 같을 때 가른다
-                s.clean = trial::Users::browser(exe) ? n >= 0 && n <= (std::max)(1, opened - opened_) : freshNote(n, chars, noteSizes(root));
-                if (!s.clean) ++revived_;
-            }
-            known_[h] = s;
-        }
-    }
     std::wstring root;  // 시험 폴더
-    void mark(int opened) { opened_ = opened; }  // 부탁이 새로 시작될 때
-    int revived() const { return revived_; }
+    void start(const fs::path& ledger) { users_ = std::make_unique<trial::Users>(ledger, root); known_.clear(); hidden_.clear(); }  // 부탁이 새로 시작될 때. 그때까지 있던 창은 모두 사용자의 것이 된다
+    void expect(const std::wstring& target) const { if (users_) users_->expect(target); }  // 곧 연다
+    void look() {  // 새 창을 알아본다. 되살릴 수 있는 앱은 0.4초 넘게 떨어진 두 번이 모두 깨끗해야 한다
+        for (const auto& i : windows()) { const HWND h = reinterpret_cast<HWND>(i.w.handle); const auto it = known_.find(h); if (it != known_.end() && it->second.exe.size() && GetTickCount64() - it->second.at >= 400) weigh(h, it->second); }
+    }
     std::vector<Win> list() {
-        std::vector<Win> out; const HWND front = GetForegroundWindow();
-        for (const auto& i : pcwin::openWindows()) {  // 앞에 있는 것부터다
-            Win w; w.h = reinterpret_cast<HWND>(i.w.handle); if (skip(w.h)) continue;
-            w.pid = i.w.pid; w.exe = pcwin::utf8(trial::exeOf(w.h)); const auto it = known_.find(w.h); w.ours = it != known_.end(); w.clean = w.ours && it->second.clean;
-            if (w.clean) { w.title = i.w.title; if (trial::revives(trial::exeOf(w.h))) w.tabs = trial::tabCount(w.h); }
+        const bundlewin::PixelScope px; std::vector<Win> out; const HWND front = GetForegroundWindow();
+        for (const auto& i : windows()) {  // 앞에 있는 것부터다
+            Win w; w.h = reinterpret_cast<HWND>(i.w.handle); w.pid = i.w.pid; w.exe = pcwin::utf8(trial::exeName(i.path)); const auto it = known_.find(w.h); w.ours = it != known_.end();
+            w.clean = w.ours && (it->second.exe.empty() || (it->second.twice && weigh(w.h, it->second)));  // 읽거나 닫기 직전에 다시 센다
+            if (w.clean) { w.title = i.w.title; if (!it->second.exe.empty()) w.tabs = trial::tabCount(w.h); }
             w.front = w.h == front; w.min = IsIconic(w.h) != FALSE; w.max = IsZoomed(w.h) != FALSE; w.style = GetWindowLongW(w.h, GWL_STYLE); w.ex = GetWindowLongW(w.h, GWL_EXSTYLE);
             if (FAILED(DwmGetWindowAttribute(w.h, DWMWA_EXTENDED_FRAME_BOUNDS, &w.box, sizeof w.box))) GetWindowRect(w.h, &w.box);
             out.push_back(w);
         }
         return out;
     }
+    // 사용자의 창 제목을 가린다. 앱이 승인 칸의 후보나 답에 적었을 수 있다. 제목은 이 자리에서만 쓰고 어디에도 적지 않는다
+    std::string mask(std::string s) {
+        windows(); for (const std::string& t : hidden_) for (size_t p = s.find(t); p != std::string::npos; p = s.find(t, p + 1)) s.replace(p, t.size(), "사용자의 창"); return s;
+    }
+    void keep() { places_.clear(); for (const auto& i : windows()) { const HWND h = reinterpret_cast<HWND>(i.w.handle); if (!known_.count(h)) places_[h] = placeOf(h); } }  // 사용자의 창이 지금 있는 자리
+    bool putBack() { bool ok = true; for (const auto& p : places_) if (IsWindow(p.first) && !samePlace(p.second, placeOf(p.first))) ok = putPlace(p.first, p.second) && ok; return ok; }
 private:
-    struct State { bool clean = true; };
-    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; std::map<HWND, int> tries_; std::map<HWND, std::pair<int, int>> sizes_; int opened_ = 0, revived_ = 0;
+    struct State { std::wstring exe; bool good = false, twice = false, note = false; ULONGLONG at = 0; };  // exe: 되살릴 수 있는 앱일 때만. note: 처음에 깨끗했던 메모장(그 뒤의 글은 시험이 쓴 것이다)
+    struct Longer { bool operator()(const std::string& a, const std::string& b) const { return a.size() != b.size() ? a.size() > b.size() : a < b; } };
+    bool weigh(HWND h, State& s) {
+        const int tabs = s.note ? trial::tabCount(h) : 0; const bool now = s.note ? tabs >= 0 && tabs <= 1 : users_->clean(h);
+        if (GetTickCount64() - s.at >= 400) { s.twice = now && s.good; s.good = now; s.at = GetTickCount64(); } if (!now) s.good = s.twice = false;
+        if (s.twice && s.exe == L"notepad.exe") s.note = true; return now;
+    }
+    std::vector<pcwin::WinInfo> windows() {
+        std::vector<pcwin::WinInfo> out; for (const auto& i : pcwin::openWindows()) {
+            const HWND h = reinterpret_cast<HWND>(i.w.handle); if (skip(h)) continue; out.push_back(i); if (known_.count(h)) continue;
+            if (users_ && users_->ours(i)) { State s; if (const std::wstring exe = trial::exeName(i.path); trial::revives(exe)) s.exe = exe; known_[h] = s; }
+            else for (const size_t cut : {size_t{80}, size_t{200}, i.w.title.size()}) if (const std::string t = pcwin::clip(i.w.title, cut); t.size() > 2) hidden_.insert(t);
+        }
+        return out;
+    }
+    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; std::set<std::string, Longer> hidden_; std::map<HWND, Place> places_;
 };
 
 inline bool runs(const std::string& exe) {  // 그 실행 파일이 도는가
@@ -164,7 +174,7 @@ inline std::string address(const Win& w) {  // 지금 탭의 주소. 깨끗한 �
     for (const auto& d : u.all(root.Get(), UIA_DocumentControlTypeId)) if (const std::string s = Uia::value(d.Get()); s.find("://") != std::string::npos) return s;
     return {};
 }
-inline std::vector<std::string> tabNames(const Win& w) { std::vector<std::string> v; if (!w.clean) return v; Uia u; if (!u.ua) return v; const auto root = u.of(w.h); for (const auto& t : u.all(root.Get(), UIA_TabItemControlTypeId)) v.push_back(Uia::name(t.Get())); return v; }
+inline std::vector<std::string> tabNames(const Win& w) { std::vector<std::string> v; if (!w.clean) return v; Uia u; if (!u.ua) return v; std::vector<ComPtr<IUIAutomationElement>> all; trial::tabItems(u.ua.Get(), w.h, all); for (const auto& t : all) v.push_back(Uia::name(t.Get())); return v; }
 inline std::string selection(const Win& w) {  // 고른 글
     if (!w.clean) return {}; Uia u; if (!u.ua) return {}; const auto root = u.of(w.h); std::string out;
     for (const CONTROLTYPEID t : {UIA_DocumentControlTypeId, UIA_EditControlTypeId}) for (const auto& e : u.all(root.Get(), t)) {
@@ -319,7 +329,7 @@ inline sheet::Read check(const sheet::Line& w, const Shot& s, const Reader& r, l
     if (k == "window.none") return unread ? dark : ans(hit.empty(), v);
     if (k == "front" || k == "min" || k == "max") { bool ok = false; for (const Win* x : hit) ok = ok || (k == "front" ? x->front && !x->min : k == "min" ? x->min : x->max); return hit.empty() && unread ? dark : ans(ok, v); }
     if (k == "text.in") { bool ok = false; for (const Win* x : hit) { const std::string t = pcwin::readWindowText(x->h); v += hash(t); ok = ok || has(t, arg(2)); } return hit.empty() && unread ? dark : ans(ok, v); }
-    if (k == "side") {  // ["side", "왼쪽 앱", "오른쪽 앱"]. 순서가 상관없으면 셋째에 "any"
+    if (k == "side") { const bundlewin::PixelScope px;  // 창의 자리도 실제 픽셀이다. ["side", "왼쪽 앱", "오른쪽 앱"]. 순서가 상관없으면 셋째에 "any"
         const auto half = [&](const std::string& exe, bool left) { for (const Win& x : s.wins) if (has(x.exe, exe) && !x.min) { MONITORINFO m{}; m.cbSize = sizeof m; if (!GetMonitorInfoW(MonitorFromWindow(x.h, MONITOR_DEFAULTTONEAREST), &m)) continue;
             const long mid = (m.rcWork.left + m.rcWork.right) / 2, tol = (m.rcWork.right - m.rcWork.left) / 20; const long a = left ? m.rcWork.left : mid, b = left ? mid : m.rcWork.right;
             if (std::labs(x.box.left - a) <= tol && std::labs(x.box.right - b) <= tol) return true; } return false; };
@@ -357,7 +367,7 @@ inline std::vector<std::string> strayState(const Shot& a, const Shot& b, const s
     return out;
 }
 
-// 조건이 말하지 않은 창과 재생의 변화. 창 하나가 조건 한 줄을 쓴다. 사용자의 창은 내려가거나 커진 것만 센다(스스로 뜨고 닫힐 수 있다)
+// 조건이 말하지 않은 창과 재생의 변화. 창 하나가 조건 한 줄을 쓴다. 사용자의 창은 내려가거나 커지거나 옮겨진 것만 센다(스스로 뜨고 닫힐 수 있다)
 inline std::vector<std::string> strayWindows(const Shot& a, const Shot& b, const sheet::Item& it) {
     std::vector<std::string> out; std::set<size_t> used; using sheet::has;
     const auto told = [&](const Win& w, bool gone, bool keep) {
@@ -373,12 +383,19 @@ inline std::vector<std::string> strayWindows(const Shot& a, const Shot& b, const
     const auto in = [](const std::vector<Win>& v, HWND h) { for (const Win& w : v) if (w.h == h) return &w; return static_cast<const Win*>(nullptr); };
     for (const Win& w : b.wins) if (const Win* o = in(a.wins, w.h)) {
         const bool gap = !w.min && !o->min && (std::labs(w.box.left - o->box.left) > 40 || std::labs(w.box.top - o->box.top) > 40 || std::labs(w.box.right - o->box.right) > 40 || std::labs(w.box.bottom - o->box.bottom) > 40);
-        if ((w.min != o->min || w.max != o->max || (w.ours && gap)) && !(w.ours && told(w, false, true))) out.push_back("창이 내려가거나 옮겨짐: " + w.exe);
+        if ((w.min != o->min || w.max != o->max || gap || ((w.ex ^ o->ex) & WS_EX_TOPMOST)) && !(w.ours && told(w, false, true))) out.push_back("창이 내려가거나 옮겨짐: " + w.exe);
     } else if (w.ours && !told(w, false, false)) out.push_back("창이 더 열림: " + w.exe);
     for (const Win& w : a.wins) if (w.ours && !in(b.wins, w.h) && !told(w, true, false)) out.push_back("창이 닫힘: " + w.exe);
     const auto told2 = [&](const char* k) { for (const sheet::Line& l : it.want) if (l[0] == k) return true; return false; };
     if (!told2("playing") && !told2("track") && !told2("process.none") && !told2("window.none") && !told2("tab.none")) for (const smtc::Player& x : a.players) for (const smtc::Player& y : b.players) if (x.app == y.app && x.title == y.title && x.playing != y.playing) { out.push_back("재생"); return out; }
     return out;
+}
+
+// 앱이 한 일 가운데 조건이 말하지 않은 것. 창과 파일과 값의 바뀜은 PC 에서 보고, 열려 있던 브라우저에 더 연 주소는 창에 드러나지 않아 앱의 기록으로 센다
+inline std::vector<std::string> strayActs(const std::vector<sheet::Act>& acts, const sheet::Item& it) {
+    long opens = 0, url = 0, tab = 0, play = 0, says = 0; for (const sheet::Act& a : acts) opens += !a.guard && (!a.fail || a.fail == static_cast<int>(pc::Failure::VerifyFailed)) && ((a.name == "open" && a.path.rfind("http", 0) == 0) || (a.name == "launch" && a.path.rfind("site:", 0) == 0));
+    for (const sheet::Line& w : it.want) { url += w[0] == "url"; tab += w[0] == "tab"; play = play || w[0] == "playing" || w[0] == "track"; } for (const sheet::Turn& t : it.say) says += !t.text.empty();
+    const long most = (std::max)({url, tab, play}); if (std::find(it.acts.begin(), it.acts.end(), "open") != it.acts.end() || opens <= (most ? most + says - 1 : 0)) return {}; return {"주소를 더 엶"};
 }
 
 // ---- 되돌리기 ----
@@ -394,12 +411,17 @@ inline bool closable(const Win& w) { return w.ours && w.clean; }  // 시험이 �
 inline void close(const Win& w) {
     if (w.exe != "notepad.exe") { PostMessageW(w.h, WM_CLOSE, 0, 0); return; }
     // 메모장은 창을 닫으면 탭을 기억했다가 되살린다. 시험이 연 탭 하나를 탭의 닫기 단추로 닫고, 저장할지 물으면 저장하지 않는다(시험이 만든 글이다)
-    Uia u; if (!u.ua) return; const auto r = u.of(w.h); for (const auto& e : u.all(r.Get(), UIA_ButtonControlTypeId)) { const std::string n = sheet::norm(Uia::name(e.Get())); if (n.find("탭닫기") != std::string::npos || n.find("closetab") != std::string::npos || n.find("저장안함") != std::string::npos || n.find("don'tsave") != std::string::npos) { Uia::press(e.Get()); return; } }
+    Uia u; if (!u.ua) return; const auto r = u.of(w.h); ComPtr<IUIAutomationElement> hit; for (const auto& e : u.all(r.Get(), UIA_ButtonControlTypeId)) { const std::string n = sheet::norm(Uia::name(e.Get())); if (n.find("탭닫기") != std::string::npos || n.find("closetab") != std::string::npos || n.find("저장안함") != std::string::npos || n.find("don'tsave") != std::string::npos) hit = n.find("저장") != std::string::npos || n.find("save") != std::string::npos || !hit ? e : hit; } if (hit) { Uia::press(hit.Get()); return; }
     if (w.tabs <= 0) PostMessageW(w.h, WM_CLOSE, 0, 0);  // 탭이 없는 옛 메모장
 }
-inline void closeOurs(Windows& wins) {
-    for (const Win& w : wins.list()) if (closable(w)) close(w);
-    Sleep(400); for (const Win& w : wins.list()) if (closable(w) && w.exe == "notepad.exe") close(w);
+inline bool closeOurs(Windows& wins) {  // 모두 닫혔으면 true. 깨끗하지 않은 창은 닫지 않으므로 남는다
+    for (int k = 0; k < 16; ++k) { bool left = false; for (const Win& w : wins.list()) if (w.ours) { left = true; if (closable(w) && k % 4 == 0) close(w); } if (!left) return true; Sleep(500); wins.look(); }
+    return false;
+}
+// 자료 폴더를 비우고 공급자와 모델만 적는다: 기억, 설정, 알림, 저장 자리가 처음으로 돌아간다. 앱이 막 꺼진 때는 파일이 잠깐 잡혀 있을 수 있다
+inline bool freshData(const fs::path& d) {
+    std::error_code ec; for (int k = 0; k < 20; ++k) { fs::remove_all(d, ec); if (!ec && !fs::exists(d, ec)) break; Sleep(100); }
+    if (fs::exists(d, ec) || !fs::create_directories(d, ec)) return false; characters::writeSetting(d / L"settings.txt", "provider", "chatgpt"); characters::writeSetting(d / L"settings.txt", "model", "gpt-6-luna"); return true;
 }
 // 시험 폴더를 비우고 여섯 폴더를 다시 만든다. 이미 있는데 표시가 없으면 아무것도 하지 않는다
 inline bool emptyFolder(const fs::path& r) {
