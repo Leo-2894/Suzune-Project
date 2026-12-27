@@ -120,6 +120,7 @@ public:
         if (!o.quiet) {
             if (pcread::runs("suzune.exe")) return "켜진 스즈네가 있어. 먼저 꺼 줘(도구가 끄지 않아)";
             for (const auto& i : pcwin::openWindows()) if (trial::revives(trial::exeOf(reinterpret_cast<HWND>(i.w.handle)))) return "브라우저나 메모장 창이 열려 있어. 먼저 닫아 줘(도구가 닫지 않아)";
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);  // 만지는 사람이 없어도 도는 동안은 화면이 꺼지거나 잠들지 않는다. 설정은 그대로이고 도구가 끝나면 풀린다
             if (!watchHands()) return "사람의 입력을 알아볼 수 없어서 돌리지 않아";
         }
         if (screenlock::locked()) return "화면이 잠겨 있어";
