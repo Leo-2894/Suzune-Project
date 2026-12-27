@@ -259,7 +259,40 @@ struct FileExecutor : pc::Executor {
     }
 
     // 사용자 글을 경로 후보로: 절대 경로, "문서\a.txt"처럼 허용 폴더 이름으로 시작하는 경로, 허용 폴더 이름 자체, 아니면 이름으로 찾기(정확히 같은 이름)
+    // 그런 것이 없으면 폴더를 말로 가리킨 이름으로 본다: "문서 폴더의 a.txt" → 문서 안(하위 폴더 포함)의 a.txt, "문서 폴더" → 문서
     std::vector<std::wstring> paths(const std::wstring& raw, bool dirs, bool files) const {
+        std::vector<std::wstring> out = named(raw, dirs, files);
+        if (!out.empty()) return out;
+        const auto [folder, name] = inFolder(raw);
+        if (folder.empty()) return out;
+        const std::vector<std::wstring> bases = paths(folder, true, false);  // 앞말도 "문서 폴더의 여행"일 수 있다. 부를 때마다 글이 짧아진다
+        if (name.empty()) return dirs ? bases : out;
+        walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) {
+            if (((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? dirs : files) && key(d.cFileName) == key(name) && within(p, bases)) out.push_back(p);
+        });
+        return out;
+    }
+    static bool within(const std::wstring& p, const std::vector<std::wstring>& bases) { return std::any_of(bases.begin(), bases.end(), [&](const std::wstring& b) { return under(p, b); }); }
+    // 말을 폴더와 그 안의 이름으로 나눈다. "폴더"라는 말이 없으면 허용 폴더의 이름 뒤에서만 나눈다("docs의 b.txt"는 나누지 않는다). 나눌 수 없으면 둘 다 빈 글
+    std::pair<std::wstring, std::wstring> inFolder(const std::wstring& raw) const {
+        const std::wstring w = trimW(raw), word = L"폴더";
+        if (w.find_first_of(L"\\/:") != std::wstring::npos) return {};
+        const auto rest = [](std::wstring s, bool must) -> std::wstring {  // 이음말을 뗀 뒤의 이름
+            s = trimW(s);
+            for (const wchar_t* j : {L"안에 있는 ", L"속에 있는 ", L"에 있는 ", L"안에서 ", L"에서 ", L"안의 ", L"속의 ", L"의 ", L"에 ", L"안 "}) if (s.rfind(j, 0) == 0) return trimW(s.substr(wcslen(j)));
+            return must ? std::wstring() : s;
+        };
+        if (const size_t p = w.rfind(word); p != std::wstring::npos && p > 0) {  // 마지막 "폴더"에서 나눈다: "홈 폴더의 docs 폴더에 있는 b.txt"
+            const std::wstring left = trimW(w.substr(0, p)), tail = w.substr(p + word.size());
+            if (tail.empty()) return {left, {}};
+            if (const std::wstring name = rest(tail, tail[0] != L' '); !name.empty()) return {left, name};
+        }
+        for (const Root& r : roots_)
+            for (const std::wstring& n : r.names)
+                if (w.size() > n.size() && key(w.substr(0, n.size())) == key(n)) if (const std::wstring name = rest(w.substr(n.size()), w[n.size()] != L' '); !name.empty()) return {n, name};
+        return {};
+    }
+    std::vector<std::wstring> named(const std::wstring& raw, bool dirs, bool files) const {
         const std::wstring w = trimW(raw);
         if (w.empty()) return {};
         if (network(w) || (w.size() >= 2 && w[1] == L':')) return {w};
@@ -355,6 +388,10 @@ struct FileExecutor : pc::Executor {
             if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return;
             if (k.empty() || key(d.cFileName).find(k) != std::wstring::npos) hits.push_back({p, d.ftLastWriteTime});  // 이름 부분 일치, 대소문자 무시. 내용은 찾지 않는다
         });
+        if (const auto [folder, part] = inFolder(name); hits.empty() && !part.empty()) {  // "문서 폴더에 있는 보고서"
+            const std::vector<std::wstring> bases = paths(folder, true, false); const std::wstring in = key(part);
+            walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) { if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && key(d.cFileName).find(in) != std::wstring::npos && within(p, bases)) hits.push_back({p, d.ftLastWriteTime}); });
+        }
         if (hits.empty()) return {Failure::NoTarget, k.empty() ? "허용 폴더에 파일이 없어." : "그 이름의 파일을 찾지 못했어.", {}};
         std::sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) { return CompareFileTime(&x.t, &y.t) > 0; });
         pc::Found f;

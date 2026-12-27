@@ -113,6 +113,22 @@ int main(int argc, char** argv) {
         CHECK(opened.size() == 6);
     }
 
+    // ---- 폴더를 말로 가리킨 이름(#175): "문서 폴더의 a.txt" ----
+    {
+        const size_t before = opened.size();
+        for (const char* w : {"홈 폴더의 b.txt", "홈 폴더에 있는 b.txt", "홈폴더 안의 b.txt", "홈에 있는 b.txt", "홈의 b.txt", "docs 폴더의 b.txt", "docs 폴더 안에 있는 B.TXT"}) {
+            const Found f = fx->find(Action::OpenFile, w);
+            CHECK(f.fail == Failure::None && f.items.size() == 1 && f.items[0].path == u8(home + L"\\docs\\b.txt"));
+        }
+        for (const char* w : {"둘째 폴더의 b.txt", "없는 폴더의 b.txt", "docs 폴더의 a.txt", "docs의 b.txt", "홈 폴더의 secret.txt", "홈 폴더의 hid.txt", "홈 폴더의 c.txt", "홈 폴더의 ..\\outside\\secret.txt", "홈 폴더의"}) CHECK(fx->find(Action::OpenFile, w).fail != Failure::None);  // 그 폴더 밖, 연결 지점, 숨김, 막는 곳
+        for (const char* w : {"홈 폴더", "홈폴더", "docs 폴더", "홈 폴더의 docs 폴더", "홈 폴더의 docs"}) CHECK(fx->find(Action::OpenFolder, w).fail == Failure::None);
+        const Found m = fx->find(Action::FileMove, "홈 폴더의 docs 폴더에 있는 b.txt > 둘째 폴더"), l = fx->find(Action::FindFile, "docs 폴더에 있는 b"), n = fx->find(Action::FindFile, "둘째 폴더에 있는 b.txt");
+        CHECK(m.fail == Failure::None && m.items.size() == 1 && m.items[0].to == u8(second + L"\\b.txt") && l.fail == Failure::None && l.items.size() == 1 && n.fail == Failure::NoTarget);
+        put(home + L"\\홈 폴더의 b.txt", "N"); const Found e = fx->find(Action::OpenFile, "홈 폴더의 b.txt");  // 정말 그런 이름의 파일이 있으면 그 파일이다
+        CHECK(e.items.size() == 1 && e.items[0].path == u8(home + L"\\홈 폴더의 b.txt")); DeleteFileW((home + L"\\홈 폴더의 b.txt").c_str());
+        CHECK(opened.size() == before);
+    }
+
     // ---- AS-04 §4 경계: 밖으로 나가는 경로는 모두 거부되고 아무것도 열리지 않는다 ----
     {
         const size_t before = opened.size();
