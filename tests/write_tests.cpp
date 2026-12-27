@@ -1,0 +1,47 @@
+// 글을 적어 새 파일로 저장하기(Issue #175). 임시 폴더만 쓴다. 창·네트워크·모델 없음.
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include "../src/dot.hpp"
+#include "../src/files.hpp"
+#include "../src/say.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+namespace fs = std::filesystem;
+using pc::Failure; using pc::Status;
+static std::string get(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
+static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
+
+int main() {
+    const fs::path base = fs::temp_directory_path() / L"suzune_write_test"; std::error_code ec; fs::remove_all(base, ec);
+    const fs::path home = base / L"집"; fs::create_directories(home / L"할 일", ec); fs::create_directories(home / L"막는 곳", ec);
+    const std::wstring h = fs::canonical(home).wstring();
+    auto fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, h}}, std::vector<std::wstring>{h + L"\\막는 곳"});
+    pc::TaskBook b; b.use(fx);
+    auto go = [&](const char* words, const char* input, bool dot = false, bool voice = false) { return b.propose("file.write", words, input, false, voice, dot); };
+    const auto count = [&] { size_t n = 0; for (const auto& e : fs::recursive_directory_iterator(home)) n += e.is_regular_file(); return n; };
+
+    // 불러 준 글은 바로 적는다. 말하지 않은 폴더와 이름은 문서 폴더와 "메모"다. 같은 이름이 있으면 번호를 붙인다
+    pc::Task t = go(" > > 우유 사기", "우유 사기라고 메모해 줘");
+    CHECK(t.status == Status::Succeeded && get(home / L"메모.txt") == "우유 사기" && say::result(t) == "글을 파일에 적었어." && has(say::detail(t), "메모.txt"));
+    CHECK(go("할 일 > 장보기 > 우유\\n계란", "할 일 폴더에 장보기로 우유, 계란 적어 놔").status == Status::Succeeded && get(home / L"할 일" / L"장보기.txt") == "우유\r\n계란");
+    CHECK(go(" > 메모.txt > 두부", ".메모에 두부 적어", true).status == Status::Succeeded && get(home / L"메모 (2).txt") == "두부" && get(home / L"메모.txt") == "우유 사기");
+    CHECK(go(" > 정리.md > 늦지 말기", "정리.md에 늦지 말기라고 적어 줘").status == Status::Succeeded && get(home / L"정리.md") == "늦지 말기");  // 적을 글 속의 "지 말"은 하지 말라는 말이 아니다
+    CHECK(go("값 비교 > a > b", "값 비교에 적어 줘 a b").fail == Failure::NoTarget && go(" > 부등호 > a > b", "부등호에 a > b 적어 줘").status == Status::Succeeded && get(home / L"부등호.txt") == "a > b");
+    CHECK(go(" > 1.2 회의 > 확인", "1.2 회의에 확인 적어 줘").status == Status::Succeeded && get(home / L"1.2 회의.txt") == "확인");
+    // 모델이 지은 글이나 말하지 않은 이름, 음성, 거둔 말은 글을 보이고 묻는다
+    const size_t n = count();
+    t = go(" > > 바다는 넓고 푸르다", "바다로 짧은 시 하나 써서 저장해 줘"); CHECK(t.status == Status::Pending && has(t.why, "적을 글: 바다는 넓고 푸르다") && count() == n);
+    CHECK(!has(pc::resultText(go(" > 없는말 > 우유", "우유 적어 줘")).substr(0, 60), "우유") && b.list().back().status == Status::Pending);
+    CHECK(go(" > > 우유", "우유 적어 줘", false, true).status == Status::Pending && go(" > > 우유", "우유 적지 마").status == Status::Pending && go(" > > 우유", "우유 적어 줘 아니다 됐어").status == Status::Pending && go(" > > 우유", ".우유 적어 줘 아니다 됐어", true).status == Status::Pending && go(" > > 우유", "우유 좋아해?").status == Status::Pending && count() == n);
+    t = go(" > 시 > 하나\\n둘", "시 하나 써서 저장해 줘"); t = b.approve(t.id, 0); CHECK(t.status == Status::Succeeded && get(home / L"시.txt") == "하나\r\n둘");
+    // 하지 않는 것
+    for (const char* w : {"막는 곳 > a > 글", ".. > a > 글", " > a.exe > 글", " > con > 글", " > a/b > 글", " > > ", "없는 폴더 > a > 글"}) { t = go(w, "막는 곳 a.exe con a/b .. 없는 폴더 글 적어 줘"); CHECK(t.status == Status::Failed && !fs::exists(home / L"a.txt")); }
+    t = go((" > 긴글 > " + std::string(9000, 'x')).c_str(), "긴글 적어 줘"); CHECK(t.status == Status::Rejected && has(t.why, "너무 길어") && !fs::exists(home / L"긴글.txt"));
+    CHECK(has(pc::instruction(*fx), "file.write") && has(dot::instruction(), "file.write") && !dot::parsePlan("file.write| > > 우유").error);
+    fs::remove_all(base, ec);
+    std::printf(failures ? "write_tests: %d failures\n" : "write_tests ok\n", failures);
+    return failures ? 1 : 0;
+}

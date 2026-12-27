@@ -1039,7 +1039,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
                     tellStep("여러 개라서 골라 줘야 해. 아래에서 고르면 이어서 할게.");
                     return finish(pendingJson(g));
                 }
-                const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir || prev == pc::Action::FileNew || prev == pc::Action::FileZip || prev == pc::Action::FileUnzip;
+                const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir || prev == pc::Action::FileNew || prev == pc::Action::FileWrite || prev == pc::Action::FileZip || prev == pc::Action::FileUnzip;
                 value = !picked.empty() ? picked : moved && !f[0].to.empty() ? f[0].to : f[0].path;
                 if (pc::windowAction(action)) {  // 창은 경로로 찾지 못한다(U-1): 확인한 창이 있으면 그 창, 연 파일·폴더면 창 제목에 나오는 그 이름
                     if (picked.empty() && f[0].window) {

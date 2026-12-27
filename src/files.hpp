@@ -231,7 +231,7 @@ struct FileExecutor : pc::Executor {
 
     static bool mine(Action a) {
         return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
-               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileZip || a == Action::FileUnzip;
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileZip || a == Action::FileUnzip;
     }
     bool supports(Action a) const override { return mine(a) || base->supports(a); }
     const std::vector<Root>& roots() const { return roots_; }
@@ -362,6 +362,7 @@ struct FileExecutor : pc::Executor {
             case Action::FindFile: case Action::FindRecent: return findList(a == Action::FindRecent ? std::wstring() : trimW(w));
             case Action::OpenFile: case Action::OpenFolder: return findOpen(a == Action::OpenFolder, w);
             case Action::FileMkdir: case Action::FileNew: return findMkdir(w, a == Action::FileNew);
+            case Action::FileWrite: return findWrite(words);
             case Action::FileZip: case Action::FileUnzip: return findZip(w, a == Action::FileUnzip);
             default: return findMove(a, w);
         }
@@ -502,6 +503,27 @@ struct FileExecutor : pc::Executor {
         return refuse(Where::Missing);
     }
 
+    // 글 저장: "폴더 > 파일 이름 > 적을 글"(#175). 폴더를 말하지 않았으면 문서 폴더, 이름은 "메모". 같은 이름이 있으면 번호를 붙인다. 적을 글은 Target::title 에 둔다
+    pc::Found findWrite(const std::string& words) const {
+        const pc::Written w = pc::writtenOf(Action::FileWrite, words);
+        if (w.text.empty()) return {Failure::NoTarget, "적을 글이 없어.", {}};
+        std::wstring name = w.name.empty() ? L"메모" : wide(w.name); const std::wstring ext = extOf(name);
+        const bool plain = std::none_of(ext.begin(), ext.end(), [](wchar_t c) { return c >= L'a' && c <= L'z'; });  // "1.2 회의"의 점은 확장자가 아니다
+        if (plain) name += L".txt"; else if (ext != L"txt" && ext != L"md") return {Failure::Unsupported, "글은 .txt나 .md 파일로만 저장할 수 있어.", {}};
+        if (!validName(name)) return {Failure::Unsupported, "Windows에서 쓸 수 없는 이름이야.", {}};
+        pc::Found f; Where worst = Where::Missing;
+        for (const std::wstring& p : paths(w.folder.empty() ? L"문서" : wide(w.folder), true, false)) {
+            const Spot s = spot(p);
+            if (s.where != Where::Inside && s.where != Where::Root) { if (s.where != Where::Missing) worst = s.where; continue; }
+            if (!(s.attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            for (int n = 1; n < 100; ++n) if (const std::wstring to = s.path + L"\\" + numbered(name, n); GetFileAttributesW(to.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                pc::Target t = target(numbered(name, n) + L" · " + (s.where == Where::Root ? roots_[s.root].names[0] : shown(s)), s.path, to); t.title = w.text; f.items.push_back(t); break;
+            }
+        }
+        if (f.items.empty()) return worst != Where::Missing ? refuse(worst) : refuse(Where::Missing, "그 폴더");
+        f.why = pc::shownBody("적을 글", w.text); return f;
+    }
+
     // 압축하기 "파일이나 폴더", 풀기 "압축 파일"(#175). 뒤에 "> 둘 폴더"나 (압축할 때만) "> 새 이름"을 붙일 수 있다. 만든 것은 원본 옆에, 같은 이름이 있으면 번호를 붙여 둔다
     pc::Found findZip(const std::wstring& w, bool unzip) const {
         const size_t gt = w.find(L'>'); const std::wstring from = trimW(w.substr(0, gt)), rest = gt == std::wstring::npos ? std::wstring() : trimW(w.substr(gt + 1));
@@ -551,6 +573,7 @@ struct FileExecutor : pc::Executor {
         const std::wstring p = wide(t.path);
         if (a == Action::FileMkdir) return mkdir(p, wide(t.to));
         if (a == Action::FileNew) return newFile(p, wide(t.to));
+        if (a == Action::FileWrite) return putNew(wide(t.to), windowsLines(t.title));
         if (a == Action::FileZip || a == Action::FileUnzip) return pack(p, wide(t.to), a == Action::FileUnzip);
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
         if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
