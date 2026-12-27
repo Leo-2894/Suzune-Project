@@ -161,6 +161,7 @@ inline std::string detail(const Task& t) {
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
         case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
+        case Action::ClipSet: return t.why;  // 무엇을 넣었는지
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::WindowList: return t.material;  // 앱 이름
         case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지

@@ -91,7 +91,7 @@ struct Executor : pc::Executor {
             std::string s; for (const char c : t.title) { if (c == '\r') continue; if (c == '\n') s += '\r'; s += c; }
             if (!write(s)) return {pc::Failure::ExecFailed, "다른 앱이 클립보드를 쓰고 있어서 넣지 못했어. 잠시 뒤 다시 해 줘."};
             if (read().text != s) return {pc::Failure::VerifyFailed, "넣은 글이 클립보드에 있는지 확인하지 못했어."};
-            return {pc::Failure::None, "클립보드에 글을 넣었어."};
+            return {pc::Failure::None, "넣은 글: " + pc::briefBody(t.title)};
         }
         if (!pc::clipAction(a)) return base->run(a, t);
         Read r = read();

@@ -99,7 +99,7 @@ inline const std::vector<ActionRow>& actionTable() {
         {Action::SysDisk, "sys.disk", "남은 공간", true, false, false, "남은공간 용량 디스크 저장공간 공간"},
         {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
-        {Action::ClipSet, "clip.set", "클립보드에 넣기", false, false, false, "클립보드 복사", Body::Text},
+        {Action::ClipSet, "clip.set", "클립보드에 넣기", false, true, false, "클립보드 복사", Body::Text},
         {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드 챙겨 물어봐 확인해 체크해"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림 알람"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", true, false, false, "알림 알람"},
@@ -717,7 +717,9 @@ inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew &
 
 inline bool takenBack(Action a, const std::string& words, const std::string& input);
 // 적을 글, 파일, 폴더가 모두 이번 입력에 있는가. 글은 낱말마다 본다(순서와 이음말은 달라도 된다). 모델이 지은 글이면 거짓이라 묻는다
+inline bool clipMeant(const std::string& words, const std::string& input);
 inline bool writtenIn(Action a, const std::string& words, const std::string& input) {
+    if (a == Action::ClipSet && !clipMeant(words, input)) return false;
     const Written w = writtenOf(a, words); const std::string in = squash(input); std::string name = squash(w.name), one; if (w.text.empty()) return false;
     const auto any = [&in](std::initializer_list<const char*> v) { return std::any_of(v.begin(), v.end(), [&in](const char* k) { return in.find(k) != std::string::npos; }); };
     for (const std::string e : {".txt", ".md"}) if (endsWith(name, e)) { name.resize(name.size() - e.size()); break; }
@@ -741,6 +743,15 @@ inline bool madeBy(const std::string& input, const std::string& asked) {
     const auto has = [](const std::string& s, const std::vector<const char*>& v) { return std::any_of(v.begin(), v.end(), [&s](const char* k) { return s.find(k) != std::string::npos; }); };
     const std::vector<std::pair<std::vector<const char*>, std::vector<const char*>>> rows = {{{"고친", "고쳐준"}, {"고쳐", "고칠", "맞춤법", "다듬", "교정", "바꿔"}}, {{"써준", "쓴"}, {"써", "쓰", "적어", "지어", "만들"}}, {{"번역"}, {"번역", "어로"}}, {{"요약"}, {"요약", "줄여", "짧게"}}, {{"정리"}, {"정리"}}};
     return std::all_of(rows.begin(), rows.end(), [&](const auto& r) { return !has(in, r.first) || has(was, r.second); });
+}
+// 글을 클립보드에 넣으라는 뜻이 분명한가. 넣으면 전에 복사해 둔 것이 없어지므로, 파일이나 링크를 복사하라는 말일 수 있으면 묻는다
+inline bool clipMeant(const std::string& words, const std::string& input) {
+    const std::string in = squash(input), text = writtenOf(Action::ClipSet, words).text, t = squash(text);
+    if (in.find(t + "라고") != std::string::npos || in.find(t + "이라고") != std::string::npos) return true;
+    for (const char* k : {"파일", "폴더", "링크", "주소", "사진", "그림", "이미지", "화면", "문서", "영상"}) if (in.find(k) != std::string::npos) return false;
+    const size_t dot = text.rfind('.'), tail = dot == std::string::npos ? 0 : text.size() - dot - 1;  // "표.docx"
+    if (text.find("://") == std::string::npos && tail && tail <= 5 && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(dot) + 1, text.end(), [](unsigned char c) { return c < 128 && isalnum(c); })) return false;
+    return text == kLastAnswer || in.find("클립보드") != std::string::npos || in.find("clipboard") != std::string::npos;
 }
 // 적어 달라는 부탁이 아니라 묻는 말인가. rest 는 적을 글을 뺀 입력이다
 inline bool asksAbout(const std::string& rest) {
