@@ -827,13 +827,21 @@ inline bool pointsLast(const Written& w, const std::string& input, const std::st
     return (now || own) && (!fits || (madeBy(in, asked, true) < 0 && std::none_of(earlier.begin(), earlier.end(), [&in](const std::string& e) { return madeBy(in, e, true) > 0; })));
 }
 // 나눈 이야기 모두를 말했는가. count 는 오간 말의 수
-inline bool pointsTalk(const Written& w, const std::string& input, int count) {
-    Words vocab = askPieces(), said; for (const char* k : {"지금까지", "여태까지", "여기까지", "처음부터", "끝까지", "여태", "우리", "너랑", "너와", "나랑", "나와", "나눴던", "나눈", "했던", "주고받은", "오간", "방금", "대화한", "이야기한", "얘기한", "대화", "이야기", "얘기", "말"}) vocab.push_back(k);
-    for (const std::string& k : piecesOf(withoutNames(w, input.substr(0, 2000)))) if (!readWord(k, 0, vocab, {"한"}, said)) return false;
-    const auto any = [&said](const Words& v) { return std::any_of(said.begin(), said.end(), [&v](const std::string& k) { return oneOf(k, v); }); };
-    if (any({"방금"}) && count > 1) return false;  // 어디까지가 방금인지 정해지지 않는다
-    if (any({"나눴던", "나눈", "주고받은", "오간"})) return any({"대화", "이야기", "얘기", "말"});  // "한 말"은 한 사람의 말일 수 있다
-    return any({"대화한", "이야기한", "얘기한", "대화"}) || (any({"이야기", "얘기"}) && any({"지금까지", "여태까지", "여기까지", "처음부터", "여태", "우리", "너랑", "너와", "나랑", "나와", "했던", "한"}));
+inline bool pointsTalk(const Written& at, const std::string& input, int count) {
+    static const Words places = {"클립보드", "clipboard", "텍스트", "파일", "폴더", "이름", "메모", "기록", "새"}, plain = {"저장", "복사", "보관", "내용", "말"}, things = {"이름", "폴더", "파일", "새"}, talks = {"대화한", "이야기한", "얘기한", "대화", "이야기", "얘기"};
+    static const Words full = [] { Words v; for (const std::string& k : places) for (const char* j : {"에다가", "으로", "에다", "로", "에"}) v.push_back(k + j); v.insert(v.end(), askPieces().begin(), askPieces().end());
+        for (const char* k : {"지금까지", "여태까지", "여기까지", "처음부터", "끝까지", "여태", "우리", "너랑", "너와", "나랑", "나와", "나눴던", "나눈", "했던", "주고받은", "오간", "방금", "대화한", "이야기한", "얘기한", "대화", "이야기", "얘기", "말"}) v.push_back(k); return v; }();
+    const auto any = [](const Words& in, const Words& v) { return std::any_of(in.begin(), in.end(), [&v](const std::string& k) { return oneOf(k, v); }); };
+    const auto read = [](const std::string& text, Words& out) { for (const std::string& k : piecesOf(text)) if (!readWord(k, 0, full, {"한"}, out)) return false; return true; };
+    Written w = at; Words name, said;
+    if (read(w.name, name) && any(name, talks) && input.find(w.name + " 파일") != std::string::npos) w.name.clear();  // "나눈 대화 파일로"의 "대화"는 모델이 이름으로 골랐어도 이야기를 가리킨 말이다
+    if (!read(withoutNames(w, input.substr(0, 2000)), said)) return false;
+    // "이름 이야기한 거", "폴더 이야기"의 앞말은 이야깃거리다(판정 P1-4). 그런 말은 "새 파일로"처럼 둘 곳을 말한 것이어야 한다. "이야기한 이름 저장해 줘"처럼 뒤에 와도 그렇다
+    size_t last = said.size(); while (last && !oneOf(said[last - 1], talks)) --last;
+    bool place = false; for (size_t i = said.size(); i-- > 0;) { const std::string& k = said[i]; const bool bare = oneOf(k, places); if (i + 1 == last) place = false; if ((bare && !place && (i < last || oneOf(k, things))) || (i < last && oneOf(k, plain))) return false; place = bare || std::any_of(places.begin(), places.end(), [&k](const std::string& n) { return k.size() > n.size() && k.rfind(n, 0) == 0 && k != n + "해" && k != n + "하고"; }); }
+    if (any(said, {"방금"}) && count > 1) return false;  // 어디까지가 방금인지 정해지지 않는다
+    if (any(said, {"나눴던", "나눈", "주고받은", "오간"})) return any(said, {"대화", "이야기", "얘기", "말"});  // "한 말"은 한 사람의 말일 수 있다
+    return any(said, {"대화한", "이야기한", "얘기한", "대화"}) || (any(said, {"이야기", "얘기"}) && any(said, {"지금까지", "여태까지", "여기까지", "처음부터", "여태", "우리", "너랑", "너와", "나랑", "나와", "했던", "한"}));
 }
 // 글을 클립보드에 넣으라는 뜻이 분명한가. 넣으면 전에 복사해 둔 것이 없어지므로, 파일이나 링크를 복사하라는 말일 수 있으면 묻는다
 inline bool clipMeant(const std::string& words, const std::string& input) {

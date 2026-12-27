@@ -93,9 +93,17 @@ static void lastAnswers(const fs::path& home) {
     // 나눈 이야기는 모두를 말했을 때만 바로. 주제, 범위, 다른 사람을 말했으면 묻는다. 어느 쪽이든 오간 말의 수와 끝 줄을 보인다
     for (const Row& x : std::vector<Row>{
         {chat, "방금 저녁 메뉴 이야기한 거 저장해 줘", false}, {chat, "엄마랑 이야기한 거 저장해 줘", false}, {chat, "방금 한 이야기 저장해 줘", false}, {chat, "우리 대화 마지막 부분 저장해 줘", false}, {chat, "오늘 대화 저장해 줘", false}, {chat, "우리 대화에서 시 저장해 줘", false}, {chat, "네가 써준 이야기 저장해 줘", false}, {chat, "이야기 저장해 줘", false}, {chat, "네가 한 말 저장해 줘", false}, {chat, "한 말 저장해 줘", false}, {chat, "주고받은 말 저장해 줘", true},
+        // 파일을 말할 때 쓰는 낱말도 이야기 바로 앞에 오면 이야깃거리다(판정 P1-4). "새 파일로"처럼 둘 곳을 말한 것은 아니다
+        {chat, "이름 이야기한 거 저장해 줘", false}, {chat, "폴더 이야기한 거 저장해 줘", false}, {chat, "새 이야기 저장해 줘", false}, {chat, "파일 얘기한 거 다 저장해 줘", false}, {chat, "메모 우리 이야기한 거 저장해 줘", false}, {chat, "이야기한 이름 저장해 줘", false}, {chat, "우리 이야기한 폴더 저장해 줘", false}, {chat, "내용 이야기한 거 저장해 줘", false}, {chat, "나눈 대화 새 메모로 남겨 줘", true}, {chat, "폴더이야기한거 저장해줘", false}, {chat, "새 폴더 대화 저장해 줘", false}, {chat, "클립보드 이야기 나눈 거 저장해 줘", false},
+        {chat, "지금까지 나눈 대화 저장해 줘", true}, {chat, "새 파일로 우리 대화 저장해 줘", true}, {chat, "새 텍스트 파일에 우리 이야기 전부 적어 줘", true}, {chat, "파일로우리대화저장해줘", true}, {chat, "지금까지 나눈 이야기 새 파일로 저장해 줘", true},
         {chat, "우리 대화 저장해 줘", true}, {chat, "지금까지 나눈 이야기 전부 저장해 줘", true}, {chat, "너랑 이야기한 거 다 파일로 저장해 줘", true}, {chat, "대화 내용 저장해 줘", true}, {{"안녕"}, "방금 한 이야기 저장해 줘", true}}) {
         const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, std::string("첫 줄\n답 ") + b); o.say(x.in, "저장할게.", "file.write", " > > [대화]");
         const std::string span = "오간 말 " + std::to_string(x.before.size()) + "번, 끝 줄: 답 " + x.before.back(); const bool ok = o.last().status == (x.now ? Status::Succeeded : Status::Pending) && has(o.last().why, span) && fs::exists(p / L"메모.txt") == x.now;
+        if (!ok) std::printf("말: %s\n", x.in); CHECK(ok);
+    }
+    // 모델이 파일 이름을 "대화"로 골라도 "나눈 대화 파일로"의 대화는 이야기를 가리킨 말이다
+    for (const Row& x : std::vector<Row>{{chat, "여태 나눈 대화 파일로 남겨 줘", true}, {chat, "우리 대화 파일로 저장해 줘", true}, {chat, "이름 대화 파일로 저장해 줘", false}, {chat, "저녁 대화 파일로 저장해 줘", false}}) {
+        const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, "답"); o.say(x.in, "저장할게.", "file.write", " > 대화 > [대화]"); const bool ok = o.last().status == (x.now ? Status::Succeeded : Status::Pending) && fs::exists(p / L"대화.txt") == x.now;
         if (!ok) std::printf("말: %s\n", x.in); CHECK(ok);
     }
     // 파일 이름은 "○○로"처럼 이름으로 말했을 때만 이름이다. 가리킨 글의 이름이면 앞의 부탁과 맞아야 한다
