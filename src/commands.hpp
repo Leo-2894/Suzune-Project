@@ -876,7 +876,7 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     q = a == std::string::npos ? std::string() : q.substr(a, b - a + 1);
     if (q.empty()) return sys("검색어를 같이 써 줘. 예: `/search 오늘 서울 날씨`");
     ctx.dub.cancel();
-    const pc::Task t = ctx.tasks.propose("search", q, q, false);
+    const pc::Task t = ctx.tasks.propose("search", q, q, false, false, true);  // 직접 적은 명령이다
     if (t.status != pc::Status::Succeeded) { ChatResult r = sys(pc::resultText(t)); r.taskJson = pendingJson(t); return stopped(r); }
     ChatResult w = materialReply(provider, ctx, t);
     w.notice = pc::resultText(t) + (w.notice.empty() ? "" : "\n" + w.notice);

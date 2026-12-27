@@ -40,6 +40,19 @@ int main() {
     CHECK(go(" > 목록2 > 두부\\n파", "목록2로 저장해 줘\n두부\n파").status == Status::Succeeded);
     // 하지 말라는 말, 묻는 말, 남에게 하는 부탁, 자기 이야기도 묻는다
     for (const char* in : {"목록3에 두부 안 적어 주면 좋겠어", "목록3에 두부 못 적어 놔", "목록3에 두부 왜 적어?", "목록3에 두부 적는 건 민수한테 부탁할게", "나는 매주 목록3에 두부 적어 둬", "목록3에 두부 나중에 적어 놔"}) CHECK(go(" > 목록3 > 두부", in).status == Status::Pending);
+    // 바로 하는 말끝 모두에 "…라고" 꼴로, 시킨 말이 아닌 종류를 짝지어 본다(ask_tests 의 everyEnd 와 같다)
+    for (const pc::FirmEnd& e : pc::firmEnds()) {
+        const std::string end = e.end; if (end.empty() || end == "라" || end.rfind("부탁", 0) == 0) continue;
+        const std::string front = "목록5에 두부 사기라고 ", tail = "적어 " + end;
+        const auto now = [&](const std::string& in) { const char* words = " > 목록5 > 두부 사기"; const bool one = pc::originOf(pc::Action::FileWrite, words, in) == pc::Origin::User, dot = pc::dotOrigin(pc::Action::FileWrite, words, in) == pc::Origin::User; if (one != dot) std::printf("  타자 %d, 점 %d: %s\n", one, dot, in.c_str()); return one || dot; };
+        CHECK(now(front + tail)); CHECK(e.asks || !now(front + tail + "?"));  // "적어 주겠어?"는 전부터 묻는다(asksAbout)
+        for (const char* no : {"안 ", "못 "}) CHECK(!now(front + no + tail));
+        for (const char* k : {"왜 ", "누가 ", "언제 ", "민수한테 ", "선배에게 ", "나중에 ", "이따가 ", "동생이 ", "우리 엄마는 ", "내가 ", "나는 매주 "}) { CHECK(!now(k + front + tail)); CHECK(!now(front + k + tail)); }
+    }
+    // 적을 말이 "…라고"로 끝나도 그 앞의 사람과 때를 본다
+    for (const char* in : {"두부 사기라고 목록4에 적어 놔", "목록4에 두부 사기라고 적어 둬", "우유 사야 한다고 목록4에 적어 놔"}) for (const char* who : {"", "누나가 ", "우리 형이 ", "나는 매일 ", "내가 ", "나중에 ", "왜 "}) {
+        const std::string all = std::string(who) + in, words = std::string(" > 목록4 > ") + (std::string(in).find("우유") == 0 ? "우유 사야 한다" : "두부 사기"); CHECK(go(words.c_str(), all.c_str()).status == (*who ? Status::Pending : Status::Succeeded));
+    }
     // 남의 일, 지난 일, 물리친 이름과 글은 묻고, 시킨 것은 바로 적는다(#175)
     CHECK(go(" > 할일1 > 두부", "엄마가 할일1에 두부 적어 놔").status == Status::Pending);
     CHECK(go(" > 할일2 > 두부", "할일2에 두부 적어 놨어").status == Status::Pending);

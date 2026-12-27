@@ -34,6 +34,17 @@ int main() {
     CHECK(has(r.notice, "넣은 글: 안녕하세요.…"));
     m.plan = "clip.set|내일 두 시 회의"; say(".내일 두 시 회의 클립보드에 넣어", ""); CHECK(board == "내일 두 시 회의");
     say("내일 세 시라고 복사해 줘", "응.", "내일 세 시"); CHECK(board == "내일 세 시");
+    // 바로 하는 말끝 모두에 "…라고" 꼴로, 시킨 말이 아닌 종류를 짝지어 본다(ask_tests 의 everyEnd 와 같다)
+    for (const pc::FirmEnd& e : pc::firmEnds()) {
+        const std::string end = e.end; if (end.empty() || end == "라" || end.rfind("부탁", 0) == 0) continue;
+        const std::string front = "두부 사기라고 클립보드에 ", tail = "넣어 " + end;
+        const auto now = [&](const std::string& in) { const bool one = pc::originOf(pc::Action::ClipSet, "두부 사기", in) == pc::Origin::User, dot = pc::dotOrigin(pc::Action::ClipSet, "두부 사기", in) == pc::Origin::User; if (one != dot) std::printf("  타자 %d, 점 %d: %s\n", one, dot, in.c_str()); return one || dot; };
+        CHECK(now(front + tail)); CHECK(e.asks || !now(front + tail + "?"));  // "적어 주겠어?"는 전부터 묻는다(asksAbout)
+        for (const char* no : {"안 ", "못 "}) CHECK(!now(front + no + tail));
+        for (const char* k : {"왜 ", "누가 ", "언제 ", "민수한테 ", "선배에게 ", "나중에 ", "이따가 ", "동생이 ", "우리 엄마는 ", "내가 ", "나는 매주 "}) { CHECK(!now(k + front + tail)); CHECK(!now(front + k + tail)); }
+    }
+    // 적을 말이 "…라고"로 끝나도 그 앞의 사람과 때를 본다(#175)
+    for (const char* who : {"누나가 ", "나는 매일 ", "나중에 "}) { say(who + std::string("두부 사기라고 클립보드에 넣어 놔"), "응.", "두부 사기"); CHECK(last().status == Status::Pending && board == "내일 세 시"); }
     // 한 번에 고쳐서 넣어 달라고 하면 모델이 쓴 글을 보이고 묻는다. 시키지 않았으면 묻는다
     r = say("안녕하새요 고쳐서 클립보드에 넣어 줘", "응.", "안녕하세요"); CHECK(last().status == Status::Pending && has(last().why, "넣을 글: 안녕하세요") && !r.taskJson.empty() && board == "내일 세 시");
     afterApproval(m, ctx, ctx.tasks.approve(last().id, 0)); CHECK(board == "안녕하세요");
