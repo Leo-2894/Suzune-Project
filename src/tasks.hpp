@@ -725,14 +725,14 @@ inline bool fixedRead(Action a, const std::string& input) {
 inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch ? w.substr(0, w.find('>')) : w; }  // 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
 
 inline bool takenBack(Action a, const std::string& words, const std::string& input);
-// 대상이 이번 말에 있는가. 파일은 모델이 폴더까지 경로로 적기도 한다("다운로드\\a.txt"): 경로의 조각이 모두 이번 말에 있어야 하고, 그 폴더가 옮길 곳("다운로드로")이면 아니다. w 와 in 은 squash 한 글이다
+// 대상이 이번 말에 있는가. 파일은 모델이 폴더까지 경로로 적기도 한다("다운로드\\a.txt"): 경로의 조각이 모두 이번 말에 있어야 하고, 그 폴더가 옮길 곳("다운로드로", "다운로드에 넣어")이면 아니다. w 와 in 은 squash 한 글이다
 inline bool pathIn(Action a, std::string w, const std::string& in) {
     if (targetIn(w, in)) return true;
-    if (a != Action::FileCopy && a != Action::FileMove && a != Action::FileRename && a != Action::FileZip && a != Action::FileUnzip) return false;
+    if (std::string(actionCode(a)).rfind("file.", 0) != 0) return false;
     for (size_t p; (p = w.find_first_of("\\/")) != std::string::npos;) {
         const size_t from = w.rfind('>', p); const std::string dir = w.substr(from == std::string::npos ? 0 : from + 1, p - (from == std::string::npos ? 0 : from + 1));
         if (dir.empty()) return false;
-        for (const char* to : {"로", "으로", "폴더로"}) if (in.find(dir + to) != std::string::npos) return false;
+        for (const char* to : {"로", "으로", "폴더로", "에옮", "에이동", "에복사", "에넣", "폴더에옮", "폴더에이동", "폴더에복사", "폴더에넣"}) if (in.find(dir + to) != std::string::npos) return false;
         w[p] = '>';
     }
     if (endsWith(w, "폴더") && !targetIn(w, in)) w.resize(w.size() - 6);  // "문서에"를 "문서 폴더"로 적었다
@@ -2150,19 +2150,19 @@ inline std::string whyNotAsked(Action a, const std::string& input, bool named, c
     return opens && !named ? "이번 말에 없는 이름이라" : opens || asked || (named && requestForm(a, input)) ? "열어 달라는 말인지 확실하지 않아서" : "";
 }
 // 모델이 고른 웹 검색이 사용자가 부탁한 것인가(#175): 알아봐 달라는 말("짚어 줄래", "골라 주라")이나 알아봐야 답할 수 있는 물음("모레 대전 눈 와?")이고, 찾을 말이 모두 이번 말에 있다. 때와 흔한 말("날씨", "비교")은 모델이 붙일 수 있다
-// 이 PC의 것, 캐릭터에게 묻는 말, 자기 이야기를 묻는 말은 아니다
+// 이 PC의 것, 캐릭터에게 묻는 말, 자기나 아는 사람의 이야기, "뭐가 좋을까?"처럼 함께 고민하는 말은 아니다
 // shortcut: 찾을 말을 다른 낱말로 바꿔 적으면("비 와?" → "강수 확률") 묻는다. 자주 묻게 되면 흔한 말을 더한다
 inline bool asksToFind(const std::string& words, const std::string& input) {
     static const std::regex job("(?:알려|말해|찾아|알아봐|알아봐서|비교해|견줘|골라|추천해|짚어|소개해|설명해|가르쳐|뽑아|꼽아|조사해|확인해|살펴봐|훑어)(?:줘|주|줄|봐|$)"), ends("(?:야|냐|니|나|까|지|요|어|와|가|대|돼|데)$");
-    static const std::regex here("파일|문서|폴더|화면|클립보드|메일|메시지|볼륨|음량|밝기|\\.(?:txt|pdf|docx?|xlsx?|hwpx?)"), us("(?:^|[ ,])(?:너|넌|너는|네가|니가|네|니|나|난|나는|내|내가|저|저는|제|제가|우리)(?= |$)");
-    static const Words loose = {"오늘", "내일", "모레", "어제", "이번", "이번주", "다음주", "주말", "최신", "최근", "현재", "지금", "요즘", "날씨", "예보", "기온", "추천", "비교", "정보", "뉴스", "소식", "가격", "후기", "순위", "종류", "일정", "여부", "뜻", "한국", "국내"}, blank = {"그거", "그것", "이거", "이것", "저거", "거", "것", "그", "이", "저", "뭐", "뭘", "좀"};
+    static const std::regex here("파일|문서|폴더|화면|클립보드|메일|메시지|볼륨|음량|밝기|\\.(?:txt|pdf|docx?|xlsx?|hwpx?)"), us("(?:^|[ ,])(?:너|넌|너는|네가|니가|네|니|나|난|나는|내|내가|저|저는|제|제가|우리|엄마|아빠|부모님|친구|남친|여친|남자친구|여자친구|남편|아내|동생|언니|오빠|형|누나)(?= |$)"), muse("(?:(?:였|했|었|았)지|더라|(?:좋을|할|갈|볼|살|먹을|탈|입을|쓸)까)(?:요)?$");  // muse: 떠올리거나 함께 고민하는 말
+    static const std::set<std::string> loose = {"오늘", "내일", "모레", "어제", "이번", "이번주", "다음주", "주말", "최신", "최근", "현재", "지금", "요즘", "날씨", "예보", "기온", "추천", "비교", "정보", "뉴스", "소식", "가격", "후기", "순위", "종류", "일정", "여부", "뜻", "한국", "국내"}, blank = {"그거", "그것", "이거", "이것", "저거", "거", "것", "그", "이", "저", "뭐", "뭘", "좀"};
     const std::string in = squash(input); if (std::regex_search(input.substr(0, 2000), here)) return false;
     bool named = false;
-    for (const std::string& k : piecesOf(words)) {
-        if (oneOf(k, blank) || std::isdigit(static_cast<unsigned char>(k[0]))) continue;
+    for (const std::string& k : alarms::alarmWords(words)) {
+        if (blank.count(k) || std::isdigit(static_cast<unsigned char>(k[0]))) continue;
         size_t n = 0, chars = 0; for (; n < k.size(); ++n) if ((static_cast<unsigned char>(k[n]) & 0xC0) != 0x80 && ++chars > 2) break;  // 말끝이 달라도 되게 앞 두 글자만
-        const bool said = in.find(k.substr(0, n)) != std::string::npos; if (!said && !oneOf(k, loose)) return false;
-        named = named || (said && !oneOf(k, loose));
+        const bool said = in.find(k.substr(0, n)) != std::string::npos; if (!said && !loose.count(k)) return false;
+        named = named || (said && !loose.count(k));
     }
     if (!named) return false;
     bool asks = false;
@@ -2170,7 +2170,7 @@ inline bool asksToFind(const std::string& words, const std::string& input) {
         if (refuses(one)) return false;
         std::string s = squash(one).substr(0, 600); const bool mark = !s.empty() && s.back() == '?'; while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back();
         bool what = false; for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어때", "어디", "왜", "어느"}) what = what || s.find(k) != std::string::npos;
-        const bool told = std::regex_search(s, job) && (requestForm(Action::Search, one) || asksFirmly(one)), asked = (mark || (what && std::regex_search(s, ends))) && !std::regex_search(one, us);
+        const bool told = std::regex_search(s, job) && (requestForm(Action::Search, one) || asksFirmly(one)), asked = (mark || (what && std::regex_search(s, ends))) && !std::regex_search(one, us) && !std::regex_search(s, muse);
         asks = asks || told || asked;
     }
     return asks;

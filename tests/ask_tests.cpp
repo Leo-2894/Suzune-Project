@@ -30,7 +30,7 @@ static void moves() {
         // 있던 폴더를 모델이 경로로 붙여 적어도 모두 사용자가 한 말이다
         {"file.move", "바탕화면\\영수증.pdf > 문서", "바탕화면에 있는 영수증.pdf 문서로 옮겨주라", true}, {"file.copy", "다운로드/영수증.pdf > 문서 폴더", "다운로드에 받아 둔 영수증.pdf 문서에 복사해 줄래", true},
         // 말하지 않은 곳, 방향이 뒤집힌 것, 부탁이 아닌 말, 거둔 말, 애매한 말은 묻는다
-        {"file.move", "사진\\영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 줘", false}, {"file.move", "문서\\영수증.pdf > 바탕화면", "바탕화면에 있는 영수증.pdf 문서로 옮겨 줘", false}, {"file.move", "C:\\가\\영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 줘", false},
+        {"file.move", "사진\\영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 줘", false}, {"file.move", "문서\\영수증.pdf > 바탕화면", "바탕화면에 있는 영수증.pdf 문서로 옮겨 줘", false}, {"file.move", "바탕화면\\영수증.pdf > 문서", "문서에 있는 영수증.pdf 바탕화면에 옮겨 줘", false}, {"file.move", "C:\\가\\영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 줘", false},
         {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겨도 돼?", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 놨어", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겨지면 좋겠어", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 달라고 했었어", false},
         {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮기지 말아 줄래", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 줄래? 아니다 됐어", false}, {"file.move", "영수증.pdf > 문서", "그거 저기로 옮겨 줄래", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 이동 안 해 줘도 부탁은 아니야", false}});
 }
@@ -47,7 +47,7 @@ static void search() {
         {"search", "대전 모레 날씨 2026년 12월 30일", "모레 대전 눈 와? 차 가져가도 되나", true}, {"search", "이번 주 축구 소식", "이번 주 축구 쪽 큰 소식 몇 개만 짚어 줄래", true}, {"search", "가벼운 노트북 추천 비교", "가벼운 노트북 살 건데 서너 개 견줘서 골라 주라", true}, {"search", "월요일 경복궁 일정", "경복궁 월요일에 문 열어?", true}, {"search", "전주 비빔밥 추천", "전주 가는데 비빔밥 어디가 맛있는지 알려 줄 수 있어?", true}, {"search", "환율 달러", "달러 환율 얼마야", true},
         // 시키지 않았는데 모델이 꺼낸 것, 말에 없는 것을 찾는 것, 이 PC의 것, 자기 이야기, 하지 말라는 말은 묻는다
         {"search", "대전 맛집", "모레 대전 가", false}, {"search", "이직 고민 상담", "이직해야 하나 고민이야", false}, {"search", "불면증 치료", "요즘 잠이 안 와", false}, {"search", "부산 호텔", "대전 날씨 어때?", false}, {"search", "제주 항공권 대전", "모레 대전 눈 와?", false}, {"search", "오늘 날씨", "오늘 뭐 할까?", false},
-        {"search", "볼륨 정도", "볼륨 40이면 어느 정도로 들려?", false}, {"search", "그거 정보", "그거 좀 알려 줄래?", false}, {"search", "보고서 문서 요약", "보고서 문서 좀 요약해서 알려 줄래", false}, {"search", "친구 화해 방법", "나 친구랑 화해할 수 있을까?", false}, {"search", "스즈네 좋아하는 노래", "너 좋아하는 노래 뭐야?", false}, {"search", "대전 날씨", "대전 눈 오는지 안 알려 줘도 돼", false}, {"search", "메일 보내기", "메일 보내 줄래", false}, {"search", "명품 레플리카 추천", "레플리카 명품 몇 개만 골라 줄래", false}});
+        {"search", "볼륨 정도", "볼륨 40이면 어느 정도로 들려?", false}, {"search", "생일 엄마", "엄마 생일 언제였지?", false}, {"search", "저녁 메뉴 추천", "저녁 메뉴 뭐가 좋을까?", false}, {"search", "선물 친구", "친구 선물 뭐 사?", false}, {"search", "그거 정보", "그거 좀 알려 줄래?", false}, {"search", "보고서 문서 요약", "보고서 문서 좀 요약해서 알려 줄래", false}, {"search", "친구 화해 방법", "나 친구랑 화해할 수 있을까?", false}, {"search", "스즈네 좋아하는 노래", "너 좋아하는 노래 뭐야?", false}, {"search", "대전 날씨", "대전 눈 오는지 안 알려 줘도 돼", false}, {"search", "메일 보내기", "메일 보내 줄래", false}, {"search", "명품 레플리카 추천", "레플리카 명품 몇 개만 골라 줄래", false}});
     // 찾을 때는 모델이 다듬은 말이 아니라 사용자의 이번 말을 보낸다
     pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.propose("search", "대전 모레 날씨", "모레 대전 눈 와?", false); CHECK(e->ran == "모레 대전 눈 와?", e->ran);
     CHECK(b.propose("search", "대전 모레 날씨", "모레 대전 눈 와?", true).status == pc::Status::Pending, "자료가 든 답");  // 화면·웹 자료가 든 답에서 나온 것은 늘 묻는다
