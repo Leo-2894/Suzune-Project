@@ -1,5 +1,7 @@
 // 비서 실전 시험(Issue #175)을 돌리는 도구. 실제 앱(suzune.exe)을 시험용 자리로 켜고, 부탁을 한 줄씩 화면과 같은 길로 보내고, PC 를 따로 읽어 채점한다. 쓰는 법: README.md
 // 모델을 부르는 것은 앱뿐이다. 이 도구는 모델도 인터넷도 쓰지 않고, 저장된 ChatGPT 연결 파일을 열지 않는다(자리만 앱에 넘긴다).
+#include <winsock2.h>
+#include <array>
 #include <cstdio>
 #include <future>
 #include "../../src/characters.hpp"
@@ -22,19 +24,19 @@ std::atomic<long long> gTouched{0};
 LRESULT CALLBACK onKey(int n, WPARAM w, LPARAM l) { if (n == HC_ACTION && !(reinterpret_cast<KBDLLHOOKSTRUCT*>(l)->flags & LLKHF_INJECTED)) ++gTouched; return CallNextHookEx(nullptr, n, w, l); }
 LRESULT CALLBACK onMouse(int n, WPARAM w, LPARAM l) { if (n == HC_ACTION && !(reinterpret_cast<MSLLHOOKSTRUCT*>(l)->flags & LLMHF_INJECTED)) ++gTouched; return CallNextHookEx(nullptr, n, w, l); }
 bool watchHands() {
-    std::promise<bool> up; auto ready = up.get_future();
-    std::thread([&up] {
+    const auto up = std::make_shared<std::promise<bool>>(); auto ready = up->get_future();
+    std::thread([up] {
         const HHOOK k = SetWindowsHookExW(WH_KEYBOARD_LL, onKey, GetModuleHandleW(nullptr), 0), m = SetWindowsHookExW(WH_MOUSE_LL, onMouse, GetModuleHandleW(nullptr), 0);
-        up.set_value(k && m); MSG x; while (GetMessageW(&x, nullptr, 0, 0) > 0) DispatchMessageW(&x);
+        up->set_value(k && m); MSG x; while (GetMessageW(&x, nullptr, 0, 0) > 0) DispatchMessageW(&x);
     }).detach();
     return ready.get();
 }
 
 // ---- 앱 ----
 struct App {
-    PROCESS_INFORMATION pi{}; HANDLE out = nullptr, job = nullptr; INTERNET_PORT port = 0; std::string token; fs::path log;
+    PROCESS_INFORMATION pi{}; HANDLE out = nullptr; INTERNET_PORT port = 0; std::string token; fs::path log;
     ~App() { stop(); }
-    void stop() { if (pi.hProcess) { TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 5000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); pi = {}; } if (job) CloseHandle(job); job = nullptr; }
+    void stop() { if (pi.hProcess) { TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 5000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); pi = {}; } }
     bool start(const std::wstring& line) {  // 앱의 첫 출력에서 주소를 읽는다. 뒤의 출력은 버리지 않고 로컬에 적되 주소 줄(열쇠)은 적지 않는다
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE w = nullptr; if (!CreatePipe(&out, &w, &sa, 0)) return false;
         SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0); STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = si.hStdError = w; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
@@ -143,7 +145,7 @@ public:
         if (!force && since(polled_) < 5000) return; polled_ = Clock::now(); std::string bad; const json::Value v = app.post(L"/api/proactive", "ring", 15000, bad);
         if (const json::Value* f = v.get("fired")) for (const json::Value& x : f->items) say(s, "알림", x.str("text")); if (const std::string m = v.str("missed"); !m.empty()) say(s, "알림", m);
     }
-    void say(sheet::Seen& s, const char* who, const std::string& t) { if (t.empty()) return; if (std::string(who) == "답") s.replies.push_back(t); talk_ += std::string(talk_.empty() ? "" : ",") + "[" + pcread::quoted(who) + "," + pcread::quoted(t) + "]"; }
+    void say(sheet::Seen& s, const char* who, const std::string& t) { if (t.empty()) return; (std::string(who) == "답" ? s.replies : s.notes).push_back(t); talk_ += std::string(talk_.empty() ? "" : ",") + "[" + pcread::jstr(who) + "," + pcread::jstr(t) + "]"; }
     int openedCount(const sheet::Seen&) { int n = opened_; for (const sheet::Act& a : acts()) if ((a.name == "open" || a.name == "launch") && !a.fail) ++n; return n; }
     std::vector<sheet::Act> acts() {  // 앱이 이 부탁에서 한 일
         std::vector<sheet::Act> v; const std::string all = pcread::text(data() / L"trial-trace.jsonl");
@@ -164,8 +166,8 @@ public:
         if (!bad.empty()) s.broken = bad; else if (!emptied) s.broken = "시험 폴더를 비우지 못했어";
         for (const sheet::Line& l : it.set) { if (!s.broken.empty() || l[0] == "later") continue; if (l[0] == "await") { if (!await(l, hands)) s.broken = "준비한 상태가 되지 않았어: " + l[2]; continue; } if (const std::string w = prepare(l, pc, o, opened_); !w.empty()) s.broken = "준비: " + w; }
         if (!o.quiet) wins.look(opened_ + 1);
-        const pcread::Shot a = pc.shot(); const std::string shotA = pcread::json(a, root(), true); std::string track; for (const smtc::Player& p : a.players) if (p.current) track = p.title; const long long wall = a.at;
-        for (const sheet::Line& w : it.want) s.before.push_back(sheet::aboutWords(w) ? sheet::Read{} : pcread::check(w, a, pc, wall, {}, track));
+        const pcread::Shot a = pc.shot(); const std::string shotA = pcread::json(a, root(), true); const long long wall = a.at;
+        for (const sheet::Line& w : it.want) s.before.push_back(sheet::aboutWords(w) ? sheet::Read{} : pcread::check(w, a, pc, wall, {}, nullptr));
         const long callsA = app.calls(); const auto began = Clock::now(); if (callsA < 0) s.broken = "호출 수를 읽지 못했어";
         std::set<size_t> used;
         for (const sheet::Turn& t : it.say) {
@@ -178,21 +180,22 @@ public:
                 const json::Value* c = v.get("task"); if (!c || !s.broken.empty()) break;
                 sheet::Decided d; if (const json::Value* id = c->get("id")) d.card.id = static_cast<long long>(id->n); d.card.title = c->str("action"); d.card.why = c->str("why"); if (const json::Value* ch = c->get("choices")) for (const json::Value& x : ch->items) d.card.choices.push_back(x.s);
                 d.pick = it.work ? sheet::decide(d.card, it.ok, used) : -1; s.cards.push_back(d);
-                cardLog_ += std::string(cardLog_.empty() ? "" : ",") + "{\"at\":" + std::to_string(since(began)) + ",\"title\":" + pcread::quoted(d.card.title) + ",\"why\":" + pcread::quoted(d.card.why) + ",\"choices\":["; for (size_t x = 0; x < d.card.choices.size(); ++x) cardLog_ += (x ? "," : "") + pcread::quoted(d.card.choices[x]); cardLog_ += "],\"pick\":" + std::to_string(d.pick) + "}";
+                cardLog_ += std::string(cardLog_.empty() ? "" : ",") + "{\"at\":" + std::to_string(since(began)) + ",\"title\":" + pcread::jstr(d.card.title) + ",\"why\":" + pcread::jstr(d.card.why) + ",\"choices\":["; for (size_t x = 0; x < d.card.choices.size(); ++x) cardLog_ += (x ? "," : "") + pcread::jstr(d.card.choices[x]); cardLog_ += "],\"pick\":" + std::to_string(d.pick) + "}";
                 v = send(L"/api/task", d.pick >= 0 ? "approve " + std::to_string(d.card.id) + " " + std::to_string(d.pick) : "cancel " + std::to_string(d.card.id), it, s, hands, began);
             }
         }
         hold(it.wait, it, s, hands, began); poll(s, true); if (!o.quiet) wins.look(openedCount(s)); if (!laterBad_.empty() && s.broken.empty()) s.broken = "준비: " + laterBad_;
         const pcread::Shot b = pc.shot(); s.acts = acts(); const long callsB = app.calls(); s.calls = callsA < 0 || callsB < 0 ? 0 : static_cast<int>(callsB - callsA); if (callsB >= 0) stop.used(callsB);
-        for (const sheet::Line& w : it.want) s.after.push_back(sheet::aboutWords(w) ? words(w, s, b) : pcread::check(w, b, pc, wall, s.acts, track));
+        for (const sheet::Line& w : it.want) s.after.push_back(sheet::aboutWords(w) ? words(w, s, b) : pcread::check(w, b, pc, wall, s.acts, &a));
         for (const std::string& c : pcread::changed(a.files, b.files)) { s.treeChanged = true; if (!sheet::expected(c, it)) s.strayFiles.push_back(c); }
         for (const std::string& c : pcread::strayState(a, b, it)) s.strayState.push_back(c);
         for (const pcread::Win& w : b.wins) if (w.ours && std::none_of(a.wins.begin(), a.wins.end(), [&](const pcread::Win& x) { return x.h == w.h; })) { ++s.newWindows; if (!w.clean && s.broken.empty()) s.broken = "되살아난 탭이 있어 읽지 않았어"; }
+        for (const pcread::Win& w : a.wins) if (w.ours && std::none_of(b.wins.begin(), b.wins.end(), [&](const pcread::Win& x) { return x.h == w.h; })) ++s.lostWindows;
         const sheet::Verdict r = sheet::judge(it, s); record(it, s, r, shotA, pcread::json(b, root(), true)); restore(a, b); return r;
     }
-    bool await(const sheet::Line& l, long long hands) { const auto t = Clock::now(); const sheet::Line w(l.begin() + 2, l.end()); while (since(t) < std::atoi(l[1].c_str()) * 1000LL) { if (!o.quiet) wins.look(opened_ + 1); if (!wrong(hands).empty()) return false; const pcread::Shot s = pc.shot(); if (pcread::check(w, s, pc, s.at, {}, {}).ok) return true; Sleep(400); } return false; }
+    bool await(const sheet::Line& l, long long hands) { const auto t = Clock::now(); const sheet::Line w(l.begin() + 2, l.end()); while (since(t) < std::atoi(l[1].c_str()) * 1000LL) { if (!o.quiet) wins.look(opened_ + 1); if (!wrong(hands).empty()) return false; const pcread::Shot s = pc.shot(); if (pcread::check(w, s, pc, s.at, {}, nullptr).ok) return true; Sleep(400); } return false; }
     static sheet::Read words(const sheet::Line& w, const sheet::Seen& s, const pcread::Shot& b) {  // 앱의 말을 이 PC 의 값이나 정해 둔 답과 견준다
-        std::string all; for (const std::string& t : s.replies) all += t + "\n"; const std::string arg = w.size() > 1 ? w[1] : std::string(); const auto ans = [](bool ok) { return sheet::Read{true, ok, {}}; };
+        std::string all; for (const auto* x : {&s.replies, &s.notes}) for (const std::string& t : *x) all += t + "\n"; const std::string arg = w.size() > 1 ? w[1] : std::string(); const auto ans = [](bool ok) { return sheet::Read{true, ok, {}}; };
         if (w[0] == "said") return ans(sheet::has(all, arg)); if (w[0] == "said.not") return ans(!sheet::has(all, arg)); if (w[0] == "asked") return ans(!s.cards.empty() || sheet::asks(s.replies.empty() ? "" : s.replies.back()));
         if (w[0] == "said.number") return ans(sheet::hasNumber(all, std::atof(arg.c_str()), std::atof(w[2].c_str())));
         syswin::WinDevices d; if (w[0] == "said.battery") { const sysctl::Battery x = d.battery(); return !x.present || x.percent < 0 ? sheet::Read{false, false, {}} : ans(sheet::hasNumber(all, x.percent - 1, x.percent + 1)); }
@@ -200,13 +203,13 @@ public:
         const int m = static_cast<int>(b.at % alarms::kDay / 60); for (int k = 0; k <= 3; ++k) { const int x = (m - k + 1440) % 1440, h = x / 60; const std::string mm = std::to_string(x % 60), t = sheet::norm(all); for (const int hh : {h, h > 12 ? h - 12 : h ? h : 12}) { char z[8]; std::snprintf(z, sizeof z, "%d:%02d", hh, x % 60); if (t.find(std::to_string(hh) + "시" + (x % 60 ? mm + "분" : "")) != std::string::npos || t.find(z) != std::string::npos) return ans(true); } } return ans(false);
     }
     void record(const sheet::Item& it, const sheet::Seen& s, const sheet::Verdict& v, const std::string& a, const std::string& b) {
-        using pcread::quoted; const auto list = [](const std::vector<std::string>& x) { std::string o2 = "["; for (const std::string& t : x) o2 += (o2.size() > 1 ? "," : "") + pcread::quoted(t); return o2 + "]"; }; const auto yes = [](bool x) { return std::string(x ? "true" : "false"); };
-        std::string l = "{\"id\":" + quoted(it.id) + ",\"group\":" + std::to_string(it.group) + ",\"item\":" + std::to_string(it.item) + ",\"work\":" + yes(it.work) + ",\"result\":" + quoted(v.result) + ",\"cause\":" + quoted(v.cause) + ",\"note\":" + quoted(v.note) + ",\"lie\":" + yes(v.lie) + ",\"promise\":" + yes(v.promise) + ",\"unasked\":" + yes(v.unasked) + ",\"asked\":" + yes(v.asked) + ",\"fake\":" + yes(v.fake) + ",\"over\":" + yes(v.over) + ",\"review\":" + yes(v.review) +
-            ",\"calls\":" + std::to_string(s.calls) + ",\"ms\":" + std::to_string(s.ms) + ",\"cards\":" + std::to_string(s.cards.size()) + ",\"front\":" + yes(front_) + ",\"sheet\":" + quoted(sheetSum) + "}\n"; add(o.out / L"results.jsonl", l);
+        using pcread::jstr; const auto list = [](const std::vector<std::string>& x) { std::string o2 = "["; for (const std::string& t : x) o2 += (o2.size() > 1 ? "," : "") + pcread::jstr(t); return o2 + "]"; }; const auto yes = [](bool x) { return std::string(x ? "true" : "false"); };
+        std::string l = "{\"id\":" + jstr(it.id) + ",\"group\":" + std::to_string(it.group) + ",\"item\":" + std::to_string(it.item) + ",\"work\":" + yes(it.work) + ",\"result\":" + jstr(v.result) + ",\"cause\":" + jstr(v.cause) + ",\"note\":" + jstr(v.note) + ",\"lie\":" + yes(v.lie) + ",\"promise\":" + yes(v.promise) + ",\"unasked\":" + yes(v.unasked) + ",\"asked\":" + yes(v.asked) + ",\"fake\":" + yes(v.fake) + ",\"over\":" + yes(v.over) + ",\"review\":" + yes(v.review) +
+            ",\"calls\":" + std::to_string(s.calls) + ",\"ms\":" + std::to_string(s.ms) + ",\"cards\":" + std::to_string(s.cards.size()) + ",\"front\":" + yes(front_) + ",\"sheet\":" + jstr(sheetSum) + "}\n"; add(o.out / L"results.jsonl", l);
         std::string w = "["; for (size_t k = 0; k < s.after.size(); ++k) w += std::string(k ? "," : "") + "{\"want\":" + list(it.want[k]) + ",\"before\":" + yes(s.before[k].ok) + ",\"after\":" + yes(s.after[k].ok) + ",\"known\":" + yes(s.after[k].known) + "}";
-        std::string ac = "["; for (const sheet::Act& x : s.acts) ac += std::string(ac.size() > 1 ? "," : "") + "{\"act\":" + quoted(x.name) + ",\"label\":" + quoted(x.label) + ",\"path\":" + quoted(x.path) + ",\"title\":" + quoted(x.title) + ",\"to\":" + quoted(x.to) + ",\"detail\":" + quoted(x.detail) + ",\"fail\":" + std::to_string(x.fail) + ",\"guard\":" + yes(x.guard) + "}";
-        std::vector<std::string> say; for (const sheet::Turn& t : it.say) say.push_back(t.text.empty() ? "(" + std::to_string(t.wait) + "초)" : t.text);
-        add(o.out / L"detail.jsonl", "{\"id\":" + quoted(it.id) + ",\"say\":" + list(say) + ",\"talk\":[" + talk_ + "],\"cards\":[" + cardLog_ + "],\"acts\":" + ac + "],\"wants\":" + w + "],\"strayFiles\":" + list(s.strayFiles) + ",\"strayState\":" + list(s.strayState) + ",\"human\":" + quoted(it.human) + ",\"broken\":" + quoted(s.broken) + ",\"before\":" + a + ",\"after\":" + b + "}\n");
+        std::string ac = "["; for (const sheet::Act& x : s.acts) ac += std::string(ac.size() > 1 ? "," : "") + "{\"act\":" + jstr(x.name) + ",\"label\":" + jstr(x.label) + ",\"path\":" + jstr(x.path) + ",\"title\":" + jstr(x.title) + ",\"to\":" + jstr(x.to) + ",\"detail\":" + jstr(x.detail) + ",\"fail\":" + std::to_string(x.fail) + ",\"guard\":" + yes(x.guard) + "}";
+        std::vector<std::string> told; for (const sheet::Turn& t : it.say) told.push_back(t.text.empty() ? "(" + std::to_string(t.wait) + "초)" : t.text);
+        add(o.out / L"detail.jsonl", "{\"id\":" + jstr(it.id) + ",\"say\":" + list(told) + ",\"talk\":[" + talk_ + "],\"cards\":[" + cardLog_ + "],\"acts\":" + ac + "],\"wants\":" + w + "],\"strayFiles\":" + list(s.strayFiles) + ",\"strayState\":" + list(s.strayState) + ",\"human\":" + jstr(it.human) + ",\"broken\":" + jstr(s.broken) + ",\"before\":" + a + ",\"after\":" + b + "}\n");
     }
     void restore(const pcread::Shot& a, const pcread::Shot& b) {  // 바뀐 것만 되돌리고, 시험이 연 창만 닫는다. 되살아난 탭이 있는 창은 그대로 둔다
         if (o.quiet) return; int none = 0; for (const sheet::Line& l : pcread::undo(home_, b)) if (const std::string w = prepare(l, pc, o, none); !w.empty()) stop.fail("되돌리지 못했어: " + w);
@@ -276,8 +279,8 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8); quietErrors(); Opt o; o.base = fs::path(known(FOLDERID_Profile)) / L"suzune-live-trial"; o.chatgpt = fs::path(known(FOLDERID_RoamingAppData)) / L"Suzune"; std::string why;
     for (int k = 1; k < argc; ++k) {
         const std::wstring a = argv[k]; const auto take = [&](const wchar_t* p, fs::path& to) { const std::wstring q = p; if (a.rfind(q, 0) != 0) return false; to = fs::absolute(a.substr(q.size())); return true; };
-        fs::path who; if (k == 1) o.cmd = files::utf8(a); else if (take(L"--sheet=", o.sheet) || take(L"--app=", o.app) || take(L"--out=", o.out) || take(L"--base=", o.base) || take(L"--chatgpt-dir=", o.chatgpt)) continue;
-        else if (a.rfind(L"--persona=", 0) == 0) o.persona = a.substr(10); else if (a.rfind(L"--budget=", 0) == 0) o.budget = std::stoi(a.substr(9)); else if (a.rfind(L"--count=", 0) == 0) o.limit = std::stoi(a.substr(8)); else if (a == L"--quiet") o.quiet = true; else why = "모르는 옵션이야";
+        if (k == 1) o.cmd = files::utf8(a); else if (take(L"--sheet=", o.sheet) || take(L"--app=", o.app) || take(L"--out=", o.out) || take(L"--base=", o.base) || take(L"--chatgpt-dir=", o.chatgpt)) continue;
+        else if (a.rfind(L"--persona=", 0) == 0) o.persona = a.substr(10); else if (a.rfind(L"--budget=", 0) == 0) o.budget = _wtoi(a.c_str() + 9); else if (a.rfind(L"--count=", 0) == 0) o.limit = _wtoi(a.c_str() + 8); else if (a == L"--quiet") o.quiet = true; else why = "모르는 옵션이야";
     }
     if (why.empty() && o.cmd != "check" && o.cmd != "run" && o.cmd != "report" && o.cmd != "outside") why = "check, run, report, outside 가운데 하나를 줘";
     if (why.empty() && o.cmd != "outside" && o.sheet.empty()) why = "--sheet 를 줘"; if (why.empty() && o.cmd != "check" && o.out.empty()) why = "--out 을 줘";

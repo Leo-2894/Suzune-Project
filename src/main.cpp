@@ -1988,10 +1988,10 @@ static int run(int argc, char** argv) {
         pc::Target t; t.path = files::utf8(target); t.label = files::utf8(exe); trialTrace->add("open", t, {ok ? pc::Failure::None : pc::Failure::ExecFailed}, 0, trialQuiet); return ok;
     };
     if (trialTrace) pcFiles->open = trialOpen;
-    const auto eyes = std::make_shared<ytwin::WinEyes>();
-    if (trialTrace) eyes->openWith = trialOpen;
+    const auto tubeEyes = std::make_shared<ytwin::WinEyes>();
+    if (trialTrace) tubeEyes->openWith = trialOpen;
     std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(pcFiles));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
-    if (!mock) pcBase = youtubeExecutor(*cmd, pcBase, *provider, eyes);  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
+    if (!mock) pcBase = youtubeExecutor(*cmd, pcBase, *provider, tubeEyes);  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
     if (!mock) pcBase = docsExecutor(*cmd, pcBase, pcFiles, *provider);  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
     std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) doer = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });

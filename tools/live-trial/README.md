@@ -73,7 +73,7 @@ UTF-8, 한 줄에 부탁 하나인 JSON이다. `#`으로 시작하는 줄은 건
 | 무엇 | 조건 |
 |---|---|
 | 파일 | `exists 자리`, `missing 자리`, `text 자리 든글`, `text.is 자리 글전부`, `text.not 자리 없는글`, `count 폴더 수`, `zip.has 자리 이름,이름`, `recycled 원래자리` |
-| 소리·화면 | `volume 수 [끝]`, `mute on\|off`, `appvol 앱 수 [끝]`, `appmute 앱 on\|off`, `brightness 수 [끝]`, `device 이름`, `playing yes\|no [앱]`, `track changed\|제목` |
+| 소리·화면 | `volume 수 [끝]`, `mute on\|off`, `appvol 앱 수 [끝]`, `appmute 앱 on\|off`, `brightness 수 [끝]`, `device changed\|이름`, `playing yes\|no [앱]`, `track changed\|제목` |
 | 창 | `window 앱 [제목]`, `window.none`, `front`, `min`, `max`, `side 왼쪽앱 오른쪽앱 [any]`, `process.none 앱.exe`, `text.in 앱 든글`, `folder 자리`, `selected 이름`, `settings 화면이름` |
 | 브라우저 | `url 지금 주소의 일부`, `tab 탭 이름`, `tab.none 탭 이름` |
 | 저장 자리 | `alarm 말 때 [요일비트\|chore]`(때는 `HH:MM`, `+분`, `YYYY-MM-DD HH:MM`), `alarm.none 말`, `alarm.count 수`, `place 이름 주소일부`, `bundle 이름 항목,항목` |
