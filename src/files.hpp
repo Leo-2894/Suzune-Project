@@ -633,7 +633,8 @@ inline std::wstring knownFolder(const KNOWNFOLDERID& id) {
     return out;
 }
 // §4 허용 위치: 현재 사용자의 알려진 폴더(옮겨져 있으면 실제 위치)와 OneDrive 루트. 막는 곳: 시스템 폴더, AppData, 스즈네 데이터 폴더
-inline std::shared_ptr<FileExecutor> userFiles(std::shared_ptr<pc::Executor> base, const std::wstring& dataDir) {
+// trialDir: 실전 시험(Issue #175)에서만 준다. 허용 폴더를 그 안의 같은 이름 폴더로 바꾼다
+inline std::shared_ptr<FileExecutor> userFiles(std::shared_ptr<pc::Executor> base, const std::wstring& dataDir, const std::wstring& trialDir = {}) {
     std::vector<Root> roots = {
         {{L"바탕화면", L"바탕 화면", L"desktop"}, knownFolder(FOLDERID_Desktop)},
         {{L"문서", L"내 문서", L"documents"}, knownFolder(FOLDERID_Documents)},
@@ -643,6 +644,7 @@ inline std::shared_ptr<FileExecutor> userFiles(std::shared_ptr<pc::Executor> bas
         {{L"동영상", L"비디오", L"videos"}, knownFolder(FOLDERID_Videos)},
         {{L"OneDrive", L"원드라이브"}, knownFolder(FOLDERID_SkyDrive)},
     };
+    if (!trialDir.empty()) { roots.pop_back(); for (Root& r : roots) r.path = trialDir + L"\\" + r.names[0]; }
     std::vector<std::wstring> deny;
     for (const KNOWNFOLDERID* id : {&FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData, &FOLDERID_RoamingAppData, &FOLDERID_LocalAppData, &FOLDERID_LocalAppDataLow})
         if (std::wstring p = knownFolder(*id); !p.empty()) deny.push_back(p);

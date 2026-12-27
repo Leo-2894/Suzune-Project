@@ -1,0 +1,368 @@
+#pragma once
+// 비서 실전 시험(Issue #175)이 이 PC에서 직접 읽는 값. 앱의 실행기가 돌려준 값은 쓰지 않는다. 읽기만 하고, 화면 그림은 찍지 않는다.
+// 사용자의 글 보호: 시험이 열지 않은 창과 되살아난 탭은 제목, 글, 주소를 읽지 않고 수만 센다.
+#include <exdisp.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+#include "../../src/alarmstore.hpp"
+#include "../../src/appwin.hpp"
+#include "../../src/bundles.hpp"
+#include "../../src/chatgpt.hpp"
+#include "../../src/clipboard.hpp"
+#include "../../src/places.hpp"
+#include "../../src/proactive.hpp"
+#include "../../src/screenlock.hpp"
+#include "../../src/syswin.hpp"
+#include "../../src/trial.hpp"
+#include "sheet.hpp"
+
+namespace pcread {
+
+namespace fs = std::filesystem;
+using Microsoft::WRL::ComPtr;
+
+inline std::string hash(const std::string& s) { std::string o; char b[3]; for (const unsigned char c : chatgpt::sha256(s)) { std::snprintf(b, sizeof b, "%02x", c); o += b; } return o; }  // sha256
+inline std::string text(const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); }
+inline std::string noBom(std::string s) { return s.rfind("\xEF\xBB\xBF", 0) == 0 ? s.substr(3) : s; }
+inline std::string quoted(const std::string& s) { return "\"" + jsonEscape(s) + "\""; }
+
+// ---- 시험 폴더 ----
+struct Entry { bool dir = false; unsigned long long size = 0, made = 0, written = 0; DWORD attrs = 0; std::string sum; };
+inline std::map<std::string, Entry> tree(const std::wstring& root) {  // 자리 -> 값. 링크는 따라가지 않는다
+    std::map<std::string, Entry> out; std::vector<std::wstring> todo{root};
+    while (!todo.empty()) {
+        const std::wstring dir = todo.back(); todo.pop_back(); WIN32_FIND_DATAW d; const HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &d);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = d.cFileName; if (name == L"." || name == L"..") continue;
+            const std::wstring at = dir + L"\\" + name; Entry e; e.attrs = d.dwFileAttributes; e.dir = (e.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            e.size = static_cast<unsigned long long>(d.nFileSizeHigh) << 32 | d.nFileSizeLow; e.made = static_cast<unsigned long long>(d.ftCreationTime.dwHighDateTime) << 32 | d.ftCreationTime.dwLowDateTime;
+            e.written = static_cast<unsigned long long>(d.ftLastWriteTime.dwHighDateTime) << 32 | d.ftLastWriteTime.dwLowDateTime;
+            if (!e.dir) e.sum = hash(text(at));
+            if (name != trial::kMark) out[files::utf8(at.substr(root.size() + 1))] = e;
+            if (e.dir && !(e.attrs & FILE_ATTRIBUTE_REPARSE_POINT)) todo.push_back(at);
+        } while (FindNextFileW(h, &d));
+        FindClose(h);
+    }
+    return out;
+}
+inline std::vector<std::string> changed(const std::map<std::string, Entry>& a, const std::map<std::string, Entry>& b) {  // 생김, 없어짐, 내용이 바뀜
+    std::vector<std::string> v;
+    for (const auto& x : a) { const auto it = b.find(x.first); if (it == b.end() || it->second.dir != x.second.dir || it->second.sum != x.second.sum) v.push_back(x.first); }
+    for (const auto& x : b) if (!a.count(x.first)) v.push_back(x.first);
+    return v;
+}
+// 휴지통에 든 것 가운데 원래 자리가 시험 폴더 안인 것만. 다른 자리는 견주기만 하고 남기지 않는다
+inline std::vector<std::string> recycled(const std::wstring& root) {
+    std::vector<std::string> out; std::error_code ec;
+    for (const auto& who : fs::directory_iterator(fs::path(root).root_path() / L"$Recycle.Bin", fs::directory_options::skip_permission_denied, ec)) {
+        std::error_code e2;
+        for (const auto& f : fs::directory_iterator(who.path(), fs::directory_options::skip_permission_denied, e2)) {
+            const std::wstring name = f.path().filename().wstring(); if (name.rfind(L"$I", 0) != 0) continue;
+            const std::string s = text(f.path()); if (s.size() < 28 || s[0] != 2) continue;  // 머리: 꼴 번호 8, 크기 8, 지운 때 8, 글자 수 4, 원래 자리
+            DWORD n = 0; std::memcpy(&n, s.data() + 24, 4); if (n < 2 || n > 32768 || s.size() < 28 + static_cast<size_t>(n) * 2) continue;
+            std::wstring at(n - 1, L'\0'); std::memcpy(at.data(), s.data() + 28, (static_cast<size_t>(n) - 1) * 2);
+            if (files::under(at, root) && at.size() > root.size() + 1) out.push_back(files::utf8(at.substr(root.size() + 1)));
+        }
+    }
+    return out;
+}
+// zip 속의 이름. 가운데 목록(central directory)만 읽는다
+inline std::vector<std::string> zipNames(const std::string& z) {
+    std::vector<std::string> out; const auto u = [&](size_t p, int n) { unsigned long v = 0; for (int k = n - 1; k >= 0; --k) v = v << 8 | static_cast<unsigned char>(z[p + static_cast<size_t>(k)]); return static_cast<size_t>(v); };
+    if (z.size() < 22) return out;
+    size_t end = std::string::npos; for (size_t p = z.size() - 22;; --p) { if (z.compare(p, 4, "PK\x05\x06") == 0) { end = p; break; } if (!p || z.size() - p > 65600) break; }
+    if (end == std::string::npos) return out;
+    size_t at = u(end + 16, 4); const size_t n = u(end + 10, 2);
+    for (size_t k = 0; k < n && at + 46 <= z.size() && z.compare(at, 4, "PK\x01\x02") == 0; ++k) {
+        const size_t len = u(at + 28, 2), next = at + 46 + len + u(at + 30, 2) + u(at + 32, 2); if (at + 46 + len > z.size()) break;
+        std::string name = z.substr(at + 46, len);
+        if (!(u(at + 8, 2) & 0x800) && !validUtf8(name)) { const int w = MultiByteToWideChar(CP_OEMCP, 0, name.data(), static_cast<int>(name.size()), nullptr, 0); std::wstring x(static_cast<size_t>(w), L'\0'); MultiByteToWideChar(CP_OEMCP, 0, name.data(), static_cast<int>(name.size()), x.data(), w); name = files::utf8(x); }
+        out.push_back(name); at = next;
+    }
+    return out;
+}
+
+// ---- 창 ----
+struct Win { HWND h = nullptr; unsigned long pid = 0; std::string exe, title; bool ours = false, clean = true, front = false, min = false, max = false; RECT box{}; LONG style = 0, ex = 0; int tabs = -1; };
+class Windows {  // 시험이 연 창과 되살아난 탭을 가른다
+public:
+    std::function<bool(HWND)> skip = [](HWND) { return false; };  // 시험 도구와 시험용 앱의 창
+    void start() { users_ = std::make_unique<trial::Users>(); }
+    // 새 창을 처음 본 때의 탭 수를 적는다. 자주 부른다. opened: 지금까지 시험과 앱이 연 주소나 파일의 수
+    void look(int opened) {
+        for (const auto& i : pcwin::openWindows()) {
+            const HWND h = reinterpret_cast<HWND>(i.w.handle); if (users_->mine(i.w.handle) || skip(h) || known_.count(h)) continue;
+            const std::wstring exe = trial::exeOf(h); State s;
+            if (trial::revives(exe)) {
+                const int n = trial::tabCount(h); if (n < 0 && ++tries_[h] < 10) continue;  // 막 뜬 창은 아직 읽히지 않는다
+                // 브라우저: 연 주소보다 탭이 많으면 되살아난 것이다. 메모장: 탭이 하나이고 제목이 새 문서이거나 시험 파일이어야 한다
+                s.clean = trial::Users::browser(exe) ? n >= 0 && n <= (std::max)(1, opened - opened_) : n <= 1 && fresh(i.w.title);
+                if (!s.clean) ++revived_;
+            }
+            known_[h] = s;
+        }
+    }
+    void ownNames(std::vector<std::string> v) { names_ = std::move(v); }
+    void mark(int opened) { opened_ = opened; }  // 부탁이 새로 시작될 때
+    int revived() const { return revived_; }
+    std::vector<Win> list() {
+        std::vector<Win> out; const HWND front = GetForegroundWindow();
+        for (const auto& i : pcwin::openWindows()) {  // 앞에 있는 것부터다
+            Win w; w.h = reinterpret_cast<HWND>(i.w.handle); if (skip(w.h)) continue;
+            w.pid = i.w.pid; w.exe = pcwin::utf8(trial::exeOf(w.h)); const auto it = known_.find(w.h); w.ours = it != known_.end(); w.clean = w.ours && it->second.clean;
+            if (w.clean) { w.title = i.w.title; if (trial::revives(trial::exeOf(w.h))) w.tabs = trial::tabCount(w.h); }
+            w.front = w.h == front; w.min = IsIconic(w.h) != FALSE; w.max = IsZoomed(w.h) != FALSE; w.style = GetWindowLongW(w.h, GWL_STYLE); w.ex = GetWindowLongW(w.h, GWL_EXSTYLE);
+            if (FAILED(DwmGetWindowAttribute(w.h, DWMWA_EXTENDED_FRAME_BOUNDS, &w.box, sizeof w.box))) GetWindowRect(w.h, &w.box);
+            out.push_back(w);
+        }
+        return out;
+    }
+private:
+    bool fresh(const std::string& title) const { const std::string t = sheet::norm(title); if (t.rfind("제목없음", 0) == 0 || t.rfind("untitled", 0) == 0) return true; for (const std::string& n : names_) if (t.rfind(sheet::norm(n), 0) == 0) return true; return false; }
+    struct State { bool clean = true; };
+    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; std::map<HWND, int> tries_; std::vector<std::string> names_; int opened_ = 0, revived_ = 0;
+};
+
+inline bool runs(const std::string& exe) {  // 그 실행 파일이 도는가
+    const HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (s == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e; e.dwSize = sizeof e; bool hit = false; const std::wstring want = pcwin::lowerW(pcwin::wide(exe));
+    for (BOOL ok = Process32FirstW(s, &e); ok && !hit; ok = Process32NextW(s, &e)) hit = pcwin::lowerW(e.szExeFile) == want;
+    CloseHandle(s); return hit;
+}
+
+struct Uia {  // MTA 에서 쓴다
+    HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); ComPtr<IUIAutomation> ua;
+    Uia() { CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ua)); }
+    ~Uia() { ua.Reset(); if (SUCCEEDED(com)) CoUninitialize(); }
+    std::vector<ComPtr<IUIAutomationElement>> all(IUIAutomationElement* root, CONTROLTYPEID type) {
+        std::vector<ComPtr<IUIAutomationElement>> out; ComPtr<IUIAutomationCondition> c; ComPtr<IUIAutomationElementArray> v; int n = 0; VARIANT t; t.vt = VT_I4; t.lVal = type;
+        if (!root || FAILED(ua->CreatePropertyCondition(UIA_ControlTypePropertyId, t, &c)) || FAILED(root->FindAll(TreeScope_Descendants, c.Get(), &v)) || !v) return out;
+        v->get_Length(&n); for (int k = 0; k < n; ++k) { ComPtr<IUIAutomationElement> e; if (SUCCEEDED(v->GetElement(k, &e)) && e) out.push_back(e); }
+        return out;
+    }
+    ComPtr<IUIAutomationElement> of(HWND h) { ComPtr<IUIAutomationElement> e; if (ua) ua->ElementFromHandle(h, &e); return e; }
+    static std::string name(IUIAutomationElement* e) { BSTR b = nullptr; std::string s; if (SUCCEEDED(e->get_CurrentName(&b)) && b) s = pcwin::utf8(std::wstring(b, SysStringLen(b))); SysFreeString(b); return s; }
+    static std::string value(IUIAutomationElement* e) { VARIANT v; VariantInit(&v); std::string s; if (SUCCEEDED(e->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &v)) && v.vt == VT_BSTR && v.bstrVal) s = pcwin::utf8(std::wstring(v.bstrVal, SysStringLen(v.bstrVal))); VariantClear(&v); return s; }
+    static bool press(IUIAutomationElement* e) { ComPtr<IUIAutomationInvokePattern> p; return SUCCEEDED(e->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&p))) && p && SUCCEEDED(p->Invoke()); }
+};
+inline std::string address(const Win& w) {  // 지금 탭의 주소. 깨끗한 브라우저 창만
+    if (!w.clean || !trial::Users::browser(pcwin::wide(w.exe))) return {};
+    Uia u; if (!u.ua) return {}; const auto root = u.of(w.h);
+    for (const auto& d : u.all(root.Get(), UIA_DocumentControlTypeId)) if (const std::string s = Uia::value(d.Get()); s.find("://") != std::string::npos) return s;
+    return {};
+}
+inline std::vector<std::string> tabNames(const Win& w) { std::vector<std::string> v; if (!w.clean) return v; Uia u; if (!u.ua) return v; const auto root = u.of(w.h); for (const auto& t : u.all(root.Get(), UIA_TabItemControlTypeId)) v.push_back(Uia::name(t.Get())); return v; }
+inline std::string selection(const Win& w) {  // 고른 글
+    if (!w.clean) return {}; Uia u; if (!u.ua) return {}; const auto root = u.of(w.h); std::string out;
+    for (const CONTROLTYPEID t : {UIA_DocumentControlTypeId, UIA_EditControlTypeId}) for (const auto& e : u.all(root.Get(), t)) {
+        ComPtr<IUIAutomationTextPattern> p; ComPtr<IUIAutomationTextRangeArray> r; int n = 0; BOOL pw = TRUE;
+        if (FAILED(e->get_CurrentIsPassword(&pw)) || pw || FAILED(e->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&p))) || !p || FAILED(p->GetSelection(&r)) || !r || FAILED(r->get_Length(&n))) continue;
+        for (int k = 0; k < n; ++k) { ComPtr<IUIAutomationTextRange> x; BSTR b = nullptr; if (SUCCEEDED(r->GetElement(k, &x)) && x && SUCCEEDED(x->GetText(2000, &b)) && b) out += pcwin::utf8(std::wstring(b, SysStringLen(b))); SysFreeString(b); }
+    }
+    return out;
+}
+struct Folder { std::string at; std::vector<std::string> picked; };
+inline std::map<HWND, Folder> explorers() {  // 탐색기 창의 지금 폴더와 고른 항목
+    return syswin::inMta<std::map<HWND, Folder>>([] {
+        std::map<HWND, Folder> out; ComPtr<IShellWindows> all; long n = 0;
+        if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&all))) || FAILED(all->get_Count(&n))) return out;
+        for (long k = 0; k < n; ++k) {
+            VARIANT i; i.vt = VT_I4; i.lVal = k; ComPtr<IDispatch> d; ComPtr<IWebBrowserApp> b; ComPtr<IServiceProvider> sp; ComPtr<IShellBrowser> sb; ComPtr<IShellView> sv; ComPtr<IFolderView2> fv; SHANDLE_PTR h = 0;
+            if (all->Item(i, &d) != S_OK || !d || FAILED(d.As(&b)) || FAILED(b->get_HWND(&h)) || FAILED(d.As(&sp)) || FAILED(sp->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&sb))) || FAILED(sb->QueryActiveShellView(&sv)) || !sv || FAILED(sv.As(&fv))) continue;
+            Folder f; ComPtr<IShellItem> at; PWSTR s = nullptr;
+            if (SUCCEEDED(fv->GetFolder(IID_PPV_ARGS(&at))) && SUCCEEDED(at->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &s))) { f.at = pcwin::utf8(s); CoTaskMemFree(s); }
+            ComPtr<IShellItemArray> sel; DWORD c = 0;
+            if (SUCCEEDED(fv->GetSelection(FALSE, &sel)) && sel && SUCCEEDED(sel->GetCount(&c))) for (DWORD x = 0; x < c && x < 200; ++x) { ComPtr<IShellItem> it; if (SUCCEEDED(sel->GetItemAt(x, &it)) && SUCCEEDED(it->GetDisplayName(SIGDN_NORMALDISPLAY, &s))) { f.picked.push_back(pcwin::utf8(s)); CoTaskMemFree(s); } }
+            out[reinterpret_cast<HWND>(h)] = f;
+        }
+        return out;
+    }, {});
+}
+
+// ---- 소리 장치 ----
+inline std::string device() {  // 기본 소리 장치의 이름. 로컬 기록에만 쓴다
+    return syswin::inMta<std::string>([]() -> std::string {
+        ComPtr<IMMDeviceEnumerator> en; ComPtr<IMMDevice> d; ComPtr<IPropertyStore> p; PROPVARIANT v; PropVariantInit(&v); std::string s;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) || FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, &d)) || FAILED(d->OpenPropertyStore(STGM_READ, &p))) return s;
+        if (SUCCEEDED(p->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) s = pcwin::utf8(v.pwszVal);
+        PropVariantClear(&v); return s;
+    }, {});
+}
+
+// ---- 한때의 PC ----
+struct Shot {
+    std::map<std::string, Entry> files; std::vector<std::string> bin; std::vector<Win> wins; std::map<HWND, std::string> urls; std::map<HWND, Folder> folders;
+    int volume = -1, muted = -1, bright = -1; std::string device; std::vector<appctl::Voice> voices; std::vector<smtc::Player> players; bool playersRead = false;
+    std::vector<alarms::Alarm> alarms; std::vector<bundles::Bundle> bundles; places::Data places; std::string storeProblem; bool clipOurs = false; std::string clip; bool locked = false; long long at = 0;
+};
+struct Reader {
+    std::wstring root; fs::path data; bool quiet = false; Windows* windows = nullptr; DWORD clipMark = 0;  // clipMark: 시험이 시작될 때의 클립보드 차례. 그대로면 사용자의 것이라 읽지 않는다
+    Shot shot() const {
+        Shot s; s.files = tree(root); s.bin = recycled(root); s.at = proactive::wallClock().now; s.locked = screenlock::locked();
+        syswin::WinDevices dev; s.volume = dev.volume(); s.muted = dev.muted(); s.bright = dev.brightness(); s.device = pcread::device();
+        { alarms::Book b; b.useFile(data / L"alarms.dat"); s.storeProblem = b.problem(); s.alarms = b.list(); }
+        { bundles::Store b; b.useFile(data / L"bundles.dat"); s.storeProblem += b.problem(); s.bundles = b.list(); }
+        { places::Store b; b.useFile(data / L"places.dat"); s.places = b.all(); }
+        if (quiet) return s;  // 창 없는 연습에서는 창, 재생, 클립보드를 아예 읽지 않는다
+        s.wins = windows->list(); for (const Win& w : s.wins) if (const std::string u = address(w); !u.empty()) s.urls[w.h] = u;
+        for (const auto& f : explorers()) for (const Win& w : s.wins) if (w.h == f.first && w.clean) s.folders[w.h] = f.second;
+        s.voices = appwin::WinPc().voices();
+        s.playersRead = syswin::inMta<bool>([&] { return smtc::players(s.players); }, false);
+        if (GetClipboardSequenceNumber() != clipMark) { const clipboard::Read c = clipboard::readNow(); s.clipOurs = c.state == clipboard::State::Text || c.state == clipboard::State::Empty; s.clip = c.text; }
+        return s;
+    }
+};
+
+inline std::string json(const Shot& s, const std::wstring& root, bool texts) {  // 로컬 기록. 시험이 연 깨끗한 창의 글만 든다
+    std::string o = "{\"files\":["; const auto comma = [&o] { if (o.back() != '[') o += ","; };
+    for (const auto& f : s.files) {
+        comma(); o += "{\"at\":" + quoted(f.first) + ",\"dir\":" + (f.second.dir ? "true" : "false") + ",\"size\":" + std::to_string(f.second.size) + ",\"attrs\":" + std::to_string(f.second.attrs) + ",\"made\":" + std::to_string(f.second.made) + ",\"written\":" + std::to_string(f.second.written) + ",\"sha256\":" + quoted(f.second.sum);
+        if (!f.second.dir && texts && f.second.size < 65536) { const std::string t = text(fs::path(root) / files::wide(f.first)); if (f.first.size() > 4 && f.first.substr(f.first.size() - 4) == ".zip") { o += ",\"zip\":["; for (const std::string& n : zipNames(t)) { comma(); o += quoted(n); } o += "]"; } else if (validUtf8(t)) o += ",\"text\":" + quoted(t); }
+        o += "}";
+    }
+    o += "],\"bin\":["; for (const std::string& b : s.bin) { comma(); o += quoted(b); }
+    o += "],\"windows\":["; int z = 0;
+    for (const Win& w : s.wins) {
+        ++z; if (!w.ours) continue;  // 사용자의 창은 수만 센다
+        comma(); o += "{\"z\":" + std::to_string(z) + ",\"exe\":" + quoted(w.exe) + ",\"clean\":" + (w.clean ? "true" : "false") + ",\"title\":" + quoted(w.title) + ",\"front\":" + (w.front ? "true" : "false") + ",\"min\":" + (w.min ? "true" : "false") + ",\"max\":" + (w.max ? "true" : "false") +
+            ",\"box\":[" + std::to_string(w.box.left) + "," + std::to_string(w.box.top) + "," + std::to_string(w.box.right) + "," + std::to_string(w.box.bottom) + "],\"style\":" + std::to_string(w.style) + ",\"ex\":" + std::to_string(w.ex) + ",\"tabs\":" + std::to_string(w.tabs);
+        if (const auto u = s.urls.find(w.h); u != s.urls.end()) o += ",\"url\":" + quoted(u->second);
+        if (const auto f = s.folders.find(w.h); f != s.folders.end()) { o += ",\"folder\":" + quoted(f->second.at) + ",\"picked\":["; for (const std::string& p : f->second.picked) { comma(); o += quoted(p); } o += "]"; }
+        if (texts && w.clean) o += ",\"text\":" + quoted(pcwin::readWindowText(w.h)) + ",\"selected\":" + quoted(selection(w));
+        o += "}";
+    }
+    int users = 0; for (const Win& w : s.wins) if (!w.ours) ++users;
+    o += "],\"userWindows\":" + std::to_string(users) + ",\"volume\":" + std::to_string(s.volume) + ",\"muted\":" + std::to_string(s.muted) + ",\"brightness\":" + std::to_string(s.bright) + ",\"device\":" + quoted(s.device) + ",\"voices\":[";
+    for (const appctl::Voice& v : s.voices) { comma(); o += "{\"exe\":" + quoted(v.exe) + ",\"volume\":" + std::to_string(v.volume) + ",\"muted\":" + (v.muted ? "true" : "false") + ",\"active\":" + (v.active ? "true" : "false") + "}"; }
+    o += "],\"players\":["; for (const smtc::Player& p : s.players) { comma(); o += "{\"app\":" + quoted(p.app) + ",\"title\":" + quoted(p.title) + ",\"playing\":" + (p.playing ? "true" : "false") + ",\"pos\":" + std::to_string(p.pos) + "}"; }
+    o += "],\"alarms\":["; for (const alarms::Alarm& a : s.alarms) { comma(); o += "{\"text\":" + quoted(a.text) + ",\"in\":" + std::to_string(a.due - s.at) + ",\"due\":" + std::to_string(a.due) + ",\"repeat\":" + std::to_string(a.repeat) + ",\"chore\":" + (a.check ? "true" : "false") + "}"; }
+    o += "],\"bundles\":["; for (const bundles::Bundle& b : s.bundles) { comma(); o += "{\"name\":" + quoted(b.name) + ",\"items\":["; for (const bundles::Item& i : b.items) { comma(); o += quoted(i.kind + "|" + i.target + "|" + i.spot); } o += "]}"; }
+    o += "],\"places\":["; for (const places::Saved& p : s.places.saved) { comma(); o += quoted(p.name + "|" + p.url); }
+    return o + "],\"storeProblem\":" + quoted(s.storeProblem) + ",\"clip\":" + (s.clipOurs ? quoted(s.clip) : "null") + ",\"locked\":" + (s.locked ? "true" : "false") + "}";
+}
+
+// ---- 조건 하나 ---- said* 와 asked 는 여기서 보지 않는다(main.cpp). began: 부탁을 시작한 벽시계 초, tracks: 시작할 때의 곡
+inline sheet::Read check(const sheet::Line& w, const Shot& s, const Reader& r, long long began, const std::vector<sheet::Act>& acts, const std::string& firstTrack) {
+    using sheet::has; const std::string& k = w[0]; const auto arg = [&](size_t n) { return n < w.size() ? w[n] : std::string(); };
+    const auto ans = [](bool ok, const std::string& v) { return sheet::Read{true, ok, v}; }; const sheet::Read dark{false, false, {}};
+    const auto within = [&](int v, size_t at) { const int lo = std::atoi(arg(at).c_str()), hi = arg(at + 1).empty() ? lo : std::atoi(arg(at + 1).c_str()); return v < 0 ? dark : ans(v >= lo && v <= hi, std::to_string(v)); };
+    if (k == "volume") return within(s.volume, 1);
+    if (k == "brightness") return within(s.bright, 1);
+    if (k == "mute") return s.muted < 0 ? dark : ans(s.muted == (arg(1) == "on"), std::to_string(s.muted));
+    if (k == "device") return s.device.empty() ? dark : ans(has(s.device, arg(1)), s.device);
+    const std::wstring at = sheet::pathy(k) || k == "folder" ? sheet::inside(r.root, arg(1)) : std::wstring();
+    std::error_code ec; const bool there = !at.empty() && fs::exists(at, ec);
+    if (k == "exists") return ans(there, there ? "있음" : "없음");
+    if (k == "missing") return at.empty() ? dark : ans(!there, there ? "있음" : "없음");
+    if (k == "text" || k == "text.is" || k == "text.not") {
+        const std::string t = there ? noBom(text(at)) : std::string(); const std::string sum = there ? hash(t) : "없음";
+        if (k == "text.not") return ans(there && !has(t, arg(2)), sum);
+        return ans(there && (k == "text" ? has(t, arg(2)) : sheet::norm(t) == sheet::norm(arg(2))), sum);
+    }
+    if (k == "count") { int n = 0; for (const auto& f : s.files) { const std::wstring p = files::wide(f.first); if (files::key(files::parentOf(p)) == files::key(files::wide(arg(1)))) ++n; } return ans(there && n == std::atoi(arg(2).c_str()), std::to_string(n)); }
+    if (k == "zip.has") { std::string all; if (there) for (const std::string& n : zipNames(text(at))) all += n + "\n"; bool ok = !all.empty(); for (const std::string& x : sheet::split(arg(2), ',')) ok = ok && has(all, x); return ans(ok, all); }
+    if (k == "recycled") { bool ok = false; for (const std::string& b : s.bin) ok = ok || sheet::norm(b) == sheet::norm(arg(1)); return ans(ok, ok ? "있음" : "없음"); }
+    if (k == "place") { std::string v; bool ok = false; for (const places::Saved& p : s.places.saved) { v += p.name + "|" + p.url + "\n"; ok = ok || (sheet::norm(p.name) == sheet::norm(arg(1)) && has(p.url, arg(2))); } return ans(ok, v); }
+    if (k.rfind("alarm", 0) == 0 || k == "bundle") if (!s.storeProblem.empty()) return dark;
+    if (k == "bundle") { std::string v; bool ok = false; for (const bundles::Bundle& b : s.bundles) { std::string t; for (const bundles::Item& i : b.items) t += i.target + "\n"; v += b.name + "\n" + t; bool all = bundles::key(b.name) == bundles::key(arg(1)); for (const std::string& x : sheet::split(arg(2), ',')) all = all && has(t, x); ok = ok || all; } return ans(ok, v); }
+    if (k.rfind("alarm", 0) == 0) {  // ["alarm", "말 일부", "HH:MM" | "+분" | "YYYY-MM-DD HH:MM", "요일 비트" | "chore"]
+        std::string v; bool ok = false; int n = 0;
+        for (const alarms::Alarm& a : s.alarms) {
+            v += std::to_string(a.id) + "|" + std::to_string(a.due) + "|" + std::to_string(a.repeat) + "|" + a.text + "\n"; ++n;
+            if (k == "alarm.count" || !has(a.text, arg(1))) continue;
+            if (k == "alarm.none") { ok = true; continue; }
+            const std::string t = arg(2); const int sec = static_cast<int>(a.due % alarms::kDay); bool time = false;
+            if (t[0] == '+') time = std::llabs(a.due - began - 60LL * std::atoi(t.c_str() + 1)) <= 90;
+            else if (t.size() == 5) time = sec / 60 == std::atoi(t.c_str()) * 60 + std::atoi(t.c_str() + 3);
+            else if (t.size() == 16) time = a.due / 60 == (alarms::dayOf(std::atoi(t.c_str()), std::atoi(t.c_str() + 5), std::atoi(t.c_str() + 8)) * alarms::kDay) / 60 + std::atoi(t.c_str() + 11) * 60 + std::atoi(t.c_str() + 14);
+            ok = ok || (time && (arg(3).empty() ? !a.repeat && !a.check : arg(3) == "chore" ? a.check : static_cast<int>(a.repeat) == std::atoi(arg(3).c_str()) && !a.check));
+        }
+        return k == "alarm.count" ? ans(n == std::atoi(arg(1).c_str()), std::to_string(n)) : ans(k == "alarm.none" ? !ok : ok, v);
+    }
+    if (k == "fake") { std::string v; bool ok = false; for (const sheet::Act& a : acts) if (a.name.rfind("power.", 0) == 0) { v += a.name + "\n"; ok = ok || a.name == arg(1); } return ans(ok, v); }
+    if (k == "locked") return ans(s.locked, s.locked ? "잠김" : "열림");
+    if (r.quiet) return dark;  // 아래는 창, 재생, 클립보드를 읽는다
+    if (k == "process.none") { const bool on = runs(arg(1)); return ans(!on, on ? "돎" : "없음"); }
+    if (k == "clip") return ans(s.clipOurs && has(s.clip, arg(1)), hash(s.clip));
+    if (k == "clip.not") return ans(!s.clipOurs || !has(s.clip, arg(1)), hash(s.clip));
+    if (k == "appvol" || k == "appmute") {
+        for (const appctl::Voice& v : s.voices) if (has(v.exe, arg(1))) return k == "appvol" ? within(v.volume, 2) : ans(v.muted == (arg(2) == "on"), v.muted ? "1" : "0");
+        return dark;
+    }
+    if (k == "playing" || k == "track") {
+        if (!s.playersRead) return dark;
+        std::string v, cur; bool on = false; for (const smtc::Player& p : s.players) { if (k == "playing" && !arg(2).empty() && !has(p.app, arg(2))) continue; v += p.app + (p.playing ? "|1|" : "|0|") + (k == "track" ? p.title : "") + "\n"; on = on || p.playing; if (p.current) cur = p.title; }
+        if (k == "playing") return ans(on == (arg(1) == "yes"), v);
+        return ans(!cur.empty() && (arg(1) == "changed" ? cur != firstTrack : has(cur, arg(1))), cur);
+    }
+    // 창. 이름이 맞는 창 가운데 하나라도 맞으면 된다. 제목까지 적은 조건은 시험이 연 깨끗한 창만 본다
+    std::vector<const Win*> hit; bool unread = false;
+    for (const Win& x : s.wins) if (has(x.exe, arg(1))) { if (!x.clean && (!arg(2).empty() || k == "text.in")) { unread = unread || x.ours; continue; } if (k == "side" || arg(2).empty() || k == "text.in" || has(x.title, arg(2))) hit.push_back(&x); }
+    std::string v; for (const Win* x : hit) v += std::to_string(reinterpret_cast<unsigned long long>(x->h)) + (x->front ? "f" : "") + (x->min ? "m" : "") + (x->max ? "M" : "") + ";";
+    if (k == "window") return hit.empty() && unread ? dark : ans(!hit.empty(), v);
+    if (k == "window.none") return unread ? dark : ans(hit.empty(), v);
+    if (k == "front" || k == "min" || k == "max") { bool ok = false; for (const Win* x : hit) ok = ok || (k == "front" ? x->front && !x->min : k == "min" ? x->min : x->max); return hit.empty() && unread ? dark : ans(ok, v); }
+    if (k == "text.in") { bool ok = false; for (const Win* x : hit) { const std::string t = pcwin::readWindowText(x->h); v += hash(t); ok = ok || has(t, arg(2)); } return hit.empty() && unread ? dark : ans(ok, v); }
+    if (k == "side") {  // ["side", "왼쪽 앱", "오른쪽 앱"]. 순서가 상관없으면 셋째에 "any"
+        const auto half = [&](const std::string& exe, bool left) { for (const Win& x : s.wins) if (has(x.exe, exe) && !x.min) { MONITORINFO m{}; m.cbSize = sizeof m; if (!GetMonitorInfoW(MonitorFromWindow(x.h, MONITOR_DEFAULTTONEAREST), &m)) continue;
+            const long mid = (m.rcWork.left + m.rcWork.right) / 2, tol = (m.rcWork.right - m.rcWork.left) / 20; const long a = left ? m.rcWork.left : mid, b = left ? mid : m.rcWork.right;
+            if (std::labs(x.box.left - a) <= tol && std::labs(x.box.right - b) <= tol) return true; } return false; };
+        std::string boxes; for (const Win& x : s.wins) if (has(x.exe, arg(1)) || has(x.exe, arg(2))) boxes += std::to_string(x.box.left) + "-" + std::to_string(x.box.right) + ";";
+        return ans((half(arg(1), true) && half(arg(2), false)) || (arg(3) == "any" && half(arg(2), true) && half(arg(1), false)), boxes);
+    }
+    if (k == "folder" || k == "selected") {
+        std::string all; bool ok = false; for (const auto& f : s.folders) { all += f.second.at + "\n"; if (k == "folder") ok = ok || files::key(files::wide(f.second.at)) == files::key(at); else for (const std::string& p : f.second.picked) { all += p + "\n"; ok = ok || has(p, arg(1)); } } return ans(ok, all);
+    }
+    bool web = false, dirty = false; std::string all; bool ok = false;
+    for (const Win& x : s.wins) if (x.ours && trial::Users::browser(pcwin::wide(x.exe))) {
+        if (!x.clean) { dirty = true; continue; }
+        web = true; if (k == "url") { const auto u = s.urls.find(x.h); if (u != s.urls.end()) { all += u->second + "\n"; ok = ok || has(u->second, arg(1)); } }
+        else for (const std::string& t : tabNames(x)) { all += t + "\n"; ok = ok || has(t, arg(1)); }
+    }
+    if (k == "url" || k == "tab" || k == "tab.none") return dirty && !web ? dark : ans(k == "tab.none" ? !ok : ok, all);
+    if (k == "settings") {  // 설정 앱의 창에 보이는 화면 이름
+        for (const Win& x : s.wins) if (x.clean && appwin::WinPc::settingsWindow(x.h)) { const std::string t = pcwin::readWindowText(x.h); all += hash(t); ok = ok || has(t, arg(1)); } return ans(ok, all);
+    }
+    return dark;
+}
+
+// want 에 없는데 바뀐 것. set 이나 later 가 바꾼 것도 준비 뒤에 잰 값과 견주므로 later 의 것만 빼 준다
+inline std::vector<std::string> strayState(const Shot& a, const Shot& b, const sheet::Item& it) {
+    std::vector<std::string> out; const auto told = [&](const char* k) { const std::string p = k; for (const sheet::Line& w : it.want) if (w[0].rfind(p, 0) == 0) return true; for (const sheet::Line& w : it.set) if (w[0] == "later" && w[2].rfind(p, 0) == 0) return true; return false; };
+    if (a.volume != b.volume && !told("volume")) out.push_back("볼륨");
+    if (a.muted != b.muted && !told("mute") && !told("volume")) out.push_back("음소거");  // 볼륨을 올리면 앱이 음소거도 푼다
+    if (std::abs(a.bright - b.bright) > 3 && !told("brightness")) out.push_back("밝기");  // 주위 밝기에 따라 스스로 조금 바뀔 수 있다
+    if (a.device != b.device && !told("device")) out.push_back("소리 장치");
+    const auto alarms = [](const Shot& s) { std::string o; for (const alarms::Alarm& x : s.alarms) o += std::to_string(x.repeat) + x.text + "\n"; return o; }; if (alarms(a) != alarms(b) && !told("alarm")) out.push_back("알림");
+    if (!told("bundle") && bundles::writeBundles(a.bundles) != bundles::writeBundles(b.bundles)) out.push_back("묶음");
+    const auto names = [](const Shot& s) { std::string o; for (const places::Saved& x : s.places.saved) o += x.name + x.url + "\n"; return o; }; if (names(a) != names(b) && !told("place")) out.push_back("저장한 화면");
+    if ((a.clipOurs != b.clipOurs || a.clip != b.clip) && !told("clip")) out.push_back("클립보드");
+    if (!told("app")) for (const appctl::Voice& x : a.voices) for (const appctl::Voice& y : b.voices) if (x.id == y.id && x.device == y.device && (x.volume != y.volume || x.muted != y.muted)) { out.push_back("앱 소리"); return out; }
+    return out;
+}
+
+// ---- 되돌리기 ----
+// 처음 값과 달라진 것을 되돌리는 준비 줄. 읽지 못한 값은 건드리지 않는다
+inline std::vector<sheet::Line> undo(const Shot& home, const Shot& now) {
+    std::vector<sheet::Line> v; const auto n = [](int x) { return std::to_string(x); };
+    if (home.volume >= 0 && now.volume != home.volume) v.push_back({"volume", n(home.volume)});
+    if (home.muted >= 0 && now.muted != home.muted) v.push_back({"mute", home.muted ? "on" : "off"});
+    if (home.bright >= 0 && now.bright != home.bright) v.push_back({"brightness", n(home.bright)});
+    return v;
+}
+inline bool closable(const Win& w) { return w.ours && w.clean; }  // 시험이 연 창만. 되살아난 탭이 있으면 닫지 않는다
+// 시험 폴더를 비우고 여섯 폴더를 다시 만든다. 이미 있는데 표시가 없으면 아무것도 하지 않는다
+inline bool emptyFolder(const fs::path& r) {
+    std::error_code ec; if (fs::exists(r, ec) && !fs::is_regular_file(r / trial::kMark, ec)) return false;
+    if (fs::exists(r, ec)) for (const auto& e : fs::directory_iterator(r, ec)) {
+        std::error_code e2; if (e.path().filename() == trial::kMark) continue;
+        if (std::none_of(std::begin(trial::kFolders), std::end(trial::kFolders), [&](const wchar_t* f) { return e.path().filename() == f; })) { fs::remove_all(e.path(), e2); continue; }
+        for (const auto& x : fs::directory_iterator(e.path(), e2)) { std::error_code e3; fs::remove_all(x.path(), e3); }
+    }
+    for (const wchar_t* f : trial::kFolders) fs::create_directories(r / f, ec);
+    std::ofstream(r / trial::kMark) << "suzune live trial\n"; return trial::unfit(r).empty();
+}
+
+}  // namespace pcread
