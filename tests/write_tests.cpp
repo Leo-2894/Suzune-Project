@@ -35,8 +35,8 @@ int main() {
     CHECK(go(" > 경로 > C:\\new\\notes", "경로에 C:\\new\\notes 적어 줘").status == Status::Succeeded && get(home / L"경로.txt") == "C:\\new\\notes");
     // 묻는 말, 적을 글이 아니라 다른 것을 가리키는 말은 묻는다. "~라고"면 글이다. 지은 글은 끝까지 보인다
     const size_t before = count();
-    for (const auto& [w, in] : std::vector<std::pair<const char*, const char*>>{{" > > 우유", "우유 어떻게 저장해?"}, {" > > 우유", ".우유 메모 어떻게 해"}, {" > > 이 링크", "이 링크 저장해 줘"}, {" > > 복사한 글", "복사한 글 저장해 줘"}}) CHECK(go(w, in, in[0] == '.').status == Status::Pending && count() == before);
-    CHECK(go(" > 할것 > 이 닦기", "할것에 이 닦기라고 적어 줘").status == Status::Succeeded && get(home / L"할것.txt") == "이 닦기" && go(" > 산것 > 우유", "산것에 우유 적어 줄래?").status == Status::Succeeded);
+    for (const auto& [w, in] : std::vector<std::pair<const char*, const char*>>{{" > > 우유", "우유 어떻게 저장해?"}, {" > > 우유", ".우유 메모 어떻게 해"}, {" > > 이 링크", "이 링크 저장해 줘"}, {" > > 이 사진 설명 전부", "이 사진 설명 전부 저장해 줘"}, {" > > 그 사람", "그 사람 저장해 줘"}, {" > > 복사한 글", "복사한 글 저장해 줘"}}) CHECK(go(w, in, in[0] == '.').status == Status::Pending && count() == before);
+    CHECK(go(" > 할것 > 이 닦기", "할것에 이 닦기라고 적어 줘").status == Status::Succeeded && get(home / L"할것.txt") == "이 닦기" && go(" > 생일 > 그 사람 생일 3월", "생일에 그 사람 생일 3월 메모해 줘").status == Status::Succeeded && go(" > 산것 > 우유", "산것에 우유 적어 줄래?").status == Status::Succeeded);
     CHECK(has(go((" > 긴것 > " + std::string(3000, 'x') + "끝").c_str(), "길게 써서 저장해 줘").why, "x끝"));
     // 모델이 지은 글이나 말하지 않은 이름, 음성, 거둔 말은 글을 보이고 묻는다
     const size_t n = count();
