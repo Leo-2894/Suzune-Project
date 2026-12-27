@@ -261,7 +261,7 @@ inline Plan parsePlan(const std::string& text) {
         if (a == pc::Action::RemindAdd && !alarms::parseWhen(alarms::splitSpec(words).when).ok) return fail("`" + action + "` has a wrong `when`");
         if (a == pc::Action::WindowPair && std::count(words.begin(), words.end(), '>') != 1) return fail("`" + action + "` needs `left window > right window`");
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다
-        if (const size_t at = words.find('@'); at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
+        if (const size_t at = words.find('@'); at != std::string::npos && (pc::actionRow(a).body == pc::Body::None || at < pc::bodyAt(a, words)) && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
             const int n = words[at + 1] - '0';
             if (n < 1 || n > static_cast<int>(p.steps.size()) || words.find('@', at + 1) != std::string::npos) return fail("`@N` must be one earlier line");
         }

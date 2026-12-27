@@ -135,11 +135,24 @@ struct PlanRun {
 };
 
 struct CommandContext {
-    CommandContext() { tasks.blocked = [this](const std::string& url) { return places::refusal(files::normalUrl(url), placePc ? placePc->inner : std::function<bool(const std::string&)>()); }; tasks.unfit = places::unfit; tasks.site = [](const std::string& n) { return places::siteNamed(n).has_value(); }; }  // 주소를 여는 모든 길의 안전 판정(#144 §5): 주소를 보는 것과 부탁의 말을 보는 것
+    CommandContext() { tasks.blocked = [this](const std::string& url) { return places::refusal(files::normalUrl(url), placePc ? placePc->inner : std::function<bool(const std::string&)>()); }; tasks.talk = [this](bool last) { return talk(last); }; tasks.unfit = places::unfit; tasks.site = [](const std::string& n) { return places::siteNamed(n).has_value(); }; }  // 주소를 여는 모든 길의 안전 판정(#144 §5): 주소를 보는 것과 부탁의 말을 보는 것
     AppInfo info;
     std::mutex mu;
     std::vector<Turn> turns;
     size_t droppedTurns = 0;             // 상한을 넘어 버린 오래된 턴 수
+    size_t talkFrom = 0;                 // 맥락을 지운 때까지의 턴 수. 그 앞의 대화는 파일이나 클립보드에 적지 않는다(#175)
+    // 나눈 이야기를 글로(#175). last 면 스즈네의 마지막 답만. 명령과 승인 칸의 결과, 실패한 턴은 뺀다
+    // shortcut: 최근 20번까지만 적는다. 더 긴 이야기를 남기고 싶다는 말이 있으면 늘린다
+    std::string talk(bool last) {
+        std::lock_guard<std::mutex> lk(mu); std::string out; int left = last ? 1 : 20;
+        for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom && left;) {
+            const Turn& t = turns[i]; if (!t.ok || t.text.empty() || t.user.empty() || std::string("./[").find(t.user[0]) != std::string::npos) continue;
+            ChatResult r{true, t.text}; cleanScene(r); if (r.text.empty()) continue;
+            std::string said = t.user; for (const char* k : {" [화면 자료: ", " [클립보드 자료", " [웹 자료: "}) if (const size_t p = said.rfind(k); p != std::string::npos && said.back() == ']') said.resize(p);
+            out = last ? r.text : "나: " + said + "\n" + (info.persona.empty() ? "캐릭터" : info.persona) + ": " + r.text + "\n" + (out.empty() ? "" : "\n") + out; --left;
+        }
+        return out;
+    }
     std::string lastError;               // "시각: 메시지"
     std::vector<std::string> resets;     // 맥락 초기화 시각
     bool resetPending = false;
@@ -678,7 +691,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 ctx.resetPending = false;
                 if (input == "확인" && voice.on) return stopped(sys(kSpokenConfirm));
                 if (input == "확인") {
-                    ctx.resets.push_back(ctx.now());
+                    ctx.resets.push_back(ctx.now()); ctx.talkFrom = ctx.droppedTurns + ctx.turns.size();
                     provider.clearContext();
                     ctx.earlier.clear();
                     return stopped(sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장한 기억은 그대로야. /mem으로 보고 지워. /debug 기록에는 남아 있어.)"));
@@ -935,7 +948,8 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
 // 앞 단계 결과는 대상의 `@N`으로 쓴다: 찾기 결과가 하나면 그대로, 여럿이면 고르기 칸. 화면·클립보드·웹 자료에서 정한 대상은 자료 규칙대로 승인받는다.
 // 찾기 결과를 뒤 단계가 쓰면 그 찾기는 열지 않고 목록만 본다(③ 결정 7703270084: 찾기는 하나여도 바로 열지 않는다).
 // shortcut: 자료 단계의 대상 글은 자료 본문의 첫 줄이다(모델을 다시 부르지 않는다). 승인 칸에 그 글이 그대로 보인다.
-inline int stepRef(const std::string& words) {  // 대상 안의 `@N`(앞 단계 번호), 없으면 0
+inline int stepRef(const std::string& all, pc::Action a = pc::Action::Unknown) {  // 대상 안의 `@N`(앞 단계 번호), 없으면 0. 적을 글 속의 것은 보지 않는다
+    const std::string words = pc::actionRow(a).body == pc::Body::None ? all : all.substr(0, pc::bodyAt(a, all));
     const size_t at = words.find('@');
     return at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '1' && words[at + 1] <= '3' ? words[at + 1] - '0' : 0;
 }
@@ -981,7 +995,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         return finish({});
     };
     const std::shared_ptr<frame::Job> job = ctx.work();
-    auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words) == static_cast<int>(i + 1)) return true; return false; };
+    auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words, pc::actionOf(run->steps[j].action)) == static_cast<int>(i + 1)) return true; return false; };
     auto done = [&](const pc::Task& t, size_t i) {  // 끝난 단계를 적고, 자료면 뒤 단계의 대상 글로 두거나 그 자료로 답한다
         auto line = [&](const pc::Task& x) {  // §5 창 이름 한 줄은 여러 단계 안에서도(R2 비고 4)
             return (x.action == pc::Action::Read ? "읽을 창: " + x.target.label + "\n" : std::string()) + std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (x.why.empty() ? "" : " — " + x.why) + (pc::shownOnly(x.action) && !x.material.empty() ? "\n" + x.material : "");
@@ -1008,7 +1022,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         const say::Form form = say::form(action, s.words, run->body);
         auto missed = [&](const std::string& why) { return halt(i, form.head + form.cannot + "." + say::reason(why), no + "✗ 대상 없음: " + stepLine(s) + " — " + why); };
         std::string words = s.words; bool external = false;
-        if (const int k = stepRef(s.words)) {
+        if (const int k = stepRef(s.words, action)) {
             std::string value;
             const pc::Action prev = pc::actionOf(run->steps[k - 1].action);
             external = run->material[k - 1];  // 자료에서 온 결과를 쓰면 이 단계도 자료 규칙(§3 경우 3)
@@ -1099,7 +1113,7 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
         return tell(provider, ctx, ticket, t.status == pc::Status::Cancelled ? kCancelled : kPressed, said, pc::resultText(t) + stop, pc::resultText(say::redacted(t)) + stop, {}, true);
     }
     if (!t.gate) return runPlan(provider, ctx, run, ticket, true, {}, &t);  // 멈췄던 단계를 승인해 실행했다
-    const bool pick = run->at < run->steps.size() && stepRef(run->steps[run->at].words);
+    const bool pick = run->at < run->steps.size() && stepRef(run->steps[run->at].words, pc::actionOf(run->steps[run->at].action));
     return runPlan(provider, ctx, run, ticket, true, pick ? t.target.path : std::string());  // 고르기 칸이거나 계획 전체 승인
 }
 
@@ -1155,8 +1169,8 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
             continue;
         }
         // R2 F1: `@N`(앞 단계 결과) 부분만 직접 시킴의 예외다. 나머지 조각과 대상 없는 동작은 N5 대로 본다
-        std::string w = steps[i].words.substr(0, pc::kMaxWordsBytes);
-        if (stepRef(w)) {
+        std::string w = steps[i].words.substr(0, pc::actionRow(a).body != pc::Body::None ? pc::kMaxBodyBytes : pc::kMaxWordsBytes);
+        if (stepRef(w, a)) {
             w.erase(w.find('@'), 2);
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }

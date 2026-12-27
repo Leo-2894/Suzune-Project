@@ -706,6 +706,24 @@ struct FileExecutor : pc::Executor {
         return {Failure::None, "새 파일: " + utf8(at)};
     }
 
+    // 글이 든 새 파일. CREATE_NEW 라 같은 이름이 있으면(그사이 생겨도) 건드리지 않는다. 다 적지 못하면 만든 파일을 지운다
+    pc::Done putNew(const std::wstring& to, const std::string& bytes) {
+        Handle dir = holdDir(parentOf(to));
+        if (!dir.ok()) return {Failure::NoPermission, "저장할 폴더를 다시 확인하지 못해 하지 않았어."};
+        Handle h(CreateFileW(to.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!h.ok()) { const DWORD e = GetLastError(); return e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS ? pc::Done{Failure::ExecFailed, "그사이 같은 이름이 생겨서 하지 않았어. 다시 시켜 줘."} : busy(e, "파일을 만들지"); }
+        const std::wstring at = finalPath(h.h);
+        if (sameW(at, to) && judge(at) == Where::Inside && writeAt(h.h, 0, bytes)) return {Failure::None, "적은 파일: " + utf8(at)};
+        FILE_DISPOSITION_INFO gone{TRUE}; SetFileInformationByHandle(h.h, FileDispositionInfo, &gone, sizeof gone);
+        return {Failure::ExecFailed, "파일에 다 적지 못해서 만든 파일을 지웠어. 디스크 공간을 확인해 줘."};
+    }
+    static bool writeAt(HANDLE h, long long at, const std::string& s) {  // 적은 뒤 다시 읽어 같은지 본다
+        LARGE_INTEGER p{}; p.QuadPart = at; DWORD k = 0; std::string back(s.size(), 0);
+        return SetFilePointerEx(h, p, nullptr, FILE_BEGIN) && WriteFile(h, s.data(), static_cast<DWORD>(s.size()), &k, nullptr) && k == s.size() && FlushFileBuffers(h) &&
+               SetFilePointerEx(h, p, nullptr, FILE_BEGIN) && ReadFile(h, back.data(), static_cast<DWORD>(back.size()), &k, nullptr) && k == s.size() && back == s;
+    }
+    static std::string windowsLines(const std::string& s) { std::string o; for (const char c : s) { if (c == '\r') continue; if (c == '\n') o += '\r'; o += c; } return o; }
+
     // ---- 압축(#175). 임시 이름으로 다 만든 뒤에만 이름을 바꾼다. 중간에 그만두면 임시 것만 지운다 ----
     uint64_t zipBytes = 2ull << 30; size_t zipFiles = 10000; unsigned long long zipMs = 110000;  // 넣거나 풀 크기의 합, 항목 수, 걸리는 시간의 상한(시험이 줄인다)
     static std::wstring longPath(const std::wstring& p) { return L"\\\\?\\" + p; }  // 임시 이름 안에서는 260자를 넘을 수 있다
