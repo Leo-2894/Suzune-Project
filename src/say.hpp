@@ -27,6 +27,7 @@ inline int finalSound(const std::string& w) {
 inline std::string eul(const std::string& w) { return w + (finalSound(w) ? "을" : "를"); }
 inline std::string eun(const std::string& w) { return w + (finalSound(w) ? "은" : "는"); }
 inline std::string i(const std::string& w) { return w + (finalSound(w) ? "이" : "가"); }
+inline std::string rang(const std::string& w) { return w + (finalSound(w) ? "이랑" : "랑"); }
 inline std::string ro(const std::string& w) { const int f = finalSound(w); return w + (f && f != 8 ? "으로" : "로"); }
 
 // 사용자가 입력한 말이면 그 말(경로를 입력했으면 마지막 이름만), 아니면 빈 글
@@ -55,6 +56,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::WindowMin: return {win, "내렸어", "못 내렸어", "내릴까?", "내리는"};
         case Action::WindowMax: return {win + "크게 ", "키웠어", "못 키웠어", "키울까?", "키우는"};
         case Action::WindowRestore: return {win + "원래 크기로 ", "돌렸어", "못 돌렸어", "돌릴까?", "돌리는"};
+        case Action::WindowPair: return {(one.empty() || two.empty() ? "두 창을" : one == two ? one + " 창 둘을" : rang(one) + " " + two + " 창을") + " 나란히 ", "놓았어", "놓지 못했어", "놓을까?", "놓는"};
         case Action::WindowClose: return {win, "닫았어", "못 닫았어", "닫을까?", "닫는"};
         case Action::Read: return {"지금 창 글을 ", "읽었어", "못 읽었어", "읽을까?", "읽는"};
         case Action::Search: return {"웹에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
@@ -249,6 +251,15 @@ inline constexpr Spoken kSpoken[] = {
     {"그 창을 내릴까?", "[normal]そのウィンドウを下げようか？"},
     {"그 창을 크게 키웠어.", "[normal]そのウィンドウを大きくしたよ。"},
     {"그 창을 크게 키울까?", "[normal]そのウィンドウを大きくしようか？"},
+    // 창 둘을 나란히 놓기(#175)
+    {"두 창을 나란히 놓았어.", "[normal]二つのウィンドウを並べたよ。"},
+    {"두 창을 나란히 놓을까?", "[normal]二つのウィンドウを並べようか？"},
+    {"이어서 두 창을 나란히 놓을까?", "[normal]続けて、二つのウィンドウを並べようか？"},
+    {"두 창을 나란히 놓는 건 할 수 있어.", "[normal]二つのウィンドウを並べるのはできるよ。"},
+    {"창 나란히 놓기는 하지 않았어.", "[normal]ウィンドウは並べなかったよ。"},
+    {"승인 시간이 지나서 창 나란히 놓기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ウィンドウは並べなかったよ。"},
+    {"두 창을 나란히 놓지 못했어.", "[normal]二つのウィンドウを並べられなかったよ。"},
+    {"그런데 두 창을 나란히 놓지 못했어.", "[normal]でも、二つのウィンドウを並べられなかったよ。"},
     {"그 창을 원래 크기로 돌렸어.", "[normal]そのウィンドウを元の大きさに戻したよ。"},
     {"그 창을 원래 크기로 돌릴까?", "[normal]そのウィンドウを元の大きさに戻そうか？"},
     {"지금 창 글을 읽었어.", "[normal]今のウィンドウの文章を読んだよ。"},

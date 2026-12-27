@@ -18,6 +18,7 @@
 #include "commands.hpp"
 #include "evaldesk.hpp"
 #include "ytwin.hpp"
+#include "pairs.hpp"
 #include "pcwin.hpp"
 #include "screenlock.hpp"
 #include "syswin.hpp"
@@ -1995,6 +1996,9 @@ static int run(int argc, char** argv) {
     const auto tubeEyes = std::make_shared<ytwin::WinEyes>();
     if (trialTrace) { tubeEyes->openWith = trialOpen; tubeEyes->mine = [trialUsers](HWND h) { return !trialUsers->mine(reinterpret_cast<unsigned long long>(h)); }; }  // 사용자의 탭은 주소도 읽지 않는다
     std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(pcFiles));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
+    if (!mock) pcBase = std::make_shared<pairs::Executor>(pcBase, [](const pc::Target& t, const std::string& spot, const pc::Target& on) {  // 창 둘을 나란히 놓기(#175)
+        const CommandContext::Placed p = bundlewin::place(t, spot, {}, 3000, reinterpret_cast<HWND>(on.window)); return pc::Done{p.ok ? pc::Failure::None : pc::Failure::VerifyFailed, p.why};
+    });
     const auto tube = mock ? nullptr : youtubeExecutor(*cmd, pcBase, *provider, tubeEyes); if (tube) pcBase = tube;  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
     const auto docBook = mock ? nullptr : docsExecutor(*cmd, pcBase, pcFiles, *provider); if (docBook) pcBase = docBook;  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
     std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다

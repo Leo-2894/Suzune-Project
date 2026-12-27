@@ -182,6 +182,7 @@ inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const 
     if (quiet && !quietAction(a)) return "창 없는 연습이라 하지 않았어.";
     if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path))) return "시험에서 켜지 않는 앱이야.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+    if (a == pc::Action::WindowPair && (userWindow(t.window) || userWindow(pc::windowOf(t.to).window))) return "시험이 연 창이 아니라서 옮기지 않았어.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 건드리지 않았어.";
     return {};
 }

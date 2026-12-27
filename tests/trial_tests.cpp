@@ -245,6 +245,8 @@ static void option() {  // 앱 쪽 시험 옵션
     const auto mine = [](unsigned long long h) { return h == 7; }; pc::Target t; t.window = 7; using A = pc::Action;
     CHECK(!trial::refusal(A::WindowClose, t, false, mine).empty() && !trial::refusal(A::Read, t, false, mine).empty()); t.window = 0x7ffffffe; CHECK(trial::refusal(A::WindowClose, t, false, mine).empty());
     CHECK(!trial::refusal(A::VolumeSet, {}, true, mine).empty() && trial::refusal(A::FileMove, {}, true, mine).empty() && trial::refusal(A::VolumeSet, {}, false, mine).empty() && !trial::refusal(A::SteamPlay, {}, false, mine).empty());
+    { pc::Target p; p.window = 11; p.to = "window:12:1"; const auto user = [](unsigned long long own) { return [own](unsigned long long h) { return h == own; }; };  // 창 나란히 놓기: 하나라도 시험이 열지 않은 창이면 옮기지 않는다(#175)
+      CHECK(trial::refusal(A::WindowPair, p, false, user(9)).empty() && !trial::refusal(A::WindowPair, p, false, user(11)).empty() && !trial::refusal(A::WindowPair, p, false, user(12)).empty()); }
     CHECK(trial::bannedApp("카카오톡", "") && trial::bannedApp("보기", "C:\\x\\discord.exe") && trial::bannedApp("가나은행", "") && !trial::bannedApp("계산기", "package:calc") && !trial::bannedApp("메모장", "C:\\Windows\\notepad.exe"));
     t.window = 9; CHECK(trial::refusal(A::Read, t, false, mine).empty() && !trial::refusal(A::Read, t, false, mine, [](unsigned long long) { return false; }).empty() && !trial::refusal(A::WindowClose, t, false, mine, [](unsigned long long) { return false; }).empty());  // 되살아난 것이 섞였을 수 있는 창
     {   // 켠 것과 이어지는 새 창만 시험의 창이다

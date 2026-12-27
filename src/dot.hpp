@@ -259,6 +259,7 @@ inline Plan parsePlan(const std::string& text) {
         if (words.empty() && !pc::actionRow(a).targetless) return fail("`" + action + "` needs a target");
         if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
         if (a == pc::Action::RemindAdd && !alarms::parseWhen(alarms::splitSpec(words).when).ok) return fail("`" + action + "` has a wrong `when`");
+        if (a == pc::Action::WindowPair && std::count(words.begin(), words.end(), '>') != 1) return fail("`" + action + "` needs `left window > right window`");
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다
         if (const size_t at = words.find('@'); at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
             const int n = words[at + 1] - '0';
@@ -303,6 +304,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
         else if (r.action == pc::Action::FileZip) s += " (target: `file or folder`, or `file or folder > destination folder or new name` only if the user said it. Makes one .zip)";
         else if (r.action == pc::Action::FileUnzip) s += " (target: `zip file`, or `zip file > destination folder` only if the user said it)";
+        else if (r.action == pc::Action::WindowPair) s += " (target: `left window > right window`, both names as the user wrote them, in the order the user said them. Puts two open windows side by side, half the screen each. It does not open apps: if the user also asks to open them, write `launch` lines first and still use the names here, not `@N`)";
         else if (r.action == pc::Action::Launch) s += " (target: always `the app name as the user wrote it > the app's original name`, e.g. `피씨 매니저 > PC Manager`; only the user's name if you do not know the original name)";
         else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";
         else if (r.action == pc::Action::FileMkdir) s += " (target: `parent folder > new folder name`)";
