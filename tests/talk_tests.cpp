@@ -85,6 +85,7 @@ static void lastAnswers(const fs::path& home) {
         {{"번역 앱 뭐가 좋아?"}, "번역한 거 저장해 줘", false}, {{"번역서 하나 추천해 줘"}, "번역한 거 저장해 줘", false}, {{"번역 앱 뭐가 좋아"}, "방금 번역한 거 저장해 줘", false}, {{"맞춤법 검사기 추천해 줘"}, "고친 글 저장해 줘", false}, {{"정리 잘하는 법 알려 줘"}, "정리한 거 저장해 줘", false}, {{"영어로 뭐라고 하면 돼?"}, "번역한 거 저장해 줘", false},
         {{"시 말고 소설 써 줘"}, "써준 시 저장해 줘", false}, {{"시 말고 소설 써 줘"}, "써준 소설 저장해 줘", true}, {{"편지 써 줘, 긴 거 말고"}, "써준 편지 저장해 줘", true}, {{"번역 말고 요약해 줘"}, "번역한 거 저장해 줘", false}, {{"번역 말고 요약해 줘"}, "요약한 거 저장해 줘", true}, {{"시 써 줘 아니 됐어"}, "써준 시 저장해 줘", false}, {{"시 좀 써 봐"}, "써준 시 저장해 줘", true}, {{"나 요즘 시 써"}, "써준 시 저장해 줘", false},
         {{"아래 글 세 줄로 요약 좀 해 줄래? 긴 글"}, "요약한 거 저장해 줘", true}, {{"이 문단 번역 부탁해"}, "번역한 거 저장해 줘", true}, {{"감사 편지 하나 써 주세요"}, "써준 편지 저장해 줘", true}, {{"생일 축하 글 써서 보여 줘"}, "써준 글 저장해 줘", true}, {{"자기소개 좀 다듬어 줄 수 있어?"}, "다듬은 거 저장해 줘", true},
+        {{"환절기에 좋은 차 알려 줘"}, "지금 얘기한 내용 파일로 저장해 줘", true}, {{"환절기에 좋은 차 알려 줘"}, "방금 이야기한 거 저장해 줘", true}, {poem, "지금 얘기한 내용 저장해 줘", false}, {poem, "지금 말한 거 저장해 줘", true}, {poem, "지금 저장해 줘", false}, {{"시 써 줘"}, "지금 저장해 줘", false}, {{"시 써 줘"}, "지금까지 얘기한 내용 저장해 줘", false},
         {{"내일까지 보고서 써야 해"}, "써준 거 저장해 줘", false}, {{"내가 시 써 봤어"}, "내가 방금 쓴 시 저장해 줘", false}, {{"이거 영어로 번역해 줘: 안녕"}, "번역한 거 저장해 줘", true}}) {
         const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, std::string("답 ") + b); keep(o, x.in);
         const std::string body = std::string("답 ") + x.before.back(); const bool ok = x.now ? o.last().status == Status::Succeeded && get(p / L"메모.txt") == body : o.last().status == Status::Pending && has(o.last().why, body) && !fs::exists(p / L"메모.txt");
@@ -95,6 +96,7 @@ static void lastAnswers(const fs::path& home) {
         {chat, "방금 저녁 메뉴 이야기한 거 저장해 줘", false}, {chat, "엄마랑 이야기한 거 저장해 줘", false}, {chat, "방금 한 이야기 저장해 줘", false}, {chat, "우리 대화 마지막 부분 저장해 줘", false}, {chat, "오늘 대화 저장해 줘", false}, {chat, "우리 대화에서 시 저장해 줘", false}, {chat, "네가 써준 이야기 저장해 줘", false}, {chat, "이야기 저장해 줘", false}, {chat, "네가 한 말 저장해 줘", false}, {chat, "한 말 저장해 줘", false}, {chat, "주고받은 말 저장해 줘", true},
         // 파일을 말할 때 쓰는 낱말도 이야기 바로 앞에 오면 이야깃거리다(판정 P1-4). "새 파일로"처럼 둘 곳을 말한 것은 아니다
         {chat, "이름 이야기한 거 저장해 줘", false}, {chat, "폴더 이야기한 거 저장해 줘", false}, {chat, "새 이야기 저장해 줘", false}, {chat, "파일 얘기한 거 다 저장해 줘", false}, {chat, "메모 우리 이야기한 거 저장해 줘", false}, {chat, "이야기한 이름 저장해 줘", false}, {chat, "우리 이야기한 폴더 저장해 줘", false}, {chat, "내용 이야기한 거 저장해 줘", false}, {chat, "나눈 대화 새 메모로 남겨 줘", true}, {chat, "폴더이야기한거 저장해줘", false}, {chat, "새 폴더 대화 저장해 줘", false}, {chat, "클립보드 이야기 나눈 거 저장해 줘", false},
+        {chat, "지금 얘기한 내용 저장해 줘", false}, {{"안녕"}, "지금 얘기한 내용 저장해 줘", true}, {chat, "지금 우리 대화 저장해 줘", true},
         {chat, "지금까지 나눈 대화 저장해 줘", true}, {chat, "새 파일로 우리 대화 저장해 줘", true}, {chat, "새 텍스트 파일에 우리 이야기 전부 적어 줘", true}, {chat, "파일로우리대화저장해줘", true}, {chat, "지금까지 나눈 이야기 새 파일로 저장해 줘", true},
         {chat, "우리 대화 저장해 줘", true}, {chat, "지금까지 나눈 이야기 전부 저장해 줘", true}, {chat, "너랑 이야기한 거 다 파일로 저장해 줘", true}, {chat, "대화 내용 저장해 줘", true}, {{"안녕"}, "방금 한 이야기 저장해 줘", true}}) {
         const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, std::string("첫 줄\n답 ") + b); o.say(x.in, "저장할게.", "file.write", " > > [대화]");
@@ -105,6 +107,19 @@ static void lastAnswers(const fs::path& home) {
     for (const Row& x : std::vector<Row>{{chat, "여태 나눈 대화 파일로 남겨 줘", true}, {chat, "우리 대화 파일로 저장해 줘", true}, {chat, "이름 대화 파일로 저장해 줘", false}, {chat, "저녁 대화 파일로 저장해 줘", false}}) {
         const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, "답"); o.say(x.in, "저장할게.", "file.write", " > 대화 > [대화]"); const bool ok = o.last().status == (x.now ? Status::Succeeded : Status::Pending) && fs::exists(p / L"대화.txt") == x.now;
         if (!ok) std::printf("말: %s\n", x.in); CHECK(ok);
+    }
+    // 모델이 파일 이름에서 .txt 를 빼고 적어도 "○○.txt로"는 이름이다
+    for (const char* name : {"목 관리", "목 관리.txt"}) { const fs::path p = dir(); One o(p); o.say("목 아플 때 좋은 거 알려 줘", "답"); o.say("방금 답 문서에 목 관리.txt로 남겨 줘", "남길게.", "file.write", std::string("문서 > ") + name + " > [마지막 답]"); CHECK(o.last().status == Status::Succeeded && get(p / L"목 관리.txt") == "답"); }
+    // 알아보고 저장하기: 찾은 것으로 한 그 답을 보이고 묻는다. 앞의 답을 대신 적지 않는다
+    {
+        struct Web : Model { std::string late; ChatResult search(const std::string&) override { ChatResult r{true, "웹 글"}; r.sources = {"https://gana.example/"}; return r; } ChatResult replyWeb(const std::string&, const std::string&) override { ChatResult r{true, late}; r.taskName = "file.write"; r.taskWords = " > 차 > [마지막 답]"; return r; } };
+        struct Seek : Desk { bool supports(pc::Action a) const override { return a == pc::Action::Search || Desk::supports(a); } pc::Found find(pc::Action a, const std::string& w) override { return a == pc::Action::Search ? pc::Found{pc::Failure::None, "", {{w, w, "", 0, 0}}} : Desk::find(a, w); } pc::Done run(pc::Action a, const pc::Target& t) override { if (a != pc::Action::Search) return Desk::run(a, t); pc::Done d; d.material = "웹 글"; d.sources = {"https://gana.example/"}; return d; } };
+        const fs::path p = dir(); Web m; m.late = "생강차가 좋아."; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+        m.text = "안녕!"; handleInput(m, c, "안녕", VoiceNote{}); m.text = "찾아볼게."; m.act = "search"; m.words = "목에 좋은 차"; const ChatResult r = handleInput(m, c, "목에 좋은 차 알아봐서 저장해 줘", VoiceNote{});
+        const pc::Task t = c.tasks.list().back(); CHECK(t.status == Status::Pending && has(t.why, "적을 글: 생강차가 좋아.") && !r.taskJson.empty() && !fs::exists(p / L"차.txt")); c.tasks.approve(t.id, 0); CHECK(get(p / L"차.txt") == "생강차가 좋아.");
+        m.plan = "search|목에 좋은 차\nfile.write| > 차 둘 > [마지막 답]"; m.late = "배숙도 좋아."; m.act.clear(); ChatResult s = handleInput(m, c, ".목에 좋은 차 알아보고 차 둘에 저장해", VoiceNote{});
+        for (int i = 0; i < 3 && c.tasks.list().back().status == Status::Pending && !has(c.tasks.list().back().why, "배숙"); ++i) afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
+        CHECK(c.tasks.list().back().status == Status::Pending && has(c.tasks.list().back().why, "적을 글: 배숙도 좋아.") && !fs::exists(p / L"차 둘.txt"));
     }
     // 파일 이름은 "○○로"처럼 이름으로 말했을 때만 이름이다. 가리킨 글의 이름이면 앞의 부탁과 맞아야 한다
     {

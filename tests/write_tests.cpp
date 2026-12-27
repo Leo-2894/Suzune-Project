@@ -31,6 +31,10 @@ int main() {
     CHECK(go(" > 정리.md > 늦지 말기", "정리.md에 늦지 말기라고 적어 줘").status == Status::Succeeded && get(home / L"정리.md") == "늦지 말기");  // 적을 글 속의 "지 말"은 하지 말라는 말이 아니다
     CHECK(go("값 비교 > a > b", "값 비교에 적어 줘 a b").fail == Failure::NoTarget && go(" > 부등호 > a > b", "부등호에 a > b 적어 줘").status == Status::Succeeded && get(home / L"부등호.txt") == "a > b");
     CHECK(go(" > 1.2 회의 > 확인", "1.2 회의에 확인 적어 줘").status == Status::Succeeded && get(home / L"1.2 회의.txt") == "확인");
+    // 시키는 말, 적을 글, 둘 곳을 문장 셋으로 나눠 말해도 바로 적는다. 시키는 말이 아닌 문장이 더 있으면 묻는다
+    CHECK(go("할 일 > 병원 예약 > 수요일 세 시 치과, 진료 의뢰서 챙기기", "하나 적어 둬. 수요일 세 시 치과, 진료 의뢰서 챙기기. 할 일 폴더에 병원 예약.txt로").status == Status::Succeeded && get(home / L"할 일" / L"병원 예약.txt") == "수요일 세 시 치과, 진료 의뢰서 챙기기");
+    CHECK(go(" > 병원 둘 > 수요일 치과\\n의뢰서 챙기기", "메모 좀 남겨 줘. 수요일 치과, 의뢰서 챙기기. 파일 이름은 병원 둘로").status == Status::Succeeded && get(home / L"병원 둘.txt") == "수요일 치과\r\n의뢰서 챙기기");
+    CHECK(go(" > 병원 셋 > 수요일 치과", "어제 메모 적어 줘. 수요일 치과. 병원 셋으로 갈까 말까").status == Status::Pending && go(" > 병원 셋 > 수요일 치과", "동생이 적어 달라고 했어. 수요일 치과. 병원 셋으로").status == Status::Pending && !fs::exists(home / L"병원 셋.txt"));
     // 말에 그대로 있는 \\n 은 줄바꿈이 아니다
     CHECK(go(" > 경로 > C:\\new\\notes", "경로에 C:\\new\\notes 적어 줘").status == Status::Succeeded && get(home / L"경로.txt") == "C:\\new\\notes");
     // 묻는 말, 적을 글이 아니라 다른 것을 가리키는 말은 묻는다. "~라고"면 글이다. 지은 글은 끝까지 보인다

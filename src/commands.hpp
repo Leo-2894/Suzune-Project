@@ -144,6 +144,7 @@ struct CommandContext {
     size_t heard = 0;                    // 오간 말의 수. 턴으로 남지 않는 말(알림, 명령의 안내)도 센다
     long long lastTask = 0;              // 앞 턴까지 낸 작업 번호
     std::string saying;                  // 지금 턴의 답. 일을 하기 전의 앞말이거나 답 자체다
+    bool answered = false;               // saying 이 앞말이 아니라 자료를 읽고 한 답이다
     void aside() { std::lock_guard<std::mutex> lk(mu); ++heard; }  // 캐릭터나 앱이 먼저 말했다
     static std::string plain(const std::string& text) { ChatResult r{true, text}; cleanScene(r); return r.text; }
     // 나눈 이야기를 글로(#175). 명령과 승인 칸의 결과, 실패한 턴은 뺀다
@@ -169,7 +170,7 @@ struct CommandContext {
     // 스즈네의 마지막 답. 일을 시킨 턴의 앞말("저장할게")은 답이 아니다. 무엇을 말하는지 분명하지 않으면 sure 가 거짓이고, 안내 줄에만 나온 결과면 더 앞으로 넘어가지 않는다
     pc::TaskBook::Talk lastAnswer(const pc::Written& at, const std::string& input) {
         // shortcut: 앞말인지 답인지는 길이로 가른다(줄이 둘 이상이거나 200바이트를 넘으면 답). 어느 쪽이든 보이고 묻는다
-        if (const std::string cur = plain(saying); cur.find('\n') != std::string::npos || cur.size() > 200) return {cur, {}, false};
+        if (const std::string cur = plain(saying); cur.find('\n') != std::string::npos || cur.size() > 200 || (answered && !cur.empty())) return {cur, {}, false};
         bool sure = !turns.empty() && turns.back().heard + 1 == heard;
         const std::vector<pc::Task> all = tasks.list();
         const auto points = [&](size_t i, bool kept) {  // i 번째 턴의 답이 이번 말이 가리킨 글인가. 그 답을 넣기만 한 턴이면 답을 낳은 앞 턴의 부탁을 본다
@@ -529,7 +530,7 @@ inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned tic
 // /debug 기록에 한 턴을 더하고 그 번호를 돌려준다. 말 걸기 시간과 토큰은 건드리지 않는다(`.` 명령·승인 칸의 결과). ctx.mu 를 잡고 부른다
 inline size_t logTurn(CommandContext& ctx, Turn&& turn) {
     ctx.choreAsked = false;  // 사이에 다른 대화가 있었다. 할 일의 답이면 choreReply 가 되살린다
-    turn.heard = ctx.heard; turn.from = ctx.lastTask; turn.to = ctx.lastTask = ctx.tasks.lastId(); ctx.saying.clear();
+    turn.heard = ctx.heard; turn.from = ctx.lastTask; turn.to = ctx.lastTask = ctx.tasks.lastId(); ctx.saying.clear(); ctx.answered = false;
     if (!turn.ok) ctx.lastError = turn.time + ": " + turn.text;
     ctx.turns.push_back(std::move(turn));
     if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
@@ -714,7 +715,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     std::unique_lock<std::mutex> talking(ctx.live, std::defer_lock);  // done 보다 늦게 푼다
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     auto job = std::make_shared<frame::Job>(input);
-    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.job = job; ctx.saying.clear(); }
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.job = job; ctx.saying.clear(); ctx.answered = false; }
     const Working working(job);
     expireWaiting(provider, ctx);  // 대화로 쓴 "응", "승인"은 승인이 아니다(승인은 /api/task 단추로만)
     ctx.aside();
@@ -1296,6 +1297,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
             if (s.kind == places::Screen::Read) r.taskName = "search";
             else if (s.row) { r.taskName = "open.url"; r.taskWords = places::fill(*s.row, s.q.word); if (s.kind == places::Screen::Never) from = s.q.word; }  // 가지 않을 말은 부탁의 말로 봐서 막는다
         }
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.saying = r.text; ctx.answered = true; }  // 이 답을 저장하겠다는 제안이면 앞의 답이 아니라 이 답이다
         const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, from, true);
         r.notice = pc::resultText(t); log = pc::resultText(say::redacted(t));
         r.taskJson = pendingJson(t);
