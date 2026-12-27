@@ -34,6 +34,15 @@ inline std::string unfit(const fs::path& dir) {
     return {};
 }
 
+// 제품이 파일 일을 막는 곳(files::userFiles 의 deny)인지. 여기에 두면 앱이 시험 파일을 하나도 찾지 못한다
+inline bool hidden(const fs::path& dir) {
+    std::wstring d = dir.lexically_normal().wstring(); CharLowerBuffW(d.data(), static_cast<DWORD>(d.size()));
+    std::vector<std::wstring> bad = {files::knownFolder(FOLDERID_Profile) + L"\\AppData"};
+    for (const KNOWNFOLDERID* id : {&FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData}) bad.push_back(files::knownFolder(*id));
+    for (std::wstring& b : bad) { CharLowerBuffW(b.data(), static_cast<DWORD>(b.size())); if (!b.empty() && (d == b || d.rfind(b + L"\\", 0) == 0)) return true; }
+    return false;
+}
+
 // 시험 전부터 있던 창. 창 번호를 적어 두고, 나중에 생긴 창도 전부터 돌던 프로그램의 것이면 사용자의 창으로 본다
 // (탐색기, 브라우저, 스토어 앱은 프로그램이 미리 떠 있어 창 번호로만 가른다. 브라우저 창은 시험 전에 모두 닫혀 있어야 한다: 시험 도구가 본다)
 class Users {

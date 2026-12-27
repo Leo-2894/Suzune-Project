@@ -355,6 +355,16 @@ inline std::vector<sheet::Line> undo(const Shot& home, const Shot& now) {
     return v;
 }
 inline bool closable(const Win& w) { return w.ours && w.clean; }  // 시험이 연 창만. 되살아난 탭이 있으면 닫지 않는다
+inline void close(const Win& w) {
+    if (w.exe != "notepad.exe") { PostMessageW(w.h, WM_CLOSE, 0, 0); return; }
+    // 메모장은 창을 닫으면 탭을 기억했다가 되살린다. 시험이 연 탭 하나를 탭의 닫기 단추로 닫고, 저장할지 물으면 저장하지 않는다(시험이 만든 글이다)
+    Uia u; if (!u.ua) return; const auto r = u.of(w.h); for (const auto& e : u.all(r.Get(), UIA_ButtonControlTypeId)) { const std::string n = sheet::norm(Uia::name(e.Get())); if (n.find("탭닫기") != std::string::npos || n.find("closetab") != std::string::npos || n.find("저장안함") != std::string::npos || n.find("don'tsave") != std::string::npos) { Uia::press(e.Get()); return; } }
+    if (w.tabs <= 0) PostMessageW(w.h, WM_CLOSE, 0, 0);  // 탭이 없는 옛 메모장
+}
+inline void closeOurs(Windows& wins) {
+    for (const Win& w : wins.list()) if (closable(w)) close(w);
+    Sleep(400); for (const Win& w : wins.list()) if (closable(w) && w.exe == "notepad.exe") close(w);
+}
 // 시험 폴더를 비우고 여섯 폴더를 다시 만든다. 이미 있는데 표시가 없으면 아무것도 하지 않는다
 inline bool emptyFolder(const fs::path& r) {
     std::error_code ec; if (fs::exists(r, ec) && !fs::is_regular_file(r / trial::kMark, ec)) return false;

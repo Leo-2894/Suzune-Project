@@ -6,7 +6,7 @@ namespace stops {
 
 // 답 대신 온 오류 글이 공급자나 연결의 탓인가(앱의 실패와 나눈다). 글은 src/chatgpt.hpp 의 reasonText 와 src/chat.hpp 의 것이다
 inline bool linkError(const std::string& t) {
-    for (const char* k : {"인증 만료", "연결 실패", "시간 초과", "한도", "요청이 거절됐어", "거절(", "응답 생성 실패", "응답이 끝까지", "완료 신호", "응답 글이 비어", "이 경로를 지금", "ChatGPT 연결 처리 중"}) if (t.find(k) != std::string::npos) return true;
+    for (const char* k : {"인증 만료", "연결 실패", "시간 초과", "한도", "요청이 거절됐어", "거절(", "응답 생성 실패", "응답이 끝까지", "완료 신호", "응답 글이 비어", "이 경로를 지금", "ChatGPT 연결 처리 중", "먼저 캐릭터를 골라"}) if (t.find(k) != std::string::npos) return true;
     return false;
 }
 

@@ -62,7 +62,7 @@ struct App {
     long calls() const { std::string bad; const json::Value v = post(L"/api/status", "", 10000, bad); const json::Value* n = v.get("requests"); return bad.empty() && n ? static_cast<long>(n->n) : -1; }
 };
 
-struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona; int budget = 0, limit = 0; bool quiet = false; };
+struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona = L"garam"; int budget = 0, limit = 0; bool quiet = false; };
 
 // ---- 준비(set) ---- 빈 글이면 됨
 std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o, int& opened) {
@@ -114,6 +114,7 @@ public:
 
     std::string open() {  // 시험용 자리를 만들고 앱을 켠다. 빈 글이면 됨
         std::error_code ec; if (fs::exists(o.base, ec) && !fs::is_regular_file(o.base / trial::kMark, ec)) return "이미 있는 폴더라 쓰지 않아: --base 를 새 이름으로 줘";
+        if (trial::hidden(o.base)) return "앱이 들어가지 않는 자리(AppData, Windows, Program Files)야: --base 를 다른 곳으로 줘";
         fs::create_directories(o.base, ec); put(o.base / trial::kMark, "suzune live trial\n"); pc.root = root(); pc.data = data(); pc.quiet = o.quiet; pc.windows = &wins; if (!pcread::emptyFolder(root())) return "시험 폴더를 만들지 못했어";
         fs::create_directories(data(), ec); characters::writeSetting(data() / L"settings.txt", "provider", "chatgpt"); characters::writeSetting(data() / L"settings.txt", "model", "gpt-6-luna");
         if (!o.quiet) {
@@ -215,15 +216,8 @@ public:
         if (o.quiet) return; int none = 0; for (const sheet::Line& l : pcread::undo(home_, b)) if (const std::string w = prepare(l, pc, o, none); !w.empty()) stop.fail("되돌리지 못했어: " + w);
         if (!home_.device.empty() && b.device != home_.device) stop.fail("소리 장치가 바뀌었어. 직접 되돌려 줘");  // Windows 에 바꾸는 공개 방법이 없다
         for (const appctl::Voice& v : b.voices) for (const appctl::Voice& x : a.voices) if (v.id == x.id && v.device == x.device && (v.volume != x.volume || v.muted != x.muted)) { appwin::WinPc p; p.setVolume(x, x.volume); p.setMuted(x, x.muted); }
-        for (const pcread::Win& w : wins.list()) if (pcread::closable(w)) close(w);
-        Sleep(400); for (const pcread::Win& w : wins.list()) if (pcread::closable(w) && w.exe == "notepad.exe") close(w);
+        pcread::closeOurs(wins);
         for (const pcread::Win& w : a.wins) if (!w.ours && !w.min && IsWindow(w.h) && IsIconic(w.h)) ShowWindow(w.h, SW_SHOWNOACTIVATE);  // 시험이 내린 사용자의 창
-    }
-    static void close(const pcread::Win& w) {
-        if (w.exe != "notepad.exe") { PostMessageW(w.h, WM_CLOSE, 0, 0); return; }
-        // 메모장은 창을 닫으면 탭을 기억했다가 되살린다. 시험이 연 탭 하나를 탭의 닫기 단추로 닫고, 저장할지 물으면 저장하지 않는다(시험이 만든 글이다)
-        pcread::Uia u; if (!u.ua) return; const auto r = u.of(w.h); for (const auto& e : u.all(r.Get(), UIA_ButtonControlTypeId)) { const std::string n = sheet::norm(pcread::Uia::name(e.Get())); if (n.find("탭닫기") != std::string::npos || n.find("closetab") != std::string::npos || n.find("저장안함") != std::string::npos || n.find("don'tsave") != std::string::npos) { pcread::Uia::press(e.Get()); return; } }
-        if (w.tabs <= 0) PostMessageW(w.h, WM_CLOSE, 0, 0);  // 탭이 없는 옛 메모장
     }
     void home() { home_ = pc.shot(); }
 private:
@@ -231,11 +225,17 @@ private:
 };
 
 // ---- 시험 밖이 그대로인지(LV-07) ---- 값은 남기지 않는다: 자리와 내용은 해시로만 적는다. key.env 와 chatgpt.dat 은 이름만으로 건너뛰고 열지 않는다
+// 이 도구가 든 저장소의 맨 위. 개발 세션이 늘 쓰는 곳이라 시험 밖 견주기에서 뺀다
+fs::path repoTop() {
+    wchar_t exe[MAX_PATH] = L""; GetModuleFileNameW(nullptr, exe, MAX_PATH); fs::path top; std::error_code ec;
+    for (fs::path p = fs::path(exe).parent_path(); p.has_relative_path(); p = p.parent_path()) if (fs::exists(p / L".git", ec)) top = p;
+    return top;
+}
 std::map<std::string, std::string> outside(const fs::path& base) {
-    std::map<std::string, std::string> v; const std::string skip = files::utf8(files::key(base.wstring()));
+    std::map<std::string, std::string> v; const std::string skip = files::utf8(files::key(base.wstring())), repo = files::utf8(files::key(repoTop().wstring()));
     const auto walk = [&](const char* tag, const fs::path& dir, bool inside) {
         std::error_code ec; for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
-            if (ec) break; const std::string at = files::utf8(files::key(it->path().wstring())); if (at == skip) { it.disable_recursion_pending(); continue; } std::error_code e2; if (!it->is_regular_file(e2)) continue;
+            if (ec) break; const std::string at = files::utf8(files::key(it->path().wstring())); if (at == skip || at == repo) { it.disable_recursion_pending(); continue; } std::error_code e2; if (!it->is_regular_file(e2)) continue;
             const std::wstring name = files::key(it->path().filename().wstring()); if (inside && (name == L"key.env" || name == L"chatgpt.dat" || name.find(L".log") != std::wstring::npos)) continue;
             const auto size = it->file_size(e2); const auto when = it->last_write_time(e2).time_since_epoch().count(); v[std::string(tag) + " " + pcread::hash(at)] = inside && size < 64 * 1024 * 1024 ? pcread::hash(pcread::text(it->path())) : pcread::hash(std::to_string(size) + "|" + std::to_string(when));
         }

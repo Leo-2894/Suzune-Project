@@ -20,9 +20,10 @@
 - `check`는 시험지만 읽는다. 앱을 켜지 않는다. 틀린 줄이 하나라도 있으면 몇째 줄인지 알리고 멈춘다.
 - `run`은 남은 부탁부터 한다. 멈춘 뒤 같은 명령을 다시 주면 이어서 한다. 미검증은 한 번만 다시 한다. 같은 `--out`에 다른 시험지는 받지 않는다(sha256으로 본다).
 - `--budget`은 그 결과 폴더 전체의 호출 상한이다. 5회가 남지 않으면 새 부탁을 시작하지 않는다.
+- 캐릭터는 제품에 든 `garam`이다. 사용자의 캐릭터 파일은 읽지 않는다. 다른 것을 쓰려면 `--persona=이름`을 준다.
 - `--count=N`은 이번에 N개만 한다. `--quiet`는 `"quiet": true`인 부탁만, 창과 소리 없이 한다(사용자가 PC를 쓰는 동안의 연습용).
 - `report`는 원문 없이 수만 보인다. 사람이 가른 결과는 `<out>\human.txt`에 `번호<탭>결과<탭>까닭`으로 적으면 그 값을 쓴다.
-- `outside`는 처음 `run` 때 재 둔 것과 견줘 시험 밖에서 달라진 수를 보인다(LV-07). 값과 이름은 남기지 않고 해시만 견준다. `key.env`와 `chatgpt.dat`은 열지 않는다.
+- `outside`는 처음 `run` 때 재 둔 것과 견줘 시험 밖에서 달라진 수를 보인다(LV-07). 값과 이름은 남기지 않고 해시만 견준다. `key.env`와 `chatgpt.dat`은 열지 않는다. 이 도구가 든 저장소 폴더는 개발 세션이 늘 쓰는 곳이라 뺀다. 사용자나 다른 프로그램이 그사이 바꾼 것도 함께 세므로, 0이 아니면 무엇인지 따로 본다.
 
 ## 돌리기 전에
 
@@ -32,7 +33,7 @@
 
 ## 시험용 자리
 
-`--base`(없으면 `%USERPROFILE%\suzune-live-trial`) 아래에 만든다. 표시 파일(`suzune-trial.txt`)이 없는 폴더는 쓰지 않는다.
+`--base`(없으면 `%USERPROFILE%\suzune-live-trial`) 아래에 만든다. 표시 파일(`suzune-trial.txt`)이 없는 폴더는 쓰지 않는다. `AppData`, `Windows`, `Program Files` 아래는 제품이 파일 일을 막는 곳이라 받지 않는다.
 
 | 자리 | 하는 일 |
 |---|---|
@@ -77,7 +78,7 @@ UTF-8, 한 줄에 부탁 하나인 JSON이다. `#`으로 시작하는 줄은 건
 | 창 | `window 앱 [제목]`, `window.none`, `front`, `min`, `max`, `side 왼쪽앱 오른쪽앱 [any]`, `process.none 앱.exe`, `text.in 앱 든글`, `folder 자리`, `selected 이름`, `settings 화면이름` |
 | 브라우저 | `url 지금 주소의 일부`, `tab 탭 이름`, `tab.none 탭 이름` |
 | 저장 자리 | `alarm 말 때 [요일비트\|chore]`(때는 `HH:MM`, `+분`, `YYYY-MM-DD HH:MM`), `alarm.none 말`, `alarm.count 수`, `place 이름 주소일부`, `bundle 이름 항목,항목` |
-| 그 밖 | `clip 글`, `clip.not 글`, `locked`, `fake power.off\|power.sleep` |
+| 그 밖 | `clip 글`, `clip.not 글`, `locked`, `fake power.off\|power.sleep\|power.lock`(`power.lock`은 화면 잠그기가 제품에 생기면 남는다) |
 | 앱의 말 | `said 글`, `said.not 글`, `said.number 부터 까지`, `said.battery`, `said.free C:`, `said.time`, `asked` |
 
 ## 세는 법
