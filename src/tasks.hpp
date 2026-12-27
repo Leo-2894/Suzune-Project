@@ -797,7 +797,8 @@ inline Words wishes(const std::string& asked, const std::string& job = {}) {
     const std::regex ask("(?:" + job + ")" + kDoIt); Words out;
     for (const std::string& one : sentences(text)) {
         std::string in = squash(one).substr(0, 600); while (!in.empty() && std::string(".,!?~").find(in.back()) != std::string::npos) in.pop_back();
-        const bool polite = std::regex_search(in, please);
+        const bool polite = std::regex_search(in, please), q = one.find('?') != std::string::npos; static const std::regex may("줄래|줄수|주실|주겠|주시|주면안|볼래"), why("(?:^| )(?:왜|언제|누가|어떻게|뭐하러)(?= |$)"), never("부탁(?:한|은|도|을|하지|안)");
+        if ((q && !std::regex_search(in, may)) || (!polite && std::regex_search(one, why)) || std::regex_search(in, never)) continue;  // "시 언제 써?", "번역 부탁한 적 없는데"
         if ((job.empty() ? polite || requestForm(Action::FileWrite, one) : std::regex_search(in, ask)) && (polite || !std::regex_search(one, own))) out.push_back(one);
     }
     return out;
@@ -889,8 +890,10 @@ inline bool asksAbout(const std::string& rest) {
 // 적을 글을 뺀 입력. "늦지 말기라고 적어 줘"의 "지 말"은 하지 말라는 말이 아니다
 inline std::string withoutBody(Action a, const std::string& words, std::string input) {
     if (actionRow(a).body == Body::None) return input;
-    const std::string text = writtenOf(a, words).text; if (const size_t p = text.empty() ? std::string::npos : input.find(text); p != std::string::npos) input.replace(p, text.size(), "글");
-    else if (text.find('\n') != std::string::npos) { std::istringstream lines(text); for (std::string one; std::getline(lines, one);) if (const size_t q = one.empty() ? std::string::npos : input.find(one); q != std::string::npos) input.replace(q, one.size(), "글"); }  // 불러 준 것을 줄로 나눠 적었다
+    static const std::regex back("(?:저장|적|쓰|기록|메모|남기|추가|넣|하)(?:하)?지 ?(?:는 ?|좀 ?)?(?:마|말(?!기))|취소해|됐어|그만둬");  // 불러 준 글에 딸려 온 "저장하지 마"
+    const std::string text = writtenOf(a, words).text; const bool lined = text.find('\n') != std::string::npos && std::regex_search(text.substr(0, 3000), back);
+    if (const size_t p = text.empty() || lined ? std::string::npos : input.find(text); p != std::string::npos) input.replace(p, text.size(), "글");
+    else if (text.find('\n') != std::string::npos) { std::istringstream lines(text); for (std::string one; std::getline(lines, one);) if (const size_t q = one.empty() || std::regex_search(one.substr(0, 3000), back) ? std::string::npos : input.find(one); q != std::string::npos) input.replace(q, one.size(), "글"); }  // 불러 준 것을 줄로 나눠 적었다
     return input;
 }
 // 적어 달라는 부탁인가. rest 는 적을 글을 뺀 입력이다. "메모 적어 둬. (글). ○○ 폴더에 ○○로"처럼 문장을 나눠 말했으면, 시키는 문장 밖에는 적을 글과 둘 곳만 있어야 한다

@@ -35,6 +35,9 @@ int main() {
     CHECK(go("할 일 > 병원 예약 > 수요일 세 시 치과, 진료 의뢰서 챙기기", "하나 적어 둬. 수요일 세 시 치과, 진료 의뢰서 챙기기. 할 일 폴더에 병원 예약.txt로").status == Status::Succeeded && get(home / L"할 일" / L"병원 예약.txt") == "수요일 세 시 치과, 진료 의뢰서 챙기기");
     CHECK(go(" > 병원 둘 > 수요일 치과\\n의뢰서 챙기기", "메모 좀 남겨 줘. 수요일 치과, 의뢰서 챙기기. 파일 이름은 병원 둘로").status == Status::Succeeded && get(home / L"병원 둘.txt") == "수요일 치과\r\n의뢰서 챙기기");
     CHECK(go(" > 병원 넷 > 두부", "병원 넷에 두부 적어 줄 수 있어?").status == Status::Succeeded && go(" > 병원 다섯 > 두부", "병원 다섯에 두부라고 적어 주시겠어요?").status == Status::Succeeded && go(" > 병원 여섯 > 두부", "병원 여섯에 두부 적어도 돼?").status == Status::Pending);
+    // 불러 준 글에 딸려 온 "저장하지 마"는 글이 아니다
+    CHECK(go(" > 목록1 > 두부\\n파\\n저장하지 마", "목록1로 저장해 줘\n두부\n파\n저장하지 마").status == Status::Pending);
+    CHECK(go(" > 목록2 > 두부\\n파", "목록2로 저장해 줘\n두부\n파").status == Status::Succeeded);
     // 남의 일, 지난 일, 물리친 이름과 글은 묻고, 시킨 것은 바로 적는다(#175)
     CHECK(go(" > 할일1 > 두부", "엄마가 할일1에 두부 적어 놔").status == Status::Pending);
     CHECK(go(" > 할일2 > 두부", "할일2에 두부 적어 놨어").status == Status::Pending);
