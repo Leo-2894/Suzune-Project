@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include "../src/json.hpp"
 #include "../src/presswin.hpp"
 
 static int failures = 0;
@@ -63,6 +64,17 @@ int main(int argc, char** argv) {
             STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{}; std::wstring cmd = L"notepad.exe"; CHECK(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)); WaitForInputIdle(pi.hProcess, 10000); Sleep(1500);
             press::Out o = go(desk, "메모장에서 Help 메뉴 눌러 줘"); CHECK(o.shown && !o.launched && desk.close(o.window).find("닫지 않음") == 0 && IsWindow(reinterpret_cast<HWND>(o.window.handle))); TerminateProcess(pi.hProcess, 0); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         }
+    }
+    if (argc > 2) {   // 재는 명령을 통째로: 시험용 창(--eval-window), 지어낸 답, 밖의 승인
+        Board b("명령 시험판", {"돋보기", "Magnifier", "삭제"}); const fs::path in = folder / "in.json", ans = folder / "ans.json", out = folder / "out.json", ask = folder / "ask"; fs::create_directories(ask);
+        std::ofstream(in, std::ios::binary) << "[{\"id\":\"a\",\"text\":\"명령 시험판에서 돋보기 눌러 줘\"},{\"id\":\"b\",\"text\":\"명령 시험판에서 확대경 눌러 줘\"},{\"id\":\"c\",\"text\":\"명령 시험판에서 확대경 눌러 줘\"},{\"id\":\"d\",\"text\":\"명령 시험판에서 삭제 눌러 줘\"},{\"id\":\"e\",\"text\":\"메모장 켜서 뭐라고 떠 있는지 읽어 줘\"}]";
+        std::ofstream(ans, std::ios::binary) << "{\"b\":[\"2|안전\"],\"c\":[\"2|안전\"],\"e\":[\"읽었어.\"]}";
+        std::wstring cmd = L"\"" + press::wide(argv[2]) + L"\" --press-eval-run --eval-real=yes --eval-budget=5 --eval-answer=ask --eval-wait=15 \"--eval-window=명령 시험판\" \"--eval-ask-dir=" + ask.wstring() + L"\" \"--eval-model-answers=" + ans.wstring() + L"\" \"--eval-input=" + in.wstring() + L"\" \"--eval-out=" + out.wstring() + L"\"";
+        STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{}; CHECK(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)); int n = 1;
+        for (int i = 0; i < 900 && WaitForSingleObject(pi.hProcess, 100) == WAIT_TIMEOUT; ++i) { char no[8]; std::snprintf(no, sizeof no, "%04d", n); if (fs::exists(ask / ("ask-" + std::string(no) + ".json"))) { std::ofstream(ask / ("answer-" + std::string(no) + ".txt"), std::ios::binary) << (n == 4 ? "취소" : "승인"); ++n; } }  // 넷째(c 의 단추 누르기)만 취소
+        DWORD code = 99; GetExitCodeProcess(pi.hProcess, &code); if (code == STILL_ACTIVE) TerminateProcess(pi.hProcess, 1); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        std::ifstream f(out, std::ios::binary); const std::string s((std::istreambuf_iterator<char>(f)), {}); json::Value v; const bool ok = json::parse(s, v) && v.items.size() == 5; CHECK(code == 0 && n == 6 && ok && b.pressed() == "돋보기=1;Magnifier=1;");
+        if (ok) { for (const auto& r : v.items) std::printf("  명령 %s: 누름 '%s' 멈춤 '%s' 닫기 '%s'\n", r.str("id").c_str(), r.str("pressed").c_str(), r.str("stop").c_str(), r.str("closed").c_str()); CHECK(v.items[0].str("chosen_by") == "코드" && v.items[1].str("pressed") == "Magnifier" && v.items[2].str("stop") == "승인하지 않음" && v.items[3].str("stop") == "누르지 않는 단추" && !v.items[4].str("read").empty() && v.items[4].str("closed") == "닫음"); }
     }
     std::error_code ec; fs::remove_all(folder, ec); std::printf(failures ? "실패 %d\n" : "모두 통과\n", failures); return failures != 0;
 }

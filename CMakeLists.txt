@@ -185,7 +185,7 @@ add_executable(press_window WIN32 tools/press-window/main.cpp)
 target_link_libraries(press_window PRIVATE user32 gdi32 normaliz)
 add_executable(press_live_tests tests/press_live_tests.cpp)
 target_link_libraries(press_live_tests PRIVATE ole32 oleaut32 shell32 user32 dwmapi userenv advapi32 normaliz)
-add_dependencies(press_live_tests press_window)
+add_dependencies(press_live_tests press_window suzune)
 add_executable(pcwin_live_tests tests/pcwin_live_tests.cpp)
 target_link_libraries(pcwin_live_tests PRIVATE ole32 shell32 user32 dwmapi userenv advapi32 ws2_32)
 add_test(NAME pcwin_live_tests COMMAND pcwin_live_tests)
@@ -253,7 +253,7 @@ add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 # 창 시험의 맨 뒤에 둔다: 켜고 닫은 앱이 앞의 시험에 영향을 주지 않게
-add_test(NAME press_live_tests COMMAND press_live_tests $<TARGET_FILE:press_window>)
+add_test(NAME press_live_tests COMMAND press_live_tests $<TARGET_FILE:press_window> $<TARGET_FILE:suzune>)
 set_tests_properties(press_live_tests PROPERTIES TIMEOUT 300)
 set_tests_properties(press_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
