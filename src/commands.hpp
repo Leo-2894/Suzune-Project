@@ -135,7 +135,7 @@ struct PlanRun {
 };
 
 struct CommandContext {
-    CommandContext() { tasks.blocked = [this](const std::string& url) { return places::refusal(files::normalUrl(url), placePc ? placePc->inner : std::function<bool(const std::string&)>()); }; tasks.talk = [this](bool last, const std::string& input) { return talk(last, input); }; tasks.unfit = places::unfit; tasks.site = [](const std::string& n) { return places::siteNamed(n).has_value(); }; }  // 주소를 여는 모든 길의 안전 판정(#144 §5): 주소를 보는 것과 부탁의 말을 보는 것
+    CommandContext() { tasks.blocked = [this](const std::string& url) { return places::refusal(files::normalUrl(url), placePc ? placePc->inner : std::function<bool(const std::string&)>()); }; tasks.talk = [this](bool last, const pc::Written& at, const std::string& input) { return talk(last, at, input); }; tasks.unfit = places::unfit; tasks.site = [](const std::string& n) { return places::siteNamed(n).has_value(); }; }  // 주소를 여는 모든 길의 안전 판정(#144 §5): 주소를 보는 것과 부탁의 말을 보는 것
     AppInfo info;
     std::mutex mu;
     std::vector<Turn> turns;
@@ -148,16 +148,18 @@ struct CommandContext {
     static std::string plain(const std::string& text) { ChatResult r{true, text}; cleanScene(r); return r.text; }
     // 나눈 이야기를 글로(#175). 명령과 승인 칸의 결과, 실패한 턴은 뺀다
     // shortcut: 최근 20번까지만 적는다. 더 긴 이야기를 남기고 싶다는 말이 있으면 늘린다
-    pc::TaskBook::Talk talk(bool last, const std::string& input) {
-        std::lock_guard<std::mutex> lk(mu); if (last) return lastAnswer(input);
-        std::string out; int left = 20;
-        for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom && left;) {
+    pc::TaskBook::Talk talk(bool last, const pc::Written& at, const std::string& input) {
+        std::lock_guard<std::mutex> lk(mu); if (last) return lastAnswer(at, input);
+        std::string out, end; int count = 0; bool more = false;
+        for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom;) {
             const Turn& t = turns[i]; if (!t.ok || t.user.empty() || std::string("./[").find(t.user[0]) != std::string::npos) continue;
             const std::string text = plain(t.text); if (text.empty()) continue;
+            if (count == 20) { more = true; break; }
+            if (!count++) end = text.substr(0, text.find_last_not_of(" \t\r\n") + 1), end.erase(0, end.rfind('\n') + 1);
             std::string said = t.user; if (readTurn(said)) said.resize(said.rfind(" ["));
-            out = "나: " + said + "\n" + (info.persona.empty() ? "캐릭터" : info.persona) + ": " + text + "\n" + (out.empty() ? "" : "\n") + out; --left;
+            out = "나: " + said + "\n" + (info.persona.empty() ? "캐릭터" : info.persona) + ": " + text + "\n" + (out.empty() ? "" : "\n") + out;
         }
-        return {out, {}, true};
+        return {out, {}, pc::pointsTalk(at, input, count), "오간 말 " + std::to_string(count) + "번" + (more ? "(그 앞의 것은 빠졌어)" : "") + ", 끝 줄: " + pc::briefBody(end)};
     }
     static bool readTurn(const std::string& user) {  // 읽은 자료로 답한 턴인가
         const size_t p = user.rfind(" ["); if (p == std::string::npos || user.back() != ']') return false;
@@ -165,23 +167,29 @@ struct CommandContext {
         return false;
     }
     // 스즈네의 마지막 답. 일을 시킨 턴의 앞말("저장할게")은 답이 아니다. 무엇을 말하는지 분명하지 않으면 sure 가 거짓이고, 안내 줄에만 나온 결과면 더 앞으로 넘어가지 않는다
-    pc::TaskBook::Talk lastAnswer(const std::string& input) {
+    pc::TaskBook::Talk lastAnswer(const pc::Written& at, const std::string& input) {
         // shortcut: 앞말인지 답인지는 길이로 가른다(줄이 둘 이상이거나 200바이트를 넘으면 답). 어느 쪽이든 보이고 묻는다
         if (const std::string cur = plain(saying); cur.find('\n') != std::string::npos || cur.size() > 200) return {cur, {}, false};
         bool sure = !turns.empty() && turns.back().heard + 1 == heard;
         const std::vector<pc::Task> all = tasks.list();
+        const auto points = [&](size_t i, bool kept) {  // i 번째 턴의 답이 이번 말이 가리킨 글인가. 그 답을 넣기만 한 턴이면 답을 낳은 앞 턴의 부탁을 본다
+            while (kept && i && droppedTurns + i > talkFrom && turns[i].from != turns[i].to) --i;
+            pc::Words before; for (size_t j = i; j-- && droppedTurns + j >= talkFrom;) before.push_back(turns[j].user);
+            std::string asked = turns[i].user; if (readTurn(asked)) asked.resize(asked.rfind(" ["));
+            return pc::pointsLast(at, input, asked, before, kept);
+        };
         for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom;) {
             const Turn& t = turns[i]; const std::string text = plain(t.text); std::vector<pc::Task> own;
             for (const pc::Task& k : all) if (k.id > t.from && k.id <= t.to) own.push_back(k);
             if (t.user.rfind("[먼저 말 걸기", 0) == 0 && t.ok) return {text, {}, false};
-            if (t.ok && readTurn(t.user)) return {text, {}, sure && t.from == t.to && pc::madeBy(input, t.user)};
+            if (t.ok && readTurn(t.user)) return {text, {}, sure && t.from == t.to && points(i, false)};
             for (size_t k = own.size(); k--;) if (pc::actionRow(own[k].action).body != pc::Body::None && !own[k].external) {  // 앞에서 적은 글이 있으면 그 글이다
                 const std::string body = pc::writtenOf(own[k].action, own[k].words).text; if (body.empty() || body == pc::kTalk || body == pc::kLastAnswer || own[k].filled == 2) continue;
-                return {body, {}, sure && own[k].filled == 1 && own[k].status == pc::Status::Succeeded};
+                return {body, {}, sure && own[k].filled == 1 && own[k].status == pc::Status::Succeeded && points(i, true)};
             }
             const bool tells = std::any_of(own.begin(), own.end(), [](const pc::Task& k) { return pc::infoAction(k.action) || pc::materialAction(k.action) || pc::shownOnly(k.action) || k.action == pc::Action::FindFile; });
             if (tells || static_cast<long long>(own.size()) < t.to - t.from || (t.app && t.from == t.to && !t.notice.empty() && t.user[0] != '[')) return {{}, "방금 것은 안내 줄에 보인 결과라서 옮겨 적지 못해. 적을 글을 말해 줘.", false};
-            if (t.ok && !t.app && t.from == t.to && !text.empty()) return {text, {}, sure && pc::madeBy(input, t.user)};
+            if (t.ok && !t.app && t.from == t.to && !text.empty()) return {text, {}, sure && points(i, false)};
             sure = false;
         }
         return {};
