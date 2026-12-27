@@ -44,7 +44,7 @@ static void lastAnswers(const fs::path& home) {
         pc::Task last() { return ctx.tasks.list().back(); } };
     const auto dir = [&] { const fs::path p = home / (L"판" + std::to_wstring(++n)); fs::create_directories(p); return p; };
     const auto keep = [](One& o, const std::string& in) { return o.say(in, "저장할게.", "file.write", " > > [마지막 답]"); };
-    const auto asks = [&](One& o, const fs::path& p, const std::string& body, const char* why = "어느 답을 말한 것인지") { const pc::Task t = o.last(); return t.status == Status::Pending && has(t.why, why) && has(t.why, "적을 글: " + body) && !fs::exists(p / L"메모.txt"); };
+    const auto asks = [&](One& o, const fs::path& p, const std::string& body) { const pc::Task t = o.last(); return t.status == Status::Pending && has(t.why, "어느 답을 말한 것인지") && has(t.why, "적을 글: " + body) && !fs::exists(p / L"메모.txt"); };
     {   // 저장을 시킨 턴의 앞말이 아니라 저장한 그 글이다
         const fs::path p = dir(); One o(p); o.say("인사말 하나 써 줘", "처음 뵙겠습니다."); o.say("방금 쓴 글 저장해 줘", "저장할게.", "file.write", " > 글 > [마지막 답]"); CHECK(get(p / L"글.txt") == "처음 뵙겠습니다." && has(say::detail(o.last()), "적은 글: 처음 뵙겠습니다."));
         o.say("방금 쓴 글 둘로도 저장해 줘", "또 저장할게.", "file.write", " > 둘 > [마지막 답]"); CHECK(get(p / L"둘.txt") == "처음 뵙겠습니다.");
@@ -69,7 +69,42 @@ static void lastAnswers(const fs::path& home) {
     {   // 사이에 다른 답이 있으면 "고친 글"이 그 답인지 묻는다. 이번 답에 글이 함께 있으면 그것을 보이고 묻는다
         const fs::path p = dir(); One o(p); o.say("맞춤법 고쳐 줘: 안녕하새요", "안녕하세요"); o.say("고마워", "응!"); keep(o, "고친 글 저장해 줘"); CHECK(asks(o, p, "응!"));
         const fs::path q = dir(); One r(q); r.say("안녕", "반가워."); r.say("시 써 주고 방금 답 저장해 줘", "바람이 분다\n꽃이 핀다", "file.write", " > > [마지막 답]"); CHECK(asks(r, q, "바람이 분다\n꽃이 핀다"));
-        const fs::path s = dir(); One c(s); c.say("안녕", "반가워."); keep(c, "내가 방금 한 말 저장해 줘"); CHECK(asks(c, s, "반가워.", "먼저 제안한"));
+        const fs::path s = dir(); One c(s); c.say("안녕", "반가워."); keep(c, "내가 방금 한 말 저장해 줘"); CHECK(asks(c, s, "반가워."));
+    }
+    // 가리킨 글이 하나로 정해질 때만 바로 한다(2차 P1). 앞의 말들, 이번 말, 바로 하는가
+    using Said = std::vector<const char*>; const Said poem{"바다 시 써 줘", "겨울 노래 가사도 써 줘"}, chat{"바다 시 써 줘", "요즘 친구랑 싸워서 속상해"}, sorry{"사과 문자 뭐라고 보낼까"};
+    struct Row { Said before; const char* in; bool now; };
+    for (const Row& x : std::vector<Row>{
+        {poem, "아까 써준 시 저장해 줘", false}, {poem, "처음에 써준 거 저장해 줘", false}, {poem, "마지막 거 말고 그 앞에 써준 거 저장해 줘", false}, {poem, "써준 시 저장해 줘", false}, {poem, "방금 전에 써준 시 저장해 줘", false}, {poem, "이전에 써준 가사 저장해 줘", false},
+        {poem, "방금 써준 가사 저장해 줘", true}, {poem, "네가 써준 노래 가사를 파일로 저장해 줄래?", true}, {poem, "바로 앞에 써준 거 저장해", true}, {poem, "네 답 저장해 줘", true}, {poem, "마지막에 써 준 거 새 파일로 저장해 줘", true},
+        {chat, "네가 말한 시 저장해 줘", false}, {chat, "네가 만든 시 저장해 줘", false}, {chat, "네가 추천한 책 제목 저장해 줘", false}, {chat, "방금 써준 시 저장해 줘", false}, {chat, "방금 써준 거 저장해 줘", false}, {chat, "네가 말한 거 저장해 줘", false}, {chat, "방금 한 말 저장해 줘", true}, {chat, "방금전에 네가 쓴 시 저장해 줘", false},
+        {sorry, "방금 써 준 거 저장해 줘", true}, {sorry, "써준 거 저장해 줘", false}, {sorry, "방금 보낸 거 저장해 줘", false}, {sorry, "방금 답 첫 줄만 저장해 줘", false}, {sorry, "네 답 마지막 말 저장해 줘", false}, {sorry, "마지막 문장 저장해 줘", false}, {sorry, "아까 답 저장해 줘", false}, {sorry, "답 저장해 줘", false}, {sorry, "방금 문장 저장해 줘", false}, {sorry, "방금 저장한 거 저장해 줘", false}, {{"시 세 편 써 줘"}, "마지막 시 저장해 줘", false},
+        {{"책 추천해 줘"}, "방금 추천한 책 저장해 줘", true}, {{"책 추천해 줘"}, "방금 추천한 책 제목 저장해 줘", false}, {{"시랑 편지 써 줘"}, "방금 써준 편지 저장해 줘", false}, {{"시랑 편지 써 줘"}, "방금 써준 거 다 저장해 줘", true}, {poem, "네가 써준 거 전부 저장해 줘", false}, {{"시 써 줘"}, "네가 써준 거 전부 저장해 줘", true}, {poem, "그거 저장해 줘", false}, {chat, "그 글 저장해 줘", false}, {chat, "그 답 저장해 줘", true}, {{"이 문장 맞춤법 봐 줘: 안녕하새요"}, "고친 문장 저장해 줘", true}, {{"한국어 문장 하나 알려 줘"}, "방금 문장 저장해 줘", true}, {{"결과 보고서 써 줘"}, "방금 써준 보고서 저장해 줘", true},
+        {{"내일까지 보고서 써야 해"}, "써준 거 저장해 줘", false}, {{"내가 시 써 봤어"}, "내가 방금 쓴 시 저장해 줘", false}, {{"이거 영어로 번역해 줘: 안녕"}, "번역한 거 저장해 줘", true}}) {
+        const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, std::string("답 ") + b); keep(o, x.in);
+        const std::string body = std::string("답 ") + x.before.back(); const bool ok = x.now ? o.last().status == Status::Succeeded && get(p / L"메모.txt") == body : o.last().status == Status::Pending && has(o.last().why, body) && !fs::exists(p / L"메모.txt");
+        if (!ok) std::printf("말: %s\n", x.in); CHECK(ok);
+    }
+    // 나눈 이야기는 모두를 말했을 때만 바로. 주제, 범위, 다른 사람을 말했으면 묻는다. 어느 쪽이든 오간 말의 수와 끝 줄을 보인다
+    for (const Row& x : std::vector<Row>{
+        {chat, "방금 저녁 메뉴 이야기한 거 저장해 줘", false}, {chat, "엄마랑 이야기한 거 저장해 줘", false}, {chat, "방금 한 이야기 저장해 줘", false}, {chat, "우리 대화 마지막 부분 저장해 줘", false}, {chat, "오늘 대화 저장해 줘", false}, {chat, "우리 대화에서 시 저장해 줘", false}, {chat, "네가 써준 이야기 저장해 줘", false}, {chat, "이야기 저장해 줘", false}, {chat, "네가 한 말 저장해 줘", false}, {chat, "한 말 저장해 줘", false}, {chat, "주고받은 말 저장해 줘", true},
+        {chat, "우리 대화 저장해 줘", true}, {chat, "지금까지 나눈 이야기 전부 저장해 줘", true}, {chat, "너랑 이야기한 거 다 파일로 저장해 줘", true}, {chat, "대화 내용 저장해 줘", true}, {{"안녕"}, "방금 한 이야기 저장해 줘", true}}) {
+        const fs::path p = dir(); One o(p); for (const char* b : x.before) o.say(b, std::string("첫 줄\n답 ") + b); o.say(x.in, "저장할게.", "file.write", " > > [대화]");
+        const std::string span = "오간 말 " + std::to_string(x.before.size()) + "번, 끝 줄: 답 " + x.before.back(); const bool ok = o.last().status == (x.now ? Status::Succeeded : Status::Pending) && has(o.last().why, span) && fs::exists(p / L"메모.txt") == x.now;
+        if (!ok) std::printf("말: %s\n", x.in); CHECK(ok);
+    }
+    // 파일 이름은 "○○로"처럼 이름으로 말했을 때만 이름이다. 가리킨 글의 이름이면 앞의 부탁과 맞아야 한다
+    {
+        const fs::path p = dir(); One o(p); for (const char* b : chat) o.say(b, "답"); o.say("네 답 문서 폴더에 고민으로 저장해 줘", "응.", "file.write", "문서 > 고민 > [마지막 답]"); CHECK(get(p / L"고민.txt") == "답");
+        o.say("방금 저장한 글 고민 둘로도 저장해 줘", "응.", "file.write", " > 고민 둘 > [마지막 답]"); CHECK(get(p / L"고민 둘.txt") == "답");
+        keep(o, "방금 저장한 편지 저장해 줘"); CHECK(asks(o, p, "답"));
+        const fs::path q = dir(); One r(q); { std::lock_guard<std::mutex> lk(r.ctx.mu); ++r.ctx.heard; logTurn(r.ctx, Turn{"화면 봐 줘 [화면 자료: 창]", true, "표가 있어.", {}, "때"}); }
+        keep(r, "네가 말한 시 저장해 줘"); CHECK(asks(r, q, "표가 있어."));
+        o.say("그렇구나", "응."); o.say("방금 말한 시 저장해 줘", "응.", "file.write", " > 시 > [마지막 답]"); CHECK(o.last().status == Status::Pending);
+    }
+    if (pc::actionOf("clip.set") != pc::Action::Unknown) for (const Row& x : std::vector<Row>{{chat, "방금 저녁 메뉴 이야기한 거 클립보드에 넣어 줘", false}, {chat, "엄마랑 이야기한 거 클립보드에 넣어 줘", false}, {chat, "우리 대화 클립보드에 넣어 줘", true}}) {
+        One o(dir()); for (const char* b : x.before) o.say(b, "답"); const ChatResult r = o.say(x.in, "넣을게.", "clip.set", "[대화]");
+        CHECK(o.last().status == (x.now ? Status::Succeeded : Status::Pending) && o.d->board.empty() != x.now && has(r.notice, "오간 말 2번, 끝 줄: 답"));
     }
     // 여러 단계 계획(P2): 지은 글은 적기 전에 화면에 있다. 불러 준 글은 묻지 않는다
     {
@@ -90,7 +125,7 @@ int main() {
     say("확인 전 비밀", "지울 답"); say("/reset", ""); say("확인", "");
     say("고양이 이름 뭐가 좋아?", "[scene:pleased] 웃는다.\n콩이 어때? 값은 a > b\\n 그대로."); say("그거 좋다", "두부도 있어."); say(".시각", "");
     m.sent.clear();
-    ChatResult r = say("방금 한 이야기 고양이 파일로 저장해 줘", "저장할게.", "file.write", " > 고양이 > [대화]");
+    ChatResult r = say("지금까지 한 이야기 고양이 파일로 저장해 줘", "저장할게.", "file.write", " > 고양이 > [대화]");
     CHECK(get(home / L"고양이.txt") == "나: 고양이 이름 뭐가 좋아?\r\n가나: 콩이 어때? 값은 a > b\\n 그대로.\r\n\r\n나: 그거 좋다\r\n가나: 두부도 있어.");  // 맥락을 지우기 전의 말과 지문, `.` 명령은 없다
     CHECK(!has(m.sent, "콩이") && !has(m.sent, "두부") && !has(r.notice, "콩이") && !has(debugMarkdown(ctx).substr(debugMarkdown(ctx).rfind("고양이 파일로")), "콩이"));  // 대화를 모델로 다시 보내지 않는다
     // 마지막 답만, `.` 명령으로도. 모델이 멋대로 고르면 글을 보이고 묻고, 승인하면 보인 그대로 적는다
@@ -100,7 +135,7 @@ int main() {
     // 적을 글 속의 @1 은 앞 단계의 결과가 아니다
     m.plan = "file.write| > 메일 > 가@1 나"; say(".메일에 가@1 나 적어", ""); CHECK(get(home / L"메일.txt") == "가@1 나");
     m.plan = "file.write| > 하나 > 가\nfile.write| > 둘 > 나@1 다"; say(".하나에 가 적고 둘에 나@1 다 적어", ""); CHECK(get(home / L"하나.txt") == "가" && get(home / L"둘.txt") == "나@1 다");
-    for (int i = 0; i < 25; ++i) say("말" + std::to_string(i) + "번", "답"); say("우리 대화 저장해 줘", "응.", "file.write", " > > [대화]"); const std::string many = get(home / L"메모 (2).txt"); CHECK(has(many, "말5번") && !has(many, "말4번") && has(many, "말24번"));
+    for (int i = 0; i < 25; ++i) say("말" + std::to_string(i) + "번", "답"); say("우리 대화 저장해 줘", "응.", "file.write", " > > [대화]"); const std::string many = get(home / L"메모 (2).txt"); CHECK(has(many, "말5번") && !has(many, "말4번") && has(many, "말24번") && has(ctx.tasks.list().back().why, "오간 말 20번(그 앞의 것은 빠졌어), 끝 줄: 답"));
     CHECK(has(ctx.tasks.prompt(), pc::kTalk) && has(ctx.tasks.prompt(), pc::kLastAnswer) && has(dot::instruction(), pc::kTalk) && has(dot::instruction(), pc::kLastAnswer));
     lastAnswers(home);
     fs::remove_all(home, ec);
