@@ -59,7 +59,7 @@ static void alarmNames() {
     const auto left = [](const char* in, const char* target, const std::vector<const char*>& names, bool dot) {
         Model m; CommandContext c; c.dub.on = false; const long long now = 20000LL * 86400; c.clock = [now] { return proactive::Clock{now, 0}; }; c.tasks.use(alarmExecutor(c, nullptr, m)); std::string why; int h = 9;
         for (const char* n : names) c.reminders.add(now + 3600LL * h++, 0, n, "x", why);
-        m.plan = std::string("remind.delete|") + target; m.text = std::string("응.\n[task:remind.delete] ") + target; handleInput(m, c, (dot ? "." : "") + std::string(in)); CHECK(!c.tasks.list().empty() || std::string(in).find("지 마") != std::string::npos, in); return static_cast<int>(c.reminders.list().size());
+        m.plan = std::string("remind.delete|") + target; m.text = std::string("응.\n[task:remind.delete] ") + target; handleInput(m, c, (dot ? "." : "") + std::string(in)); CHECK(!c.tasks.list().empty() || std::string(in).find("지 마") != std::string::npos || std::string(in).find("못 ") != std::string::npos, in); return static_cast<int>(c.reminders.list().size());
     };
     for (const bool dot : {false, true}) {
         CHECK(left("고양이 알림 지워 주세요", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 1, "이름의 일부");
@@ -70,6 +70,7 @@ static void alarmNames() {
         CHECK(left("고양이 알림 지우지 마", "고양이 밥 주기", {"고양이 밥 주기"}, dot) == 1, "하지 말라는 말");
         CHECK(left("고양이 알림 지워 줘 아니다 됐어", "고양이 밥 주기", {"고양이 밥 주기"}, dot) == 1, "거둔 말");
         CHECK(left("동생이 고양이 알림 지워 놔", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "남의 일");
+        for (const char* in : {"고양이 알림 지워?", "고양이 알림 왜 지워?", "고양이 알림 안 지워 주면 좋겠어", "고양이 알림 못 지워", "고양이 알림 나중에 지워 줘", "고양이 알림 형한테 지워 달라고 부탁할게", "나는 매일 고양이 알림 지워"}) CHECK(left(in, "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, in);
         CHECK(left("고양이 알림 지웠어", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "지난 일");
         CHECK(left("고양이 알림 지워 달래", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "옮긴 말");
         CHECK(left("고양이 알림 말고 약 알림 지워 줘", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "물리친 알림");
@@ -109,8 +110,67 @@ static void refused() {
     rows({{"search", "대전 날씨", "대전 말고 부산 날씨 어때?", false}, {"search", "부산 날씨", "대전 말고 부산 날씨 어때?", true}});
 }
 
+// 바로 하는 말끝(pc::firmEnds) 모두에, 시킨 말이 아닌 여섯 종류를 짝지어 본다. 말끝을 더하면 여기서 함께 돈다
+// shortcut: "나중에"는 알림 만들기에서 보지 않는다(때를 말하는 일이다)
+static void everyEnd() {
+    struct Job { const char *act, *words, *front, *verb; bool bare; };  // bare: 말끝 없이("옮겨") 시킬 수 있는 말
+    const std::vector<Job> jobs = {{"file.move", "악보.pdf > 사진", "악보.pdf 사진으로", "옮겨", true}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에", "복사해", false}, {"file.mkdir", "사진 > 연주", "사진에 연주 폴더", "만들어", true}, {"window.close", "메모장", "메모장 창", "닫아", false}, {"remind.add", "+3 > 타이머 > x", "3분 타이머", "맞춰", false}};
+    int direct = 0, asked = 0; std::vector<pc::FirmEnd> ends = pc::firmEnds(); for (const char* k : {"줘", "주세요"}) ends.push_back({k, false}); for (const char* k : {"줄래", "줄래요"}) ends.push_back({k, true});
+    for (const Job& j : jobs) for (const pc::FirmEnd& e : ends) for (const bool dot : {false, true}) {
+        const std::string end = e.end; const bool please = end.rfind("부탁", 0) == 0, bare = end.empty() || end == "라"; if (bare && !j.bare) continue;
+        const bool add = std::string(j.act) == "remind.add"; std::string verb = j.verb; if (please) { if (verb != "복사해" && !add) continue; verb = add ? "" : "복사"; }  // "복사 부탁해", "타이머 부탁해"
+        const std::string front = std::string(j.front) + " ", tail = verb + (bare || verb.empty() ? "" : " ") + end;
+        const auto go = [&](const std::string& in, bool now) { rows({{j.act, j.words, in.c_str(), now}}, dot); ++(now ? direct : asked); };
+        go(front + tail, true); go(front + tail + "?", e.asks);
+        for (const char* no : {"안 ", "못 "}) if (!please) go(front + no + tail, false);
+        for (const char* q : {"왜 ", "누가 ", "언제 "}) { go(front + q + tail, false); go(front + q + tail + "?", false); }
+        for (const char* to : {"민수한테 ", "선배에게 ", "팀장님께 "}) { go(front + to + tail, false); if (!add) go(to + front + tail, false); }
+        if (!add) for (const char* later : {"나중에 ", "이따가 ", "다음에 "}) { go(front + later + tail, false); go(later + front + tail, false); }
+        for (const char* who : {"동생이 ", "우리 엄마는 ", "내가 ", "제가 "}) { go(who + front + tail, false); go(front + who + tail, false); }
+        if (!add) go("나는 매주 " + front + tail, false);
+    }
+    std::printf("말끝 %d개, 바로 %d, 물음 %d\n", static_cast<int>(ends.size()), direct, asked);
+}
+
+// 끝만 보면 시킨 말 같은 말들
+static void notAsked() {
+    for (const bool dot : {false, true}) rows({
+        {"file.move", "악보.pdf > 사진", "악보.pdf 뭐하러 사진으로 옮겨?", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 왜 사진으로 이동해?", false}, {"file.mkdir", "사진 > 연주", "사진에 연주 폴더 만들어?", false}, {"window.close", "메모장", "메모장 창 닫아?", false}, {"file.unzip", "악보.zip", "악보.zip 압축 왜 풀어?", false},
+        {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사하는 건 지수한테 부탁할게", false}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사는 형한테 부탁드릴게요", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 이따 사진으로 옮길게", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨 놓을게", false},
+        {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨야 한다고 기억해 놔", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮긴다고 메모해 둬", false}, {"file.move", "악보.pdf > 사진", "우리는 악보.pdf 사진으로 옮겨", false}, {"file.move", "악보.pdf > 사진", "보통 악보.pdf 사진으로 옮겨", false},
+        {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사 안 해 주면 좋겠어", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 안옮겨 놔", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮길 필요 없어 놔둬", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨 줘야 해", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨 줘서 고마워해", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮기는 방법 알려 줘", false}, {"remind.add", "+3 > 세탁 > x", "3분 뒤에 세탁 알림 안 만들어 주면 좋겠어", false},
+        {"file.move", "악보.pdf > 사진", "너한테 부탁할게 악보.pdf 사진으로 옮겨 줘", true}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사 좀 부탁드릴게요", true}, {"file.move", "악보.pdf > 사진", "지수한테 보낼 거라 악보.pdf 사진으로 옮겨 놔", true}, {"file.move", "악보.pdf > 사진", "내가 볼 악보.pdf 사진으로 옮겨 놔", true}, {"file.move", "악보.pdf > 사진", "왜 안 열리지 악보.pdf 사진으로 옮겨 줘", true},
+        {"remind.add", "+3 > 엄마한테 전화 > x", "3분 뒤에 엄마한테 전화하라고 알려 줘", true}, {"remind.add", "+3 > 약 > x", "나는 3분 뒤에 약 알려 줘", true}}, dot);
+}
+
+// 조사를 빼고 말한 남의 일. 아는 사람은 `.`에서도, 모르는 이름은 말할 때 묻는다
+static void bareWho() {
+    for (const char* end : {"놔", "둬", ""}) for (const char* who : {"엄마 ", "동생 ", "친구 "}) for (const bool dot : {false, true}) {
+        const std::string a = std::string("악보.pdf 사진으로 옮겨 ") + end; rows({{"file.move", "악보.pdf > 사진", (who + a).c_str(), false}, {"file.move", "악보.pdf > 사진", a.c_str(), true}}, dot);
+        rows({{"file.move", "악보.pdf > 사진", ("악보.pdf 사진으로 " + (who + std::string("옮겨 ") + end)).c_str(), false}}, dot);
+    }
+    rows({{"file.move", "악보.pdf > 사진", "지수 악보.pdf 사진으로 옮겨 놔", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 지수 옮겨 놔", false}, {"window.close", "메모장", "민호 메모장 창 닫아 둬", false}, {"file.mkdir", "사진 > 연주", "사진에 연주 폴더 지수 만들어", false},
+          {"file.move", "악보.pdf > 사진", "엄마 악보.pdf 사진으로 옮겨 줘", true}, {"file.move", "악보.pdf > 사진", "이제 안 쓰니까 악보.pdf 파일 사진 폴더로 얼른 옮겨 놔", true}, {"window.close", "메모장", "메모장 창 닫아 둬", true}, {"file.mkdir", "사진 > 연주", "사진 폴더 안에 연주 폴더 만들어 놔", true}}, false);
+}
+
+// `.` 명령도 하지 말라는 말은 켜기와 소리까지 바로 하지 않는다
+static void dotNo() {
+    rows({{"volume.set", "30", "볼륨 30으로 안 올려 줘", false}, {"open.folder", "문서", "문서 폴더 열지 마", false}, {"media.pause", "", "노래 못 멈춰 줘", false}, {"volume.set", "30", "볼륨 30으로 올려 줘", true}, {"open.folder", "문서", "문서 폴더 열어", true}}, true);
+}
+
+// 바로 하는 검색은 물은 문장만 보낸다. 아는 사람, 캐릭터, 자기 이야기, 비밀번호 같은 말이 든 문장은 묻거나 보내지 않는다
+static void sent() {
+    const auto go = [](const char* words, const char* in, bool dot = false) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; b.propose("search", words, in, false, false, dot, false, {}, "하루"); return e->ran; };
+    struct S { const char *words, *in, *want; };
+    for (const S& x : std::vector<S>{{"내일 강릉 비", "내일 강릉 비 와?", "내일 강릉 비 와?"}, {"강릉 비", "나 어제 남자친구랑 싸웠어. 강릉에 비 와?", "강릉에 비 와?"}, {"강릉 비", "통장 비밀번호는 48213이야. 강릉에 비 와?", "강릉에 비 와?"}, {"강릉 비", "강릉에 비 와? 난 요즘 우울해", "강릉에 비 와?"},
+                                    {"강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 검색해 줘", "강릉 날씨 검색해 줘"}, {"강릉 날씨", "강릉 날씨 검색해 줘. 엄마 수술이 내일이야", "강릉 날씨 검색해 줘."}, {"강릉 날씨", "나 오늘 회사에서 잘렸어 강릉 날씨 검색해 줘", "강릉 날씨"}, {"강릉 비", "어제 언니랑 싸웠는데 강릉에 비 와?", ""}, {"강릉 비", "시험 떨어졌는데 강릉에 비 와?", "강릉 비"},
+                                    {"엄마 언제", "엄마는 언제 와?", ""}, {"생일", "하루는 생일 언제야?", ""}, {"커피 홍차", "커피랑 홍차 중에 네가 좋아하는 거 골라 줘", ""}, {"커피 홍차", "커피랑 홍차 중에 뭐가 카페인이 많아?", "커피랑 홍차 중에 뭐가 카페인이 많아?"}, {"친구 생일", "친구의 생일은 언제였어?", ""}, {"01012345678", "010-1234-5678 누구 번호야?", ""}})
+        CHECK(go(x.words, x.in) == x.want, std::string(x.in) + " -> " + go(x.words, x.in));
+    CHECK(go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true) == "강릉 날씨 알려 줘", "`.` 명령: " + go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true));
+}
+
 int main() {
-    others(); refused(); moves(); timers(); search(); alarmNames();
+    everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
