@@ -47,8 +47,8 @@ constexpr size_t kMaxAlarmWordsBytes = 1000;      // 알림 만들기의 대상 
 // voiceAsks·textAsks: §3 승인 열(음성·글). textAsks 는 `.` 명령이면 없음이다(클립보드·화면 읽기).
 // words: `.` 없는 부탁에서 "직접 시킴"으로 볼 동작 낱말(빈칸 없앤 꼴, 빈칸으로 나눔). 비어 있으면 asksToRun 으로 본다(웹 주소 열기는 asksToOpen).
 struct ActionRow { Action action; const char* code; const char* name; bool targetless, voiceAsks, textAsks; const char* words; };
-inline const ActionRow (&actionTable())[48] {
-    static const ActionRow rows[48] = {
+inline const std::vector<ActionRow>& actionTable() {
+    static const std::vector<ActionRow> rows = {
         {Action::Launch, "launch", "앱 실행", false, false, false, ""},
         {Action::Focus, "focus", "창 앞으로 가져오기", false, false, false, ""},
         {Action::Read, "read", "지금 창 읽기", false, true, true, "읽어 읽기 읽고 요약해 요약하 요약좀 번역해 번역하 번역좀"},
@@ -102,7 +102,7 @@ inline const ActionRow (&actionTable())[48] {
 }
 inline const ActionRow& actionRow(Action a) {
     for (const ActionRow& r : actionTable()) if (r.action == a) return r;
-    return actionTable()[47];
+    return actionTable().back();
 }
 inline Action actionOf(const std::string& name) {
     if (name.empty()) return Action::Unknown;
