@@ -894,7 +894,7 @@ inline std::string withoutBody(Action a, const std::string& words, std::string i
 }
 // 적어 달라는 부탁인가. rest 는 적을 글을 뺀 입력이다. "메모 적어 둬. (글). ○○ 폴더에 ○○로"처럼 문장을 나눠 말했으면, 시키는 문장 밖에는 적을 글과 둘 곳만 있어야 한다
 inline bool asksToWrite(Action a, const std::string& words, const std::string& rest) {
-    if (requestForm(a, rest)) return true;
+    if (requestForm(a, rest) || asksFirmly(rest)) return true;
     static const Words vocab = [] { Words v = askPieces(); v.push_back("글"); return v; }();
     const Written w = writtenOf(a, words); bool asked = false;
     for (const std::string& one : sentences(rest)) {
