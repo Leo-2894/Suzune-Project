@@ -359,6 +359,7 @@ std::string proactiveCommand(ChatProvider& provider, CommandContext& cmd, const 
         for (const std::string& l : news.lines) fired += std::string(fired.empty() ? "" : ",") + "{\"id\":0,\"wait\":true,\"text\":\"" + jsonEscape(l) + "\",\"voice\":false}";
         if (!news.power.empty()) power = ",\"power\":" + news.power;
         watching::Line seen; { proactive::Settings s; { std::lock_guard<std::mutex> lk(p.m); s = p.s; } if (const auto l = watchTick(cmd, s, env, host.speech && host.speech->unavailable().empty())) seen = *l; }
+        if (!fired.empty() || !missed.empty() || !seen.text.empty()) cmd.aside();  // 먼저 한 말이 있으면 그 뒤의 "마지막 답"은 묻는다(#175)
         if (!seen.text.empty()) {  // 지켜보기(Issue #159): 모델 호출 없음. 실행 기록에 글을 찍지 않는다
             unsigned no = 0;
             if (!seen.speech.empty()) { std::lock_guard<std::mutex> lk(p.m); no = 900000000 + p.watchNo++ % 1000; p.say[no] = seen.speech; }  // 알림 번호와 겹치지 않는다

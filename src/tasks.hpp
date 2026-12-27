@@ -195,6 +195,7 @@ struct Task {
     std::vector<std::string> sources, queries;  // 웹 검색의 출처와 검색어(사본에만)
     Target opened;                   // 앱 실행이 확인한 창(사본에만)
     bool already = false;            // 이미 끝난 작업을 다시 승인·취소했다(사본에만, #126 범위 0-3)
+    char filled = 0;                 // 앱이 채운 글: 1 마지막 답, 2 나눈 이야기(#175)
     bool gate = false;               // 실행 없이 승인만 받는 칸(여러 단계 계획 전체 승인·앞 단계 결과 고르기, #131 §2). name 이 칸 제목이다
 };
 // 화면에 보이는 대상 글. 알림 만들기는 앱이 쓰는 꼴("때 > 알릴 말 > 일본어") 대신 때와 알릴 말만 보인다
@@ -209,6 +210,10 @@ inline size_t bodyAt(Action a, const std::string& words) {  // 적을 글이 시
     for (size_t p; most && (p = words.find('>', at)) != std::string::npos; --most) at = p + 1;
     return at;
 }
+// 이번 말에 `\\n` 이 글자 그대로 있으면("C:\\new") 줄바꿈으로 바꾸지 않는다
+inline std::string rawBody(Action a, const std::string& words, const std::string& input) {
+    const size_t at = bodyAt(a, words); return actionRow(a).body == Body::None || input.find("\\n") == std::string::npos ? words : words.substr(0, at) + kFilled + words.substr(at);
+}
 inline Written writtenOf(Action a, const std::string& words) {
     const auto cut = [](const std::string& s) { const size_t b = s.find_first_not_of(" \t\r\n"); return b == std::string::npos ? std::string() : s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1); };
     Written w; std::vector<std::string> head; std::string rest = words.substr(bodyAt(a, words)); size_t from = 0;
@@ -218,10 +223,15 @@ inline Written writtenOf(Action a, const std::string& words) {
     else for (size_t p = 0; (p = rest.find("\\n", p)) != std::string::npos; ++p) rest.replace(p, 2, "\n");
     w.text = cut(rest); return w;
 }
-inline std::string shownBody(const char* head, const std::string& text) {  // 승인 칸 앞에 보이는 글. 길면 앞부분과 모두 몇 자인지
-    size_t n = (std::min)(text.size(), size_t{1500}), chars = 0; while (n < text.size() && n && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+inline std::string shownBody(const char* head, const std::string& text) {  // 승인 칸 앞에 보이는 글. 모델이 쓴 글은 모두 보인다. 그보다 긴 것은 앱이 채운 대화뿐이라 앞부분과 모두 몇 자인지만
+    size_t n = (std::min)(text.size(), kMaxBodyBytes), chars = 0; while (n < text.size() && n && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
     for (const unsigned char c : text) chars += (c & 0xC0) != 0x80;
     return "\n" + std::string(head) + ": " + text.substr(0, n) + (n < text.size() ? "…(모두 " + std::to_string(chars) + "자)" : "");
+}
+// 한 뒤에 알리는 글의 첫머리. 무엇이 들어갔는지 사용자가 본다
+inline std::string briefBody(const std::string& text) {
+    std::string s = text.substr(0, text.find('\n')); const bool cut = s.size() < text.size() || s.size() > 120; if (s.size() > 120) { size_t n = 120; while (n && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n; s.resize(n); }
+    return s + (cut ? "…" : "");
 }
 inline std::string shownWords(Action a, const std::string& words) { if (actionRow(a).body != Body::None) { const Written w = writtenOf(a, words); return w.folder + (w.folder.empty() || w.name.empty() ? "" : " > ") + w.name; } if (a == Action::Launch) return saidName(words); if (a != Action::RemindAdd) return words; const alarms::Spec s = alarms::splitSpec(words); return s.when + " " + s.text; }
 inline std::string taskTitle(const Task& t) { return t.gate ? t.name : std::string(actionName(t.action)); }
@@ -713,12 +723,30 @@ inline bool writtenIn(Action a, const std::string& words, const std::string& inp
     for (const std::string e : {".txt", ".md"}) if (endsWith(name, e)) { name.resize(name.size() - e.size()); break; }
     if (in.find(name) == std::string::npos || in.find(squash(w.folder)) == std::string::npos) return false;
     if (w.text == kTalk) return any({"이야기", "얘기", "대화", "나눈말"});
-    if (w.text == kLastAnswer) return any({"방금", "아까", "마지막", "답", "네가", "니가", "말한", "고친", "고쳐준", "써준", "번역한", "요약한", "정리한"});
+    if (w.text == kLastAnswer) return !any({"내가", "제가", "복사한", "복사해둔"}) && any({"방금", "마지막", "네답", "니답", "그답", "답변", "네가", "니가", "말한", "고친", "고쳐준", "써준", "번역한", "요약한", "정리한"});
+    const std::string text = squash(w.text);
+    if (in.find(text + "라고") != std::string::npos || in.find(text + "이라고") != std::string::npos) return true;
+    for (const char* k : {"이거", "그거", "저거", "이것", "그것", "저것", "방금", "아까", "클립보드", "복사한", "복사해둔"}) if (text.rfind(k, 0) == 0) return false;  // 적을 글이 아니라 다른 것을 가리키는 말이다
+    for (const char* k : {"이 ", "그 ", "저 "}) if (w.text.rfind(k, 0) == 0) return false;
     for (const char c : w.text + " ") {
         if (std::string(" \t\r\n.,!?~\"'").find(c) == std::string::npos) { one += c; continue; }
         if (!one.empty() && in.find(squash(one)) == std::string::npos) return false;
         one.clear();
     }
+    return true;
+}
+// 마지막 답을 "고친 글"처럼 만든 일로 가리켰는데 그 답을 낳은 말(asked)이 그런 부탁이 아니면 다른 답을 말한 것일 수 있다
+inline bool madeBy(const std::string& input, const std::string& asked) {
+    const std::string in = squash(input), was = squash(asked);
+    const auto has = [](const std::string& s, const std::vector<const char*>& v) { return std::any_of(v.begin(), v.end(), [&s](const char* k) { return s.find(k) != std::string::npos; }); };
+    const std::vector<std::pair<std::vector<const char*>, std::vector<const char*>>> rows = {{{"고친", "고쳐준"}, {"고쳐", "고칠", "맞춤법", "다듬", "교정", "바꿔"}}, {{"써준", "쓴"}, {"써", "쓰", "적어", "지어", "만들"}}, {{"번역"}, {"번역", "어로"}}, {{"요약"}, {"요약", "줄여", "짧게"}}, {{"정리"}, {"정리"}}};
+    return std::all_of(rows.begin(), rows.end(), [&](const auto& r) { return !has(in, r.first) || has(was, r.second); });
+}
+// 적어 달라는 부탁이 아니라 묻는 말인가. rest 는 적을 글을 뺀 입력이다
+inline bool asksAbout(const std::string& rest) {
+    const std::string in = squash(rest); for (const char* k : {"어떻게", "어떡", "왜"}) if (in.find(k) != std::string::npos) return true;
+    if (rest.find_last_not_of(" \t\r\n") == std::string::npos || rest[rest.find_last_not_of(" \t\r\n")] != '?') return false;
+    for (const char* k : {"줄래", "줄수", "주실", "주시", "줘", "줄까"}) if (in.find(k) != std::string::npos) return false;
     return true;
 }
 // 적을 글을 뺀 입력. "늦지 말기라고 적어 줘"의 "지 말"은 하지 말라는 말이 아니다
@@ -733,7 +761,7 @@ inline std::string withoutBody(Action a, const std::string& words, std::string i
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input, const std::string& earlier = {}) {
     const std::string w = asTyped(a, squash(words)), in = squash(withoutUrls(input, {}, true));  // 주소 속의 글자는 대상이 아니다
     if (takenBack(a, words, withoutBody(a, words, input))) return Origin::Model;
-    if (actionRow(a).body != Body::None) return writtenIn(a, words, input) ? Origin::User : Origin::Model;
+    if (actionRow(a).body != Body::None) return writtenIn(a, words, input) && !asksAbout(withoutBody(a, words, input)) ? Origin::User : Origin::Model;
     if (a == Action::Search || onlyTells(a) || docAction(a)) return Origin::User;  // 문서 읽기는 늘 그 문서의 승인 칸에서 묻고(needsApproval), 이어 묻기는 이미 승인한 문서와 이번 입력만 쓴다
     if (readsLocal(a)) return fixedRead(a, input) ? Origin::User : Origin::Model;
     if (a == Action::RemindAdd) return alarms::said(words, input) && !alarms::borrowed(alarms::splitSpec(words).text, input, earlier) ? Origin::User : Origin::Model;  // 때와 알릴 말이 입력에 있는가
@@ -1339,7 +1367,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     if (takenBack(a, words, withoutBody(a, words, raw))) return Origin::Model;
     if (actionRow(a).body != Body::None) {  // 글을 적는 동작(#175)
         const std::string rest = withoutBody(a, words, raw), in = squash(rest);
-        return writtenIn(a, words, raw) && !negated(in) && !endNegated(rest) && hasActionWord(a, in) && requestForm(a, rest) ? Origin::User : Origin::Model;
+        return writtenIn(a, words, raw) && !asksAbout(rest) && !negated(in) && !endNegated(rest) && hasActionWord(a, in) && requestForm(a, rest) ? Origin::User : Origin::Model;
     }
     static const std::regex tell("는지([ \t]*)말[ \t]*해"), tells("는지([ \t]*)말[ \t]*하");  // "되는지 말해 줘"의 "지 말"은 하지 말라는 말이 아니다. 두 동작에서만 "알려 줘"로 읽는다
     const std::string typed = a == Action::Launch || a == Action::Focus ? std::regex_replace(std::regex_replace(raw, tell, "는지$1알려"), tells, "는지$1알리") : raw;
@@ -1984,7 +2012,8 @@ public:
 
     std::function<bool(const std::string& name)> site;  // 목록 사이트의 이름인가. 부탁 뒤의 "○○ 안 켜도 돼"가 다른 것을 두고 한 말인지 볼 때 쓴다(#155 R3-1)
 
-    std::function<std::string(bool last)> talk;  // 적을 글 자리의 [대화]와 [마지막 답](last)을 채울 글. 없으면 빈 글(#175)
+    struct Talk { std::string text, why; bool sure = true; };  // why: 글이 없는 까닭, sure: 어느 글인지 분명한가. 아니면 글을 보이고 묻는다
+    std::function<Talk(bool last, const std::string& input)> talk;  // 적을 글 자리의 [대화]와 [마지막 답](last)을 채울 글(#175)
 
     void use(std::shared_ptr<Executor> e) { std::lock_guard<std::mutex> lk(mu_); exec_ = e ? std::move(e) : std::make_shared<Executor>(); }
     std::string prompt() { std::lock_guard<std::mutex> lk(mu_); return instruction(*exec_); }
@@ -1997,7 +2026,7 @@ public:
         Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, actionRow(t.action).body != Body::None ? kMaxBodyBytes : t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         if (!dot && (t.action == Action::WindowMin || t.action == Action::WindowMax || t.action == Action::WindowRestore) && squash(t.words).empty() && meant(t.action, "지금창", squash(input))) t.words = "지금 창";  // "이 창 키워 줘"에 모델이 대상을 비웠다
-        t.external = external; t.voice = voice; t.dot = dot; t.input = input;
+        t.external = external; t.voice = voice; t.dot = dot; t.input = input; t.words = rawBody(t.action, t.words, input); bool vague = false;
         const bool apps = perApp(*exec_); std::string doubt, aside;
         if (apps && !external) {  // 설치된 앱 하나를 다루는 제안을 사용자의 말에 맞춘다(#144 v18 §6). 앱을 찾으므로 잠금 밖에서 한다
             const auto exec = exec_; const Action was = t.action; std::string w = t.words; lk.unlock();
@@ -2052,9 +2081,10 @@ public:
         if (actionRow(t.action).body != Body::None) {
             if (words.size() > kMaxBodyBytes) return keep(deny(t, Status::Rejected, Failure::Unsupported, "글이 너무 길어서 하지 않았어. 나눠서 시켜 줘."));
             if (const Written w = writtenOf(t.action, t.words); w.text == kTalk || w.text == kLastAnswer) {  // 여기서 한 번 채운다. 승인할 때는 보인 글 그대로다
-                lk.unlock(); const std::string body = talk ? talk(w.text == kLastAnswer) : std::string(); lk.lock();
-                if (body.empty()) return keep(deny(t, Status::Rejected, Failure::NoTarget, "아직 나눈 이야기가 없어."));
-                const Body b = actionRow(t.action).body; t.words = (b == Body::Folder ? w.folder + " > " : "") + (b != Body::Text ? w.name + " > " : "") + kFilled + body;
+                lk.unlock(); const Talk got = talk ? talk(w.text == kLastAnswer, input) : Talk{}; lk.lock();
+                if (got.text.empty()) return keep(deny(t, Status::Rejected, Failure::NoTarget, got.why.empty() ? "아직 나눈 이야기가 없어." : got.why));
+                vague = !got.sure; t.filled = w.text == kLastAnswer ? 1 : 2;
+                const Body b = actionRow(t.action).body; t.words = (b == Body::Folder ? w.folder + " > " : "") + (b != Body::Text ? w.name + " > " : "") + kFilled + got.text;
             }
         }
         const auto exec = exec_;
@@ -2077,10 +2107,10 @@ public:
         // 지운 알림은 되돌릴 수 없다: 지우라는 말이 없거나 사용자가 말한 알림이 아닐 수 있으면 하나뿐이어도, 승인한 계획 안에서도 묻는다(N5)
         const bool unsure = t.action == Action::RemindDelete && t.choices.size() == 1 && !alarms::pointsAt(t.choices[0].label, t.words, input);
         if (!aside.empty() && doubt.empty() && !unsure && !needsApproval(t, pre)) { doubt = aside; t.origin = Origin::Model; }
-        if (unsure || !doubt.empty() || needsApproval(t, pre)) {
+        if (unsure || vague || !doubt.empty() || needsApproval(t, pre)) {
             const bool back = !pre && !t.external && t.origin == Origin::Model && takenBack(t.action, t.words, input);
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{}; t.say = doubt.empty() ? f.say : doubt + (soundAction(t.action) ? " PC 전체 소리가 바뀌어." : playAction(t.action) ? " 지금 재생 중인 것에 하게 돼." : "");
-            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : vague ? "어느 답을 말한 것인지 확실하지 않아서" : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (f.why.empty() ? "" : " " + f.why);
             return keep(t);
@@ -2161,10 +2191,11 @@ public:
         std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; }
         std::string doubt;
         if (perApp(*exec) && (!fitApp(*exec, a, words, input, doubt).empty() || !doubt.empty())) return true;
-        const auto judge = [&](const std::string& w) { return dotOrigin(a, w, input, earlier); };
+        const auto judge = [&](const std::string& w) { return dotOrigin(a, rawBody(a, w, input), input, earlier); };
         return (perApp(*exec) && ownAction(a, words) ? appOrigin(a, words, input, judge) : judge(words)) != Origin::Model;
     }
 
+    long long lastId() { std::lock_guard<std::mutex> lk(mu_); return next_ - 1; }
     std::vector<Task> list() { std::lock_guard<std::mutex> lk(mu_); return tasks_; }
 
 private:
