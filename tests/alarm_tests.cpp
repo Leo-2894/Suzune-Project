@@ -263,6 +263,42 @@ int main() {
             CHECK(has(a.say(in).taskJson, "약") && a.ctx.reminders.list().size() == 1);
         }
     }
+    // ---- 시각으로 가리켜 지우기: 24시간꼴, "세 시 반", 날짜가 섞여도 목록의 때와 맞춘다. 못 찾으면 못 지웠다고 말한다 ----
+    {
+        enum { Gone, Asks, None };
+        auto del = [&](const char* in, const char* target) {  // 12/15 오후 3:06 물, 12/16 오전 11:06 회의, 12/16 오후 3:30 약
+            App a({}, now); std::string why;
+            CHECK(a.ctx.reminders.add(at(2026, 12, 15, 15, 6), 0, "물 마시기", "x", why) && a.ctx.reminders.add(at(2026, 12, 16, 11, 6), 0, "회의", "x", why) && a.ctx.reminders.add(at(2026, 12, 16, 15, 30), 0, "약", "x", why));
+            a.model.text = std::string("응, 지울게.\n[task:remind.delete] ") + target;
+            const ChatResult r = a.say(in);
+            const auto left = a.ctx.reminders.list();
+            if (left.size() == 2) return std::pair<int, std::string>(Gone, r.notice);
+            CHECK(left.size() == 3);
+            return std::pair<int, std::string>(r.taskJson.empty() ? None : Asks, r.taskJson.empty() ? r.text : r.taskJson);
+        };
+        for (const char* target : {"15:06", "오후 3:06", "pm 3:06", "오후 3시 6분", "3:06"})
+            for (const char* in : {"15:06 알림 지워 줘", "오후 3시 6분 알림 지워 줘", "15시 6분에 맞춘 알림 지워 줘", "오후 3:06 알림 취소해 줘"}) { const auto r = del(in, target); CHECK(r.first == Gone && has(r.second, "물 마시기")); }
+        for (const char* target : {"오늘 15:06", "12/15 15:06", "2026-12-15 15:06", "15:06 > 물 마시기"}) { const auto r = del("15:06 알림 지워 줘", target); CHECK(r.first == Asks && has(r.second, "물 마시기") && !has(r.second, "회의")); }  // 찾기는 하고, 말에 없는 날이나 이름을 붙였으면 묻는다
+        CHECK(has(del("오후 세 시 반 알림 지워 줘", "15:30").second, "약") && del("오후 세 시 반 알림 지워 줘", "내일 오후 3:30").first == Asks);
+        CHECK(del("내일 오전 11시 6분 알림 지워 줘", "내일 11:06").first == Asks);  // 날짜를 말하면 전처럼 지울 알림을 보이고 묻는다
+        CHECK(del("1시 6분 알림 지워 줘", "1:06").first == None);                  // "11:06"의 일부가 아니다
+        CHECK(del("15:06 알림 지워 줘", "15:30").first == Asks);                   // 모델이 다른 시각을 골랐다
+        for (const char* target : {"15:07", "오전 3:06", "내일 15:06", "12/16 15:06", "회의 15:06"}) {
+            const auto r = del("15:07 알림 지워 줘", target);
+            CHECK(r.first == None && r.second.find("응, 지울게.") == 0 && has(r.second, "알림을 못 지웠어. 그런 알림을 찾지 못했어"));  // 지우겠다고 한 말을 그대로 두지 않는다
+        }
+        App b({}, now); std::string why; CHECK(b.ctx.reminders.add(at(2026, 12, 16, 9), 0, "3시 회의", "x", why));  // 이름에 시각이 든 알림은 전처럼
+        b.model.plan = "remind.delete|3시 회의"; CHECK(b.say(".3시 회의 알림 지워").ok && b.ctx.reminders.list().empty());
+    }
+    // ---- 오늘 그 시각이 이미 지나 다음 날로 넘어간 알림은 그렇다고 말한다 ----
+    {
+        auto set = [&](long long t, const char* plan, const char* in) { App a({}, t); a.model.plan = std::string("remind.add|") + plan; return a.say(in).text; };
+        const long long just = at(2026, 12, 15, 15, 6, 4);
+        CHECK(set(just, "15:06 > 물", ".15:06에 물 알려줘") == "오늘은 이미 지난 시각이라 내일 알려줄게. 12월 16일(수) 오후 3:06이야.");
+        CHECK(has(set(just, "d+0 pm 3:06 > 물", ".오늘 오후 3시 6분에 물 알려줘"), "이미 지난 시각이라 내일") && has(set(just, "d+0 pm 3:06 > 물", ".오늘 오후 3시 6분에 물 마셨는지 물어봐 줘"), "이미 지난 시각이라 내일") && has(set(just, "3:06 > 물", ".3시 6분에 물 알려줘"), "내일 알려줄게. 12월 16일(수) 오전 3:06"));
+        for (const auto& [plan, in] : {std::pair<const char*, const char*>{"3:07 > 물", ".3시 7분에 물 알려줘"}, {"d+1 pm 3:06 > 물", ".내일 오후 3시 6분에 물 알려줘"}, {"daily pm 3:06 > 물", ".매일 오후 3시 6분에 물 알려줘"}, {"+1440 > 물", ".1440분 뒤에 물 알려줘"}, {"12/16 pm 3:06 > 물", ".12/16 오후 3시 6분에 물 알려줘"}})
+            CHECK(!has(set(just, plan, in), "이미 지난") && has(set(just, plan, in), "알려줄게"));
+    }
     // ---- 놓친 알림: 10분까지는 울리고, 더 늦으면 켰을 때 모아서 한 번 ----
     {
         fs::remove(file, ec);

@@ -734,6 +734,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 const bool song = pc::shownOnly(t.action) && t.status == pc::Status::Succeeded;
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t) + (song && !t.material.empty() ? "\n" + t.material : "");
                 if (song) r.text += (r.text.empty() ? "" : " ") + t.say;  // 재생 중인지, 문서에 있는지는 캐릭터가 말한다. 제목과 문서의 글은 안내 줄에만 있다
+                if (t.action == pc::Action::RemindDelete && (t.status == pc::Status::Failed || t.status == pc::Status::Rejected)) r.text += (r.text.empty() ? "" : " ") + say::result(t);  // "지울게"라고 먼저 말했다. 못 지웠으면 그 말로 끝내지 않는다
                 r.taskJson = pendingJson(t);
                 log += (log.empty() ? "" : "\n") + pc::resultText(say::redacted(t));
                 noteResult(provider, ctx, say::record(t));

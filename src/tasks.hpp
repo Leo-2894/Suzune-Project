@@ -673,6 +673,7 @@ inline Origin dotOrigin(Action a, const std::string& words, const std::string& i
     if (a == Action::RemindAdd) return alarms::said(words, input) && !alarms::borrowed(alarms::splitSpec(words).text, input, earlier) ? Origin::User : Origin::Model;  // 때와 알릴 말이 입력에 있는가
     if (a == Action::YoutubePlay) return tubeIn(words, input) ? Origin::User : Origin::Model;
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
+    if (a == Action::RemindDelete && alarms::clockSaid(words, input)) return Origin::User;
     return (a == Action::OpenUrl ? urlIn(words, input) : targetIn(w, in)) ? Origin::User : Origin::Model;
 }
 
@@ -1288,7 +1289,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
     if (onlyTells(a)) return requestForm(a, input) ? Origin::User : Origin::Model;
-    if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
+    if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (a == Action::RemindDelete && alarms::clockSaid(words, input)) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
     if (!*row.words) {
         const std::string target = a == Action::Launch ? squash(words) : w; const bool two = a == Action::Launch || a == Action::Focus;
         const std::string text = two ? smoothed(input) : input; const bool asks = asksToRun(input);
