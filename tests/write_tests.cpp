@@ -40,7 +40,7 @@ int main() {
     // 하지 않는 것
     for (const char* w : {"막는 곳 > a > 글", ".. > a > 글", " > a.exe > 글", " > con > 글", " > a/b > 글", " > > ", "없는 폴더 > a > 글"}) { t = go(w, "막는 곳 a.exe con a/b .. 없는 폴더 글 적어 줘"); CHECK(t.status == Status::Failed && !fs::exists(home / L"a.txt")); }
     t = go((" > 긴글 > " + std::string(9000, 'x')).c_str(), "긴글 적어 줘"); CHECK(t.status == Status::Rejected && has(t.why, "너무 길어") && !fs::exists(home / L"긴글.txt"));
-    CHECK(has(pc::instruction(*fx), "file.write") && has(dot::instruction(), "file.write") && !dot::parsePlan("file.write| > > 우유").error);
+    CHECK(has(pc::instruction(*fx), "file.write") && has(pc::instruction(*fx), "앱의 창 안에 글을 써 달라는 부탁은 이 동작이 아니다") && has(dot::instruction(), "Typing into an open app window is not this action") && has(dot::instruction(), "file.write") && !dot::parsePlan("file.write| > > 우유").error);
     fs::remove_all(base, ec);
     std::printf(failures ? "write_tests: %d failures\n" : "write_tests ok\n", failures);
     return failures ? 1 : 0;

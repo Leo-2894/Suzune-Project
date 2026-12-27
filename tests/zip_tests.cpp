@@ -84,7 +84,7 @@ int main() {
     {
         put(home / L"a.txt", "A"); put(home / L"a.zip", "이미 있음"); fs::create_directories(home / L"보관", ec); fs::create_directories(home / L"막는 곳", ec); put(home / L"막는 곳" / L"c.txt", "C");
         CHECK(go(Action::FileZip, "a.txt").fail == Failure::None && get(home / L"a.zip") == "이미 있음" && fs::exists(home / L"a (2).zip"));
-        CHECK(go(Action::FileZip, "문서 폴더의 a.txt > 보관").fail == Failure::None && fs::exists(home / L"보관" / L"a.zip"));
+        CHECK(go(Action::FileZip, "문서\\a.txt > 보관").fail == Failure::None && fs::exists(home / L"보관" / L"a.zip"));
         CHECK(go(Action::FileZip, "a.txt > 백업").fail == Failure::None && fs::exists(home / L"백업.zip") && go(Action::FileZip, "a.txt > 백업.zip").fail == Failure::None && fs::exists(home / L"백업 (2).zip"));
         CHECK(go(Action::FileUnzip, "백업.zip > 보관").fail == Failure::None && get(home / L"보관" / L"백업" / L"a.txt") == "A");
         for (const char* w : {"없는 것", "문서", "문서\\막는 곳\\c.txt", "문서\\막는 곳", "문서\\..\\밖\\바깥.txt", "a.txt > ..", "a.txt > a/b"}) CHECK(go(Action::FileZip, w).fail != Failure::None);
