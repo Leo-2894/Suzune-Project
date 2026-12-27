@@ -100,7 +100,7 @@ inline const std::vector<ActionRow>& actionTable() {
         {Action::ClipSummary, "clip.summary", "클립보드 요약", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::ClipTranslate, "clip.translate", "클립보드 번역", true, true, true, "클립보드 복사한글 복사해둔글 복사한거 복사해둔거 복사한내용 복사해둔내용 복사한문장 복사해둔문장"},
         {Action::ClipSet, "clip.set", "클립보드에 넣기", false, true, false, "클립보드 복사", Body::Text},
-        {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드 챙겨 물어봐 확인해 체크해"},
+        {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드 챙겨 물어봐 확인해 체크해 타이머 재줘 재줄 재주 재봐 재놔 재어 세어"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림 알람"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", true, false, false, "알림 알람"},
         {Action::YoutubePlay, "youtube.play", "유튜브에서 찾아 틀기", false, false, false, "유튜브 youtube"},
@@ -638,6 +638,14 @@ inline bool requestForm(Action a, const std::string& input) {
     return false;
 }
 
+// requestForm 이 모르는 분명한 시키는 말끝(#175): "옮겨 줄 수 있어?", "옮겨 놔", "바꿔 주시겠어요", "만들어 주면 좋겠어". "옮겨도 돼?", "옮겨 놨어", "옮겨지면 좋겠어"는 아니다. 끝만 본다
+inline bool asksFirmly(const std::string& input) {
+    static const std::regex end("(?:줄수있(?:어|니|나|냐|을까|나요|어요|을까요)|주실수있(?:어요|나요|을까요|습니까|으세요|으실까요)|주(?:시)?겠(?:어|니|어요|습니까|나요)|주(?:시)?(?:죠|지요)|줘라|다오|부탁(?:해|해요|할게|할게요|합니다|드려요|드립니다|드릴게요)?|(?:해|려|여|겨|꿔|어|아|꺼|켜)(?:주면|주시면|줬으면)(?:돼|돼요|됩니다|좋겠어|좋겠어요|좋겠다|좋겠네|고맙겠어|고맙겠다|감사하겠습니다)|(?:해|려|여|겨|꿔|들어|풀어|묶어|닫아)(?:놔|둬)|(?:옮겨|바꿔|만들어|지워|없애|묶어|풀어)(?:라)?)$");
+    std::string in = squash(input); while (!in.empty() && std::string(".!?~").find(in.back()) != std::string::npos) in.pop_back();
+    if (negated(in) || endNegated(input)) return false;
+    return std::regex_search(in.substr(in.size() - (std::min)(in.size(), size_t{120})), end) && !endsWith(in, "버려둬");
+}
+
 // in(squash 한 글)이 words 만 이어 붙인 글인가. 빈 글도 그렇다
 inline bool madeOf(const std::string& in, const std::vector<std::string>& words) {
     std::vector<char> ok(in.size() + 1, 0); ok[0] = 1;
@@ -717,6 +725,19 @@ inline bool fixedRead(Action a, const std::string& input) {
 inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch ? w.substr(0, w.find('>')) : w; }  // 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
 
 inline bool takenBack(Action a, const std::string& words, const std::string& input);
+// 대상이 이번 말에 있는가. 파일은 모델이 폴더까지 경로로 적기도 한다("다운로드\\a.txt"): 경로의 조각이 모두 이번 말에 있어야 하고, 그 폴더가 옮길 곳("다운로드로")이면 아니다. w 와 in 은 squash 한 글이다
+inline bool pathIn(Action a, std::string w, const std::string& in) {
+    if (targetIn(w, in)) return true;
+    if (a != Action::FileCopy && a != Action::FileMove && a != Action::FileRename && a != Action::FileZip && a != Action::FileUnzip) return false;
+    for (size_t p; (p = w.find_first_of("\\/")) != std::string::npos;) {
+        const size_t from = w.rfind('>', p); const std::string dir = w.substr(from == std::string::npos ? 0 : from + 1, p - (from == std::string::npos ? 0 : from + 1));
+        if (dir.empty()) return false;
+        for (const char* to : {"로", "으로", "폴더로"}) if (in.find(dir + to) != std::string::npos) return false;
+        w[p] = '>';
+    }
+    if (endsWith(w, "폴더") && !targetIn(w, in)) w.resize(w.size() - 6);  // "문서에"를 "문서 폴더"로 적었다
+    return targetIn(w, in);
+}
 using Words = std::vector<std::string>;
 inline Words piecesOf(const std::string& s) { Words out{""}; for (const char c : s + " ") { if (std::string(" \t\r\n.,!?~:;\"'`()").find(c) == std::string::npos) out.back() += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; else if (!out.back().empty()) out.push_back(""); } out.pop_back(); return out; }
 inline bool oneOf(const std::string& s, const Words& v) { return std::find(v.begin(), v.end(), s) != v.end(); }
@@ -895,7 +916,7 @@ inline Origin dotOrigin(Action a, const std::string& words, const std::string& i
     if (a == Action::YoutubePlay) return tubeIn(words, input) ? Origin::User : Origin::Model;
     if (w.empty()) return actionRow(a).targetless && hasActionWord(a, in) ? Origin::User : Origin::Model;
     if (a == Action::RemindDelete && alarms::clockSaid(words, input)) return Origin::User;
-    return (a == Action::OpenUrl ? urlIn(words, input) : targetIn(w, in)) ? Origin::User : Origin::Model;
+    return (a == Action::OpenUrl ? urlIn(words, input) : pathIn(a, w, in)) ? Origin::User : Origin::Model;
 }
 
 // ---- 부탁한 문장(#155 §3-1) ----
@@ -1516,7 +1537,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     if (a == Action::Read) return Origin::Model;
     const ActionRow& row = actionRow(a);
     if (onlyTells(a)) return requestForm(a, input) ? Origin::User : Origin::Model;
-    if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : targetIn(w, in) || (a == Action::RemindDelete && alarms::clockSaid(words, input)) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
+    if (w.empty() ? !row.targetless : !(a == Action::RemindAdd ? alarms::said(words, input) : a == Action::YoutubePlay ? tubeIn(words, input) : pathIn(a, w, in) || (a == Action::RemindDelete && alarms::clockSaid(words, input)) || (lightAction(a) && meant(a, w, in)))) return Origin::Model;
     if (!*row.words) {
         const std::string target = a == Action::Launch ? squash(words) : w; const bool two = a == Action::Launch || a == Action::Focus;
         const std::string text = two ? smoothed(input) : input; const bool asks = asksToRun(input);
@@ -1533,7 +1554,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     Heard heard; heard.rest = input;
     if (negated(in) || endNegated(input) || dropped(a, input, w, who, &heard, known)) return Origin::Model;
     if (lightAction(a) && hasActionWord(a, in) && !refuses(heard.rest)) return Origin::User;
-    return hasActionWord(a, in) && requestForm(a, input) ? Origin::User : Origin::Model;
+    return hasActionWord(a, in) && (requestForm(a, input) || asksFirmly(input)) ? Origin::User : Origin::Model;
 }
 
 // ---- 앱 하나의 소리(#131 결정 7734443826 §7) ----
@@ -2128,6 +2149,32 @@ inline std::string whyNotAsked(Action a, const std::string& input, bool named, c
     for (size_t i = 0; (named || alike) && !asked && i < w.size(); ++i) asked = asksAt(a, w, i);
     return opens && !named ? "이번 말에 없는 이름이라" : opens || asked || (named && requestForm(a, input)) ? "열어 달라는 말인지 확실하지 않아서" : "";
 }
+// 모델이 고른 웹 검색이 사용자가 부탁한 것인가(#175): 알아봐 달라는 말("짚어 줄래", "골라 주라")이나 알아봐야 답할 수 있는 물음("모레 대전 눈 와?")이고, 찾을 말이 모두 이번 말에 있다. 때와 흔한 말("날씨", "비교")은 모델이 붙일 수 있다
+// 이 PC의 것, 캐릭터에게 묻는 말, 자기 이야기를 묻는 말은 아니다
+// shortcut: 찾을 말을 다른 낱말로 바꿔 적으면("비 와?" → "강수 확률") 묻는다. 자주 묻게 되면 흔한 말을 더한다
+inline bool asksToFind(const std::string& words, const std::string& input) {
+    static const std::regex job("(?:알려|말해|찾아|알아봐|알아봐서|비교해|견줘|골라|추천해|짚어|소개해|설명해|가르쳐|뽑아|꼽아|조사해|확인해|살펴봐|훑어)(?:줘|주|줄|봐|$)"), ends("(?:야|냐|니|나|까|지|요|어|와|가|대|돼|데)$");
+    static const std::regex here("파일|문서|폴더|화면|클립보드|메일|메시지|볼륨|음량|밝기|\\.(?:txt|pdf|docx?|xlsx?|hwpx?)"), us("(?:^|[ ,])(?:너|넌|너는|네가|니가|네|니|나|난|나는|내|내가|저|저는|제|제가|우리)(?= |$)");
+    static const Words loose = {"오늘", "내일", "모레", "어제", "이번", "이번주", "다음주", "주말", "최신", "최근", "현재", "지금", "요즘", "날씨", "예보", "기온", "추천", "비교", "정보", "뉴스", "소식", "가격", "후기", "순위", "종류", "일정", "여부", "뜻", "한국", "국내"}, blank = {"그거", "그것", "이거", "이것", "저거", "거", "것", "그", "이", "저", "뭐", "뭘", "좀"};
+    const std::string in = squash(input); if (std::regex_search(input.substr(0, 2000), here)) return false;
+    bool named = false;
+    for (const std::string& k : piecesOf(words)) {
+        if (oneOf(k, blank) || std::isdigit(static_cast<unsigned char>(k[0]))) continue;
+        size_t n = 0, chars = 0; for (; n < k.size(); ++n) if ((static_cast<unsigned char>(k[n]) & 0xC0) != 0x80 && ++chars > 2) break;  // 말끝이 달라도 되게 앞 두 글자만
+        const bool said = in.find(k.substr(0, n)) != std::string::npos; if (!said && !oneOf(k, loose)) return false;
+        named = named || (said && !oneOf(k, loose));
+    }
+    if (!named) return false;
+    bool asks = false;
+    for (const std::string& one : sentences(input)) {
+        if (refuses(one)) return false;
+        std::string s = squash(one).substr(0, 600); const bool mark = !s.empty() && s.back() == '?'; while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back();
+        bool what = false; for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어때", "어디", "왜", "어느"}) what = what || s.find(k) != std::string::npos;
+        const bool told = std::regex_search(s, job) && (requestForm(Action::Search, one) || asksFirmly(one)), asked = (mark || (what && std::regex_search(s, ends))) && !std::regex_search(one, us);
+        asks = asks || told || asked;
+    }
+    return asks;
+}
 // 작업 기록과 승인. 모든 함수는 여러 스레드에서 불러도 된다. 실행(Executor::run)은 잠금 밖에서 한다.
 class TaskBook {
 public:
@@ -2200,6 +2247,7 @@ public:
                 if (wider && t.action == Action::Launch) { if (!same) same = exec->find(t.action, t.words); for (Target& x : same->items) x.unsure = x.unsure || x.partly; }
             }
             } catch (const std::regex_error&) { t.origin = Origin::Model; same.reset(); notAsked = "열어 달라는 말인지 확실하지 않아서"; }  // 판정하지 못하면 묻는다. 길이로 막아서 나지 않아야 하는 예외다
+            if (t.action == Action::Search && t.origin == Origin::Model && !external && asksToFind(t.words, input) && (!unfit || unfit(input, {}).empty())) t.origin = Origin::User;
             lk.lock();
         }
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
@@ -2225,6 +2273,11 @@ public:
         }
         Found f = same ? std::move(*same) : seek(*exec, t.action, ownWords ? input : t.words);
         if (unfit && f.fail == Failure::None && opensSite(t.action, f)) if (const std::string why = unfit(input, t.action == Action::OpenUrl ? urlOf(t.words) : std::string()); !why.empty()) f = {Failure::Blocked, why, {}};
+        // 알림을 그 이름의 일부로 말했다("화분 알림" ↔ "화분 물 주기"). 그렇게 말한 알림이 하나뿐이면 사용자가 말한 것이다. 시각을 말했으면 날이 다를 수 있어 전처럼 본다
+        if (t.action == Action::RemindDelete && t.origin == Origin::Model && !external && f.fail == Failure::None && f.items.size() == 1 && (dot || requestForm(t.action, input)) && alarms::clockWords(input) == input) {
+            const Found all = exec->find(t.action, {}); const auto meant = [&](const Target& x) { return alarms::pointsAtWords(x.label, t.words, input); };
+            if (meant(f.items[0]) && std::count_if(all.items.begin(), all.items.end(), meant) == 1) t.origin = Origin::User;
+        }
         lk.lock();
         if (f.fail != Failure::None) return keep(deny(t, Status::Failed, f.fail, f.why));
         if (f.items.empty()) return keep(deny(t, Status::Failed, Failure::NoTarget, "대상을 찾지 못했어."));

@@ -484,7 +484,12 @@ inline std::string fixWords(const std::string& words, const std::string& input) 
     if (w.ok) s.when = whenText(w);
     return joinSpec(s);
 }
-inline bool said(const std::string& words, const std::string& input) { const Spec s = splitSpec(words); const std::string in = flat(input); return whenSaid(parseWhen(s.when), in) && textSaid(s.text, in); }
+// 무엇을 하는지 말하지 않고 시간만 재 달라고 했으면("3분만 재 줘") 모델이 붙인 "타이머", "시간 끝" 같은 말은 새로 지어낸 것이 아니다
+inline bool onlyTimer(const std::string& text, const std::string& in) {
+    if (!hasAny(in, {"타이머", "재줘", "재줄", "재주", "재봐", "재놔", "재어", "세어"})) return false;
+    static const std::regex plain("^(?:타이머|시간|알림|알람|[0-9]+(?:분|초|시간)|끝(?:났어|남)?|종료|완료|다됐어|됐어|됨|지났어|경과|이|가|\\.|!)+$"); return std::regex_search(flat(text).substr(0, 200), plain);
+}
+inline bool said(const std::string& words, const std::string& input) { const Spec s = splitSpec(words); const std::string in = flat(input); return whenSaid(parseWhen(s.when), in) && (textSaid(s.text, in) || onlyTimer(s.text, in)); }
 
 // ---- 말로 지우기: 사용자가 말한 알림인가 ----
 // 글 속의 시각을 목록에 보이는 꼴로 바꾼다: "15:06", "오후 3시 6분", "pm 3:06" → "오후 3:06". 오전·오후를 모르면 "3:06"만 적는다
