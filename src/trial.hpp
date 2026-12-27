@@ -174,7 +174,7 @@ inline bool bannedApp(const std::string& name, const std::string& path) {
 // 창과 소리 없이 하는 연습(--trial-quiet)에서 되는 일
 inline bool quietAction(pc::Action a) {
     using A = pc::Action;
-    for (A x : {A::Search, A::FindFile, A::FindRecent, A::FileCopy, A::FileMove, A::FileRename, A::FileMkdir, A::FileNew, A::FileWrite, A::FileZip, A::FileUnzip, A::SysTime, A::SysBattery, A::SysDisk, A::RemindAdd, A::RemindList, A::RemindDelete, A::DocRead, A::DocAsk}) if (a == x) return true;
+    for (A x : {A::Search, A::FindFile, A::FindRecent, A::FileCopy, A::FileMove, A::FileRename, A::FileMkdir, A::FileNew, A::FileAppend, A::FileWrite, A::FileZip, A::FileUnzip, A::SysTime, A::SysBattery, A::SysDisk, A::RemindAdd, A::RemindList, A::RemindDelete, A::DocRead, A::DocAsk}) if (a == x) return true;
     return false;
 }
 // 실행 직전에 막을 까닭. 막지 않으면 빈 글

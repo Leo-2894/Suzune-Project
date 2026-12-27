@@ -303,6 +303,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::SteamPlay) s += " (target: `game name as the user wrote it > original name`. Only when the user said 스팀 or calls it a Steam game. Opening Steam itself is `launch|스팀 > Steam`)";
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
         else if (r.action == pc::Action::FileWrite) s += " (target: `folder > file name > text`. Saves the text as a new .txt file. Leave folder and file name empty if the user did not say them, like ` > > text`. Copy the text as the user dictated it, and use `\\n` for a line break)";
+        else if (r.action == pc::Action::FileAppend) s += " (target: `file name > text`. Adds the text to the end of an existing .txt or .md file. Copy the text as the user dictated it)";
         else if (r.action == pc::Action::FileZip) s += " (target: `file or folder`, or `file or folder > destination folder or new name` only if the user said it. Makes one .zip)";
         else if (r.action == pc::Action::FileUnzip) s += " (target: `zip file`, or `zip file > destination folder` only if the user said it)";
         else if (r.action == pc::Action::WindowList) s += " (no target) tells which apps have a window open now. The app writes the names itself";

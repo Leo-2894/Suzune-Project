@@ -89,6 +89,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::FileMkdir: return {or_(one, "그 폴더") + "에 " + eul(two.empty() ? "새 폴더" : kind(two, "폴더")) + " ", "만들었어", "못 만들었어", "만들까?", "만드는"};
         case Action::FileNew: return {or_(one, "그 폴더") + "에 " + (two.empty() ? "새 텍스트 파일을" : eul(kind(two, "파일"))) + " ", "만들었어", "못 만들었어", "만들까?", "만드는"};
         case Action::FileWrite: return {"글을 파일에 ", "적었어", "적지 못했어", "적을까?", "적는"};
+        case Action::FileAppend: return {kind(one, "파일") + " 끝에 글을 ", "더했어", "더하지 못했어", "더할까?", "더하는"};
         case Action::FileZip: return {eul(or_(one, "그 파일")) + " ", "압축했어", "압축하지 못했어", "압축할까?", "압축하는"};
         case Action::FileUnzip: return {(one.empty() ? "그 압축 파일" : one) + "의 압축을 ", "풀었어", "못 풀었어", "풀까?", "푸는"};
         case Action::SysTime: return {"시각을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
@@ -158,7 +159,7 @@ inline std::string detail(const Task& t) {
     if (t.status != Status::Succeeded) return t.why.find('\n') == std::string::npos ? std::string() : t.why;
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
-        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
+        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::WindowList: return t.material;  // 앱 이름
         case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
@@ -345,6 +346,15 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 글 저장은 하지 않았어.", "[normal]返事の時間が過ぎたから、ファイルには書かなかったよ。"},
     {"글을 파일에 적지 못했어.", "[normal]ファイルに書けなかったよ。"},
     {"그런데 글을 파일에 적지 못했어.", "[normal]でも、ファイルに書けなかったよ。"},
+    // 있는 메모 끝에 더하기(#175)
+    {"그 파일 끝에 글을 더했어.", "[normal]そのファイルの最後に書き足したよ。"},
+    {"그 파일 끝에 글을 더할까?", "[normal]そのファイルの最後に書き足そうか？"},
+    {"이어서 그 파일 끝에 글을 더할까?", "[normal]続けて、そのファイルの最後に書き足そうか？"},
+    {"파일 끝에 글을 더하는 건 할 수 있어.", "[normal]ファイルの最後に書き足すのはできるよ。"},
+    {"파일에 글 더하기는 하지 않았어.", "[normal]ファイルには書き足さなかったよ。"},
+    {"승인 시간이 지나서 파일에 글 더하기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ファイルには書き足さなかったよ。"},
+    {"그 파일 끝에 글을 더하지 못했어.", "[normal]そのファイルの最後に書き足せなかったよ。"},
+    {"그런데 그 파일 끝에 글을 더하지 못했어.", "[normal]でも、そのファイルの最後に書き足せなかったよ。"},
     {"그 폴더에 새 텍스트 파일을 만들까?", "[normal]そのフォルダーに新しいテキストファイルを作ろうか？"},
     {"시각을 확인했어.", "[normal]時刻を確かめたよ。"},
     {"시각을 확인할까?", "[normal]時刻を確かめようか？"},

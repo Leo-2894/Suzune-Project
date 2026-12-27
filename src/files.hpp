@@ -231,7 +231,7 @@ struct FileExecutor : pc::Executor {
 
     static bool mine(Action a) {
         return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
-               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileZip || a == Action::FileUnzip;
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileAppend || a == Action::FileZip || a == Action::FileUnzip;
     }
     bool supports(Action a) const override { return mine(a) || base->supports(a); }
     const std::vector<Root>& roots() const { return roots_; }
@@ -363,6 +363,7 @@ struct FileExecutor : pc::Executor {
             case Action::OpenFile: case Action::OpenFolder: return findOpen(a == Action::OpenFolder, w);
             case Action::FileMkdir: case Action::FileNew: return findMkdir(w, a == Action::FileNew);
             case Action::FileWrite: return findWrite(words);
+            case Action::FileAppend: return findAppend(words);
             case Action::FileZip: case Action::FileUnzip: return findZip(w, a == Action::FileUnzip);
             default: return findMove(a, w);
         }
@@ -524,6 +525,28 @@ struct FileExecutor : pc::Executor {
         f.why = pc::shownBody("적을 글", w.text); return f;
     }
 
+    // 메모에 더하기: "파일 > 더할 글"(#175). 물을 때와 실행할 때의 크기와 고친 시각이 같은지 Target::to 로 본다. 더할 글은 Target::title 에 둔다
+    static constexpr DWORD kMaxMemoBytes = 1 << 20;
+    pc::Found findAppend(const std::string& words) const {
+        const pc::Written w = pc::writtenOf(Action::FileAppend, words);
+        if (w.name.empty() || w.text.empty()) return {Failure::NoTarget, w.name.empty() ? "어느 파일에 더할지 같이 알려 줘." : "더할 글이 없어.", {}};
+        std::vector<std::wstring> found; for (const wchar_t* tail : {L"", L".txt", L".md"}) for (const std::wstring& p : paths(wide(w.name) + tail, false, true)) if (std::find(found.begin(), found.end(), p) == found.end()) found.push_back(p);
+        pc::Found f; Where worst = Where::Missing; pc::Done why;
+        for (const std::wstring& p : found) {
+            const Spot s = spot(p); const std::wstring ext = extOf(s.path);
+            if (s.where != Where::Inside) { if (s.where != Where::Missing) worst = s.where; continue; }
+            if ((s.attrs & FILE_ATTRIBUTE_DIRECTORY) || (ext != L"txt" && ext != L"md")) { why = {Failure::Unsupported, "글은 .txt나 .md 파일에만 더할 수 있어."}; continue; }
+            if (onlineOnly(s.attrs)) { why = {Failure::Unsupported, "온라인 전용 파일이라 하지 않아."}; continue; }
+            Handle h = openPath(s.path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE); std::string tail;
+            if (pc::Done d = h.ok() ? tailOf(h.h, w.text, tail) : busy(GetLastError(), "읽지"); d.fail != Failure::None) { why = d; continue; }
+            pc::Target t = target(shown(s), s.path); t.title = w.text; t.to = stampOf(s); f.items.push_back(t);
+        }
+        if (!f.items.empty()) { f.why = pc::shownBody("더할 글", w.text); return f; }
+        if (why.fail != Failure::None) return {why.fail, why.detail, {}};
+        return refuse(worst);
+    }
+    static std::string stampOf(const Spot& s) { return std::to_string(s.size) + ":" + std::to_string(static_cast<unsigned long long>(s.written.dwHighDateTime) << 32 | s.written.dwLowDateTime); }
+
     // 압축하기 "파일이나 폴더", 풀기 "압축 파일"(#175). 뒤에 "> 둘 폴더"나 (압축할 때만) "> 새 이름"을 붙일 수 있다. 만든 것은 원본 옆에, 같은 이름이 있으면 번호를 붙여 둔다
     pc::Found findZip(const std::wstring& w, bool unzip) const {
         const size_t gt = w.find(L'>'); const std::wstring from = trimW(w.substr(0, gt)), rest = gt == std::wstring::npos ? std::wstring() : trimW(w.substr(gt + 1));
@@ -573,6 +596,7 @@ struct FileExecutor : pc::Executor {
         const std::wstring p = wide(t.path);
         if (a == Action::FileMkdir) return mkdir(p, wide(t.to));
         if (a == Action::FileNew) return newFile(p, wide(t.to));
+        if (a == Action::FileAppend) return append(p, t);
         if (a == Action::FileWrite) return putNew(wide(t.to), windowsLines(t.title));
         if (a == Action::FileZip || a == Action::FileUnzip) return pack(p, wide(t.to), a == Action::FileUnzip);
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
@@ -739,6 +763,36 @@ struct FileExecutor : pc::Executor {
         if (sameW(at, to) && judge(at) == Where::Inside && writeAt(h.h, 0, bytes)) return {Failure::None, "적은 파일: " + utf8(at)};
         FILE_DISPOSITION_INFO gone{TRUE}; SetFileInformationByHandle(h.h, FileDispositionInfo, &gone, sizeof gone);
         return {Failure::ExecFailed, "파일에 다 적지 못해서 만든 파일을 지웠어. 디스크 공간을 확인해 줘."};
+    }
+    // 파일 끝에 적을 바이트. 글자 방식(UTF-8, UTF-16, 옛 한국어 949)과 줄바꿈은 파일에 있던 것을 따른다. 글 파일이 아니거나 그 방식으로 적을 수 없는 글자면 하지 않는다
+    static pc::Done tailOf(HANDLE h, const std::string& text, std::string& tail) {
+        LARGE_INTEGER size{}, zero{}; DWORD k = 0;
+        if (!GetFileSizeEx(h, &size) || size.QuadPart > kMaxMemoBytes) return {Failure::Unsupported, "파일이 너무 커서 더하지 않아(1MB까지)."};
+        std::string all(static_cast<size_t>(size.QuadPart), 0);
+        if (!SetFilePointerEx(h, zero, nullptr, FILE_BEGIN) || (!all.empty() && (!ReadFile(h, all.data(), static_cast<DWORD>(all.size()), &k, nullptr) || k != all.size()))) return busy(GetLastError(), "읽지");
+        const auto valid = [&all](UINT page) { return all.empty() || MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, all.data(), static_cast<int>(all.size()), nullptr, 0) > 0; };
+        const bool broad = all.size() % 2 == 0 && all.compare(0, 2, "\xFF\xFE") == 0;
+        if (broad) { std::wstring w(all.size() / 2, 0); memcpy(w.data(), all.data(), all.size()); all = utf8(w.substr(1)); }
+        const UINT page = broad || valid(CP_UTF8) ? CP_UTF8 : 949;
+        if (all.find('\0') != std::string::npos || !(broad || valid(page))) return {Failure::Unsupported, "글 파일로 읽을 수 없어서 더하지 않았어."};
+        const bool dos = all.find("\r\n") != std::string::npos || all.find('\n') == std::string::npos, ended = !all.empty() && all.back() == '\n'; const std::string nl = dos ? "\r\n" : "\n";
+        std::string s = (all.empty() || ended ? "" : nl) + (dos ? windowsLines(text) : text) + (ended ? nl : ""); const std::wstring w = wide(s);
+        if (broad) { tail.assign(reinterpret_cast<const char*>(w.data()), w.size() * sizeof(wchar_t)); return {}; }
+        if (page == CP_UTF8) { tail = s; return {}; }
+        BOOL lost = FALSE; const int n = WideCharToMultiByte(page, WC_NO_BEST_FIT_CHARS, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, &lost);
+        if (n <= 0 || lost) return {Failure::Unsupported, "그 파일의 옛 글자 방식으로는 적을 수 없는 글자가 있어서 더하지 않았어."};
+        tail.resize(static_cast<size_t>(n)); WideCharToMultiByte(page, WC_NO_BEST_FIT_CHARS, w.data(), static_cast<int>(w.size()), tail.data(), n, nullptr, nullptr); return {};
+    }
+    pc::Done append(const std::wstring& p, const pc::Target& t) {
+        Handle h = openPath(p, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ);
+        if (!h.ok()) return busy(GetLastError(), "파일에 더하지");
+        const Spot s = spot(p); std::string tail; LARGE_INTEGER size{};
+        if (!sameW(finalPath(h.h), p) || s.where != Where::Inside) return changed(s);
+        if (stampOf(s) != t.to || !GetFileSizeEx(h.h, &size)) return {Failure::NoTarget, "그사이 파일이 바뀌어 하지 않았어. 다시 시켜 줘."};
+        if (pc::Done d = tailOf(h.h, t.title, tail); d.fail != Failure::None) return d;
+        if (writeAt(h.h, size.QuadPart, tail)) return {Failure::None, "더한 파일: " + utf8(p)};
+        const bool back = SetFilePointerEx(h.h, size, nullptr, FILE_BEGIN) && SetEndOfFile(h.h);  // 적다 만 것을 지워 처음 크기로 되돌린다
+        return {Failure::ExecFailed, back ? "파일에 다 적지 못해서 처음대로 되돌렸어. 디스크 공간을 확인해 줘." : "파일에 다 적지 못했어. 파일 끝을 확인해 줘."};
     }
     static bool writeAt(HANDLE h, long long at, const std::string& s) {  // 적은 뒤 다시 읽어 같은지 본다
         LARGE_INTEGER p{}; p.QuadPart = at; DWORD k = 0; std::string back(s.size(), 0);
