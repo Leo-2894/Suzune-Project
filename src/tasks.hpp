@@ -765,13 +765,32 @@ inline std::string withoutNames(const Written& w, std::string in) {
 inline const Words& askPieces() { static const Words v = {  // 시키는 말과 뜻을 바꾸지 않는 말
     "저장하고", "복사하고", "저장해", "복사해", "메모해", "기록해", "보관해", "저장", "복사", "메모", "기록", "보관", "넣어", "넣고", "적어", "적고", "남겨", "담아", "옮겨", "해", "하고", "주세요", "줄래", "줄", "줘", "수", "있어", "있을까", "둬", "놔", "라", "부탁해", "부탁",
     "클립보드", "clipboard", "텍스트", "파일", "폴더", "이름", "새", "그럼", "이제", "그리고", "좀", "한번", "번", "더", "또", "그냥", "꼭", "빨리", "바로", "일단", "자", "응", "어", "아", "그대로", "전체", "전부", "모두", "다", "거", "것", "걸", "내용"}; return v; }
-// 만든 일로 가리킨 말("고친 글")과 그 답을 낳은 부탁(asked)이 맞는가. 0 그런 말이 없다, 1 맞다, -1 맞지 않다
-inline int madeBy(const std::string& input, const std::string& asked) {
-    const std::string in = squash(input), was = squash(asked); int out = 0;
-    static const std::vector<std::pair<Words, std::regex>> rows = [] { const std::string please = "(줘|줄|주|봐|볼|보여|달라|다오|라|서|$)"; std::vector<std::pair<Words, std::regex>> v;
-        v.push_back({{"고친", "고쳐준", "다듬은", "바꾼", "바꿔준", "수정", "교정"}, std::regex("(고쳐|다듬어|교정해|수정해|바꿔)" + please + "|맞춤법")}); v.push_back({{"써준", "쓴", "만든", "만들어준", "지은", "지어준", "작성"}, std::regex("(써|적어|지어|만들어|짜|작성해)" + please)});
-        v.push_back({{"번역"}, std::regex("번역|어로")}); v.push_back({{"요약", "줄인"}, std::regex("(줄여|짧게해)" + please + "|요약")}); v.push_back({{"정리"}, std::regex("정리")}); return v; }();
-    for (const auto& r : rows) if (std::any_of(r.first.begin(), r.first.end(), [&in](const std::string& k) { return in.find(k) != std::string::npos; })) { if (!std::regex_search(was.substr(0, 2000), r.second)) return -1; out = 1; }
+inline std::vector<std::string> sentences(const std::string& input);
+// 시키는 말끝. "써 줘서 고마워", "써 줘도", "번역해 달라고 했잖아"는 시키는 말이 아니고, "써서 보여 줘"는 시키는 말이다. 뒤에서 거두면("써 줘 아니 됐어") 아니다. 빈칸을 뺀 한 문장을 본다
+constexpr const char* kDoIt = "(?!.*(?:됐|취소|그만|필요없))(?:줘(?!서|도|야|라고|놓|놔|봤)|주세|주실|주십|주라|주면(?:좋|돼|안|감사|고맙)|줄래|줄수|줬으면|봐(?!서|도|야)|볼래|부탁|달라(?!고|니)|다오|서.{0,45}(?:줘(?!서|도|야)|주세|줄래|줄수|보여)|(?:라|요)?$)";
+// 앞말(asked)에서 부탁한 문장만 남긴다. job 은 그 일을 시키는 말이고, 비면 아무 부탁이나 본다. "나 요즘 시 써"처럼 자기 이야기를 하는 말끝은 부탁이 아니다
+inline Words wishes(const std::string& asked, const std::string& job = {}) {
+    std::string text = asked.substr(0, 2000); for (size_t p = 0; (p = text.find(':', p)) != std::string::npos; ++p) if (p + 1 == text.size() || text[p + 1] == ' ' || text[p + 1] == '\n') text[p] = '\n';  // "번역해 줘: 옮길 글"
+    static const std::regex own("(?:^|[ ,])(?:나|난|나는|내가|저|저는|제가|우리)(?= |$)"), please("줘(?!서|도|야|라고)|주세|주실|주십|주라|주면|줄래|줄수|줬으면|봐(?!서|도|야)|볼래|부탁");
+    const std::regex ask("(?:" + job + ")" + kDoIt); Words out;
+    for (const std::string& one : sentences(text)) {
+        std::string in = squash(one).substr(0, 600); while (!in.empty() && std::string(".,!?~").find(in.back()) != std::string::npos) in.pop_back();
+        const bool polite = std::regex_search(in, please);
+        if ((job.empty() ? polite || requestForm(Action::FileWrite, one) : std::regex_search(in, ask)) && (polite || !std::regex_search(one, own))) out.push_back(one);
+    }
+    return out;
+}
+// 만든 일로 가리킨 말("고친 글")과 그 답을 낳은 부탁(asked)이 맞는가. 0 그런 말이 없다, 1 맞다, -1 맞지 않다. 같은 낱말이 있기만 한 말("번역 고마워", "번역 앱 뭐가 좋아")은 부탁이 아니다(판정 P1-3)
+// loose: 부탁이 아니어도 같은 낱말이 있으면 맞다고 본다. 다른 답을 말했을 수 있는지 볼 때 쓴다
+inline int madeBy(const std::string& input, const std::string& asked, bool loose = false) {
+    struct Job { Words made; std::string job; std::regex word; }; const std::string in = squash(input), was = squash(asked).substr(0, 2000); int out = 0;
+    static const std::vector<Job> jobs = {
+        {{"고친", "고쳐준", "다듬은", "바꾼", "바꿔준", "수정", "교정"}, "고쳐|다듬어|손봐|바꿔|(?:교정|수정)(?:좀|도)?(?!서)(?:해)?|맞춤법(?:만|을|도|이|좀|한번|틀린|데|거|곳|오류|검사|교정){0,4}(?:해|봐|고쳐|잡아|맞춰|확인해|검토해|알려)", std::regex("고쳐|다듬|교정|수정|바꿔|맞춤법")},
+        {{"써준", "쓴", "만든", "만들어준", "지은", "지어준", "작성"}, "써|적어|지어|만들어|짜|작성(?:좀)?(?!서)(?:해)?", std::regex("써|적어|지어|만들|짜|작성")},
+        {{"번역"}, "번역(?:본|을|도|좀)?(?!서)(?:해|만들어)?|어로(?:좀|다시|한번)?(?:번역해|옮겨|바꿔|써|적어|고쳐|말해|해|알려)", std::regex("번역|어로")},
+        {{"요약", "줄인"}, "요약(?:본|을|도|좀)?(?!서)(?:해|만들어)?|줄여|짧게(?:좀)?해", std::regex("요약|줄여|짧게")},
+        {{"정리"}, "정리(?:를|도|좀)?(?!서)(?:해)?", std::regex("정리")}};
+    for (const Job& r : jobs) if (std::any_of(r.made.begin(), r.made.end(), [&in](const std::string& k) { return in.find(k) != std::string::npos; })) { if (loose ? !std::regex_search(was, r.word) : wishes(asked, r.job).empty()) return -1; out = 1; }
     return out;
 }
 // asked 를 받아 한 답이 이번 말이 가리킨 글로 정해지는가. earlier 는 그 앞의 부탁들, kept 는 그 답을 이미 파일이나 클립보드에 넣었는가
@@ -782,8 +801,10 @@ inline bool pointsLast(const Written& w, const std::string& input, const std::st
     static const Words answers = {"답변", "대답", "답"}, texts = {"답변", "대답", "답", "글", "말", "거", "것", "걸"}, mine = {"네가", "니가", "너의", "네", "니"};
     static const Words made = {"말해준", "답해준", "알려준", "말한", "답한", "만들어준", "만들어", "만든", "지어준", "지어", "지은", "써준", "써", "쓴", "고쳐준", "고쳐", "고친", "다듬은", "바꿔준", "바꾼", "번역해준", "번역해", "번역한", "번역", "요약해준", "요약해", "요약한", "요약", "줄인", "정리해준", "정리해", "정리한", "정리", "작성해준", "작성해", "작성한", "수정해준", "수정해", "수정한", "교정해준", "교정해", "교정한", "번역된", "번역본", "요약본"};
     // 앞 부탁에 있던 낱말("가사"). 여러 가지를 함께 부탁했으면 그중 하나를 말한 것일 수 있어 쓰지 않는다
-    Words nouns; bool several = false;
-    for (std::string k : piecesOf(asked.substr(0, 2000))) {
+    Words nouns; bool several = false; size_t clause = 0;  // 부탁한 문장의 낱말만. "시 말고 소설 써 줘"의 "시"는 부탁한 것이 아니다
+    for (const std::string& one : wishes(asked)) for (const std::string& k : piecesOf(std::regex_replace(one, std::regex(","), " \x01 "))) {
+        if (k == "\x01") { clause = nouns.size(); continue; }
+        if (k == "말고" || k == "빼고" || k == "대신" || endsWith(k, "말고")) { nouns.resize(clause); continue; }
         const int c = k.size() > 5 ? alarms::hangul(k, k.size() - 6) : -1; several = several || endsWith(k, "랑") || endsWith(k, "하고") || k == "그리고" || k == "및" || (c >= 0 && ((endsWith(k, "와") && c % 28 == 0) || (endsWith(k, "과") && c % 28 != 0 && !endsWith(k, "결과"))));
         nouns.push_back(k); for (const std::string& j : josas()) if (!j.empty() && k.size() > j.size() && endsWith(k, j)) { nouns.push_back(k.substr(0, k.size() - j.size())); break; }
         for (const char* e : {"해", "해줘", "해줄래"}) if (k.size() > std::strlen(e) && endsWith(k, e)) nouns.push_back(k.substr(0, k.size() - std::strlen(e)));
@@ -803,7 +824,7 @@ inline bool pointsLast(const Written& w, const std::string& input, const std::st
     }
     if (!now && !earlier.empty() && std::any_of(said.begin(), said.end(), [](const std::string& k) { return oneOf(k, {"전체", "전부", "모두", "다"}); })) return false;  // "네가 써준 거 전부"는 앞의 것까지일 수 있다
     const int fits = madeBy(in, asked); if (fits > 0) return true;
-    return (now || own) && (!fits || std::none_of(earlier.begin(), earlier.end(), [&in](const std::string& e) { return madeBy(in, e) > 0; }));
+    return (now || own) && (!fits || (madeBy(in, asked, true) < 0 && std::none_of(earlier.begin(), earlier.end(), [&in](const std::string& e) { return madeBy(in, e, true) > 0; })));
 }
 // 나눈 이야기 모두를 말했는가. count 는 오간 말의 수
 inline bool pointsTalk(const Written& w, const std::string& input, int count) {
