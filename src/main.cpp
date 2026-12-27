@@ -808,7 +808,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
-    std::string trialDir; bool trialQuiet = false;
+    std::string trialDir; bool trialQuiet = false, trialNoWeb = false;
     std::string chatgptDir, whisperInstallRun, sttFile, sttHint, standbyFile, standbyNames, micHotkey = voiceinput::kDefaultMicHotkey, listenHotkey = voiceinput::kDefaultListenHotkey;
     bool checkWebSearch = false, calFake = false, pcFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
@@ -836,6 +836,8 @@ static int run(int argc, char** argv) {
             if (trialDir.empty()) { std::fprintf(stderr, "--trial-dir 값이 비어 있어.\n"); return 2; }
         } else if (a == "--trial-quiet") {  // 개발용: 창과 소리가 없는 일만 한다
             trialQuiet = true;
+        } else if (a == "--trial-no-browser") {  // 개발용: 브라우저로 열리는 것은 열지 않는다(사용자의 옛 탭이 되살아나는 PC)
+            trialNoWeb = true;
         } else if (a.rfind("--restart-from=", 0) == 0) {  // 캐릭터를 바꿔 다시 시작할 때 앱이 붙인다
             const auto n = a.substr(15);
             if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos) { std::fprintf(stderr, "올바르지 않은 --restart-from 이야.\n"); return 2; }
@@ -963,7 +965,7 @@ static int run(int argc, char** argv) {
     }
     // 화면의 연결 해제가 지정한 폴더의 토큰을 지우지 않게, 창 없는 실행에서만 받는다
     if (!chatgptDir.empty() && (open || dataDir.empty())) { std::fprintf(stderr, "--chatgpt-dir 는 --no-open, --data-dir 와 함께 써.\n"); return 2; }
-    if (!trialDir.empty() || trialQuiet) {  // 사용자의 자료와 창을 쓰는 실행에는 섞이지 않게 한다
+    if (!trialDir.empty() || trialQuiet || trialNoWeb) {  // 사용자의 자료와 창을 쓰는 실행에는 섞이지 않게 한다
         const std::string why = open || mock || dataDir.empty() || trialDir.empty() ? std::string("--trial-dir 는 --no-open, --data-dir 와 함께 써. --mock 과는 쓰지 않아.") : trial::unfit(std::filesystem::u8path(trialDir));
         if (!why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 2; }
     }
@@ -1890,7 +1892,8 @@ static int run(int argc, char** argv) {
     };
     std::shared_ptr<OllamaProvider> cloud;
     std::shared_ptr<chatgpt::Provider> gpt;
-    auto web = std::make_shared<chatgpt::WinHttpWeb>();
+    const auto trialWeb = trialDir.empty() ? nullptr : std::make_shared<trial::CountedWeb>();
+    auto web = trialWeb ? std::static_pointer_cast<chatgpt::WinHttpWeb>(trialWeb) : std::make_shared<chatgpt::WinHttpWeb>();
     std::shared_ptr<chatgpt::Auth> auth;
     if (mock) {
         provider = std::make_shared<MockProvider>(fail);
@@ -1983,10 +1986,10 @@ static int run(int argc, char** argv) {
     // 앱 실행·창 전면화·창 읽기(Issue #121 ②③)는 이 PC 실행기, 모의 모드 시험(--pc-fake)은 아무것도 하지 않는 실행기다.
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
     const std::shared_ptr<files::FileExecutor> pcFiles = mock ? nullptr : files::userFiles(std::make_shared<appctl::Executor>(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), std::make_shared<appwin::WinPc>()), root.wstring(), fs::u8path(trialDir).wstring());
-    const auto trialOpen = [trialTrace, trialQuiet, trialUsers](const std::wstring& target, const std::wstring& exe) {  // 실전 시험: 넘긴 주소와 브라우저를 적고 그대로 연다
-        if (!trialQuiet) trialUsers->expect(target, exe);
-        const bool ok = !trialQuiet && files::shellOpen(target, exe);
-        pc::Target t; t.path = files::utf8(target); t.label = files::utf8(exe); trialTrace->add("open", t, {ok ? pc::Failure::None : pc::Failure::ExecFailed}, 0, trialQuiet); return ok;
+    const auto trialOpen = [trialTrace, trialQuiet, trialNoWeb, trialUsers](const std::wstring& target, const std::wstring& exe) {  // 실전 시험: 넘긴 주소와 브라우저를 적고 그대로 연다
+        const bool no = trialQuiet || (trialNoWeb && trial::Users::browser(trial::Users::by(target, exe).exe)); if (!no) trialUsers->expect(target, exe);
+        const bool ok = !no && files::shellOpen(target, exe);
+        pc::Target t; t.path = files::utf8(target); t.label = files::utf8(exe); trialTrace->add("open", t, {ok ? pc::Failure::None : pc::Failure::ExecFailed}, 0, no); return ok;
     };
     if (trialTrace) pcFiles->open = trialOpen;
     const auto tubeEyes = std::make_shared<ytwin::WinEyes>();
@@ -1997,7 +2000,7 @@ static int run(int argc, char** argv) {
     std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) {
         auto g = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });
-        g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers](const std::wstring& t) { trialUsers->expect(t); }; doer = g;
+        g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers, trialNoWeb](const std::wstring& t) { if (trialNoWeb && trial::Users::browser(trial::Users::by(t).exe)) return std::string("브라우저를 쓰지 않는 시험이야."); trialUsers->expect(t); return std::string(); }; doer = g;
     }
     cmd->tasks.use(doer);
     if (!mock || pcFake) {  // 기다렸다가 이어서 하기(Issue #142 §4-1). 모의 모드(--pc-fake)는 데이터 폴더의 시험용 폴더를 다운로드 폴더로 보고, PC 끄기는 가짜다(실제로 끄지 않는다)
@@ -2218,8 +2221,8 @@ static int run(int argc, char** argv) {
     if (open && !forceNoRuntime) runtimeFound = shell::runtimeAvailable(runtimeVersion);
     const ShellMode shellMode = chooseShell(open, forceNoRuntime, runtimeFound);
     if (shellMode == ShellMode::Window) cmd->fm = [fmLink](fm::Ask ask) { return fmwin::request(*fmLink, ask); };  // 서버 스레드를 띄우기 전에 넣는다
-    if (trialTrace) std::thread([cmd, file = root / trial::kPending] {  // 실전 시험: 기다리는 일과 전원 세기가 남았는지를 시험 도구에 알린다
-        for (std::string was;; Sleep(300)) { bool power, later; { std::lock_guard<std::mutex> lk(cmd->mu); power = cmd->powerCount.has_value(); later = !cmd->waitLater.empty(); } const std::string now = std::to_string(cmd->waits.list().size() + (later ? 1 : 0)) + (power ? " 1\n" : " 0\n"); if (now != was && (std::ofstream(file, std::ios::binary | std::ios::trunc) << now).flush()) was = now; }
+    if (trialTrace) std::thread([cmd, trialWeb, file = root / trial::kPending] {  // 실전 시험: 기다리는 일, 전원 세기, 도는 호출, 남은 켜고 끔을 시험 도구에 알린다
+        for (std::string was;; Sleep(100)) { bool power, later, busy; { std::lock_guard<std::mutex> lk(cmd->mu); power = cmd->powerCount.has_value(); later = !cmd->waitLater.empty(); busy = cmd->waiting > 0 || trialWeb->out > 0; } const std::string now = std::to_string(cmd->waits.list().size() + (later ? 1 : 0)) + (power ? " 1" : " 0") + (busy ? " 1\n" : " 0\n") + trial::leftover(*cmd) + "\n"; if (now != was && (std::ofstream(file, std::ios::binary | std::ios::trunc) << now).flush()) was = now; }
     }).detach();
     if (trialTrace && !trialQuiet) trial::showWindow();
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다

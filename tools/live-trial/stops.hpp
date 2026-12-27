@@ -29,6 +29,10 @@ private:
 
 inline bool noOthers(bool read, size_t players) { return read && !players; }  // 다른 재생 앱이 없다고 말할 수 있나. 읽지 못했으면 아니다
 
+constexpr int kStarts = 20;  // 결과 폴더 하나에서 앱을 켜는 수의 상한. 켤 때마다 다음 호출이 사용자의 ChatGPT 연결을 갱신한다
+// 도는 호출이 없는 것이 1초 이어졌나. 연결 갱신은 답을 받은 바로 뒤에 새 값을 파일에 쓴다
+class Calm { public: bool see(bool busy, long long now) { if (busy) since_ = -1; else if (since_ < 0) since_ = now; return since_ >= 0 && now - since_ >= 1000; } private: long long since_ = -1; };
+
 struct Limits {
     static constexpr long kPerAsk = 5;  // 부탁 하나가 쓸 수 있는 호출. 이만큼 남지 않으면 새 부탁을 시작하지 않는다
     long budget = 0;

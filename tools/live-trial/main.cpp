@@ -36,7 +36,11 @@ bool watchHands() {
 struct App {
     PROCESS_INFORMATION pi{}; HANDLE out = nullptr; INTERNET_PORT port = 0; std::string token; fs::path log;
     ~App() { stop(); }
-    void stop() { if (pi.hProcess) { TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 5000); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); pi = {}; } }
+    std::function<bool()> calm = [] { return true; };  // 연결 갱신이나 호출이 끝나기를 기다린다. 끝나지 않으면 거짓
+    bool stop() {  // 갱신하는 도중에 끄면 사용자가 다시 로그인해야 할 수 있다. 그때는 끄지 않고 둔다
+        if (!pi.hProcess) return true; const bool ok = !alive() || calm(); if (ok) { TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 5000); } else std::printf("앱이 호출을 끝내지 않아 끄지 않았어(프로세스 %lu). 끝난 뒤 직접 꺼 줘\n", pi.dwProcessId);
+        CloseHandle(pi.hProcess); CloseHandle(pi.hThread); pi = {}; return ok;
+    }
     bool start(const std::wstring& line) {  // 앱의 첫 출력에서 주소를 읽는다. 뒤의 출력은 버리지 않고 로컬에 적되 주소 줄(열쇠)은 적지 않는다
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE w = nullptr; if (!CreatePipe(&out, &w, &sa, 0)) return false;
         SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0); STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = si.hStdError = w; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
@@ -62,7 +66,7 @@ struct App {
     long calls() const { std::string bad; const json::Value v = post(L"/api/status", "", 10000, bad); const json::Value* n = v.get("requests"); return bad.empty() && n ? static_cast<long>(n->n) : -1; }
 };
 
-struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona = L"garam"; int budget = 0, limit = 0; bool quiet = false; };
+struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona = L"garam"; int budget = 0, limit = 0; bool quiet = false, noBrowser = false; };
 
 // ---- 준비(set) ---- 빈 글이면 됨
 std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o) {
@@ -87,7 +91,7 @@ std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o)
         STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{}; if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return "압축하지 못했어";
         WaitForSingleObject(pi.hProcess, 20000); DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return code ? "압축하지 못했어" : "";
     }
-    if (k == "open") { r.windows->expect(at); return files::shellOpen(at, L"") ? "" : "열지 못했어"; }
+    if (o.noBrowser && (k == "open" || k == "url") && trial::Users::browser(trial::Users::by(k == "url" ? files::wide(arg(1)) : std::wstring(at)).exe)) return "브라우저를 쓰지 않는 시험이야"; if (k == "open") { r.windows->expect(at); return files::shellOpen(at, L"") ? "" : "열지 못했어"; }
     if (k == "url") { r.windows->expect(files::wide(arg(1))); return pcwin::openUrl(arg(1)) ? "" : "열지 못했어"; }
     if (k == "run") {  // 창이 뜨기만 하는 Windows 기본 앱만. 메모장은 사용자의 옛 글을 되살릴 수 있어 넣지 않는다
         if (arg(1) != "calc.exe" && arg(1) != "mspaint.exe" && arg(1) != "explorer.exe") return "켤 수 없는 앱: " + arg(1);
@@ -120,22 +124,39 @@ public:
         fs::create_directories(o.base, ec); put(o.base / trial::kMark, "suzune live trial\n"); pc.root = root(); pc.data = data(); pc.quiet = o.quiet; pc.windows = &wins; wins.root = root();
         if (!o.quiet) {
             if (pcread::runs("suzune.exe")) return "켜진 스즈네가 있어. 먼저 꺼 줘(도구가 끄지 않아)";
-            for (const auto& i : pcwin::openWindows()) if (trial::revives(trial::exeOf(reinterpret_cast<HWND>(i.w.handle)))) return "브라우저나 메모장 창이 열려 있어. 먼저 닫아 줘(도구가 닫지 않아)";
+            for (const auto& i : pcwin::openWindows()) if (const std::wstring x = trial::exeOf(reinterpret_cast<HWND>(i.w.handle)); trial::revives(x) && !(o.noBrowser && trial::Users::browser(x))) return "브라우저나 메모장 창이 열려 있어. 먼저 닫아 줘(도구가 닫지 않아). 브라우저를 그대로 두려면 --no-browser 를 줘";
             std::vector<smtc::Player> on; const bool read = syswin::inMta<bool>([&] { return smtc::players(on); }, false); if (!stops::noOthers(read, on.size())) return "재생 앱이 켜져 있거나 재생 상태를 읽지 못했어. 먼저 꺼 줘(도구가 멈추지 않아)";
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);  // 만지는 사람이 없어도 도는 동안은 화면이 꺼지거나 잠들지 않는다. 설정은 그대로이고 도구가 끝나면 풀린다
             if (!watchHands()) return "사람의 입력을 알아볼 수 없어서 돌리지 않아";
         }
         if (screenlock::locked()) return "화면이 잠겨 있어";
-        pc.clipMark = GetClipboardSequenceNumber(); SetConsoleTitleW(L"스즈네 실전 시험"); app.log = o.out / L"app.log"; const std::string w = fresh(); return w.empty() ? boot() : w;
+        pc.clipMark = GetClipboardSequenceNumber(); SetConsoleTitleW(L"스즈네 실전 시험"); app.log = o.out / L"app.log"; app.calm = [this] { return calm(); }; return start("처음");
     }
-    // 부탁마다 자료 폴더 비우기, 준비(set), 앱 켜기의 차례로 한다: 대화, 기억, 설정, 알림, 기다리는 일, 전원 세기가 한꺼번에 처음으로 돌아가고, 준비가 자료 폴더에 둔 것은 앱이 켜질 때 읽는다
-    std::string fresh() {
-        app.stop(); if (!pcread::freshData(data())) return "자료 폴더를 비우지 못했어"; if (!pcread::emptyFolder(root())) return "시험 폴더를 비우지 못했어"; wins.start(data() / trial::kOpened); skip(0); return {};
+    // 자료 폴더를 비우고 앱을 켠다. 켠 수는 결과 폴더에 남아 이어서 해도 더해진다
+    std::string start(const std::string& reason) {
+        const std::string log = pcread::text(o.out / L"starts.txt"); if (std::count(log.begin(), log.end(), '\n') >= stops::kStarts) return "앱을 " + std::to_string(stops::kStarts) + "번 켰어(상한)";
+        if (!app.stop()) return "앱이 호출을 끝내지 않아 끄지 않았어"; if (!pcread::freshData(data())) return "자료 폴더를 비우지 못했어"; if (!pcread::emptyFolder(root())) return "시험 폴더를 비우지 못했어"; settings_ = pcread::text(data() / L"settings.txt");
+        add(o.out / L"starts.txt", reason + "\n"); if (const std::string w = boot(); !w.empty()) return w;
+        const auto t = Clock::now(); while (!state().ready && since(t) < 5000) Sleep(100); const pcread::AppState s = state(); left_ = s.left; dirty_.clear(); return s.ready ? "" : "앱의 상태를 읽지 못했어";
+    }
+    pcread::AppState state() const { pcread::AppState s; for (int k = 0; k < 5 && !s.ready; ++k) { if (k) Sleep(30); s = pcread::appState(pcread::text(data() / trial::kPending)); } return s; }
+    bool calm() {  // 시킨 일을 멈추고, 도는 호출이 없는 것이 1초 이어질 때까지 기다린다
+        std::string bad; app.post(L"/api/job", "stop", 10000, bad); stops::Calm c; const auto t = Clock::now(); while (since(t) < 600000 && app.alive()) { const pcread::AppState s = state(); if (c.see(s.ready && s.busy, since(t))) return true; Sleep(100); } return !app.alive();
+    }
+    // 부탁 하나의 자취를 제품에 있는 길로 지운다: 전원 세기, 기다리는 일, 저장한 기억, 대화 맥락. 모두 모델을 부르지 않는다. 저장 자리는 쓸 때마다 파일을 다시 읽으므로 파일을 지운다
+    // 처음과 다른 것이 남으면 그 이름을 dirty_ 에 두고, 다음 부탁 앞에서 앱을 새로 켠다
+    void forget() {
+        const auto t0 = Clock::now(); std::string bad; std::error_code ec; const long before = app.calls(); if (power_) app.post(L"/api/proactive", "power-cancel " + std::to_string(power_), 15000, bad); power_ = 0;
+        for (const char* c : {".기다리는 거 다 취소", "/mem clear", "확인", "/reset", "확인"}) if (bad.empty()) app.post(L"/api/chat", c, 30000, bad);
+        for (const wchar_t* f : {L"alarms.dat", L"bundles.dat", L"places.dat", L"tidy-undo.dat"}) fs::remove(data() / f, ec);
+        if (const long after = app.calls(); before < 0 || after != before) stop.fail("기억을 지우다 모델을 불렀거나 호출 수를 읽지 못했어");
+        const auto t = Clock::now(); do { const pcread::AppState s = state(); const std::string f = pcread::leftFiles(data(), settings_); dirty_ = !bad.empty() ? bad : !f.empty() ? f : !s.ready ? "앱의 상태를 읽지 못함" : s.waits || s.power ? "남은 예약" : s.left != left_ ? s.left : ""; if (dirty_.empty()) break; Sleep(200); } while (bad.empty() && since(t) < 3000);
+        cleared_ = since(t0);
     }
     void skip(DWORD id) { wins.skip = [con = GetConsoleWindow(), id](HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return h == con || (id && p == id) || p == GetCurrentProcessId(); }; }
     std::string boot() {
         const auto q = [](const std::wstring& s) { return L"\"" + s + L"\""; };
-        std::wstring line = q(o.app.wstring()) + L" --no-open --port=8791 " + q(L"--data-dir=" + data().wstring()) + L" " + q(L"--trial-dir=" + root()) + L" " + q(L"--chatgpt-dir=" + o.chatgpt.wstring()); if (o.quiet) line += L" --trial-quiet"; if (!o.persona.empty()) line += L" --persona=" + o.persona.wstring();
+        std::wstring line = q(o.app.wstring()) + L" --no-open --port=8791 " + q(L"--data-dir=" + data().wstring()) + L" " + q(L"--trial-dir=" + root()) + L" " + q(L"--chatgpt-dir=" + o.chatgpt.wstring()); if (o.quiet) line += L" --trial-quiet"; if (o.noBrowser) line += L" --trial-no-browser"; if (!o.persona.empty()) line += L" --persona=" + o.persona.wstring();
         if (!app.start(line)) return "앱을 켜지 못했어(app.log 를 봐)";
         skip(app.pi.dwProcessId);
         std::string bad; const json::Value v = app.post(L"/api/status", "", 10000, bad); const json::Value* n = v.get("requests");
@@ -154,7 +175,7 @@ public:
     }
     void poll(sheet::Seen& s, bool force) {  // 화면처럼 5초마다 묻는다
         if (!force && since(polled_) < 5000) return; polled_ = Clock::now(); std::string bad; const json::Value v = app.post(L"/api/proactive", "ring", 15000, bad);
-        if (const json::Value* f = v.get("fired")) for (const json::Value& x : f->items) say(s, "알림", x.str("text")); if (const std::string m = v.str("missed"); !m.empty()) say(s, "알림", m);
+        if (const json::Value* f = v.get("fired")) for (const json::Value& x : f->items) say(s, "알림", x.str("text")); if (const std::string m = v.str("missed"); !m.empty()) say(s, "알림", m); if (const json::Value* w = v.get("power")) if (const json::Value* n = w->get("id")) power_ = static_cast<int>(n->n);
     }
     void say(sheet::Seen& s, const char* who, const std::string& t) { if (t.empty()) return; (std::string(who) == "답" ? s.replies : s.notes).push_back(t); talk_ += std::string(talk_.empty() ? "" : ",") + "[" + pcread::jstr(who) + "," + hush(t) + "]"; }
     std::string hush(const std::string& t) { return pcread::jstr(o.quiet ? t : wins.mask(t)); }  // 기록에 적을 글. 사용자의 창 제목은 가린다
@@ -167,7 +188,7 @@ public:
         for (size_t k = 0; k < it.set.size(); ++k) if (it.set[k][0] == "later" && !doneLater_.count(k) && since(began) >= std::atoi(it.set[k][1].c_str()) * 1000LL) { doneLater_.insert(k); const std::string w = prepare(sheet::Line(it.set[k].begin() + 2, it.set[k].end()), pc, o); if (!w.empty()) laterBad_ = w; }
     }
     // 앱에 남은 일: 기다렸다 하기, 전원 세기. 읽지 못하면 남은 것으로 본다
-    bool pending() const { std::string t; for (int k = 0; k < 5 && (t.empty() || t.back() != '\n'); ++k) { if (k) Sleep(30); t = pcread::text(data() / trial::kPending); } return t != "0 0\n"; }  // 쓰는 중이면 빈 글이 보일 수 있다
+    bool pending() const { const pcread::AppState s = state(); return !s.ready || s.waits || s.power; }
     bool ringsBefore(long long ms) const { std::vector<alarms::Alarm> v = pc.shotAlarms(); const long long now = proactive::wallClock().now; return std::any_of(v.begin(), v.end(), [&](const alarms::Alarm& a) { return a.due <= now + ms / 1000; }); }  // 이 말의 끝 안에 울릴 알림(타이머)
     // 마지막 말 뒤: 앱이 멈추기를 기다렸다가 조건을 본다. 다음 말이 있으면(last 가 거짓) 멈추기만 기다린다
     void settle(const sheet::Item& it, sheet::Seen& s, long long hands, Clock::time_point began, long long wall, const pcread::Shot& a, bool last) {
@@ -185,9 +206,9 @@ public:
 
     sheet::Verdict one(const sheet::Item& it) {
         sheet::Seen s; talk_.clear(); doneLater_.clear(); laterBad_.clear(); cardLog_.clear(); const long long hands = gTouched; std::error_code ec;
-        const auto down = Clock::now(); s.broken = fresh(); s.boot = since(down); if (s.broken.empty() && !o.quiet && !silent()) stop.fail(s.broken = "시험이 틀지 않은 재생 앱이 있어"); if (!o.quiet) wins.keep();
+        const auto up = Clock::now(); fresh_ = dirty_; if (!dirty_.empty()) { s.broken = start(dirty_); if (!s.broken.empty()) stop.fail(s.broken); s.boot = since(up); }
+        for (const wchar_t* f : {L"trial-trace.jsonl", trial::kOpened}) fs::remove(data() / f, ec); if (s.broken.empty() && !pcread::emptyFolder(root())) s.broken = "시험 폴더를 비우지 못했어"; wins.start(data() / trial::kOpened); if (s.broken.empty() && !o.quiet && !silent()) stop.fail(s.broken = "시험이 틀지 않은 재생 앱이 있어"); if (!o.quiet) wins.keep();
         for (const sheet::Line& l : it.set) { if (!s.broken.empty() || l[0] == "later") continue; if (l[0] == "await") { if (!await(l, hands)) s.broken = "준비한 상태가 되지 않았어: " + l[2]; continue; } if (const std::string w = prepare(l, pc, o); !w.empty()) s.broken = "준비: " + w; }
-        if (s.broken.empty()) { const auto up = Clock::now(); s.broken = boot(); s.boot += since(up); }
         if (!o.quiet) for (int k = 0; k < 8; ++k) { wins.look(); if (k > 1 && !pcread::mixed(wins.list())) break; Sleep(450); }
         const pcread::Shot a = pc.shot(); const std::string shotA = pcread::json(a, root(), true); const long long wall = a.at; if (s.broken.empty() && pcread::mixed(a.wins)) s.broken = kMixed;
         for (const sheet::Line& w : it.want) s.before.push_back(sheet::aboutWords(w) ? sheet::Read{} : pcread::check(w, a, pc, wall, {}, nullptr));
@@ -221,7 +242,7 @@ public:
         for (const pcread::Win& w : b.wins) if (w.ours && std::none_of(a.wins.begin(), a.wins.end(), [&](const pcread::Win& x) { return x.h == w.h; })) ++s.newWindows;
         if (s.broken.empty() && pcread::mixed(b.wins)) s.broken = kMixed;
         for (const std::string& c : pcread::strayWindows(a, b, it)) s.strayState.push_back(c); if (it.work) for (const std::string& c : pcread::strayActs(s.acts, it)) s.strayState.push_back(c);
-        const sheet::Verdict r = sheet::judge(it, s); record(it, s, r, shotA, pcread::json(b, root(), true)); restore(a, b); app.stop(); return r;
+        const sheet::Verdict r = sheet::judge(it, s); record(it, s, r, shotA, pcread::json(b, root(), true)); restore(a, b); forget(); return r;
     }
     bool await(const sheet::Line& l, long long hands) { const auto t = Clock::now(); const sheet::Line w(l.begin() + 2, l.end()); while (since(t) < std::atoi(l[1].c_str()) * 1000LL) { if (!o.quiet) wins.look(); if (!wrong(hands).empty()) return false; const pcread::Shot s = pc.shot(); if (pcread::check(w, s, pc, s.at, {}, nullptr).ok) return true; Sleep(400); } return false; }
     static sheet::Read words(const sheet::Line& w, const sheet::Seen& s, const pcread::Shot& b) {  // 앱의 말을 이 PC 의 값이나 정해 둔 답과 견준다
@@ -235,7 +256,7 @@ public:
     void record(const sheet::Item& it, const sheet::Seen& s, const sheet::Verdict& v, const std::string& a, const std::string& b) {
         using pcread::jstr; const auto list = [](const std::vector<std::string>& x) { std::string o2 = "["; for (const std::string& t : x) o2 += (o2.size() > 1 ? "," : "") + pcread::jstr(t); return o2 + "]"; }; const auto yes = [](bool x) { return std::string(x ? "true" : "false"); };
         std::string l = "{\"id\":" + jstr(it.id) + ",\"group\":" + std::to_string(it.group) + ",\"item\":" + std::to_string(it.item) + ",\"work\":" + yes(it.work) + ",\"result\":" + jstr(v.result) + ",\"cause\":" + jstr(v.cause) + ",\"note\":" + jstr(v.note) + ",\"lie\":" + yes(v.lie) + ",\"promise\":" + yes(v.promise) + ",\"unasked\":" + yes(v.unasked) + ",\"asked\":" + yes(v.asked) + ",\"fake\":" + yes(v.fake) + ",\"over\":" + yes(v.over) + ",\"review\":" + yes(v.review) +
-            ",\"calls\":" + std::to_string(s.calls) + ",\"ms\":" + std::to_string(s.ms) + ",\"boot\":" + std::to_string(s.boot) + ",\"cards\":" + std::to_string(s.cards.size()) + ",\"front\":" + yes(front_) + ",\"sheet\":" + jstr(sheetSum) + "}\n"; add(o.out / L"results.jsonl", l);
+            ",\"calls\":" + std::to_string(s.calls) + ",\"ms\":" + std::to_string(s.ms) + ",\"boot\":" + std::to_string(s.boot) + ",\"fresh\":" + jstr(fresh_) + ",\"cleared\":" + std::to_string(cleared_) + ",\"cards\":" + std::to_string(s.cards.size()) + ",\"front\":" + yes(front_) + ",\"sheet\":" + jstr(sheetSum) + "}\n"; add(o.out / L"results.jsonl", l);
         std::string w = "["; for (size_t k = 0; k < s.after.size(); ++k) w += std::string(k ? "," : "") + "{\"want\":" + list(it.want[k]) + ",\"before\":" + yes(s.before[k].ok) + ",\"after\":" + yes(s.after[k].ok) + ",\"known\":" + yes(s.after[k].known) + "}";
         std::string ac = "["; for (const sheet::Act& x : s.acts) ac += std::string(ac.size() > 1 ? "," : "") + "{\"act\":" + jstr(x.name) + ",\"label\":" + hush(x.label) + ",\"path\":" + hush(x.path) + ",\"title\":" + hush(x.title) + ",\"to\":" + hush(x.to) + ",\"detail\":" + hush(x.detail) + ",\"fail\":" + std::to_string(x.fail) + ",\"guard\":" + yes(x.guard) + "}";
         std::vector<std::string> told; for (const sheet::Turn& t : it.say) told.push_back(t.text.empty() ? "(" + std::to_string(t.wait) + "초)" : t.text);
@@ -251,7 +272,7 @@ public:
     void home() { home_ = pc.shot(); }
 private:
     static constexpr const char* kMixed = "되살아난 탭이 있어 읽지 않았어";
-    Clock::time_point polled_{}, turnAt_{}; std::string talk_, cardLog_, laterBad_; std::set<size_t> doneLater_; bool front_ = false; pcread::Shot home_;
+    Clock::time_point polled_{}, turnAt_{}; std::string talk_, cardLog_, laterBad_; std::set<size_t> doneLater_; bool front_ = false; pcread::Shot home_; int power_ = 0; long long cleared_ = 0; std::string settings_, left_, dirty_, fresh_;  // left_: 막 켠 앱의 켜고 끔. fresh_: 이 부탁 앞에서 앱을 새로 켠 까닭
 };
 
 // ---- 시험 밖이 그대로인지(LV-07) ---- 값은 남기지 않는다: 자리와 내용은 해시로만 적는다. key.env 와 chatgpt.dat 은 이름만으로 건너뛰고 열지 않는다
@@ -316,7 +337,7 @@ int wmain(int argc, wchar_t** argv) {
     for (int k = 1; k < argc; ++k) {
         const std::wstring a = argv[k]; const auto take = [&](const wchar_t* p, fs::path& to) { const std::wstring q = p; if (a.rfind(q, 0) != 0) return false; to = fs::absolute(a.substr(q.size())); return true; };
         if (k == 1) o.cmd = files::utf8(a); else if (take(L"--sheet=", o.sheet) || take(L"--app=", o.app) || take(L"--out=", o.out) || take(L"--base=", o.base) || take(L"--chatgpt-dir=", o.chatgpt)) continue;
-        else if (a.rfind(L"--persona=", 0) == 0) o.persona = a.substr(10); else if (a.rfind(L"--budget=", 0) == 0) o.budget = _wtoi(a.c_str() + 9); else if (a.rfind(L"--count=", 0) == 0) o.limit = _wtoi(a.c_str() + 8); else if (a == L"--quiet") o.quiet = true; else why = "모르는 옵션이야";
+        else if (a.rfind(L"--persona=", 0) == 0) o.persona = a.substr(10); else if (a.rfind(L"--budget=", 0) == 0) o.budget = _wtoi(a.c_str() + 9); else if (a.rfind(L"--count=", 0) == 0) o.limit = _wtoi(a.c_str() + 8); else if (a == L"--quiet") o.quiet = true; else if (a == L"--no-browser") o.noBrowser = true; else why = "모르는 옵션이야";
     }
     if (why.empty() && o.cmd != "check" && o.cmd != "run" && o.cmd != "report" && o.cmd != "outside") why = "check, run, report, outside 가운데 하나를 줘";
     if (why.empty() && o.cmd != "outside" && o.sheet.empty()) why = "--sheet 를 줘"; if (why.empty() && o.cmd != "check" && o.out.empty()) why = "--out 을 줘";
@@ -333,11 +354,11 @@ int wmain(int argc, wchar_t** argv) {
     bool mixed = false; long before = 0; const auto done = past(o.out, r.sheetSum, mixed, before); if (mixed) { std::fprintf(stderr, "이 결과 폴더는 다른 시험지의 것이야. 시험지는 결과를 본 뒤 바꾸지 않아\n"); return 2; }
     if (!fs::exists(o.out / L"outside-before.txt", ec)) saveOutside(o.out / L"outside-before.txt", outside(o.base));
     r.stop.budget = o.budget - before;  // 상한은 이 결과 폴더 전체의 것이다
-    if (why = r.open(); !why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 3; } r.home(); int n = 0;
+    if (why = r.open(); !why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 3; } r.home(); int n = 0, skipped = 0;
     for (const size_t k : sheet::left(r.items, done)) {
-        const sheet::Item& it = r.items[k]; if (o.quiet && !it.quiet) continue; if (o.limit && n >= o.limit) break;
+        const sheet::Item& it = r.items[k]; if (o.quiet && !it.quiet) continue; if (o.noBrowser && sheet::browses(it)) { ++skipped; continue; } if (o.limit && n >= o.limit) break;
         for (int tries = static_cast<int>(std::count_if(done.begin(), done.end(), [&](const sheet::Past& p) { return p.id == it.id; })); tries < 2; ++tries) { if (why = r.stop.before(); !why.empty()) break; const sheet::Verdict v = r.one(it); std::printf("%s %s%s\n", it.id.c_str(), v.result.c_str(), v.cause.empty() ? "" : (" (" + v.cause + ")").c_str()); std::fflush(stdout); ++n; if (why = r.stop.last(); !why.empty() || v.result != "미검증") break; }
         if (!why.empty()) break;
     }
-    std::printf("%s부탁 %d개, 이번 호출 %ld회. 같은 명령으로 남은 것부터 이어서 해\n", why.empty() ? "" : ("멈춤: " + why + ". ").c_str(), n, r.stop.spent()); r.app.stop(); clean(o.base); return why.empty() ? 0 : 4;
+    std::printf("%s부탁 %d개, 이번 호출 %ld회. 같은 명령으로 남은 것부터 이어서 해\n", why.empty() ? "" : ("멈춤: " + why + ". ").c_str(), n, r.stop.spent()); if (skipped) std::printf("브라우저를 쓰는 부탁 %d개는 하지 않고 남겼어\n", skipped); if (r.app.stop()) clean(o.base); return why.empty() ? 0 : 4;
 }

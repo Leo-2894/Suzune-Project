@@ -423,6 +423,17 @@ inline bool closeOurs(Windows& wins) {  // 모두 닫혔으면 true. 깨끗하�
     for (int k = 0; k < 16; ++k) { bool left = false; for (const Win& w : wins.list()) if (w.ours) { left = true; if (closable(w) && k % 4 == 0) close(w); } if (!left) return true; Sleep(500); wins.look(); }
     return false;
 }
+// 앱이 알리는 것(trial-pending.txt): 기다리는 일의 수, 전원 세기, 도는 호출, 파일에 없는 켜고 끔. 쓰는 중이라 덜 읽혔으면 ready 가 거짓이다
+struct AppState { bool ready = false, power = false, busy = false; int waits = 0; std::string left; };
+inline AppState appState(const std::string& t) {
+    AppState s; const size_t cut = t.find('\n'); int w = 0, p = 0, b = 0; if (t.empty() || t.back() != '\n' || cut + 1 >= t.size() || sscanf_s(t.c_str(), "%d %d %d", &w, &p, &b) != 3) return s;
+    s.ready = true; s.waits = w; s.power = p != 0; s.busy = b != 0; s.left = t.substr(cut + 1, t.size() - cut - 2); return s;
+}
+// 자료 폴더에 앞 부탁의 것이 남았나. 처음의 설정과 시험용 기록 말고는 없어야 한다. 남은 것의 이름을 돌려준다
+inline std::string leftFiles(const fs::path& d, const std::string& settings) {
+    std::error_code ec; for (fs::recursive_directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) { std::error_code e2; if (!it->is_regular_file(e2)) continue; const std::string n = files::utf8(it->path().filename().wstring()); if (n != "settings.txt" && n.rfind("trial-", 0) != 0) return n; }
+    return text(d / L"settings.txt") == settings ? "" : "settings.txt";
+}
 // 자료 폴더를 비우고 공급자와 모델만 적는다: 기억, 설정, 알림, 저장 자리가 처음으로 돌아간다. 앱이 막 꺼진 때는 파일이 잠깐 잡혀 있을 수 있다
 inline bool freshData(const fs::path& d) {
     std::error_code ec; for (int k = 0; k < 20; ++k) { fs::remove_all(d, ec); if (!ec && !fs::exists(d, ec)) break; Sleep(100); }

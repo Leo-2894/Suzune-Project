@@ -15,6 +15,7 @@
 #include "files.hpp"
 #include "pcwin.hpp"
 #include "tasks.hpp"
+#include "chatgpt.hpp"
 #include "watch.hpp"
 #include <shlwapi.h>
 
@@ -88,7 +89,14 @@ public:
     Users(fs::path ledger, std::wstring root) : ledger_(std::move(ledger)), root_(std::move(root)) {}
     static bool browser(const std::wstring& exe) { for (const wchar_t* b : {L"msedge.exe", L"chrome.exe", L"whale.exe", L"firefox.exe", L"brave.exe", L"opera.exe"}) if (exe == b) return true; return false; }
     // target 을 곧 연다. 파일, 폴더, 주소, 실행 파일, "package:앱 ID", "site:주소". exe 를 주면 그 프로그램으로 연다
-    void expect(std::wstring target, const std::wstring& exe = {}) const {
+    void expect(const std::wstring& target, const std::wstring& exe = {}) const {
+        const Opened o = by(target, exe);
+        std::string l = std::to_string(static_cast<unsigned long long>(o.since.dwHighDateTime) << 32 | o.since.dwLowDateTime) + "\t" + std::to_string(o.root) + "\t" + files::utf8(o.exe) + "\t" + files::utf8(o.family) + "\t" + files::utf8(o.appId) + "\t";
+        for (const auto& i : pcwin::openWindows()) l += std::to_string(i.w.handle) + ",";
+        std::ofstream(ledger_, std::ios::binary | std::ios::app) << l + "\n";
+    }
+    // 무엇이 이것의 창을 띄우나
+    static Opened by(std::wstring target, const std::wstring& exe = {}) {
         Opened o; GetSystemTimeAsFileTime(&o.since); o.root = GetCurrentProcessId(); if (target.rfind(L"site:", 0) == 0) target = target.substr(5);
         const std::wstring low = pcwin::lowerW(target); const auto assoc = [&](const wchar_t* what) {
             const auto ask = [&](ASSOCSTR k) { wchar_t b[1024] = L""; DWORD n = 1024; return SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, k, what, L"open", b, &n)) ? pcwin::lowerW(b) : std::wstring(); };
@@ -102,9 +110,7 @@ public:
         else if (!x.empty()) assoc(x.c_str());
         if (const size_t cut = o.appId.find(L'!'); cut != std::wstring::npos) o.family = o.appId.substr(0, cut);
         if (o.exe == L"calc.exe") o.family = L"microsoft.windowscalculator_8wekyb3d8bbwe";  // 이름뿐인 시작기다. 창은 스토어 앱이 띄운다
-        std::string l = std::to_string(static_cast<unsigned long long>(o.since.dwHighDateTime) << 32 | o.since.dwLowDateTime) + "\t" + std::to_string(o.root) + "\t" + files::utf8(o.exe) + "\t" + files::utf8(o.family) + "\t" + files::utf8(o.appId) + "\t";
-        for (const auto& i : pcwin::openWindows()) l += std::to_string(i.w.handle) + ",";
-        std::ofstream(ledger_, std::ios::binary | std::ios::app) << l + "\n";
+        return o;
     }
     std::vector<Opened> opened() const {
         std::vector<Opened> out; std::ifstream f(ledger_, std::ios::binary);
@@ -181,14 +187,27 @@ private:
     std::mutex m_; fs::path file_;
 };
 
+// 앱이 꺼지지 않고 다음 부탁으로 가져갈 수 있는 것 가운데 파일에 없는 것. 시험 도구가 처음 켰을 때의 것과 견준다(CommandContext)
+template <class C> std::string leftover(C& c) {
+    const auto w = c.watch.settings(); std::lock_guard<std::mutex> lk(c.mu); const auto n = [](size_t x) { return std::to_string(x); };
+    return "더빙=" + n(c.dub.on) + " 아바타=" + n(c.avatarOn) + " 지켜보기=" + n(w.on) + n(w.pc) + n(w.chat) + " 앞대화=" + n(c.earlier.size()) + " 켠묶음=" + n(c.active.size()) + " 연화면=" + n(!c.placeLast.url.empty()) + " 정리계획=" + n(c.tidyAsk.has_value()) + " 할일물음=" + n(c.choreAsked);
+}
+// 밖으로 나간 요청이 도는 중인가. 연결 갱신도 여기로 간다. 시험 도구는 이것이 없을 때만 앱을 끈다
+struct CountedWeb : chatgpt::WinHttpWeb {
+    std::atomic<int> out{0};
+    struct Out { std::atomic<int>& n; explicit Out(std::atomic<int>& x) : n(x) { ++n; } ~Out() { --n; } };
+    HttpResponse send(const std::string& m, const std::string& u, const std::string& h, const std::string& b) override { const Out o(out); return WinHttpWeb::send(m, u, h, b); }
+    HttpResponse stream(const std::string& m, const std::string& u, const std::string& h, const std::string& b, Flow& f) override { const Out o(out); return WinHttpWeb::stream(m, u, h, b, f); }
+};
+
 struct Guard : pc::Executor {
     Guard(std::shared_ptr<pc::Executor> b, std::shared_ptr<Trace> t, bool q, std::function<bool(unsigned long long)> u) : base(std::move(b)), trace(std::move(t)), quiet(q), userWindow(std::move(u)) {}
-    std::function<bool(unsigned long long)> settled = [](unsigned long long) { return true; }; std::function<void(const std::wstring&)> opening = [](const std::wstring&) {};  // opening: 앱이나 설정 화면을 켜기 직전
+    std::function<bool(unsigned long long)> settled = [](unsigned long long) { return true; }; std::function<std::string(const std::wstring&)> opening = [](const std::wstring&) { return std::string(); };  // opening: 앱이나 설정 화면을 켜기 직전. 켜면 안 되면 까닭을 돌려준다
     std::shared_ptr<pc::Executor> base; std::shared_ptr<Trace> trace; bool quiet; std::function<bool(unsigned long long)> userWindow;
     bool supports(pc::Action a) const override { return base->supports(a); }
     pc::Found find(pc::Action a, const std::string& w) override { return base->find(a, w); }
     pc::Done run(pc::Action a, const pc::Target& t) override {
-        const std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && a == pc::Action::Launch) opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
+        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && a == pc::Action::Launch) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
         const pc::Done d = no.empty() ? base->run(a, t) : pc::Done{pc::Failure::NoPermission, no};
         trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty());
         return d;

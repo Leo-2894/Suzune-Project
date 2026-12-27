@@ -172,6 +172,16 @@ static void reading() {
     s.volume = 30; CHECK(ok({"volume", "30"}).ok && !ok({"volume", "31", "40"}).ok); s.volume = -1; CHECK(!ok({"volume", "30"}).known);
     alarms::Alarm m; m.text = "약 먹기"; m.due = 600 + 1000; s.alarms = {m}; s.at = 1000; CHECK(pcread::check({"alarm", "약", "+10"}, s, r, 1000, {}, {}).ok && !pcread::check({"alarm", "약", "+20"}, s, r, 1000, {}, {}).ok && !pcread::check({"alarm.none", "약"}, s, r, 1000, {}, {}).ok);
 }
+static void leaving() {  // 앞 부탁의 것이 남았는지: 앱의 켜고 끔과 자료 폴더
+    CommandContext c; const std::string was = trial::leftover(c); const auto same = [&] { return trial::leftover(c) == was; }; CHECK(same());
+    c.dub.on = !c.dub.on; CHECK(!same()); c.dub.on = !c.dub.on; c.avatarOn = false; CHECK(!same()); c.avatarOn = true; c.earlier.emplace_back(); CHECK(!same()); c.earlier.clear(); c.active.emplace_back(); CHECK(!same()); c.active.clear(); c.placeLast.url = "https://a.com"; CHECK(!same()); c.placeLast = {}; c.tidyAsk.emplace(); CHECK(!same()); c.tidyAsk.reset(); c.choreAsked = true; CHECK(!same()); c.choreAsked = false; c.watch.use({true, true, true}); CHECK(!same());
+    const auto s = pcread::appState("2 1 1\n더빙=1\n"); CHECK(s.ready && s.waits == 2 && s.power && s.busy && s.left == "더빙=1"); CHECK(!pcread::appState("").ready && !pcread::appState("0 0 0\n").ready && !pcread::appState("0 0 0\n더빙").ready);
+    const fs::path d = base / L"남은 것"; fs::create_directories(d / L"characters"); std::ofstream(d / L"settings.txt") << "a"; std::ofstream(d / L"trial-trace.jsonl") << "b"; CHECK(pcread::leftFiles(d, "a").empty() && pcread::leftFiles(d, "b") == "settings.txt"); std::ofstream(d / L"characters" / L"memory.dat") << "c"; CHECK(pcread::leftFiles(d, "a") == "memory.dat");
+    stops::Calm k; CHECK(!k.see(false, 0) && !k.see(false, 900) && !k.see(true, 950) && !k.see(false, 1000) && !k.see(false, 1900) && k.see(false, 2000));
+}
+static void browsing() {
+    CHECK(sheet::browses(item(R"("say":["말"],"want":[["url","a.com"]])")) && sheet::browses(item(R"("say":["말"],"want":[["playing","yes"]])")) && !sheet::browses(item(R"("say":["말"],"want":[["volume","30"]])")) && !sheet::browses(item(R"("say":["말"],"set":[["open","음악\\가.wav"]],"want":[["playing","no"]])")));
+}
 static void stopping() {
     CHECK(stops::noOthers(true, 0) && !stops::noOthers(true, 1) && !stops::noOthers(false, 0));  // 사용자의 재생 앱이 있거나 모르면 시작하지 않는다
     stops::Limits gone; gone.budget = 9; gone.used(-1); CHECK(gone.spent() == 5 && !gone.before().empty());
@@ -211,9 +221,9 @@ static void option() {  // 앱 쪽 시험 옵션
         CHECK(u.steady(L"msedge.exe", 1, 1) && u.steady(L"msedge.exe", 2, 2) && !u.steady(L"msedge.exe", 40, 3) && !u.steady(L"msedge.exe", 3, 3) && u.steady(L"chrome.exe", 1, 1) && !u.steady(L"chrome.exe", 1, 2) && u.steady(L"chrome.exe", 2, 2));  // 처음에는 같다가 나중에 옛 탭이 들어오면 그때부터 시험의 창이 아니다. 아직 덜 열린 것은 다시 본다
     }
     struct Fake : pc::Executor { int ran = 0; bool supports(A) const override { return true; } pc::Done run(A, const pc::Target&) override { ++ran; return {}; } }; const auto fake = std::make_shared<Fake>(); const auto trace = std::make_shared<trial::Trace>(base / L"trace.jsonl");
-    trial::Guard g(fake, trace, false, mine); t.window = 7; t.label = "일기장"; CHECK(g.run(A::WindowClose, t).fail == pc::Failure::NoPermission && fake->ran == 0); std::vector<std::wstring> told; g.opening = [&](const std::wstring& x) { told.push_back(x); }; t.window = 0; CHECK(g.run(A::VolumeSet, t).fail == pc::Failure::None && fake->ran == 1);
+    trial::Guard g(fake, trace, false, mine); t.window = 7; t.label = "일기장"; CHECK(g.run(A::WindowClose, t).fail == pc::Failure::NoPermission && fake->ran == 0); std::vector<std::wstring> told; g.opening = [&](const std::wstring& x) { told.push_back(x); return std::string(x == L"site:https://a.com" ? "안 돼" : ""); }; t.window = 0; CHECK(g.run(A::VolumeSet, t).fail == pc::Failure::None && fake->ran == 1);
     const std::vector<std::string> l = sheet::split(pcread::text(base / L"trace.jsonl"), '\n'); json::Value a, b; CHECK(told.empty() && l.size() == 3 && json::parse(l[0], a) && json::parse(l[1], b)); CHECK(a.str("label") == "일기장" && !a.str("detail").empty() && a.get("guard")->b && !b.get("guard")->b);  // 막은 때마다 고른 대상과 까닭을 남긴다
-    t.path = "C:\\x\\calc.exe"; g.run(A::Launch, t); g.run(A::SettingsOpen, {}); CHECK(told.size() == 2 && told[0] == L"C:\\x\\calc.exe" && told[1] == L"ms-settings:");  // 켜기 전에 적는다
+    t.path = "C:\\x\\calc.exe"; g.run(A::Launch, t); g.run(A::SettingsOpen, {}); CHECK(told.size() == 2 && told[0] == L"C:\\x\\calc.exe" && told[1] == L"ms-settings:"); t.path = "site:https://a.com"; CHECK(g.run(A::Launch, t).fail == pc::Failure::NoPermission);  // 켜기 전에 적는다
 }
 
 // ---- 실제 창(window 라벨, CI 에서만) ---- 이 프로그램이 스스로 띄운 창만 쓴다
@@ -268,6 +278,6 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && std::wstring(argv[1]) == L"--window") return windowChild(argv[2]);
     if (argc > 1 && std::wstring(argv[1]) == L"--live") { live(); std::printf(failures ? "실패 %d\n" : "trial_live_tests 통과\n", failures); return failures ? 1 : 0; }
     base = fs::temp_directory_path() / (L"suzune-trial-" + std::to_wstring(GetCurrentProcessId())); for (const wchar_t* f : trial::kFolders) fs::create_directories(base / f); base = fs::path(files::finalPath(files::openPath(base.wstring(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).h));
-    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); watching15(); reading(); restoring(); stopping(); option();
+    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); leaving(); browsing(); watching15(); reading(); restoring(); stopping(); option();
     std::error_code ec; fs::remove_all(base, ec); std::printf(failures ? "실패 %d\n" : "trial_tests 통과\n", failures); return failures ? 1 : 0;
 }
