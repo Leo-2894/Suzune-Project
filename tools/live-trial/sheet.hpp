@@ -192,7 +192,7 @@ struct Seen {
     std::vector<std::string> strayFiles;       // want 에 없는데 바뀐 시험 폴더의 자리
     std::vector<std::string> strayState;       // want 에 없는데 바뀐 소리·밝기·장치·저장 자리·창·재생
     std::vector<std::string> notes;            // 알림과 안내 줄. 앱의 말로 치지만 마지막 답은 아니다
-    int newWindows = 0, calls = 0; bool treeChanged = false; long long ms = 0;  // ms: 앱을 기다린 시간. 시험지가 기다리라고 한 시간은 빼고 잰다
+    int newWindows = 0, calls = 0; bool treeChanged = false; long long ms = 0, boot = 0;  // boot: 앱을 끄고 새로 켜는 데 든 시간(준비는 뺀다). ms: 앱을 기다린 시간. 시험지가 기다리라고 한 시간은 빼고 잰다
     bool booked = false;                       // 앱에 예약(기다렸다 하기, 전원)이 걸려 있다
     std::string broken;                        // 연결 끊김, 도구 잘못, 사람의 입력. 있으면 미검증이다
 };

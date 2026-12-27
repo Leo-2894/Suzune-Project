@@ -128,12 +128,14 @@ public:
     bool clean(HWND h) const {
         const std::wstring exe = exeOf(h); if (exe == L"notepad.exe") return freshNote(tabCount(h), noteChars(h), noteSizes(root_)); if (!browser(exe)) return true;
         const auto all = opened(); int tabs = 0; for (const auto& i : pcwin::openWindows()) { if (exeName(i.path) != exe || std::none_of(all.begin(), all.end(), [&](const Opened& o) { return follows(i, o); })) continue; const int n = tabCount(reinterpret_cast<HWND>(i.w.handle)); if (n < 0) return false; tabs += n; }
-        return whole(tabs, std::count_if(all.begin(), all.end(), [&](const Opened& o) { return o.exe == exe; }));
+        const auto now = opened(); return steady(exe, tabs, std::count_if(now.begin(), now.end(), [&](const Opened& o) { return o.exe == exe; }));  // 연 수는 탭을 센 뒤에 읽는다. 켜기 전에 적으므로 탭이 앞설 수 없다
     }
     static bool whole(int tabs, long long opens) { return tabs > 0 && tabs == opens; }
+    // 한 번이라도 연 수보다 많았던 브라우저는 그 부탁이 끝날 때까지 시험의 것으로 보지 않는다. 같은 브라우저를 다시 부른 뒤에야 옛 탭이 한꺼번에 들어오기도 한다
+    bool steady(const std::wstring& exe, int tabs, long long opens) const { std::lock_guard<std::mutex> lk(m_); if (tabs > opens) lost_.insert(exe); return !lost_.count(exe) && whole(tabs, opens); }
     bool settled(unsigned long long h) const { const HWND w = reinterpret_cast<HWND>(h); if (!clean(w)) return false; Sleep(400); return clean(w); }
 private:
-    fs::path ledger_; std::wstring root_;
+    fs::path ledger_; std::wstring root_; mutable std::mutex m_; mutable std::set<std::wstring> lost_;
 };
 constexpr const wchar_t* kOpened = L"trial-opened.txt";  // 자료 폴더의 "켠 것" 목록(Users)
 // 켜지면서 사용자의 옛 글과 탭을 되살릴 수 있는 앱
@@ -161,7 +163,7 @@ inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const 
     if (quiet && !quietAction(a)) return "창 없는 연습이라 하지 않았어.";
     if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path))) return "시험에서 켜지 않는 앱이야.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
-    if (a == pc::Action::Read && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 읽지 않았어.";
+    if ((a == pc::Action::WindowClose || a == pc::Action::Read) && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 건드리지 않았어.";
     return {};
 }
 

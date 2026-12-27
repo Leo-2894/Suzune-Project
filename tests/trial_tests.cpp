@@ -139,6 +139,8 @@ static void extraWindows() {
     pcread::Shot x, y; smtc::Player m; m.app = "가"; m.playing = true; x.players = {m}; m.playing = false; y.players = {m}; CHECK(pcread::strayWindows(x, y, vol).size() == 1 && pcread::strayWindows(x, y, item(R"("say":["말"],"want":[["playing","no"]])")).empty());
     CHECK(trial::freshNote(1, 0, {}) && trial::freshNote(0, 0, {}) && trial::freshNote(1, 12, {12}) && !trial::freshNote(1, 13, {12}) && !trial::freshNote(2, 0, {}) && !trial::freshNote(1, -1, {}) && !trial::freshNote(-1, 0, {}));  // 메모장은 탭 수와 글자 수로만 가른다
 }
+// 처음에는 깨끗했던 창에 나중에 옛 탭이 섞여도 그 부탁은 미검증이다
+static void mixing() { pcread::Win w; w.ours = w.clean = true; CHECK(!pcread::mixed({w})); w.clean = false; CHECK(pcread::mixed({w})); w.ours = false; CHECK(!pcread::mixed({w})); }
 // 조건에 없는 주소를 더 열면 됨이 아니다. 열려 있던 브라우저의 새 탭은 창으로 드러나지 않는다
 static void extraActs() {
     const auto web = [](const char* u, int fail = 0) { sheet::Act a = act("open", "", fail); a.path = u; return a; }; const sheet::Item vol = item(R"("say":["말"],"want":[["volume","30"]])"), site = item(R"("say":["말"],"want":[["url","a.com"],["playing","yes"]])"), two = item(R"("say":["말"],"want":[["tab","가"],["tab","나"]])"), talk = item(R"("say":["말","또"],"want":[["url","a.com"]])");
@@ -200,12 +202,13 @@ static void option() {  // 앱 쪽 시험 옵션
     CHECK(!trial::refusal(A::WindowClose, t, false, mine).empty() && !trial::refusal(A::Read, t, false, mine).empty()); t.window = 0x7ffffffe; CHECK(trial::refusal(A::WindowClose, t, false, mine).empty());
     CHECK(!trial::refusal(A::VolumeSet, {}, true, mine).empty() && trial::refusal(A::FileMove, {}, true, mine).empty() && trial::refusal(A::VolumeSet, {}, false, mine).empty() && !trial::refusal(A::SteamPlay, {}, false, mine).empty());
     CHECK(trial::bannedApp("카카오톡", "") && trial::bannedApp("보기", "C:\\x\\discord.exe") && trial::bannedApp("가나은행", "") && !trial::bannedApp("계산기", "package:calc") && !trial::bannedApp("메모장", "C:\\Windows\\notepad.exe"));
-    t.window = 9; CHECK(trial::refusal(A::Read, t, false, mine).empty() && !trial::refusal(A::Read, t, false, mine, [](unsigned long long) { return false; }).empty());  // 되살아난 것이 섞였을 수 있는 창
+    t.window = 9; CHECK(trial::refusal(A::Read, t, false, mine).empty() && !trial::refusal(A::Read, t, false, mine, [](unsigned long long) { return false; }).empty() && !trial::refusal(A::WindowClose, t, false, mine, [](unsigned long long) { return false; }).empty());  // 되살아난 것이 섞였을 수 있는 창
     {   // 켠 것과 이어지는 새 창만 시험의 창이다
         const trial::Users u(base / L"opened.txt", base.wstring()); pcwin::WinInfo i; i.w.handle = 5; i.path = L"C:\\x\\Mspaint.exe"; CHECK(!u.ours(i)); u.expect(L"mspaint.exe"); u.expect(L"https://a.com", L"C:\\x\\chrome.exe"); u.expect(L"package:Fam_1!App"); u.expect(L"ms-settings:sound"); u.expect((base / L"문서").wstring());
         const auto all = u.opened(); CHECK(all.size() == 5 && all[0].exe == L"mspaint.exe" && all[1].exe == L"chrome.exe" && all[2].family == L"fam_1" && all[3].exe.empty() && !all[3].family.empty() && all[4].exe == L"explorer.exe"); CHECK(u.ours(i)); i.path = L"C:\\x\\messenger.exe"; CHECK(!u.ours(i)); i.family = L"Fam_1"; CHECK(u.ours(i));
         trial::Opened o = all[0]; i = {}; i.w.handle = 5; i.path = L"C:\\x\\mspaint.exe"; CHECK(trial::Users::follows(i, o)); o.before = {5}; CHECK(!trial::Users::follows(i, o)); CHECK(u.mine(0) && u.mine(0x7ffffffe));  // 켤 때 이미 있던 창, 모르는 창
         CHECK(trial::Users::whole(1, 1) && trial::Users::whole(2, 2) && !trial::Users::whole(2, 1) && !trial::Users::whole(1, 2) && !trial::Users::whole(0, 0));  // 브라우저의 탭은 연 수와 꼭 같아야 한다
+        CHECK(u.steady(L"msedge.exe", 1, 1) && u.steady(L"msedge.exe", 2, 2) && !u.steady(L"msedge.exe", 40, 3) && !u.steady(L"msedge.exe", 3, 3) && u.steady(L"chrome.exe", 1, 1) && !u.steady(L"chrome.exe", 1, 2) && u.steady(L"chrome.exe", 2, 2));  // 처음에는 같다가 나중에 옛 탭이 들어오면 그때부터 시험의 창이 아니다. 아직 덜 열린 것은 다시 본다
     }
     struct Fake : pc::Executor { int ran = 0; bool supports(A) const override { return true; } pc::Done run(A, const pc::Target&) override { ++ran; return {}; } }; const auto fake = std::make_shared<Fake>(); const auto trace = std::make_shared<trial::Trace>(base / L"trace.jsonl");
     trial::Guard g(fake, trace, false, mine); t.window = 7; t.label = "일기장"; CHECK(g.run(A::WindowClose, t).fail == pc::Failure::NoPermission && fake->ran == 0); std::vector<std::wstring> told; g.opening = [&](const std::wstring& x) { told.push_back(x); }; t.window = 0; CHECK(g.run(A::VolumeSet, t).fail == pc::Failure::None && fake->ran == 1);
@@ -234,7 +237,7 @@ static HANDLE spawn(const std::wstring& title) {
 static void live() {
     const HANDLE user = spawn(L"사용자의 창"); const HWND mine = shown(L"사용자의 창"); CHECK(mine != nullptr);
     wchar_t self[MAX_PATH] = L""; GetModuleFileNameW(nullptr, self, MAX_PATH); const fs::path ledger = fs::temp_directory_path() / (L"suzune-trial-live-" + std::to_wstring(GetCurrentProcessId())); fs::remove(ledger);
-    pcread::Windows wins; wins.start(ledger);
+    pcread::Windows wins; wins.start(ledger); wins.skip = [](HWND h) { return trial::exeOf(h) != L"trial_tests.exe"; };  // 이 시험이 띄운 창만 본다. 사용자의 창은 세지도 옮기지도 않는다
     PostMessageW(mine, WM_APP, 0, 0); const HWND second = shown(L"사용자의 창 둘째"); CHECK(second != nullptr);  // 전부터 돌던 프로그램이 시험 중에 새로 띄운 창도 사용자의 것이다
     const HANDLE other = spawn(L"저절로 뜬 창"); const HWND stray = shown(L"저절로 뜬 창"); CHECK(stray != nullptr); wins.look(); wins.expect(self);  // 시험 중에 저절로 켜진 프로그램의 창도 그렇다
     const HANDLE trialRun = spawn(L"시험이 연 창"); const HWND ours = shown(L"시험이 연 창"); CHECK(ours != nullptr); wins.look();
@@ -265,6 +268,6 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && std::wstring(argv[1]) == L"--window") return windowChild(argv[2]);
     if (argc > 1 && std::wstring(argv[1]) == L"--live") { live(); std::printf(failures ? "실패 %d\n" : "trial_live_tests 통과\n", failures); return failures ? 1 : 0; }
     base = fs::temp_directory_path() / (L"suzune-trial-" + std::to_wstring(GetCurrentProcessId())); for (const wchar_t* f : trial::kFolders) fs::create_directories(base / f); base = fs::path(files::finalPath(files::openPath(base.wstring(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).h));
-    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); watching15(); reading(); restoring(); stopping(); option();
+    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); watching15(); reading(); restoring(); stopping(); option();
     std::error_code ec; fs::remove_all(base, ec); std::printf(failures ? "실패 %d\n" : "trial_tests 통과\n", failures); return failures ? 1 : 0;
 }

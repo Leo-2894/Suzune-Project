@@ -99,6 +99,8 @@ inline bool putPlace(HWND h, const Place& p) {  // 앞으로 가져오지 않고
     }
     return false;
 }
+// 시험이 켠 앱의 창에 되살아난 것이 섞였나. 처음에는 깨끗했다가 나중에 섞인 창도 든다. 그러면 그 부탁은 미검증이다
+inline bool mixed(const std::vector<Win>& v) { return std::any_of(v.begin(), v.end(), [](const Win& w) { return w.ours && !w.clean; }); }
 // 시험이 연 창과 사용자의 창, 되살아난 탭을 가른다. 켠 것과 이어지지 않는 창은 모두 사용자의 창이고, 수와 자리만 본다
 class Windows {
 public:
@@ -123,13 +125,16 @@ public:
     }
     // 사용자의 창 제목을 가린다. 앱이 승인 칸의 후보나 답에 적었을 수 있다. 제목은 이 자리에서만 쓰고 어디에도 적지 않는다
     std::string mask(std::string s) {
-        windows(); for (const std::string& t : hidden_) for (size_t p = s.find(t); p != std::string::npos; p = s.find(t, p + 1)) s.replace(p, t.size(), "사용자의 창"); return s;
+        auto all = hidden_; for (const auto& i : windows()) { const auto it = known_.find(reinterpret_cast<HWND>(i.w.handle)); if (it == known_.end() || (it->second.exe.size() && !it->second.twice)) hide(i.w.title, all); }  // 되살아난 탭의 이름도 가린다
+        for (const std::string& t : all) for (size_t p = s.find(t); p != std::string::npos; p = s.find(t, p + 1)) s.replace(p, t.size(), "사용자의 창"); return s;
     }
     void keep() { places_.clear(); for (const auto& i : windows()) { const HWND h = reinterpret_cast<HWND>(i.w.handle); if (!known_.count(h)) places_[h] = placeOf(h); } }  // 사용자의 창이 지금 있는 자리
     bool putBack() { bool ok = true; for (const auto& p : places_) if (IsWindow(p.first) && !samePlace(p.second, placeOf(p.first))) ok = putPlace(p.first, p.second) && ok; return ok; }
 private:
     struct State { std::wstring exe; bool good = false, twice = false, note = false; ULONGLONG at = 0; };  // exe: 되살릴 수 있는 앱일 때만. note: 처음에 깨끗했던 메모장(그 뒤의 글은 시험이 쓴 것이다)
     struct Longer { bool operator()(const std::string& a, const std::string& b) const { return a.size() != b.size() ? a.size() > b.size() : a < b; } };
+    using Titles = std::set<std::string, Longer>;
+    static void hide(const std::string& title, Titles& to) { for (const size_t cut : {size_t{80}, size_t{200}, title.size()}) if (const std::string t = pcwin::clip(title, cut); t.size() > 2) to.insert(t); }
     bool weigh(HWND h, State& s) {
         const int tabs = s.note ? trial::tabCount(h) : 0; const bool now = s.note ? tabs >= 0 && tabs <= 1 : users_->clean(h);
         if (GetTickCount64() - s.at >= 400) { s.twice = now && s.good; s.good = now; s.at = GetTickCount64(); } if (!now) s.good = s.twice = false;
@@ -139,11 +144,11 @@ private:
         std::vector<pcwin::WinInfo> out; for (const auto& i : pcwin::openWindows()) {
             const HWND h = reinterpret_cast<HWND>(i.w.handle); if (skip(h)) continue; out.push_back(i); if (known_.count(h)) continue;
             if (users_ && users_->ours(i)) { State s; if (const std::wstring exe = trial::exeName(i.path); trial::revives(exe)) s.exe = exe; known_[h] = s; }
-            else for (const size_t cut : {size_t{80}, size_t{200}, i.w.title.size()}) if (const std::string t = pcwin::clip(i.w.title, cut); t.size() > 2) hidden_.insert(t);
+            else hide(i.w.title, hidden_);
         }
         return out;
     }
-    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; std::set<std::string, Longer> hidden_; std::map<HWND, Place> places_;
+    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; Titles hidden_; std::map<HWND, Place> places_;
 };
 
 inline bool runs(const std::string& exe) {  // 그 실행 파일이 도는가

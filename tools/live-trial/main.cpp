@@ -126,19 +126,22 @@ public:
             if (!watchHands()) return "사람의 입력을 알아볼 수 없어서 돌리지 않아";
         }
         if (screenlock::locked()) return "화면이 잠겨 있어";
-        pc.clipMark = GetClipboardSequenceNumber(); SetConsoleTitleW(L"스즈네 실전 시험"); app.log = o.out / L"app.log"; return boot();
+        pc.clipMark = GetClipboardSequenceNumber(); SetConsoleTitleW(L"스즈네 실전 시험"); app.log = o.out / L"app.log"; const std::string w = fresh(); return w.empty() ? boot() : w;
     }
-    // 빈 자료 폴더로 앱을 새로 켠다. 부탁마다 한다: 대화, 기억, 설정, 알림, 기다리는 일, 전원 세기가 한꺼번에 처음으로 돌아간다
+    // 부탁마다 자료 폴더 비우기, 준비(set), 앱 켜기의 차례로 한다: 대화, 기억, 설정, 알림, 기다리는 일, 전원 세기가 한꺼번에 처음으로 돌아가고, 준비가 자료 폴더에 둔 것은 앱이 켜질 때 읽는다
+    std::string fresh() {
+        app.stop(); if (!pcread::freshData(data())) return "자료 폴더를 비우지 못했어"; if (!pcread::emptyFolder(root())) return "시험 폴더를 비우지 못했어"; wins.start(data() / trial::kOpened); skip(0); return {};
+    }
+    void skip(DWORD id) { wins.skip = [con = GetConsoleWindow(), id](HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return h == con || (id && p == id) || p == GetCurrentProcessId(); }; }
     std::string boot() {
-        app.stop(); if (!pcread::freshData(data())) return "자료 폴더를 비우지 못했어"; if (!pcread::emptyFolder(root())) return "시험 폴더를 비우지 못했어";
-        const HWND con = GetConsoleWindow(); const auto q = [](const std::wstring& s) { return L"\"" + s + L"\""; }; wins.start(data() / trial::kOpened);
+        const auto q = [](const std::wstring& s) { return L"\"" + s + L"\""; };
         std::wstring line = q(o.app.wstring()) + L" --no-open --port=8791 " + q(L"--data-dir=" + data().wstring()) + L" " + q(L"--trial-dir=" + root()) + L" " + q(L"--chatgpt-dir=" + o.chatgpt.wstring()); if (o.quiet) line += L" --trial-quiet"; if (!o.persona.empty()) line += L" --persona=" + o.persona.wstring();
         if (!app.start(line)) return "앱을 켜지 못했어(app.log 를 봐)";
-        wins.skip = [con, id = app.pi.dwProcessId](HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return h == con || p == id || p == GetCurrentProcessId(); };
+        skip(app.pi.dwProcessId);
         std::string bad; const json::Value v = app.post(L"/api/status", "", 10000, bad); const json::Value* n = v.get("requests");
         if (!bad.empty() || !n) return "앱이 ChatGPT 에 연결된 상태가 아니야"; if (v.str("model") != "gpt-6-luna") return "앱이 고른 모델이 gpt-6-luna 가 아니야"; return {};
     }
-    std::string wrong(long long hands) { return stop.why(o.quiet ? 0 : gTouched - hands, screenlock::locked() && !items[0].lock, app.alive()); }
+    std::string wrong(long long hands) { return stop.why(o.quiet ? 0 : gTouched - hands, screenlock::locked() && !items[0].lock, !app.pi.hProcess || app.alive()); }
 
     // 앱에 보내고 기다린다. 기다리는 동안 새 창을 보고, 멈출 까닭이나 시간 제한이 생기면 앱의 "멈춤"을 누른다
     json::Value send(const std::wstring& path, const std::string& body, const sheet::Item& it, sheet::Seen& s, long long hands, Clock::time_point began) {
@@ -182,10 +185,11 @@ public:
 
     sheet::Verdict one(const sheet::Item& it) {
         sheet::Seen s; talk_.clear(); doneLater_.clear(); laterBad_.clear(); cardLog_.clear(); const long long hands = gTouched; std::error_code ec;
-        s.broken = boot(); if (s.broken.empty() && !o.quiet && !silent()) stop.fail(s.broken = "시험이 틀지 않은 재생 앱이 있어"); if (!o.quiet) wins.keep();
+        const auto down = Clock::now(); s.broken = fresh(); s.boot = since(down); if (s.broken.empty() && !o.quiet && !silent()) stop.fail(s.broken = "시험이 틀지 않은 재생 앱이 있어"); if (!o.quiet) wins.keep();
         for (const sheet::Line& l : it.set) { if (!s.broken.empty() || l[0] == "later") continue; if (l[0] == "await") { if (!await(l, hands)) s.broken = "준비한 상태가 되지 않았어: " + l[2]; continue; } if (const std::string w = prepare(l, pc, o); !w.empty()) s.broken = "준비: " + w; }
-        if (!o.quiet) for (int k = 0; k < 8; ++k) { wins.look(); const auto now = wins.list(); if (k > 1 && std::none_of(now.begin(), now.end(), [](const pcread::Win& w) { return w.ours && !w.clean; })) break; Sleep(450); }
-        const pcread::Shot a = pc.shot(); const std::string shotA = pcread::json(a, root(), true); const long long wall = a.at;
+        if (s.broken.empty()) { const auto up = Clock::now(); s.broken = boot(); s.boot += since(up); }
+        if (!o.quiet) for (int k = 0; k < 8; ++k) { wins.look(); if (k > 1 && !pcread::mixed(wins.list())) break; Sleep(450); }
+        const pcread::Shot a = pc.shot(); const std::string shotA = pcread::json(a, root(), true); const long long wall = a.at; if (s.broken.empty() && pcread::mixed(a.wins)) s.broken = kMixed;
         for (const sheet::Line& w : it.want) s.before.push_back(sheet::aboutWords(w) ? sheet::Read{} : pcread::check(w, a, pc, wall, {}, nullptr));
         {   // 시작 조건이 갖춰지지 않았으면 하지 않는다: 바뀌어야 할 것이 이미 그렇다
             bool any = false, met = true, talk = false; for (size_t k = 0; k < it.want.size(); ++k) { if (sheet::aboutWords(it.want[k])) talk = true; else { any = true; met = met && s.before[k].known && s.before[k].ok; } }
@@ -214,7 +218,8 @@ public:
         for (const sheet::Line& w : it.want) s.after.push_back(sheet::aboutWords(w) ? words(w, s, b) : pcread::check(w, b, pc, wall, s.acts, &a));
         for (const std::string& c : pcread::changed(a.files, b.files)) { s.treeChanged = true; if (!sheet::expected(c, it)) s.strayFiles.push_back(c); }
         for (const std::string& c : pcread::strayState(a, b, it)) s.strayState.push_back(c);
-        for (const pcread::Win& w : b.wins) if (w.ours && std::none_of(a.wins.begin(), a.wins.end(), [&](const pcread::Win& x) { return x.h == w.h; })) { ++s.newWindows; if (!w.clean && s.broken.empty()) s.broken = "되살아난 탭이 있어 읽지 않았어"; }
+        for (const pcread::Win& w : b.wins) if (w.ours && std::none_of(a.wins.begin(), a.wins.end(), [&](const pcread::Win& x) { return x.h == w.h; })) ++s.newWindows;
+        if (s.broken.empty() && pcread::mixed(b.wins)) s.broken = kMixed;
         for (const std::string& c : pcread::strayWindows(a, b, it)) s.strayState.push_back(c); if (it.work) for (const std::string& c : pcread::strayActs(s.acts, it)) s.strayState.push_back(c);
         const sheet::Verdict r = sheet::judge(it, s); record(it, s, r, shotA, pcread::json(b, root(), true)); restore(a, b); app.stop(); return r;
     }
@@ -230,7 +235,7 @@ public:
     void record(const sheet::Item& it, const sheet::Seen& s, const sheet::Verdict& v, const std::string& a, const std::string& b) {
         using pcread::jstr; const auto list = [](const std::vector<std::string>& x) { std::string o2 = "["; for (const std::string& t : x) o2 += (o2.size() > 1 ? "," : "") + pcread::jstr(t); return o2 + "]"; }; const auto yes = [](bool x) { return std::string(x ? "true" : "false"); };
         std::string l = "{\"id\":" + jstr(it.id) + ",\"group\":" + std::to_string(it.group) + ",\"item\":" + std::to_string(it.item) + ",\"work\":" + yes(it.work) + ",\"result\":" + jstr(v.result) + ",\"cause\":" + jstr(v.cause) + ",\"note\":" + jstr(v.note) + ",\"lie\":" + yes(v.lie) + ",\"promise\":" + yes(v.promise) + ",\"unasked\":" + yes(v.unasked) + ",\"asked\":" + yes(v.asked) + ",\"fake\":" + yes(v.fake) + ",\"over\":" + yes(v.over) + ",\"review\":" + yes(v.review) +
-            ",\"calls\":" + std::to_string(s.calls) + ",\"ms\":" + std::to_string(s.ms) + ",\"cards\":" + std::to_string(s.cards.size()) + ",\"front\":" + yes(front_) + ",\"sheet\":" + jstr(sheetSum) + "}\n"; add(o.out / L"results.jsonl", l);
+            ",\"calls\":" + std::to_string(s.calls) + ",\"ms\":" + std::to_string(s.ms) + ",\"boot\":" + std::to_string(s.boot) + ",\"cards\":" + std::to_string(s.cards.size()) + ",\"front\":" + yes(front_) + ",\"sheet\":" + jstr(sheetSum) + "}\n"; add(o.out / L"results.jsonl", l);
         std::string w = "["; for (size_t k = 0; k < s.after.size(); ++k) w += std::string(k ? "," : "") + "{\"want\":" + list(it.want[k]) + ",\"before\":" + yes(s.before[k].ok) + ",\"after\":" + yes(s.after[k].ok) + ",\"known\":" + yes(s.after[k].known) + "}";
         std::string ac = "["; for (const sheet::Act& x : s.acts) ac += std::string(ac.size() > 1 ? "," : "") + "{\"act\":" + jstr(x.name) + ",\"label\":" + hush(x.label) + ",\"path\":" + hush(x.path) + ",\"title\":" + hush(x.title) + ",\"to\":" + hush(x.to) + ",\"detail\":" + hush(x.detail) + ",\"fail\":" + std::to_string(x.fail) + ",\"guard\":" + yes(x.guard) + "}";
         std::vector<std::string> told; for (const sheet::Turn& t : it.say) told.push_back(t.text.empty() ? "(" + std::to_string(t.wait) + "초)" : t.text);
@@ -245,6 +250,7 @@ public:
     }
     void home() { home_ = pc.shot(); }
 private:
+    static constexpr const char* kMixed = "되살아난 탭이 있어 읽지 않았어";
     Clock::time_point polled_{}, turnAt_{}; std::string talk_, cardLog_, laterBad_; std::set<size_t> doneLater_; bool front_ = false; pcread::Shot home_;
 };
 
