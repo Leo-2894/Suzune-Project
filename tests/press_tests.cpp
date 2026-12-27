@@ -35,14 +35,14 @@ static void names() {
     for (const char* n : {"돋보기", "5", "A4 크기", "표", "3D 보기", "Tab size", "Control panel", "Ελληνικά", "拡大"}) SAY(!press::meaningless(n), n);
     press::Item i; i.name = "다음"; CHECK(press::blocked(i).empty()); i.help = "결제를 진행합니다"; CHECK(!press::blocked(i).empty()); i.help = ""; i.id = "SendButton"; CHECK(!press::blocked(i).empty());
     CHECK(press::sameName("파일(F)", "파일") && press::sameName("&Save...", "save") && press::sameName("저장 Ctrl+S", "저장") && press::sameName("새로 만들기", "새로만들기") && press::sameName("ＡＢＣ", "abc"));
-    CHECK(!press::sameName("저장", "다른 이름으로 저장") && !press::sameName("확대", "축소") && !press::sameName("", "") && !press::sameName("...", "…") && !press::sameName("3D 보기", "보기"));
+    CHECK(!press::sameName("저장", "다른 이름으로 저장") && !press::sameName("확대", "축소") && !press::sameName("", "") && !press::sameName("...", "…") && !press::sameName("3D 보기", "보기") && !press::sameName("사본 (1)", "사본 (2)") && !press::sameName("사본", "사본 (2)") && !press::sameName("화면 (A)", "화면 (B)") && press::sameName("파일(F)", "파일 (f)"));
 }
 static void apps() {
     using press::AppKind; using press::appKind;
     CHECK(appKind("크롬", "") == AppKind::Browser && appKind("아무거나", "C:\\x\\msedge.exe") == AppKind::Browser && appKind("가나 브라우저", "C:\\x\\a.exe") == AppKind::Browser);
     CHECK(appKind("가나", "D:\\SteamLibrary\\steamapps\\common\\가나\\a.exe") == AppKind::Game && appKind("가나은행", "") == AppKind::Secret && appKind("가나페이", "") == AppKind::Secret && appKind("KeePass 2", "C:\\k\\KeePass.exe") == AppKind::Secret && appKind("원격 데스크톱 연결", "C:\\Windows\\System32\\mstsc.exe") == AppKind::Remote);
     CHECK(appKind("AnyDesk", "") == AppKind::Remote && appKind("", "C:\\Windows\\System32\\consent.exe") == AppKind::System && appKind("Suzune", "C:\\s\\suzune.exe") == AppKind::Self && appKind("Windows 보안", "") == AppKind::Secret && appKind("Discord", "") == AppKind::Chat);
-    for (const char* n : {"그림판", "메모장", "계산기", "페이지 편집기", "사진", "Zenkit", "Arcade Editor", "명함 카드 만들기"}) SAY(appKind(n, "C:\\x\\plain.exe") == AppKind::Fine, n);
+    for (const char* n : {"그림판", "메모장", "계산기", "포토스케치", "페이지 편집기", "사진", "Zenkit", "Arcade Editor", "명함 카드 만들기"}) SAY(appKind(n, "C:\\x\\plain.exe") == AppKind::Fine, n);
     for (const char* p : {"C:\\\\x\\\\chrome.exe", "D:\\\\steamapps\\\\common\\\\x\\\\a.exe", "C:\\\\x\\\\keepass.exe", "C:\\\\x\\\\anydesk.exe", "C:\\\\x\\\\suzune.exe", "C:\\\\x\\\\consent.exe"}) { const Ran r = go("{\"apps\":[{\"name\":\"가나\",\"path\":\"" + std::string(p) + "\",\"buttons\":[\"돋보기\"]}]}", "가나에서 돋보기 눌러 줘"); SAY(r.pressed.empty() && r.sent.empty() && !r.out.shown && r.out.stop == "다루지 않는 앱", p); }  // 켜지도 않는다
 }
 static void asking() {
@@ -99,6 +99,9 @@ static void pressing() {
     { const Ran r = go(app(two), "지패드 켜서 돋보기 눌러 줘", {"누르기|지패드|Gana Paint|돋보기"}); CHECK(r.pressed.size() == 1 && r.sent.size() == 1 && r.sent[0] == "지패드 켜서 돋보기 눌러 줘"); }
     { const Ran r = go(app(two), "지패드 켜서 돋보기 눌러 줘", {"아님"}); CHECK(r.pressed.empty() && r.out.stop == "앱을 정하지 못함"); }
     { const Ran r = go(app(two), "가나 그림판 돋보기 눌러 줘", {"누르기|가나 그림판||돋보기"}); CHECK(r.pressed.size() == 1); }
+    CHECK(go(app("\"사본 (2)\""), "가나 그림판에서 사본 (1) 눌러 줘", {"없음"}).pressed.empty() && go(app("\"가\""), "가나 그림판에서 가을 눌러 줘", {"없음"}).pressed.empty() && go(app("\"마을\""), "가나 그림판에서 마을을 눌러 줘").pressed.size() == 1);
+    // 부탁의 뜻을 모델이 옮긴 때는 이름을 줄여 옮겼을 수 있다. 같은 이름이 있어도 보이고 묻는다
+    { const std::string s = app("\"저장\",\"다른 이름으로 저장\""); const Ran r = go(s, "가나 그림판 다른 이름으로 저장 눌러 줘", {"누르기|가나 그림판||저장"}, {false}); CHECK(r.pressed.empty() && r.out.asks.size() == 1 && r.out.asks[0].buttons == std::vector<std::string>{"저장"}); }
     { press::Item a, b; a.name = b.name = "붙여넣기"; a.r = a.b = 100; b.l = 10; b.r = 50; b.b = 50; Ask q; q.names = {"붙여넣기"}; const std::vector<press::Item> v{a, b}, w{b, a}; CHECK(press::named(v, q).item == &v[0] && press::named(w, q).item == &w[1]); b.l = 200; b.r = 300; const std::vector<press::Item> apart{a, b}; CHECK(press::named(apart, q).same == 2); }
     { std::string many; for (int i = 0; i < 260; ++i) many += (i ? "," : "") + ("\"도구 가" + std::to_string(i) + "\""); const Ran r = go(app(many), ask, {"201|안전"}); CHECK(r.pressed.empty() && has(r.sent.at(0), "200. ") && !has(r.sent[0], "201. ")); }
 }

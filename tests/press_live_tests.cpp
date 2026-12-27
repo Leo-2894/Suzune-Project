@@ -35,7 +35,7 @@ static press::Out go(presswin::Desk& desk, const std::string& text, const std::s
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0); if (argc < 2) return 2; tool = press::wide(argv[1]); folder = fs::temp_directory_path() / (L"suzune-press-" + std::to_wstring(GetCurrentProcessId())); fs::create_directories(folder);
     {
-        presswin::Desk desk(nullptr); CHECK(desk.ready()); { Board b("모르는 시험판", {"돋보기"}); press::Out o = go(desk, "모르는 시험판에서 돋보기 눌러 줘"); CHECK(!o.shown && b.pressed().empty()); }  // 정해 주지 않은 창은 다루지 않는다
+        presswin::Desk desk(nullptr); CHECK(desk.ready()); { Board b("모르는 시험판", {"돋보기"}); press::Out o = go(desk, "모르는 시험판에서 돋보기 눌러 줘"); CHECK(!o.shown && b.pressed().empty()); }  calls = 0;  // 정해 주지 않은 창은 다루지 않는다
         {   // 이름이 같은 단추 하나
             Board b("가나 시험판", {"돋보기", "연필", "Magnifier Tool", "보내기", "겹침", "겹침", "&Open...", "→", "예", "자동 저장"}, L"\"--text=내일은 물 주는 날\""); desk.testWindow = b.title;
             press::Out o = go(desk, "가나 시험판에서 돋보기 눌러 줘"); CHECK(o.pressed == "돋보기" && o.by == "코드" && o.asks.empty() && b.pressed() == "돋보기=1;" && calls == 0 && o.said.find("눌렀어") != std::string::npos);

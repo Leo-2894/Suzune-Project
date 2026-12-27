@@ -27,13 +27,16 @@ inline std::wstring plain(const std::string& name) {
 inline std::string lower(std::wstring w) { if (!w.empty()) CharLowerBuffW(w.data(), static_cast<DWORD>(w.size())); return utf8(w); }
 inline std::string fold(const std::string& name) { return lower(plain(name)); }
 // 견줄 꼴: 접근 키("파일(F)", "&File"), 단축키("저장 Ctrl+S"), 끝의 "..."와 빈칸을 뺀다
-inline std::string bare(const std::string& name) {
+inline std::string bare(const std::string& name, bool strip = true) {
     std::string s = fold(name); s.erase(std::remove(s.begin(), s.end(), '&'), s.end());
-    static const std::regex keys(" *(?:(?:ctrl|alt|shift|win) ?\\+ ?)+[^ ]+ *$"), access(" *\\( ?[a-z0-9] ?\\)"), dots("[ .:]+$");
-    s = std::regex_replace(std::regex_replace(std::regex_replace(s, keys, ""), access, ""), dots, "");
+    static const std::regex keys(" *(?:(?:ctrl|alt|shift|win) ?\\+ ?)+[^ ]+ *$"), access(" *\\( ?[a-z] ?\\)");
+    if (strip && s.size() <= 300) s = std::regex_replace(std::regex_replace(s, keys, ""), access, "");
+    while (!s.empty() && (s.back() == ' ' || s.back() == '.' || s.back() == ':')) s.pop_back();
     return pc::squash(s);
 }
-inline bool sameName(const std::string& a, const std::string& b) { const std::string x = bare(a); return !x.empty() && x == bare(b); }
+inline bool sameName(const std::string& a, const std::string& b) {  // 접근 키는 한쪽에만 있을 때 뺀다. "화면 (A)"와 "화면 (B)"는 다른 이름이다
+    const std::string x = bare(a, false), y = bare(b, false), p = bare(a), q = bare(b); return !p.empty() && !q.empty() && (x == y || (p == q && (x == p || y == q)));
+}
 
 // ---- 누르지 않는 것 ----
 inline std::vector<std::string> words(const std::wstring& w) {  // 영문 낱말. "SendButton", "send_all"도 나눈다
@@ -114,7 +117,7 @@ inline AppKind appKind(const std::string& name, const std::string& path) {
     const std::string all = n + "|" + pc::squash(p); const auto file1 = [&](std::initializer_list<const char*> ks) { return oneOf(file, ks); };
     if (file1({"suzune"}) || oneOf(n, {"suzune", "스즈네"})) return AppKind::Self;
     if (file1({"consent", "credentialuibroker", "logonui", "lockapp", "winlogon", "taskmgr", "regedit", "mmc"})) return AppKind::System;
-    if (hasOne(all, {"은행", "뱅크", "뱅킹", "증권", "토스", "보안", "백신", "암호관리", "비밀번호", "인증서", "지갑", "bank", "wallet", "paypal", "password", "keepass", "bitwarden", "1password", "lastpass", "dashlane", "enpass", "nordpass", "authenticator", "sechealth", "securityhealth", "windowssecurity", "windowsdefender", "antivirus", "v3lite", "ahnlab", "alyac", "알약", "avast", "kaspersky", "norton", "mcafee", "malwarebytes", "veracrypt", "銀行", "パスワード", "セキュリティ"}) || p.find("\\avg\\") != std::string::npos || pc::endsWith(n, "페이") || pc::endsWith(n, "카드")) return AppKind::Secret;
+    if (hasOne(all, {"은행", "뱅크", "뱅킹", "증권", "보안", "백신", "암호관리", "비밀번호", "인증서", "지갑", "bank", "wallet", "paypal", "password", "keepass", "bitwarden", "1password", "lastpass", "dashlane", "enpass", "nordpass", "authenticator", "sechealth", "securityhealth", "windowssecurity", "windowsdefender", "antivirus", "v3lite", "ahnlab", "alyac", "알약", "avast", "kaspersky", "norton", "mcafee", "malwarebytes", "veracrypt", "銀行", "パスワード", "セキュリティ"}) || p.find("\\avg\\") != std::string::npos || n == "토스" || pc::endsWith(n, "페이") || pc::endsWith(n, "카드")) return AppKind::Secret;
     if (hasOne(all, {"원격", "remotedesktop", "teamviewer", "anydesk", "rustdesk", "chromeremote", "parsec", "ultravnc", "tightvnc", "realvnc", "vncviewer", "quickassist", "リモート"}) || file1({"mstsc", "msrdc", "splashtop"})) return AppKind::Remote;
     if (hasOne(p, {"\\steamapps\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\battle.net\\", "\\gog galaxy\\", "\\nexon\\"}) || hasOne(n, {"게임", "ゲーム"}) || file1({"steam", "steamwebhelper", "epicgameslauncher", "riotclientservices", "battle.net"})) return AppKind::Game;
     if (file1({"chrome", "msedge", "firefox", "whale", "brave", "opera", "opera_gx", "vivaldi", "iexplore", "arc", "tor", "waterfox", "librewolf", "chromium", "duckduckgo", "zen"}) || hasOne(n, {"browser", "브라우저", "ブラウザ"})) return AppKind::Browser;
@@ -161,10 +164,11 @@ inline bool severalPresses(const std::string& s) {
     size_t n = 0; for (const std::string v : {"눌러", "누르고", "누른", "누르", "클릭"}) for (size_t p = 0; (p = s.find(v, p)) != std::string::npos; p += v.size()) if (v != "누르" || s.compare(p, std::string("누르고").size(), "누르고") != 0) ++n;
     static const std::regex times("(?:두|세|네|다섯|여러|몇) ?번(?!째)|[2-9] ?번 ?(?:만 ?)?(?:눌러|클릭)|번갈아|계속 ?(?:눌러|클릭)|(?:차례|순서)대로"); return n > 1 || std::regex_search(s, times);
 }
+inline int final(const std::string& s) { const std::wstring w = wide(s); return w.empty() || w.back() < 0xAC00 || w.back() > 0xD7A3 ? -1 : (w.back() - 0xAC00) % 28 != 0; }  // 받침: 1 있음, 0 없음, -1 한글이 아님
 inline std::vector<std::string> buttonNames(std::string s, Ask& a) {  // "돋보기를", "파일 메뉴 좀": 말한 그대로와, 조사와 "단추"를 뗀 것
     s = unquoted(s); std::vector<std::string> out; const auto add = [&] { if (!s.empty() && std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s); }; add();
     for (const char* t : {" 좀", " 한 번만", " 한번만", " 한 번", " 한번", " 하나만", " 하나"}) if (cut(s, t)) add();
-    for (const char* t : {"을", "를"}) if (cut(s, t)) { add(); break; }
+    if (const std::string at = s; (cut(s, "을") && final(s) != 0) || (s == at && cut(s, "를") && final(s) != 1)) add(); else s = at;  // "가을"의 "을"은 조사가 아니다
     s = unquoted(s);
     for (const char* t : {"이라는", "라는", "이라고 된", "라고 된", "이라고 쓰인", "라고 쓰인"}) for (const char* w : {" 단추", " 버튼", " 메뉴", " 탭"}) if (cut(s, std::string(t) + w)) { add(); break; }
     if (cut(s, " 탭")) a.tab = true; else if (cut(s, " 메뉴")) a.menu = true; else for (const char* t : {" 단추", " 버튼", "단추", "버튼", " 항목", " 확인란", " 체크박스", " 체크 박스", " 아이콘"}) if (cut(s, t)) break;
@@ -341,7 +345,7 @@ inline Out handle(Desk& desk, const Model& model, const Approve& approve, const 
     if (!item.enabled) return stop("꺼진 단추", shown + eun(item) + " 지금 꺼져 있어서 누를 수 없어.");
     if (!item.can) return stop("접근성 기능이 없음", shown + eun(item) + " 접근성 기능으로 누를 수 없어서 누르지 않았어.");
     if (a.want >= 0 && item.kind == Kind::Check && item.on == a.want) return stop("이미 그 상태", shown + eun(item) + " 이미 " + (a.want ? "켜져" : "꺼져") + " 있어서 누르지 않았어.");
-    if (byModel || app.partly) if (!ask(kAskPress, app.label + ": " + shown, {item.name})) return stop("승인하지 않음", "승인하지 않아서 누르지 않았어.");
+    if (byModel || understand || app.partly) if (!ask(kAskPress, app.label + ": " + shown, {item.name})) return stop("승인하지 않음", "승인하지 않아서 누르지 않았어.");
     // 누르기 직전에 다시 본다: 같은 창인가, 같은 단추가 그대로 하나인가, 그 사이 암호 칸이나 확인 창이 생기지 않았는가
     if (desk.locked()) return stop("화면이 잠김", "화면이 잠겨 있어서 누르지 않았어.");
     const Page now = desk.look(w, false);
