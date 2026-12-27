@@ -69,12 +69,48 @@ static void alarmNames() {
         CHECK(left("강아지 알림 지워 주세요", "고양이 밥 주기", {"고양이 밥 주기"}, dot) == 1, "다른 이름");
         CHECK(left("고양이 알림 지우지 마", "고양이 밥 주기", {"고양이 밥 주기"}, dot) == 1, "하지 말라는 말");
         CHECK(left("고양이 알림 지워 줘 아니다 됐어", "고양이 밥 주기", {"고양이 밥 주기"}, dot) == 1, "거둔 말");
+        CHECK(left("동생이 고양이 알림 지워 놔", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "남의 일");
+        CHECK(left("고양이 알림 지웠어", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "지난 일");
+        CHECK(left("고양이 알림 지워 달래", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "옮긴 말");
+        CHECK(left("고양이 알림 말고 약 알림 지워 줘", "고양이 밥 주기", {"고양이 밥 주기", "약 먹기"}, dot) == 2, "물리친 알림");
         CHECK(left("내일 고양이 알림 지워 줘", "고양이 밥 주기", {"고양이 밥 주기"}, dot) == 1, "날을 함께 말했다");
     }
 }
 
+// 남이 했거나 하는 일, 옮긴 말, 지난 일은 모델이 그 일을 골랐어도 묻는다. 같은 낱말로 분명히 시킨 말은 바로 한다. `.` 명령도 같다
+static void others() {
+    for (const bool dot : {false, true}) {
+        rows({
+            {"file.move", "영수증.pdf > 문서", "동생이 영수증.pdf 문서로 옮겨 놔", false}, {"file.move", "영수증.pdf > 문서", "민지가 영수증.pdf 문서로 이동해 줘", false}, {"file.copy", "영수증.pdf > 문서", "팀장님이 영수증.pdf 문서에 복사 부탁해", false}, {"file.mkdir", "문서 > 여행", "언니는 문서에 여행 폴더 만들어 둬", false},
+            {"file.move", "영수증.pdf > 문서", "엄마가 영수증.pdf 문서로 옮기래", false}, {"file.move", "영수증.pdf > 문서", "선배한테 영수증.pdf 문서로 옮기라고 해", false}, {"file.zip", "사진", "형이 사진 폴더 압축해 달래", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겼대", false},
+            {"file.move", "영수증.pdf > 문서", "영수증.pdf 어제 문서로 옮겼어", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮긴 거 기억해", false}, {"file.move", "영수증.pdf > 문서", "누나가 영수증.pdf 문서로 옮겨 놨대. 노래 틀어 줘", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf는 누나가 문서로 옮겨 놨으니까 계약서.pdf 문서로 옮겨 줘", false},
+            {"window.close", "메모장", "아빠가 메모장 닫아 놔", false},
+            {"remind.add", "+5 > 약 > x", "엄마가 5분 뒤에 약 알려 줘", false}, {"remind.add", "+5 > 약 > x", "엄마가 5분 뒤에 약 알려 달래", false}, {"remind.add", "+3 > 타이머 > x", "친구가 3분 타이머 맞춰 놨어", false},
+            // 다른 사람이 말에 나와도 시킨 것은 사용자다
+            {"file.move", "영수증.pdf > 문서", "동생이 보낸 영수증.pdf 문서로 옮겨 놔", true}, {"file.move", "영수증.pdf > 문서", "민지가 쓸 거라서 그런데 영수증.pdf 문서로 이동해 줘", true}, {"file.copy", "영수증.pdf > 문서", "팀장님이 필요하대 영수증.pdf 문서에 복사 부탁해", true}, {"file.mkdir", "문서 > 여행", "언니랑 갈 거니까 문서에 여행 폴더 만들어 줘", true},
+            {"file.move", "영수증.pdf > 문서", "엄마가 영수증.pdf 문서로 옮기래 옮겨 줘", true}, {"file.zip", "사진", "형이 달라고 해서 사진 폴더 압축해 줘", true}, {"file.move", "영수증.pdf > 문서", "어제 받은 영수증.pdf 문서로 옮겨 줘", true}, {"file.move", "계약서.pdf > 문서", "영수증.pdf는 누나가 문서로 옮겨 놨으니까 계약서.pdf 문서로 옮겨 줘", true},
+            {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서에다가 옮겨 줘", true}, {"file.move", "영수증.pdf > 문서", "네가 영수증.pdf 문서로 옮겨 줘", true}, {"file.move", "영수증.pdf > 문서", "용량이 부족하니까 영수증.pdf 문서로 옮겨 줘", true}, {"file.move", "휴가 계획.txt > 문서", "휴가 계획.txt 문서로 옮겨 줘", true}, {"file.move", "동생이 옮긴 것.txt > 문서", "동생이 옮긴 것.txt 문서로 옮겨 줘", true},
+            {"window.close", "메모장", "아빠가 쓰던 메모장 닫아 줘", true},
+            {"remind.add", "+5 > 약 > x", "엄마가 부탁했는데 5분 뒤에 약 알려 줘", true}, {"remind.add", "+5 > 약 먹기 > x", "약 먹으라고 5분 뒤에 알려 줘", true}, {"remind.add", "+3 > 타이머 > x", "3분 타이머 맞춰 줘", true}}, dot);
+    }
+    rows({{"search", "대전 맛집", "친구가 대전 맛집 찾아 달래", false}, {"search", "환율", "아빠가 환율 검색해 봤대", false}, {"search", "환율", "아빠가 궁금하대 환율 검색해 줘", true}, {"search", "대전 맛집", "친구가 온다는데 대전 맛집 몇 개만 골라 줄래", true}});
+}
+
+// 물리친 것("A 말고 B")을 모델이 고르면 묻고, 고른 것이 B면 바로 한다
+static void refused() {
+    for (const bool dot : {false, true}) rows({
+        {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 말고 바탕화면으로 옮겨 줘", false}, {"file.move", "영수증.pdf > 바탕화면", "영수증.pdf 문서로 말고 바탕화면으로 옮겨 줘", true}, {"file.move", "다운로드\\영수증.pdf > 문서", "다운로드에 있는 영수증.pdf 문서 대신 바탕화면으로 옮겨 줘", false}, {"file.move", "다운로드\\영수증.pdf > 바탕화면", "다운로드에 있는 영수증.pdf 문서 대신 바탕화면으로 옮겨 줘", true},
+        {"file.copy", "영수증.pdf > 문서 폴더", "영수증.pdf 문서가 아니라 바탕화면에 복사해 줘", false}, {"file.copy", "영수증.pdf > 바탕화면", "영수증.pdf 문서가 아니라 바탕화면에 복사해 줘", true}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 바탕화면으로 옮겨 줘 문서 말고", false},
+        {"file.move", "영수증.pdf > 문서", "영수증.pdf 말고 계약서.pdf 문서로 옮겨 줘", false}, {"file.move", "계약서.pdf > 문서", "영수증.pdf 말고 계약서.pdf 문서로 옮겨 줘", true}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 빼고 다 문서로 옮겨 줘", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf랑 메모.txt 말고 계약서.pdf 문서로 옮겨 줘", false},
+        {"file.move", "문서\\영수증.pdf > 바탕화면", "문서에 있는 거 말고 다운로드에 있는 영수증.pdf 바탕화면으로 옮겨 줘", false}, {"file.move", "다운로드\\영수증.pdf > 바탕화면", "문서에 있는 거 말고 다운로드에 있는 영수증.pdf 바탕화면으로 옮겨 줘", true},
+        {"file.rename", "영수증.pdf > 봄.pdf", "영수증.pdf 이름을 봄.pdf 말고 여름.pdf로 이름 바꿔 줘", false}, {"file.rename", "영수증.pdf > 여름.pdf", "영수증.pdf 이름을 봄.pdf 말고 여름.pdf로 이름 바꿔 줘", true}, {"file.copy", "영수증.pdf > 문서", "영수증.pdf 문서 말고도 바탕화면에도 복사해 줘", true},
+        {"window.close", "메모장", "메모장 말고 계산기 닫아 줘", false}, {"window.close", "계산기", "메모장 말고 계산기 닫아 줘", true},
+        {"remind.add", "+3 > 타이머 > x", "3분 말고 5분 재 줘", false}, {"remind.add", "+5 > 타이머 > x", "3분 말고 5분 재 줘", true}, {"remind.add", "+5 > 커피 > x", "커피 말고 계란 5분 뒤에 알려 줘", false}, {"remind.add", "+5 > 계란 > x", "커피 말고 계란 5분 뒤에 알려 줘", true}, {"remind.add", "+5 > 커피 말고 물 마시기 > x", "커피 말고 물 마시라고 5분 뒤에 알려 줘", true}}, dot);
+    rows({{"search", "대전 날씨", "대전 말고 부산 날씨 어때?", false}, {"search", "부산 날씨", "대전 말고 부산 날씨 어때?", true}});
+}
+
 int main() {
-    moves(); timers(); search(); alarmNames();
+    others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
