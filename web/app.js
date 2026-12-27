@@ -51,9 +51,14 @@ function sourceBlock(j) {
 function proactiveLines(j, who) {
   if (!j || !j.ok) return [];
   const out = j.missed ? [["result reminder", "알림", j.missed]] : [];  // 앱이 꺼져 있던 동안 지난 알림(Issue #131 §6)
-  for (const f of j.fired || []) out.push(["result reminder", f.wait ? "기다리기" : "알림", f.text]);  // 기다렸다가 이어서 하기(Issue #142 §4-1)
+  for (const f of j.fired || []) out.push(["result reminder", f.wait ? "기다리기" : f.watch ? "지켜보기" : "알림", f.text]);  // 기다렸다가 이어서 하기(Issue #142 §4-1)
   if (j.talk && j.talk.reply) out.push(["assistant", who, j.talk.reply, j.talk.scene]);
   return out;
+}
+// 지켜보기(Issue #159)의 설정 화면 안내 한 줄. 읽지 못하는 값은 살피지 않는다고 적는다
+function watchNote(w) {
+  if (!w || !w.on) return "";
+  return w.pc && (w.unread || []).length ? "읽지 못해서 살피지 않는 것: " + w.unread.join(", ") : "";
 }
 // PC 끄기·절전 전 60초 세기(Issue #142 §4-1)의 한 줄. 세는 중이 아니면 빈 글
 function powerText(p) { return p && p.left > 0 ? p.left + "초 뒤 PC를 " + (p.off ? "끌게." : "절전 모드로 할게.") + " 멈추려면 취소를 눌러." : ""; }
@@ -123,7 +128,7 @@ function voicePlayer(make, wakeMs = 250) {
   };
   return { open, hush, close, play };
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -1113,6 +1118,7 @@ typeof document !== "undefined" && (() => {
     talkStatus.hidden = !n && !j.on && !j.problem;  // 투명 모드에서도 보인다. 스크린 리더는 바뀔 때 읽는다
     talkStatus.textContent = [j.on ? "말 걸기 켜짐" : "", j.problem ? "알림 파일 오류" : n ? "알림 " + n + "개" : ""].filter(Boolean).join(" · ");
     talkStatus.title = j.problem || (j.reminders || []).map((r) => r.at + " " + r.text).join("\n");
+    $("watch-status").hidden = !(j.watch && j.watch.on);  // 켜져 있는 동안 늘 보인다(투명 모드 포함)
     if (talkDialog.open) fillTalk(j);
   }
   async function talkPost(body) {
@@ -1138,6 +1144,8 @@ typeof document !== "undefined" && (() => {
     if (!talkDialog.contains(document.activeElement) || document.activeElement.tagName === "BUTTON") {
       $("talk-on").checked = j.on; $("talk-minutes").value = j.minutes; $("talk-cap").value = j.cap; $("talk-quiet-from").value = j.quietFrom; $("talk-quiet-to").value = j.quietTo;
     }
+    $("watch-box").hidden = !j.watch;
+    if (j.watch) { $("watch-on").checked = j.watch.on; $("watch-pc").checked = j.watch.pc; $("watch-chat").checked = j.watch.chat; $("watch-pc").disabled = $("watch-chat").disabled = !j.watch.on; $("watch-unread").textContent = watchNote(j.watch); $("watch-unread").hidden = !watchNote(j.watch); }
     const list = $("talk-reminders"); list.textContent = "";
     for (const r of j.reminders || []) {
       const li = document.createElement("li"), b = document.createElement("button");
@@ -1157,6 +1165,11 @@ typeof document !== "undefined" && (() => {
   }
   $("talk-button").addEventListener("click", openTalk);
   talkStatus.addEventListener("click", openTalk);
+  $("watch-status").addEventListener("click", openTalk);
+  for (const [id, part] of [["watch-on", ""], ["watch-pc", "pc "], ["watch-chat", "chat "]]) $(id).addEventListener("change", async (e) => {  // 지켜보기는 누르면 바로 바뀐다
+    const j = await talkPost("watch " + part + (e.target.checked ? "on" : "off"));
+    if (j && j.ok) $("talk-note").textContent = j.say || ""; else if (talkState) fillTalk(talkState);
+  });
   $("talk-save").addEventListener("click", async () => {
     const sets = ["talk " + ($("talk-on").checked ? "on" : "off"), "minutes " + $("talk-minutes").value.trim(), "cap " + $("talk-cap").value.trim(),
                   "quiet " + $("talk-quiet-from").value.trim() + "-" + $("talk-quiet-to").value.trim()];

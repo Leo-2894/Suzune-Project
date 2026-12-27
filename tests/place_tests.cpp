@@ -754,6 +754,15 @@ static void plain() {
         for (const char* in : {"쿠팡에서 레플리카 파는 곳 찾아 줘", "쿠팡에서 레플리카 사이트 검색해 줘", "쿠팡이랑 레플리카 사이트 찾아 줘", "쿠팡에서 레플리카 검색하지 마", "네이버 지도에서 레플리카 검색해 줘"}) { p.ask(in, "open.search", "쿠팡 > 레플리카"); CHECK(p.desk->opened.empty()); r = p.ask(in, "open.url", "https://www.coupang.com/np/search?q=레플리카"); CHECK(p.desk->opened.empty() && r.taskJson.empty()); }
         r = p.ask("가나산 검색해 줘", "open.search", "구글 > 바카라"); CHECK(p.desk->opened.empty() && r.taskJson.empty());
     }
+    {   // 규칙이 모르는 말이어도 대화 모델이 사이트 자리에 `막을 곳`을 적으면 열지 않는다(#164 §2 다). 대화 호출은 그대로 1회다. 여기의 말은 규칙에 없는 지어낸 말이다
+        for (const char* in : {"가나산 검색해 줘", "구글에서 가나산 검색해 줘", "가나산 이미지 검색해 줘", "가나산 알아봐 줘"}) for (const char* words : {"막을 곳 > 가나산", "막을곳>가나산"}) {
+            Chat p; const ChatResult r = p.ask(in, "open.search", words);
+            CHECK(p.desk->opened.empty() && p.searches == 0 && r.taskJson.empty() && has(r.text, "가지 않아서") && p.model.chats == 1);
+        }
+        Chat p; p.ask("쿠팡에서 가나산 검색해 줘", "open.search", "막을 곳 > 가나산"); CHECK(p.last() == fill(*choose(*siteNamed("쿠팡"), cut("가나산")), "가나산"));  // 말한 사이트 안의 검색은 `.` 명령처럼 앱의 규칙만 본다(7909931001)
+        Chat q; q.model.after = "open.search 막을 곳 > 가나산"; const ChatResult r = q.ask("가나산 알아봐 줘", "search", "가나산"); CHECK(q.desk->opened.empty() && r.taskJson.empty());  // 자료가 든 답에서도 묻지 않고 거절한다
+        CHECK(has(pc::instruction(Desk()), "막을 곳 > 찾을 말"));
+    }
     {   // 가지 않는 종류의 말이 든 아는 사이트 안의 검색(7909931001): `.`이 있을 때와 없을 때가 같다. 여는 쪽도 막는 쪽도
         for (const char* w : {"레플리카", "랜섬웨어", "비트토렌트", "바카라", "해적판 만화"}) for (const char* name : {"쿠팡", "네이버", "위키백과", "뽐뿌", "SBS 뉴스"}) {
             const std::string s = name, word = w, url = fill(*choose(*siteNamed(s), cut(word)), word);

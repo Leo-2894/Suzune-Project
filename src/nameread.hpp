@@ -229,7 +229,7 @@ inline std::string replace(const std::string& japanese, const Name& n) {
         if (w == U"雨音") return ends(from, {U"当たる", U"激しい", U"外の", U"今夜の"}) || starts(to, {U"がうるさ", U"がすご"});
         if (w == U"日向") return ends(from, {U"縁側の", U"庭の", U"窓際の"}) || (starts(to, {U"で", U"に"}) && clause(to + 1, {U"寝", U"丸", U"干", U"乾", U"置"})) || starts(to, {U"ぼっこ", U"に出", U"を歩", U"はぽかぽか", U"は暖", U"はあったか", U"は暑"});
         if (w == U"千里") return ends(from, {U"悪事"}) || starts(to, {U"の道", U"の馬", U"を走", U"を駆", U"も離", U"眼"});
-        if (w == U"千秋") return ends(from, {U"一日"}) || starts(to, {U"楽"});
+        if (w == U"千秋") return ends(from, {U"一日", U"一日が", U"一日は", U"一日も", U"一日の", U"一日を", U"一日に", U"一日で", U"一日と", U"一日、"}) || starts(to, {U"楽"});
         return false;
     };
     const auto single = [&](size_t to, char32_t c) {  // 한 글자 이름 뒤에 올 수 있는 말인가. 활용 어미나 부사의 끝이면 아니다

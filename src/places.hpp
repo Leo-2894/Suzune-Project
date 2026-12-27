@@ -705,6 +705,11 @@ inline Screen screen(const std::string& name, const std::string& words, const st
     r.q.word = word;
     // 부탁한 문장: 앞의 다른 일을 하지 말라고 한 문장은 뺀다. 찾을 말 속의 "취소"나 "안"은 부정이 아니다
     std::vector<std::string> names = {word}; bool asked = false;
+    if (norm(said) == norm(pc::kNoGo)) {  // 모델이 가지 않는 종류라고 봤다(#164 §2 다). 말한 목록 사이트 안의 검색만 `.` 명령처럼 앱의 규칙대로 본다(7909931001). 거절한 화면은 row 를 비워 다시 묻지 않게 한다
+        r = screen(pc::kOpenSearch, word, input);
+        if (!r.row || r.site.name == kGoogle || (r.kind != Screen::Open && r.kind != Screen::Ask)) { r.kind = Screen::Never; r.row = nullptr; }
+        return r;
+    }
     { std::vector<std::string> gone; const std::string kept = withoutLeft(input, gone); const auto x = siteNamed(said); if (!x || std::find(gone.begin(), gone.end(), x->name) == gone.end() || norm(kept).find(norm(said)) != std::string::npos) names.push_back(said); }  // 모델이 빼라고 한 사이트를 적었으면 이 제안의 이름이 아니다
     std::string before, rest = pc::afterNo(input, before, [&](const std::string& s) {
         pc::Heard heard; const bool no = dropsSearch(s, names, &heard);

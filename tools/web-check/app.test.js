@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, readLive, foldText, sourceBlock, proactiveLines, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
+const { chatLines, readLive, foldText, sourceBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -44,6 +44,26 @@ test("알림과 먼저 말 걸기는 대화 기록의 줄로 그린다(Issue #12
   assert.strictEqual(powerText({ id: 1, off: false, left: 5 }), "5초 뒤 PC를 절전 모드로 할게. 멈추려면 취소를 눌러.");
   assert.strictEqual(powerText(undefined), "");
   assert.deepStrictEqual(proactiveLines({ ok: true, talk: { reply: "" } }, "스즈"), []);
+});
+
+test("지켜보기의 말은 따로 이름 붙여 그리고, 읽지 못하는 값은 살피지 않는다고 적는다(#159)", () => {
+  assert.deepStrictEqual(proactiveLines({ ok: true, fired: [{ id: 0, watch: true, text: "D 드라이브가 8GB밖에 안 남았어.", voice: false }] }, "스즈"), [["result reminder", "지켜보기", "D 드라이브가 8GB밖에 안 남았어."]]);
+  assert.strictEqual(watchNote({ on: true, pc: true, chat: true, unread: ["메모리", "그래픽카드 온도(센서 없음)"] }), "읽지 못해서 살피지 않는 것: 메모리, 그래픽카드 온도(센서 없음)");
+  for (const w of [undefined, { on: false, pc: true, unread: ["메모리"] }, { on: true, pc: false, unread: ["메모리"] }, { on: true, pc: true, unread: [] }]) assert.strictEqual(watchNote(w), "");
+});
+
+test("지켜보기는 설정 화면에서 바로 켜고 끄고, 켜져 있는 동안 창에 표시가 있다(#159)", async () => {
+  const w = { on: false, pc: true, chat: true, unread: [] }, posts = [];
+  const p = page(async (url, body) => {
+    if (url === "/api/status") return { ok: true, mode: "live", model: "m", requests: 0 };
+    if (url !== "/api/proactive") return null;
+    posts.push(body); if (body.startsWith("watch ")) { const [, a, b] = body.split(" "); if (b) w[a] = b === "on"; else w.on = a === "on"; return { ok: true, say: "바꿨어", watch: w, reminders: [] }; }
+    return { ok: true, watch: w, reminders: [] };
+  });
+  await rest(20); p.part("watch-on").checked = true; p.part("watch-on").fire("change", { target: p.part("watch-on") }); await rest(20);
+  assert.ok(posts.includes("watch on")); assert.strictEqual(p.part("watch-status").hidden, false); assert.strictEqual(p.part("talk-note").textContent, "바꿨어");
+  p.part("watch-chat").checked = false; p.part("watch-chat").fire("change", { target: p.part("watch-chat") }); await rest(20); assert.ok(posts.includes("watch chat off"));
+  p.part("watch-on").checked = false; p.part("watch-on").fire("change", { target: p.part("watch-on") }); await rest(20); assert.strictEqual(p.part("watch-status").hidden, true);
 });
 
 test("할 일에는 상태에 맞는 단추만 보인다(Issue #139 §4-3)", () => {

@@ -16,8 +16,15 @@ namespace smtc {
 
 using namespace winrt::Windows::Media::Control;
 
+// 재생 세션 관리자를 청한다. 이 파일의 일은 모두 여기서 시작한다.
+// C++/WinRT 는 만든 객체를 기억해 두는데, COM 을 쓰는 스레드가 모두 끝나면 Windows 가 그 DLL 을 내려서 다음 호출이 없어진 주소를 부른다(Issue #164 결정 8087371397).
+// 그래서 앱이 끝날 때까지 COM(MTA)을 한 번 켜 둔다. 창이 없는 실행에서는 그것을 켜 두는 다른 스레드가 없다
+static auto manager() {
+    static const HRESULT kept = [] { CO_MTA_USAGE_COOKIE c{}; return CoIncrementMTAUsage(&c); }(); (void)kept;
+    return GlobalSystemMediaTransportControlsSessionManager::RequestAsync();
+}
 static GlobalSystemMediaTransportControlsSession current() {
-    const auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+    const auto mgr = manager().get();
     return mgr ? mgr.GetCurrentSession() : nullptr;
 }
 
@@ -44,7 +51,7 @@ bool send(int which) {  // 0 재생/멈춤, 1 다음, 2 이전
 bool sessions(std::vector<Session>& out) {
     out.clear();
     try {
-        const auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        const auto mgr = manager().get();
         if (!mgr) return false;
         for (const auto& s : mgr.GetSessions()) {
             Session x; x.app = winrt::to_string(s.SourceAppUserModelId());
@@ -60,7 +67,7 @@ bool sessions(std::vector<Session>& out) {
 
 bool pause(const std::string& app, const std::string& title) {
     try {
-        const auto mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        const auto mgr = manager().get();
         if (mgr) for (const auto& s : mgr.GetSessions()) {
             if (winrt::to_string(s.SourceAppUserModelId()) != app) continue;
             const auto p = s.TryGetMediaPropertiesAsync().get();
@@ -81,7 +88,7 @@ template <class Op> static auto soon(const Op& op) {
 bool players(std::vector<Player>& out) {
     out.clear();
     try {
-        const auto mgr = soon(GlobalSystemMediaTransportControlsSessionManager::RequestAsync());
+        const auto mgr = soon(manager());
         if (!mgr) return false;
         const auto cur = mgr.GetCurrentSession(); std::string app, title;
         if (cur) try { app = winrt::to_string(cur.SourceAppUserModelId()); if (const auto p = soon(cur.TryGetMediaPropertiesAsync())) title = winrt::to_string(p.Title()); } catch (...) {}
@@ -105,7 +112,7 @@ bool players(std::vector<Player>& out) {
 
 bool act(const Player& who, int nth, Do what, double to) {
     try {
-        const auto mgr = soon(GlobalSystemMediaTransportControlsSessionManager::RequestAsync());
+        const auto mgr = soon(manager());
         if (mgr) for (const auto& s : mgr.GetSessions()) {
             if (winrt::to_string(s.SourceAppUserModelId()) != who.app) continue;
             const auto p = soon(s.TryGetMediaPropertiesAsync());

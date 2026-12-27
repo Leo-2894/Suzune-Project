@@ -36,7 +36,7 @@
 - 처음 구성할 때 인터넷(WebView2 SDK를 nuget.org에서 받아 SHA-256을 확인한다). 앱 실행에는 WebView2 런타임.
 - 도구 검사(`tools/**/*.test.js`, `check-links.js`)에는 Node.js. git이 없으면 빌드 SHA가 `unknown`이 될 뿐이다.
 - **빌드는 `build.cmd`로 한다.** 컴파일러의 `/showIncludes` 줄은 콘솔 코드 페이지로 나오고 Ninja는 바이트로 비교해서, 구성과 빌드의 코드 페이지가 다르면 오류 없이 헤더 의존성이 비고 증분 빌드가 헤더 변경을 놓친다. `build.cmd`는 둘을 UTF-8(65001)로 고정하고, `header_deps` 검사는 의존성이 비면 실패한다. 직접 명령을 쓸 때는 `chcp 65001`을 먼저 실행한다.
-- 실제 창을 만드는 검사(`fm_window_tests`, `zorder_tests`, `fm_overlay_tests`, `overlay_window_tests`)는 `window` 라벨이다. 창 없이 돌리려면 `ctest --test-dir build -LE window`이고, 이때 이 넷은 **돌리지 않은 것**으로 적는다.
+- 실제 창을 만드는 검사(`flash_live_tests`, `watchwin_live_tests`, `fm_window_tests`, `zorder_tests`, `fm_overlay_tests`, `overlay_window_tests`)는 `window` 라벨이다. 창 없이 돌리려면 `ctest --test-dir build -LE window`이고, 이때 이들은 **돌리지 않은 것**으로 적는다.
 - **GitHub Actions** (`.github/workflows/windows-build.yml`, `windows-2022`): `develop` 대상 PR이 코드 경로를 바꿀 때와 수동 실행에서 새로 받아 `build.cmd -LE window` 뒤 `window` 라벨 시험을 따로 돌린다. 권한은 읽기만, 키·실호출 없음, 제한 25분. 공개 저장소라 표준 실행기의 실행 시간은 무료 분량에서 빠지지 않는다. 대신 실행 로그와 올린 파일을 누구나 볼 수 있으므로 키, 개인 정보, 대화 원문이 나오지 않게 한다.
 - 내장 설치 프로그램과 Kokoro 음성 런타임은 이 검사 범위 밖이다.
 
@@ -94,7 +94,7 @@ Ollama Cloud 연결의 근거와 미검증 항목은 [Ollama Cloud 연결](ollam
 
 ### 앱 명령과 /debug 파일 운영 (Issue #29)
 
-- 명령은 `/`로 시작하는 입력(앞이 공백이면 대화)이며 모델을 호출하지 않고 대화 맥락과 `/debug` 대화 기록에도 들어가지 않는다. 예외는 `/search`·`/검색`이다: 웹 검색 1회와 그 결과로 답하기 1회를 부르고, 답은 웹 자료 표시와 함께 맥락에 남는다([PC 작업과 승인](pc-control.md)의 웹 검색). 지금 쓸 수 있는 명령은 `/help`·`/도움`, `/cm`, `/n`·`/normal`·`/노말`, `/reset`·`/초기화`(확인 뒤 지움), `/mem`·`/기억`([대화 기억](memory.md)), `/debug`, `/2dOn·Off`, `/fm`([투명 모드](fm-mode.md)), `/search`·`/검색`, `/mic`·`/말하기`([음성 입력](voice-input.md), 그 자체는 모델을 부르지 않고 화면이 듣기를 시작한다)이다. `/test`, `/3dOn·Off·m`, `/mro`·`/mrx`는 안내만 하는 준비 중 명령이다. 목록은 `/cm`으로 본다(등록표 `src/commands.hpp`).
+- 명령은 `/`로 시작하는 입력(앞이 공백이면 대화)이며 모델을 호출하지 않고 대화 맥락과 `/debug` 대화 기록에도 들어가지 않는다. 예외는 `/search`·`/검색`이다: 웹 검색 1회와 그 결과로 답하기 1회를 부르고, 답은 웹 자료 표시와 함께 맥락에 남는다([PC 작업과 승인](pc-control.md)의 웹 검색). 지금 쓸 수 있는 명령은 `/help`·`/도움`, `/cm`, `/n`·`/normal`·`/노말`, `/reset`·`/초기화`(확인 뒤 지움), `/mem`·`/기억`([대화 기억](memory.md)), `/debug`, `/2dOn·Off`, `/fm`([투명 모드](fm-mode.md)), `/search`·`/검색`, `/mic`·`/말하기`([음성 입력](voice-input.md), 그 자체는 모델을 부르지 않고 화면이 듣기를 시작한다), `/mro`([지켜보기](pc-control.md#지켜보기issue-159))이다. `/test`, `/3dOn·Off·m`, `/mrx`는 안내만 하는 준비 중 명령이다. 목록은 `/cm`으로 본다(등록표 `src/commands.hpp`).
 - `/debug`는 `debug-<날짜-시각>-<순번>.md`를 만든다. 저장 위치는 기본이 실행 파일 폴더의 상위 폴더 아래 `debug\`(빌드가 `<저장소>\build\`에 있으면 저장소 루트의 `debug\`)이고 `--debug-dir=경로`로 바꾼다. 이미 있는 파일은 덮어쓰지 않는다. 대화 기록은 최근 100턴만 유지하고(메모리·파일 크기 상한), 넘어서 버린 턴 수는 파일에 `앞선 k턴 생략`으로 남는다. `debug/`는 `.gitignore`에 있어 git에 올라가지 않는다. 저장 실패는 `저장 실패(폴더)`, `(파일)`, `(쓰기)`, `(이름)`으로 구분된다.
 - **파일에는 대화 원문이 들어 있다(규칙 9).** GitHub(PR 본문·댓글·문서·로그)에 올리지 않는다. 마더와 B는 로컬에서 파일을 읽기만 하고, GitHub 기록에는 요약(어느 턴에서 어떤 오류·`done_reason`이 나왔는지)만 남긴다. 증거로 남길 파일이 필요하면 가짜 대화(`--mock`)로 만든 것만 쓴다. 파일에 키·토큰·`Authorization` 헤더·환경 변수 값은 쓰이지 않는다(자동 검사).
 - 사용자 확인(CMD-10, 그리고 PR #30에서 규칙 11로 미룬 화면 항목 UI-02·03·07): 모두 실제 호출 없이 `--mock`, `--mock-fail`로 한다.

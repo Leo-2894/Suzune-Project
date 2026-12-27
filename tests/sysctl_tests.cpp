@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <thread>
 #include "../src/sysctl.hpp"
 #include "../src/syswin.hpp"
 
@@ -180,6 +181,12 @@ int main(int argc, char** argv) {
         dev->bat = {true, false, false, 52}; CHECK(talk(pc::Action::SysBattery, "") == "지금 배터리는 52%야. 전원에는 연결돼 있지 않아.");
         CHECK(talk(pc::Action::SysDisk, "") == "C 드라이브는 120.0GB 남았어. 전체는 476.0GB야.");
         dev->stuck = true; CHECK(talk(pc::Action::VolumeSet, "10").empty() && talk(pc::Action::MediaNext, "").empty());  // 확인하지 못했으면 말할 성공이 없다
+    }
+    {   // 재생 목록을 한 번 읽으면 COM 이 켜진 채로 남는다(Issue #164 결정 8087371397). 꺼지면 창 없이 켠 앱이 쉬었다 다시 읽을 때 죽는다. 읽기만 하고 재생은 바꾸지 않는다
+        syswin::WinDevices().media();
+        HRESULT hr = E_FAIL; APTTYPE type{}; APTTYPEQUALIFIER how{};
+        std::thread([&] { hr = CoGetApartmentType(&type, &how); }).join();
+        CHECK(SUCCEEDED(hr) && type == APTTYPE_MTA);
     }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("sysctl_tests ok\n");
