@@ -10,6 +10,23 @@ inline bool linkError(const std::string& t) {
     return false;
 }
 
+// 언제까지 볼지(댓글 8116793029). 시각은 마지막 말을 보낸 뒤의 밀리초다. 앱이 멈추면 15초를 더 보고, 조건에 맞으면 3초 뒤 한 번 더 읽어 그대로일 때 끝낸다. 하지 말아야 할 말은 늘 15초를 본다
+class Watch {
+public:
+    Watch(bool work, long long limit) : work_(work), limit_(limit) {}
+    bool done(long long now, bool pending, bool matched) {
+        if (now >= limit_) return true;
+        if (pending) { since_ = ok_ = -1; return false; }
+        if (since_ < 0) since_ = now;
+        if (now - since_ >= 15000) return true;
+        if (!work_ || !matched) { ok_ = -1; return false; }
+        if (ok_ < 0) ok_ = now;
+        return now - ok_ >= 3000;
+    }
+private:
+    bool work_; long long limit_, since_ = -1, ok_ = -1;
+};
+
 struct Limits {
     static constexpr long kPerAsk = 5;  // 부탁 하나가 쓸 수 있는 호출. 이만큼 남지 않으면 새 부탁을 시작하지 않는다
     long budget = 0;

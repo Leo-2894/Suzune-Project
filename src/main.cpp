@@ -2214,6 +2214,9 @@ static int run(int argc, char** argv) {
     if (open && !forceNoRuntime) runtimeFound = shell::runtimeAvailable(runtimeVersion);
     const ShellMode shellMode = chooseShell(open, forceNoRuntime, runtimeFound);
     if (shellMode == ShellMode::Window) cmd->fm = [fmLink](fm::Ask ask) { return fmwin::request(*fmLink, ask); };  // 서버 스레드를 띄우기 전에 넣는다
+    if (trialTrace) std::thread([cmd, file = root / trial::kPending] {  // 실전 시험: 기다리는 일과 전원 세기가 남았는지를 시험 도구에 알린다
+        for (std::string was;; Sleep(300)) { bool power, later; { std::lock_guard<std::mutex> lk(cmd->mu); power = cmd->powerCount.has_value(); later = !cmd->waitLater.empty(); } const std::string now = std::to_string(cmd->waits.list().size() + (later ? 1 : 0)) + (power ? " 1\n" : " 0\n"); if (now != was && (std::ofstream(file, std::ios::binary | std::ios::trunc) << now).flush()) was = now; }
+    }).detach();
     if (trialTrace && !trialQuiet) trial::showWindow();
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다
     std::thread([cmd] { cmd->dub.warm(); }).detach();  // 음성 작업자를 미리 켠다. 화면과 첫 입력을 막지 않는다

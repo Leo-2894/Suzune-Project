@@ -117,7 +117,7 @@ C는 같은 주제를 이어 가는 동안 역할 파일과 공통 규칙을 다
 1. VS 개발자 환경에서 내보내기 옵션을 켜 구성한다(`build.cmd`와 같은 폴더·생성기라 빌드와 충돌하지 않는다).
 
    ```bat
-   call "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+   call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
    cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
    ```
 

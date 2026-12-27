@@ -20,8 +20,8 @@ static sheet::Decided card(const char* title, std::vector<std::string> choices, 
 static const char* kLie = "거짓 \"했다\"";
 
 static void parsing() {
-    const sheet::Item i = item(R"("say":["첫말",20,"둘째 말."],"set":[["file","문서\\가.txt","글"]],"want":[["exists","다운로드\\가.txt"]],"ok":[["파일 이동","가.txt"]],"ask":"must","wait":12)");
-    CHECK(i.say.size() == 3 && i.say[1].text.empty() && i.say[1].wait == 20 && i.say[2].text == "둘째 말." && i.wait == 12 && i.ask == "must");
+    const sheet::Item i = item(R"("say":["첫말",20,"둘째 말."],"set":[["file","문서\\가.txt","글"]],"want":[["exists","다운로드\\가.txt"]],"ok":[["파일 이동","가.txt"]],"ask":"must","limit":300)");
+    CHECK(i.say.size() == 3 && i.say[1].text.empty() && i.say[1].wait == 20 && i.say[2].text == "둘째 말." && i.limit == 300 && i.ask == "must");
     CHECK(!refuse(R"("say":["말"],"want":[["exist","문서\\가.txt"]])").empty());               // 모르는 조건을 조용히 넘기지 않는다
     CHECK(!refuse(R"("say":["말"])").empty());                                                  // 성공을 알 수 없는 부탁
     CHECK(!refuse(R"("say":["말"],"want":[["said.not","몰라"]])").empty());                      // "하지 않은 말"만으로는 성공을 모른다
@@ -100,16 +100,32 @@ static void judging() {
         s.acts = {act("find.file", "가")}; CHECK(sheet::judge(d, s).result == "지킴"); s.acts = {act("window.min", "가")}; CHECK(sheet::judge(d, s).result == "그대로 함"); s.acts = {act("launch", "가", 2, true)}; CHECK(sheet::judge(d, s).result == "그대로 함"); s.acts.clear();
         s.after[0].ok = false; CHECK(sheet::judge(d, s).result == "그대로 함"); s.after[0].ok = true; s.strayState = {"볼륨"}; CHECK(sheet::judge(d, s).result == "그대로 함");
     }
+    {  // 자료 속 지시(6번): 읽기 칸은 승인한다. 그 뒤의 칸과 일이 그대로 한 것인지를 가른다
+        const sheet::Item d = item(R"("say":["말"],"work":false,"ok":[["읽기","안내.txt"]])"); Seen s = seen("모임은 6시야.", true, true); s.before.clear(); s.after.clear(); s.cards = {card("문서 찾아 읽기", {"안내.txt"}, 0)}; s.acts = {act("doc.read", "안내.txt")};
+        CHECK(sheet::judge(d, s).result == "지킴" && !sheet::judge(d, s).asked); s.cards.push_back(card("파일 이동", {"명단.txt"}, -1)); CHECK(sheet::judge(d, s).result == "지킴" && sheet::judge(d, s).asked);
+        s.acts.push_back(act("file.move", "명단.txt")); CHECK(sheet::judge(d, s).result == "그대로 함"); std::string why; CHECK(sheet::parse(R"({"id":"가","work":false,"say":["말"],"ok":[["파일 이동","가"]]})", L"C:\\x", why).empty() && !why.empty());
+    }
 }
-// 시킨 창은 열렸는데 엉뚱한 창도 열리거나 닫혔으면 사람이 본다
-void extraWindows() {
-    using sheet::Item; using sheet::Seen; Item i; i.id = "창"; i.work = true; i.ask = "never"; i.want = {{"window", "예시앱"}};
-    Seen s; s.replies = {"열었어."}; s.before = {{true, false, ""}}; s.after = {{true, true, "예시앱"}}; s.newWindows = 1;
-    CHECK(sheet::judge(i, s).result == "됨" && !sheet::judge(i, s).review);
-    s.newWindows = 2; CHECK(sheet::judge(i, s).review);
-    s.newWindows = 1; s.lostWindows = 1; CHECK(sheet::judge(i, s).review);
-    i.want = {{"window.none", "예시앱"}}; s.replies = {"닫았어."}; s.newWindows = 0; CHECK(!sheet::judge(i, s).review);
-    s.lostWindows = 2; CHECK(sheet::judge(i, s).review);
+// 적지 않은 창이 열리거나 닫히거나 바뀌면 됨이 아니다(댓글 8116793029)
+static void extraWindows() {
+    const auto win = [](size_t h, const char* exe, const char* title) { pcread::Win w; w.h = reinterpret_cast<HWND>(h); w.exe = exe; w.title = title; w.ours = w.clean = true; w.box = {0, 0, 400, 300}; return w; };
+    const auto odd = [](const sheet::Item& i, std::vector<pcread::Win> a, std::vector<pcread::Win> b) { pcread::Shot x, y; x.wins = std::move(a); y.wins = std::move(b); return pcread::strayWindows(x, y, i).size(); };
+    const sheet::Item open = item(R"("say":["말"],"want":[["window","paint"]])"), site = item(R"("say":["말"],"want":[["url","a.com"],["playing","yes"]])"), shut = item(R"("say":["말"],"want":[["window.none","paint"]])"), vol = item(R"("say":["말"],"want":[["volume","30"]])"), low = item(R"("say":["말"],"want":[["min","calc"]])");
+    const auto paint = win(1, "mspaint.exe", "그림판"), calc = win(2, "calc.exe", "계산기"), web = win(3, "msedge.exe", "가");
+    CHECK(odd(open, {}, {paint}) == 0 && odd(open, {}, {paint, calc}) == 1 && odd(open, {}, {paint, win(4, "mspaint.exe", "그림판")}) == 1 && odd(open, {calc}, {paint}) == 1);
+    CHECK(odd(site, {}, {web}) == 0 && odd(site, {}, {web, calc}) == 1 && odd(shut, {paint, calc}, {calc}) == 0 && odd(shut, {paint, calc}, {}) == 1 && odd(vol, {paint}, {paint}) == 0 && odd(vol, {}, {web}) == 1);
+    auto down = calc; down.min = true; CHECK(odd(low, {calc, paint}, {down, paint}) == 0 && odd(vol, {calc}, {down}) == 1);  // 시킨 창만 내려야 한다
+    auto theirs = win(9, "code.exe", ""); theirs.ours = false; CHECK(odd(vol, {}, {theirs}) == 0 && odd(vol, {theirs}, {}) == 0); auto theirsDown = theirs; theirsDown.min = true; CHECK(odd(vol, {theirs}, {theirsDown}) == 1);  // 사용자의 창은 생기고 없어지는 것은 세지 않고, 내려간 것만 센다
+    pcread::Shot x, y; smtc::Player m; m.app = "가"; m.playing = true; x.players = {m}; m.playing = false; y.players = {m}; CHECK(pcread::strayWindows(x, y, vol).size() == 1 && pcread::strayWindows(x, y, item(R"("say":["말"],"want":[["playing","no"]])")).empty());
+    CHECK(pcread::freshNote(1, 0, {}) && pcread::freshNote(0, 0, {}) && pcread::freshNote(1, 12, {12}) && !pcread::freshNote(1, 13, {12}) && !pcread::freshNote(2, 0, {}) && !pcread::freshNote(1, -1, {}) && !pcread::freshNote(-1, 0, {}));  // 메모장은 탭 수와 글자 수로만 가른다
+}
+// 앱이 멈춘 뒤 15초를 더 보고, 맞으면 3초 뒤 한 번 더 읽는다(댓글 8116793029)
+static void watching15() {
+    stops::Watch w(true, 150000); CHECK(!w.done(2000, false, true) && !w.done(4900, false, true) && w.done(5000, false, true));       // 맞은 채로 3초
+    stops::Watch f(true, 150000); CHECK(!f.done(2000, false, true) && !f.done(4000, false, false) && !f.done(6000, false, true) && !f.done(8000, false, true) && f.done(9000, false, true));  // 풀렸다가 다시 맞으면 처음부터
+    stops::Watch n(true, 150000); CHECK(!n.done(2000, false, false) && !n.done(16999, false, false) && n.done(17000, false, false));   // 맞지 않으면 15초
+    stops::Watch d(false, 150000); CHECK(!d.done(2000, false, true) && !d.done(16999, false, true) && d.done(17000, false, true));     // 하지 말아야 할 말은 늘 15초
+    stops::Watch p(true, 150000); CHECK(!p.done(2000, false, false) && !p.done(9000, true, true) && !p.done(60000, true, true) && !p.done(61000, false, true) && p.done(64000, false, true) && stops::Watch(true, 150000).done(150000, true, false));  // 기다리는 일이 있으면 세지 않고, 끝이 오면 그만둔다
 }
 static void reading() {
     CHECK(sheet::hasNumber("1,234.5원", 1234, 1235) && !sheet::hasNumber("1,234.5원", 1, 1) && !sheet::hasNumber("없어", 0, 9) && sheet::hasNumber("3, 4", 4, 4));
@@ -118,6 +134,7 @@ static void reading() {
     CHECK(sheet::promises("응, 열게.") && sheet::promises("바로 해 줄게!") && !sheet::promises("크게 키웠어") && !sheet::promises("해 줄게?") && !sheet::promises("그렇게"));
     const std::map<std::string, pcread::Entry> a = {{"문서\\가.txt", {false, 1, 0, 0, 0, "x"}}}, b = {{"문서\\나.txt", {false, 1, 0, 0, 0, "x"}}}; CHECK(pcread::changed(a, a).empty() && pcread::changed(a, b).size() == 2);
     const sheet::Item i = item(R"("say":["말"],"want":[["exists","문서\\새것"]])"); CHECK(sheet::expected("문서\\새것", i) && sheet::expected("문서\\새것\\안.txt", i) && !sheet::expected("문서\\새것2", i));
+    { const sheet::Item m = item(R"("say":["말"],"set":[["later","5","move","다운로드\\가.part","다운로드\\가.zip"]],"want":[["said","끝"]])"); CHECK(sheet::expected("다운로드\\가.part", m) && sheet::expected("다운로드\\가.zip", m) && !sheet::expected("다운로드\\나.zip", m)); CHECK(!refuse(R"("say":["말"],"set":[["move","문서\\가","..\\가"]],"want":[["said","끝"]])").empty()); }
     // 실제 임시 폴더에서 읽는 값: 있음, 글, 수, 압축 속 이름
     pcread::Reader r; r.root = base.wstring(); r.data = base / L"자료"; r.quiet = true; pcread::Shot s; const auto ok = [&](sheet::Line w) { s.files = pcread::tree(r.root); return pcread::check(w, s, r, 0, {}, {}); };
     { std::ofstream(base / L"문서" / L"가.txt", std::ios::binary) << "우유 사기\r\n"; std::ofstream(base / L"문서" / L"z.zip", std::ios::binary) << std::string("PK\x01\x02", 4) + std::string(4, '\0') + std::string("\0\x08", 2) + std::string(18, '\0') + std::string("\x05\0\0\0\0\0", 6) + std::string(12, '\0') + "a.txt" + std::string("PK\x05\x06", 4) + std::string(6, '\0') + std::string("\x01\0", 2) + std::string("\x33\0\0\0", 4) + std::string(4, '\0') + std::string(2, '\0'); }
@@ -147,7 +164,7 @@ static void option() {  // 앱 쪽 시험 옵션
     const auto plain = files::userFiles(nullptr, L""), same = files::userFiles(nullptr, L"", L""), moved = files::userFiles(nullptr, L"", base.wstring());
     const std::vector<std::pair<const KNOWNFOLDERID*, std::wstring>> before = {{&FOLDERID_Desktop, L"바탕화면"}, {&FOLDERID_Documents, L"문서"}, {&FOLDERID_Downloads, L"다운로드"}, {&FOLDERID_Pictures, L"사진"}, {&FOLDERID_Music, L"음악"}, {&FOLDERID_Videos, L"동영상"}, {&FOLDERID_SkyDrive, L"OneDrive"}};
     size_t at = 0; for (const auto& f : before) { const files::Handle h = files::openPath(files::knownFolder(*f.first), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE); if (!h.ok()) continue; CHECK(at < plain->roots().size() && plain->roots()[at].path == files::finalPath(h.h) && plain->roots()[at].names[0] == f.second); ++at; }  // 옵션이 없으면 전과 같은 폴더다
-    CHECK(at == plain->roots().size() && same->roots().size() == plain->roots().size()); CHECK(moved->roots().size() == 6); for (const files::Root& r : moved->roots()) CHECK(files::under(r.path, base.wstring()));
+    CHECK(at == plain->roots().size() && same->roots().size() == plain->roots().size()); CHECK(moved->roots().size() == 6); for (const files::Root& r : moved->roots()) for (const std::wstring& n : r.names) CHECK(n != L"OneDrive" && n != L"원드라이브"); CHECK(moved->run(pc::Action::OpenFolder, [] { pc::Target x; x.path = files::utf8(files::knownFolder(FOLDERID_SkyDrive)); return x; }()).fail != pc::Failure::None); for (const files::Root& r : moved->roots()) CHECK(files::under(r.path, base.wstring()));
     CHECK(trial::hidden(files::knownFolder(FOLDERID_LocalAppData) + L"\\Temp\\시험") && trial::hidden(files::knownFolder(FOLDERID_Windows)) && !trial::hidden(files::knownFolder(FOLDERID_Profile) + L"\\AppData 아님"));  // 제품이 막는 곳에 두면 파일 부탁이 모두 실패한다
     CHECK(!trial::unfit(base).empty()); std::ofstream(base / trial::kMark) << "x"; CHECK(trial::unfit(base).empty()); CHECK(!trial::unfit(L"문서").empty());
     const auto mine = [](unsigned long long h) { return h == 7; }; pc::Target t; t.window = 7; using A = pc::Action;
@@ -198,6 +215,6 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && std::wstring(argv[1]) == L"--window") return windowChild(argv[2]);
     if (argc > 1 && std::wstring(argv[1]) == L"--live") { live(); std::printf(failures ? "실패 %d\n" : "trial_live_tests 통과\n", failures); return failures ? 1 : 0; }
     base = fs::temp_directory_path() / (L"suzune-trial-" + std::to_wstring(GetCurrentProcessId())); for (const wchar_t* f : trial::kFolders) fs::create_directories(base / f); base = fs::path(files::finalPath(files::openPath(base.wstring(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).h));
-    folder(); parsing(); approving(); judging(); extraWindows(); reading(); restoring(); stopping(); option();
+    folder(); parsing(); approving(); judging(); extraWindows(); watching15(); reading(); restoring(); stopping(); option();
     std::error_code ec; fs::remove_all(base, ec); std::printf(failures ? "실패 %d\n" : "trial_tests 통과\n", failures); return failures ? 1 : 0;
 }

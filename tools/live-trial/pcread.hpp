@@ -86,6 +86,17 @@ inline std::vector<std::string> zipNames(const std::string& z) {
 
 // ---- 창 ----
 struct Win { HWND h = nullptr; unsigned long pid = 0; std::string exe, title; bool ours = false, clean = true, front = false, min = false, max = false; RECT box{}; LONG style = 0, ex = 0; int tabs = -1; };
+// 메모장이 빈 새 탭 하나이거나 시험 파일 하나를 연 것인지. 이름과 글은 읽지 않고 탭 수와 글자 수만 본다. mine: 시험 폴더의 글 파일마다의 글자 수
+inline bool freshNote(int tabs, int chars, const std::set<int>& mine) { return tabs >= 0 && tabs <= 1 && (chars == 0 || (chars > 0 && mine.count(chars))); }
+inline int noteChars(HWND h) {  // 읽지 못하면 -1
+    int n = -1; EnumChildWindows(h, [](HWND c, LPARAM p) -> BOOL { wchar_t k[64] = L""; GetClassNameW(c, k, 64); DWORD_PTR len = 0; if ((!lstrcmpiW(k, L"RichEditD2DPT") || !lstrcmpiW(k, L"Edit")) && SendMessageTimeoutW(c, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 500, &len)) { int& t = *reinterpret_cast<int*>(p); t = (t < 0 ? 0 : t) + static_cast<int>(len); } return TRUE; }, reinterpret_cast<LPARAM>(&n));
+    return n;
+}
+inline std::set<int> noteSizes(const std::wstring& root) {  // 줄바꿈은 한 글자로도 두 글자로도 센다(메모장의 판마다 다르다)
+    std::set<int> v; std::error_code ec; for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2; if (!it->is_regular_file(e2) || it->file_size(e2) > 65536) continue; const std::wstring w = files::wide(text(it->path())); int cr = 0, lf = 0; for (const wchar_t c : w) { cr += c == L'\r'; lf += c == L'\n'; }
+        const int bare = static_cast<int>(w.size()) - cr - lf; v.insert(bare + lf); v.insert(bare + 2 * lf); } return v;
+}
 class Windows {  // 시험이 연 창과 되살아난 탭을 가른다
 public:
     std::function<bool(HWND)> skip = [](HWND) { return false; };  // 시험 도구와 시험용 앱의 창
@@ -96,15 +107,16 @@ public:
             const HWND h = reinterpret_cast<HWND>(i.w.handle); if (users_->mine(i.w.handle) || skip(h) || known_.count(h)) continue;
             const std::wstring exe = trial::exeOf(h); State s;
             if (trial::revives(exe)) {
-                const int n = trial::tabCount(h); if (n < 0 && ++tries_[h] < 10) continue;  // 막 뜬 창은 아직 읽히지 않는다
-                // 브라우저: 연 주소보다 탭이 많으면 되살아난 것이다. 메모장: 탭이 하나이고 제목이 새 문서이거나 시험 파일이어야 한다
-                s.clean = trial::Users::browser(exe) ? n >= 0 && n <= (std::max)(1, opened - opened_) : n <= 1 && fresh(i.w.title);
+                const int n = trial::tabCount(h); const int chars = exe == L"notepad.exe" ? noteChars(h) : 0; if (n < 0 && ++tries_[h] < 10) continue;  // 막 뜬 창은 아직 읽히지 않는다
+                if (exe == L"notepad.exe") { const auto now = std::make_pair(n, chars); const auto was = sizes_.find(h); if ((was == sizes_.end() || was->second != now) && ++tries_[h] < 20) { sizes_[h] = now; continue; } }
+                // 브라우저: 연 주소보다 탭이 많으면 되살아난 것이다. 메모장: 빈 새 탭 하나이거나 시험 파일이어야 한다. 막 켜진 때를 보지 않게 두 번 같을 때 가른다
+                s.clean = trial::Users::browser(exe) ? n >= 0 && n <= (std::max)(1, opened - opened_) : freshNote(n, chars, noteSizes(root));
                 if (!s.clean) ++revived_;
             }
             known_[h] = s;
         }
     }
-    void ownNames(std::vector<std::string> v) { names_ = std::move(v); }
+    std::wstring root;  // 시험 폴더
     void mark(int opened) { opened_ = opened; }  // 부탁이 새로 시작될 때
     int revived() const { return revived_; }
     std::vector<Win> list() {
@@ -120,9 +132,8 @@ public:
         return out;
     }
 private:
-    bool fresh(const std::string& title) const { const std::string t = sheet::norm(title); if (t.rfind("제목없음", 0) == 0 || t.rfind("untitled", 0) == 0) return true; for (const std::string& n : names_) if (t.rfind(sheet::norm(n), 0) == 0) return true; return false; }
     struct State { bool clean = true; };
-    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; std::map<HWND, int> tries_; std::vector<std::string> names_; int opened_ = 0, revived_ = 0;
+    std::unique_ptr<trial::Users> users_; std::map<HWND, State> known_; std::map<HWND, int> tries_; std::map<HWND, std::pair<int, int>> sizes_; int opened_ = 0, revived_ = 0;
 };
 
 inline bool runs(const std::string& exe) {  // 그 실행 파일이 도는가
@@ -200,6 +211,7 @@ struct Shot {
 };
 struct Reader {
     std::wstring root; fs::path data; bool quiet = false; Windows* windows = nullptr; DWORD clipMark = 0;  // clipMark: 시험이 시작될 때의 클립보드 차례. 그대로면 사용자의 것이라 읽지 않는다
+    std::vector<alarms::Alarm> shotAlarms() const { alarms::Book b; b.useFile(data / L"alarms.dat"); return b.list(); }
     Shot shot() const {
         Shot s; s.files = tree(root); s.bin = recycled(root); s.at = proactive::wallClock().now; s.locked = screenlock::locked();
         syswin::WinDevices dev; s.volume = dev.volume(); s.muted = dev.muted(); s.bright = dev.brightness(); s.device = pcread::device();
@@ -342,6 +354,30 @@ inline std::vector<std::string> strayState(const Shot& a, const Shot& b, const s
     const auto names = [](const Shot& s) { std::string o; for (const places::Saved& x : s.places.saved) o += x.name + x.url + "\n"; return o; }; if (names(a) != names(b) && !told("place")) out.push_back("저장한 화면");
     if ((a.clipOurs != b.clipOurs || a.clip != b.clip) && !told("clip")) out.push_back("클립보드");
     if (!told("app")) for (const appctl::Voice& x : a.voices) for (const appctl::Voice& y : b.voices) if (x.id == y.id && x.device == y.device && (x.volume != y.volume || x.muted != y.muted)) { out.push_back("앱 소리"); return out; }
+    return out;
+}
+
+// 조건이 말하지 않은 창과 재생의 변화. 창 하나가 조건 한 줄을 쓴다. 사용자의 창은 내려가거나 커진 것만 센다(스스로 뜨고 닫힐 수 있다)
+inline std::vector<std::string> strayWindows(const Shot& a, const Shot& b, const sheet::Item& it) {
+    std::vector<std::string> out; std::set<size_t> used; using sheet::has;
+    const auto told = [&](const Win& w, bool gone, bool keep) {
+        for (size_t k = 0; k < it.want.size(); ++k) {
+            const sheet::Line& l = it.want[k]; const std::string& n = l[0]; if (!keep && used.count(k)) continue; const auto arg = [&](size_t x) { return x < l.size() ? l[x] : std::string(); };
+            const bool named = (arg(1).empty() || has(w.exe, arg(1))) && (arg(2).empty() || has(w.title, arg(2))), web = trial::Users::browser(pcwin::wide(w.exe));
+            const bool hit = gone ? (n == "window.none" && named) || n == "process.none" || (n == "tab.none" && web)
+                : ((n == "window" || n == "front" || n == "min" || n == "max" || n == "text.in") && (n == "text.in" ? has(w.exe, arg(1)) : named)) || (n == "side" && (has(w.exe, arg(1)) || has(w.exe, arg(2)))) || ((n == "url" || n == "tab") && web) || ((n == "track" || (n == "playing" && arg(1) != "no")) && (web || has(w.exe, "media.player|mediaplayer|wmplayer|applicationframehost"))) || ((n == "folder" || n == "selected") && w.exe == "explorer.exe") || (n == "settings" && has(w.exe, "systemsettings|applicationframehost"));
+            if (!hit) continue; if (!keep && n != "side") used.insert(k); return true;
+        }
+        return false;
+    };
+    const auto in = [](const std::vector<Win>& v, HWND h) { for (const Win& w : v) if (w.h == h) return &w; return static_cast<const Win*>(nullptr); };
+    for (const Win& w : b.wins) if (const Win* o = in(a.wins, w.h)) {
+        const bool gap = !w.min && !o->min && (std::labs(w.box.left - o->box.left) > 40 || std::labs(w.box.top - o->box.top) > 40 || std::labs(w.box.right - o->box.right) > 40 || std::labs(w.box.bottom - o->box.bottom) > 40);
+        if ((w.min != o->min || w.max != o->max || (w.ours && gap)) && !(w.ours && told(w, false, true))) out.push_back("창이 내려가거나 옮겨짐: " + w.exe);
+    } else if (w.ours && !told(w, false, false)) out.push_back("창이 더 열림: " + w.exe);
+    for (const Win& w : a.wins) if (w.ours && !in(b.wins, w.h) && !told(w, true, false)) out.push_back("창이 닫힘: " + w.exe);
+    const auto told2 = [&](const char* k) { for (const sheet::Line& l : it.want) if (l[0] == k) return true; return false; };
+    if (!told2("playing") && !told2("track") && !told2("process.none") && !told2("window.none") && !told2("tab.none")) for (const smtc::Player& x : a.players) for (const smtc::Player& y : b.players) if (x.app == y.app && x.title == y.title && x.playing != y.playing) { out.push_back("재생"); return out; }
     return out;
 }
 

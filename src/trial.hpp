@@ -20,6 +20,7 @@
 namespace trial {
 
 namespace fs = std::filesystem;
+constexpr const wchar_t* kPending = L"trial-pending.txt";  // 자료 폴더의 "<기다리는 일의 수> <전원 세기>"
 constexpr const wchar_t* kMark = L"suzune-trial.txt";             // 시험 도구가 만든 폴더라는 표시. 없으면 쓰지 않는다(사용자의 폴더를 잘못 주는 일을 막는다)
 constexpr const wchar_t* kFolders[] = {L"바탕화면", L"문서", L"다운로드", L"사진", L"음악", L"동영상"};
 constexpr const wchar_t* kWindowClass = L"SuzuneTrialWindow";
