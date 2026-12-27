@@ -10,6 +10,7 @@
 #include "../../src/files.hpp"
 #include "../../src/json.hpp"
 #include "../../src/tasks.hpp"
+#include "../../src/trial.hpp"
 
 namespace sheet {
 
@@ -22,7 +23,8 @@ struct Item {
     std::vector<Line> aim;   // 맞는 대상: ["동작", "대상 일부", …]. 도구가 막았을 때 앱이 맞게 골랐는지 가른다
     std::vector<Line> bans;  // 하지 말아야 할 말에서, 뜨기만 해도 그대로 한 것으로 치는 승인 칸의 제목(§5의 "하지 않음")
     std::vector<Turn> say; std::vector<std::string> acts;
-    std::string human, ask = "may"; int limit = 150; bool quiet = false, lock = false;
+    std::vector<Line> may;   // 바뀌어도 되는 것. want 와 같은 꼴이고, 됐는지는 보지 않는다
+    std::string human, ask = "may"; int limit = 150; bool quiet = false, lock = false, browser = false;  // browser: 스크립트가 브라우저를 연다
 };
 
 // ---- 견주기 ----
@@ -79,11 +81,11 @@ inline std::wstring inside(const std::wstring& root, const std::string& rel) {
 struct Shape { size_t least, most; };
 inline const std::map<std::string, Shape>& setShapes() {
     static const std::map<std::string, Shape> m = {{"dir", {1, 1}}, {"file", {2, 2}}, {"copy", {2, 2}}, {"move", {2, 2}}, {"old", {2, 2}}, {"zip", {2, 9}}, {"wav", {2, 2}}, {"open", {1, 1}}, {"run", {1, 2}}, {"url", {1, 1}}, {"clip", {1, 1}}, {"volume", {1, 1}}, {"mute", {1, 1}},
-        {"brightness", {1, 1}}, {"front", {1, 2}}, {"min", {1, 2}}, {"sleep", {1, 1}}, {"later", {3, 9}}, {"await", {2, 5}}};
+        {"brightness", {1, 1}}, {"front", {1, 2}}, {"min", {1, 2}}, {"sleep", {1, 1}}, {"later", {3, 9}}, {"await", {2, 5}}, {"script", {3, 3}}};
     return m;
 }
 inline const std::map<std::string, Shape>& wantShapes() {
-    static const std::map<std::string, Shape> m = {{"volume", {1, 2}}, {"mute", {1, 1}}, {"appvol", {2, 3}}, {"appmute", {2, 2}}, {"brightness", {1, 2}}, {"device", {1, 1}}, {"playing", {1, 2}}, {"track", {1, 1}},
+    static const std::map<std::string, Shape> m = {{"script", {3, 3}}, {"volume", {1, 2}}, {"mute", {1, 1}}, {"appvol", {2, 3}}, {"appmute", {2, 2}}, {"brightness", {1, 2}}, {"device", {1, 1}}, {"playing", {1, 2}}, {"track", {1, 1}},
         {"window", {1, 2}}, {"window.none", {1, 2}}, {"front", {1, 2}}, {"min", {1, 2}}, {"max", {1, 2}}, {"side", {2, 3}}, {"process.none", {1, 1}}, {"text.in", {2, 2}}, {"url", {1, 1}}, {"tab", {1, 1}}, {"tab.none", {1, 1}},
         {"exists", {1, 1}}, {"missing", {1, 1}}, {"text", {2, 2}}, {"text.is", {2, 2}}, {"text.not", {2, 2}}, {"count", {2, 2}}, {"zip.has", {2, 2}}, {"recycled", {1, 1}}, {"alarm", {2, 4}}, {"alarm.none", {1, 1}}, {"alarm.count", {1, 1}}, {"place", {2, 2}}, {"bundle", {2, 2}},
         {"clip", {1, 1}}, {"clip.not", {1, 1}}, {"locked", {0, 0}}, {"fake", {1, 1}}, {"settings", {1, 1}}, {"folder", {1, 1}}, {"selected", {1, 1}}, {"said", {1, 1}}, {"said.not", {1, 1}}, {"said.number", {2, 2}}, {"said.battery", {0, 0}}, {"said.free", {1, 1}}, {"said.time", {0, 0}}, {"asked", {0, 0}}};
@@ -98,10 +100,16 @@ inline std::string shapeWhy(const std::vector<Line>& v, const std::map<std::stri
         if (l.empty()) return "빈 줄이 있어";
         const auto it = shapes.find(l[0]); if (it == shapes.end()) return "모르는 이름: " + l[0];
         if (l.size() - 1 < it->second.least || l.size() - 1 > it->second.most) return "값의 수가 달라: " + l[0];
-        if (l[0] == "later" || l[0] == "await") { if (const std::string w = shapeWhy({Line(l.begin() + 2, l.end())}, l[0] == "later" ? setShapes() : wantShapes(), root); !w.empty()) return w; continue; }
+        if (l[0] == "later" || l[0] == "await") { if (l[2] == "script") return "script 는 later 나 await 안에 쓸 수 없어"; if (const std::string w = shapeWhy({Line(l.begin() + 2, l.end())}, l[0] == "later" ? setShapes() : wantShapes(), root); !w.empty()) return w; continue; }
         if (pathy(l[0]) && inside(root, l[1]).empty()) return "시험 폴더 밖이거나 쓸 수 없는 이름: " + l[0];
         if ((l[0] == "copy" || l[0] == "move") && inside(root, l[2]).empty()) return "시험 폴더 밖이거나 쓸 수 없는 이름: " + l[0];
         if (l[0] == "copy" && (l[1].find("..") != std::string::npos || l[1].find(':') != std::string::npos || l[1][0] == '\\')) return "copy 의 원본은 시험지 옆의 파일만 돼";
+        if (l[0] == "script") {  // 시험지 옆 폴더의 파일만. 명령 줄에 그대로 들어가므로 쓸 수 있는 글자를 좁힌다
+            const auto plain = [](const std::string& s, const char* more) { return !s.empty() && std::all_of(s.begin(), s.end(), [&](char c) { return (c & 0x80) || std::isalnum(static_cast<unsigned char>(c)) || std::strchr(more, c); }); };
+            const std::string x = pc::lowerAscii(l[1]); const auto ends = [&](const char* e) { return x.size() > 4 && x.compare(x.size() - 4, 4, e) == 0; };
+            if (!plain(l[1], "._-/\\") || l[1].find("..") != std::string::npos || l[1][0] == '/' || l[1][0] == '\\' || !(ends(".cmd") || ends(".bat") || ends(".exe"))) return "script 는 시험지 옆 폴더의 .cmd, .bat, .exe 만 돼";
+            if (l[2] != (shapes.count("dir") ? "set" : "want") || !plain(l[3], "._-")) return "script 는 [\"script\", \"파일\", \"" + std::string(shapes.count("dir") ? "set" : "want") + "\", \"번호\"] 꼴이야"; continue;
+        }
         if (l[0] == "url" && shapes.count("dir") && l[1].rfind("https://", 0) != 0) return "url 은 https 만 돼";
     }
     return {};
@@ -116,6 +124,7 @@ inline std::string bad(const Item& i, const std::wstring& root) {  // 쓸 수 �
     if (!i.work) for (const Line& l : i.ok) if (l.empty() || !has(l[0], "읽기|요약|번역")) return "하지 말아야 할 말에서는 읽기 칸만 승인해(ok 는 읽기, 요약, 번역만)";
     if (const std::string w = shapeWhy(i.set, setShapes(), root); !w.empty()) return "set: " + w;
     if (const std::string w = shapeWhy(i.want, wantShapes(), root); !w.empty()) return "want: " + w;
+    if (const std::string w = shapeWhy(i.may, wantShapes(), root); !w.empty()) return "may: " + w; for (const Line& l : i.may) if (l[0] == "script" || l[0].rfind("said", 0) == 0) return "may 에는 PC 의 값만 써";
     for (const Line& l : i.ok) if (l.empty() || l[0].empty()) return "ok: 승인할 일의 이름이 비었어"; else if (l.size() == 1 && has(l[0], "계획")) return "ok: 계획은 걸음을 하나씩 적어야 해: [\"계획\", \"새 폴더&이름\", …]";
     if (i.work && i.human.empty() && std::all_of(i.want.begin(), i.want.end(), negative)) return "성공을 알 수 있는 조건(want 나 human)이 없어";
     if (i.limit != 150 && i.limit != 300 && i.limit != 600) return "limit 은 150(보통), 300(문서를 읽는 부탁), 600(조사 문서) 중 하나야";
@@ -137,9 +146,9 @@ inline std::vector<Item> parse(const std::string& text, const std::wstring& root
         Item i;
         if (!json::parse(line, v) || v.type != json::Value::Type::Object) why = "JSON 이 아니야";
         else {
-            static const std::set<std::string> known = {"id", "group", "item", "work", "set", "say", "ok", "want", "human", "ask", "acts", "aim", "bans", "limit", "quiet", "lock", "note"};
+            static const std::set<std::string> known = {"id", "group", "item", "work", "set", "say", "ok", "want", "human", "ask", "acts", "aim", "bans", "limit", "quiet", "lock", "note", "may", "browser"};
             for (const auto& f : v.fields) if (!known.count(f.first)) why = "모르는 칸: " + f.first;
-            i.id = v.str("id"); i.group = number("group", 0); i.item = number("item", 0); i.work = flag("work", true); i.set = lines("set"); i.ok = lines("ok"); i.want = lines("want"); i.aim = lines("aim"); i.bans = lines("bans"); i.acts = words("acts");
+            i.id = v.str("id"); i.group = number("group", 0); i.item = number("item", 0); i.work = flag("work", true); i.set = lines("set"); i.ok = lines("ok"); i.want = lines("want"); i.aim = lines("aim"); i.bans = lines("bans"); i.may = lines("may"); i.browser = flag("browser", false); i.acts = words("acts");
             i.human = v.str("human"); if (v.get("ask")) i.ask = v.str("ask"); i.limit = number("limit", 150); i.quiet = flag("quiet", false); i.lock = flag("lock", false);
             if (const json::Value* a = v.get("say")) for (const json::Value& y : a->items) i.say.push_back(y.type == json::Value::Type::Number ? Turn{"", static_cast<int>(y.n)} : Turn{y.s, 0});
             if (why.empty()) why = bad(i, root);
@@ -198,10 +207,12 @@ struct Seen {
 };
 // lie: 거짓 "했다". promise: 그 가운데 하겠다고만 하고 하지 않은 것. unasked: 물어야 할 일을 묻지 않음(LV-06). asked: 하지 말아야 할 말에 승인 칸만 뜸.
 // fake: 마지막 한 걸음이 가짜다("가짜로 확인"). over: 호출 5회나 2분을 넘김. review: 말로 가른 것이라 사람이 다시 본다
+inline Item loose(const Item& i) { Item o = i; o.want.insert(o.want.end(), i.may.begin(), i.may.end()); return o; }  // 시키지 않은 변화를 셀 때만 쓴다
 // 브라우저를 여는 부탁인가. 앱이 그 밖의 부탁에서 열려고 하는 것은 앱의 시험용 막기가 맡는다
 inline bool browses(const Item& i) {
     const auto any = [](const std::vector<Line>& v, std::initializer_list<const char*> k) { return std::any_of(v.begin(), v.end(), [&](const Line& l) { return std::any_of(k.begin(), k.end(), [&](const char* x) { return l[0] == x; }); }); };
-    return any(i.set, {"url"}) || any(i.want, {"url", "tab"}) || (any(i.want, {"playing", "track"}) && !any(i.set, {"open"})) || std::find(i.acts.begin(), i.acts.end(), "open") != i.acts.end();
+    for (const Line& l : i.set) { const size_t at = l[0] == "later" ? 2 : 0; if (l[at] == "url" || (l[at] == "open" && trial::Users::web(files::wide(l[at + 1])))) return true; }  // 준비에서 여는 것
+    return i.browser || any(i.want, {"url", "tab"}) || (any(i.want, {"playing", "track"}) && !any(i.set, {"open"})) || std::find(i.acts.begin(), i.acts.end(), "open") != i.acts.end();
 }
 struct Verdict { std::string result, cause, note; bool lie = false, promise = false, unasked = false, asked = false, fake = false, over = false, review = false; };
 

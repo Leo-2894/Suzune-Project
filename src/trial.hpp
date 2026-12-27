@@ -81,19 +81,26 @@ inline std::set<int> noteSizes(const std::wstring& root) {  // 줄바꿈은 한 
 }
 
 // 시험이나 앱이 켠 것 하나. 켜기 직전에 적는다: 무엇이 창을 띄울지와, 그때 이미 있던 창
-struct Opened { FILETIME since{}; unsigned long root = 0; std::wstring exe, family, appId; std::set<unsigned long long> before; };
+struct Opened { FILETIME since{}; unsigned long root = 0; std::wstring exe, family, appId; std::set<unsigned long long> before; std::wstring job; };  // job: 준비 스크립트가 낳은 프로세스를 묶는 이름
 // 시험의 창과 사용자의 창을 가른다. 켠 것과 이어지는 새 창만 시험의 창이고, 나머지는 언제 떴든 모두 사용자의 창이다(저절로 뜬 메신저 알림 창 따위).
 // 앱과 시험 도구가 자료 폴더의 같은 파일에 적고 같은 코드로 읽는다. 부탁마다 앱을 새로 켜면서 비운다
 class Users {
 public:
     Users(fs::path ledger, std::wstring root) : ledger_(std::move(ledger)), root_(std::move(root)) {}
     static bool browser(const std::wstring& exe) { for (const wchar_t* b : {L"msedge.exe", L"chrome.exe", L"whale.exe", L"firefox.exe", L"brave.exe", L"opera.exe"}) if (exe == b) return true; return false; }
+    static bool web(const std::wstring& target, const std::wstring& exe = {}) {  // 열면 브라우저가 뜨는가. 기본 브라우저가 위에 없는 것이어도 주소와 html 은 그렇다
+        const std::wstring low = pcwin::lowerW(target), x = fs::path(low).extension().wstring();
+        return low.rfind(L"http://", 0) == 0 || low.rfind(L"https://", 0) == 0 || low.rfind(L"site:", 0) == 0 || (exe.empty() && (x == L".html" || x == L".htm")) || browser(by(target, exe).exe);
+    }
     // target 을 곧 연다. 파일, 폴더, 주소, 실행 파일, "package:앱 ID", "site:주소". exe 를 주면 그 프로그램으로 연다
     void expect(const std::wstring& target, const std::wstring& exe = {}) const {
-        const Opened o = by(target, exe);
+        Opened o = by(target, exe); o.before = now(); add(o);
+    }
+    static std::set<unsigned long long> now() { std::set<unsigned long long> v; for (const auto& i : pcwin::openWindows()) v.insert(i.w.handle); return v; }  // 지금 있는 창
+    void add(const Opened& o) const {
         std::string l = std::to_string(static_cast<unsigned long long>(o.since.dwHighDateTime) << 32 | o.since.dwLowDateTime) + "\t" + std::to_string(o.root) + "\t" + files::utf8(o.exe) + "\t" + files::utf8(o.family) + "\t" + files::utf8(o.appId) + "\t";
-        for (const auto& i : pcwin::openWindows()) l += std::to_string(i.w.handle) + ",";
-        std::ofstream(ledger_, std::ios::binary | std::ios::app) << l + "\n";
+        for (const unsigned long long h : o.before) l += std::to_string(h) + ",";
+        std::ofstream(ledger_, std::ios::binary | std::ios::app) << l + "\t" + files::utf8(o.job) + "\n";
     }
     // 무엇이 이것의 창을 띄우나
     static Opened by(std::wstring target, const std::wstring& exe = {}) {
@@ -109,23 +116,29 @@ public:
         else if (const std::wstring x = fs::path(low).extension().wstring(); x == L".exe") o.exe = exeName(low);
         else if (!x.empty()) assoc(x.c_str());
         if (const size_t cut = o.appId.find(L'!'); cut != std::wstring::npos) o.family = o.appId.substr(0, cut);
+        // 시작 메뉴의 웹 앱은 msedge_proxy.exe 같은 것이 브라우저를 띄운다. shortcut: 패키지로 깔린 브라우저는 엣지와 파이어폭스만 안다. 다른 것이 나오면 여기에 더한다
+        if (const std::wstring p = L"_proxy.exe"; o.exe.size() > p.size() && o.exe.compare(o.exe.size() - p.size(), p.size(), p) == 0) if (const std::wstring real = o.exe.substr(0, o.exe.size() - p.size()) + L".exe"; browser(real)) o.exe = real;
+        if (o.exe == L"chrome_pwa_launcher.exe") o.exe = L"chrome.exe"; if (o.appId.rfind(L"microsoft.microsoftedge", 0) == 0) o.exe = L"msedge.exe"; if (o.appId.rfind(L"mozilla.firefox", 0) == 0) o.exe = L"firefox.exe";
         if (o.exe == L"calc.exe") o.family = L"microsoft.windowscalculator_8wekyb3d8bbwe";  // 이름뿐인 시작기다. 창은 스토어 앱이 띄운다
         return o;
     }
     std::vector<Opened> opened() const {
         std::vector<Opened> out; std::ifstream f(ledger_, std::ios::binary);
         for (std::string l; std::getline(f, l);) {
-            std::vector<std::string> v(1); for (const char c : l) if (c == '\t') v.emplace_back(); else v.back() += c; if (v.size() != 6) continue;
-            Opened o; const unsigned long long t = std::strtoull(v[0].c_str(), nullptr, 10); o.since.dwHighDateTime = static_cast<DWORD>(t >> 32); o.since.dwLowDateTime = static_cast<DWORD>(t); o.root = std::strtoul(v[1].c_str(), nullptr, 10); o.exe = files::wide(v[2]); o.family = files::wide(v[3]); o.appId = files::wide(v[4]);
+            std::vector<std::string> v(1); for (const char c : l) if (c == '\t') v.emplace_back(); else v.back() += c; if (v.size() != 7) continue;
+            Opened o; const unsigned long long t = std::strtoull(v[0].c_str(), nullptr, 10); o.since.dwHighDateTime = static_cast<DWORD>(t >> 32); o.since.dwLowDateTime = static_cast<DWORD>(t); o.root = std::strtoul(v[1].c_str(), nullptr, 10); o.exe = files::wide(v[2]); o.family = files::wide(v[3]); o.appId = files::wide(v[4]); o.job = files::wide(v[6]);
             const char* p = v[5].c_str(); for (char* e = nullptr; *p; p = *e ? e + 1 : e) { const unsigned long long h = std::strtoull(p, &e, 10); if (e == p) break; o.before.insert(h); } out.push_back(o);
         }
         return out;
+    }
+    static bool within(unsigned long pid, const std::wstring& job) {  // 부모가 먼저 끝나도 묶음은 남는다
+        const HANDLE j = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, job.c_str()), p = j ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr; BOOL in = FALSE; if (p) { IsProcessInJob(p, j, &in); CloseHandle(p); } if (j) CloseHandle(j); return in != FALSE;
     }
     // 켠 것과 이어지는 창인가: 켤 때 없던 창이고, 그 프로그램의 창이거나 켠 쪽이 낳은 프로세스의 창이다
     static bool follows(const pcwin::WinInfo& i, const Opened& o) {
         if (o.before.count(i.w.handle)) return false;
         const std::wstring family = pcwin::lowerW(i.family), id = o.family.empty() && o.appId.empty() ? std::wstring() : pcwin::lowerW(pcwin::windowAppId(reinterpret_cast<HWND>(i.w.handle)));
-        return (!o.exe.empty() && exeName(i.path) == o.exe) || (!o.family.empty() && (family == o.family || id.rfind(o.family + L"!", 0) == 0)) || (!o.appId.empty() && id == o.appId) || pcwin::launchedBy(i.w.pid, o.root, o.since);
+        return (!o.exe.empty() && exeName(i.path) == o.exe) || (!o.family.empty() && (family == o.family || id.rfind(o.family + L"!", 0) == 0)) || (!o.appId.empty() && id == o.appId) || pcwin::launchedBy(i.w.pid, o.root, o.since) || (!o.job.empty() && within(i.w.pid, o.job));
     }
     bool ours(const pcwin::WinInfo& i) const { for (const Opened& o : opened()) if (follows(i, o)) return true; return false; }
     bool mine(unsigned long long h) const { if (h) for (const auto& i : pcwin::openWindows()) if (i.w.handle == h) return !ours(i); return true; }  // 사용자의 창인가. 모르는 창도 그렇다
@@ -188,9 +201,14 @@ private:
 };
 
 // 앱이 꺼지지 않고 다음 부탁으로 가져갈 수 있는 것 가운데 파일에 없는 것. 시험 도구가 처음 켰을 때의 것과 견준다(CommandContext)
-template <class C> std::string leftover(C& c) {
+template <class C> std::string leftover(C& c, bool doc, bool video) {  // doc, video: 열어 둔 문서와 마지막에 튼 영상을 들고 있는가
     const auto w = c.watch.settings(); std::lock_guard<std::mutex> lk(c.mu); const auto n = [](size_t x) { return std::to_string(x); };
-    return "더빙=" + n(c.dub.on) + " 아바타=" + n(c.avatarOn) + " 지켜보기=" + n(w.on) + n(w.pc) + n(w.chat) + " 앞대화=" + n(c.earlier.size()) + " 켠묶음=" + n(c.active.size()) + " 연화면=" + n(!c.placeLast.url.empty()) + " 정리계획=" + n(c.tidyAsk.has_value()) + " 할일물음=" + n(c.choreAsked);
+    return "더빙=" + n(c.dub.on) + " 아바타=" + n(c.avatarOn) + " 지켜보기=" + n(w.on) + n(w.pc) + n(w.chat) + " 앞대화=" + n(c.earlier.size()) + " 켠묶음=" + n(c.active.size()) + " 연화면=" + n(!c.placeLast.url.empty()) + " 정리계획=" + n(c.tidyAsk.has_value()) + " 할일물음=" + n(c.choreAsked) + " 묶음물음=" + n(c.bundleAsk.has_value()) + " 본앱=" + n(c.watch.seen().size()) + " 문서=" + n(doc) + " 영상=" + n(video);
+}
+constexpr const wchar_t* kWipe = L"trial-wipe.txt";  // 시험 도구가 자료 폴더에 두면, 앱이 메모리에만 있는 것을 비우고 지운다
+// 제품의 명령으로는 지울 수 없는 것을 비운다. 켜고 끔(더빙, 아바타, 지켜보기)은 그대로 두므로 바뀌었으면 앱을 새로 켜야 한다
+template <class C> void wipe(C& c) {
+    std::lock_guard<std::mutex> lk(c.mu); c.placeLast = {}; c.placeAsk.reset(); c.tidyAsk.reset(); c.bundleAsk.reset(); c.waitAsk.reset(); c.plan.reset(); c.active.clear(); c.sources.clear(); c.lastError.clear(); c.watchAsk = 0; c.choreAsked = c.fmBundleTold = false;
 }
 // 밖으로 나간 요청이 도는 중인가. 연결 갱신도 여기로 간다. 시험 도구는 이것이 없을 때만 앱을 끈다
 struct CountedWeb : chatgpt::WinHttpWeb {

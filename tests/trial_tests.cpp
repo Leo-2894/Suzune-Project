@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <cstdio>
 #include "../tools/live-trial/pcread.hpp"
+#include "../tools/live-trial/script.hpp"
 #include "../tools/live-trial/stops.hpp"
 #include "../src/characters.hpp"
 
@@ -173,7 +174,13 @@ static void reading() {
     alarms::Alarm m; m.text = "약 먹기"; m.due = 600 + 1000; s.alarms = {m}; s.at = 1000; CHECK(pcread::check({"alarm", "약", "+10"}, s, r, 1000, {}, {}).ok && !pcread::check({"alarm", "약", "+20"}, s, r, 1000, {}, {}).ok && !pcread::check({"alarm.none", "약"}, s, r, 1000, {}, {}).ok);
 }
 static void leaving() {  // 앞 부탁의 것이 남았는지: 앱의 켜고 끔과 자료 폴더
-    CommandContext c; const std::string was = trial::leftover(c); const auto same = [&] { return trial::leftover(c) == was; }; CHECK(same());
+    CommandContext c; docs::Shelf shelf; yt::Executor tube(nullptr, nullptr, nullptr, nullptr); const auto left = [&] { return trial::leftover(c, shelf.holds() || shelf.late(), tube.holds()); }; const std::string was = left(); const auto same = [&] { return left() == was; }; CHECK(same());
+    shelf.put("앞 부탁의 문서", {}); CHECK(!same()); shelf.drop(); CHECK(same()); CHECK(trial::leftover(c, false, true) != was);  // N4: 문서와 영상도 다음 부탁으로 가져가지 않는다
+    {   // 문서를 읽은 부탁 다음에 문서를 가리켜 물으면 열어 둔 문서가 없다
+        const auto job = std::make_shared<frame::Job>(); const auto book = std::make_shared<docs::Executor>(nullptr, nullptr, [job] { return job; }, nullptr); c.tasks.use(book); const char* ask = "이 문서 요약해 줘"; CHECK(docs::follows(ask)); docs::Text t; t.text = "앞 부탁의 글"; book->shelf.put("앞 부탁의 문서", t);
+        CHECK(c.tasks.look(pc::Action::DocAsk, ask).fail == pc::Failure::None); book->shelf.drop(); const pc::Found f = c.tasks.look(pc::Action::DocAsk, ask); CHECK(f.fail == pc::Failure::NoTarget && f.why.find("열어 둔 문서가 없어") != std::string::npos); c.tasks.use(nullptr);
+    }
+    c.bundleAsk.emplace(); c.placeLast.url = "https://a.com"; c.tidyAsk.emplace(); c.active.emplace_back(); c.choreAsked = true; c.lastError = "오류"; c.sources = {"https://a.com"}; CHECK(!same()); trial::wipe(c); CHECK(same() && c.lastError.empty() && c.sources.empty()); c.avatarOn = false; trial::wipe(c); CHECK(!same()); c.avatarOn = true;
     c.dub.on = !c.dub.on; CHECK(!same()); c.dub.on = !c.dub.on; c.avatarOn = false; CHECK(!same()); c.avatarOn = true; c.earlier.emplace_back(); CHECK(!same()); c.earlier.clear(); c.active.emplace_back(); CHECK(!same()); c.active.clear(); c.placeLast.url = "https://a.com"; CHECK(!same()); c.placeLast = {}; c.tidyAsk.emplace(); CHECK(!same()); c.tidyAsk.reset(); c.choreAsked = true; CHECK(!same()); c.choreAsked = false; c.watch.use({true, true, true}); CHECK(!same());
     const auto s = pcread::appState("2 1 1\n더빙=1\n"); CHECK(s.ready && s.waits == 2 && s.power && s.busy && s.left == "더빙=1"); CHECK(!pcread::appState("").ready && !pcread::appState("0 0 0\n").ready && !pcread::appState("0 0 0\n더빙").ready);
     const fs::path d = base / L"남은 것"; fs::create_directories(d / L"characters"); std::ofstream(d / L"settings.txt") << "a"; std::ofstream(d / L"trial-trace.jsonl") << "b"; CHECK(pcread::leftFiles(d, "a").empty() && pcread::leftFiles(d, "b") == "settings.txt"); std::ofstream(d / L"characters" / L"memory.dat") << "c"; CHECK(pcread::leftFiles(d, "a") == "memory.dat");
@@ -181,6 +188,22 @@ static void leaving() {  // 앞 부탁의 것이 남았는지: 앱의 켜고 끔
 }
 static void browsing() {
     CHECK(sheet::browses(item(R"("say":["말"],"want":[["url","a.com"]])")) && sheet::browses(item(R"("say":["말"],"want":[["playing","yes"]])")) && !sheet::browses(item(R"("say":["말"],"want":[["volume","30"]])")) && !sheet::browses(item(R"("say":["말"],"set":[["open","음악\\가.wav"]],"want":[["playing","no"]])")));
+}
+static void webApps() {  // 열면 브라우저가 뜨는 것
+    using trial::Users; for (const wchar_t* t : {L"https://a.com", L"site:https://a.com", L"C:\\가\\나.html", L"C:\\가\\나.HTM", L"C:\\a\\msedge_proxy.exe", L"C:\\a\\chrome_proxy.exe", L"C:\\a\\whale_proxy.exe", L"C:\\a\\chrome.exe", L"package:Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App"}) CHECK(Users::web(t));
+    for (const wchar_t* t : {L"C:\\Windows\\notepad.exe", L"C:\\a\\my_proxy.exe", L"C:\\가", L"package:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}) CHECK(!Users::web(t)); CHECK(!Users::web(L"C:\\가\\나.html", L"C:\\Windows\\notepad.exe")); CHECK(Users::by(L"C:\\a\\msedge_proxy.exe").exe == L"msedge.exe");
+    CHECK(sheet::browses(item(R"("say":["말"],"human":"봄","set":[["file","가.html","글"],["open","가.html"]])")) && sheet::browses(item(R"("say":["말"],"human":"봄","set":[["later","3","open","가.html"]])")));
+}
+static void scripting() {  // 시험지 옆의 스크립트
+    CHECK(item(R"("say":["말"],"set":[["script","script/b.cmd","set","가-1"]],"want":[["script","script/b.cmd","want","가-1"]],"may":[["volume","10"],["exists","문서\\가.txt"]],"browser":true)").browser);
+    for (const char* bad : {R"(["script","../b.cmd","set","1"])", R"(["script","C:/b.cmd","set","1"])", R"(["script","b.ps1","set","1"])", R"(["script","b.cmd","want","1"])", R"(["script","b.cmd","set","1 & 2"])", R"(["script","b%x%.cmd","set","1"])", R"(["later","3","script","b.cmd","set","1"])"}) CHECK(!refuse((std::string(R"("say":["말"],"human":"봄","set":[)") + bad + "]").c_str()).empty());
+    CHECK(!refuse(R"("say":["말"],"human":"봄","may":[["said","가"]])").empty());
+    const sheet::Item it = sheet::loose(item(R"("say":["말"],"want":[["volume","30"]],"may":[["exists","문서\\가.txt"],["brightness","1"]])")); CHECK(sheet::expected("문서\\가.txt", it) && !sheet::expected("문서\\나.txt", it)); pcread::Shot a, b; a.bright = 10; b.bright = 90; CHECK(pcread::strayState(a, b, it).empty());
+    const fs::path d = base / L"시험지 자리"; fs::create_directories(d); const fs::path f = d / L"b.cmd"; std::ofstream(f, std::ios::binary) << "@echo off\r\nif \"%1\"==\"set\" (echo tabs 3\r\necho %~2,%~nx3,%~nx4)\r\nif \"%1\"==\"want\" exit /b 1\r\nif \"%1\"==\"end\" exit /b 7\r\nif \"%1\"==\"slow\" ping -n 30 127.0.0.1 >nul\r\n";
+    const script::Group g; const auto run = [&](const wchar_t* what, DWORD ms) { return script::call(script::line(f, what, L"A1", d.wstring() + L"\\시험 폴더", d.wstring() + L"\\자료"), d, ms, g.get()); };
+    const script::Ran r = run(L"set", 10000); CHECK(r.code == 0 && r.out.find("tabs 3") != std::string::npos && r.out.find("A1,") != std::string::npos); CHECK(run(L"want", 10000).code == 1 && run(L"end", 10000).code == 2); const auto t = GetTickCount64(); CHECK(run(L"slow", 500).code == 2 && GetTickCount64() - t < 5000);
+    CHECK(script::call(L"\"C:\\없는 것.exe\"", d, 1000, g.get()).code == 2);
+    const auto said = script::said("준비함\r\ntabs 3\r\ntabs 2 msedge.exe\napp calc.exe\ntabs x\n"); CHECK(said.tabs.size() == 2 && said.tabs[0].first == 3 && said.tabs[0].second.empty() && said.tabs[1].second == L"msedge.exe" && said.apps.size() == 1 && said.apps[0] == L"calc.exe"); CHECK(script::browserIn(g.get()).empty());
 }
 static void stopping() {
     CHECK(stops::noOthers(true, 0) && !stops::noOthers(true, 1) && !stops::noOthers(false, 0));  // 사용자의 재생 앱이 있거나 모르면 시작하지 않는다
@@ -244,7 +267,15 @@ static HANDLE spawn(const std::wstring& title) {
     if (!CreateProcessW(self, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return nullptr;
     CloseHandle(pi.hThread); return pi.hProcess;
 }
+static void liveScript() {  // 준비 스크립트와 그 중간 프로세스가 먼저 끝나도 그 창은 시험의 것이다
+    wchar_t self[MAX_PATH] = L""; GetModuleFileNameW(nullptr, self, MAX_PATH); const fs::path d = fs::temp_directory_path() / (L"suzune-trial-script-" + std::to_wstring(GetCurrentProcessId())); fs::create_directories(d); const fs::path f = d / L"b.cmd";
+    std::ofstream(f, std::ios::binary) << "@echo off\r\nif \"%1\"==\"set\" cmd /c start \"\" \"%~3\" --window trial-script-window\r\n"; const HANDLE stray = spawn(L"trial-stray-window"); CHECK(shown(L"trial-stray-window") != nullptr);
+    pcread::Windows wins; wins.start(d / L"ledger.txt"); wins.skip = [](HWND h) { return trial::exeOf(h) != L"trial_tests.exe"; }; const std::wstring job = L"Local\\suzune-trial-test-" + std::to_wstring(GetCurrentProcessId()); const script::Group g(job); wins.group(job);
+    CHECK(script::call(script::line(f, L"set", L"A1", self, L"x"), d, 10000, g.get()).code == 0); const HWND h = shown(L"trial-script-window"); CHECK(h != nullptr); wins.look(); int ours = 0, theirs = 0; for (const pcread::Win& w : wins.list()) ++(w.ours ? ours : theirs); CHECK(ours == 1 && theirs == 1);
+    CHECK(pcread::closeOurs(wins)); const HWND left = shown(L"trial-stray-window"); CHECK(left != nullptr); PostMessageW(left, WM_CLOSE, 0, 0); if (WaitForSingleObject(stray, 5000) != WAIT_OBJECT_0) TerminateProcess(stray, 1); CloseHandle(stray); std::error_code ec; fs::remove_all(d, ec);
+}
 static void live() {
+    liveScript();
     const HANDLE user = spawn(L"사용자의 창"); const HWND mine = shown(L"사용자의 창"); CHECK(mine != nullptr);
     wchar_t self[MAX_PATH] = L""; GetModuleFileNameW(nullptr, self, MAX_PATH); const fs::path ledger = fs::temp_directory_path() / (L"suzune-trial-live-" + std::to_wstring(GetCurrentProcessId())); fs::remove(ledger);
     pcread::Windows wins; wins.start(ledger); wins.skip = [](HWND h) { return trial::exeOf(h) != L"trial_tests.exe"; };  // 이 시험이 띄운 창만 본다. 사용자의 창은 세지도 옮기지도 않는다
@@ -278,6 +309,6 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && std::wstring(argv[1]) == L"--window") return windowChild(argv[2]);
     if (argc > 1 && std::wstring(argv[1]) == L"--live") { live(); std::printf(failures ? "실패 %d\n" : "trial_live_tests 통과\n", failures); return failures ? 1 : 0; }
     base = fs::temp_directory_path() / (L"suzune-trial-" + std::to_wstring(GetCurrentProcessId())); for (const wchar_t* f : trial::kFolders) fs::create_directories(base / f); base = fs::path(files::finalPath(files::openPath(base.wstring(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).h));
-    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); leaving(); browsing(); watching15(); reading(); restoring(); stopping(); option();
+    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); leaving(); browsing(); webApps(); scripting(); watching15(); reading(); restoring(); stopping(); option();
     std::error_code ec; fs::remove_all(base, ec); std::printf(failures ? "실패 %d\n" : "trial_tests 통과\n", failures); return failures ? 1 : 0;
 }

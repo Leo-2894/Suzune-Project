@@ -289,6 +289,8 @@ struct Executor : pc::Executor {
     struct Trace { int seen = 0, usable = 0, picked = -1, ads = 0, skips = 0; bool pressed = false; long long searchMs = 0, pickMs = 0, openMs = 0, playMs = 0, adMs = 0, hiddenMs = 0; Video video; };
     Trace trace;  // 마지막 실행의 수와 시간. 시험 도구만 읽는다
 
+    bool holds() { std::lock_guard<std::mutex> lk(mu_); return !last_.query.empty(); }
+    void drop() { std::lock_guard<std::mutex> lk(mu_); last_ = {}; }  // 마지막에 튼 영상을 잊는다. 실전 시험만 쓴다(Issue #175)
     static bool mine(pc::Action a) { return a == pc::Action::YoutubePlay || a == pc::Action::YoutubeNext; }
     bool supports(pc::Action a) const override { return mine(a) ? eyes != nullptr : base->supports(a); }
 

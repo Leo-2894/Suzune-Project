@@ -1987,20 +1987,20 @@ static int run(int argc, char** argv) {
     // 웹 검색(④)은 고른 대화 공급자가 한다(ChatGPT 만. Ollama 는 지원하지 않는다고 답한다).
     const std::shared_ptr<files::FileExecutor> pcFiles = mock ? nullptr : files::userFiles(std::make_shared<appctl::Executor>(std::make_shared<sysctl::SysExecutor>(std::make_shared<pcwin::WinExecutor>(), std::make_shared<syswin::WinDevices>()), std::make_shared<appwin::WinPc>()), root.wstring(), fs::u8path(trialDir).wstring());
     const auto trialOpen = [trialTrace, trialQuiet, trialNoWeb, trialUsers](const std::wstring& target, const std::wstring& exe) {  // 실전 시험: 넘긴 주소와 브라우저를 적고 그대로 연다
-        const bool no = trialQuiet || (trialNoWeb && trial::Users::browser(trial::Users::by(target, exe).exe)); if (!no) trialUsers->expect(target, exe);
+        const bool no = trialQuiet || (trialNoWeb && trial::Users::web(target, exe)); if (!no) trialUsers->expect(target, exe);
         const bool ok = !no && files::shellOpen(target, exe);
         pc::Target t; t.path = files::utf8(target); t.label = files::utf8(exe); trialTrace->add("open", t, {ok ? pc::Failure::None : pc::Failure::ExecFailed}, 0, no); return ok;
     };
     if (trialTrace) pcFiles->open = trialOpen;
     const auto tubeEyes = std::make_shared<ytwin::WinEyes>();
-    if (trialTrace) tubeEyes->openWith = trialOpen;
+    if (trialTrace) { tubeEyes->openWith = trialOpen; tubeEyes->mine = [trialUsers](HWND h) { return !trialUsers->mine(reinterpret_cast<unsigned long long>(h)); }; }  // 사용자의 탭은 주소도 읽지 않는다
     std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(pcFiles));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
-    if (!mock) pcBase = youtubeExecutor(*cmd, pcBase, *provider, tubeEyes);  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
-    if (!mock) pcBase = docsExecutor(*cmd, pcBase, pcFiles, *provider);  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
+    const auto tube = mock ? nullptr : youtubeExecutor(*cmd, pcBase, *provider, tubeEyes); if (tube) pcBase = tube;  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
+    const auto docBook = mock ? nullptr : docsExecutor(*cmd, pcBase, pcFiles, *provider); if (docBook) pcBase = docBook;  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
     std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) {
         auto g = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });
-        g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers, trialNoWeb](const std::wstring& t) { if (trialNoWeb && trial::Users::browser(trial::Users::by(t).exe)) return std::string("브라우저를 쓰지 않는 시험이야."); trialUsers->expect(t); return std::string(); }; doer = g;
+        g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers, trialNoWeb](const std::wstring& t) { if (trialNoWeb && trial::Users::web(t)) return std::string("브라우저를 쓰지 않는 시험이야."); trialUsers->expect(t); return std::string(); }; doer = g;
     }
     cmd->tasks.use(doer);
     if (!mock || pcFake) {  // 기다렸다가 이어서 하기(Issue #142 §4-1). 모의 모드(--pc-fake)는 데이터 폴더의 시험용 폴더를 다운로드 폴더로 보고, PC 끄기는 가짜다(실제로 끄지 않는다)
@@ -2221,8 +2221,10 @@ static int run(int argc, char** argv) {
     if (open && !forceNoRuntime) runtimeFound = shell::runtimeAvailable(runtimeVersion);
     const ShellMode shellMode = chooseShell(open, forceNoRuntime, runtimeFound);
     if (shellMode == ShellMode::Window) cmd->fm = [fmLink](fm::Ask ask) { return fmwin::request(*fmLink, ask); };  // 서버 스레드를 띄우기 전에 넣는다
-    if (trialTrace) std::thread([cmd, trialWeb, file = root / trial::kPending] {  // 실전 시험: 기다리는 일, 전원 세기, 도는 호출, 남은 켜고 끔을 시험 도구에 알린다
-        for (std::string was;; Sleep(100)) { bool power, later, busy; { std::lock_guard<std::mutex> lk(cmd->mu); power = cmd->powerCount.has_value(); later = !cmd->waitLater.empty(); busy = cmd->waiting > 0 || trialWeb->out > 0; } const std::string now = std::to_string(cmd->waits.list().size() + (later ? 1 : 0)) + (power ? " 1" : " 0") + (busy ? " 1\n" : " 0\n") + trial::leftover(*cmd) + "\n"; if (now != was && (std::ofstream(file, std::ios::binary | std::ios::trunc) << now).flush()) was = now; }
+    if (trialTrace) std::thread([cmd, trialWeb, tube, docBook, file = root / trial::kPending, wipe = root / trial::kWipe] {  // 실전 시험: 기다리는 일, 전원 세기, 도는 호출, 남은 켜고 끔을 시험 도구에 알린다
+        for (std::string was;; Sleep(100)) { bool power, later, busy; { std::lock_guard<std::mutex> lk(cmd->mu); power = cmd->powerCount.has_value(); later = !cmd->waitLater.empty(); busy = cmd->waiting > 0 || trialWeb->out > 0; }
+            if (std::error_code ec; !busy && std::filesystem::exists(wipe, ec)) { trial::wipe(*cmd); docBook->shelf.drop(); tube->drop(); std::filesystem::remove(wipe, ec); }
+            const std::string now = std::to_string(cmd->waits.list().size() + (later ? 1 : 0)) + (power ? " 1" : " 0") + (busy ? " 1\n" : " 0\n") + trial::leftover(*cmd, docBook->shelf.holds() || docBook->shelf.late(), tube->holds()) + "\n"; if (now != was && (std::ofstream(file, std::ios::binary | std::ios::trunc) << now).flush()) was = now; }
     }).detach();
     if (trialTrace && !trialQuiet) trial::showWindow();
     std::thread(serve).detach();  // 서버는 어떤 모드에서도 별도 스레드에서 돈다

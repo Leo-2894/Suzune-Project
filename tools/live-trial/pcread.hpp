@@ -108,6 +108,8 @@ public:
     std::wstring root;  // 시험 폴더
     void start(const fs::path& ledger) { users_ = std::make_unique<trial::Users>(ledger, root); known_.clear(); hidden_.clear(); }  // 부탁이 새로 시작될 때. 그때까지 있던 창은 모두 사용자의 것이 된다
     void expect(const std::wstring& target) const { if (users_) users_->expect(target); }  // 곧 연다
+    trial::Opened group(const std::wstring& job) const { trial::Opened o; GetSystemTimeAsFileTime(&o.since); o.before = trial::Users::now(); o.job = job; if (users_) users_->add(o); return o; }  // 준비 스크립트를 곧 부른다
+    void also(const trial::Opened& run, const std::wstring& target, const std::wstring& exe = {}) const { trial::Opened o = trial::Users::by(target, exe); o.root = 0; o.since = run.since; o.before = run.before; if (users_) users_->add(o); }  // 그 스크립트가 열었다고 알린 것
     void look() {  // 새 창을 알아본다. 되살릴 수 있는 앱은 0.4초 넘게 떨어진 두 번이 모두 깨끗해야 한다
         for (const auto& i : windows()) { const HWND h = reinterpret_cast<HWND>(i.w.handle); const auto it = known_.find(h); if (it != known_.end() && it->second.exe.size() && GetTickCount64() - it->second.at >= 400) weigh(h, it->second); }
     }
