@@ -190,6 +190,9 @@ target_link_libraries(zip_tests PRIVATE shell32 ole32 advapi32 normaliz)
 add_test(NAME zip_tests COMMAND zip_tests)
 set_tests_properties(zip_tests PROPERTIES TIMEOUT 120)
 # 실제 클립보드 읽기(Issue #131 ④ §5). 클립보드를 덮어써서 window 라벨로 CI 에서만 돈다(사용자 PC 에서는 ctest -LE window 로 빠진다).
+add_executable(clipset_tests tests/clipset_tests.cpp)  # 글을 클립보드에 넣기(Issue #175). 가짜 클립보드만 쓴다
+target_link_libraries(clipset_tests PRIVATE ws2_32 winhttp crypt32 bcrypt user32 gdi32 shell32 ole32 advapi32 normaliz)
+add_test(NAME clipset_tests COMMAND clipset_tests)
 add_executable(clip_live_tests tests/clip_live_tests.cpp)
 add_test(NAME clip_live_tests COMMAND clip_live_tests)
 set_tests_properties(clip_live_tests PROPERTIES TIMEOUT 60)
@@ -292,7 +295,7 @@ set_tests_properties(trial_tests trial_live_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(trial_live_tests flash_live_tests watchwin_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test talk_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test clipset_tests talk_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

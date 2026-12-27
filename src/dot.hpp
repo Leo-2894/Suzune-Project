@@ -304,6 +304,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
         else if (r.action == pc::Action::FileWrite) s += " (target: `folder > file name > text`. Saves the text as a new .txt file. Leave folder and file name empty if the user did not say them, like ` > > text`. Copy the text as the user dictated it, and use `\\n` for a line break. To save the conversation so far use only `[대화]` as the text, and to save the assistant's last answer use only `[마지막 답]`; the app fills them in)";
         else if (r.action == pc::Action::FileAppend) s += " (target: `file name > text`. Adds the text to the end of an existing .txt or .md file. Copy the text as the user dictated it)";
+        else if (r.action == pc::Action::ClipSet) s += " (target: the text to put on the clipboard, exactly as the user dictated it. For the assistant's last answer use only `[마지막 답]`, for the conversation so far only `[대화]`; the app fills them in)";
         else if (r.action == pc::Action::FileZip) s += " (target: `file or folder`, or `file or folder > destination folder or new name` only if the user said it. Makes one .zip)";
         else if (r.action == pc::Action::FileUnzip) s += " (target: `zip file`, or `zip file > destination folder` only if the user said it)";
         else if (r.action == pc::Action::WindowList) s += " (no target) tells which apps have a window open now. The app writes the names itself";

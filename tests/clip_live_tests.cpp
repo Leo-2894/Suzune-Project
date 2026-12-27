@@ -60,6 +60,8 @@ int main() {
     CHECK(d.fail == pc::Failure::None && d.material.size() - (d.material.find("\n---\n") + 5) == 6000 && d.detail.find("앞부분만") != std::string::npos);
     std::printf("[clip] 글 %zu바이트, 판정 %s\n", d.material.size(), d.fail == pc::Failure::None ? "읽음" : "실패");
 
+    CHECK(clipboard::writeNow("넣은 글\r\n둘째 줄") && clipboard::readNow().text == "넣은 글\r\n둘째 줄");  // 글 넣기(#175)
+
     put(nullptr);  // 시험 글을 남기지 않는다
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("clip_live_tests ok\n");
