@@ -414,6 +414,12 @@ inline std::vector<sheet::Line> undo(const Shot& home, const Shot& now) {
     if (home.bright >= 0 && now.bright != home.bright) v.push_back({"brightness", n(home.bright)});
     return v;
 }
+// 부탁 뒤에 달라진 앱별 소리. 부탁 앞(준비 뒤)의 값을 돌려준다
+inline std::vector<appctl::Voice> voicesBack(const Shot& before, const Shot& after) {
+    std::vector<appctl::Voice> v; for (const appctl::Voice& x : before.voices) for (const appctl::Voice& y : after.voices) if (x.id == y.id && x.device == y.device && (x.volume != y.volume || x.muted != y.muted)) v.push_back(x); return v;
+}
+// 되돌리는 차례는 바꾼 차례의 거꾸로다: 부탁이 바꾼 것(voices) → 준비 스크립트가 바꾼 것(end) → 시험이 시작될 때의 값(home). home 은 end 뒤의 값을 새로 읽어 견준다
+template <class V, class E, class H> void unwind(bool asked, V voices, E end, H home) { if (asked) voices(); end(); home(); }
 inline bool closable(const Win& w) { return w.ours && w.clean; }  // 시험이 연 창만. 되살아난 탭이 있으면 닫지 않는다
 inline void close(const Win& w) {
     if (w.exe != "notepad.exe") { PostMessageW(w.h, WM_CLOSE, 0, 0); return; }

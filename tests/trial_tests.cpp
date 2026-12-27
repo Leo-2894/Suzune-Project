@@ -215,6 +215,17 @@ static void stopping() {
     for (const char* r : {"timeout", "network", "refresh_failed", "auth_expired", "http_error", "response_failed", "response_incomplete", "stream_incomplete", "response_empty"}) CHECK(stops::linkError(chatgpt::reasonText(r)));  // 제품의 글이 바뀌면 여기서 드러난다
     const std::vector<sheet::Item> v = {item(R"("say":["말"],"want":[["volume","30"]])")}; CHECK(sheet::left(v, {}).size() == 1 && sheet::left(v, {{"가1", "됨"}}).empty() && sheet::left(v, {{"가1", "미검증"}}).size() == 1 && sheet::left(v, {{"가1", "미검증"}, {"가1", "미검증"}}).empty());
 }
+static void unwinding() {  // 준비 스크립트가 소리를 바꾸고 되돌려도, 끝난 뒤의 값은 준비 앞과 같다
+    for (const bool asked : {true, false}) {
+        int app = 50, volume = 40; const auto shot = [&] { pcread::Shot s; s.volume = volume; appctl::Voice v; v.id = "가"; v.volume = app; s.voices = {v}; return s; };
+        const pcread::Shot home = shot(); volume = 20; const int kept = volume; app = 20; const pcread::Shot a = shot(); if (asked) { app = 80; volume = 40; } const pcread::Shot b = shot();  // 도구의 준비(볼륨 20)를 스크립트가 읽어 두었다가 그 값으로 되돌린다
+        pcread::unwind(asked, [&] { for (const appctl::Voice& x : pcread::voicesBack(a, b)) app = x.volume; }, [&] { app = 50; volume = kept; }, [&] { for (const sheet::Line& l : pcread::undo(home, shot())) if (l[0] == "volume") volume = std::stoi(l[1]); });
+        CHECK(app == 50 && volume == 40);
+        const auto back = pcread::voicesBack(a, b); CHECK(asked ? back.size() == 1 && back[0].volume == 20 : back.empty());  // 부탁이 바꾼 것만, 부탁 앞의 값으로
+    }
+    const sheet::Item i = item(R"("say":["말"],"want":[["volume","30"],["script","b.cmd","want","1"]])"); CHECK(sheet::scripted(i) && !sheet::scripted(item(R"("say":["말"],"want":[["volume","30"]])")));
+    stops::Watch w(true, 150000); CHECK(!w.done(2000, false, !sheet::scripted(i)) && !w.done(12000, false, !sheet::scripted(i)) && w.done(17000, false, !sheet::scripted(i)));  // 확인 스크립트가 있으면 15초를 다 본다
+}
 static void restoring() {
     { const fs::path d = base / L"앱 자료"; fs::create_directories(d); std::ofstream(d / L"memory.dat") << "앞 부탁에서 기억한 것"; CHECK(pcread::freshData(d) && !fs::exists(d / L"memory.dat") && pcread::text(d / L"settings.txt").find("gpt-6-luna") != std::string::npos); fs::remove_all(d); }
     pcread::Shot h, n; h.volume = 40; h.muted = 0; h.bright = 70; n = h; CHECK(pcread::undo(h, n).empty()); n.volume = 10; n.muted = 1; n.bright = 20;
@@ -309,6 +320,6 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && std::wstring(argv[1]) == L"--window") return windowChild(argv[2]);
     if (argc > 1 && std::wstring(argv[1]) == L"--live") { live(); std::printf(failures ? "실패 %d\n" : "trial_live_tests 통과\n", failures); return failures ? 1 : 0; }
     base = fs::temp_directory_path() / (L"suzune-trial-" + std::to_wstring(GetCurrentProcessId())); for (const wchar_t* f : trial::kFolders) fs::create_directories(base / f); base = fs::path(files::finalPath(files::openPath(base.wstring(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).h));
-    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); leaving(); browsing(); webApps(); scripting(); watching15(); reading(); restoring(); stopping(); option();
+    folder(); parsing(); approving(); plans(); judging(); extraWindows(); extraActs(); mixing(); leaving(); browsing(); webApps(); scripting(); watching15(); reading(); restoring(); unwinding(); stopping(); option();
     std::error_code ec; fs::remove_all(base, ec); std::printf(failures ? "실패 %d\n" : "trial_tests 통과\n", failures); return failures ? 1 : 0;
 }

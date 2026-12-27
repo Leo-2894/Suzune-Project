@@ -197,11 +197,11 @@ public:
         stops::Watch watch(it.work, it.limit * 1000LL); bool ok = false; auto looked = Clock::now() - std::chrono::seconds(10);
         while (s.broken.empty()) {
             if (!o.quiet) wins.look(); poll(s, false); later(it, began); if (const std::string w = wrong(hands); !w.empty()) { s.broken = w; break; }
-            if (last && since(looked) >= 1000) { looked = Clock::now(); const pcread::Shot now = pc.shot(); const auto did = acts(); ok = !it.want.empty(); for (const sheet::Line& w : it.want) { if (w[0] == "script") continue; const sheet::Read r = sheet::aboutWords(w) ? words(w, s, now) : pcread::check(w, now, pc, wall, did, &a); ok = ok && r.known && r.ok; }  // 확인 스크립트는 앱이 멈춘 뒤에만 부른다
+            if (last && since(looked) >= 1000) { looked = Clock::now(); const pcread::Shot now = pc.shot(); const auto did = acts(); ok = std::any_of(it.want.begin(), it.want.end(), [](const sheet::Line& w) { return w[0] != "script"; }); for (const sheet::Line& w : it.want) { if (w[0] == "script") continue; const sheet::Read r = sheet::aboutWords(w) ? words(w, s, now) : pcread::check(w, now, pc, wall, did, &a); ok = ok && r.known && r.ok; }  // 확인 스크립트는 앱이 멈춘 뒤에만 부른다
                 }
             if (!it.work && pending()) s.booked = true;  // 하지 말아야 할 말에 예약이 걸리면 그것으로 갈린다. 끝날 때까지 기다리지 않는다
             const bool more = (it.work && pending()) || doneLater_.size() < static_cast<size_t>(std::count_if(it.set.begin(), it.set.end(), [](const sheet::Line& l) { return l[0] == "later"; })) || (!ok && last && ringsBefore(it.limit * 1000LL - since(turnAt_)));
-            if (!last && !more) return; if (watch.done(since(turnAt_), more, ok)) return; Sleep(200);
+            if (!last && !more) return; if (watch.done(since(turnAt_), more, ok && !sheet::scripted(it))) return; Sleep(200);
         }
     }
     // 준비 스크립트. 그것과 그것이 낳은 프로세스의 창은 시험의 창이다
@@ -235,7 +235,7 @@ public:
             if (it.work && any && met && !talk && it.human.empty() && s.broken.empty()) s.broken = "부탁하기 전부터 그 상태였어";
         }
         if (o.setupOnly) {  // 준비와 되돌리기만. 앱에 말을 보내지 않고 결과에도 남기지 않는다
-            sheet::Verdict v; v.result = s.broken.empty() ? "준비됨" : "준비 안 됨"; v.cause = s.broken; for (size_t k = 0; k < it.want.size(); ++k) if (!sheet::aboutWords(it.want[k])) v.note += " " + it.want[k][0] + "=" + (!s.before[k].known ? "모름" : s.before[k].ok ? "맞음" : "아님"); undoSetup(); restore(a, pc.shot()); groups_.clear(); forget(); return v;
+            sheet::Verdict v; v.result = s.broken.empty() ? "준비됨" : "준비 안 됨"; v.cause = s.broken; for (size_t k = 0; k < it.want.size(); ++k) if (!sheet::aboutWords(it.want[k])) v.note += " " + it.want[k][0] + "=" + (!s.before[k].known ? "모름" : s.before[k].ok ? "맞음" : "아님"); putBack(false, a, a); groups_.clear(); forget(); return v;
         }
         const long callsA = app.calls(); const auto began = Clock::now(); turnAt_ = began; if (callsA < 0) s.broken = "호출 수를 읽지 못했어";
         std::set<size_t> used;
@@ -258,13 +258,13 @@ public:
         settle(it, s, hands, began, wall, a, true); poll(s, true); if (!o.quiet) wins.look(); if (!laterBad_.empty() && s.broken.empty()) s.broken = "준비: " + laterBad_;
         const pcread::Shot b = pc.shot(); s.acts = acts(); const long callsB = app.calls(); s.calls = callsA < 0 || callsB < 0 ? 0 : static_cast<int>(callsB - callsA); stop.used(callsA < 0 ? 0 : callsB < 0 ? -1 : callsB - callsA);
         for (const sheet::Line& w : it.want) s.after.push_back(sheet::aboutWords(w) ? words(w, s, b) : w[0] == "script" ? s.broken.empty() ? answer(w) : sheet::Read{} : pcread::check(w, b, pc, wall, s.acts, &a));
-        undoSetup(); const sheet::Item wide = sheet::loose(it);
+        const sheet::Item wide = sheet::loose(it);
         for (const std::string& c : pcread::changed(a.files, b.files)) { s.treeChanged = true; if (!sheet::expected(c, wide)) s.strayFiles.push_back(c); }
         for (const std::string& c : pcread::strayState(a, b, wide)) s.strayState.push_back(c);
         for (const pcread::Win& w : b.wins) if (w.ours && std::none_of(a.wins.begin(), a.wins.end(), [&](const pcread::Win& x) { return x.h == w.h; })) ++s.newWindows;
         if (s.broken.empty() && pcread::mixed(b.wins)) s.broken = kMixed;
         for (const std::string& c : pcread::strayWindows(a, b, wide)) s.strayState.push_back(c); if (it.work) for (const std::string& c : pcread::strayActs(s.acts, wide)) s.strayState.push_back(c);
-        const sheet::Verdict r = sheet::judge(it, s); record(it, s, r, shotA, pcread::json(b, root(), true)); restore(a, b); groups_.clear(); forget(); return r;
+        const sheet::Verdict r = sheet::judge(it, s); record(it, s, r, shotA, pcread::json(b, root(), true)); putBack(true, a, b); groups_.clear(); forget(); return r;
     }
     bool await(const sheet::Line& l, long long hands) { const auto t = Clock::now(); const sheet::Line w(l.begin() + 2, l.end()); while (since(t) < std::atoi(l[1].c_str()) * 1000LL) { if (!o.quiet) wins.look(); if (!wrong(hands).empty()) return false; const pcread::Shot s = pc.shot(); if (pcread::check(w, s, pc, s.at, {}, nullptr).ok) return true; Sleep(400); } return false; }
     static sheet::Read words(const sheet::Line& w, const sheet::Seen& s, const pcread::Shot& b) {  // 앱의 말을 이 PC 의 값이나 정해 둔 답과 견준다
@@ -284,10 +284,12 @@ public:
         std::vector<std::string> told; for (const sheet::Turn& t : it.say) told.push_back(t.text.empty() ? "(" + std::to_string(t.wait) + "초)" : t.text);
         add(o.out / L"detail.jsonl", "{\"id\":" + jstr(it.id) + ",\"say\":" + list(told) + ",\"talk\":[" + talk_ + "],\"cards\":[" + cardLog_ + "],\"acts\":" + ac + "],\"wants\":" + w + "],\"strayFiles\":" + list(s.strayFiles) + ",\"strayState\":" + list(s.strayState) + ",\"human\":" + jstr(it.human) + ",\"broken\":" + jstr(s.broken) + ",\"before\":" + a + ",\"after\":" + b + "}\n");
     }
-    void restore(const pcread::Shot& a, const pcread::Shot& b) {  // 바뀐 것만 되돌리고, 시험이 연 창만 닫는다. 되살아난 탭이 있는 창은 그대로 둔다
-        if (o.quiet) return; for (const sheet::Line& l : pcread::undo(home_, b)) if (const std::string w = prepare(l, pc, o); !w.empty()) stop.fail("되돌리지 못했어: " + w);
+    void putBack(bool asked, const pcread::Shot& a, const pcread::Shot& b) {
+        pcread::unwind(asked, [&] { if (!o.quiet) for (const appctl::Voice& x : pcread::voicesBack(a, b)) { appwin::WinPc p; p.setVolume(x, x.volume); p.setMuted(x, x.muted); } }, [&] { undoSetup(); }, [&] { restore(); });
+    }
+    void restore() {  // 바뀐 것만 되돌리고, 시험이 연 창만 닫는다. 되살아난 탭이 있는 창은 그대로 둔다
+        if (o.quiet) return; const pcread::Shot b = pc.shot(); for (const sheet::Line& l : pcread::undo(home_, b)) if (const std::string w = prepare(l, pc, o); !w.empty()) stop.fail("되돌리지 못했어: " + w);
         if (!home_.device.empty() && b.device != home_.device) stop.fail("소리 장치가 바뀌었어. 직접 되돌려 줘");  // Windows 에 바꾸는 공개 방법이 없다
-        for (const appctl::Voice& v : b.voices) for (const appctl::Voice& x : a.voices) if (v.id == x.id && v.device == x.device && (v.volume != x.volume || v.muted != x.muted)) { appwin::WinPc p; p.setVolume(x, x.volume); p.setMuted(x, x.muted); }
         if (!pcread::closeOurs(wins)) stop.fail("시험이 연 창이 남았어(되살아난 탭이 있어 닫지 않았거나 닫히지 않았어)");
         if (!wins.putBack()) stop.fail("사용자의 창을 처음 자리로 되돌리지 못했어");
     }
