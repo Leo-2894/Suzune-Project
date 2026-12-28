@@ -282,6 +282,12 @@ static void option() {  // 앱 쪽 시험 옵션
     trial::Guard g(fake, trace, false, mine); t.window = 7; t.label = "일기장"; CHECK(g.run(A::WindowClose, t).fail == pc::Failure::NoPermission && fake->ran == 0); std::vector<std::wstring> told; g.opening = [&](const std::wstring& x) { told.push_back(x); return std::string(x == L"site:https://a.com" ? "안 돼" : ""); }; t.window = 0; CHECK(g.run(A::VolumeSet, t).fail == pc::Failure::None && fake->ran == 1);
     const std::vector<std::string> l = sheet::split(pcread::text(base / L"trace.jsonl"), '\n'); json::Value a, b; CHECK(told.empty() && l.size() == 3 && json::parse(l[0], a) && json::parse(l[1], b)); CHECK(a.str("label") == "일기장" && !a.str("detail").empty() && a.get("guard")->b && !b.get("guard")->b);  // 막은 때마다 고른 대상과 까닭을 남긴다
     t.path = "C:\\x\\calc.exe"; g.run(A::Launch, t); g.run(A::SettingsOpen, {}); CHECK(told.size() == 2 && told[0] == L"C:\\x\\calc.exe" && told[1] == L"ms-settings:"); t.path = "site:https://a.com"; CHECK(g.run(A::Launch, t).fail == pc::Failure::NoPermission);  // 켜기 전에 적는다
+    {   // 웹 검색만 모델이 낸 찾을 말을 함께 적는다. 보낸 글과 다를 수 있다
+        pc::TaskBook book; const auto s = std::make_shared<trial::Guard>(fake, std::make_shared<trial::Trace>(base / L"searched.jsonl"), true, mine); struct Any : Fake { pc::Found find(A, const std::string& w) override { return {pc::Failure::None, "", {{w, w, "", 0, 0}}}; } }; s->base = std::make_shared<Any>();
+        s->searched = [&book] { const auto all = book.list(); return all.empty() ? std::string() : all.back().words; }; book.use(s);
+        book.propose("search", "속초 날씨", "모레 속초 눈 와?", false); book.propose("mute", "", "음소거해 줘", false);
+        const std::vector<std::string> n = sheet::split(pcread::text(base / L"searched.jsonl"), '\n'); json::Value x, y; CHECK(n.size() >= 2 && json::parse(n[0], x) && json::parse(n[1], y)); CHECK(x.str("words") == "속초 날씨" && x.str("path") == "모레 속초 눈 와?" && !y.get("words"));
+    }
 }
 
 // ---- 실제 창(window 라벨, CI 에서만) ---- 이 프로그램이 스스로 띄운 창만 쓴다

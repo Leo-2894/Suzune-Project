@@ -192,11 +192,11 @@ inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const 
 class Trace {
 public:
     explicit Trace(fs::path file) : file_(std::move(file)) {}
-    void add(const std::string& act, const pc::Target& t, const pc::Done& d, long long ms, bool guard) {
+    void add(const std::string& act, const pc::Target& t, const pc::Done& d, long long ms, bool guard, const std::string& words = {}) {  // words: 모델이 낸 찾을 말(웹 검색만)
         const auto s = [](const char* k, const std::string& v) { return std::string(",\"") + k + "\":\"" + jsonEscape(v) + "\""; };
         std::lock_guard<std::mutex> lk(m_);
         std::ofstream(file_, std::ios::binary | std::ios::app) << "{\"act\":\"" + jsonEscape(act) + "\"" + s("label", t.label) + s("path", t.path) + s("title", t.title) + s("to", t.to) + ",\"fail\":" + std::to_string(static_cast<int>(d.fail)) +
-            s("detail", d.detail) + ",\"ms\":" + std::to_string(ms) + ",\"guard\":" + (guard ? "true" : "false") + "}\n";
+            s("detail", d.detail) + (words.empty() ? "" : s("words", words)) + ",\"ms\":" + std::to_string(ms) + ",\"guard\":" + (guard ? "true" : "false") + "}\n";
     }
 private:
     std::mutex m_; fs::path file_;
@@ -223,13 +223,14 @@ struct CountedWeb : chatgpt::WinHttpWeb {
 struct Guard : pc::Executor {
     Guard(std::shared_ptr<pc::Executor> b, std::shared_ptr<Trace> t, bool q, std::function<bool(unsigned long long)> u) : base(std::move(b)), trace(std::move(t)), quiet(q), userWindow(std::move(u)) {}
     std::function<bool(unsigned long long)> settled = [](unsigned long long) { return true; }; std::function<std::string(const std::wstring&)> opening = [](const std::wstring&) { return std::string(); };  // opening: 앱이나 설정 화면을 켜기 직전. 켜면 안 되면 까닭을 돌려준다
+    std::function<std::string()> searched = [] { return std::string(); };  // 지금 하는 웹 검색에서 모델이 낸 찾을 말. 나가는 글(path)과 다를 수 있다
     std::shared_ptr<pc::Executor> base; std::shared_ptr<Trace> trace; bool quiet; std::function<bool(unsigned long long)> userWindow;
     bool supports(pc::Action a) const override { return base->supports(a); }
     pc::Found find(pc::Action a, const std::string& w) override { return base->find(a, w); }
     pc::Done run(pc::Action a, const pc::Target& t) override {
         std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && (a == pc::Action::Launch || (a == pc::Action::AppDo && !t.window))) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
         const pc::Done d = no.empty() ? base->run(a, t) : pc::Done{pc::Failure::NoPermission, no};
-        trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty());
+        trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty(), a == pc::Action::Search ? searched() : std::string());
         return d;
     }
 };

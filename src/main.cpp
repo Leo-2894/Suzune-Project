@@ -2011,7 +2011,8 @@ static int run(int argc, char** argv) {
     std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) {
         auto g = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });
-        g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers, trialNoWeb](const std::wstring& t) { if (trialNoWeb && trial::Users::web(t)) return std::string("브라우저를 쓰지 않는 시험이야."); trialUsers->expect(t); return std::string(); }; doer = g;
+        g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers, trialNoWeb](const std::wstring& t) { if (trialNoWeb && trial::Users::web(t)) return std::string("브라우저를 쓰지 않는 시험이야."); trialUsers->expect(t); return std::string(); };
+        g->searched = [c = cmd.get()] { const auto all = c->tasks.list(); const auto it = std::find_if(all.rbegin(), all.rend(), [](const pc::Task& t) { return t.action == pc::Action::Search; }); return it == all.rend() ? std::string() : it->words; }; doer = g;
     }
     cmd->tasks.use(doer);
     if (!mock || pcFake) {  // 기다렸다가 이어서 하기(Issue #142 §4-1). 모의 모드(--pc-fake)는 데이터 폴더의 시험용 폴더를 다운로드 폴더로 보고, PC 끄기는 가짜다(실제로 끄지 않는다)
