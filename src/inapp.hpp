@@ -28,10 +28,11 @@ enum : unsigned { kCtrl = 1, kShift = 2, kAlt = 4 };
 struct Keys { unsigned mods; unsigned short vk; };
 // must: 부탁에 이 말 가운데 하나가 있어야 한다(빈칸으로 나눔). quiet: 눌러도 바뀌는 것이 없을 수 있어 확인하지 못해도 다음 걸음을 한다
 struct Row { const char* name; Keys keys; const char* must = ""; bool quiet = false; };
+constexpr const char* kSave = "저장하기";
 constexpr const char *kNew = "새 문서 열기", *kEnd = "맨 끝으로 가기", *kFind = "찾기 칸 열기", *kSum = "계산하기", *kFresh = "새로 시작하기", *kPlain = "표준 계산기로 바꾸기", *kScience = "공학용으로 바꾸기", *kShut = "맨 앞에 보이는 탭 닫기";
 inline const std::vector<Row>& rowsOf(Room r) {
-    static const std::vector<Row> note = {{kNew, {kCtrl, 'N'}}, {kEnd, {kCtrl, VK_END}, "", true}, {kFind, {kCtrl, 'F'}}, {"다음 찾기", {0, VK_F3}}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"글자 크게 보기", {kCtrl, VK_OEM_PLUS}}, {"글자 작게 보기", {kCtrl, VK_OEM_MINUS}}, {"글자 원래 크기로 보기", {kCtrl, '0'}, "", true}, {"저장하기", {kCtrl, 'S'}, "저장 세이브 save"}},
-        word = {{kEnd, {kCtrl, VK_END}, "", true}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"저장하기", {kCtrl, 'S'}, "저장 세이브 save"}},
+    static const std::vector<Row> note = {{kNew, {kCtrl, 'N'}}, {kEnd, {kCtrl, VK_END}, "", true}, {kFind, {kCtrl, 'F'}}, {"다음 찾기", {0, VK_F3}}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"글자 크게 보기", {kCtrl, VK_OEM_PLUS}}, {"글자 작게 보기", {kCtrl, VK_OEM_MINUS}}, {"글자 원래 크기로 보기", {kCtrl, '0'}, "", true}, {kSave, {kCtrl, 'S'}, "저장 세이브 save"}},
+        word = {{kEnd, {kCtrl, VK_END}, "", true}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {kSave, {kCtrl, 'S'}, "저장 세이브 save"}},
         calc = {{kSum, {0, VK_RETURN}}, {kFresh, {0, VK_ESCAPE}, "", true}, {kPlain, {kAlt, '1'}, "", true}, {kScience, {kAlt, '2'}, "", true}, {"프로그래머용으로 바꾸기", {kAlt, '4'}, "", true}},
         files = {{"뒤로 가기", {kAlt, VK_LEFT}}, {"앞으로 가기", {kAlt, VK_RIGHT}}, {"위 폴더로 가기", {kAlt, VK_UP}}, {"새 탭 열기", {kCtrl, 'T'}}, {"새로 고치기", {0, VK_F5}, "", true}, {kFind, {kCtrl, 'F'}}, {kShut, {kCtrl, 'W'}, "닫 close 종료 없애 치워 치우 클로즈 shut"}},
         web = {{"새 탭 열기", {kCtrl, 'T'}}, {kShut, {kCtrl, 'W'}, "닫 꺼 끄 close 종료 없애 치워 치우 클로즈 shut"}, {"닫은 탭 다시 열기", {kCtrl | kShift, 'T'}}, {"다음 탭으로 가기", {kCtrl, VK_TAB}}, {"이전 탭으로 가기", {kCtrl | kShift, VK_TAB}}, {"첫째 탭으로 가기", {kCtrl, '1'}, "", true}, {"둘째 탭으로 가기", {kCtrl, '2'}, "", true}, {"셋째 탭으로 가기", {kCtrl, '3'}, "", true}, {"넷째 탭으로 가기", {kCtrl, '4'}, "", true}, {"다섯째 탭으로 가기", {kCtrl, '5'}, "", true}, {"여섯째 탭으로 가기", {kCtrl, '6'}, "", true}, {"일곱째 탭으로 가기", {kCtrl, '7'}, "", true}, {"여덟째 탭으로 가기", {kCtrl, '8'}, "", true}, {"마지막 탭으로 가기", {kCtrl, '9'}, "", true}},
@@ -262,6 +263,11 @@ inline bool ordered(const std::string& must, const std::string& said) {
 // 해도 되는 걸음인지 모두 본 뒤에 시작한다. said 는 사용자가 한 말과 승인 칸에 보인 할 일이다
 inline Plan checkedAll(Room r, Plan p, const std::string& said) {
     if (!p.why.empty()) return p; p.on = goesOn(said, p); const auto no = [&](const std::string& why) { p.steps.clear(); p.why = why; return p; }; const std::string sq = pc::squash(fold(said));
+    // 시킨 것인지 확실하지 않은 저장은 빼고 나머지만 한다. 저장하지 않았다고 말한다
+    if (const size_t row = rowAt(r, kSave); row < rowsOf(r).size() && !ordered(rowsOf(r)[row].must, said)) {
+        const auto cut = std::remove_if(p.steps.begin(), p.steps.end(), [&](const Step& s) { return isRow(r, s, kSave); }); p.unsaved = cut != p.steps.end(); p.steps.erase(cut, p.steps.end());
+        if (p.unsaved && p.steps.empty()) return no("저장하라는 말인지 확실하지 않아서 저장하지 않았어.");
+    }
     for (size_t i = 0; i < p.steps.size(); ++i) {
         Step& s = p.steps[i];
         if (s.what == Step::Key) {
@@ -421,7 +427,8 @@ private:
         if (const std::string why = refuseApp(appKind(t.title, t.path)); !why.empty()) return no(Failure::NoPermission, why);
         std::vector<std::string> kept; r.job->show("어떻게 할지 정하는 중이야"); const From how = r.room == Room::Calc ? From::Sum : From::Ask; const std::string to = hide(t.to, &kept, how), mine = hide(r.job->ask, &kept, how); const auto [ok, said] = model(*r.job, planNote(r.room), "앱: " + t.title + "\n할 일: " + to + "\n사용자의 말: " + mine); if (!ok) return no(Failure::ExecFailed, said);
         bool lost = false; const std::string answer = shown(said, kept, &lost); static const std::regex mark("(?:숫자|메일) ?[A-Z]{1,3}(?![A-Za-z])|[(](?:숫자|메일)[)]"); const bool writes = said.find("쓰기 ") != std::string::npos;
-        for (std::sregex_iterator i(said.begin(), said.end(), mark), end; i != end; ++i) { const size_t at = static_cast<size_t>(i->position()); lost = lost || !(at > 0 && said[at - 1] == '(' && at + i->length() < said.size() && said[at + i->length()] == ')'); }  // 꼴을 바꿔 적은 표시는 그 글자가 그대로 써진다
+        const auto bare = [&](const std::string& s) { std::vector<std::string> v; for (std::sregex_iterator i(s.begin(), s.end(), mark), end; i != end; ++i) { const size_t at = static_cast<size_t>(i->position()), to_ = at + static_cast<size_t>(i->length()); if (!(at > 0 && s[at - 1] == '(' && to_ < s.size() && s[to_] == ')')) v.push_back(i->str()); } return v; };
+        const std::vector<std::string> own = bare(to + "\n" + mine); for (const std::string& m : bare(said)) lost = lost || std::find(own.begin(), own.end(), m) == own.end();  // 부탁에 있던 말("숫자 B2층")은 표시가 아니다. 꼴을 바꿔 적은 표시는 그 글자가 그대로 써진다
         for (size_t i = 0; i < kept.size() && writes; ++i) { const std::string a = "숫자" + label(i) + ")", b = "메일" + label(i) + ")"; const auto has = [&](const std::string& x) { return x.find(a) != std::string::npos || x.find(b) != std::string::npos; }; lost = lost || (has(to) && !has(said)); if (r.room == Room::Calc && has(said) && several(kept[i], r.said)) return no(Failure::Unsupported, "수가 여럿 붙어 있어서 계산하지 않았어. 수 사이에 더하기 같은 기호를 넣어 말해 줘."); }  // 할 일에 있던 것을 빠뜨리고 썼다고 하지 않는다
         if (lost) return no(Failure::Unsupported, "가린 번호나 주소를 제자리에 되돌리지 못해서 하지 않았어.");
         const Plan p = checked(r.room, planOf(r.room, answer, r.said), r.said); r.on = p.on; if (!p.why.empty()) return no(Failure::Unsupported, p.why);  // 창을 건드리기 전에 모두 본다
@@ -442,7 +449,7 @@ private:
         if (why.empty() && desk->changed(r.w) == kAsking) why = kAsking;  // 저장할 곳을 묻는 창처럼 아직 끝나지 않은 것을 했다고 하지 않는다
         const auto line = [&](const std::vector<std::string>& v) { std::string s; for (const std::string& x : v) s += (s.empty() ? "" : ", ") + x; return s; };
         if (!why.empty()) { Done d = no(Failure::ExecFailed, why); if (!r.did.empty()) { d.detail += " 여기까지는 했어: " + line(r.did); d.say += " 여기까지는 했어: " + line(r.told) + "."; } return d; }
-        const std::string sum = r.room == Room::Calc && r.wrote ? desk->answer(r.w) : std::string(); Done d; d.detail = t.title + ": " + line(r.did) + (sum.empty() ? "" : "\n답: " + sum); d.say = t.title + "에서 이렇게 했어: " + line(r.told) + "." + (sum.empty() ? "" : " 답은 아래에 적어 뒀어.");
+        const std::string sum = r.room == Room::Calc && r.wrote ? desk->answer(r.w) : std::string(); Done d; d.detail = t.title + ": " + line(r.did) + (sum.empty() ? "" : "\n답: " + sum); d.say = t.title + "에서 이렇게 했어: " + line(r.told) + "." + (sum.empty() ? "" : " 답은 아래에 적어 뒀어.") + (p.unsaved ? " 저장은 하지 않았어." : "");
         if (!r.seen || (r.room == Room::Calc && r.wrote && sum.empty())) { d.fail = Failure::VerifyFailed; const std::string tail = " 그런데 바뀐 것은 확인하지 못했어. 한번 봐 줘."; d.detail += tail; d.say += tail; }
         return d;
     }

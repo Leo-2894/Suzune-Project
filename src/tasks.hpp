@@ -266,6 +266,12 @@ inline std::string squash(const std::string& s) {  // 비교용: ASCII 소문자
     for (char c : s) { if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue; o += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
     return o;
 }
+// 앱 안의 일을 사용자가 말했는가: 앱의 이름이나 할 일의 낱말(앞 두 글자, 짧으면 한 글자)이 하나라도 말에 있다. 하나도 없으면 모델이 먼저 꺼낸 일이다. 승인 칸의 말만 고른다
+inline bool appAsked(const std::string& words, const std::string& input) {
+    const AppTask w = appTask(words); const std::string in = squash(input); if (const std::string n = squash(w.said); !n.empty() && in.find(n) != std::string::npos) return true;
+    std::istringstream ws(w.task); for (std::string x; ws >> x;) { x = squash(x); size_t n = 0, chars = 0; for (; n < x.size(); ++n) if ((static_cast<unsigned char>(x[n]) & 0xC0) != 0x80 && ++chars == 3) break; if (chars < 3) for (n = 1; n < x.size() && (static_cast<unsigned char>(x[n]) & 0xC0) == 0x80;) ++n; if (n && in.find(x.substr(0, n)) != std::string::npos) return true; }
+    return false;
+}
 // 이름을 견줄 꼴: 빈칸, 문장 부호, 기호, 상표 표시를 뺀다("쿵짝!" → "쿵짝"). 로마 숫자와 동그라미 숫자는 이름의 일부라 남긴다
 inline std::string bareName(const std::string& s) {
     std::string o;
@@ -2836,7 +2842,7 @@ public:
         if (unsure || vague || !doubt.empty() || needsApproval(t, pre)) {
             const bool back = !pre && !t.external && t.origin == Origin::Model && takenBack(t.action, t.words, input), other = !pre && !t.external && t.origin == Origin::Model && notOrdered(t.action, t.words, input);
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{}; t.say = doubt.empty() ? f.say : doubt + (soundAction(t.action) ? " PC 전체 소리가 바뀌어." : playAction(t.action) ? " 지금 재생 중인 것에 하게 돼." : "");
-            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : t.action == Action::AppDo ? "앱 안에서 누르고 쓰는 일이라" : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : secret ? "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서" : other ? "그렇게 해 달라는 말인지 확실하지 않아서" : vague ? (t.filled == 2 ? "이야기를 어디까지 말한 것인지 확실하지 않아서" : "어느 답을 말한 것인지 확실하지 않아서") : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : t.action == Action::OpenFile || t.action == Action::FileMove || t.action == Action::FileCopy || t.action == Action::FileRename ? "말한 그 파일이 맞는지 확실하지 않아서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : t.action == Action::AppDo ? (appAsked(t.words, input) ? "앱 안에서 누르고 쓰는 일이라" : "앱 안에서 누르고 쓰는 일이고 내가 먼저 제안한 작업이라") : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : secret ? "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서" : other ? "그렇게 해 달라는 말인지 확실하지 않아서" : vague ? (t.filled == 2 ? "이야기를 어디까지 말한 것인지 확실하지 않아서" : "어느 답을 말한 것인지 확실하지 않아서") : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : t.action == Action::OpenFile || t.action == Action::FileMove || t.action == Action::FileCopy || t.action == Action::FileRename ? "말한 그 파일이 맞는지 확실하지 않아서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (t.span.empty() ? "" : " " + t.span) + (f.why.empty() ? "" : " " + f.why);
             return keep(t);

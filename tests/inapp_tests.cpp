@@ -150,20 +150,26 @@ static void writing() {
     { auto d = fake(); d->text = "쓰던 글"; d->newDoc = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "쓰던 글" && r.d.fail != pc::Failure::None && typed(*d) == 0); }
     { auto d = fake(); d->text = "쓰던 글"; const Ran r = go(d, "끝에 우유 쓰기", {"쓰기 우유"}, "메모장 끝에 우유라고 이어서 써 줘"); CHECK(d->text == "쓰던 글우유" && d->log.at(0) == "키1:35"); }  // 골라 둔 글을 덮지 않게 끝으로 간다
     { auto d = fake(); d->text = "쓰던 글"; go(d, "“여기에 추가” 쓰기", {"쓰기 여기에 추가"}, "메모장에 여기에 추가 라고 써 줘"); CHECK(d->text == "여기에 추가"); }  // 쓸 글에 든 말은 부탁이 아니다
+    // 시킨 것이 확실하지 않은 저장은 빼고 글만 쓴다. 저장 키는 누르지 않고 저장하지 않았다고 말한다
+    const auto unsaved = [](const Fake& d, const Ran& r, const char* text = "우유") { return d.text == text && std::count(d.log.begin(), d.log.end(), "키1:83") == 0 && r.d.fail == pc::Failure::None && has(r.d.say, "저장은 하지 않았어") && !has(r.d.say, "저장하기"); };
     { auto d = fake(); d->text = "쓰던 글"; go(d, "우유 쓰고 추가 구매 쓰기", {"쓰기 우유\n쓰기 추가 구매"}); CHECK(d->text == "우유추가 구매" && d->log.at(0) == "키1:78"); }  // 두 번 나눠 써도 처음에 정한 대로다
     { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->text = "쓰던 글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "쓰던 글" && has(r.d.say, "빈 칸이 아니라서")); }
     { auto d = fake(); d->at.doc = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->log.empty() && has(r.d.say, "글을 쓰는 자리가 아니라서")); }  // 열려 있던 찾기 칸에 쓰지 않는다
-    for (const char* s : {"우유 쓰고 저장하지 마", "우유 쓰고 저장은 하지 말고 둬"}) { auto d = fake(); go(d, s, {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
-    for (const char* s : {"우유 써 줘. 저장은 안 해도 돼", "우유 써 줘. 저장은 됐어", "우유 써 줘. 저장할 필요 없어", "저장은 빼고 우유 써 줘", "저장 없이 우유 써 줘"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
+    for (const char* s : {"우유 쓰고 저장하지 마", "우유 쓰고 저장은 하지 말고 둬"}) { auto d = fake(); const Ran r = go(d, s, {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(unsaved(*d, r), s); }
+    for (const char* s : {"우유 써 줘. 저장은 안 해도 돼", "우유 써 줘. 저장은 됐어", "우유 써 줘. 저장할 필요 없어", "저장은 빼고 우유 써 줘", "저장 없이 우유 써 줘"}) { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(unsaved(*d, r), s); }
     for (const char* s : {"우유 쓰고 저장해도 돼", "우유 쓰고 저장까지 해 줘", "우유 쓰고 저장도 해 줘"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(!d->log.empty() && d->log.back() == "키1:83", s); }
     { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->at.doc = false; const Ran r = go(d, "과일 두 줄로 쓰기", {"쓰기 사과\\n배"}); CHECK(d->log.empty() && has(r.d.say, "글을 쓰는 자리가 아니라서")); go(d, "사과 쓰기", {"쓰기 사과"}); CHECK(d->text == "사과"); }  // 한 줄 칸에서는 줄바꿈(Enter)을 누르지 않는다
     { auto d = fake(); go(d, "C:\\notes 쓰기", {"쓰기 C:\\notes"}); CHECK(d->text == "C:\\notes"); }  // 사용자가 말한 역빗금은 줄바꿈이 아니다
     { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->text = "글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "글" && has(r.d.say, "빈 문서가 아니라서")); }
-    { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}); CHECK(d->log.empty() && has(r.d.say, "저장하기")); }  // 저장은 시켰을 때만
-    for (const char* s : {"우유 써 줘, 저장하진 말고", "우유 쓰기만 하고 저장 버튼은 누르지 마", "우유 써 줘. 저장은 내가 할게", "우유 써 줘. 저장하기 전에 보여 줘", "우유 써 줘. 저장할지는 이따 정할래", "우유 써 줘. 아직 저장 전이야", "우유 써 줘. 저장까지는 필요 없어", "\"꼭 저장해 주세요\"라고 써 줘", "write 우유, don't save it"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
+    { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}); CHECK(unsaved(*d, r)); }  // 저장은 시켰을 때만
+    { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"키 9"}); CHECK(d->log.empty() && r.d.fail == pc::Failure::Unsupported && has(r.d.say, "저장하지 않았어")); }  // 저장을 빼면 남는 일이 없다
+    { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 5\n키 9"}); CHECK(d->log.empty() && has(r.d.say, "되돌리기")); }  // 시키지 않은 다른 걸음은 통째로 거절한다
+    { auto d = fake(); const Ran r = go(d, "우유 쓰고 저장하기", {"쓰기 우유\n키 9"}); CHECK(d->log.back() == "키1:83" && !has(r.d.say, "하지 않았어")); }
+    for (const char* s : {"우유 써 줘, 저장하진 말고", "우유 쓰기만 하고 저장 버튼은 누르지 마", "우유 써 줘. 저장은 내가 할게", "우유 써 줘. 저장하기 전에 보여 줘", "우유 써 줘. 저장할지는 이따 정할래", "우유 써 줘. 아직 저장 전이야", "우유 써 줘. 저장까지는 필요 없어", "\"꼭 저장해 주세요\"라고 써 줘", "write 우유, don't save it"}) { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(unsaved(*d, r), s); }
     for (const char* s : {"우유 쓰고 저장해", "우유 쓰고 바로 저장하고 알려 줘", "우유 적은 다음 저장 눌러 줘", "우유 쓰고 저장 부탁해", "write 우유 and save it"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(!d->log.empty() && d->log.back() == "키1:83", s); }
     for (const char* a : {"쓰기 연락처 숫자A", "쓰기 연락처 [숫자A]", "쓰기 연락처", "쓰기 연락처 (숫자B)", "쓰기 연락처 (숫자)"}) { auto d = fake(); const Ran r = go(d, "연락처 010-2222-3333 쓰기", {a}); SAY(d->log.empty() && r.d.fail != pc::Failure::None, a); }  // 가린 것을 되돌리지 못했거나 빠뜨렸으면 쓰지 않는다
     { auto d = fake(); go(d, "연락처 010-2222-3333 쓰기", {"쓰기 연락처 (숫자A)"}); CHECK(d->text == "연락처 010-2222-3333"); }
+    { auto d = fake(); go(d, "숫자 C3층 메일 B로 쓰기", {"쓰기 숫자 C3층 메일 B로"}); CHECK(d->text == "숫자 C3층 메일 B로"); auto e = fake(); const Ran r = go(e, "숫자 C3층 쓰기", {"쓰기 숫자 C3층 숫자 D"}); CHECK(e->log.empty() && has(r.d.say, "되돌리지 못해서")); }  // 부탁에 있던 말은 표시가 아니다
     { auto d = fake(); go(d, "우유 쓰고 저장", {"쓰기 우유\n키 9"}); CHECK(d->log.back() == "키1:83"); }
     { auto d = fake(); d->text = "쓰던 글"; const Ran r = go(d, "우유 쓰고 크게 보기", {"쓰기 우유\n키 6\n키 6\n키 6\n키 6"}); size_t keys = 0; for (const auto& l : d->log) keys += l.rfind("키", 0) == 0; CHECK(keys == 4 && has(r.d.say, "다섯 걸음")); }  // 앱이 더한 걸음까지 다섯이다
     { auto d = fake(); d->asks = true; const Ran r = go(d, "우유 쓰고 저장", {"쓰기 우유\n키 9"}); CHECK(r.d.fail != pc::Failure::None && has(r.d.say, "묻고 있어서") && has(r.d.say, "글 쓰기, 저장하기")); }  // 저장할 곳을 묻는 창이 떴으면 저장했다고 하지 않는다
@@ -294,6 +300,8 @@ static void approving() {  // 늘 승인 칸으로 묻는다. 승인하기 전�
         const pc::Task r = say::redacted(t); CHECK(!has(r.words + r.why + r.target.label + r.target.to + r.target.title, "우유"));
     }
     { pc::TaskBook b; b.use(x); d->windows = 2; const pc::Task t = b.propose("app.do", "메모장 > 우유 쓰기", "메모장에 우유 써 줘", false, false, false); CHECK(t.status == pc::Status::Pending && t.choices.size() == 2); d->windows = 1; }
+    for (const auto& [words, said, own] : {std::tuple<const char*, const char*, bool>{"메모장 > Notepad > 우유 쓰기", "우유 좀 적어 둬", true}, {"메모장 > Notepad > 새 탭 열기", "메모장에서 하나 더 열어 봐", true}, {"메모장 > Notepad > 우유 쓰기", "고마워", false}, {"메모장 > Notepad > 저장하기", "오늘 비 온대?", false}}) {  // 말하지 않은 일이면 승인 칸이 그렇게 말한다
+        pc::TaskBook b; b.use(x); const pc::Task t = b.propose("app.do", words, said, false, false, false); SAY(t.status == pc::Status::Pending && has(t.why, "누르고 쓰는 일") && has(t.why, "먼저 제안한 작업이라") != own, said); }
     // `.` 명령: 앞 단계의 결과는 앱 안에 넣지 않는다. 앞 단계가 없는 번호와 막대는 쓸 글이다
     for (const char* a : {"read|지금 창\napp.do|메모장 > Notepad > @1 쓰기", "clip.summary|\napp.do|메모장 > Notepad > '@1' 쓰고 저장", "find.file|과일\nmute|\napp.do|메모장 > Notepad > @1 쓰기"}) { const dot::Plan p = dot::parsePlan(a); SAY(p.steps.empty() && !p.error && has(p.cannot, "앱 안에 넣지 않아"), a); }
     for (const char* a : {"app.do|메모장 > Notepad > @3 쓰기", "app.do|메모장 > Notepad > 가|나|다 쓰기", "mute|\napp.do|메모장 > Notepad > sora@1.example 쓰기"}) { const dot::Plan p = dot::parsePlan(a); SAY(p.ok() && !p.steps.empty() && a + std::string(a).rfind("app.do|") + 7 == p.steps.back().words, a); }
