@@ -1522,6 +1522,9 @@ inline bool soundAction(Action a);
 inline bool playAction(Action a);
 // 그 일을 시키는 말의 줄기
 inline std::vector<const char*> stemsOf(Action a) {
+    if (a == Action::WindowMin) return {"최소화", "내려", "내리", "내렸", "내린", "내릴", "숨겨", "숨기", "숨긴", "숨길", "치워", "치우", "치웠", "치울", "줄여", "줄이", "줄였", "줄일"};
+    if (a == Action::WindowMax) return {"최대화", "전체화면", "키워", "키우", "키웠", "키운", "키울", "크게", "채워", "채우", "채웠", "꽉"};
+    if (a == Action::WindowRestore) return {"돌려", "돌리", "돌렸", "돌린", "돌릴", "돌아", "되돌", "복원", "작게", "줄여", "줄이", "줄였", "줄일"};
     if (a == Action::RemindAdd) return {"알려", "알리", "깨워", "깨우", "말해", "챙겨", "물어", "확인해", "체크해", "맞춰", "맞췄", "맞추", "만들", "설정", "등록", "울려", "재", "세어", "부탁"};
     if (a == Action::RemindDelete) return {"지워", "지우", "지웠", "지운", "지울", "삭제", "취소", "없애", "해제", "꺼", "끄"};
     if (a == Action::Search) return {"검색", "찾", "알아", "알려", "골라", "추천", "비교", "견줘", "짚어", "조사", "뽑아", "정리"};
@@ -1532,7 +1535,7 @@ inline std::vector<const char*> stemsOf(Action a) {
     return a == Action::WindowClose ? std::vector<const char*>{"닫", "꺼", "끄", "종료"} : a == Action::FileCopy ? std::vector<const char*>{"복사"} : a == Action::FileMove ? std::vector<const char*>{"옮", "이동"} : a == Action::FileRename ? std::vector<const char*>{"바꿔", "바꾸", "변경"} : a == Action::FileZip ? std::vector<const char*>{"압축", "묶"} : a == Action::FileUnzip ? std::vector<const char*>{"풀", "해제"} : std::vector<const char*>{"만들", "생성"};
 }
 // 시킨 말인지(orderIn)와 물리친 대상인지를 엄격히 보는 동작. 켜기·열기와 소리·재생은 dropped 가 따로 정한 기준(#155)을 그대로 쓴다
-inline bool strictAsk(Action a) { return hardToUndo(a) || a == Action::RemindAdd || a == Action::RemindDelete || a == Action::Search; }
+inline bool strictAsk(Action a) { return hardToUndo(a) || a == Action::WindowMin || a == Action::WindowMax || a == Action::WindowRestore || a == Action::RemindAdd || a == Action::RemindDelete || a == Action::Search; }
 inline const std::string kNotThis = "(?:[^ ]{1,18}지 ?)?(?:말고|말구|빼고|빼놓고|대신|아니고|아니라|아니야|아니|제외하고|됐고|싫고)(?!도)";
 // 모델이 고른 대상이 사용자가 물리친 것인가(#175): "A 말고 B로"의 A, "A가 아니라 B", "A랑 C 말고 B". 말한 자리가 모두 물리친 자리일 때만 그렇다. "A 말고도"는 아니다
 // shortcut: 물리친 말이 이름에서 멀면("A로 하려다가 마음이 바뀌어서 B로") 모른다. 그런 말에 틀리면 넓힌다
@@ -1572,6 +1575,8 @@ inline Order orderIn(Action a, const std::string& words, const std::string& raw)
         std::string body = words.substr(words.rfind('>') == std::string::npos ? 0 : words.rfind('>') + 1); body.erase(0, body.find_first_not_of(" \x01\x02")); while (!body.empty() && body.back() == ' ') body.pop_back();
         if (const size_t p = body.empty() ? std::string::npos : input.find(body); p != std::string::npos) input.replace(p, body.size(), "글");
     }
+    static const std::regex soft("주(?:시)?면 ?안 ?(?:될까|되나|되니|되겠|될런|(?:돼|되|될)[^.!,?]{0,9}\\?)|(?:주실|줄) ?수 ?(?:는 ?)?없(?:을까|을런|나|니|습니까|으[^.!,?]{0,9}\\?|어(?:요)? ?\\?)");  // "내려 주면 안 돼?", "줄 수 없을까요"는 부탁이다
+    input = std::regex_replace(input.substr(0, 3000), soft, "줄래?");
     const auto jong = [](const std::string& w) { const int c = lastSyllable(w); return c < 0 ? -1 : c % 28; };  // 4 ㄴ, 8 ㄹ, 20 ㅆ
     const auto past = [](const std::string& w) {  // 받침 ㅆ. "주시겠어요", "줄 수 있어", "줬으면"은 지난 일이 아니다
         for (size_t i = 0; i + 3 <= w.size();) { if ((static_cast<unsigned char>(w[i]) & 0xF0) != 0xE0) { ++i; continue; } const std::string one = w.substr(i, 3); const int c = lastSyllable(one); i += 3; if (c >= 0 && c % 28 == 20 && one != "겠" && one != "있" && w.compare(i, 6, "으면") != 0) return true; }
@@ -1612,7 +1617,7 @@ inline Order orderIn(Action a, const std::string& words, const std::string& raw)
     const auto to = [&](const std::string& w) { return (endsOne(w, {"한테", "에게", "더러"}) && !endsOne(w, {"나한테", "너한테", "니한테", "네한테", "저한테", "당신한테", "스즈네한테", "너에게", "나에게", "스즈네에게"})) || (endsWith(w, "께") && !endsWith(w, "함께")) || (endsWith(w, "보고") && w.size() > 6 && std::any_of(kKnown().begin(), kKnown().end(), [&](const std::string& k) { return w == k + "보고"; })) || w == "형보고"; };
     const auto asking = [](const std::string& w) { return oneOf(w, {"왜", "누가", "언제", "어떻게", "어째서", "뭐하러", "어디로", "어디에", "어디다", "무슨", "뭐로", "뭘로", "몇"}); };
     const auto later = [](const std::string& w) { return oneOf(w, {"나중에", "나중에는", "이따", "이따가", "있다가", "담에", "다음에", "언젠가", "조만간", "밤이면", "새벽이면", "아침이면", "점심이면", "저녁이면", "낮이면", "주말이면", "평일이면"}); };
-    const auto habit = [](const std::string& w) { return oneOf(w, {"매주", "매일", "매번", "매달", "맨날", "항상", "늘", "보통", "자주", "가끔", "평소에", "원래", "주로"}) || endsOne(w, {"날마다", "밤마다", "낮마다", "아침마다", "저녁마다", "점심마다", "새벽마다", "주말마다", "평일마다", "요일마다", "주마다", "달마다", "해마다", "때마다", "시간마다"}); };
+    const auto habit = [a](const std::string& w) { return oneOf(w, {"매주", "매일", "매번", "매달", "맨날", "항상", "늘", "보통", "자주", "가끔", "평소에", "주로"}) || (w == "원래" && a != Action::WindowRestore) || endsOne(w, {"날마다", "밤마다", "낮마다", "아침마다", "저녁마다", "점심마다", "새벽마다", "주말마다", "평일마다", "요일마다", "주마다", "달마다", "해마다", "때마다", "시간마다"}); };  // "원래 크기로"
     static const std::set<std::string> filler = {"그거", "그것", "이거", "이것", "걔", "다시", "도로", "나도", "나는", "나", "내가", "좀", "그냥", "이제", "지금", "바로", "빨리", "얼른", "그럼", "그러면", "그래도", "그리고", "또", "너도", "너는"};
     static const std::set<std::string> things = {"폴더", "파일", "창", "앱", "압축", "알림", "알람", "타이머", "메모", "글", "안", "하나", "전부", "모두", "다", "당장", "어서", "먼저", "일단", "잠깐", "한번", "꼭", "안녕", "응", "이름", "새", "그", "이", "저"};  // 조사 없이 와도 사람이 아닌 말
     std::vector<std::string> names;  // 첫째가 다룰 것이다
