@@ -2571,12 +2571,13 @@ public:
     // 모델의 제안 한 줄을 작업으로 만든다. 승인이 필요 없으면 바로 실행한다. input 은 이번 사용자 입력, external 은 화면·웹 자료가 든 호출이다.
     // dot 은 `.` 명령에서 나온 작업이다: 자료가 든 호출이 아니면 직접 시킴으로 본다(#131 §3).
     // pre 는 여러 단계 계획의 단계다(needsApproval). earlier 는 결정 호출에 함께 준 앞 대화다(dotOrigin). who 는 지금 캐릭터의 이름이다(asksToOpen). typed 는 찾을 말을 그대로 적은 명령(/search, .검색)이다.
-    Task propose(const std::string& name, const std::string& words, const std::string& input, bool external, bool voice = false, bool dot = false, bool pre = false, const std::string& earlier = {}, const std::string& who = {}, bool typed = false) {
+    Task propose(const std::string& name, const std::string& given, const std::string& raw, bool external, bool voice = false, bool dot = false, bool pre = false, const std::string& earlier = {}, const std::string& who = {}, bool typed = false) {
+        std::string words = given, input = raw;  // 다듬은 글로 판정하고, 기록에는 말한 그대로 남긴다
         std::unique_lock<std::mutex> lk(mu_);
         Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, actionRow(t.action).body != Body::None ? kMaxBodyBytes : t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         if (!dot && (t.action == Action::WindowMin || t.action == Action::WindowMax || t.action == Action::WindowRestore) && squash(t.words).empty() && meant(t.action, "지금창", squash(input))) t.words = "지금 창";  // "이 창 키워 줘"에 모델이 대상을 비웠다
-        t.external = external; t.voice = voice; t.dot = dot; t.input = input; t.words = rawBody(t.action, t.words, input); bool vague = false;
+        t.external = external; t.voice = voice; t.dot = dot; t.input = raw; t.words = rawBody(t.action, t.words, input); bool vague = false;
         const bool apps = perApp(*exec_); std::string doubt, aside;
         if (apps && !external) {  // 설치된 앱 하나를 다루는 제안을 사용자의 말에 맞춘다(#144 v18 §6). 앱을 찾으므로 잠금 밖에서 한다
             const auto exec = exec_; const Action was = t.action; std::string w = t.words; lk.unlock();
@@ -2746,7 +2747,8 @@ public:
 
     bool supports(Action a) { std::lock_guard<std::mutex> lk(mu_); return a != Action::Unknown && exec_->supports(a); }
     // `.` 계획의 한 단계가 사용자가 직접 시킨 것인가. propose 와 같은 잣대다: 앱을 다루는 단계는 말에 맞춘 뒤에 본다. 뜻이 갈리거나 모르는 이름이 든 단계는 그 차례에 까닭을 말하고 멈춘다
-    bool asked(Action a, std::string words, const std::string& input, const std::string& earlier) {
+    bool asked(Action a, std::string words, const std::string& raw, const std::string& earlier) {
+        std::string input = raw;
         std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; }
         std::string doubt;
         if (perApp(*exec) && (!fitApp(*exec, a, words, input, doubt).empty() || !doubt.empty())) return true;
