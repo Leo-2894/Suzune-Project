@@ -192,6 +192,7 @@ static void writing() {
 static void stopping() {
     const std::string text = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하";
     { auto d = fake(); d->touchAfter = 2; const Ran r = go(d, text + " 쓰기", {"쓰기 " + text}); CHECK(typed(*d) == 2 && has(r.d.say, "바로 멈췄어") && has(r.d.say, "글 일부 쓰기") && r.d.fail != pc::Failure::None && d->rests == 1); }
+    { auto d = fake(); d->touchAfter = 1; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "우유" && r.d.fail == pc::Failure::VerifyFailed && has(r.d.say, "확인하지 못했어") && !has(r.d.say, "일부")); }  // 글이 다 들어간 뒤에 손이 닿으면 쓴 것과 확인하지 못한 것을 함께 말한다
     { auto d = fake(); d->lostAfter = 1; const Ran r = go(d, text + " 쓰기", {"쓰기 " + text}); CHECK(typed(*d) == 1 && has(r.d.say, "창이 바뀌어서")); }
     { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->items = {item("보기")}; d->lostAfter = 1; const Ran r = go(d, "보기 누르기", {"누르기 보기"}); CHECK(r.d.fail == pc::Failure::VerifyFailed); }  // 다른 창이 앞에 온 것을 됐다고 하지 않는다
     { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->items = {item("보기")}; d->unsure = true; const Ran r = go(d, "보기 누르기", {"누르기 보기"}); CHECK(r.d.fail != pc::Failure::None && has(r.d.say, "눌렸는지 확인하지 못했어") && has(r.d.say, "여기까지는 했어")); }

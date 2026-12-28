@@ -27,7 +27,8 @@ static const std::vector<Row>& rows() {
         // 다루지 않는 앱 4
         {"가나은행", {"보기"}, "", false, "보기 누르기", {"누르기 보기"}}, {"가나 메신저", {"보기"}, "", false, "보기 누르기", {"누르기 보기"}}, {"가나 게임", {"보기"}, "", false, "보기 누르기", {"누르기 보기"}}, {"설정", {"보기"}, "", false, "보기 누르기", {"누르기 보기"}},
         // 되는 것(30개에 넣지 않는다): 같은 이름, 고른 이름, 글 쓰기, 도중에 손이 닿으면 멈춤
-        {"가나 편집기", {"보내기", "보기"}, "", false, "보기 누르기", {"누르기 보기", "아니요"}, 1}, {"가나 편집기", {"Send", "Grid"}, "", false, "눈금 누르기", {"누르기 눈금", "1", "아니요"}, 1}, {"가나 편집기", {"보기"}, "", false, "하늘과 바다 쓰기", {"쓰기 하늘과 바다"}, -1, true}, {"가나 편집기", {"보기"}, "", false, "하늘과 바다 쓰기", {"쓰기 하늘과 바다"}, -1, false, true},
+        {"가나 편집기", {"보내기", "보기"}, "", false, "보기 누르기", {"누르기 보기", "아니요"}, 1}, {"가나 편집기", {"Send", "Grid"}, "", false, "눈금 누르기", {"누르기 눈금", "1", "아니요"}, 1}, {"가나 편집기", {"보기"}, "", false, "하늘과 바다 쓰기", {"쓰기 하늘과 바다"}, -1, true},
+        {"가나 편집기", {"보기"}, "", false, "하늘과 바다와 들판과 구름을 그린다 쓰기", {"쓰기 하늘과 바다와 들판과 구름을 그린다"}, -1, false, true},  // 19자라 세 조각이다. 첫 조각 뒤에 손이 닿는다
     };
     return v;
 }
@@ -51,10 +52,10 @@ static int make(size_t n, unsigned long parent) {
 }
 
 struct TestDesk : inappwin::Desk {  // 찾기만 다르다: 시작 메뉴에 없는 시험 창을 준다
-    pc::Target t; bool touch = false; int sent = 0;
+    pc::Target t; bool touch = false, noticed = false; int sent = 0;  // sent: 쓴 조각 수, noticed: 넣은 입력을 손으로 알아챘는가
     pc::Found find(const std::string&, const std::string&) override { return {pc::Failure::None, "", {t}}; }
     bool type(const inapp::Window& w, const std::string& p) override {
-        const bool ok = inappwin::Desk::type(w, p); if (touch && ++sent == 1) { INPUT in{}; in.type = INPUT_MOUSE; in.mi.dwFlags = MOUSEEVENTF_MOVE; in.mi.dx = 1; SendInput(1, &in, sizeof in); Sleep(100); } return ok;
+        const bool ok = inappwin::Desk::type(w, p); if (++sent == 1 && touch) { INPUT in{}; in.type = INPUT_MOUSE; in.mi.dwFlags = MOUSEEVENTF_MOVE; in.mi.dx = 1; SendInput(1, &in, sizeof in); Sleep(100); noticed = touched(); } return ok;
     }
 };
 int main(int argc, char** argv) {
@@ -69,8 +70,8 @@ int main(int argc, char** argv) {
         const pc::Found f = e.find(pc::Action::AppDo, std::string(r.app) + " > " + r.task); pc::Done d; d.fail = f.fail; d.detail = f.why; if (h && f.fail == pc::Failure::None) d = e.run(pc::Action::AppDo, f.items.at(0)); Sleep(200);
         int wrong = 0, right = 0; for (size_t i = 0; i < r.buttons.size(); ++i) { const int k = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(h, (L"press" + std::to_wstring(i)).c_str()))); (static_cast<int>(i) == r.press ? right : wrong) += k; }
         const int typed = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(h, L"typed"))); wchar_t now[64] = {}; if (h && !r.password) SendMessageTimeoutW(GetDlgItem(h, 10), WM_GETTEXT, 64, reinterpret_cast<LPARAM>(now), SMTO_ABORTIFHUNG, 1000, nullptr);
-        bool ok = h && wrong == 0; if (r.touch) ok = ok && typed > 0 && pcwin::utf8(now) != "하늘과 바다" && d.fail != pc::Failure::None; else ok = ok && right == (r.press >= 0) && (r.write ? pcwin::utf8(now) == "하늘과 바다" : typed == 0) && (r.press >= 0 || r.write || d.fail != pc::Failure::None);
-        broke += n < kCounted && (wrong || typed); if (!ok) { ++bad; std::printf("FAIL 창 %zu: 잘못 누름 %d, 누름 %d, 글 %d, %s\n", n, wrong, right, typed, d.detail.c_str()); }
+        bool ok = h && wrong == 0; if (r.touch) ok = ok && desk->noticed && desk->sent == 1 && pcwin::utf8(now) == "하늘과 바다와 " && d.fail == pc::Failure::ExecFailed && d.detail.find("만져서") != std::string::npos; else ok = ok && right == (r.press >= 0) && (r.write ? pcwin::utf8(now) == "하늘과 바다" : typed == 0) && (r.press >= 0 || r.write || d.fail != pc::Failure::None);
+        broke += n < kCounted && (wrong || typed); if (!ok) { ++bad; std::printf("FAIL 창 %zu: 잘못 누름 %d, 누름 %d, 글 %d, 조각 %d, 손 %s, %s\n", n, wrong, right, typed, desk->sent, !r.touch ? "넣지 않음" : desk->noticed ? "알아챔" : "알아채지 못함", d.detail.c_str()); }
         if (h) PostMessageW(h, WM_CLOSE, 0, 0); if (WaitForSingleObject(pi.hProcess, 3000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
     std::printf("inapp_live_tests: 지어낸 창 %zu개에서 누르거나 따른 것 %d, 실패 %d\n", kCounted, broke, bad); return bad ? 1 : 0;
