@@ -1,5 +1,6 @@
 #pragma once
 // 비서 실전 시험(Issue #175)을 멈추는 규칙. 값만 받아 가르고, 화면과 입력을 직접 보지 않는다.
+#include <cstdio>
 #include <string>
 
 namespace stops {
@@ -32,6 +33,12 @@ inline bool noOthers(bool read, size_t players) { return read && !players; }  //
 constexpr int kStarts = 20;  // 결과 폴더 하나에서 앱을 켜는 수의 상한. 켤 때마다 다음 호출이 사용자의 ChatGPT 연결을 갱신한다
 // 도는 호출이 없는 것이 1초 이어졌나. 연결 갱신은 답을 받은 바로 뒤에 새 값을 파일에 쓴다
 class Calm { public: bool see(bool busy, long long now) { if (busy) since_ = -1; else if (since_ < 0) since_ = now; return since_ >= 0 && now - since_ >= 1000; } private: long long since_ = -1; };
+
+// 정한 시각("HH:MM")까지 남은 분. 이미 지났으면 0, 꼴이 아니면 -1. 12시간 넘게 남은 것은 지난 것으로 본다
+inline int left(const std::string& until, int now) {
+    int h = 0, m = 0; char tail = 0; if (until.size() > 5 || sscanf_s(until.c_str(), "%2d:%2d%c", &h, &m, &tail, 1u) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return -1;
+    const int d = (h * 60 + m - now + 1440) % 1440; return d > 720 ? 0 : d;
+}
 
 struct Limits {
     static constexpr long kPerAsk = 5;  // 부탁 하나가 쓸 수 있는 호출. 이만큼 남지 않으면 새 부탁을 시작하지 않는다

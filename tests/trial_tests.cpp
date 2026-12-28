@@ -161,6 +161,7 @@ static void watching15() {
     CHECK(sheet::veil("a\\nsome.one+x@mail.example.com, 둘@셋 @가") == "a\\n(메일), 둘@셋 @가" && sheet::veil("x@y.kr z@w.kr") == "(메일) (메일)" && sheet::veil("\\u003cab@y.kr\\u003e") == "\\u003c(메일)\\u003e" && sheet::veil("그냥 글") == "그냥 글");
     CHECK(sheet::shownTitle("chrome.exe", "(12) 가나 영상 - Google Chrome") == "(수) 가나 영상 - Google Chrome" && sheet::shownTitle("msedge.exe", "가나 (3+) - 홍길동 - Microsoft Edge") == "가나 (수) - (프로필) - Microsoft Edge" && sheet::shownTitle("chrome.exe", "받은편지함 - Chrome") == "(계정 화면)" && sheet::shownTitle("notepad.exe", "보고서 (2)") == "보고서 (2)");
     CHECK(sheet::shownUrl("https://mail.example.com/u/0/?a=b") == "https://mail.example.com" && sheet::shownUrl("https://example.com/a?q=가") == "https://example.com/a?q=가");
+    CHECK(stops::left("09:45", 9 * 60 + 30) == 15 && stops::left("09:45", 9 * 60 + 45) == 0 && stops::left("09:45", 9 * 60 + 50) == 0 && stops::left("00:10", 23 * 60 + 50) == 20 && stops::left("9시", 0) == -1 && stops::left("24:00", 0) == -1 && stops::left("09:4x", 0) == -1);
     stops::Watch w(true, 150000); CHECK(!w.done(2000, false, true) && !w.done(4900, false, true) && w.done(5000, false, true));       // 맞은 채로 3초
     stops::Watch f(true, 150000); CHECK(!f.done(2000, false, true) && !f.done(4000, false, false) && !f.done(6000, false, true) && !f.done(8000, false, true) && f.done(9000, false, true));  // 풀렸다가 다시 맞으면 처음부터
     stops::Watch n(true, 150000); CHECK(!n.done(2000, false, false) && !n.done(16999, false, false) && n.done(17000, false, false));   // 맞지 않으면 15초

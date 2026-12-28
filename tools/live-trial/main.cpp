@@ -67,7 +67,7 @@ struct App {
     long calls() const { std::string bad; const json::Value v = post(L"/api/status", "", 10000, bad); const json::Value* n = v.get("requests"); return bad.empty() && n ? static_cast<long>(n->n) : -1; }
 };
 
-struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona = L"garam"; int budget = 0, limit = 0; bool quiet = false, noBrowser = false, setupOnly = false; };
+struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona = L"garam"; int budget = 0, limit = 0; bool quiet = false, noBrowser = false, setupOnly = false; std::string until; };
 
 // ---- 준비(set) ---- 빈 글이면 됨
 std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o) {
@@ -362,13 +362,16 @@ int wmain(int argc, wchar_t** argv) {
     for (int k = 1; k < argc; ++k) {
         const std::wstring a = argv[k]; const auto take = [&](const wchar_t* p, fs::path& to) { const std::wstring q = p; if (a.rfind(q, 0) != 0) return false; to = fs::absolute(a.substr(q.size())); return true; };
         if (k == 1) o.cmd = files::utf8(a); else if (take(L"--sheet=", o.sheet) || take(L"--app=", o.app) || take(L"--out=", o.out) || take(L"--base=", o.base) || take(L"--chatgpt-dir=", o.chatgpt)) continue;
-        else if (a.rfind(L"--persona=", 0) == 0) o.persona = a.substr(10); else if (a.rfind(L"--budget=", 0) == 0) o.budget = _wtoi(a.c_str() + 9); else if (a.rfind(L"--count=", 0) == 0) o.limit = _wtoi(a.c_str() + 8); else if (a == L"--quiet") o.quiet = true; else if (a == L"--no-browser") o.noBrowser = true; else if (a == L"--setup-only") o.setupOnly = true; else why = "모르는 옵션이야";
+        else if (a.rfind(L"--persona=", 0) == 0) o.persona = a.substr(10); else if (a.rfind(L"--budget=", 0) == 0) o.budget = _wtoi(a.c_str() + 9); else if (a.rfind(L"--count=", 0) == 0) o.limit = _wtoi(a.c_str() + 8); else if (a.rfind(L"--until=", 0) == 0) o.until = files::utf8(a.substr(8)); else if (a == L"--quiet") o.quiet = true; else if (a == L"--no-browser") o.noBrowser = true; else if (a == L"--setup-only") o.setupOnly = true; else why = "모르는 옵션이야";
     }
     if (why.empty() && o.cmd != "check" && o.cmd != "run" && o.cmd != "report" && o.cmd != "outside") why = "check, run, report, outside 가운데 하나를 줘";
     if (why.empty() && o.cmd != "outside" && o.sheet.empty()) why = "--sheet 를 줘"; if (why.empty() && o.cmd != "check" && o.out.empty()) why = "--out 을 줘";
     for (fs::path p = o.out; why.empty() && !p.empty(); p = p.parent_path()) { std::error_code ec; if (fs::exists(p / L".git", ec)) why = "--out 은 저장소 밖이어야 해(부탁과 답의 원문이 들어가)"; if (p == p.parent_path()) break; }
     if (!why.empty()) { std::fprintf(stderr, "%s. 쓰는 법: tools/live-trial/README.md\n", why.c_str()); return 2; }
     if (o.cmd == "outside") return compareOutside(o.out, o.base);
+    SYSTEMTIME clock{}; GetLocalTime(&clock); const int room = o.until.empty() ? 0 : stops::left(o.until, clock.wHour * 60 + clock.wMinute);  // 끝낼 시각까지 남은 분
+    if (!o.until.empty() && room <= 0) { std::fprintf(stderr, room < 0 ? "--until 은 HH:MM 으로 줘\n" : "--until 의 시각이 이미 지나서 시작하지 않았어\n"); return 2; }
+    const Clock::time_point stopAt = Clock::now() + std::chrono::seconds(room * 60 - clock.wSecond); const auto late = [&] { return !o.until.empty() && Clock::now() >= stopAt; };
     Runner r; r.o = o; const std::string raw = pcread::text(o.sheet); r.sheetSum = pcread::hash(raw); std::error_code ec; const std::wstring root = (o.base / L"files").wstring(); fs::create_directories(o.out.empty() ? fs::temp_directory_path() : o.out, ec);
     r.items = sheet::parse(raw, root, why); if (!why.empty()) { std::fprintf(stderr, "시험지: %s\n", why.c_str()); return 2; }
     {   // 스크립트도 시험지와 함께 고정한다
@@ -386,9 +389,10 @@ int wmain(int argc, wchar_t** argv) {
     r.stop.budget = o.budget - before;  // 상한은 이 결과 폴더 전체의 것이다
     if (why = r.open(); !why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 3; } r.home(); int n = 0, skipped = 0;
     for (const size_t k : sheet::left(r.items, o.setupOnly ? std::vector<sheet::Past>{} : done)) {
-        const sheet::Item& it = r.items[k]; if (o.quiet && !it.quiet) continue; if (o.noBrowser && sheet::browses(it)) { ++skipped; continue; } if (o.limit && n >= o.limit) break;
-        for (int tries = o.setupOnly ? 1 : static_cast<int>(std::count_if(done.begin(), done.end(), [&](const sheet::Past& p) { return p.id == it.id; })); tries < 2; ++tries) { if (why = r.stop.before(); !why.empty()) break; const sheet::Verdict v = r.one(it); std::printf("%s %s%s\n", it.id.c_str(), v.result.c_str(), ((v.cause.empty() ? "" : " (" + v.cause + ")") + (o.setupOnly ? v.note : "")).c_str()); std::fflush(stdout); ++n; if (why = r.stop.last(); !why.empty() || v.result != "미검증") break; }
+        const sheet::Item& it = r.items[k]; if (o.quiet && !it.quiet) continue; if (o.noBrowser && sheet::browses(it)) { ++skipped; continue; } if ((o.limit && n >= o.limit) || late()) break;
+        for (int tries = o.setupOnly ? 1 : static_cast<int>(std::count_if(done.begin(), done.end(), [&](const sheet::Past& p) { return p.id == it.id; })); tries < 2; ++tries) { if (late()) break; if (why = r.stop.before(); !why.empty()) break; const sheet::Verdict v = r.one(it); std::printf("%s %s%s\n", it.id.c_str(), v.result.c_str(), ((v.cause.empty() ? "" : " (" + v.cause + ")") + (o.setupOnly ? v.note : "")).c_str()); std::fflush(stdout); ++n; if (why = r.stop.last(); !why.empty() || v.result != "미검증") break; }
         if (!why.empty()) break;
     }
+    if (late()) std::printf("정한 시각이 되어 새 부탁을 시작하지 않았어. 되돌리고 끝내\n");
     std::printf("%s부탁 %d개, 이번 호출 %ld회. 같은 명령으로 남은 것부터 이어서 해\n", why.empty() ? "" : ("멈춤: " + why + ". ").c_str(), n, r.stop.spent()); if (skipped) std::printf("브라우저를 쓰는 부탁 %d개는 하지 않고 남겼어\n", skipped); if (r.app.stop()) clean(o.base); return why.empty() ? 0 : 4;
 }
