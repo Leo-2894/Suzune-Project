@@ -921,10 +921,17 @@ inline bool asksToWrite(Action a, const std::string& words, const std::string& r
 // #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.
 // 웹 검색이 보낼 글은 searchText 가 정한다. 화면·클립보드를 읽는 동작은 대상 글과 상관없이 입력이 고정 문장 꼴이어야 한다(fixedRead, R5)
 // earlier 는 결정 호출에 함께 준 앞 대화다. 알릴 말에 거기서만 온 낱말이 있으면 모델 제안이다
+inline bool soundAction(Action a);
+struct Heard;
+inline bool dropped(Action a, const std::string& input, const std::string& target, const std::string& who, Heard* heard, const std::function<bool(const std::string&)>& known);
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input, const std::string& earlier = {}) {
     const std::string w = asTyped(a, squash(words)), in = squash(withoutUrls(input, {}, true));  // 주소 속의 글자는 대상이 아니다
     if (takenBack(a, words, withoutBody(a, words, input)) || notOrdered(a, words, input)) return Origin::Model;
     if ((lightAction(a) || a == Action::Launch || a == Action::Focus || a == Action::OpenFile || a == Action::OpenFolder) && endNegated(std::regex_replace(input.substr(0, 3000), std::regex("주(?:시)?면 ?안 ?(?:돼|되|될)"), "줘"))) return Origin::Model;  // ".메모장 안 켜 줘". "켜 주시면 안 될까요"는 부탁이다
+    if (soundAction(a)) {  // 시킨 뒤 같은 말 안에서 거뒀다. 타자와 같은 판정이다(#155 §3-1). "낮춰 주시면 안 될까요"는 부탁이고 "약속이 취소됐거든"은 거둔 말이 아니다
+        static const std::regex please("주(?:시)?면 ?안 ?(?:돼|되|될)"), gone("취소 ?(?:됐|돼|된|되)");
+        if (dropped(a, std::regex_replace(std::regex_replace(input, please, "줘"), gone, "바뀌"), w, {}, nullptr, {})) return Origin::Model;
+    }
     if (actionRow(a).body != Body::None) return writtenIn(a, words, input) && !asksAbout(withoutBody(a, words, input)) ? Origin::User : Origin::Model;
     if (a == Action::Search || onlyTells(a) || docAction(a)) return Origin::User;  // 문서 읽기는 늘 그 문서의 승인 칸에서 묻고(needsApproval), 이어 묻기는 이미 승인한 문서와 이번 입력만 쓴다
     if (readsLocal(a)) return fixedRead(a, input) ? Origin::User : Origin::Model;
