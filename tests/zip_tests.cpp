@@ -75,9 +75,28 @@ int main() {
         CHECK(!fs::exists(to / L"숨김.txt") && !fs::exists(to / L"이음") && get(d / L"글.txt") == "안녕" && get(out / L"바깥.txt") == "OUT");
         CHECK(std::abs(std::chrono::duration_cast<std::chrono::seconds>(fs::last_write_time(to / L"글.txt") - fs::last_write_time(d / L"글.txt")).count()) <= 2);
         fs::create_directories(base / L"t"); const std::wstring tar = L"cd /d \"" + (base / L"t").wstring() + L"\" && %SystemRoot%\\System32\\tar.exe ";
-        CHECK(_wsystem((tar + L"-xf \"..\\집\\여행 사진.zip\"").c_str()) == 0 && get(base / L"t" / L"여행 사진" / L"글.txt") == "안녕" && get(base / L"t" / L"여행 사진" / L"하위" / L"b.md").size() == 200000);
-        CHECK(_wsystem((tar + L"-a -cf \"..\\집\\tar.zip\" \"여행 사진\"").c_str()) == 0);
-        const Done t = go(Action::FileUnzip, "tar"); CHECK(t.fail == Failure::None && get(home / L"tar" / L"여행 사진" / L"글.txt") == "안녕" && get(home / L"tar" / L"여행 사진" / L"하위" / L"b.md").size() == 200000);  // 확장자를 빼고 말해도 찾는다
+        const bool ko = GetACP() == 949;  // tar.exe 는 명령의 글을 시스템 코드 페이지로 읽어서, 명령에 적는 한국어 이름은 한국어 Windows 에서만 넘길 수 있다
+        if (ko) {
+            CHECK(_wsystem((tar + L"-xf \"..\\집\\여행 사진.zip\"").c_str()) == 0 && get(base / L"t" / L"여행 사진" / L"글.txt") == "안녕" && get(base / L"t" / L"여행 사진" / L"하위" / L"b.md").size() == 200000);
+            CHECK(_wsystem((tar + L"-a -cf \"..\\집\\tar.zip\" \"여행 사진\"").c_str()) == 0);
+            const Done t = go(Action::FileUnzip, "tar"); CHECK(t.fail == Failure::None && get(home / L"tar" / L"여행 사진" / L"글.txt") == "안녕" && get(home / L"tar" / L"여행 사진" / L"하위" / L"b.md").size() == 200000);  // 확장자를 빼고 말해도 찾는다
+        } else std::printf("건너뜀: 명령에 한국어 이름을 적는 tar.exe 견주기(시스템 코드 페이지 %u)\n", GetACP());
+        // 명령에는 영어 이름만 적고 한국어 이름은 폴더 안에 둔다. 한국어 Windows 가 아니면 tar.exe 가 그 이름을 다루지 못할 수 있어, 그때만 그 한 줄을 건너뛴다
+        const auto same = [&](const fs::path& at, const char* what) {
+            CHECK(get(at / L"a.txt") == "hello" && get(at / L"sub" / L"b.md") == std::string(200000, 'b')); const bool inner = get(at / L"글.txt") == "안녕";
+            if (!inner && !ko) std::printf("건너뜀: %s에서 폴더 안의 한국어 이름(시스템 코드 페이지 %u)\n", what, GetACP()); else CHECK(inner);
+        };
+        fs::create_directories(home / L"trip" / L"sub", ec); put(home / L"trip" / L"a.txt", "hello"); put(home / L"trip" / L"글.txt", "안녕"); put(home / L"trip" / L"sub" / L"b.md", std::string(200000, 'b'));
+        CHECK(go(Action::FileZip, "trip").fail == Failure::None); fs::copy_file(home / L"trip.zip", base / L"t" / L"trip.zip", ec);
+        const int opened = _wsystem((tar + L"-xf trip.zip").c_str()); CHECK(opened == 0 || !ko); same(base / L"t" / L"trip", "앱이 묶고 tar.exe 가 푼 것");
+        fs::remove_all(base / L"t" / L"trip", ec); fs::copy(home / L"trip", base / L"t" / L"trip", fs::copy_options::recursive, ec);
+        const auto back = [&] {
+            const int made = _wsystem((tar + L"-a -cf win.zip --options zip:hdrcharset=UTF-8 trip").c_str()); CHECK(made == 0 || !ko);
+            fs::copy_file(base / L"t" / L"win.zip", home / L"win.zip", fs::copy_options::overwrite_existing, ec); return go(Action::FileUnzip, "win.zip");
+        };
+        Done w = back(); if (w.fail != Failure::None && !ko) { fs::remove(base / L"t" / L"trip" / L"글.txt", ec); w = back(); }  // tar.exe 가 이름을 "?"로 적으면 앱은 그 묶음을 풀지 않는다
+        CHECK(w.fail == Failure::None); same(home / L"win" / L"trip", "tar.exe 가 묶고 앱이 푼 것");
+        for (const wchar_t* n : {L"trip", L"trip.zip", L"win", L"win.zip"}) fs::remove_all(home / n, ec);  // 뒤의 시험이 수를 센다
         RemoveDirectoryW((d / L"이음").c_str());
     }
     // ---- 파일 하나, 같은 이름, 둘 곳과 새 이름, 하지 않는 것 ----
