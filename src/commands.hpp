@@ -1222,7 +1222,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
             w.erase(w.find('@'), 2);
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
-        if (pc::actionRow(a).body != pc::Body::None) continue;  // 글을 적는 단계는 그 차례에 글을 보이고 묻는다(runPlan)
+        if (pc::actionRow(a).body != pc::Body::None || a == pc::Action::AppDo) continue;  // 글을 적는 단계와 앱 안에서 하기는 그 차례에 보이고 묻는다(runPlan)
         if (!ctx.tasks.asked(a, w, body, earlier)) ask = true, back = back || pc::takenBack(a, w, body);
         if (googleKind(steps[i], body).split) ask = unsure = true;  // 뜻이 갈리는 구글 검색(#155 라운드 6)
     }

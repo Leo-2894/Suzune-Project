@@ -545,6 +545,14 @@ int main() {
         const ChatResult r5 = handleInput(p5, c5, ".보고서 찾아서 바탕화면으로 옮겨");
         CHECK(r5.taskJson.empty() && f5->runs == 1 && has(r5.notice, "2. ✓ 파일 이동"));
     }
+    {   // 앱 안에서 하기(#175 §6): 계획 전체를 먼저 묻지 않고 그 차례에 한 번만 묻는다. 쓸 글의 `@1`은 앞 단계가 아니다
+        struct Apps : FakeExecutor { bool supports(Action a) const override { return a == Action::AppDo || FakeExecutor::supports(a); } };
+        CommandContext ctx; auto fake = std::make_shared<Apps>(); ctx.tasks.use(fake); Counting p; p.plans = {"mute|\napp.do|메모장 > Notepad > 우유 쓰기"};
+        const ChatResult r = handleInput(p, ctx, ".음소거하고 메모장에 우유 써 줘");
+        CHECK(!r.taskJson.empty() && !has(r.notice, "전체를 한 번 승인") && has(r.notice, "2. 승인 대기") && fake->runs == 1);
+        const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0)); CHECK(next && next->taskJson.empty() && fake->runs == 2 && !ctx.plan);
+        p.plans = {"read|지금 창\napp.do|메모장 > Notepad > @1 쓰기"}; p.decides = 0; const ChatResult no = handleInput(p, ctx, ".지금 창 읽고 메모장에 써 줘"); CHECK(no.taskJson.empty() && fake->runs == 2 && has(no.text, "앱 안에 넣지 않아") && p.decides == 1);
+    }
     {   // F2: 자료에서 나온 대상은 찾기·파일 정리·고르기 칸을 거쳐도 자료 표시가 이어져, 쓰는 단계마다 승인받는다
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "보고서\n둘째 줄"}; });

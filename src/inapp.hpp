@@ -178,7 +178,7 @@ inline Plan checked(Room r, Plan p, const std::string& said) {
     for (size_t i = 0; i < p.steps.size(); ++i) {
         Step& s = p.steps[i];
         if (s.what == Step::Key) {
-            const std::string must = rowsOf(r)[s.row].must; bool ok = must.empty(); std::istringstream in(must); for (std::string w; in >> w;) for (size_t at = 0; !ok && (at = sq.find(w, at)) != std::string::npos; at += w.size()) ok = !std::regex_search(sq.substr(at + w.size(), 40), std::regex("^(?:은|는|을|를)?(?:하)?(?:지(?:는|도)?(?:마|말|않|안)|면안|말고)"));  // "저장하지 마"는 저장하라는 말이 아니다
+            const std::string must = rowsOf(r)[s.row].must; bool ok = must.empty(); std::istringstream in(must); for (std::string w; in >> w;) for (size_t at = 0; !ok && (at = sq.find(w, at)) != std::string::npos; at += w.size()) ok = !std::regex_search(sq.substr(at + w.size(), 40), std::regex("^(?:은|는|을|를|도|까지|할|하실)*(?:하|해)?(?:지(?:는|도)?(?:마|말|않|안)|면안|말고|말아|안해|안하|안할|됐(?!으|는)|되었|필요|빼|없이|금지|싫|생략|놔둬)"));  // "저장하지 마", "저장은 안 해도 돼", "저장할 필요 없어"는 저장하라는 말이 아니다
             if (!ok) return no("시키지 않은 “" + std::string(rowsOf(r)[s.row].name) + "”가 들어서 시작하지 않았어."); continue;
         }
         if (r == Room::Web) return no("브라우저에서는 탭만 다뤄. 그래서 하지 않았어.");
@@ -289,7 +289,7 @@ private:
         const std::string before = desk->state(r.w); const long had = finding ? 0 : desk->chars(r.w); bool any = false;
         for (const std::string& p : pieces(text)) {
             std::string s = over(r); const Spot at = s.empty() ? desk->spot(r.w) : Spot{};
-            if (s.empty()) s = !at.known ? "글을 쓸 칸을 확인하지 못해서 멈췄어." : at.password ? "암호 칸이라서 쓰지 않았어." : at.web ? "웹 화면 안이라서 쓰지 않았어." : finding && at.doc ? "찾기 칸이 열리지 않아서 멈췄어." : !finding && r.room == Room::Note && !at.doc ? "글을 쓰는 자리가 아니라서 멈췄어." : !at.edit && r.room != Room::Calc ? "글을 쓸 수 있는 칸이 아니라서 멈췄어." : "";
+            if (s.empty()) s = !at.known ? "글을 쓸 칸을 확인하지 못해서 멈췄어." : at.password ? "암호 칸이라서 쓰지 않았어." : at.web ? "웹 화면 안이라서 쓰지 않았어." : finding && at.doc ? "찾기 칸이 열리지 않아서 멈췄어." : !finding && !at.doc && (r.room == Room::Note || (r.room == Room::Word && text.find('\n') != std::string::npos)) ? "글을 쓰는 자리가 아니라서 멈췄어." : !at.edit && r.room != Room::Calc ? "글을 쓸 수 있는 칸이 아니라서 멈췄어." : "";
             if (s.empty() && !desk->type(r.w, p)) { s = "글이 제대로 들어갔는지 확인하지 못해서 멈췄어. 한번 봐 줘."; any = true; }
             if (!s.empty()) { if (any) { r.did.push_back("글 일부 쓰기"); r.told.push_back("글 일부 쓰기"); } return s; }
             any = true;

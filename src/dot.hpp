@@ -242,7 +242,8 @@ inline Plan parsePlan(const std::string& text) {
     if (lines.empty()) return fail("the answer is empty");
     for (const std::string& line : lines) {
         const size_t bar = line.find('|');
-        const size_t bar2 = bar == std::string::npos ? bar : line.find('|', bar + 1);
+        const bool inside = bar != std::string::npos && pc::actionOf(pc::lowerAscii(trim(line.substr(0, bar)))) == pc::Action::AppDo;  // 앱에 쓸 글에는 `|`가 들 수 있다
+        const size_t bar2 = bar == std::string::npos || inside ? std::string::npos : line.find('|', bar + 1);
         if (bar == std::string::npos || (bar2 != std::string::npos && (pc::lowerAscii(trim(line.substr(0, bar))) != "none" || line.find('|', bar2 + 1) != std::string::npos))) return fail("not in the `action|target` form");
         std::string action = trim(line.substr(0, bar));
         for (char& c : action) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');

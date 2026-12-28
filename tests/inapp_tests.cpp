@@ -142,6 +142,9 @@ static void writing() {
     { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->text = "쓰던 글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "쓰던 글" && has(r.d.say, "빈 칸이 아니라서")); }
     { auto d = fake(); d->at.doc = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->log.empty() && has(r.d.say, "글을 쓰는 자리가 아니라서")); }  // 열려 있던 찾기 칸에 쓰지 않는다
     for (const char* s : {"우유 쓰고 저장하지 마", "우유 쓰고 저장은 하지 말고 둬"}) { auto d = fake(); go(d, s, {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
+    for (const char* s : {"우유 써 줘. 저장은 안 해도 돼", "우유 써 줘. 저장은 됐어", "우유 써 줘. 저장할 필요 없어", "저장은 빼고 우유 써 줘", "저장 없이 우유 써 줘"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
+    for (const char* s : {"우유 쓰고 저장해도 돼", "우유 쓰고 저장까지 해 줘", "우유 쓰고 저장도 해 줘"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(!d->log.empty() && d->log.back() == "키1:83", s); }
+    { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->at.doc = false; const Ran r = go(d, "과일 두 줄로 쓰기", {"쓰기 사과\\n배"}); CHECK(d->log.empty() && has(r.d.say, "글을 쓰는 자리가 아니라서")); go(d, "사과 쓰기", {"쓰기 사과"}); CHECK(d->text == "사과"); }  // 한 줄 칸에서는 줄바꿈(Enter)을 누르지 않는다
     { auto d = fake(); go(d, "C:\\notes 쓰기", {"쓰기 C:\\notes"}); CHECK(d->text == "C:\\notes"); }  // 사용자가 말한 역빗금은 줄바꿈이 아니다
     { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->text = "글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "글" && has(r.d.say, "빈 문서가 아니라서")); }
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}); CHECK(d->log.empty() && has(r.d.say, "저장하기")); }  // 저장은 시켰을 때만
@@ -254,9 +257,9 @@ static void approving() {  // 늘 승인 칸으로 묻는다. 승인하기 전�
         const pc::Task r = say::redacted(t); CHECK(!has(r.words + r.why + r.target.label + r.target.to + r.target.title, "우유"));
     }
     { pc::TaskBook b; b.use(x); d->windows = 2; const pc::Task t = b.propose("app.do", "메모장 > 우유 쓰기", "메모장에 우유 써 줘", false, false, false); CHECK(t.status == pc::Status::Pending && t.choices.size() == 2); d->windows = 1; }
-    // `.` 명령: 앞 단계의 결과는 앱 안에 넣지 않는다. 앞 단계가 없는 번호는 쓸 글이다
+    // `.` 명령: 앞 단계의 결과는 앱 안에 넣지 않는다. 앞 단계가 없는 번호와 막대는 쓸 글이다
     for (const char* a : {"read|지금 창\napp.do|메모장 > Notepad > @1 쓰기", "clip.summary|\napp.do|메모장 > Notepad > '@1' 쓰고 저장", "find.file|과일\nmute|\napp.do|메모장 > Notepad > @1 쓰기"}) { const dot::Plan p = dot::parsePlan(a); SAY(p.steps.empty() && !p.error && has(p.cannot, "앱 안에 넣지 않아"), a); }
-    for (const char* a : {"app.do|메모장 > Notepad > @3 쓰기", "mute|\napp.do|메모장 > Notepad > sora@1.example 쓰기"}) { const dot::Plan p = dot::parsePlan(a); SAY(p.ok() && !p.steps.empty() && a + std::string(a).rfind("app.do|") + 7 == p.steps.back().words, a); }
+    for (const char* a : {"app.do|메모장 > Notepad > @3 쓰기", "app.do|메모장 > Notepad > 가|나|다 쓰기", "mute|\napp.do|메모장 > Notepad > sora@1.example 쓰기"}) { const dot::Plan p = dot::parsePlan(a); SAY(p.ok() && !p.steps.empty() && a + std::string(a).rfind("app.do|") + 7 == p.steps.back().words, a); }
     CHECK(dot::parsePlan("launch|가|나").error && has(dot::instruction(), "`app.do` cannot take `@N`"));
     CHECK(has(pc::instruction(*x), "app.do") && !has(pc::instruction(pc::Executor{}), "app.do") && has(dot::instruction(), "app.do") && pc::actionOf("app.do") == pc::Action::AppDo && x->supports(pc::Action::Launch));
 }
