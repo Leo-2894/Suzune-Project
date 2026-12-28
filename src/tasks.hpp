@@ -1547,10 +1547,10 @@ inline bool sizing(Action a) { return a == Action::WindowMin || a == Action::Win
 inline std::string sizeWords(Action a, std::string s) {
     static const std::string end = "(?= |$|[.!?~,])", make = " ?(?:좀 ?)?(?:만들어|바꿔|맞춰|변경해|전환해)(?!졌|져)";
     static const std::regex back("(?:원래|본래|이전|처음) ?(?:창 ?)?(?:크기|사이즈|상태|모습)(?:로|으로)?" + end + "|(?:원래|본래|이전|처음)대로" + end), hide("안 ?보이게" + end), full("(?:전체 ?화면|최대 ?크기|최대 ?사이즈|최대|풀스크린)(?:으로|로)" + end + "|전체 ?화면" + end + "|꽉 ?차게" + end + "|(?:화면 ?)?가득" + end),
-        made("(복원|최대화|최소화|크게|작게)" + make), look("(최대화|크게|넓게) ?(?:좀 ?)?(?:볼래|보자|볼게|가자)(?:요)?" + end), open("(최대화|크게|넓게) ?(?:좀 ?)?(?:띄워|펼쳐|보여|열어|늘려)(?= |$|[.!?~,]|줘|주|라)"),
-        press("(복원|최대화|최소화) ?(?:버튼|단추|아이콘)(?:을|만)? ?(?:좀 ?|한번 ?)?눌러"), keep("(내려|숨겨|치워|키워|줄여) ?두자" + end), soon("(복원|최대화|최소화|내려|숨겨|치워|키워|줄여|줘) (?:빨리|얼른|어서|당장|바로|지금)(?=$|[.!~])");
+        made("(복원|최대화|최소화|크게|작게)" + make), look("(최대화|크게|넓게) ?(?:좀 ?)?(?:볼래|보자|볼게|가자)(?:요)?" + end), open("(최대화|크게|넓게) ?(?:좀 ?)?(?:띄워|펼쳐|보여|열어|켜|늘려)(?= |$|[.!?~,]|줘|주|라)"),
+        press("(복원|최대화|최소화) ?(?:버튼|단추|아이콘)(?:을|만)? ?(?:좀 ?|한번 ?)?눌러"), keep("(내려|숨겨|치워|키워|줄여) ?두자" + end), wish("주셨으면"), soon("(복원|최대화|최소화|내려|숨겨|치워|키워|줄여|줘) (?:빨리|얼른|어서|당장|바로|지금)(?=$|[.!~])");
     s = a == Action::WindowRestore ? std::regex_replace(s, back, "복원") : a == Action::WindowMax ? std::regex_replace(s, full, "최대화") : std::regex_replace(s, hide, "최소화");
-    s = std::regex_replace(std::regex_replace(std::regex_replace(s, press, "$1 해"), made, "$1 해"), look, "$1 해 줘");
+    s = std::regex_replace(std::regex_replace(std::regex_replace(std::regex_replace(s, wish, "주시면"), press, "$1 해"), made, "$1 해"), look, "$1 해 줘");
     return std::regex_replace(std::regex_replace(std::regex_replace(s, open, "$1 키워"), keep, "$1 둬"), soon, "$1");
 }
 inline bool strictAsk(Action a) { return hardToUndo(a) || sizing(a) || a == Action::RemindAdd || a == Action::RemindDelete || a == Action::Search; }
@@ -1686,7 +1686,7 @@ inline Order orderIn(Action a, const std::string& words, const std::string& raw)
                 static const std::regex itself("^(?:가|갔|간|갈|와|왔|오|온|져|졌|진|지는|돼|되|된|될|됐)");
                 if (std::strcmp(stem, "돌아") && std::regex_search(w[i].substr((std::min)(w[i].size(), w[i].find(stem) + std::strlen(stem))), itself)) order = false;
                 for (size_t k = end; !go && k < w.size(); ++k) if (asking(w[k]) || endsOne(w[k], {"어디", "어디야", "뭐야", "뭐지", "누구"})) order = false;
-                if ((alone && last == "좀" && end < w.size()) || (endsWith(last, "고") && past(w.back())) || endsWith(last, "기")) order = false;  // "원래 크기 좀 말해 줘", "최대화하고 작업했어", "최소화하기 귀찮다"
+                if ((alone && last == "좀" && end < w.size()) || (endsWith(last, "고") && past(w.back())) || (!give && endsWith(last, "기"))) order = false;  // "원래 크기 좀 말해 줘", "최대화하고 작업했어", "최소화하기 귀찮다"
             }
             if (endsWith(w[i], "라") && i + 1 < w.size() && (w[i + 1].rfind("해", 0) == 0 || w[i + 1].rfind("하", 0) == 0 || w[i + 1].rfind("했", 0) == 0)) order = false;  // "옮기라 해"
             if ((!alone || (sizing(a) && end > i + 1)) && !give && !after) {  // 말하는 꼴: "옮긴", "옮길게", "옮긴다", "옮겨야", "옮기면", "옮길까"
