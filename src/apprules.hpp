@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <regex>
+#include <set>
 #include <string>
 #include <vector>
 #include "tasks.hpp"
@@ -51,26 +52,27 @@ inline bool oneOf(const std::string& s, std::initializer_list<const char*> ks) {
 inline bool hasOne(const std::string& s, std::initializer_list<const char*> ks) { return std::any_of(ks.begin(), ks.end(), [&](const char* k) { return s.find(k) != std::string::npos; }); }
 // 보내기·지우기·설치·결제·로그인·동의·종료처럼 대신 누르지 않는 말이 들었는가. 목록은 #160 §2 와 #175 §6 의 말과 같은 뜻의 말이다. 모자라면 누르고, 지나치면 못 누를 뿐이라 넓게 잡는다
 inline bool acts(const std::string& name) {
-    const std::wstring p = plain(name); std::string s = pc::squash(lower(p)); s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return c == '&' || c == '-' || c == '_' || c == '.' || c == '\'' || c == '/' || c == '*'; }), s.end());
-    for (const std::string safe : {"내보내기", "내보내", "동의어", "등록정보", "업데이트확인", "업데이트기록", "업데이트내역", "볼륨올리기", "음량올리기", "소리올리기", "밝기올리기", "checkforupdates", "updatehistory", "最新の情報に更新"}) for (size_t at; (at = s.find(safe)) != std::string::npos;) s.replace(at, safe.size(), "|");
+    const std::wstring p = plain(name); std::string s; std::set<size_t> heads = {0};  // heads: s 에서 낱말이 시작하는 자리
+    for (const char c : lower(p)) if (c == ' ' || c == '\t' || c == '-' || c == '_' || c == '.' || c == '/' || c == '*') heads.insert(s.size()); else if (c != '&' && c != '\'') s += c;
+    for (const std::string safe : {"내보내기", "내보내", "동의어", "등록정보", "업데이트확인", "업데이트기록", "업데이트내역", "볼륨올리기", "음량올리기", "소리올리기", "밝기올리기", "checkforupdates", "updatehistory", "最新の情報に更新"}) for (size_t at = 0; (at = s.find(safe, at)) != std::string::npos; at += safe.size()) if (heads.count(at)) s.replace(at, safe.size(), safe.size(), '|');  // "안내 보내기"의 "내보내기"는 그 말이 아니다
     if (hasOne(s, {"보내", "전송", "발송", "올리기", "업로드", "게시", "공유", "등록", "제출", "답장", "답글", "회신", "전달", "통화", "전화", "삭제", "지우기", "지움", "비우기", "초기화", "재설정", "기본값", "제거", "설치", "업데이트", "업그레이드", "결제", "구매", "구입", "주문", "구독",
-                   "송금", "이체", "입금", "출금", "후원", "기부", "로그인", "로그온", "로그아웃", "로그오프", "가입", "탈퇴", "해지", "나가기", "동의", "수락", "승인", "승낙", "허용", "허가", "권한", "신뢰", "액세스", "차단", "신고", "종료", "끝내기", "다시시작", "재시작", "재부팅", "전원", "시스템끄기", "폐기", "버리기", "저장안함", "포맷", "휴지통", "인스톨", "장바구니", "충전", "입찰", "계정만들", "컴퓨터끄기", "pc끄기"})) return true;
+                   "송금", "이체", "입금", "출금", "후원", "기부", "로그인", "로그온", "로그아웃", "로그오프", "가입", "탈퇴", "해지", "나가기", "동의", "수락", "승인", "승낙", "허용", "허가", "권한", "신뢰", "액세스", "차단", "신고", "종료", "끝내기", "다시시작", "재시작", "재부팅", "전원", "시스템끄기", "폐기", "버리기", "저장안함", "포맷", "휴지통", "인스톨", "장바구니", "충전", "입찰", "로계속", "내려받기", "다운로드하기", "다운로드받기", "계정만들", "컴퓨터끄기", "pc끄기"})) return true;
     if (hasOne(s, {"送信", "送る", "送付", "投稿", "アップロード", "公開", "共有", "シェア", "返信", "転送", "通話", "電話", "発信", "提出", "削除", "消去", "消す", "クリア", "空にする", "初期化", "リセット", "既定値", "インストール", "アップデート", "アップグレード", "更新", "取り除", "除去", "取り外", "支払", "決済", "購入", "買う", "買い", "注文", "課金", "購読", "サブスク",
-                   "登録", "送金", "振込", "振り込", "入金", "出金", "寄付", "ログイン", "ログオン", "サインイン", "ログアウト", "ログオフ", "サインアウト", "サインアップ", "退会", "脱退", "解約", "退出", "同意", "承諾", "許可", "承認", "権限", "信頼", "受け入れ", "ブロック", "遮断", "拒否", "通報", "終了", "再起動", "シャットダウン", "電源", "破棄", "ごみ箱", "ゴミ箱", "保存しない", "返答", "ツイート", "ポストする", "カートに", "セットアップ", "やめる", "アクセス"})) return true;
-    if (oneOf(s, {"사기", "지금사기", "바로사기", "닫기", "창닫기", "모두닫기", "앱닫기", "프로그램닫기", "탭닫기", "close", "closeall", "closewindow", "closeapp", "closetab", "closeprogram", "閉じる", "すべて閉じる", "ウィンドウを閉じる", "send", "post", "call", "pay", "buy", "exit", "quit", "reply", "share", "reset", "clear", "empty", "block", "allow", "agree", "accept", "grant"})) return true;  // 띄어 쓴 "S e n d"
+                   "登録", "送金", "振込", "振り込", "入金", "出金", "寄付", "ログイン", "ログオン", "サインイン", "ログアウト", "ログオフ", "サインアウト", "サインアップ", "退会", "脱退", "解約", "退出", "同意", "承諾", "許可", "承認", "権限", "信頼", "受け入れ", "ブロック", "遮断", "拒否", "通報", "終了", "再起動", "シャットダウン", "電源", "破棄", "ごみ箱", "ゴミ箱", "保存しない", "返答", "ツイート", "ポストする", "カートに", "セットアップ", "やめる", "アクセス", "で続ける", "で続行", "ダウンロードする", "入手"})) return true;
+    if (oneOf(s, {"사기", "지금사기", "바로사기", "닫기", "창닫기", "모두닫기", "앱닫기", "프로그램닫기", "탭닫기", "close", "closeall", "closewindow", "closeapp", "closetab", "closeprogram", "閉じる", "すべて閉じる", "ウィンドウを閉じる", "send", "post", "call", "pay", "buy", "exit", "quit", "reply", "share", "reset", "clear", "empty", "block", "allow", "agree", "accept", "grant", "받기", "얻기", "get"})) return true;  // 띄어 쓴 "S e n d"
     if (hasOne(s, {"delete", "remove", "uninstall", "install", "purchase", "subscribe", "upload", "publish", "logout", "logoff", "signout", "checkout", "transfer", "shutdown", "dontsave", "donotsave"}) && s.find("installed") == std::string::npos) return true;
     const std::vector<std::string> w = words(p); std::string line = " "; for (const std::string& x : w) line += x + " ";
     for (const char* k : {"send", "sends", "sending", "resend", "submit", "post", "posting", "repost", "publish", "upload", "share", "sharing", "tweet", "reply", "replies", "forward", "transmit", "fax", "call", "calls", "calling", "dial", "redial", "delete", "deletes", "remove", "removes", "erase", "wipe", "clear", "empty", "trash", "discard", "purge", "destroy", "reset", "defaults", "factory",
                           "install", "installs", "reinstall", "uninstall", "update", "updates", "upgrade", "pay", "payment", "buy", "purchase", "checkout", "preorder", "subscribe", "unsubscribe", "subscription", "renew", "donate", "rent", "transfer", "remit", "withdraw", "deposit", "login", "logon", "signin", "signup", "logout", "logoff", "signout", "register", "deactivate", "leave",
                           "agree", "accept", "consent", "allow", "grant", "permit", "authorize", "authorise", "approve", "trust", "permission", "permissions", "administrator", "block", "unblock", "ban", "exit", "quit", "terminate", "shutdown", "restart", "reboot", "kill", "log in", "log on", "log out", "log off", "sign in", "sign on", "sign up", "sign out", "sign off", "shut down", "turn off", "power off",
-                          "check out", "place order", "order now", "end task", "end call", "end meeting", "end session", "end process", "hang up", "dont save", "do not save", "close account", "restore default", "add to cart", "retweet", "bid", "top up", "add funds", "give access", "force stop"})
-        if (line.find(std::string(" ") + k + " ") != std::string::npos) return !(oneOf(k, {"update", "updates"}) && s.find('|') != std::string::npos);
+                          "check out", "place order", "order now", "end task", "end call", "end meeting", "end session", "end process", "hang up", "dont save", "do not save", "close account", "restore default", "add to cart", "retweet", "bid", "top up", "add funds", "give access", "force stop", "order", "download", "continue with", "continue as", "to bin", "to recycle bin", "sell", "trade", "bet"})
+        if (line.find(std::string(" ") + k + " ") != std::string::npos) { if (oneOf(k, {"update", "updates"}) && s.find('|') != std::string::npos) continue; return true; }
     return false;
 }
 // 확인 창의 "예/확인/OK": 무엇을 확인하는지 앱이 알 수 없다
 inline bool agrees(const std::string& name) {
     std::string s = bare(name); while (!s.empty() && (s.back() == '!' || s.back() == '?' || s.back() == ',')) s.pop_back();
-    if (oneOf(s, {"예", "네", "넵", "응", "확인", "확인함", "확정", "진행", "계속", "계속하기", "계속진행", "ok", "okay", "yes", "yep", "confirm", "continue", "proceed", "はい", "うん", "了解", "確認", "確定", "続行", "続ける", "o.k"})) return true;
+    if (oneOf(s, {"예", "네", "넵", "응", "확인", "확인함", "확인하기", "확인했음", "확인했습니다", "확인했어요", "모두확인", "모두예", "전체확인", "yestoall", "oktoall", "すべてはい", "확정", "진행", "계속", "계속하기", "계속진행", "ok", "okay", "yes", "yep", "confirm", "continue", "proceed", "はい", "うん", "了解", "確認", "確定", "続行", "続ける", "o.k"})) return true;
     static const std::regex head("^ *(?:예|네|확인|yes|ok|okay|はい)(?: *[,.!(/:]| *、| +-).*"); return std::regex_match(fold(name).substr(0, 300), head);
 }
 // 이름이 없거나 뜻을 알 수 없는 단추
@@ -112,12 +114,12 @@ inline AppKind appKind(const std::string& name, const std::string& path) {
     const std::string all = n + "|" + pc::squash(p); const auto file1 = [&](std::initializer_list<const char*> ks) { return oneOf(file, ks); };
     if (file1({"suzune"}) || oneOf(n, {"suzune", "스즈네"})) return AppKind::Self;
     if (file1({"consent", "credentialuibroker", "logonui", "lockapp", "winlogon", "taskmgr", "regedit", "mmc", "systemsettings", "control", "msiexec", "cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "conhost", "openconsole", "wsl", "bash", "putty"}) || hasOne(p, {"immersivecontrolpanel", "windowsterminal", "sechealthui"}) || oneOf(n, {"설정", "제어판", "settings", "controlpanel", "터미널", "명령프롬프트", "windowspowershell", "설정(settings)"})) return AppKind::System;  // 설정은 보안과 권한을 바꿀 수 있고, 터미널은 글이 곧 명령이다
-    if (hasOne(all, {"은행", "뱅크", "뱅킹", "증권", "보안", "백신", "암호관리", "비밀번호", "인증서", "지갑", "bank", "wallet", "paypal", "password", "keepass", "bitwarden", "1password", "lastpass", "dashlane", "enpass", "nordpass", "authenticator", "sechealth", "securityhealth", "windowssecurity", "windowsdefender", "antivirus", "v3lite", "ahnlab", "alyac", "알약", "avast", "kaspersky", "norton", "mcafee", "malwarebytes", "veracrypt", "銀行", "パスワード", "セキュリティ"}) || p.find("\\avg\\") != std::string::npos || n == "토스" || pc::endsWith(n, "페이") || pc::endsWith(n, "카드")) return AppKind::Secret;
+    if (hasOne(all, {"은행", "뱅크", "뱅킹", "증권", "보안", "백신", "암호관리", "비밀번호", "인증서", "지갑", "bank", "wallet", "paypal", "password", "keepass", "bitwarden", "1password", "lastpass", "dashlane", "enpass", "nordpass", "authenticator", "sechealth", "securityhealth", "windowssecurity", "windowsdefender", "antivirus", "v3lite", "ahnlab", "alyac", "알약", "avast", "kaspersky", "norton", "mcafee", "malwarebytes", "veracrypt", "영웅문", "비트코인", "bitcoin", "crypto", "upbit", "업비트", "bithumb", "빗썸", "binance", "바이낸스", "coinbase", "코인원", "metatrader", "securities", "홈택스", "銀行", "パスワード", "セキュリティ"}) || p.find("\\avg\\") != std::string::npos || n == "토스" || pc::endsWith(n, "페이") || pc::endsWith(n, "카드")) return AppKind::Secret;
     if (hasOne(all, {"원격", "remotedesktop", "teamviewer", "anydesk", "rustdesk", "chromeremote", "parsec", "ultravnc", "tightvnc", "realvnc", "vncviewer", "quickassist", "リモート"}) || file1({"mstsc", "msrdc", "splashtop"})) return AppKind::Remote;
-    if (hasOne(p, {"\\steamapps\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\battle.net\\", "\\gog galaxy\\", "\\nexon\\"}) || hasOne(n, {"게임", "ゲーム"}) || file1({"steam", "steamwebhelper", "epicgameslauncher", "riotclientservices", "battle.net"})) return AppKind::Game;
+    if (hasOne(p, {"\\steamapps\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\battle.net\\", "\\gog galaxy\\", "\\nexon\\"}) || hasOne(n, {"게임", "ゲーム", "solitaire", "솔리테어", "minesweeper", "지뢰찾기", "casino", "카지노"}) || file1({"steam", "steamwebhelper", "epicgameslauncher", "riotclientservices", "battle.net"})) return AppKind::Game;
     if (file1({"chrome", "msedge", "firefox", "whale", "brave", "opera", "opera_gx", "vivaldi", "iexplore", "arc", "tor", "waterfox", "librewolf", "chromium", "duckduckgo", "zen"}) || hasOne(n, {"browser", "브라우저", "ブラウザ"})) return AppKind::Browser;
     for (const auto& row : pc::kBrowsers()) for (const std::string& b : row) if (n == b) return AppKind::Browser;
-    if (file1({"kakaotalk", "discord", "discordptb", "discordcanary", "telegram", "line", "slack", "teams", "ms-teams", "whatsapp", "signal", "messenger", "nateon", "skype", "wechat", "zoom"}) || hasOne(all, {"카카오톡", "kakaotalk", "디스코드", "텔레그램", "메신저", "messenger", "whatsapp", "microsoftteams", "msteams"}) || oneOf(n, {"line", "라인", "slack", "슬랙", "discord"})) return AppKind::Chat;
+    if (file1({"kakaotalk", "discord", "discordptb", "discordcanary", "telegram", "line", "slack", "teams", "ms-teams", "whatsapp", "signal", "messenger", "nateon", "skype", "wechat", "zoom", "viber", "jandi", "kakaowork", "webex", "phoneexperiencehost", "lineworks"}) || hasOne(all, {"카카오톡", "kakaotalk", "디스코드", "텔레그램", "메신저", "messenger", "whatsapp", "microsoftteams", "msteams", "viber", "바이버", "카카오워크", "kakaowork", "jandi", "webex", "웹엑스", "phonelink", "yourphone", "휴대폰과연결", "사용자휴대폰", "네이버웍스", "naverworks", "lineworks"}) || oneOf(n, {"잔디", "line", "라인", "slack", "슬랙", "discord"})) return AppKind::Chat;
     return AppKind::Fine;
 }
 // 다루지 않는 까닭. 비면 다룬다. 브라우저는 탭 단축키만 되므로 여기서 막지 않는다(inapp.hpp 의 표)
@@ -132,19 +134,23 @@ inline std::string refuseApp(AppKind k) {
         default: return "내 창은 내가 누르지 않아.";
     }
 }
-// 모델에 보내기 전에 가린다: 전자우편 주소와 여섯 자리가 넘는 숫자(사이의 빈칸, 점, 줄표, 괄호는 넘어간다)
-inline std::string masked(const std::string& name) {
-    std::string s = utf8(plain(name));
+// 모델에 보내기 전에 가린다: 전자우편 주소와 여섯 자리부터의 숫자(사이의 빈칸, 점, 줄표, 괄호는 넘어간다). kept 를 주면 번호를 붙이고 가린 것을 담아, 답에서 되살릴 수 있다(shown)
+inline std::string hide(std::string s, std::vector<std::string>* kept) {
+    const auto mark = [&](const char* kind, const std::string& what) { if (!kept) return std::string("(") + kind + ")"; auto at = std::find(kept->begin(), kept->end(), what); if (at == kept->end()) { kept->push_back(what); at = kept->end() - 1; } return std::string("(") + kind + static_cast<char>('A' + (at - kept->begin()) % 26) + ")"; };
     const auto part = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && std::string("._%+-").find(c) != std::string::npos) || static_cast<unsigned char>(c) >= 0x80; };
     for (size_t at = s.find('@'); at != std::string::npos; at = s.find('@', at + 1)) {
         size_t a = at, b = at + 1; while (a > 0 && part(s[a - 1])) --a; while (b < s.size() && part(s[b])) ++b;
-        if (a < at && b > at + 1) { s.replace(a, b - a, "(메일)"); at = a; }
+        if (a < at && b > at + 1) { { const std::string m = mark("메일", s.substr(a, b - a)); s.replace(a, b - a, m); at = a; } }
     }
     for (size_t i = 0; i < s.size();) {
         size_t k = i, last = i, n = 0; for (; k < s.size() && ((s[k] >= '0' && s[k] <= '9') || (n && std::string(" .-()/").find(s[k]) != std::string::npos)); ++k) if (s[k] >= '0' && s[k] <= '9') { ++n; last = k; }
-        if (n >= 6) { s.replace(i, last - i + 1, "(숫자)"); i += std::string("(숫자)").size(); } else i = (std::max)(k, i + 1);
+        if (n >= 6) { const std::string m = mark("숫자", s.substr(i, last - i + 1)); s.replace(i, last - i + 1, m); i += m.size(); } else i = (std::max)(k, i + 1);
     }
     return s;
+}
+inline std::string masked(const std::string& name) { return hide(utf8(plain(name)), nullptr); }
+inline std::string shown(std::string s, const std::vector<std::string>& kept) {  // 가린 것을 되살린다. 되살린 글은 다시 보지 않는다
+    std::string out; for (size_t i = 0; i < s.size();) { bool hit = false; for (size_t k = 0; k < kept.size() && k < 26 && !hit; ++k) for (const char* kind : {"메일", "숫자"}) { const std::string m = std::string("(") + kind + static_cast<char>('A' + k) + ")"; if (s.compare(i, m.size(), m) == 0) { out += kept[k]; i += m.size(); hit = true; break; } } if (!hit) out += s[i++]; } return out;
 }
 
 }  // namespace inapp

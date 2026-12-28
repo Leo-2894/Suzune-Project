@@ -58,6 +58,12 @@ class Desk : public inapp::Desk {
     static bool ours(HWND f, HWND h) { return f && (f == h || GetAncestor(f, GA_ROOTOWNER) == h); }
     static std::string take(BSTR b) { std::string s = b ? pcwin::utf8(std::wstring(b, SysStringLen(b))) : std::string(); SysFreeString(b); return s; }
     static std::string titleOf(HWND h) { wchar_t t[512]; const int n = GetWindowTextW(h, t, 512); return pcwin::utf8(std::wstring(t, static_cast<size_t>(n))); }
+    // Windows 가 게임으로 알고 있는 실행 파일인가(게임 표시줄의 기록). 이름만으로는 모든 게임을 알 수 없다. 견주기만 하고 적지 않는다
+    static bool knownGame(const std::wstring& exe) {
+        HKEY k = nullptr; bool hit = false; if (exe.empty() || RegOpenKeyExW(HKEY_CURRENT_USER, L"System\\GameConfigStore\\Children", 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+        for (DWORD i = 0; !hit; ++i) { wchar_t name[128]; DWORD n = 128; if (RegEnumKeyExW(k, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break; wchar_t path[1024] = {}; DWORD size = sizeof path; hit = RegGetValueW(k, name, L"MatchedExeFullPath", RRF_RT_REG_SZ, nullptr, path, &size) == ERROR_SUCCESS && pcwin::lowerW(path) == pcwin::lowerW(exe); }
+        RegCloseKey(k); return hit;
+    }
     static bool webAddress(const std::string& v) { const std::string s = pc::lowerAscii(v.substr(0, 8)); return s.rfind("http://", 0) == 0 || s.rfind("https://", 0) == 0; }
 public:
     // 이름으로 앱을 먼저 정하고 그 앱의 창만 고른다. 창 제목에 앱 이름이 든 다른 창(예: 웹 문서)은 고르지 않는다
@@ -81,7 +87,7 @@ public:
         unsigned long long h = t.window; if (!h) { const pc::Done d = pc_.run(pc::Action::Launch, {t.title, t.path, "", 0, 0}); if (d.fail != pc::Failure::None) { w.why = d.detail; return w; } h = d.opened.window; }
         for (const auto& i : pcwin::openWindows()) if (i.w.handle == h) {
             if (i.w.elevated || (t.window && i.w.pid != t.pid)) break;
-            if ((w.why = inapp::refuseApp(inapp::appKind(t.title, pcwin::utf8(i.path)))) != "") return w;  // 스토어 앱은 실행 파일로도 한 번 더 본다
+            w.exe = pcwin::utf8(i.path); if (knownGame(i.path)) { w.why = inapp::refuseApp(inapp::AppKind::Game); return w; }
             const pc::Done d = pc_.run(pc::Action::Focus, {t.title, "", "", i.w.pid, h}); if (d.fail != pc::Failure::None) { w.why = d.detail; return w; }
             w.open = true; w.name = t.title; w.pid = i.w.pid; w.handle = h; w.path = t.path.rfind("package:", 0) == 0 ? t.path : pcwin::utf8(i.path); return w;
         }
@@ -104,7 +110,7 @@ public:
         s.known = true; s.password = pw != FALSE; s.doc = type == UIA_DocumentControlTypeId; if (!on || (type != UIA_EditControlTypeId && type != UIA_DocumentControlTypeId && type != UIA_ComboBoxControlTypeId)) return s;
         ComPtr<IUIAutomationValuePattern> value; BOOL ro = FALSE; if (SUCCEEDED(e->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&value))) && value) s.edit = SUCCEEDED(value->get_CurrentIsReadOnly(&ro)) && !ro; else s.edit = type != UIA_ComboBoxControlTypeId; return s;
     }
-    long chars(const Window& w) override { const auto t = text(w, 20000); if (!t) return -1; std::string s = *t; while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back(); return static_cast<long>(inapp::letters(s)); }
+    long chars(const Window& w) override { const auto t = text(w, 200000); if (!t) return -1; std::string s = *t; while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back(); return static_cast<long>(inapp::letters(s)); }
     bool keys(const Window& w, inapp::Keys k) override {
         std::vector<WORD> down; if (k.mods & inapp::kCtrl) down.push_back(VK_CONTROL); if (k.mods & inapp::kShift) down.push_back(VK_SHIFT); if (k.mods & inapp::kAlt) down.push_back(VK_MENU); down.push_back(k.vk);
         std::vector<INPUT> in; for (const WORD v : down) in.push_back(keyInput(v, false)); for (auto it = down.rbegin(); it != down.rend(); ++it) in.push_back(keyInput(*it, true));
@@ -120,22 +126,22 @@ public:
         for (int calm = 0; (calm < 1 || !p.ok) && std::chrono::steady_clock::now() < end;) { Sleep(300); p = scan(w, now); calm = now == was ? calm + 1 : 0; was = now; }  // 막 뜬 창과 막 들어간 폴더는 목록이 늦게 찬다
         if (p.ok && pc::endsWith(pc::lowerAscii(w.path), "\\explorer.exe")) folders(w, p); return p;
     }
-    bool press(const Window& w, const Item& i) override {
-        if (!s_) return false; const auto it = s_->found.find(i.key); if (it == s_->found.end() || touched() || !changed(w).empty()) return false;
+    inapp::Pressed press(const Window& w, const Item& i) override {
+        using inapp::Pressed; const auto done = [](HRESULT r) { return SUCCEEDED(r) ? Pressed::Yes : r == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE) || r == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) || r == static_cast<HRESULT>(UIA_E_NOTSUPPORTED) ? Pressed::No : Pressed::Unsure; };  // 창을 띄우는 단추는 그 창이 닫힐 때까지 답하지 않기도 한다
+        if (!s_) return Pressed::No; const auto it = s_->found.find(i.key); if (it == s_->found.end() || touched() || !changed(w).empty()) return Pressed::No;
         IUIAutomationElement* e = it->second.Get(); BSTR b = nullptr; BOOL on = FALSE, off = TRUE;
-        if (FAILED(e->get_CurrentName(&b)) || take(b) != i.name || FAILED(e->get_CurrentIsEnabled(&on)) || !on || FAILED(e->get_CurrentIsOffscreen(&off)) || off) return false;
+        if (FAILED(e->get_CurrentName(&b)) || take(b) != i.name || FAILED(e->get_CurrentIsEnabled(&on)) || !on || FAILED(e->get_CurrentIsOffscreen(&off)) || off) return Pressed::No;
         const auto get = [&](PATTERNID id, auto& out) { return SUCCEEDED(e->GetCurrentPatternAs(id, IID_PPV_ARGS(&out))) && out; };
         ComPtr<IUIAutomationInvokePattern> invoke; ComPtr<IUIAutomationTogglePattern> toggle; ComPtr<IUIAutomationSelectionItemPattern> select; ComPtr<IUIAutomationExpandCollapsePattern> expand;
-        if ((i.kind == Kind::Tab || i.kind == Kind::Radio) && get(UIA_SelectionItemPatternId, select)) return SUCCEEDED(select->Select());
-        if (i.kind == Kind::Check && get(UIA_TogglePatternId, toggle)) return SUCCEEDED(toggle->Toggle());
-        if (get(UIA_InvokePatternId, invoke)) return SUCCEEDED(invoke->Invoke()); if (get(UIA_TogglePatternId, toggle)) return SUCCEEDED(toggle->Toggle());
-        if (i.kind == Kind::List && get(UIA_SelectionItemPatternId, select)) return SUCCEEDED(select->Select());
-        return get(UIA_ExpandCollapsePatternId, expand) && SUCCEEDED(expand->Expand());
+        if ((i.kind == Kind::Tab || i.kind == Kind::Radio) && get(UIA_SelectionItemPatternId, select)) return done(select->Select());
+        if (i.kind == Kind::Check && get(UIA_TogglePatternId, toggle)) return done(toggle->Toggle());
+        if (get(UIA_InvokePatternId, invoke)) return done(invoke->Invoke()); if (get(UIA_TogglePatternId, toggle)) return done(toggle->Toggle());
+        if (i.kind == Kind::List && get(UIA_SelectionItemPatternId, select)) return done(select->Select());
+        return get(UIA_ExpandCollapsePatternId, expand) ? done(expand->Expand()) : Pressed::No;
     }
     std::string state(const Window& w) override {
-        std::string s = titleOf(hwnd(w)) + "|" + std::to_string(reinterpret_cast<unsigned long long>(GetForegroundWindow())) + "|";
-        if (inapp::roomOf(w.name, w.path) == inapp::Room::Web) return s + tabs(w);  // 웹 화면의 글은 읽지 않는다
-        std::string names; scan(w, names); const auto t = text(w, 20000); return s + std::to_string(std::hash<std::string>{}(names + "|" + (t ? *t : "")));
+        const std::string s = titleOf(hwnd(w)) + "|"; if (inapp::roomOf(w.name, w.path) == inapp::Room::Web) { const std::string t = tabs(w); return t.empty() ? t : s + t; }  // 웹 화면의 글은 읽지 않는다
+        std::string names; if (!scan(w, names).ok) return {}; const auto t = text(w, 20000); return s + std::to_string(std::hash<std::string>{}(names + "|" + (t ? *t : "")));
     }
     std::string answer(const Window& w) override {
         ComPtr<IUIAutomationElement> root, e; if (!s_ || FAILED(s_->ua->ElementFromHandle(hwnd(w), &root)) || !root) return {}; Sleep(200);
@@ -149,12 +155,12 @@ private:
     ComPtr<IUIAutomationElement> focus(const Window& w, bool* web) {
         ComPtr<IUIAutomationElement> e, at; ComPtr<IUIAutomationTreeWalker> up; if (!s_ || FAILED(s_->ua->GetFocusedElement(&e)) || !e || FAILED(s_->ua->get_ControlViewWalker(&up))) return nullptr; at = e;
         for (int i = 0; at && i < 80; ++i) {
-            CONTROLTYPEID type = 0; at->get_CurrentControlType(&type); UIA_HWND h = nullptr; at->get_CurrentNativeWindowHandle(&h); if (web && type == UIA_DocumentControlTypeId && webAddress(value(at.Get()))) *web = true;
+            CONTROLTYPEID type = 0; at->get_CurrentControlType(&type); UIA_HWND h = nullptr; at->get_CurrentNativeWindowHandle(&h); if (web && type == UIA_DocumentControlTypeId && webPage(at.Get())) *web = true;
             if (h && ours(reinterpret_cast<HWND>(h), hwnd(w))) return e; ComPtr<IUIAutomationElement> n; if (FAILED(up->GetParentElement(at.Get(), &n))) return nullptr; at = n;
         }
         return nullptr;
     }
-    static std::string value(IUIAutomationElement* e) { ComPtr<IUIAutomationValuePattern> v; BSTR b = nullptr; return SUCCEEDED(e->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&v))) && v && SUCCEEDED(v->get_CurrentValue(&b)) ? take(b) : std::string(); }
+    static bool webPage(IUIAutomationElement* e) { ComPtr<IUIAutomationValuePattern> v; BSTR b = nullptr; if (FAILED(e->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&v)))) return true; return v && (FAILED(v->get_CurrentValue(&b)) || webAddress(take(b))); }  // 주소를 읽지 못했으면 웹 화면으로 본다
     std::optional<std::string> text(const Window& w, int cap) {
         const auto e = focus(w, nullptr); BOOL pw = TRUE; if (!e || FAILED(e->get_CurrentIsPassword(&pw)) || pw) return std::nullopt;
         ComPtr<IUIAutomationTextPattern> t; ComPtr<IUIAutomationTextRange> all; BSTR b = nullptr; if (SUCCEEDED(e->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&t))) && t) return SUCCEEDED(t->get_DocumentRange(&all)) && all && SUCCEEDED(all->GetText(cap, &b)) ? std::optional<std::string>(take(b)) : std::nullopt;
@@ -162,11 +168,11 @@ private:
     }
     std::string tabs(const Window& w) {  // 브라우저 틀의 탭 수와 고른 탭의 자리. 웹 화면(문서) 안으로는 들어가지 않는다
         ComPtr<IUIAutomationElement> root; ComPtr<IUIAutomationTreeWalker> walk; if (!s_ || FAILED(s_->ua->ElementFromHandle(hwnd(w), &root)) || !root || FAILED(s_->ua->get_ControlViewWalker(&walk))) return {};
-        std::vector<ComPtr<IUIAutomationElement>> todo{root}; int n = 0, chosen = -1;
+        std::vector<ComPtr<IUIAutomationElement>> todo{root}; int n = 0, chosen = -1; const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         for (size_t i = 0; i < todo.size() && i < 600; ++i) {
-            CONTROLTYPEID type = 0; todo[i]->get_CurrentControlType(&type); if (type == UIA_DocumentControlTypeId) continue;
+            CONTROLTYPEID type = 0; if (std::chrono::steady_clock::now() > end || FAILED(todo[i]->get_CurrentControlType(&type))) return {}; if (type == UIA_DocumentControlTypeId) continue;
             if (type == UIA_TabItemControlTypeId) { ComPtr<IUIAutomationSelectionItemPattern> p; BOOL on = FALSE; if (SUCCEEDED(todo[i]->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&p))) && p && SUCCEEDED(p->get_CurrentIsSelected(&on)) && on) chosen = n; ++n; continue; }
-            ComPtr<IUIAutomationElement> c; if (FAILED(walk->GetFirstChildElement(todo[i].Get(), &c))) continue; while (c && todo.size() < 600) { todo.push_back(c); ComPtr<IUIAutomationElement> x; if (FAILED(walk->GetNextSiblingElement(c.Get(), &x))) break; c = x; }
+            ComPtr<IUIAutomationElement> c; if (FAILED(walk->GetFirstChildElement(todo[i].Get(), &c))) return {}; while (c && todo.size() < 600) { todo.push_back(c); ComPtr<IUIAutomationElement> x; if (FAILED(walk->GetNextSiblingElement(c.Get(), &x))) return {}; c = x; }
         }
         return std::to_string(n) + "," + std::to_string(chosen);
     }
@@ -188,7 +194,7 @@ private:
         const auto key = [](IUIAutomationElement* e) { std::string k; VARIANT id; VariantInit(&id); if (SUCCEEDED(e->GetCachedPropertyValue(UIA_RuntimeIdPropertyId, &id)) && id.vt == (VT_I4 | VT_ARRAY)) { long lo = 0, hi = -1; SafeArrayGetLBound(id.parray, 1, &lo); SafeArrayGetUBound(id.parray, 1, &hi); for (; lo <= hi; ++lo) { int x = 0; SafeArrayGetElement(id.parray, &lo, &x); k += std::to_string(x) + "."; } } VariantClear(&id); return k; };
         const auto all = [&](IUIAutomationElement* from, IUIAutomationCondition* c, const std::function<bool(IUIAutomationElement*)>& each) { ComPtr<IUIAutomationElementArray> v; int n = 0; if (!c || FAILED(from->FindAllBuildCache(TreeScope_Descendants, c, cache.Get(), &v)) || !v || FAILED(v->get_Length(&n)) || n > 8000) return false; for (int k = 0; k < n; ++k) { ComPtr<IUIAutomationElement> e; if (FAILED(v->GetElement(k, &e)) || !e || !each(e.Get())) return false; } return true; };
         ComPtr<IUIAutomationCondition> any; if (FAILED(ua->get_ControlViewCondition(&any))) return false; std::set<std::string> web;  // 웹 화면 안의 것은 뺀다
-        if (!all(root.Get(), is(UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, false).Get(), [&](IUIAutomationElement* d) { return !webAddress(value(d)) || all(d, any.Get(), [&](IUIAutomationElement* e) { web.insert(key(e)); return true; }); })) return false;
+        if (!all(root.Get(), is(UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, false).Get(), [&](IUIAutomationElement* d) { return !webPage(d) || all(d, any.Get(), [&](IUIAutomationElement* e) { web.insert(key(e)); return true; }); })) return false;
         return all(root.Get(), any.Get(), [&](IUIAutomationElement* e) {
             Item i; i.key = key(e); if (web.count(i.key)) return true; BSTR b = nullptr; CONTROLTYPEID t = 0; BOOL on = FALSE, off = TRUE, pw = TRUE; RECT r{}, cross{};
             if (FAILED(e->get_CachedIsPassword(&pw)) || pw) return true; if (SUCCEEDED(e->get_CachedName(&b))) i.name = take(b); b = nullptr; if (SUCCEEDED(e->get_CachedHelpText(&b))) i.help = take(b); b = nullptr; if (SUCCEEDED(e->get_CachedAutomationId(&b))) i.id = take(b);

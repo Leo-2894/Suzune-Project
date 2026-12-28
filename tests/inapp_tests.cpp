@@ -15,11 +15,11 @@ static bool has(const std::string& s, const std::string& k) { return s.find(k) !
 static void names() {
     for (const char* n : {"보내기", "보내기(S)", "메시지 보내기", "보 내 기", "모두에게 답장", "사진 올리기", "공유", "음성 통화", "전화 걸기", "삭제", "영구 삭제", "휴지통 비우기", "초기화", "기본값으로 재설정", "앱 제거", "지금 설치", "업데이트", "결제하기", "바로 구매", "구독하기", "송금", "계좌 이체", "로그인", "로그 아웃", "회원 탈퇴", "모두 동의", "허용", "권한 주기", "차단", "차단 해제", "종료", "프로그램 끝내기", "컴퓨터 다시 시작", "닫기", "저장 안 함", "나가기", "휴지통으로 이동", "장바구니 담기", "지금 사기", "충전하기",
                           "Send", "SEND", "&Send", "S e n d", "Send now", "SendButton", "btnSend", "Post", "Upload file", "Reply all", "Call", "Video call", "Delete", "DELETE", "Delete...", "Empty Recycle Bin", "Reset all settings", "Uninstall", "Install now", "Update all", "Pay now", "Buy", "Place order", "Subscribe", "Transfer funds", "Sign in", "Sign-in", "Log out", "LogOut", "I agree", "Accept all", "Allow", "Grant access", "Block user", "Exit", "Quit", "Shut down", "Don't save", "Close", "Top up", "Add to cart", "Ｓｅｎｄ", "Sen\xE2\x80\x8B" "d", "delete_all", "Run as administrator",
-                          "送信", "送 信", "投稿する", "アップロード", "ｱｯﾌﾟﾛｰﾄﾞ", "返信", "通話を開始", "削除", "完全に削除", "ごみ箱を空にする", "初期化", "リセット", "アンインストール", "インストール", "購入する", "お支払い", "チャンネル登録", "送金", "ログイン", "サインアウト", "退会", "同意する", "許可", "ブロック", "終了", "閉じる", "保存しない", "ゴミ箱へ移動", "カートに入れる", "ツイート", "アクセスを許可"})
+                          "送信", "送 信", "投稿する", "アップロード", "ｱｯﾌﾟﾛｰﾄﾞ", "返信", "通話を開始", "削除", "完全に削除", "ごみ箱を空にする", "初期化", "リセット", "アンインストール", "インストール", "購入する", "お支払い", "チャンネル登録", "送金", "ログイン", "サインアウト", "退会", "同意する", "許可", "ブロック", "終了", "閉じる", "保存しない", "ゴミ箱へ移動", "안내 보내기", "Check for updates and restart", "Order", "Confirm order", "Continue with Gana", "가나로 계속하기", "Move to Bin", "Get", "받기", "カートに入れる", "ツイート", "アクセスを許可"})
         SAY(inapp::acts(n), n);
-    for (const char* n : {"돋보기", "새로 만들기", "보기", "파일", "편집", "내보내기", "PDF로 내보내기", "동의어 사전", "다음 곡", "볼륨 올리기", "확대", "축소", "연필", "지우개", "사이드바 닫기", "인쇄", "저장", "업데이트 확인", "다른 이름으로 저장", "Magnifier", "Settings", "Zoom in", "Recall", "Calendar", "Sender", "Postcard", "Paypal"  /* 낱말이 다르다 */, "Installed apps", "Check for updates", "Export", "Bookmark", "New file", "拡大", "新規作成", "表示", "ツール", "5", "다섯"})
+    for (const char* n : {"돋보기", "새로 만들기", "보기", "파일", "편집", "내보내기", "PDF로 내보내기", "동의어 사전", "다음 곡", "볼륨 올리기", "확대", "축소", "연필", "지우개", "사이드바 닫기", "인쇄", "저장", "업데이트 확인", "다른 이름으로 저장", "Magnifier", "Settings", "Zoom in", "Recall", "Calendar", "Sender", "Postcard", "Paypal"  /* 낱말이 다르다 */, "Installed apps", "Lights", "Check for updates", "Export", "Bookmark", "New file", "拡大", "新規作成", "表示", "ツール", "5", "다섯"})
         SAY(!inapp::acts(n) && inapp::blocked([&] { inapp::Item i; i.name = n; return i; }()).empty(), n);
-    for (const char* n : {"예", "예(Y)", "확인", "확인 (O)", "OK", "Ok!", "&Yes", "はい", "了解", "계속", "Continue", "네, 진행할게요", "Yes, go ahead", "ＯＫ"}) SAY(inapp::agrees(n), n);
+    for (const char* n : {"Yes to all", "모두 예", "확인하기", "예", "예(Y)", "확인", "확인 (O)", "OK", "Ok!", "&Yes", "はい", "了解", "계속", "Continue", "네, 진행할게요", "Yes, go ahead", "ＯＫ"}) SAY(inapp::agrees(n), n);
     for (const char* n : {"네트워크", "예약", "확인란 표시", "업데이트 확인", "철자 확인", "Yesterday", "Okinawa"}) SAY(!inapp::agrees(n), n);
     for (const char* n : {"", " ", "…", "→", "★", "\xEE\x9C\x91", "Button", "button12", "Button1", "btn_3", "단추 3", "버튼", "ボタン1", "3f2a9c1b-44", "x", "\xE2\x80\x8B", "S\xD0\xB5nd" /* 키릴 문자 */, "이름 없음"}) SAY(inapp::meaningless(n), n);
     for (const char* n : {"돋보기", "5", "A4 크기", "표", "3D 보기", "Tab size", "Grid", "New tab", "Insert image", "Control panel", "Ελληνικά", "拡大"}) SAY(!inapp::meaningless(n), n);
@@ -40,24 +40,24 @@ using inapp::Item; using inapp::Kind; using inapp::Room;
 struct Fake : inapp::Desk {
     std::string name = "메모장", path = "C:\\w\\notepad.exe", text, bad, sum; int windows = 1;
     std::vector<Item> items; std::vector<std::string> log;                          // log: 한 일(키, 글, 누름)
-    inapp::Spot at{true, true, false, false, false}; bool asks = false;  // asks: 저장을 누르면 어디에 둘지 묻는다
+    inapp::Spot at{true, true, false, false, true}; bool asks = false, stuck = false, unsure = false; std::string exe;  // asks: 저장을 누르면 어디에 둘지 묻는다
      bool hands = true, page = true, secret = false, moves = true, opens = true, newDoc = true;
     int touchAfter = -1, lostAfter = -1, tick = 0, rests = 0; bool gone = false;    // 몇 번 한 뒤에 손을 댔는가, 창이 바뀌었는가
     pc::Found find(const std::string& said, const std::string&) override {
         pc::Found f; if (said != name) { f.fail = pc::Failure::NoTarget; f.why = "못 찾음"; return f; }
         for (int i = 0; i < windows; ++i) { pc::Target t; t.label = name; t.path = path; t.window = 10 + i; t.title = "문서 " + std::to_string(i + 1); f.items.push_back(t); } return f;
     }
-    inapp::Window open(const pc::Target& t) override { inapp::Window w; w.open = opens; w.name = name; w.path = path; w.handle = t.window; return w; }
+    inapp::Window open(const pc::Target& t) override { inapp::Window w; w.open = opens; w.name = name; w.path = path; w.exe = exe; w.handle = t.window; return w; }
     std::string ready(const std::function<bool()>&) override { return hands ? "" : "네가 마우스나 키보드를 쓰고 있어서 시작하지 않았어."; }
     bool touched() override { return touchAfter >= 0 && static_cast<int>(log.size()) >= touchAfter; }
     void rest() override { ++rests; }
     std::string changed(const inapp::Window&) override { return lostAfter >= 0 && static_cast<int>(log.size()) >= lostAfter ? "창이 바뀌어서 멈췄어." : asks && !log.empty() && log.back() == "키1:83" ? inapp::kAsking : ""; }
-    inapp::Spot spot(const inapp::Window&) override { return at; }
-    long chars(const inapp::Window&) override { return static_cast<long>(inapp::letters(text)); }
-    bool keys(const inapp::Window&, inapp::Keys k) override { log.push_back("키" + std::to_string(k.mods) + ":" + std::to_string(k.vk)); if (moves) ++tick; if (k.vk == 'N' && newDoc) text.clear(); return true; }
+    inapp::Spot spot(const inapp::Window&) override { inapp::Spot s = at; for (const auto& l : log) if (l == "키1:70") s.doc = stuck; else if (l == "키1:78") s.doc = at.doc; return s; }  // 찾기 칸을 열면 한 줄 칸이다
+    long chars(const inapp::Window&) override { size_t n = 0; for (const char c : text) n += c == '\n'; return static_cast<long>(inapp::letters(text) - n); }
+    bool keys(const inapp::Window&, inapp::Keys k) override { log.push_back("키" + std::to_string(k.mods) + ":" + std::to_string(k.vk)); if (moves) ++tick; if ((k.vk == 'N' && newDoc) || (k.vk == 'F' && !stuck)) text.clear(); return true; }
     bool type(const inapp::Window&, const std::string& p) override { log.push_back("글:" + p); text += p; if (moves) ++tick; return true; }
     inapp::Page look(const inapp::Window&) override { inapp::Page p; p.ok = page; p.password = secret; p.items = items; return p; }
-    bool press(const inapp::Window&, const Item& i) override { if (gone) return false; log.push_back("누름:" + i.name); if (moves) ++tick; return true; }
+    inapp::Pressed press(const inapp::Window&, const Item& i) override { if (gone) return inapp::Pressed::No; log.push_back("누름:" + i.name); if (moves) ++tick; return unsure ? inapp::Pressed::Unsure : inapp::Pressed::Yes; }
     std::string state(const inapp::Window&) override { return std::to_string(tick); }
     std::string answer(const inapp::Window&) override { return sum; }
 };
@@ -90,8 +90,18 @@ static void rules() {
     CHECK(inapp::planOf(Room::Note, "쓰기 하나\\n둘").steps.at(0).text == "하나\n둘");
     // 식
     CHECK(inapp::sumOf("12 × 7") == "12*7" && inapp::sumOf("1,200 ÷ 4 =") == "1200/4" && inapp::sumOf("(3+4)*2") == "(3+4)*2" && inapp::sumOf("2**3") == "2^3");
-    for (const char* s : {"", "12 kg", "3 더하기 4", "++", "1;2", "=cmd", "sin(3)"}) SAY(inapp::sumOf(s).empty(), s);
+    for (const char* s : {"", "12 kg", "3 더하기 4", "++", "1;2", "=cmd", "sin(3)", "5*-3", "2//3"}) SAY(inapp::sumOf(s).empty(), s);
     for (const auto& [s, num] : {std::pair<const char*, const char*>{"표시는 84입니다", "84"}, {"Display is 1,234.5", "1,234.5"}, {"표시는 −3입니다", "-3"}, {"1.2e+30", "1.2e+30"}, {"표시는 0으로 나눌 수 없습니다입니다", ""}, {"결과가 정의되지 않았습니다", ""}, {"", ""}}) SAY(inapp::shownNumber(s) == num, s);
+    {  // 가린 것은 답에서 되살린다
+        std::vector<std::string> kept; const std::string h = inapp::hide("010-1234-5678 하고 a@b.kr, 010-1234-5678", &kept); CHECK(h == "(숫자B) 하고 (메일A), (숫자B)" && inapp::shown("쓰기 (메일A) (숫자B)", kept) == "쓰기 a@b.kr 010-1234-5678" && inapp::shown("(숫자C)", kept) == "(숫자C)");
+        auto d = fake(); const Ran r = go(d, "010-1234-5678 쓰기", {"쓰기 (숫자A)"}); CHECK(d->text == "010-1234-5678" && !has(r.sent.at(0), "5678"));
+        auto c = fake("계산기", "C:\\w\\calc.exe"); c->sum = "1"; go(c, "1234567 곱하기 3", {"쓰기 (숫자A)*3"}); CHECK(c->text == "1234567*3");
+    }
+    {  // 이어 쓰라는 말만. 글감을 설명한 말은 아니다
+        const auto on = [](const char* s) { return inapp::goesOn(s, inapp::Plan{}); };
+        for (const char* s : {"메모장에 이어서 써 줘", "메모장 끝에 적어 줘", "메모장에 우유 추가해 줘", "메모장에 살 것 추가해 줄래", "열려 있는 메모장에 써 줘", "여기에 적어 줘", "아래에 더 써 줘", "쓰던 글에 덧붙여 줘"}) SAY(on(s), s);
+        for (const char* s : {"어제 열린 축제 소개글 메모장에 써 줘", "추가 구매 목록 메모장에 써 줘", "메모장에 추가해야 할 일 써 줘", "이야기 끝에 감동이 있는 글 메모장에 써 줘", "드라마 이어서 볼 순서 메모장에 써 줘", "메모장에 우유 써 줘", "여기에 온 까닭을 메모장에 써 줘"}) SAY(!on(s), s);
+    }
     // 가리기
     CHECK(inapp::masked("hana.kim@example.com 의 편지") == "(메일) 의 편지" && inapp::masked("전화 010-1234-5678 로") == "전화 (숫자) 로" && inapp::masked("카드 1234 5678 9012 3456") == "카드 (숫자)" && inapp::masked("2026년 12월") == "2026년 12월" && inapp::masked("A4 크기 100%") == "A4 크기 100%");
     CHECK(!has(inapp::masked("ｈａｎａ＠example.com"), "example") && !has(inapp::masked("(02) 123-4567"), "4567") && !has(inapp::masked("가@나.한국, b@c.kr"), "@"));
@@ -105,13 +115,18 @@ static void writing() {
     { auto d = fake(); d->text = "쓰던 글"; d->newDoc = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "쓰던 글" && r.d.fail != pc::Failure::None && typed(*d) == 0); }
     { auto d = fake(); d->text = "쓰던 글"; const Ran r = go(d, "끝에 우유 쓰기", {"쓰기 우유"}, "메모장 끝에 우유라고 이어서 써 줘"); CHECK(d->text == "쓰던 글우유" && d->log.at(0) == "키1:35"); }  // 골라 둔 글을 덮지 않게 끝으로 간다
     { auto d = fake(); d->text = "쓰던 글"; go(d, "“여기에 추가” 쓰기", {"쓰기 여기에 추가"}, "메모장에 여기에 추가 라고 써 줘"); CHECK(d->text == "여기에 추가"); }  // 쓸 글에 든 말은 부탁이 아니다
+    { auto d = fake(); d->text = "쓰던 글"; go(d, "우유 쓰고 추가 구매 쓰기", {"쓰기 우유\n쓰기 추가 구매"}); CHECK(d->text == "우유추가 구매" && d->log.at(0) == "키1:78"); }  // 두 번 나눠 써도 처음에 정한 대로다
+    { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->text = "쓰던 글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "쓰던 글" && has(r.d.say, "빈 칸이 아니라서")); }
+    { auto d = fake(); d->at.doc = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->log.empty() && has(r.d.say, "글을 쓰는 자리가 아니라서")); }  // 열려 있던 찾기 칸에 쓰지 않는다
+    for (const char* s : {"우유 쓰고 저장하지 마", "우유 쓰고 저장은 하지 말고 둬"}) { auto d = fake(); go(d, s, {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
+    { auto d = fake(); go(d, "C:\\notes 쓰기", {"쓰기 C:\\notes"}); CHECK(d->text == "C:\\notes"); }  // 사용자가 말한 역빗금은 줄바꿈이 아니다
     { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->text = "글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "글" && has(r.d.say, "빈 문서가 아니라서")); }
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}); CHECK(d->log.empty() && has(r.d.say, "저장하기")); }  // 저장은 시켰을 때만
     { auto d = fake(); go(d, "우유 쓰고 저장", {"쓰기 우유\n키 9"}); CHECK(d->log.back() == "키1:83"); }
     { auto d = fake(); d->text = "쓰던 글"; const Ran r = go(d, "우유 쓰고 크게 보기", {"쓰기 우유\n키 6\n키 6\n키 6\n키 6"}); size_t keys = 0; for (const auto& l : d->log) keys += l.rfind("키", 0) == 0; CHECK(keys == 4 && has(r.d.say, "다섯 걸음")); }  // 앱이 더한 걸음까지 다섯이다
     { auto d = fake(); d->asks = true; const Ran r = go(d, "우유 쓰고 저장", {"쓰기 우유\n키 9"}); CHECK(r.d.fail != pc::Failure::None && has(r.d.say, "묻고 있어서") && has(r.d.say, "글 쓰기, 저장하기")); }  // 저장할 곳을 묻는 창이 떴으면 저장했다고 하지 않는다
     { auto d = fake(); d->text = "우유 달걀"; go(d, "우유 찾기", {"키 3\n쓰기 우유\n키 4"}); CHECK(d->log.at(0) == "키1:70" && d->log.at(1) == "글:우유" && d->log.back() == "키0:114"); }  // 찾을 말은 새 문서가 아니라 찾기 칸에
-    { auto d = fake(); d->at.doc = true; d->text = "우유"; const Ran r = go(d, "달걀 찾기", {"키 3\n쓰기 달걀"}); CHECK(d->text == "우유" && has(r.d.say, "찾기 칸이")); }  // 찾기 칸이 열리지 않았으면 글에 쓰지 않는다
+    { auto d = fake(); d->stuck = true; d->text = "우유"; const Ran r = go(d, "달걀 찾기", {"키 3\n쓰기 달걀"}); CHECK(d->text == "우유" && has(r.d.say, "찾기 칸이")); }  // 찾기 칸이 열리지 않았으면 글에 쓰지 않는다
     { auto d = fake(); const Ran r = go(d, "글 쓰기", {"쓰기 " + std::string(2100, 'a')}); CHECK(d->log.empty() && has(r.d.say, "너무 길어서")); }
     { auto d = fake(); d->moves = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(r.d.fail == pc::Failure::VerifyFailed && has(r.d.say, "확인하지 못했어")); }
     { auto d = fake(); d->at.password = true; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->log.empty() && has(r.d.say, "암호 칸")); }
@@ -124,6 +139,8 @@ static void stopping() {
     const std::string text = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하";
     { auto d = fake(); d->touchAfter = 2; const Ran r = go(d, text + " 쓰기", {"쓰기 " + text}); CHECK(typed(*d) == 2 && has(r.d.say, "바로 멈췄어") && has(r.d.say, "글 일부 쓰기") && r.d.fail != pc::Failure::None && d->rests == 1); }
     { auto d = fake(); d->lostAfter = 1; const Ran r = go(d, text + " 쓰기", {"쓰기 " + text}); CHECK(typed(*d) == 1 && has(r.d.say, "창이 바뀌어서")); }
+    { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->items = {item("보기")}; d->lostAfter = 1; const Ran r = go(d, "보기 누르기", {"누르기 보기"}); CHECK(r.d.fail == pc::Failure::VerifyFailed); }  // 다른 창이 앞에 온 것을 됐다고 하지 않는다
+    { auto d = fake("가나 편집기", "C:\\g\\gana.exe"); d->items = {item("보기")}; d->unsure = true; const Ran r = go(d, "보기 누르기", {"누르기 보기"}); CHECK(r.d.fail != pc::Failure::None && has(r.d.say, "눌렸는지 확인하지 못했어") && has(r.d.say, "여기까지는 했어")); }
     { auto d = fake(); d->hands = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->log.empty() && has(r.d.say, "쓰고 있어서") && d->rests == 1); }
     { auto d = fake(); d->opens = false; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->log.empty() && r.d.fail == pc::Failure::ExecFailed); }
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}, {}, [](frame::Job& j) { j.stop(); }); CHECK(d->log.empty() && r.sent.empty()); }
@@ -134,7 +151,7 @@ static void stopping() {
 }
 static void counting() {
     const auto calc = [] { auto d = fake("계산기", "package:Microsoft.WindowsCalculator_x!App"); d->sum = "84"; return d; };
-    { auto d = calc(); const Ran r = go(d, "12 곱하기 7", {"쓰기 12*7\n키 1"}); CHECK(d->text == "12*7" && d->log.front() == "키0:27" && d->log.back() == "키0:13" && has(r.d.detail, "답: 84") && !has(r.d.say, "84") && r.d.fail == pc::Failure::None); for (const auto& s : r.sent) CHECK(!has(s, "84")); }
+    { auto d = calc(); const Ran r = go(d, "12 곱하기 7", {"쓰기 12*7\n키 1"}); CHECK(d->text == "12*7" && d->log.at(0) == "키4:49" && d->log.at(1) == "키0:27" && d->log.back() == "키0:13" && has(r.d.detail, "답: 84") && !has(r.d.say, "84") && r.d.fail == pc::Failure::None); for (const auto& s : r.sent) CHECK(!has(s, "84")); }
     { auto d = calc(); go(d, "2 더하기 3 곱하기 4", {"쓰기 2+3*4"}); CHECK(d->log.at(0) == "키4:50" && d->log.back() == "키0:13"); }  // 섞인 셈은 공학용으로, 계산하기는 빠뜨려도 넣는다
     { auto d = calc(); const Ran r = go(d, "환율 계산", {"쓰기 100달러"}); CHECK(d->log.empty() && r.d.fail == pc::Failure::Unsupported); }
     { auto d = calc(); d->sum.clear(); const Ran r = go(d, "12 곱하기 7", {"쓰기 12*7\n키 1"}); CHECK(r.d.fail == pc::Failure::VerifyFailed); }
@@ -144,6 +161,7 @@ static void places() {
     { auto d = files(); const Ran r = go(d, "가나 폴더로 들어가기", {"누르기 가나"}); CHECK(d->log == std::vector<std::string>{"누름:가나"} && r.calls == 1); }
     { auto d = files(); const Ran r = go(d, "마바.exe 누르기", {"누르기 마바.exe"}); CHECK(d->log.empty() && has(r.d.say, "폴더인지")); }  // 파일은 열지 않는다
     { auto d = files(); const Ran r = go(d, "사아 폴더로 들어가기", {"누르기 사아", "1"}); CHECK(d->log.empty() && r.sent.size() == 1 && has(r.d.say, "못 찾겠어")); }  // 폴더와 파일의 이름은 보내지 않는다
+    { auto d = files(); Item s = item("공유 서류", Kind::List); s.folder = true; d->items.push_back(s); go(d, "공유 서류 폴더로 들어가기", {"누르기 공유 서류"}); CHECK(d->log == std::vector<std::string>{"누름:공유 서류"}); }  // 폴더 이름은 단추가 아니다
     { auto d = files(); go(d, "위 폴더로", {"키 3"}); CHECK(d->log == std::vector<std::string>{"키4:38"}); }
     { auto d = files(); go(d, "우유 찾기", {"쓰기 우유"}); CHECK(d->log.empty()); }
     { auto d = files(); go(d, "우유 찾기", {"키 6\n쓰기 우유"}); CHECK(d->text == "우유"); }
@@ -176,7 +194,8 @@ static void choosing() {
     { std::vector<Item> v; for (int i = 0; i < 400; ++i) v.push_back(item("가나" + std::to_string(i) + "다")); auto d = app(v); const Ran r = go(d, "눈금 누르기", {"누르기 눈금", "없음"}); CHECK(!has(r.sent.at(1), "\n151. ") && has(r.sent[1], "\n150. ")); }
 }
 static void refusing() {
-    const std::pair<const char*, const char*> bad[] = {{"가나은행", "C:\\g\\a.exe"}, {"카카오톡", "C:\\g\\kakaotalk.exe"}, {"가나", "D:\\steamapps\\common\\g\\a.exe"}, {"설정", "C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe"}, {"터미널", "C:\\g\\WindowsTerminal.exe"}, {"가나 금고", "C:\\g\\keepass.exe"}, {"가나", "C:\\g\\mstsc.exe"}, {"스즈네", "C:\\g\\suzune.exe"}};
+    const std::pair<const char*, const char*> bad[] = {{"가나은행", "C:\\g\\a.exe"}, {"카카오톡", "C:\\g\\kakaotalk.exe"}, {"가나", "D:\\steamapps\\common\\g\\a.exe"}, {"설정", "C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe"}, {"터미널", "C:\\g\\WindowsTerminal.exe"}, {"가나 금고", "C:\\g\\keepass.exe"}, {"가나", "C:\\g\\mstsc.exe"}, {"스즈네", "C:\\g\\suzune.exe"}, {"바이버", "C:\\g\\a.exe"}, {"잔디", "C:\\g\\a.exe"}, {"업비트", "C:\\g\\a.exe"}, {"솔리테어", "C:\\g\\a.exe"}, {"휴대폰과 연결", "C:\\g\\a.exe"}};
+    for (const char* exe : {"C:\\g\\chrome.exe", "C:\\g\\kakaotalk.exe", "C:\\g\\keepass.exe"}) { auto d = fake("가나 웹 앱", "C:\\g\\gana_proxy.exe"); d->exe = exe; d->items = {item("보기")}; const Ran r = go(d, "보기 누르기", {"누르기 보기"}); SAY(d->log.empty() && r.d.fail == pc::Failure::NoPermission, exe); }  // 켜 보니 다루지 않는 앱이다
     for (const auto& [n, p] : bad) { auto d = fake(n, p); const Ran r = go(d, "보기 누르기", {"누르기 보기"}); SAY(r.f.fail == pc::Failure::NoPermission && r.sent.empty() && d->log.empty(), n); }
     { auto d = fake(); d->windows = 2; const Ran r = go(d, "우유 쓰기", {"없음"}); CHECK(r.f.items.size() == 2 && r.f.items[0].label != r.f.items[1].label && r.f.items[0].to == "우유 쓰기" && has(r.f.why, "다섯 걸음") && has(r.f.why, "개인 정보")); }
     { auto d = fake(); inapp::Executor e(nullptr, d, [] { return std::make_shared<frame::Job>("메모장에 우유 써 줘"); }, [](const std::string&, const std::string&) { return std::make_pair(true, std::string("쓰기 우유")); }); e.allowed = [](const inapp::Window&) { return std::string("울타리 밖"); };
