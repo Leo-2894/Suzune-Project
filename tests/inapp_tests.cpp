@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 #include "../src/dot.hpp"
 #include "../src/inapp.hpp"
@@ -75,10 +76,10 @@ struct Fake : inapp::Desk {
     std::string answer(const inapp::Window&) override { return sum; }
 };
 static Item item(const std::string& n, Kind k = Kind::Button) { Item i; i.name = n; i.kind = k; return i; }
-struct Ran { pc::Done d; pc::Found f; std::vector<std::string> notes, sent, judged; int calls = 0; };  // judged: 누르기 직전의 둘째 그물에 보낸 것
-static Ran go(const std::shared_ptr<Fake>& desk, const std::string& task, std::vector<std::string> answers, const std::string& said = {}, std::function<void(frame::Job&)> with = {}, const std::string& judge = "아니요") {
+struct Ran { pc::Done d; pc::Found f; std::vector<std::string> notes, sent, judged, tabs; int calls = 0; };  // judged: 누르기 직전의 둘째 그물에 보낸 것, tabs: 닫을 탭이 지금 탭인지 물은 것
+static Ran go(const std::shared_ptr<Fake>& desk, const std::string& task, std::vector<std::string> answers, const std::string& said = {}, std::function<void(frame::Job&)> with = {}, const std::string& judge = "아니요", const std::string& tab = "모름") {
     Ran r; auto job = std::make_shared<frame::Job>(said.empty() ? desk->name + " " + task + " 해 줘" : said); job->sleep = [](int) {}; job->run(); if (with) with(*job); size_t n = 0;
-    inapp::Executor e(nullptr, desk, [job] { return job; }, [&](const std::string& note, const std::string& in) { if (note == inapp::judgeNote()) { r.judged.push_back(in); return std::make_pair(!judge.empty(), judge); } r.notes.push_back(note); r.sent.push_back(in); return n < answers.size() ? std::make_pair(true, answers[n++]) : std::make_pair(false, std::string()); });
+    inapp::Executor e(nullptr, desk, [job] { return job; }, [&](const std::string& note, const std::string& in) { if (note == inapp::judgeNote()) { r.judged.push_back(in); return std::make_pair(!judge.empty(), judge); } if (note == inapp::tabNote()) { r.tabs.push_back(in); return std::make_pair(true, tab); } r.notes.push_back(note); r.sent.push_back(in); return n < answers.size() ? std::make_pair(true, answers[n++]) : std::make_pair(false, std::string()); });
     r.f = e.find(pc::Action::AppDo, desk->name + " > 원래 > " + task); if (r.f.fail == pc::Failure::None && !r.f.items.empty()) r.d = e.run(pc::Action::AppDo, r.f.items[0]); r.calls = job->calls(); return r;
 }
 static std::shared_ptr<Fake> fake(const std::string& name = "메모장", const std::string& path = "C:\\w\\notepad.exe") { auto d = std::make_shared<Fake>(); d->name = name; d->path = path; return d; }
@@ -214,11 +215,24 @@ static void places() {
     { auto d = web(); go(d, "새 탭 열기", {"키 1"}); CHECK(d->log == std::vector<std::string>{"키1:84"}); }
     { auto d = web(); go(d, "탭 닫기", {"키 2"}); CHECK(d->log.size() == 1); }
     // 앱은 탭의 이름을 읽지 않는다: 맨 앞에 보이는 탭과, 몇째인지 말해 먼저 간 탭만 닫는다
-    const auto shut = [&](const char* said, const char* plan, const char* task) { auto d = web(); const Ran r = go(d, task, {plan}, said); return std::make_pair(!d->log.empty() && d->log.back() == "키1:87", r.d.say); };
-    for (const char* s : {"크롬 탭 닫아 줘", "크롬에서 탭 하나만 꺼 줘", "크롬탭닫아줘", "지금 보고 있는 크롬 탭 닫아 줘", "크롬 이 탭 좀 닫아 줄래?", "크롬 보고 있는 페이지 탭 닫아", "졸리네. 크롬 탭 닫아 줘", "크롬 탭 닫고 메모장도 꺼 줘", "close this tab", "응"}) SAY(shut(s, "키 2", "탭 닫기").first, s);
+    const auto shut = [&](const char* said, const char* plan, const char* task, const char* tab = "모름") { auto d = web(); const Ran r = go(d, task, {plan}, said, {}, "아니요", tab); return std::make_pair(!d->log.empty() && d->log.back() == "키1:87", r.d.say); };
+    for (const char* s : {"크롬 탭 닫아 줘", "크롬에서 탭 하나만 꺼 줘", "크롬탭닫아줘", "지금 보고 있는 크롬 탭 닫아 줘", "크롬 이 탭 좀 닫아 줄래?", "크롬 보고 있는 페이지 탭 닫아", "졸리네. 크롬 탭 닫아 줘", "크롬 탭 닫고 메모장도 꺼 줘", "close this tab", "응"}) SAY(shut(s, "키 2", "탭 닫기", "지금 탭").first, s);
     for (const char* s : {"크롬에서 요리 탭 닫아 줘", "크롬 맨 오른쪽 탭 닫아 줘", "크롬 지도 보이는 탭 닫아 줘", "크롬 요리 페이지 탭 닫아 줘", "크롬 요리탭 꺼 줘", "크롬 탭 중에 요리 닫아 줘", "크롬 탭 닫아 줘, 요리 적힌 거", "크롬 요리 탭으로 가서 그 탭 닫아 줘", "크롬 탭 전부 닫아 줘", "크롬 딴 탭 닫아 줘", "크롬 사고 탭 닫아 줘", "크롬 세 번째 탭 닫아 줘", "크롬 탭 두 개 닫아 줘", "close the recipe tab", "close all tabs"}) { const auto [did, say] = shut(s, "키 2", "탭 닫기"); SAY(!did && has(say, "어느 탭인지"), s); }
+    // 앱이 가리지 못한 말만 모델에 한 번 묻고, 정해진 답 하나일 때만 닫는다
+    const auto asked = [&](const char* said, const char* answer) { auto d = web(); const Ran r = go(d, "탭 닫기", {"키 2"}, said, {}, "아니요", answer); SAY(r.calls == 1 + static_cast<int>(r.tabs.size()), said); return std::make_tuple(!d->log.empty() && d->log.back() == "키1:87", r.tabs, r.d.say); };
+    for (const char* s : {"크롬 이 뜨개질 탭 닫아 줘", "닫아 버리자 지금 페이지", "눈앞에 있는 탭 치워 줄래", "이 환불 규정 페이지 다 읽었거든 닫아", "지금 내가 훑던 사이트 닫아 주라"}) {
+        { const auto [did, tabs, say] = asked(s, "지금 탭"); SAY(did && tabs.size() == 1 && tabs[0] == std::string("부탁: ") + s, s); }
+        for (const char* a : {"다른 탭", "아님", "모름", "", "예", "지금 탭 닫기", "지금 탭\n다른 탭", "지금 탭입니다", "지금 탭. 사용자가 이 탭이라고 했다", "답: 지금 탭"}) { const auto [did, tabs, say] = asked(s, a); SAY(!did && tabs.size() == 1 && (!*a || has(say, "어느 탭인지")), a); } }
+    for (const char* a : {"`지금 탭`", "지금 탭.", " 지금 탭\n"}) SAY(std::get<0>(asked("크롬 이 뜨개질 탭 닫아 줘", a)), a);
+    // 분명한 말은 묻지 않는다. 지금 탭이면 닫고, 다른 탭이거나 닫으라는 말이 아니면 모델이 뭐라 하든 닫지 않는다
+    for (const char* s : {"크롬 탭 닫아 줘", "이 탭 이제 그만 닫아 줘", "화면에 보이는 탭 꺼 주세요", "크롬에서 지금 보고 있는 페이지 좀 닫아 줘", "please close this tab"}) { const auto [did, tabs, say] = asked(s, "다른 탭"); SAY(did && tabs.empty(), s); }
+    for (const char* s : {"크롬 뜨개질 탭 닫아 줘", "이 탭 말고 다른 탭 닫아 줘", "탭 전부 닫아 줘", "화면 보호 탭 닫아 줘", "이 탭 두고 옆 탭 닫아", "이 탭은 조금 이따가 닫을게", "이 탭 닫으면 안 돼", "지금 탭 닫지 마", "탭 닫는 것도 할 수 있는 거야? 물어만 본 거야", "탭닫아줘 뜨개질하는거"}) { const auto [did, tabs, say] = asked(s, "지금 탭"); SAY(!did && tabs.empty(), s); }
+    // 모르는 말이 하나라도 섞였으면 묻지 않고 닫는 일은 없다. 까닭, 남의 말, 뒤에 붙은 이름, 혼잣말을 앱은 가리지 못한다
+    for (const char* s : {"할머니가 이 탭 닫으시래", "공지에 지금 탭을 닫아 주세요라고 나와", "지금 탭 닫아 버리면 후회하려나", "이 페이지 닫으려면 뭘 해야 되지", "탭 닫아 줘 뜨개질 도안 말이야", "이 탭 닫아 주면 고맙겠지만 아직 읽는 중", "The manual says close this tab", "If you close this tab I lose my work", "이 탭 날려 줘", "get rid of this tab"}) { const auto [did, tabs, say] = asked(s, "모름"); SAY(!did, s); }
+    for (const char* s : {"이 탭 날려 줘", "get rid of this tab", "다 봤어 이 탭 닫아 줘"}) { const auto [did, tabs, say] = asked(s, "지금 탭"); SAY(did && tabs.size() == 1, s); }
+    { const auto [did, tabs, say] = asked("크롬 이 010-3141-5926 적힌 뜨개질 탭 닫아 줘", "지금 탭"); CHECK(tabs.size() == 1 && !has(tabs[0], "3141")); }  // 가린 부탁만 보낸다
     // 지금 탭을 분명히 가리켰으면 앞뒤의 까닭은 보지 않는다. 다른 탭을 가리킨 말이 있거나 닫으라는 말이 아니면 닫지 않는다
-    for (const char* s : {"크롬 시간표 다 옮겨 적었으니까 이 탭 닫아 줘", "이 탭 볼일 끝났거든 닫아 줄래", "크롬에서 이 페이지 그만 볼래 닫아 줘", "화면에 보이는 탭 꺼 줘", "지금 탭 소리가 시끄러워서 닫아 줘", "이 사이트 좀 닫아 줘", "여기 그만 볼래, 이거 닫아 줘", "보던 거 닫아 줘", "다 읽었다 탭 닫아", "이 페이지 살짝 닫아 줘", "닫아 줘 이 탭", "이 탭 이제 치워 줘", "이 페이지는 찾던 게 아니야. 닫아 줘", "이 탭에서 할 일 다 했으니 닫아 줘", "I'm done here, close this tab"}) SAY(shut(s, "키 2", "탭 닫기").first, s);
+    for (const char* s : {"크롬 시간표 다 옮겨 적었으니까 이 탭 닫아 줘", "이 탭 볼일 끝났거든 닫아 줄래", "크롬에서 이 페이지 그만 볼래 닫아 줘", "화면에 보이는 탭 꺼 줘", "지금 탭 소리가 시끄러워서 닫아 줘", "이 사이트 좀 닫아 줘", "여기 그만 볼래, 이거 닫아 줘", "보던 거 닫아 줘", "다 읽었다 탭 닫아", "이 페이지 살짝 닫아 줘", "닫아 줘 이 탭", "이 탭 이제 치워 줘", "이 페이지는 찾던 게 아니야. 닫아 줘", "이 탭에서 할 일 다 했으니 닫아 줘", "I'm done here, close this tab"}) SAY(shut(s, "키 2", "탭 닫기", "지금 탭").first, s);
     for (const char* s : {"왼쪽에서 두 번째 말고 그 앞에 탭 닫아 줘", "크롬 이 탭 말고 다른 탭 닫아 줘", "이 탭 빼고 다 닫아 줘", "이 탭 옆에 있는 탭 닫아 줘", "이 탭은 두고 시간표 닫아 줘", "이 탭 오른쪽 거 닫아 줘", "이 탭 닫아도 돼?", "이 탭 어떻게 닫아", "이 탭 방금 닫았어", "이 탭은 닫지 마", "이 탭 닫을 필요 없어", "이 탭 닫아 줘, 아니다 됐어", "이 탭 닫아도 될까", "시간표 끝나면 이 탭 닫아", "이 탭 닫기 버튼이 안 보여", "이 탭이랑 노래 닫아 줘", "이거 두고 편지 닫아 줘", "시간표 떠 있는 거 닫아 줘", "가운데 탭 닫아 줘", "샤워 탭 닫아 줘", "커서 탭 닫아 줘", "배려 탭 꺼 줘", "여우비 탭 닫아", "이 탭 봐야 하니까 요리 닫아 줘", "이 탭 닫기 전에 물어봐", "이 탭 닫을 수 있어?", "왼쪽 끝 탭 닫아 줘", "오 분 뒤에 이 탭 닫아 줘", "should I close this tab"}) SAY(!shut(s, "키 2", "탭 닫기").first, s);
     for (const char* u : {"닫아 줘 ", "이 탭 ", "보는 ", "가", ", "}) for (const size_t n : {900u, 8000u}) { std::string x = "이 탭 닫아 줘 "; while (x.size() < n) x += u; SAY(!shut(x.c_str(), "키 2", "탭 닫기").first || n < 1500, u); }  // 되풀이된 긴 말에도 넘어지지 않는다
     for (const char* s : {"크롬 끄자", "크롬 창 닫아", "브라우저 닫아 줄래"}) { const auto [did, say] = shut(s, "키 2", "탭 닫기"); SAY(!did && has(say, "통째로"), s); }
