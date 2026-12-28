@@ -2620,6 +2620,30 @@ inline bool lostTurn(const std::string& asked, const std::string& words) {
     }
     return false;
 }
+// 물건이나 분야 하나를 추천, 비교, 골라 달라는 토막인가("작은 가습기 두 개만 골라 줘", "과학 소식 짚어 줘"). 그러면 모델이 없는 말을 많이 더했어도 이 토막을 보내면 된다
+// 흔한 말과 물건을 꾸미는 말을 빼고 찾을 말이 하나만 남아야 하고, 그 말 바로 앞에 꾸미는 말이 있어야 한다. 그렇지 않으면 사람 이름("민수 가방", "민수 추천")일 수 있어 묻는다. 소식은 분야일 때만이다("민수 소식")
+// shortcut: 꾸미는 말과 분야는 여기 적은 것만 안다. "제습기 추천해 줘"처럼 꾸미는 말이 없으면 묻는다
+inline bool oneThing(const std::string& text, const std::vector<std::string>& keys) {
+    static const std::set<std::string> trait = {"무선", "유선", "미니", "소형", "중형", "대형", "휴대용", "접이식", "원목", "전기", "자동", "수동", "가정용", "사무용", "여행용", "캠핑용", "실내용", "야외용", "방수", "저소음"};
+    static const std::set<std::string> shape = {"작은", "큰", "긴", "짧은", "가벼운", "튼튼한", "조용한", "편한", "저렴한", "싼", "비싼", "쓸", "살", "볼", "먹을", "탈"};  // 물건 바로 앞에 온 것만 본다
+    static const std::set<std::string> field = {"경제", "정치", "사회", "문화", "연예", "과학", "기술", "국제", "스포츠", "축구", "야구", "농구", "배구", "영화", "음악", "게임", "날씨"};
+    static const std::regex pick("추천|비교|견줘|골라|뽑아|꼽아"), news("소식|뉴스"), tell("짚어|알려|말해|소개|정리|요약|골라|뽑아|꼽아");
+
+    const std::string flat = squash(text).substr(0, 600); const bool about = std::regex_search(flat, news); if (!std::regex_search(flat, about ? tell : pick)) return false;
+    int things = 0, fields = 0; bool dressed = false; std::string last;
+    for (const std::string& w : wordsOf(spaced(text))) {
+        std::string n = w; for (const char* j : {"으로", "은", "는", "을", "를", "로", "도", "만"}) if (w.size() > std::string(j).size() + 3 && endsWith(w, j)) { n = w.substr(0, w.size() - std::string(j).size()); break; }
+        const std::string before = last; last = w;
+
+        if (trait.count(w)) continue;
+        const bool mark = shape.count(before) > 0 || trait.count(before) > 0;
+        if (field.count(w) || field.count(n)) { ++fields; dressed = dressed || mark; continue; }
+        if (knownWord(w, {})) continue;
+        if (std::find(keys.begin(), keys.end(), w) == keys.end() && std::find(keys.begin(), keys.end(), n) == keys.end()) return false;
+        ++things; dressed = dressed || mark;
+    }
+    return about ? fields == 1 && things == 0 : fields + things == 1 && dressed;
+}
 // 바로 하는 웹 검색이 밖으로 보낼 글(#175). 빈 글이면 묻는다
 // 문장이 아니라 찾을 말(words)만 보낸다. 찾을 말은 모두 물은 토막이나, 하려는 일만 말한 앞 문장("내일 부산 가.")에 있어야 한다. 나가는 글은 늘 이번 말에 있는 말뿐이다(명세 SZ-07). 답은 원래의 부탁으로 하므로 물은 것이 빠지지 않는다
 // 모델이 때와 흔한 말("날씨", "비교")이나, 말에 없는 낱말을 하나 붙였으면("몇 시까지 해?" → "운영") 찾을 말 대신 물은 토막을 보낸다. 없는 낱말을 둘 넘게 붙였으면 묻는다. 물은 토막 밖의 이야기에만 있는 말을 골랐으면 묻는다
@@ -2656,6 +2680,7 @@ inline std::string searchText(const std::string& words, const std::string& input
         size_t n = 0, chars = 0; for (; n < k.size(); ++n) if ((static_cast<unsigned char>(k[n]) & 0xC0) != 0x80 && ++chars > 2) break;  // 말끝이 달라도 되게 앞 두 글자만
         named = named || (chars >= 2 && has(where, k.substr(0, n))); changed += chars < 2 || !has(where, k.substr(0, n)) ? 2 : 1;
     }
+    if (named && told && !fromPlan && (changed || added) && oneThing(where, keys) && !privateTalk(where, who) && !privateTalk(words, who)) return where;  // 물건 하나를 고르는 말이면 없는 낱말이 많아도 묻지 않는다
     added = added || lostTurn(where, words);  // 물은 토막을 그대로 보내거나, 모르는 말이 있으면 묻는다
     if ((!named && !order) || (secret && (!order || changed || added)) || ((changed || added) && privateTalk(where, who, people)) || privateTalk(words, who, people)) return no(secret || privateTalk(where, who, people) || privateTalk(words, who, people) ? kSearchPrivate : kSearchOther);
     if (!order && changed > 2) return no(kSearchOther);  // 말에 없는 낱말이 둘이면 다른 것을 찾으려는 것일 수 있다
