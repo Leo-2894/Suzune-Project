@@ -87,6 +87,7 @@ std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o)
     }
     if (k == "zip") {  // ["zip", 자리, "이름=글", …]
         const fs::path tmp = o.base / L"zip"; fs::remove_all(tmp, ec); fs::create_directories(tmp, ec); std::wstring names;
+        struct Sweep { const fs::path& at; ~Sweep() { std::error_code e; fs::remove_all(at, e); } } sweep{tmp};  // 어느 길로 나가도 임시 폴더를 남기지 않는다
         for (size_t n = 2; n < l.size(); ++n) { const size_t eq = l[n].find('='); const std::wstring name = files::wide(l[n].substr(0, eq)); if (!files::validName(name)) return "압축에 넣을 이름이 잘못됐어"; put(tmp / name, eq == std::string::npos ? "" : l[n].substr(eq + 1)); names += L" \"" + name + L"\""; }
         wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" -a -c -f \"" + at + L"\" -C \"" + tmp.wstring() + L"\"" + names;
         STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{}; if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return "압축하지 못했어";
