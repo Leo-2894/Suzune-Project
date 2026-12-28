@@ -324,6 +324,8 @@ int main() {
         // 멈춤
         for (const char* in : {"노래 잠깐 세워 줘", "틀어 놓은 영상 좀 세워 줄래", "듣던 거 세워 둬", "음악 일시 정지해 줘", "영상 일시 중지 부탁해"}) for (const char* a : {"media.pause", "media.toggle"}) want(in, a, "", "재생 chrome 멈춤");
         for (const char* in : {"노래 들으면서 계획 세워 줘", "영상 세로로 세워 줘", "노래 세우지 마", "언니가 노래 세워 달래"}) still(in, "media.pause");
+        for (const char* in : {"정신없다 볼륨 반으로 줄여 줘", "귀 아프다 소리 반으로 줄여 줘", "어지럽다 음량 반으로 내려 줘", "못 듣겠다 볼륨 반만 줄여 줘"}) { want(in, "volume.down", "", "전체 볼륨 25"); want(in, "volume.set", "50", "전체 볼륨 25"); }  // 앞말은 앱 이름이 아니라 푸념이다
+        want("너무 크다 볼륨 낮춰 줘", "volume.down", "", "전체 볼륨 40"); still("가나바다 볼륨 낮춰 줘", "volume.down"); still("어지럽다 볼륨 줄이지 마", "volume.down");  // 모르는 이름은 전처럼 묻는다
         // 시킨 뒤 같은 말 안에서 거뒀다. `.`도 타자와 같다. 옆은 거두지 않은 말이다
         for (const char* in : {"볼륨 낮춰 줘 아냐 취소할래", "음량 내려 줘. 에이 됐다, 필요 없어", "소리 줄여 줘 아니다 그냥 냅둬", "볼륨 줄여 줘 방금 한 말 무시해"}) still(in, "volume.down");
         still("음소거해 줘 아니야 안 해도 돼", "mute"); still("크롬 소리 줄여 줘 아니다 관둬", "volume.down", "크롬");

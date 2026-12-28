@@ -1884,7 +1884,7 @@ inline std::vector<SoundPart> soundParts(const std::string& input, const IsApp& 
         for (const char* k : {"음소거", "볼륨", "음량", "무음", "소리"}) if (s.find(k) != std::string::npos) return false;
         if (only) return is(s);
         if (common.count(s)) return false;
-        if (verbEnd(s)) {
+        if (verbEnd(s) || endsOne(s, {"럽다", "납다", "겁다", "프다", "없다", "크다", "겠다"})) {  // "어지럽다 볼륨 줄여 줘"의 앞말은 이름이 아니라 푸념이다. 깔린 앱의 이름이면 그 앱이다
             if (s.size() >= 6 && isApp(s, false)) return is(s);
             if (just || (endsWith(s, "고") && !verbGo(s))) part.odd = s;
             return false;
