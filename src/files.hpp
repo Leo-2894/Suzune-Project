@@ -296,8 +296,7 @@ struct FileExecutor : pc::Executor {
     // 꼭 같은 이름이 없을 때: 확장자를 빼고 부른 이름, 끝에 종류를 붙인 이름("화분 사진"), 앞에 때나 "적어 둔"을 붙인 이름. 찾는 차례는 앞의 것부터고, 나온 것이 둘 이상이면 부른 쪽이 고르게 한다
     // 앞의 모르는 말을 떼거나 낱말만 모두 든 이름으로 찾았으면 그 파일인지 모른다(sure = false: 하나여도 묻는다)
     std::vector<std::wstring> loose(const std::wstring& raw, const std::vector<std::wstring>& bases, bool& sure) const {
-        static const std::set<std::wstring> lead = {L"지난주", L"지난주에", L"저번주", L"저번주에", L"이번주", L"이번주에", L"지난번", L"지난번에", L"저번에", L"지난달", L"지난달에", L"어제", L"그제", L"그저께", L"오늘", L"아까", L"방금", L"전에", L"예전에", L"최근에", L"며칠",
-            L"내가", L"내", L"그", L"적은", L"적어", L"쓴", L"써", L"만든", L"만들어", L"저장한", L"저장해", L"받은", L"받아", L"찍은", L"찍어", L"둔", L"뒀던", L"놓은", L"놨던", L"있는", L"있던"};
+        static const std::set<std::wstring> lead = [] { std::set<std::wstring> s; for (const std::string& k : pc::leadWords()) s.insert(wide(k)); return s; }();
         const auto bare = [](const std::wstring& s) { std::wstring o; for (const wchar_t c : key(s)) if (c != L' ' && c != L'_' && c != L'-') o += c; return o; };
         const auto join = [](const std::vector<std::wstring>& v, size_t a, size_t b) { std::wstring s; for (size_t i = a; i < b; ++i) s += v[i]; return s; };
         std::vector<std::wstring> w; { std::wstring x; for (const wchar_t c : key(trimW(raw)) + L" ") if (c == L' ') { if (!x.empty()) w.push_back(x); x.clear(); } else x += c; }
@@ -530,7 +529,7 @@ struct FileExecutor : pc::Executor {
                 if (d.where != Where::Inside && d.where != Where::Root) { if (d.where != Where::Missing) worst = d.where; continue; }
                 if (!(d.attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
                 if (dir && under(d.path, s.path)) { why = "폴더를 그 안으로 옮길 수 없어."; continue; }
-                const std::wstring name = to + (a == Action::FileRename && !dir && to.find(L'.') == std::wstring::npos && !extOf(s.path).empty() ? s.path.substr(s.path.rfind(L'.')) : std::wstring());  // 새 이름에 확장자를 말하지 않았으면 전의 것을 그대로 둔다
+                const std::wstring name = to + (a == Action::FileRename && !dir && pc::nameExt(utf8(to)).empty() && !extOf(s.path).empty() ? s.path.substr(s.path.rfind(L'.')) : std::wstring());  // 새 이름에 확장자를 말하지 않았으면 전의 것을 그대로 둔다
                 const std::wstring dest = d.path + L"\\" + (a == Action::FileRename ? name : baseName(s.path));
                 if (sameW(dest, s.path)) { why = "이미 그 자리에 있어."; continue; }
                 bool overwrite = false;
@@ -557,9 +556,8 @@ struct FileExecutor : pc::Executor {
     pc::Found findWrite(const std::string& words) const {
         const pc::Written w = pc::writtenOf(Action::FileWrite, words);
         if (w.text.empty()) return {Failure::NoTarget, "적을 글이 없어.", {}};
-        std::wstring name = w.name.empty() ? L"메모" : wide(w.name); const std::wstring ext = extOf(name);
-        const bool plain = std::none_of(ext.begin(), ext.end(), [](wchar_t c) { return c >= L'a' && c <= L'z'; });  // "1.2 회의"의 점은 확장자가 아니다
-        if (plain) name += L".txt"; else if (ext != L"txt" && ext != L"md") return {Failure::Unsupported, "글은 .txt나 .md 파일로만 저장할 수 있어.", {}};
+        std::wstring name = w.name.empty() ? L"메모" : wide(w.name); const std::string ext = pc::nameExt(utf8(name));
+        if (ext.empty()) name += L".txt"; else if (ext != "txt" && ext != "md") return {Failure::Unsupported, "글은 .txt나 .md 파일로만 저장할 수 있어.", {}};
         if (!validName(name)) return {Failure::Unsupported, "Windows에서 쓸 수 없는 이름이야.", {}};
         pc::Found f; Where worst = Where::Missing;
         for (const std::wstring& p : paths(w.folder.empty() ? L"문서" : wide(w.folder), true, false)) {

@@ -155,6 +155,26 @@ int main(int argc, char** argv) {
                 if (did) MoveFileW((second + L"\\" + x.to).c_str(), (d + L"\\" + x.from).c_str());
             }
         }
+        // 모델이 앞말이나 폴더를 빠뜨렸다. 이번 말에서 이름 바로 앞에 모르는 말이 있으면 그 말까지 넣어 찾고, 없으면 묻는다
+        put(d + L"\\아랫집 고양이.txt", "N"); put(d + L"\\악보.pdf", "N");
+        for (const bool dot : {false, true}) {
+            struct Ask { const char *a, *w, *in; const wchar_t* got; };  // got: 바로 한 파일. 비면 하지 않았다
+            for (const Ask& x : {Ask{"open.file", "악보", "악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "저번에 받은 악보 좀 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "손님이 기다리니까 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "창문 닫고 왔어, 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "말로 폴더에 있는 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "하루야 그 악보 열어 줘", L"악보.pdf"},
+                    Ask{"open.file", "악보", "피아노 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "피아노악보 열어 줘", nullptr}, Ask{"open.file", "악보", "사촌이 준 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "둘째 폴더에 있는 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "창문 닫고 피아노 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "광고 악보 열어 줘", nullptr},
+                    Ask{"open.file", "고양이", "아랫집 고양이 열어 줘", L"아랫집 고양이.txt"}, Ask{"open.file", "악보.pdf", "피아노 악보 열어 줘", nullptr}, Ask{"open.file", "악보.pdf", "피아노 악보.pdf 열어 줘", L"악보.pdf"},
+                    Ask{"file.move", "악보 > 둘째", "피아노 악보 둘째 폴더로 옮겨 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "둘째 폴더로 피아노 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째", "둘째에 있는 악보 둘째 폴더로 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 연습", "피아노 악보 이름을 연습으로 바꿔 줘", nullptr}}) {
+                TaskBook b; b.use(fx); const size_t n = opened.size(); const Task r = b.propose(x.a, x.w, x.in, false, false, dot, false, {}, "하루"); const bool did = r.status == Status::Succeeded;
+                if (did != (x.got != nullptr) || (did && r.target.path != u8(d + L"\\" + x.got)) || (!did && (opened.size() != n || !exists(d + L"\\악보.pdf")))) { std::printf("앞말을 빠뜨린 파일%s: %s → %s %s\n", dot ? "." : "", x.in, r.target.path.c_str(), r.why.c_str()); ++failures; }
+                opened.resize(n);
+            }
+            for (const char* w : {"둘째 폴더로 악보 옮겨 줘", "악보 둘째 폴더로 옮겨 줘", "둘째에 악보 옮겨 줘"}) { TaskBook b; b.use(fx); CHECK(b.propose("file.move", "악보 > 둘째", w, false, false, dot).status == Status::Succeeded); MoveFileW((second + L"\\악보.pdf").c_str(), (d + L"\\악보.pdf").c_str()); }
+            for (const char* to : {"2024.11.02", "11.02 연습", "v0.9", "악보 v2.1", "악보.v3", "연습.txt"}) {  // 점이 든 새 이름에도 원래 확장자를 붙인다. 확장자를 말했으면 그대로다
+                TaskBook b; b.use(fx); const Task r = b.propose("file.rename", std::string("악보 > ") + to, std::string("악보 이름을 ") + to + "로 바꿔 줘", false, false, dot); const std::wstring want = d + L"\\" + files::wide(to) + (std::string(to) == "연습.txt" ? L"" : L".pdf");
+                if (r.status != Status::Succeeded || !MoveFileW(want.c_str(), (d + L"\\악보.pdf").c_str())) { std::printf("점이 든 새 이름%s: %s → %s %s\n", dot ? "." : "", to, r.target.to.c_str(), r.why.c_str()); ++failures; }
+            }
+        }
+        for (const wchar_t* n : {L"\\아랫집 고양이.txt", L"\\악보.pdf"}) DeleteFileW((d + n).c_str());
+        CHECK(nameExt("a.TXT") == "txt" && nameExt("백업.7z") == "7z" && nameExt("1.2 회의").empty() && nameExt("3.1b").empty() && nameExt(".txt").empty() && nameExt("보고서.final").empty());
         for (int i = 0; i < 6; ++i) put(d + L"\\영수증 " + std::to_wstring(i) + L"번.txt", "N");
         { const Found f = fx->find(Action::OpenFile, "영수증"); CHECK(f.fail == Failure::NoTarget && has(f.why, "6개")); }
         for (int i = 0; i < 6; ++i) DeleteFileW((d + L"\\영수증 " + std::to_wstring(i) + L"번.txt").c_str());

@@ -2638,6 +2638,61 @@ inline std::string searchText(const std::string& words, const std::string& input
     if (!changed && !added) return words;
     const std::string sent = askedOnly(where, who, keys); return sent.empty() ? sent : (fromPlan ? plans.substr(1) + " " : "") + sent;
 }
+// 파일 이름 앞에 붙지만 이름이 아닌 것을 아는 말(때, "적어 둔")
+inline const std::set<std::string>& leadWords() {
+    static const std::set<std::string> v = {"지난주", "지난주에", "저번주", "저번주에", "이번주", "이번주에", "지난번", "지난번에", "저번에", "지난달", "지난달에", "어제", "그제", "그저께", "오늘", "아까", "방금", "전에", "예전에", "최근에", "며칠", "내가", "내", "그", "적은", "적어", "쓴", "써", "만든", "만들어", "저장한", "저장해", "받은", "받아", "찍은", "찍어", "둔", "뒀던", "놓은", "놨던", "있는", "있던"};
+    return v;
+}
+// 이름 끝의 확장자. 날짜, 버전, 소수의 점("2025.12.28", "v1.2", "1.2 회의", "약도.v2")은 확장자가 아니다. 숫자로 시작하는 것은 7z 와 3gp 만 안다
+inline std::string nameExt(const std::string& name) {
+    static const std::regex ext("\\.((?!(?:v|ver|rev|final)[0-9]*$)[a-z][a-z0-9]{0,9}|7z|3gp)$"); const std::string low = lowerAscii(name), end = low.substr(low.size() - (std::min)(low.size(), size_t(12))); std::smatch m;
+    return std::regex_search(end, m, ext) && m.length() < static_cast<std::ptrdiff_t>(name.size()) ? m[1].str() : std::string();
+}
+// 확장자 없이 부른 파일 이름의 바로 앞에 모델이 빠뜨린 말이나 폴더가 있으면 그 말까지 넣은 대상을 돌려준다(#175): "별관 약도 열어 줘"의 "약도" → "별관 약도". 앞말을 모델이 뗐든 앱이 뗐든 같게 하려는 것이다
+// 부르는 말, 끝맺은 말("미안한데", "창 닫고"), 옮길 곳("음악 폴더로")은 앞말이 아니다. known: 넣은 말이 모두 leadWords 인가. many: 이름을 여러 번 말했고 앞말이 달라 어느 것인지 모른다
+// shortcut: 이름 뒤에 붙은 말("약도 사본")을 모델이 빠뜨린 것은 모른다. 그런 일이 나오면 뒤쪽도 본다
+struct Fuller { std::string words; bool known = true, many = false; };
+inline Fuller fullerName(const std::string& words, const std::string& input, const std::string& who) {
+    static const std::set<std::string> skip = {"좀", "한번", "다시", "또", "이제", "지금", "바로", "빨리", "얼른", "어서", "당장", "잠깐", "꼭", "제발", "일단", "먼저", "그럼", "그러면", "그리고", "근데", "그런데", "그냥", "혹시", "응", "어", "야", "아", "음", "자", "네", "나", "저", "저기", "저기요", "맞다", "있잖아", "미안", "미안해", "안녕", "스즈네", "스즈네야", "오늘은", "이번엔", "이번에는", "지금은", "이제는", "나는", "난", "저는", "급해", "급하게", "컴퓨터에", "피시에"};
+    const size_t gt = words.find('>'); std::string name = words.substr(0, gt); while (!name.empty() && name.back() == ' ') name.pop_back();
+    const std::string to = gt == std::string::npos ? std::string() : squash(words.substr(gt + 1)); std::string bare = name;
+    if (name.find_first_of("\\/:") != std::string::npos) return {};
+    if (const std::string ext = nameExt(name); !ext.empty()) {
+        if (squash(input).find(squash(name)) != std::string::npos) return {};  // 확장자까지 말한 이름은 전과 같다
+        bare.resize(name.size() - ext.size() - 1);
+    }
+    const std::string n = squash(spaced(bare)); if (n.empty()) return {};
+    std::string text = lowerAscii(input.substr(0, 3000)), dest = gt == std::string::npos ? std::string() : lowerAscii(words.substr(gt + 1)); dest.erase(0, dest.find_first_not_of(' ')); while (!dest.empty() && dest.back() == ' ') dest.pop_back();
+    if (const size_t p = dest.empty() ? std::string::npos : text.rfind(dest); p != std::string::npos) text.replace(p, dest.size(), "\x02");  // 새 이름이나 옮길 곳에 든 같은 낱말("일정표 v1.2")은 부른 이름이 아니다
+    const auto ends = [&](const std::vector<std::string>& w, size_t k, bool next) {  // 앞말이 여기서 끊기는가. next: 바로 뒤가 "받은, 찍은"처럼 꾸미는 말이다
+        const std::string& x = w[k]; if (x[0] == '\x02') return true;
+        if (endsOne(x, {"줘", "줘요", "주세요", "줄래", "줄래요", "주라", "니까", "는데", "은데", "인데", "한데", "건데", "지만", "면서", "으면", "하면", "되면", "해서", "라서", "어서", "아서", "와서", "려고", "거든", "잖아", "어요", "아요", "해요", "에요", "예요", "세요", "네요", "이야"}) || verbGo(x)) return true;
+        if (x.size() >= 6 && endsOne(x, {"어", "다", "네", "지"}) && lastSyllable(x.substr(0, x.size() - 3)) % 28 == 20) return true;  // "필요했어"
+        if (!next && endsOne(x, {"를", "으로", "한테", "에게"})) return true;
+        for (const char* j : {"에다가", "에다", "으로", "로", "에"}) if (!to.empty() && !next && endsWith(x, j) && x.size() > std::strlen(j)) { std::string y = x.substr(0, x.size() - std::strlen(j)); if ((y == "폴더" || y == "쪽") && k > 0) y = w[k - 1]; return y[0] == '\x02' || to.find(y) != std::string::npos || (endsWith(y, "폴더") && to.find(y.substr(0, y.size() - 6)) != std::string::npos); }
+        return false;
+    };
+    Fuller out; int plain = 0, more = 0;
+    for (const bool inside : {false, true}) {  // 낱말 첫머리에서 시작한 이름이 없을 때만 낱말 안("별관약도")을 본다
+        for (const std::string& one : sentences(text)) for (size_t cut = 0; cut <= one.size();) {
+            const size_t comma = (std::min)(one.find(',', cut), one.size()); const std::vector<std::string> w = wordsOf(spaced(one.substr(cut, comma - cut))); cut = comma + 1;
+            for (size_t i = 0; i < w.size(); ++i) {
+                std::string tail; for (size_t k = i; k < w.size() && tail.size() < w[i].size() + n.size(); ++k) tail += w[k];
+                const size_t at = tail.find(n); if (at == std::string::npos || at >= w[i].size() || (at > 0) != inside) continue;
+                std::string front = w[i].substr(0, at); bool known = front.empty(); size_t took = !front.empty();
+                for (size_t k = i; k-- > 0 && took < 6;) {
+                    if (skip.count(w[k]) || (!who.empty() && w[k].rfind(squash(who), 0) == 0)) continue;
+                    if (ends(w, k, k + 1 < i && leadWords().count(w[k + 1]) && lastSyllable(w[k + 1]) % 28 == 4)) break;
+                    front = w[k] + (front.empty() ? "" : " ") + front; known = known && leadWords().count(w[k]); ++took;
+                }
+                if (!took) { ++plain; continue; }
+                ++more; if (out.words.empty() || !known) { out.words = front + (inside ? "" : " ") + name + (gt == std::string::npos ? std::string() : " " + words.substr(gt)); out.known = known; }
+            }
+        }
+        if (plain + more) break;
+    }
+    out.many = !out.known && plain + more > 1; return out;
+}
 // 작업 기록과 승인. 모든 함수는 여러 스레드에서 불러도 된다. 실행(Executor::run)은 잠금 밖에서 한다.
 class TaskBook {
 public:
@@ -2740,7 +2795,12 @@ public:
             lk.lock();
             return keep(deny(t, Status::Rejected, Failure::Unsupported, appSoundWhy(t.action)));  // PC 전체 소리를 대신 바꾸지 않는다
         }
-        Found f = same ? std::move(*same) : seek(*exec, t.action, ownWords ? send : t.words);
+        const Fuller full = !external && (t.action == Action::OpenFile || t.action == Action::FileMove || t.action == Action::FileCopy || t.action == Action::FileRename) ? fullerName(t.words, input, who) : Fuller{};
+        Found f = same ? std::move(*same) : seek(*exec, t.action, ownWords ? send : full.words.empty() || full.many ? t.words : full.words);
+        if (!full.words.empty() && (full.many || (f.fail != Failure::None && full.words.find("폴더") == std::string::npos))) {  // 앞말까지 넣어서는 없었다. 말한 폴더가 있으면 다른 곳에서 대신 찾지 않는다
+            if (!full.many) f = seek(*exec, t.action, t.words);
+            for (Target& x : f.items) x.unsure = x.unsure || !full.known;
+        }
         if (unfit && f.fail == Failure::None && opensSite(t.action, f)) if (const std::string why = unfit(input, t.action == Action::OpenUrl ? urlOf(t.words) : std::string()); !why.empty()) f = {Failure::Blocked, why, {}};
         // 알림을 그 이름의 일부로 말했다("화분 알림" ↔ "화분 물 주기"). 그렇게 말한 알림이 하나뿐이면 사용자가 말한 것이다. 시각을 말했으면 날이 다를 수 있어 전처럼 본다
         if (t.action == Action::RemindDelete && t.origin == Origin::Model && !external && f.fail == Failure::None && f.items.size() == 1 && (dot || requestForm(t.action, input)) && !notOrdered(t.action, t.words, input) && alarms::clockWords(input) == input) {
@@ -2759,7 +2819,7 @@ public:
         if (unsure || vague || !doubt.empty() || needsApproval(t, pre)) {
             const bool back = !pre && !t.external && t.origin == Origin::Model && takenBack(t.action, t.words, input), other = !pre && !t.external && t.origin == Origin::Model && notOrdered(t.action, t.words, input);
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{}; t.say = doubt.empty() ? f.say : doubt + (soundAction(t.action) ? " PC 전체 소리가 바뀌어." : playAction(t.action) ? " 지금 재생 중인 것에 하게 돼." : "");
-            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : secret ? "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서" : other ? "그렇게 해 달라는 말인지 확실하지 않아서" : vague ? (t.filled == 2 ? "이야기를 어디까지 말한 것인지 확실하지 않아서" : "어느 답을 말한 것인지 확실하지 않아서") : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : secret ? "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서" : other ? "그렇게 해 달라는 말인지 확실하지 않아서" : vague ? (t.filled == 2 ? "이야기를 어디까지 말한 것인지 확실하지 않아서" : "어느 답을 말한 것인지 확실하지 않아서") : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : t.action == Action::OpenFile || t.action == Action::FileMove || t.action == Action::FileCopy || t.action == Action::FileRename ? "말한 그 파일이 맞는지 확실하지 않아서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (t.span.empty() ? "" : " " + t.span) + (f.why.empty() ? "" : " " + f.why);
             return keep(t);
