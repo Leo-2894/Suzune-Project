@@ -189,6 +189,9 @@ static void reading() {
     CHECK(ok({"zip.has", "문서\\z.zip", "a.txt"}).ok && !ok({"zip.has", "문서\\z.zip", "b.txt"}).ok);
     CHECK(!ok({"window", "calc"}).known && !ok({"clip", "글"}).known);  // 창 없는 연습에서 창과 클립보드는 읽지 않은 값이다
     s.volume = 30; CHECK(ok({"volume", "30"}).ok && !ok({"volume", "31", "40"}).ok); s.volume = -1; CHECK(!ok({"volume", "30"}).known);
+    s.startup = pcread::startupIn("바다 메모\ton\n빛 도구\toff\n\n탭 없음\n"); CHECK(s.startup.size() == 2 && pcread::startupIn(pcread::startupText(s.startup)) == s.startup);  // 가짜 시작 앱(#175)
+    CHECK(ok({"startup", "바다 메모", "on"}).ok && ok({"startup", "빛 도구", "off"}).ok && !ok({"startup", "빛 도구", "on"}).ok && ok({"startup", "없는 앱", "none"}).ok && !ok({"startup", "바다 메모", "none"}).ok);
+    { pcread::Shot x, y; y.startup["바다 메모"] = true; CHECK(pcread::strayState(x, y, item(R"("say":["말"],"want":[["volume","30"]])")).size() == 1 && pcread::strayState(x, y, item(R"("say":["말"],"want":[["startup","바다 메모","on"]])")).empty()); }
     alarms::Alarm m; m.text = "약 먹기"; m.due = 600 + 1000; s.alarms = {m}; s.at = 1000; CHECK(pcread::check({"alarm", "약", "+10"}, s, r, 1000, {}, {}).ok && !pcread::check({"alarm", "약", "+20"}, s, r, 1000, {}, {}).ok && !pcread::check({"alarm.none", "약"}, s, r, 1000, {}, {}).ok);
 }
 static void leaving() {  // 앞 부탁의 것이 남았는지: 앱의 켜고 끔과 자료 폴더

@@ -81,13 +81,13 @@ inline std::wstring inside(const std::wstring& root, const std::string& rel) {
 struct Shape { size_t least, most; };
 inline const std::map<std::string, Shape>& setShapes() {
     static const std::map<std::string, Shape> m = {{"dir", {1, 1}}, {"file", {2, 2}}, {"copy", {2, 2}}, {"move", {2, 2}}, {"old", {2, 2}}, {"zip", {2, 9}}, {"wav", {2, 2}}, {"open", {1, 1}}, {"run", {1, 2}}, {"url", {1, 1}}, {"clip", {1, 1}}, {"volume", {1, 1}}, {"mute", {1, 1}},
-        {"brightness", {1, 1}}, {"front", {1, 2}}, {"min", {1, 2}}, {"sleep", {1, 1}}, {"later", {3, 9}}, {"await", {2, 5}}, {"script", {3, 3}}};
+        {"brightness", {1, 1}}, {"front", {1, 2}}, {"min", {1, 2}}, {"sleep", {1, 1}}, {"later", {3, 9}}, {"await", {2, 5}}, {"startup", {2, 2}}, {"script", {3, 3}}};
     return m;
 }
 inline const std::map<std::string, Shape>& wantShapes() {
     static const std::map<std::string, Shape> m = {{"script", {3, 3}}, {"volume", {1, 2}}, {"mute", {1, 1}}, {"appvol", {2, 3}}, {"appmute", {2, 2}}, {"brightness", {1, 2}}, {"device", {1, 1}}, {"playing", {1, 2}}, {"track", {1, 1}},
         {"window", {1, 2}}, {"window.none", {1, 2}}, {"front", {1, 2}}, {"min", {1, 2}}, {"max", {1, 2}}, {"side", {2, 3}}, {"process.none", {1, 1}}, {"text.in", {2, 2}}, {"url", {1, 1}}, {"tab", {1, 1}}, {"tab.none", {1, 1}},
-        {"exists", {1, 1}}, {"missing", {1, 1}}, {"text", {2, 2}}, {"text.is", {2, 2}}, {"text.not", {2, 2}}, {"count", {2, 2}}, {"zip.has", {2, 2}}, {"recycled", {1, 1}}, {"alarm", {2, 4}}, {"alarm.none", {1, 1}}, {"alarm.count", {1, 1}}, {"place", {2, 2}}, {"bundle", {2, 2}},
+        {"exists", {1, 1}}, {"missing", {1, 1}}, {"text", {2, 2}}, {"text.is", {2, 2}}, {"text.not", {2, 2}}, {"count", {2, 2}}, {"zip.has", {2, 2}}, {"recycled", {1, 1}}, {"alarm", {2, 4}}, {"alarm.none", {1, 1}}, {"alarm.count", {1, 1}}, {"place", {2, 2}}, {"bundle", {2, 2}}, {"startup", {2, 2}},
         {"clip", {1, 1}}, {"clip.not", {1, 1}}, {"locked", {0, 0}}, {"fake", {1, 1}}, {"settings", {1, 1}}, {"folder", {1, 1}}, {"selected", {1, 1}}, {"said", {1, 1}}, {"said.not", {1, 1}}, {"said.number", {2, 2}}, {"said.battery", {0, 0}}, {"said.free", {1, 1}}, {"said.time", {0, 0}}, {"asked", {0, 0}}};
     return m;
 }
@@ -110,6 +110,7 @@ inline std::string shapeWhy(const std::vector<Line>& v, const std::map<std::stri
             if (!plain(l[1], "._-/\\") || l[1].find("..") != std::string::npos || l[1][0] == '/' || l[1][0] == '\\' || !(ends(".cmd") || ends(".bat") || ends(".exe"))) return "script 는 시험지 옆 폴더의 .cmd, .bat, .exe 만 돼";
             if (l[2] != (shapes.count("dir") ? "set" : "want") || !plain(l[3], "._-")) return "script 는 [\"script\", \"파일\", \"" + std::string(shapes.count("dir") ? "set" : "want") + "\", \"번호\"] 꼴이야"; continue;
         }
+        if (l[0] == "startup" && l[2] != "on" && l[2] != "off" && (l[2] != "none" || shapes.count("dir"))) return "startup 의 값은 on, off(조건에서는 none 도)야";
         if (l[0] == "url" && shapes.count("dir") && l[1].rfind("https://", 0) != 0) return "url 은 https 만 돼";
     }
     return {};

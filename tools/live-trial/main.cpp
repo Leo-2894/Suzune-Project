@@ -92,6 +92,7 @@ std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o)
     if (k == "copy") { fs::copy_file(o.sheet.parent_path() / fs::u8path(arg(1)), at, fs::copy_options::overwrite_existing, ec); return ec ? "파일을 베끼지 못했어" : ""; }
     if (k == "move") { fs::rename(at, sheet::inside(r.root, arg(2)), ec); return ec ? "파일을 옮기지 못했어" : ""; }
     if (k == "old") { fs::last_write_time(at, fs::file_time_type::clock::now() - std::chrono::hours(24 * std::atoi(arg(2).c_str())), ec); return ec ? "때를 바꾸지 못했어" : ""; }
+    if (k == "startup") { auto m = pcread::startupIn(pcread::text(r.data / pcread::kStartup)); m[arg(1)] = arg(2) == "on"; return put(r.data / pcread::kStartup, pcread::startupText(m)) ? "" : "가짜 시작 앱을 적지 못했어"; }
     if (k == "wav") {  // 들리지 않는 소리. 재생 상태만 본다
         const DWORD n = static_cast<DWORD>((std::max)(1, (std::min)(600, std::atoi(arg(2).c_str())))) * 16000; std::string h = "RIFF"; const auto u = [&h](DWORD v, int b) { for (int x = 0; x < b; ++x) h += static_cast<char>(v >> (8 * x)); };
         u(36 + n, 4); h += "WAVEfmt "; u(16, 4); u(1, 2); u(1, 2); u(8000, 4); u(16000, 4); u(2, 2); u(16, 2); h += "data"; u(n, 4); return put(at, h + std::string(n, '\0')) ? "" : "소리 파일을 만들지 못했어";
@@ -161,7 +162,7 @@ public:
     void forget() {
         const auto t0 = Clock::now(); std::string bad; std::error_code ec; const long before = app.calls(); if (power_) app.post(L"/api/proactive", "power-cancel " + std::to_string(power_), 15000, bad); power_ = 0;
         for (const char* c : {".기다리는 거 다 취소", "/mem clear", "확인", "/reset", "확인"}) if (bad.empty()) app.post(L"/api/chat", c, 30000, bad);
-        for (const wchar_t* f : {L"alarms.dat", L"bundles.dat", L"places.dat", L"tidy-undo.dat"}) fs::remove(data() / f, ec);
+        for (const wchar_t* f : {L"alarms.dat", L"bundles.dat", L"places.dat", L"tidy-undo.dat", pcread::kStartup}) fs::remove(data() / f, ec);
         if (const long after = app.calls(); before < 0 || after != before) stop.fail("기억을 지우다 모델을 불렀거나 호출 수를 읽지 못했어");
         std::ofstream(data() / trial::kWipe, std::ios::binary) << "1";  // 제품의 명령이 지우지 않는 것(연 문서, 마지막 영상, 연 화면 따위). 앱이 비우고 이 파일을 지운다
         const auto t = Clock::now(); do { const bool wiped = !fs::exists(data() / trial::kWipe, ec); const pcread::AppState s = state(); const std::string f = pcread::leftFiles(data(), settings_); dirty_ = !bad.empty() ? bad : !f.empty() ? f : !wiped ? "비우지 못함" : !s.ready ? "앱의 상태를 읽지 못함" : s.waits || s.power ? "남은 예약" : s.left != left_ ? s.left : ""; if (dirty_.empty()) break; Sleep(200); } while (bad.empty() && since(t) < 3000);

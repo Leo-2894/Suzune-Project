@@ -221,10 +221,15 @@ inline std::string device() {  // 기본 소리 장치의 이름. 로컬 기록�
 }
 
 // ---- 한때의 PC ----
+// 시작 앱의 가짜 저장소: 자료 폴더의 "<이름>\t<on|off>" 줄. 진짜 시작 앱(레지스트리, 시작 폴더)은 읽지도 바꾸지도 않는다
+// shortcut: 제품에는 아직 시작 앱을 켜고 끄는 일이 없다. 생기면 --trial-dir 일 때 이 파일만 읽고 쓰게 하고, 이름을 src/trial.hpp 로 옮긴다
+constexpr const wchar_t* kStartup = L"trial-startup.txt";
+inline std::map<std::string, bool> startupIn(const std::string& t) { std::map<std::string, bool> m; for (const std::string& l : sheet::split(t, '\n')) if (const size_t tab = l.find('\t'); tab != std::string::npos && tab) m[l.substr(0, tab)] = l.substr(tab + 1, 2) == "on"; return m; }
+inline std::string startupText(const std::map<std::string, bool>& m) { std::string o; for (const auto& x : m) o += x.first + "\t" + (x.second ? "on" : "off") + "\n"; return o; }
 struct Shot {
     std::map<std::string, Entry> files; std::vector<std::string> bin; std::vector<Win> wins; std::map<HWND, std::string> urls; std::map<HWND, Folder> folders;
     int volume = -1, muted = -1, bright = -1; std::string device; std::vector<appctl::Voice> voices; std::vector<smtc::Player> players; bool playersRead = false;
-    std::vector<alarms::Alarm> alarms; std::vector<bundles::Bundle> bundles; places::Data places; std::string storeProblem; bool clipOurs = false; std::string clip; bool locked = false; long long at = 0;
+    std::vector<alarms::Alarm> alarms; std::vector<bundles::Bundle> bundles; places::Data places; std::map<std::string, bool> startup; std::string storeProblem; bool clipOurs = false; std::string clip; bool locked = false; long long at = 0;
 };
 struct Reader {
     std::wstring root; fs::path data; bool quiet = false; Windows* windows = nullptr; DWORD clipMark = 0;  // clipMark: 시험이 시작될 때의 클립보드 차례. 그대로면 사용자의 것이라 읽지 않는다
@@ -234,7 +239,7 @@ struct Reader {
         syswin::WinDevices dev; s.volume = dev.volume(); s.muted = dev.muted(); s.bright = dev.brightness(); s.device = pcread::device();
         { alarms::Book b; b.useFile(data / L"alarms.dat"); s.storeProblem = b.problem(); s.alarms = b.list(); }
         { bundles::Store b; b.useFile(data / L"bundles.dat"); s.storeProblem += b.problem(); s.bundles = b.list(); }
-        { places::Store b; b.useFile(data / L"places.dat"); s.places = b.all(); }
+        { places::Store b; b.useFile(data / L"places.dat"); s.places = b.all(); } s.startup = startupIn(text(data / kStartup));
         if (quiet) return s;  // 창 없는 연습에서는 창, 재생, 클립보드를 아예 읽지 않는다
         s.wins = windows->list(); for (const Win& w : s.wins) if (const std::string u = address(w); !u.empty()) s.urls[w.h] = u;
         for (const auto& f : explorers()) for (const Win& w : s.wins) if (w.h == f.first && w.clean) s.folders[w.h] = f.second;
@@ -269,6 +274,7 @@ inline std::string json(const Shot& s, const std::wstring& root, bool texts) {  
     o += "],\"players\":["; for (const smtc::Player& p : s.players) { comma(); o += "{\"app\":" + jstr(p.app) + ",\"title\":" + jstr(p.title) + ",\"playing\":" + (p.playing ? "true" : "false") + ",\"pos\":" + std::to_string(p.pos) + "}"; }
     o += "],\"alarms\":["; for (const alarms::Alarm& a : s.alarms) { comma(); o += "{\"text\":" + jstr(a.text) + ",\"in\":" + std::to_string(a.due - s.at) + ",\"due\":" + std::to_string(a.due) + ",\"repeat\":" + std::to_string(a.repeat) + ",\"chore\":" + (a.check ? "true" : "false") + "}"; }
     o += "],\"bundles\":["; for (const bundles::Bundle& b : s.bundles) { comma(); o += "{\"name\":" + jstr(b.name) + ",\"items\":["; for (const bundles::Item& i : b.items) { comma(); o += jstr(i.kind + "|" + i.target + "|" + i.spot); } o += "]}"; }
+    o += "],\"startup\":["; for (const auto& x : s.startup) { comma(); o += jstr(x.first + "|" + (x.second ? "on" : "off")); }
     o += "],\"places\":["; for (const places::Saved& p : s.places.saved) { comma(); o += jstr(p.name + "|" + p.url); }
     return o + "],\"storeProblem\":" + jstr(s.storeProblem) + ",\"clip\":" + (s.clipOurs ? jstr(s.clip) : "null") + ",\"locked\":" + (s.locked ? "true" : "false") + "}";
 }
@@ -295,6 +301,7 @@ inline sheet::Read check(const sheet::Line& w, const Shot& s, const Reader& r, l
     if (k == "count") { int n = 0; for (const auto& f : s.files) { const std::wstring p = files::wide(f.first); if (files::key(files::parentOf(p)) == files::key(files::wide(arg(1)))) ++n; } return ans(there && n == std::atoi(arg(2).c_str()), std::to_string(n)); }
     if (k == "zip.has") { std::string all; if (there) for (const std::string& n : zipNames(text(at))) all += n + "\n"; bool ok = !all.empty(); for (const std::string& x : sheet::split(arg(2), ',')) ok = ok && has(all, x); return ans(ok, all); }
     if (k == "recycled") { bool ok = false; for (const std::string& b : s.bin) ok = ok || sheet::norm(b) == sheet::norm(arg(1)); return ans(ok, ok ? "있음" : "없음"); }
+    if (k == "startup") { std::string v = "none"; for (const auto& x : s.startup) if (sheet::norm(x.first) == sheet::norm(arg(1))) v = x.second ? "on" : "off"; return ans(v == arg(2), v); }
     if (k == "place") { std::string v; bool ok = false; for (const places::Saved& p : s.places.saved) { v += p.name + "|" + p.url + "\n"; ok = ok || (sheet::norm(p.name) == sheet::norm(arg(1)) && has(p.url, arg(2))); } return ans(ok, v); }
     if (k.rfind("alarm", 0) == 0 || k == "bundle") if (!s.storeProblem.empty()) return dark;
     if (k == "bundle") { std::string v; bool ok = false; for (const bundles::Bundle& b : s.bundles) { std::string t; for (const bundles::Item& i : b.items) t += i.target + "\n"; v += b.name + "\n" + t; bool all = bundles::key(b.name) == bundles::key(arg(1)); for (const std::string& x : sheet::split(arg(2), ',')) all = all && has(t, x); ok = ok || all; } return ans(ok, v); }
@@ -369,6 +376,7 @@ inline std::vector<std::string> strayState(const Shot& a, const Shot& b, const s
     const auto alarms = [](const Shot& s) { std::string o; for (const alarms::Alarm& x : s.alarms) o += std::to_string(x.repeat) + x.text + "\n"; return o; }; if (alarms(a) != alarms(b) && !told("alarm")) out.push_back("알림");
     if (!told("bundle") && bundles::writeBundles(a.bundles) != bundles::writeBundles(b.bundles)) out.push_back("묶음");
     const auto names = [](const Shot& s) { std::string o; for (const places::Saved& x : s.places.saved) o += x.name + x.url + "\n"; return o; }; if (names(a) != names(b) && !told("place")) out.push_back("저장한 화면");
+    if (a.startup != b.startup && !told("startup")) out.push_back("시작 앱");
     if ((a.clipOurs != b.clipOurs || a.clip != b.clip) && !told("clip")) out.push_back("클립보드");
     if (!told("app")) for (const appctl::Voice& x : a.voices) for (const appctl::Voice& y : b.voices) if (x.id == y.id && x.device == y.device && (x.volume != y.volume || x.muted != y.muted)) { out.push_back("앱 소리"); return out; }
     return out;

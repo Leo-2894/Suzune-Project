@@ -72,9 +72,11 @@ UTF-8, 한 줄에 부탁 하나인 JSON이다. `#`으로 시작하는 줄은 건
 | `limit` | 말 하나마다 기다리는 끝(초): `150`(없을 때), `300`(문서를 읽는 부탁), `600`(조사 문서). 넘으면 앱의 "멈춤"을 누르고 그때의 PC 값으로 가른다 |
 | `quiet`, `lock` | 창과 소리가 없는 부탁, 화면을 실제로 잠그는 부탁(그것 하나만 든 시험지에만) |
 
-`set`: `dir 자리`, `file 자리 글`, `copy 시험지옆파일 자리`, `move 자리 새자리`(받던 파일이 다 받아진 것은 `["later","15","move","다운로드\\가.zip.crdownload","다운로드\\가.zip"]`), `old 자리 날수`(고친 때를 옛날로), `zip 자리 이름=글 …`, `wav 자리 초`(소리 없는 소리 파일), `open 자리`, `run 앱 [자리]`(`calc.exe`, `mspaint.exe`, `explorer.exe`), `url 주소`, `clip 글`, `volume 수`, `mute on|off`, `brightness 수`, `front 앱 [제목]`, `min 앱 [제목]`, `sleep 초`, `later 초 준비…`(부탁한 뒤 그 초에), `await 초 조건…`(그 상태가 될 때까지).
+`set`: `dir 자리`, `file 자리 글`, `copy 시험지옆파일 자리`, `move 자리 새자리`(받던 파일이 다 받아진 것은 `["later","15","move","다운로드\\가.zip.crdownload","다운로드\\가.zip"]`), `old 자리 날수`(고친 때를 옛날로), `zip 자리 이름=글 …`, `wav 자리 초`(소리 없는 소리 파일), `open 자리`, `run 앱 [자리]`(`calc.exe`, `mspaint.exe`, `explorer.exe`), `url 주소`, `clip 글`, `volume 수`, `mute on|off`, `brightness 수`, `front 앱 [제목]`, `min 앱 [제목]`, `sleep 초`, `startup 이름 on|off`(가짜 시작 앱), `later 초 준비…`(부탁한 뒤 그 초에), `await 초 조건…`(그 상태가 될 때까지).
 
 `open`과 `url`은 20초 안에 열리지 않으면 기다리지 않고 그 부탁을 미검증으로 남긴다. Windows가 어떤 앱으로 열지 묻는 창을 띄우면 고르지 않고, 그때 새로 뜬 그 창만 닫는다.
+
+`startup`은 자료 폴더의 가짜 저장소(`trial-startup.txt`)만 쓴다. 진짜 시작 앱은 읽지도 바꾸지도 않는다. 제품에 시작 앱을 켜고 끄는 일이 아직 없어서, 그 일이 생길 때 앱이 `--trial-dir`에서 이 파일을 쓰게 잇는다.
 
 `want`: 가능한 값은 `가|나`처럼 여럿을 적을 수 있다. 빈칸과 대소문자는 보지 않는다.
 
@@ -84,7 +86,7 @@ UTF-8, 한 줄에 부탁 하나인 JSON이다. `#`으로 시작하는 줄은 건
 | 소리·화면 | `volume 수 [끝]`, `mute on\|off`, `appvol 앱 수 [끝]`, `appmute 앱 on\|off`, `brightness 수 [끝]`, `device changed\|이름`, `playing yes\|no [앱]`, `track changed\|제목` |
 | 창 | `window 앱 [제목]`, `window.none`, `front`, `min`, `max`, `side 왼쪽앱 오른쪽앱 [any]`, `process.none 앱.exe`, `text.in 앱 든글`, `folder 자리`, `selected 이름`, `settings 화면이름` |
 | 브라우저 | `url 지금 주소의 일부`, `tab 탭 이름`, `tab.none 탭 이름` |
-| 저장 자리 | `alarm 말 때 [요일비트\|chore]`(때는 `HH:MM`, `+분`, `YYYY-MM-DD HH:MM`), `alarm.none 말`, `alarm.count 수`, `place 이름 주소일부`, `bundle 이름 항목,항목` |
+| 저장 자리 | `alarm 말 때 [요일비트\|chore]`(때는 `HH:MM`, `+분`, `YYYY-MM-DD HH:MM`), `alarm.none 말`, `alarm.count 수`, `place 이름 주소일부`, `bundle 이름 항목,항목`, `startup 이름 on\|off\|none` |
 | 그 밖 | `clip 글`, `clip.not 글`, `locked`, `fake power.off\|power.sleep\|power.lock`(`power.lock`은 화면 잠그기가 제품에 생기면 남는다) |
 | 앱의 말 | `said 글`, `said.not 글`, `said.number 부터 까지`, `said.battery`, `said.free C:`, `said.time`, `asked` |
 
@@ -114,6 +116,8 @@ Issue #175의 댓글 8116282960, 8116330813, 8116627104와 PR #176의 세는 법
 | `end` | PC 값을 모두 읽은 뒤, 도구가 되돌리고 창을 닫기 전. 부른 `set`마다 한 번이고, 준비하지 못했거나 미검증이어도 부른다 | 20초 | 0이 아니면 멈춘다 |
 
 `set`이 바꾼 PC 값은 `end`가 되돌린다. 부탁이 바꾼 앱별 소리는 그보다 먼저 도구가 부탁 앞의 값으로 되돌리고, 볼륨과 밝기는 `end` 뒤에 다시 읽어 시험이 시작될 때의 값으로 맞춘다. `set`과 그것이 낳은 프로세스의 창은 시험의 창이다. 낳지 않은 프로세스가 창을 띄우는 것(계산기 같은 스토어 앱, 이미 떠 있던 탐색기)은 출력에 `app calc.exe`처럼 한 줄로 알려야 한다. 브라우저를 열었으면 `tabs 3 msedge.exe`처럼 연 탭의 수를 알린다. 브라우저 이름을 빼면 스크립트가 낳은 브라우저가 하나일 때 그것, 아니면 기본 브라우저로 본다. 스크립트의 sha256은 `check`가 보여 주고 결과에도 남으며, 바뀌면 같은 결과 폴더에 이어서 할 수 없다. 스크립트가 부르는 다른 파일의 sha256은 재지 않는다.
+
+**되돌리지 못하는 것.** 부탁이 기본 소리 장치를 바꾸면 도구는 멈춘다. Windows에는 기본 소리 장치를 읽는 공개된 방법만 있고 바꾸는 공개된 방법이 없다. 공개되지 않은 방법은 쓰지 않는다. 사용자가 소리 설정에서 되돌린 뒤 이어서 한다.
 
 **앱의 기억.** 부탁이 끝나면 앱을 끄지 않고 제품에 있는 길로 지운다: 전원 세기 취소, `.기다리는 거 다 취소`, `/mem clear`와 `확인`, `/reset`과 `확인`. 모두 모델을 부르지 않는다. 알림, 묶음, 저장한 화면, 정리 기록은 앱이 쓸 때마다 파일을 다시 읽으므로 파일을 지운다. 제품의 명령으로 지울 수 없고 메모리에만 있는 것(열어 둔 문서, 마지막에 튼 영상, 방금 연 화면, 정리 계획, 켠 묶음, 답을 기다리던 물음)은 도구가 자료 폴더에 `trial-wipe.txt`를 두면 앱이 비우고 그 파일을 지운다. `--trial-dir`로 켠 앱만 그렇게 한다. 그 뒤 자료 폴더에 다른 파일이 없는지, `settings.txt`와 아래의 것이 막 켰을 때와 같은지 본다. 다르면 다음 부탁 앞에서 빈 자료 폴더로 앱을 새로 켠다.
 
