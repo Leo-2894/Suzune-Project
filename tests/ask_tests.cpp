@@ -35,7 +35,18 @@ static void moves() {
         {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮기지 말아 줄래", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 옮겨 줄래? 아니다 됐어", false}, {"file.move", "영수증.pdf > 문서", "그거 저기로 옮겨 줄래", false}, {"file.move", "영수증.pdf > 문서", "영수증.pdf 문서로 이동 안 해 줘도 부탁은 아니야", false}});
 }
 
+// 물음표가 없어도 여러 사람이 쓰는 곳에 가는 길과 그곳의 요금, 시간을 묻는 말은 찾는다. 푸념, 이 PC의 일, 아는 사람과 자기 일의 "어떻게"는 묻는다
+static void howTo() {
+    for (const bool dot : {false, true}) {
+        rows({{"search", "동대문역 구청 버스", "동대문역에서 구청까지 버스로 어떻게 가나요", true}, {"search", "속초터미널 가는 길", "속초터미널 어떻게 가요", true}, {"search", "식물원 입장료", "식물원 입장료가 어떻게 되나요", true}, {"search", "도서관 운영 시간", "도서관 운영 시간은 어떻게 되나요.", true},
+              {"search", "이별 극복", "이걸 어떻게 견디나", false}, {"search", "월요일", "월요일을 어떻게 견디나", false}, {"search", "이별", "이별은 어떻게 견디나요", false}, {"search", "마음 정리", "마음 정리는 어떻게 하나요", false}, {"search", "재산 분할", "재산은 어떻게 되나요", false},
+              {"search", "볼륨 줄이기", "볼륨은 어떻게 줄이나요", false}, {"search", "블루투스", "블루투스 어떻게 켜나", false}, {"search", "설정 화면", "설정 화면 어떻게 가나요", false}, {"search", "거래 내역", "거래 내역 어떻게 가나요", false}, {"search", "내역", "내역 어떻게 가나요", false},
+              {"search", "민수 집", "민수 집 어떻게 가나요", false}, {"search", "민수 공항", "민수 공항에 어떻게 가나요", false}, {"search", "이모 도서관", "이모 도서관은 어떻게 가나요", false}, {"search", "우리 회사", "우리 회사 어떻게 가나요", false}, {"search", "속초터미널", "속초터미널 어떻게 갔는지 몰라", false}}, dot);
+    }
+}
+
 static void timers() {
+    howTo();
     rows({
         {"remind.add", "+3 > 계란 삶기 > x", "계란 삶게 3분만 재 줘", true}, {"remind.add", "+10 > 타이머 > x", "타이머 10분 맞춰 줘", true}, {"remind.add", "+5 > 시간 끝 > x", "5분 재 줄래?", true}, {"remind.add", "+20 > 낮잠 > x", "낮잠 잘 건데 20분만 타이머 부탁해", true}, {"remind.add", "+3 > 양치 > x", "양치하게 3분 세어 줘", true},
         {"remind.add", "+30 > 계란 삶기 > x", "계란 삶게 3분만 재 줘", false}, {"remind.add", "+3 > 병원 > x", "3분만 재 줘", false}, {"remind.add", "+3 > 계란 삶기 > x", "계란은 3분 재는 게 맞아?", false}, {"remind.add", "+3 > 계란 삶기 > x", "계란 삶게 3분만 재 줘 아니다 하지 마", false}, {"remind.add", "+3 > 타이머 > x", "3분 타이머 맞추지 마", false}, {"remind.add", "+3 > 타이머 > x", "어제 3분 타이머 썼어", false}});
