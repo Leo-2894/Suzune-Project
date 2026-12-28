@@ -2584,22 +2584,6 @@ inline std::string askedOnly(const std::string& text, const std::string& who, co
     }
     return out;
 }
-// 여러 사람이 쓰는 곳에 가는 길이나 그곳의 요금, 시간을 "어떻게"로 묻는 말인가("서울역에서 시청까지 버스로 어떻게 가나요"). 물음표가 없어도 묻는 말로 본다
-// 그 밖의 "어떻게"는 보지 않는다. "이걸 어떻게 견디나"(푸념), "볼륨 어떻게 줄이나요"(이 PC의 일), "민수 집 어떻게 가나요"(아는 사람)와 가를 수 없다
-inline bool publicWay(const std::string& text) {
-    static const std::regex place("(?:역|공항|터미널|정류장|박물관|미술관|도서관|수목원|식물원|동물원|공원|시장|시청|구청|군청|우체국|경기장|해수욕장|궁)(?:에서|까지|에|로|으로|은|는|이|가|을|를)?$"), notPlace("(?:내역|구역|지역|영역|무역|용역|통역|번역|면역|병역|전역|자궁)(?:에서|까지|에|로|으로|은|는|이|가|을|를)?$");
-    static const std::regex ride("^(?:지하철|전철|버스|기차|택시|고속버스|시외버스|대중교통|공항버스)(?:로|으로|타고)?$|^타고$"), fee("^(?:입장|입장료|관람|관람료|이용|이용료|주차|주차료|휴관일|휴무일)(?:은|는|이|가)?$");
-    static const std::regex go("어떻게(?:가나요|가요|가죠|갑니까|가야하나요|가야해요|가면되나요|가면돼요)$"), cost("(?:요금|입장료|관람료|이용료|주차료|시간|휴관일|휴무일)(?:은|는|이|가)?어떻게(?:되나요|돼요|되죠|됩니까)$");
-    std::string s = squash(text).substr(0, 600); while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back();
-    if (!std::regex_search(s, go) && !std::regex_search(s, cost)) return false;
-    bool there = false;
-    for (const std::string& w : wordsOf(spaced(text))) {
-        if (w == "어떻게") break;  // 뒤는 위에서 봤다
-        if (std::regex_search(w.substr(0, 90), place) && !std::regex_search(w.substr(0, 90), notPlace)) there = true;
-        else if (!knownWord(w, {}) && !std::regex_search(w.substr(0, 90), ride) && !std::regex_search(w.substr(0, 90), fee)) return false;
-    }
-    return there;
-}
 inline std::vector<Asked> askedIn(const std::string& words, const std::string& input, const std::string& who, const std::vector<std::string>& keys) {
     static const std::regex job("(?:알려|말해|찾아|알아봐|알아봐서|비교해|견줘|골라|추천해|짚어|소개해|설명해|가르쳐|뽑아|꼽아|조사해|확인해|살펴봐|훑어|보여)(?:줘|주|줄|봐|$)|궁금(?:해|한데|하다)|알고싶(?:어|다|은데)|추천(?:좀|부탁|$)"), ends("(?:야|냐|니|나|까|지|요|어|와|가|대|돼|데)$");
     static const std::regex muse("(?:(?:였|했|었|았)지|더라|(?:좋을|할|갈|볼|살|먹을|탈|입을|쓸)까)(?:요)?$"), order("검색|찾아봐|찾아줘|찾아주|알아봐|search");  // muse: 떠올리거나 함께 고민하는 말
@@ -2609,7 +2593,7 @@ inline std::vector<Asked> askedIn(const std::string& words, const std::string& i
         bool what = false; for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어때", "어디", "왜", "어느"}) what = what || s.find(k) != std::string::npos;
         Asked a; a.order = std::regex_search(lowerAscii(s), order); a.told = std::regex_search(s, job) && (requestForm(Action::Search, one) || asksFirmly(Action::Search, words, one) || std::regex_search(s, std::regex("(?:궁금|알고싶)[^ ]*$|추천(?:좀)?$")));
         { const std::vector<std::string> last = wordsOf(spaced(one)); if (last.size() > 1 && last.back() == "좀" && knownWord(last[last.size() - 2], keys)) a.told = true; }  // "김치 담그는 법 좀"
-        if (!a.order && !a.told && !publicWay(one) && !((mark || (what && std::regex_search(s, ends))) && !std::regex_search(s, muse))) continue;
+        if (!a.order && !a.told && !((mark || (what && std::regex_search(s, ends))) && !std::regex_search(s, muse))) continue;
         std::vector<std::string> w; { std::istringstream in(one); for (std::string x; in >> x;) w.push_back(x); }
         size_t from = 0; bool plan = false; std::string head, before;
         for (size_t i = 0; i + 1 < w.size(); ++i) {
@@ -2688,7 +2672,6 @@ inline std::string searchText(const std::string& words, const std::string& input
     const int people = told && std::regex_search(where.substr(0, 2000), std::regex("추천|선물")) ? 1 : 2;  // "부모님 선물 추천해 줘"는 누구의 이야기가 아니다
     const bool secret = privateTalk(where, who, told ? 0 : 2);  // 알려 달라는 말이면 아는 사람을 불렀어도 찾을 말에만 없으면 된다("엄마 생신 선물" → "생신 선물")
     bool named = false, added = false, fromPlan = false; int changed = 0;
-    if (publicWay(where) && std::any_of(keys.begin(), keys.end(), [&](const std::string& k) { return !loose.count(k) && has(where, k); }) && std::none_of(keys.begin(), keys.end(), [&](const std::string& k) { return !has(where, k) && has(input, k); })) return where;  // 모두 흔한 말과 여러 사람이 쓰는 곳이다
     for (const std::string& k : keys) {
         const bool in = has(where, k) || has(plans, k); named = named || (in && !loose.count(k) && !std::regex_match(k, day));
         fromPlan = fromPlan || (in && !has(where, k)); if (in) continue;
