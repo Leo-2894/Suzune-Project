@@ -103,7 +103,8 @@ static void rules() {
     CHECK(inapp::planOf(Room::Note, "쓰기 하나\\n둘").steps.at(0).text == "하나\n둘");
     // 식
     CHECK(inapp::sumOf("12 × 7") == "12*7" && inapp::sumOf("1,200 ÷ 4 =") == "1200/4" && inapp::sumOf("(3+4)*2") == "(3+4)*2" && inapp::sumOf("2**3") == "2^3");
-    for (const char* s : {"", "12 kg", "3 더하기 4", "++", "1;2", "=cmd", "sin(3)", "5*-3", "2//3"}) SAY(inapp::sumOf(s).empty(), s);
+    for (const char* s : {"", "12 kg", "3 더하기 4", "++", "1;2", "=cmd", "sin(3)", "5*-3", "2//3", "7, 18, 250", "7 18 250", "7,18,250", "1,2+3", "7.18.250"}) SAY(inapp::sumOf(s).empty(), s);
+    CHECK(inapp::sumOf("1,234,567 + 3") == "1234567+3" && inapp::sumOf("1.5 + 2.25") == "1.5+2.25");
     for (const auto& [s, num] : {std::pair<const char*, const char*>{"표시는 84입니다", "84"}, {"Display is 1,234.5", "1,234.5"}, {"표시는 −3입니다", "-3"}, {"1.2e+30", "1.2e+30"}, {"표시는 0으로 나눌 수 없습니다입니다", ""}, {"결과가 정의되지 않았습니다", ""}, {"", ""}}) SAY(inapp::shownNumber(s) == num, s);
     {  // 가린 것은 답에서 되살린다
         std::vector<std::string> kept; const std::string h = inapp::hide("010-1234-5678 하고 a@b.kr, 010-1234-5678", &kept); CHECK(h == "(숫자A) 하고 (메일B), (숫자A)" && inapp::shown("쓰기 (메일B) (숫자A)", kept) == "쓰기 a@b.kr 010-1234-5678" && inapp::shown("(숫자C)", kept) == "(숫자C)");
@@ -124,6 +125,9 @@ static void rules() {
         std::vector<std::string> kept; const std::string h = inapp::hide(std::string("앞 ") + s + " 뒤", &kept); SAY(kept.size() == 1 && h.size() == std::string("앞 (숫자A) 뒤").size() && inapp::shown(h, kept) == std::string("앞 ") + s + " 뒤", h); }
     for (const char* s : {"2026년 12월 28일", "과일 2개, 빵 10개", "1+2+3+4+5+6", "가 @ 나", "3 @ 5"}) { std::vector<std::string> kept; SAY(inapp::hide(s, &kept) == s && kept.empty(), s); }
     {  // 스물여섯을 넘어도 겹치지 않는다. 모르는 표시가 있으면 하지 않는다
+        // 늘어놓은 수는 따로다. 쉼표에 빈칸이 붙었거나 빈칸만으로 나눴으면 묶음 하나가 여섯 자리일 때만 가린다
+        for (const char* s : {"7, 18, 250, 4000 더해 줘", "15 25 35 45", "1200 3400 560", "201호, 202호, 305호", "88, 92, 75점", "3 · 14 · 159 · 26", "1,200, 3,400", "2026, 2027, 2028"}) { std::vector<std::string> k; SAY(inapp::hide(s, &k) == s && k.empty(), s); }
+        for (const char* s : {"010 2222 3333", "02 333 4444", "1111 2222 3333 4444", "+82 10 2222 3333", "010 / 2222 / 3333", "110 - 222 - 333333", "12,34,56", "1,234,567", "123456"}) { std::vector<std::string> k; const std::string h = inapp::hide(s, &k); SAY(k.size() == 1 && !has(h, "2222") && inapp::shown(h, k) == s, s); }
         std::string many; for (int i = 0; i < 60; ++i) many += (i ? ", 가 " : "") + std::to_string(700100 + i * 7); std::vector<std::string> kept; const std::string h = inapp::hide(many, &kept); CHECK(kept.size() == 60 && has(h, "(숫자Z)") && has(h, "(숫자AA)") && has(h, "(숫자BH)") && inapp::shown(h, kept) == many);
         auto d = fake(); go(d, many + " 쓰기", {"쓰기 " + h}); CHECK(d->text == many); auto e = fake(); const Ran r = go(e, "과일 쓰기", {"쓰기 (숫자C)"}); CHECK(e->log.empty() && has(r.d.say, "되돌리지 못해서"));
         auto f = fake(); go(f, "(숫자A) 하고 700100 쓰기", {"쓰기 (숫자A) 하고 (숫자B)"}); CHECK(f->text == "(숫자A) 하고 700100");
@@ -148,6 +152,10 @@ static void writing() {
     { auto d = fake(); go(d, "C:\\notes 쓰기", {"쓰기 C:\\notes"}); CHECK(d->text == "C:\\notes"); }  // 사용자가 말한 역빗금은 줄바꿈이 아니다
     { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->text = "글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "글" && has(r.d.say, "빈 문서가 아니라서")); }
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}); CHECK(d->log.empty() && has(r.d.say, "저장하기")); }  // 저장은 시켰을 때만
+    for (const char* s : {"우유 써 줘, 저장하진 말고", "우유 쓰기만 하고 저장 버튼은 누르지 마", "우유 써 줘. 저장은 내가 할게", "우유 써 줘. 저장하기 전에 보여 줘", "우유 써 줘. 저장할지는 이따 정할래", "우유 써 줘. 아직 저장 전이야", "우유 써 줘. 저장까지는 필요 없어", "\"꼭 저장해 주세요\"라고 써 줘", "write 우유, don't save it"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(d->log.empty(), s); }
+    for (const char* s : {"우유 쓰고 저장해", "우유 쓰고 바로 저장하고 알려 줘", "우유 적은 다음 저장 눌러 줘", "우유 쓰고 저장 부탁해", "write 우유 and save it"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(!d->log.empty() && d->log.back() == "키1:83", s); }
+    for (const char* a : {"쓰기 연락처 숫자A", "쓰기 연락처 [숫자A]", "쓰기 연락처", "쓰기 연락처 (숫자B)", "쓰기 연락처 (숫자)"}) { auto d = fake(); const Ran r = go(d, "연락처 010-2222-3333 쓰기", {a}); SAY(d->log.empty() && r.d.fail != pc::Failure::None, a); }  // 가린 것을 되돌리지 못했거나 빠뜨렸으면 쓰지 않는다
+    { auto d = fake(); go(d, "연락처 010-2222-3333 쓰기", {"쓰기 연락처 (숫자A)"}); CHECK(d->text == "연락처 010-2222-3333"); }
     { auto d = fake(); go(d, "우유 쓰고 저장", {"쓰기 우유\n키 9"}); CHECK(d->log.back() == "키1:83"); }
     { auto d = fake(); d->text = "쓰던 글"; const Ran r = go(d, "우유 쓰고 크게 보기", {"쓰기 우유\n키 6\n키 6\n키 6\n키 6"}); size_t keys = 0; for (const auto& l : d->log) keys += l.rfind("키", 0) == 0; CHECK(keys == 4 && has(r.d.say, "다섯 걸음")); }  // 앱이 더한 걸음까지 다섯이다
     { auto d = fake(); d->asks = true; const Ran r = go(d, "우유 쓰고 저장", {"쓰기 우유\n키 9"}); CHECK(r.d.fail != pc::Failure::None && has(r.d.say, "묻고 있어서") && has(r.d.say, "글 쓰기, 저장하기")); }  // 저장할 곳을 묻는 창이 떴으면 저장했다고 하지 않는다
@@ -180,6 +188,10 @@ static void counting() {
     { auto d = calc(); const Ran r = go(d, "12 곱하기 7", {"쓰기 12*7\n키 1"}); CHECK(d->text == "12*7" && d->log.at(0) == "키4:49" && d->log.at(1) == "키0:27" && d->log.back() == "키0:13" && has(r.d.detail, "답: 84") && !has(r.d.say, "84") && r.d.fail == pc::Failure::None); for (const auto& s : r.sent) CHECK(!has(s, "84")); }
     { auto d = calc(); go(d, "2 더하기 3 곱하기 4", {"쓰기 2+3*4"}); CHECK(d->log.at(0) == "키4:50" && d->log.back() == "키0:13"); }  // 섞인 셈은 공학용으로, 계산하기는 빠뜨려도 넣는다
     { auto d = calc(); const Ran r = go(d, "환율 계산", {"쓰기 100달러"}); CHECK(d->log.empty() && r.d.fail == pc::Failure::Unsupported); }
+    // 늘어놓은 수는 모델이 하나씩 본다. 한 덩어리로 가려졌거나 식이 아닌 채로 오면 붙여 넣지 않는다
+    { auto d = calc(); const Ran r = go(d, "7, 18, 250, 4000 더하기", {"쓰기 7+18+250+4000"}); CHECK(has(r.sent.at(0), "7, 18, 250, 4000") && d->text == "7+18+250+4000"); }
+    for (const auto& [task, a] : {std::pair<const char*, const char*>{"7, 18, 250, 4000 더하기", "쓰기 7, 18, 250, 4000"}, {"7 18 250 더하기", "쓰기 7 18 250"}, {"17,18,25 더하기", "쓰기 (숫자A)"}, {"17/18/25 더하기", "쓰기 (숫자A)"}, {"120,450,600 모두 더하기", "쓰기 (숫자A)"}}) { auto d = calc(); const Ran r = go(d, task, {a}); SAY(d->log.empty() && r.d.fail == pc::Failure::Unsupported, task); }
+    { auto d = calc(); go(d, "1,234,567 더하기 3", {"쓰기 (숫자A)+3"}); CHECK(d->text == "1234567+3"); }
     { auto d = calc(); d->sum.clear(); const Ran r = go(d, "12 곱하기 7", {"쓰기 12*7\n키 1"}); CHECK(r.d.fail == pc::Failure::VerifyFailed); }
 }
 static void places() {
@@ -198,6 +210,10 @@ static void places() {
     const auto shut = [&](const char* said, const char* plan, const char* task) { auto d = web(); const Ran r = go(d, task, {plan}, said); return std::make_pair(!d->log.empty() && d->log.back() == "키1:87", r.d.say); };
     for (const char* s : {"크롬 탭 닫아 줘", "크롬에서 탭 하나만 꺼 줘", "크롬탭닫아줘", "지금 보고 있는 크롬 탭 닫아 줘", "크롬 이 탭 좀 닫아 줄래?", "크롬 보고 있는 페이지 탭 닫아", "졸리네. 크롬 탭 닫아 줘", "크롬 탭 닫고 메모장도 꺼 줘", "close this tab", "응"}) SAY(shut(s, "키 2", "탭 닫기").first, s);
     for (const char* s : {"크롬에서 요리 탭 닫아 줘", "크롬 맨 오른쪽 탭 닫아 줘", "크롬 지도 보이는 탭 닫아 줘", "크롬 요리 페이지 탭 닫아 줘", "크롬 요리탭 꺼 줘", "크롬 탭 중에 요리 닫아 줘", "크롬 탭 닫아 줘, 요리 적힌 거", "크롬 요리 탭으로 가서 그 탭 닫아 줘", "크롬 탭 전부 닫아 줘", "크롬 딴 탭 닫아 줘", "크롬 사고 탭 닫아 줘", "크롬 세 번째 탭 닫아 줘", "크롬 탭 두 개 닫아 줘", "close the recipe tab", "close all tabs"}) { const auto [did, say] = shut(s, "키 2", "탭 닫기"); SAY(!did && has(say, "어느 탭인지"), s); }
+    // 지금 탭을 분명히 가리켰으면 앞뒤의 까닭은 보지 않는다. 다른 탭을 가리킨 말이 있거나 닫으라는 말이 아니면 닫지 않는다
+    for (const char* s : {"크롬 시간표 다 옮겨 적었으니까 이 탭 닫아 줘", "이 탭 볼일 끝났거든 닫아 줄래", "크롬에서 이 페이지 그만 볼래 닫아 줘", "화면에 보이는 탭 꺼 줘", "지금 탭 소리가 시끄러워서 닫아 줘", "이 사이트 좀 닫아 줘", "여기 그만 볼래, 이거 닫아 줘", "보던 거 닫아 줘", "다 읽었다 탭 닫아", "이 페이지 살짝 닫아 줘", "닫아 줘 이 탭", "이 탭 이제 치워 줘", "이 페이지는 찾던 게 아니야. 닫아 줘", "이 탭에서 할 일 다 했으니 닫아 줘", "I'm done here, close this tab"}) SAY(shut(s, "키 2", "탭 닫기").first, s);
+    for (const char* s : {"왼쪽에서 두 번째 말고 그 앞에 탭 닫아 줘", "크롬 이 탭 말고 다른 탭 닫아 줘", "이 탭 빼고 다 닫아 줘", "이 탭 옆에 있는 탭 닫아 줘", "이 탭은 두고 시간표 닫아 줘", "이 탭 오른쪽 거 닫아 줘", "이 탭 닫아도 돼?", "이 탭 어떻게 닫아", "이 탭 방금 닫았어", "이 탭은 닫지 마", "이 탭 닫을 필요 없어", "이 탭 닫아 줘, 아니다 됐어", "이 탭 닫아도 될까", "시간표 끝나면 이 탭 닫아", "이 탭 닫기 버튼이 안 보여", "이 탭이랑 노래 닫아 줘", "이거 두고 편지 닫아 줘", "시간표 떠 있는 거 닫아 줘", "가운데 탭 닫아 줘", "샤워 탭 닫아 줘", "커서 탭 닫아 줘", "배려 탭 꺼 줘", "여우비 탭 닫아", "이 탭 봐야 하니까 요리 닫아 줘", "이 탭 닫기 전에 물어봐", "이 탭 닫을 수 있어?", "왼쪽 끝 탭 닫아 줘", "오 분 뒤에 이 탭 닫아 줘", "should I close this tab"}) SAY(!shut(s, "키 2", "탭 닫기").first, s);
+    for (const char* u : {"닫아 줘 ", "이 탭 ", "보는 ", "가", ", "}) for (const size_t n : {900u, 8000u}) { std::string x = "이 탭 닫아 줘 "; while (x.size() < n) x += u; SAY(!shut(x.c_str(), "키 2", "탭 닫기").first || n < 1500, u); }  // 되풀이된 긴 말에도 넘어지지 않는다
     for (const char* s : {"크롬 끄자", "크롬 창 닫아", "브라우저 닫아 줄래"}) { const auto [did, say] = shut(s, "키 2", "탭 닫기"); SAY(!did && has(say, "통째로"), s); }
     CHECK(shut("크롬 세 번째 탭 닫아 줘", "키 8\n키 2", "세 번째 탭 닫기").first && shut("크롬 마지막 탭으로 가서 닫아 줘", "키 14\n키 2", "마지막 탭 닫기").first && shut("크롬 탭 두 개 닫아 줘", "키 2\n키 2", "탭 두 개 닫기").first);
     CHECK(!shut("크롬 뒤에서 세 번째 탭 닫아 줘", "키 8\n키 2", "세 번째 탭 닫기").first && !shut("크롬 세 번째 탭 닫아 줘", "키 9\n키 2", "세 번째 탭 닫기").first && !shut("크롬 탭 닫아 줘", "키 4\n키 2", "탭 닫기").first && !shut("크롬 탭 닫아 줘", "키 2\n키 2", "탭 닫기").first);

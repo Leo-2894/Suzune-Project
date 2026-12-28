@@ -29,11 +29,11 @@ struct Keys { unsigned mods; unsigned short vk; };
 struct Row { const char* name; Keys keys; const char* must = ""; bool quiet = false; };
 constexpr const char *kNew = "새 문서 열기", *kEnd = "맨 끝으로 가기", *kFind = "찾기 칸 열기", *kSum = "계산하기", *kFresh = "새로 시작하기", *kPlain = "표준 계산기로 바꾸기", *kScience = "공학용으로 바꾸기", *kShut = "맨 앞에 보이는 탭 닫기";
 inline const std::vector<Row>& rowsOf(Room r) {
-    static const std::vector<Row> note = {{kNew, {kCtrl, 'N'}}, {kEnd, {kCtrl, VK_END}, "", true}, {kFind, {kCtrl, 'F'}}, {"다음 찾기", {0, VK_F3}}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"글자 크게 보기", {kCtrl, VK_OEM_PLUS}}, {"글자 작게 보기", {kCtrl, VK_OEM_MINUS}}, {"글자 원래 크기로 보기", {kCtrl, '0'}, "", true}, {"저장하기", {kCtrl, 'S'}, "저장 save"}},
-        word = {{kEnd, {kCtrl, VK_END}, "", true}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"저장하기", {kCtrl, 'S'}, "저장 save"}},
+    static const std::vector<Row> note = {{kNew, {kCtrl, 'N'}}, {kEnd, {kCtrl, VK_END}, "", true}, {kFind, {kCtrl, 'F'}}, {"다음 찾기", {0, VK_F3}}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"글자 크게 보기", {kCtrl, VK_OEM_PLUS}}, {"글자 작게 보기", {kCtrl, VK_OEM_MINUS}}, {"글자 원래 크기로 보기", {kCtrl, '0'}, "", true}, {"저장하기", {kCtrl, 'S'}, "저장 세이브 save"}},
+        word = {{kEnd, {kCtrl, VK_END}, "", true}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"저장하기", {kCtrl, 'S'}, "저장 세이브 save"}},
         calc = {{kSum, {0, VK_RETURN}}, {kFresh, {0, VK_ESCAPE}, "", true}, {kPlain, {kAlt, '1'}, "", true}, {kScience, {kAlt, '2'}, "", true}, {"프로그래머용으로 바꾸기", {kAlt, '4'}, "", true}},
-        files = {{"뒤로 가기", {kAlt, VK_LEFT}}, {"앞으로 가기", {kAlt, VK_RIGHT}}, {"위 폴더로 가기", {kAlt, VK_UP}}, {"새 탭 열기", {kCtrl, 'T'}}, {"새로 고치기", {0, VK_F5}, "", true}, {kFind, {kCtrl, 'F'}}, {kShut, {kCtrl, 'W'}, "닫 close"}},
-        web = {{"새 탭 열기", {kCtrl, 'T'}}, {kShut, {kCtrl, 'W'}, "닫 꺼 끄 close"}, {"닫은 탭 다시 열기", {kCtrl | kShift, 'T'}}, {"다음 탭으로 가기", {kCtrl, VK_TAB}}, {"이전 탭으로 가기", {kCtrl | kShift, VK_TAB}}, {"첫째 탭으로 가기", {kCtrl, '1'}, "", true}, {"둘째 탭으로 가기", {kCtrl, '2'}, "", true}, {"셋째 탭으로 가기", {kCtrl, '3'}, "", true}, {"넷째 탭으로 가기", {kCtrl, '4'}, "", true}, {"다섯째 탭으로 가기", {kCtrl, '5'}, "", true}, {"여섯째 탭으로 가기", {kCtrl, '6'}, "", true}, {"일곱째 탭으로 가기", {kCtrl, '7'}, "", true}, {"여덟째 탭으로 가기", {kCtrl, '8'}, "", true}, {"마지막 탭으로 가기", {kCtrl, '9'}, "", true}},
+        files = {{"뒤로 가기", {kAlt, VK_LEFT}}, {"앞으로 가기", {kAlt, VK_RIGHT}}, {"위 폴더로 가기", {kAlt, VK_UP}}, {"새 탭 열기", {kCtrl, 'T'}}, {"새로 고치기", {0, VK_F5}, "", true}, {kFind, {kCtrl, 'F'}}, {kShut, {kCtrl, 'W'}, "닫 close 종료 없애 치워 치우 클로즈 shut"}},
+        web = {{"새 탭 열기", {kCtrl, 'T'}}, {kShut, {kCtrl, 'W'}, "닫 꺼 끄 close 종료 없애 치워 치우 클로즈 shut"}, {"닫은 탭 다시 열기", {kCtrl | kShift, 'T'}}, {"다음 탭으로 가기", {kCtrl, VK_TAB}}, {"이전 탭으로 가기", {kCtrl | kShift, VK_TAB}}, {"첫째 탭으로 가기", {kCtrl, '1'}, "", true}, {"둘째 탭으로 가기", {kCtrl, '2'}, "", true}, {"셋째 탭으로 가기", {kCtrl, '3'}, "", true}, {"넷째 탭으로 가기", {kCtrl, '4'}, "", true}, {"다섯째 탭으로 가기", {kCtrl, '5'}, "", true}, {"여섯째 탭으로 가기", {kCtrl, '6'}, "", true}, {"일곱째 탭으로 가기", {kCtrl, '7'}, "", true}, {"여덟째 탭으로 가기", {kCtrl, '8'}, "", true}, {"마지막 탭으로 가기", {kCtrl, '9'}, "", true}},
         paint = {{"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"다시 하기", {kCtrl, 'Y'}, "다시 redo"}, {"크게 보기", {kCtrl, VK_PRIOR}}, {"작게 보기", {kCtrl, VK_NEXT}}}, none;
     switch (r) { case Room::Note: return note; case Room::Word: return word; case Room::Calc: return calc; case Room::Files: return files; case Room::Web: return web; case Room::Paint: return paint; default: return none; }
 }
@@ -66,6 +66,7 @@ inline std::string planNote(Room r) {
     if (!rowsOf(r).empty()) { s += "단축키 표:\n"; for (size_t i = 0; i < rowsOf(r).size(); ++i) s += std::to_string(i + 1) + ". " + rowsOf(r)[i].name + "\n"; }
     s += "규칙: 사용자가 부탁한 것만 한다. 앱은 이미 열려 있으니 여는 걸음은 쓰지 않는다. 앞에서부터 차례로 한다. 보내기, 지우기, 사기, 결제, 설치, 동의, 로그인, 권한 허용은 하지 않는다(`없음`).\n";
     if (r == Room::Note || r == Room::Word) s += "쓰기에는 사용자가 불러 준 말을 그대로 쓰고, 지어 달라고 했을 때만 짓는다. 글이 있는 문서면 앱이 알아서 새 문서를 연다. 저장은 사용자가 말했을 때만 한다.\n";
+    if (r == Room::Other) s += "앱 이름으로 보아 메신저, 은행·결제·증권·지갑, 암호 관리·인증·보안, 게임, 원격 조종 앱이거나 웹 브라우저면 무슨 부탁이든 `없음`이다.\n";
     s += "(숫자A), (메일B) 같은 표시는 가린 것이다. 뜻을 풀지 말고 그대로 옮긴다.\n";
     if (r == Room::Calc) s += "계산은 `쓰기 식` 다음에 `키 1`이다. 식은 숫자와 + - * / ( ) ^ . 만 쓰고, 기호 뒤의 음수는 괄호로 묶는다. 퍼센트는 곱셈으로 바꾼다(200의 15% = 200*0.15).\n";
     if (r == Room::Files) s += "폴더로 들어가는 것은 `누르기 폴더 이름`이고, 여러 번 들어가면 한 줄에 하나씩 쓴다. 찾을 말은 `" + std::string(kFind) + "` 바로 다음에 쓴다. 파일을 열거나 옮기는 일은 `없음`이다.\n";
@@ -132,20 +133,50 @@ inline std::string tabTold(Room r, const std::string& said, const Plan& p) {
     const auto in = [](const std::string& w, std::initializer_list<const char*> v) { return oneOf(w, v); };
     std::istringstream lines(said); bool any = false, counted = false;
     for (std::string line; std::getline(lines, line);) {
-        std::string s = fold(line); const auto put = [&s](const char* a, const char* b) { s = std::regex_replace(s, std::regex(a), b); }; if (s.size() > 9000) return which;
-        put("탭", " 탭 "); put("[,.!?~;:\"'()]+|“|”|‘|’", " , "); put("(첫|두|세|네|다섯|여섯|일곱|여덟|[0-9]+) *번 *(째)?", " $1번$2 "); put("맨 *(끝|마지막|뒤|앞)", " 맨$1"); put("(하나|한 *개|1 *개)(만)?(?= |$)", " 하나 "); put("(두|2) *개", " #2 "); put("(세|3) *개", " #3 "); put("(네|4) *개", " #4 "); put("(보고|보이고|열려|떠|켜져|나와) *있(는|던)", " 보이는 "); put("맨앞에 *보이는", " 보이는 ");
+        std::string s = fold(line); const auto put = [&s](const char* a, const char* b) { s = std::regex_replace(s, std::regex(a), b); };
+        static const std::regex ends("(?:(?:봤|났|갔|왔|샀|썼|컸|떴|졌|됐|했|었|았|였|겠|렸|쳤|켰|꼈|렀|있|없|싫|좋|많|같)(?:어|아|다|네|고|지|음|으니|으니까|으면|는데|은데|거든|잖아|더라|습니다)|니까|라서|아서|어서|여서|워서|와서|해서|려서|져서|나서|가서|봐서|빠서|거든|는데|은데|한데|인데|(?:러|거|겨|려|까|매|더|추)(?:운데|워)|(?:느|걸|질|밀)려|(?:꺼|어|깨|빠|터)져|싶어|아파|바빠|나빠|거야|거예|거라|느리다|시끄럽다|무겁다|보여|거려|으니|(?:러|까|거|겨|려|무)우니|별로(?:야|네|다|라)|볼래|할래|(?:필요|이상|심심|불편|지루|답답|복잡|못)해|안돼|된다|한다|난다|니다|하죠|네요)(?:요)?$");  // 풀이하는 말의 끝. 이름("편지, 노래, 참고")과 겹치기 쉬운 짧은 끝은 넣지 않는다
+        // 거두거나 미루거나 묻는 말이면 닫으라는 말이 아니다
+        static const std::regex after("^(?:닫|꺼)(?:아|기)?(?: *줘)? *(?:\"|'|”|’) *(?:를|라|는|가)|(?:[,.!?] *|아 +)(?:아니다|아냐|아니야|아니,|됐어|됐다|취소|관둬|그만둬|잠깐)|거 *취소|아니 *아니다|가 *아니라|그냥 *(?:둬|놔|냅둬)|내가 *(?:할게|닫을게|끌게|한다)"),
+            later("(?:말하|얘기하|신호하|부르|되|끝나|오)면 *(?:그때 *)?(?:이|지금|보)|(?:분|시간|초) *(?:뒤|후|있다가|이따)|(?:should|shall|can|may|could) i |don'?t|do not|never|how (?:do|to|can)");
+        if (s.size() > 1500) return which;  // 탭 하나를 닫으라는 말이 이렇게 길지 않다
+        if (const size_t at = (std::min)(s.find("닫"), s.find("꺼")); (at != std::string::npos && std::regex_search(s.substr(at), after)) || std::regex_search(s, later)) return which;
+        // "탭"이라고 하지 않고 지금 보는 것을 가리킨 말
+        put("the tab i(?:'?m| am) (?:looking at|on|viewing|reading)", "this tab"); put("(^| )shut ", "$1close "); put("(?:탭|페이지|사이트) *(?:있잖아|있지|말이야|말인데)(?:요)? *,? *(?:그거|그것|이거|요거)?", "탭 "); put("(^|[ ,])요 *(탭|페이지|사이트|화면)", "$1이 $2"); put("(^|[ ,])이 *화면", "$1이 탭"); put("(^|[ ,.!])(?:이거|요거|이것|요것|이걸|요걸|이건|요건|여기)(?:는|은|를|을|만|도)?(?: *(?:탭|페이지|사이트))?(?= |$|닫)", "$1이 탭 "); put("이 *(?:탭|페이지|사이트) *,? *이 *(탭|페이지|사이트)", "이 $1"); put("(?:보고|읽고) *(?:있는|있던|계신|계시는)|읽던", "보는"); put("(?:페이지|사이트)(?= *(?:같|네|이네|이야|인데|인 *것|였|이었|라서|이라))", "글"); put("(화면에|지금|현재) *(?:뜬|띄운|(?:띄워|켜) *(?:놓은|둔))", "$1 보이는"); put("(보고 *있는|보이고 *있는|떠 *있는|보이는|보는|보던) *(?:거|것|걸|건)(?! *같)(?:는|은|를|을|만|도)?(?= |$|닫|꺼)", "$1 탭 ");
+        put("^(닫아|꺼)( *줘(?:요)?| *주세요| *줄래)? *,? *(?:지금 *이|지금|현재|이) *(?:탭|페이지|사이트) *(?=,|[.]|$)", "이 탭 닫아 ");
+        put("(탭|페이지|사이트)(?:을|를|은|는|만|도)? *(좀 *)?(?:종료|없애|치워|치우|클로즈)", "$1 닫아 ");
+        put("탭째(?:로)?", "통째로"); put("(?:웹 *)?(?:페이지|사이트) *탭", "탭"); put("(?:웹 *)?(?:페이지|사이트)", "탭"); put("(^|[^a-z])(?:web *)?page([^a-z]|$)", "$1tab$2"); put("[?]|？", " ? "); put("탭", " 탭 "); put("닫", " 닫"); put("(좀|이제|그냥|빨리|얼른|그만)(꺼|끄)", "$1 $2"); put("[,.!~;:\"'()]+|“|”|‘|’", " , "); put("(첫|두|세|네|다섯|여섯|일곱|여덟|[0-9]+) *번 *(째)?", " $1번$2 "); put("맨 *(끝|마지막|뒤|앞)", " 맨$1"); put("(하나|한 *개|1 *개)(만)?(?= |$)", " 하나 "); put("(두|2) *개", " #2 "); put("(세|3) *개", " #3 "); put("(네|4) *개", " #4 "); put("(보고|보이고|열려|떠|켜져|나와) *있(는|던)", " 보이는 "); put("(?:맨)?앞에 *보이는", " 보이는 "); put("맨앞에 *있는", " 보이는 ");
         std::vector<std::string> w; std::istringstream ws(s); for (std::string x; ws >> x;) w.push_back(x);
-        const auto shuts = [&](size_t i) { const std::string& x = w[i]; return x.rfind("닫", 0) == 0 || (x.rfind("꺼", 0) == 0 && x.rfind("꺼내", 0) != 0) || x.rfind("끄", 0) == 0 || x == "close"; }; const auto isTab = [&](size_t i) { return w[i] == "탭" || w[i] == "tab" || w[i] == "tabs"; };
+        const auto stem = [&](size_t i) { const std::string& x = w[i]; return x.rfind("닫", 0) == 0 || x.rfind("치워", 0) == 0 || x.rfind("치우", 0) == 0 || (x.rfind("꺼", 0) == 0 && x.rfind("꺼내", 0) != 0) || x.rfind("끄", 0) == 0 || x == "close"; }; const auto isTab = [&](size_t i) { return i < w.size() && (w[i] == "탭" || w[i] == "tab" || w[i] == "tabs"); };
+        const auto starts = [&](size_t i, std::initializer_list<const char*> v) { return i < w.size() && std::any_of(v.begin(), v.end(), [&](const char* k) { return w[i].rfind(k, 0) == 0; }); };
+        const bool how = std::any_of(w.begin(), w.end(), [](const std::string& x) { return oneOf(x, {"어떻게", "방법", "방법이", "방법을", "단축키", "단축키가", "단축키는", "how", "shortcut"}); });
+        static const std::vector<const char*> asks = {"까", "까요", "나", "나요", "냐", "려나"};
+        const auto shuts = [&](size_t i) {  // 닫으라는 말인가. 묻거나 알려 주는 말("닫았어", "닫혔네", "닫을까?")은 아니다
+            if (!stem(i) || how || starts(i, {"닫아야", "꺼야", "닫으라", "끄라", "닫기라", "닫기가", "닫기는", "닫기도", "닫았", "닫혔", "닫혀", "닫힌", "닫힐", "닫히", "닫힘", "닫던", "닫은", "닫을까", "닫나", "꺼졌", "꺼진", "꺼지", "꺼짐", "끄던", "끈"})) return false;
+            if (starts(i, {"닫기"}) && starts(i + 1, {"버튼", "단추", "아이콘", "키"})) return s.find("눌러") != std::string::npos || s.find("누르") != std::string::npos;
+            if (starts(i, {"닫는", "끄는", "닫으면", "끄면"})) { for (size_t k = i + 1; k < w.size() && k < i + 4; ++k) if (std::any_of(asks.begin(), asks.end(), [&](const char* e) { return pc::endsWith(w[k], e) && !pc::endsWith(w[k], "니까"); })) return false; return starts(i, {"닫는게", "닫는걸로", "끄는게", "끄는걸로", "닫으면돼", "닫으면좋", "끄면돼"}) || starts(i + 1, {"게", "걸로", "거로", "편", "돼", "될", "좋", "된다"}); }
+            if (starts(i, {"닫을", "끌"}) && starts(i + 1, {"때", "수", "지", "필요"})) return starts(i + 1, {"수"}) && s.find("?") == std::string::npos; if ((starts(i, {"닫기"}) && starts(i + 1, {"전"})) || starts(i + 1, {"달라", "달래", "버리지"})) return false; if (starts(i, {"닫아도", "꺼도"})) { if (!(w[i].size() > std::string("닫아도").size() || starts(i + 1, {"돼", "되", "된", "좋", "괜찮", "상관"}))) return false; for (size_t k = i + 1; k < w.size() && k < i + 4; ++k) if (w[k] == "?" || std::any_of(asks.begin(), asks.end(), [&](const char* e) { return pc::endsWith(w[k], e) && !pc::endsWith(w[k], "니까"); })) return false; } return true; };
+        const auto stopWord = [&](size_t k) { return starts(k, {"말고", "말곤", "빼고", "빼곤", "빼놓", "제외", "놔두", "냅두", "두고", "남기", "남겨", "남길", "그대로", "나머지", "옆", "바로옆", "오른", "왼", "외에", "이외", "사이", "뒤로", "아래", "위에", "위쪽"}); };  // 이 탭이 아닌 것을 가리키게 하는 말
         bool wants = false, one = false; size_t total = 0;
-        for (size_t i = 0; i < w.size(); ++i) { wants = wants || shuts(i); total += in(w[i], {"또", "한번더"}); if (!isTab(i)) continue; if (w[i] == "tabs") return which;
+        for (size_t i = 0; i < w.size(); ++i) { wants = wants || stem(i); total += in(w[i], {"또", "한번더"}); if (!isTab(i)) continue; if (w[i] == "tabs") return which;
             // 왼쪽: 무엇이 이 탭을 꾸미는가
-            std::vector<size_t> go; bool known = true, news = false, english = false; size_t at = i;
+            std::vector<size_t> go; bool known = true, news = false, english = false, that = false; size_t at = i;
+            // 지금 탭을 분명히 가리켰으면 앞에 붙은 까닭은 보지 않는다("다 봤으니 이 탭 닫아"). 뒤는 이 탭이 아닌 것을 가리키지 않고, 닫는 말의 바로 앞이 다른 이름이 아니면 된다
+            if (i > 0 && (in(w[i - 1], {"이", "지금", "현재", "this", "current"}) || (in(w[i - 1], {"보는", "보이는", "보던"}) && (i == 1 || in(w[i - 2], {"지금", "현재", "내가", "화면에", "이", ","})))) && !starts(i + 1, {"이니", "이야", "이라", "이거든"})) {
+                size_t v = i + 1; bool other = in(v < w.size() ? w[v] : "", {"의", "다음", "이전", "앞", "앞에", "뒤", "뒤에", "앞의", "뒤의", "들", "이랑", "랑", "하고", "과", "와", "까지", "부터", "처럼", "보다"}), tab = false; bool again = false; for (; v < w.size() && !(stem(v) && (shuts(v) || v + 1 >= w.size() || !stem(v + 1))); ++v) { if (isTab(v) && in(w[v - 1], {"이", "그", "지금", "현재", "보는", "보이는", "this"})) { again = true; break; } other = other || stopWord(v); tab = tab || (isTab(v) && !starts(v + 1, {"이니", "인데", "이야", "이라", "이거든", "이고", "이에", "이었"})); }
+                if ((again && !other) || (one && v >= w.size())) continue;  // "이 탭 시끄러워, 이 탭 닫아": 뒤에서 본다. "이 탭 닫아, 여기 없네": 이미 보았다
+                size_t z = v; bool cut = false; while (z > i + 1 && in(w[z - 1], {",", "을", "를", "은", "는", "만", "도", "좀", "쫌", "하나", "그냥", "이제", "그만", "빨리", "얼른", "바로", "제발", "일단", "먼저", "지금", "당장", "어서", "그럼", "살짝", "확", "후딱", "싹", "아예", "마저", "조용히", "부탁인데", "미안한데", "통째로", "please", "now", "크롬에서"})) { cut = cut || w[z - 1] == ","; --z; } const std::string last = v < w.size() && z > i + 1 ? w[z - 1] : "";  // 닫는 말 앞에서 군말을 뺀 말
+                const bool apart = !last.empty() && !cut && !std::regex_search(last, ends);  // 닫는 말 바로 앞에서 말이 끊겼으면 닫을 것은 앞에서 말한 이 탭이다
+                const bool front = w[i - 1] == "this" || w[i - 1] == "current" || (i > 1 && starts(i - 2, {"close"})); if (front && std::any_of(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(i), [](const std::string& x) { return x == "close"; }) && !other) { one = true; ++total; continue; }
+                if (v < w.size() && shuts(v)) { const bool off = starts(v, {"닫지", "끄지"}) || (starts(v + 1, {"필요"})); if (other || tab || apart) return which; if (off) continue; if (starts(v + 1, {"말고", "아니"}) || (v + 2 < w.size() && w[v + 1] == "," && starts(v + 2, {"아니", "말고"}))) return which;
+                    bool heard = true; for (const size_t row : first) { bool h = false; for (size_t k = 0; k < i; ++k) h = h || rowOf(w[k]) == row; heard = heard && h; } if (!heard) return which; one = true; ++total; continue; }
+            }
             while (known && at-- > 0) { const std::string x = w[at];
-                if (x == "," || pc::endsWith(x, "close")) { english = x != ","; break; } if (const size_t row = rowOf(x); row <= rows.size()) { if (row == rows.size()) known = false; go.insert(go.begin(), row); continue; }
+                if (x == "," || x == "탭" || pc::endsWith(x, "close")) { english = x != ","; break; } if (const size_t row = rowOf(x); row <= rows.size()) { if (row == rows.size()) known = false; go.insert(go.begin(), row); continue; }
+                if (x == "그") that = true; if (that && !in(x, {"그", "가서", "가고", "와서", "간다음"}) && (pc::endsWith(x, "는데") || pc::endsWith(x, "은데") || pc::endsWith(x, "한데") || pc::endsWith(x, "니까") || in(x, {"말고", "뒤에", "열고", "하고"}))) { known = false; break; }  // "별관 열어 놨는데 그 탭"
                 if (in(x, {"새", "new"})) { news = true; continue; } if (in(x, {"뒤에서", "끝에서", "맨끝에서", "맨뒤에서", "오른쪽에서", "아래에서", "중에서", "가운데에서", "사이에서"})) { known = false; break; }
-                if (pc::endsWith(x, "에서") || pc::endsWith(x, "니까") || pc::endsWith(x, "는데") || pc::endsWith(x, "은데") || pc::endsWith(x, "한데") || in(x, {"줘", "줘요", "주고", "줘서", "해줘", "하고", "열고", "닫고", "끄고", "가고", "가서", "와서", "열어서", "말고", "그리고", "간다음", "뒤에", "in", "on", "please"})) break;
+                if (std::regex_search(x, ends) || pc::endsWith(x, "에서") || pc::endsWith(x, "니까") || pc::endsWith(x, "는데") || pc::endsWith(x, "은데") || pc::endsWith(x, "한데") || in(x, {"줘", "줘요", "주고", "줘서", "해줘", "하고", "열고", "닫고", "끄고", "가고", "가서", "와서", "열어서", "그리고", "간다음", "뒤에", "그러니", "그러니까", "그래서", "그럼", "그러면", "in", "on", "please"})) break;
                 std::string b = x; for (const char* tail : {"창의", "창에", "창", "의", "에", "은", "는"}) if (b.size() > std::string(tail).size() && pc::endsWith(b, tail)) { b.resize(b.size() - std::string(tail).size()); break; }
-                known = in(x, {"이", "이거", "페이지", "그", "지금", "현재", "보이는", "보던", "보는", "쓰던", "열린", "켜진", "선택된", "활성", "활성화된", "앞에", "내", "제", "나", "내가", "창", "창의", "화면", "화면의", "좀", "그냥", "이제", "그만", "빨리", "얼른", "제발", "바로", "혹시", "일단", "먼저", "우선", "다시", "야", "자", "음", "아", "저기", "파일", "인터넷", "the", "this", "current", "active", "my", "just"}) || appKind(b, "") == AppKind::Browser || callsExplorer(b); }
+                known = in(x, {"이", "이거", "페이지", "그", "지금", "현재", "보이는", "보던", "보는", "쓰던", "열린", "켜진", "선택된", "활성", "활성화된", "내", "제", "나", "내가", "제가", "창", "창의", "화면", "화면의", "화면에", "여기", "아까부터", "계속", "막", "딱", "크게", "당장", "좀", "그냥", "이제", "그만", "빨리", "얼른", "제발", "바로", "혹시", "일단", "먼저", "우선", "다시", "야", "자", "음", "아", "저기", "파일", "인터넷", "the", "this", "current", "active", "my", "just"}) || appKind(b, "") == AppKind::Browser || callsExplorer(b); }
             // 오른쪽: 이 탭을 닫으라는 말인가
             size_t end = i + 1; bool clean = true, walks = false; size_t many = 1;
             for (; end < w.size() && !isTab(end) && !shuts(end) && w[end] != ","; ++end) { const std::string& x = w[end];
@@ -153,7 +184,7 @@ inline std::string tabTold(Room r, const std::string& said, const Plan& p) {
                 else if (!in(x, {"을", "를", "은", "만", "도", "좀", "하나", "이제", "그만", "바로", "빨리", "얼른", "그냥", "제발", "일단", "먼저", "이거", "이것", "다시", "또"}) && !(walks && in(x, {"가서", "가", "간", "가고", "간다음", "다음", "다음에", "뒤", "뒤에", "넘어가서", "이동해서", "이동한", "옮겨서", "그거", "그걸", "그"})) && !(english && (in(x, {"in", "on", "from", "please", "now", "for", "me"}) || appKind(x, "") == AppKind::Browser))) clean = false; }
             const bool closing = english || (end < w.size() && shuts(end)), off = !english && closing && w[end].rfind("닫지", 0) == 0;
             if (!known) return which; if (!closing) { if (walks && go.empty()) return which; continue; } if (!clean || news || (walks && go.empty()) || (english && in(end < w.size() ? w[end] : "", {"and"}))) return which; if (off) continue;
-            for (size_t k = english ? i + 1 : end + 1; k < w.size() && !isTab(k); ++k) if (in(w[k], {"거", "것", "걸", "거만", "것만", "쪽", "페이지", "called", "named", "with", "about"}) && !shuts(k - 1)) return which;  // "탭 닫아 줘, 약도 적힌 거"
+            for (size_t k = english ? i + 1 : end + 1; k < w.size() && !isTab(k); ++k) if (in(w[k], {"거", "것", "걸", "거만", "것만", "쪽", "페이지", "called", "named", "with", "about"}) && !shuts(k - 1) && !starts(k + 1, {"다", "없", "있", "더", "이제", "끝"})) return which;  // "탭 닫아 줘, 약도 적힌 거"
             if (!go.empty()) { if (first.size() < go.size() || !std::equal(go.rbegin(), go.rend(), first.rbegin())) return which; }
             else for (const size_t row : first) { bool heard = false; for (size_t k = 0; k < i; ++k) heard = heard || rowOf(w[k]) == row; if (!heard) return which; }  // 말하지 않은 탭으로 가서 닫지 않는다
             if (many > 1 && many != closes) return which; one = true; total += many; }
@@ -163,22 +194,50 @@ inline std::string tabTold(Room r, const std::string& said, const Plan& p) {
 }
 // 계산기에 넣을 식. 셈의 기호를 하나로 맞추고, 식이 아니면 빈 글
 inline std::string sumOf(const std::string& text) {
-    std::string s = fold(text); for (const auto& [a, b] : {std::pair<const char*, const char*>{"×", "*"}, {"÷", "/"}, {"−", "-"}, {"x", "*"}, {"**", "^"}, {",", ""}, {" ", ""}}) for (size_t at = 0; (at = s.find(a, at)) != std::string::npos;) { s.replace(at, std::string(a).size(), b); at += std::string(b).size(); }
+    static const std::regex list("[0-9.] *, +[0-9.]|[0-9.] +,|[0-9.] +[0-9.]|[.][0-9]*[.]"), number("[0-9][0-9,]*"), thousands("[0-9]{1,3}(?:,[0-9]{3})+");  // 늘어놓은 수("12, 30, 45")를 한 수로 붙이지 않는다. 쉼표는 천 단위일 때만 뺀다
+    std::string s = fold(text); if (s.size() > 200 || std::regex_search(s, list)) return {}; for (std::sregex_iterator i(s.begin(), s.end(), number), end; i != end; ++i) if (const std::string x = i->str(); x.find(',') != std::string::npos && !std::regex_match(x, thousands)) return {};
+    for (const auto& [a, b] : {std::pair<const char*, const char*>{"×", "*"}, {"÷", "/"}, {"−", "-"}, {"x", "*"}, {"**", "^"}, {",", ""}, {" ", ""}}) for (size_t at = 0; (at = s.find(a, at)) != std::string::npos;) { s.replace(at, std::string(a).size(), b); at += std::string(b).size(); }
     while (!s.empty() && s.back() == '=') s.pop_back();
     return s.empty() || s.size() > 100 || s.find_first_not_of("0123456789+-*/().^") != std::string::npos || s.find_first_of("0123456789") == std::string::npos || std::regex_search(s, std::regex("[-+*/^]-|[+*/^][+*/^]")) ? std::string() : s;  // 계산기는 "5*-3"의 곱셈을 뺄셈으로 바꾼다
 }
 // 계산기가 보인 답("표시는 84입니다", "Display is 84")에서 수만. 다른 말이 섞였으면(오류) 빈 글
+// 가린 것 하나에 수가 여럿 들었는데("12/30/45", "120,450,600") 더하거나 곱하라고 했는가. 모델은 그 안을 보지 못했다
+inline bool several(const std::string& kept, const std::string& said) {
+    static const std::regex two("[0-9][^0-9.]+[0-9]"), join("더하|더해|더한|더할|합|곱|평균|총|빼|나누|나눠|sum|add|plus|total|times|average"); static const std::regex one("[0-9]{1,3}(?:,[0-9]{3})+(?:[.][0-9]+)?"); const std::string s = fold(kept), a = fold(said);
+    if (!std::regex_search(s, two) || !std::regex_search(a, join)) return false; std::string rest = a; for (size_t at; (at = rest.find(s)) != std::string::npos;) rest.erase(at, s.size());
+    return !std::regex_match(s, one) || rest.find_first_of("0123456789") == std::string::npos;  // "1,234,567 더하기 3"은 한 수다
+}
 inline std::string shownNumber(const std::string& name) {
     static const std::regex r("(?:표시는|display is)? *(-?[0-9][0-9,.]*(?:e[+-]?[0-9]+)?) *(?:입니다|です)?"); std::string s = fold(name.substr(0, 200)); for (size_t at; (at = s.find("−")) != std::string::npos;) s.replace(at, 3, "-");
     std::smatch m; const std::string t = pc::trimmed(s); return std::regex_match(t, m, r) ? m[1].str() : std::string();
 }
+// 그 일을 시켰는가. 줄마다(사용자의 말, 할 일) 본다: 그 말이 나온 줄에는 시킨 꼴이 하나는 있어야 하고, 한 줄에는 나와야 한다. must 가 비면 늘 된다
+// 저장은 시킨 꼴("저장해, 저장하고, 저장까지")일 때만이다. 다른 것은 바로 뒤의 아니라는 말만 본다
+constexpr const char* kWritten[] = {"라", "쓰", "써", "적"};
+inline bool ordered(const std::string& must, const std::string& said) {
+    if (must.empty()) return true;
+    static const std::regex no("^(?:은|는|을|를|도|까지|할|하실)*(?:하|해)?(?:지(?:는|도|를|ㄴ)?(?:마|말|않|안)|진(?:마|말|않|안)|면안|말고|말아|안해|안하|안할|됐(?!으|는)|되었|필요|빼|없이|금지|싫|생략|놔둬)"),
+        save("^(?:은|는|도|까지|을|를|만|좀|꼭|같이|바로|버튼|단추|키|한번|먼저|다시|부터|이|이나)*(?:$|[.,!~)]|해|하고|하기|하자|하세|하셔|하십|하시|하소|혀|ㄱㄱ|고고|잊지|까먹지|할래|할게|하라(?!고|는)|하렴|하도록|한다음|한뒤|한후|할수있(?:어|니|을까|나|겠)|되게|되도록|부탁|필요해|눌러|누르|시켜|바람|바랍|please|it|the|this|and|as|file|now)|^(?:하는것)?까지"),
+        not_save("^(?:은|는|도|까지|을|를|만|좀|꼭|버튼|단추|키|이)*(?:할것(?:없|은아|이아)|필요(?:는|가)?(?:없|하지)|(?:안|못)(?:해|하|할|눌|누)|(?:해|하시|하|누르|눌러|시켜|시키)(?:주|줄|두|둘|놓|놔|버리)?(?:지|진|질|기(?:는|도)?(?:싫|말|전|귀)|고싶지|려(?:다|고했)|려던|면안|면(?:큰|곤)|ㄹ|을?필요|ㄹ필요|야하(?:나|니|냐|는지)|야돼(?:\\?|나)|도되고안|도되는데안|놨|놓은|뒀|둔|논|서는안)|기전)");
+    std::istringstream lines(said); bool any = false;
+    const auto spoken = [](std::string s) {  // 쓸 글에 든 "저장해 주세요"는 시킨 말이 아니다: 따옴표 뒤에 "라고, 쓰, 적"이 오면 그 안을 뺀다
+        for (const auto& [open, close] : {std::pair<const char*, const char*>{"\"", "\""}, {"“", "”"}, {"‘", "’"}, {"'", "'"}}) for (size_t at = 0; (at = s.find(open, at)) != std::string::npos;) {
+            const size_t in = at + std::string(open).size(), end = s.find(close, in); if (end == std::string::npos) break; size_t k = end + std::string(close).size(); const size_t from = k; while (k < s.size() && s[k] == ' ') ++k; if (s.compare(k, 3, "이") == 0) k += 3;
+            if (std::any_of(std::begin(kWritten), std::end(kWritten), [&](const char* w) { return s.compare(k, 3, w) == 0; })) s.replace(at, from - at, " "); else at = in; }
+        return s; };
+    for (std::string line; std::getline(lines, line);) { const std::string sq = pc::squash(fold(spoken(line))); bool heard = false, told = false; std::istringstream in(must);
+        for (std::string w; in >> w;) for (size_t at = 0; (at = sq.find(w, at)) != std::string::npos; at += w.size()) { heard = true; const std::string after = sq.substr(at + w.size(), 60), before = sq.substr(at > 12 ? at - 12 : 0, (std::min)(at, static_cast<size_t>(12)));
+            if (w == "저장" || w == "세이브" || w == "save") told = told || (std::regex_search(after, save) && !std::regex_search(after, not_save) && !std::regex_search(before, std::regex("(?:don'?t|donot|not|never|without|no|type|write)$|(?:안|못)$"))); else told = told || !std::regex_search(after, no); }
+        if (heard && !told) return false; any = any || told; }
+    return any;
+}
 // 해도 되는 걸음인지 모두 본 뒤에 시작한다. said 는 사용자가 한 말과 승인 칸에 보인 할 일이다
-inline Plan checked(Room r, Plan p, const std::string& said) {
+inline Plan checkedAll(Room r, Plan p, const std::string& said) {
     if (!p.why.empty()) return p; p.on = goesOn(said, p); const auto no = [&](const std::string& why) { p.steps.clear(); p.why = why; return p; }; const std::string sq = pc::squash(fold(said));
     for (size_t i = 0; i < p.steps.size(); ++i) {
         Step& s = p.steps[i];
         if (s.what == Step::Key) {
-            const std::string must = rowsOf(r)[s.row].must; bool ok = must.empty(); std::istringstream in(must); for (std::string w; in >> w;) for (size_t at = 0; !ok && (at = sq.find(w, at)) != std::string::npos; at += w.size()) ok = !std::regex_search(sq.substr(at + w.size(), 40), std::regex("^(?:은|는|을|를|도|까지|할|하실)*(?:하|해)?(?:지(?:는|도)?(?:마|말|않|안)|면안|말고|말아|안해|안하|안할|됐(?!으|는)|되었|필요|빼|없이|금지|싫|생략|놔둬)"));  // "저장하지 마", "저장은 안 해도 돼", "저장할 필요 없어"는 저장하라는 말이 아니다
+            const bool ok = ordered(rowsOf(r)[s.row].must, said);
             if (!ok) return no("시키지 않은 “" + std::string(rowsOf(r)[s.row].name) + "”가 들어서 시작하지 않았어."); continue;
         }
         if (r == Room::Web) return no("브라우저에서는 탭만 다뤄. 그래서 하지 않았어.");
@@ -201,6 +260,9 @@ inline Plan checked(Room r, Plan p, const std::string& said) {
     } else if (first != p.steps.end() && (r == Room::Note || r == Room::Word) && p.on && !before(kEnd) && !before(kNew) && !before(kFind)) p.steps.insert(first, {Step::Key, rowAt(r, kEnd), ""});  // 골라 둔 글 위에 쓰면 그 글이 지워진다
     if (p.steps.size() > kMaxSteps) return no("다섯 걸음 안에 끝나지 않는 일이라 시작하지 않았어. 나눠서 시켜 줘.");
     return p;
+}
+inline Plan checked(Room r, Plan p, const std::string& said) {  // 말이 너무 길거나 되풀이되어 견주기를 끝내지 못하면 하지 않는다
+    try { return checkedAll(r, p, said); } catch (const std::regex_error&) { p.steps.clear(); p.why = "말이 너무 길어서 다 살펴보지 못했어. 짧게 나눠서 다시 말해 줘."; return p; }
 }
 
 // ---- 창 ----
@@ -330,7 +392,10 @@ private:
         Run r; r.job = work(); r.job->more(2 * 60 * 1000LL); r.task = t.to; r.said = r.job->ask + "\n" + t.to; r.room = roomOf(t.title, t.path);
         if (const std::string why = refuseApp(appKind(t.title, t.path)); !why.empty()) return no(Failure::NoPermission, why);
         std::vector<std::string> kept; r.job->show("어떻게 할지 정하는 중이야"); const std::string to = hide(t.to, &kept), mine = hide(r.job->ask, &kept); const auto [ok, said] = model(*r.job, planNote(r.room), "앱: " + t.title + "\n할 일: " + to + "\n사용자의 말: " + mine); if (!ok) return no(Failure::ExecFailed, said);
-        bool lost = false; const std::string answer = shown(said, kept, &lost); if (lost) return no(Failure::Unsupported, "가린 번호나 주소를 제자리에 되돌리지 못해서 하지 않았어.");
+        bool lost = false; const std::string answer = shown(said, kept, &lost); static const std::regex mark("(?:숫자|메일) ?[A-Z]{1,3}(?![A-Za-z])|[(](?:숫자|메일)[)]"); const bool writes = said.find("쓰기 ") != std::string::npos;
+        for (std::sregex_iterator i(said.begin(), said.end(), mark), end; i != end; ++i) { const size_t at = static_cast<size_t>(i->position()); lost = lost || !(at > 0 && said[at - 1] == '(' && at + i->length() < said.size() && said[at + i->length()] == ')'); }  // 꼴을 바꿔 적은 표시는 그 글자가 그대로 써진다
+        for (size_t i = 0; i < kept.size() && writes; ++i) { const std::string a = "숫자" + label(i) + ")", b = "메일" + label(i) + ")"; const auto has = [&](const std::string& x) { return x.find(a) != std::string::npos || x.find(b) != std::string::npos; }; lost = lost || (has(to) && !has(said)); if (r.room == Room::Calc && has(said) && several(kept[i], r.said)) return no(Failure::Unsupported, "수가 여럿 붙어 있어서 계산하지 않았어. 수 사이에 더하기 같은 기호를 넣어 말해 줘."); }  // 할 일에 있던 것을 빠뜨리고 썼다고 하지 않는다
+        if (lost) return no(Failure::Unsupported, "가린 번호나 주소를 제자리에 되돌리지 못해서 하지 않았어.");
         const Plan p = checked(r.room, planOf(r.room, answer, r.said), r.said); r.on = p.on; if (!p.why.empty()) return no(Failure::Unsupported, p.why);  // 창을 건드리기 전에 모두 본다
         if (r.room != Room::Files && r.job->calls() + std::count_if(p.steps.begin(), p.steps.end(), [](const Step& s) { return s.what == Step::Press; }) > kMaxCalls) return no(Failure::Unsupported, "눌러도 되는지 모두 물어볼 수 없어서 시작하지 않았어. 나눠서 시켜 줘.");
         r.job->show("앱을 앞으로 가져오는 중이야"); const Hand hand{*desk}; r.w = desk->open(t); if (!r.w.open) return no(Failure::ExecFailed, r.w.why.empty() ? "앱 창을 열지 못했어." : r.w.why);
