@@ -41,6 +41,34 @@ static int closeNew(const pc::Target& t, const std::set<unsigned long long>& bef
     return left;
 }
 
+// CI 전용(SUZUNE_PC_SOURCE=close): 이 시험 뒤에 새로 보이는 창을 모두 치운다. openWindows() 는 제목 없는 창을 빼므로 엣지의 첫 실행 화면이 닫히지 않고 남아,
+// 뒤에 여는 앱의 앞자리와 다음 시험(fm_clear_live_tests)의 바탕을 가렸다(#175). 닫기 요청에 남으면 이 시험이 켠 프로세스만 끝낸다.
+static std::set<HWND> shown() {
+    std::set<HWND> all;
+    EnumWindows([](HWND h, LPARAM p) -> BOOL { if (IsWindowVisible(h) && !cloaked(h) && !(GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) reinterpret_cast<std::set<HWND>*>(p)->insert(h); return TRUE; }, reinterpret_cast<LPARAM>(&all));
+    return all;
+}
+static void clearNew(const std::set<HWND>& before) {
+    if (env("SUZUNE_PC_SOURCE") != "close") return;
+    if (!env("SUZUNE_DIAG_NOFIX").empty()) { for (const auto& i : openWindows()) if (!before.count(reinterpret_cast<HWND>(i.w.handle))) PostMessageW(reinterpret_cast<HWND>(i.w.handle), WM_CLOSE, 0, 0); return; }  // [DIAG] 고치기 전과 같다
+    FILETIME mine{}, x{}; GetProcessTimes(GetCurrentProcess(), &mine, &x, &x, &x);
+    for (int round = 0; round < 10; ++round) {
+        int left = 0;
+        for (const HWND h : shown()) {
+            if (before.count(h)) continue;
+            ++left; PostMessageW(h, WM_CLOSE, 0, 0);
+            DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+            if (round < 4 || pid == GetCurrentProcessId()) continue;
+            const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid); FILETIME made{};
+            if (p && GetProcessTimes(p, &made, &x, &x, &x) && CompareFileTime(&made, &mine) > 0) TerminateProcess(p, 1);
+            if (p) CloseHandle(p);
+        }
+        if (!left) return;
+        Sleep(500);
+    }
+    std::printf("  [close] 경고: 시험이 연 창이 남음\n");
+}
+
 // 시험 창: 다른 창을 앞으로 가져오는 시험 전에 앞을 차지한다.
 static HWND blocker() {
     WNDCLASSW c{}; c.lpfnWndProc = DefWindowProcW; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"SuzunePcLiveBlocker";
@@ -188,8 +216,7 @@ static bool sourceCheck(bool closeNew, bool place = false) {
     if (l == INVALID_SOCKET || bind(l, reinterpret_cast<sockaddr*>(&a), sizeof(a)) || listen(l, 4) || getsockname(l, reinterpret_cast<sockaddr*>(&a), &len)) { std::printf("  [source] 시험 서버를 열지 못함\n"); return false; }
     const std::string path = "/suzune-source-test-" + std::to_string(GetCurrentProcessId()) + (place ? "?id=a&keyword=" + [] { std::string s; for (int i = 0; i < 60; ++i) s += "%EC%9A%B0"; return s; }() + "&sort=priceASC" : std::string());
     const std::string url = "http://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + path;
-    std::set<unsigned long long> before;
-    for (const auto& i : openWindows()) before.insert(i.w.handle);
+    const auto before = shown();
     files::FileExecutor fx(nullptr, {}, {});
     const bool opened = place ? fx.run(pc::Action::OpenUrl, {url, url, "", 0, 0}).fail == pc::Failure::None : openUrl(url);
     bool hit = false;
@@ -211,7 +238,7 @@ static bool sourceCheck(bool closeNew, bool place = false) {
     std::printf("  [source] %s 기본 브라우저로 열기: %s (열기 %s, 요청 %s)\n", place ? "긴 한글 주소를" : "출처 주소", opened && hit ? "통과" : "실패", opened ? "됨" : "안 됨", hit ? "받음" : "없음");
     if (closeNew) {  // CI 전용: 시험 전에 없던 창을 닫는다
         Sleep(2000);
-        for (const auto& i : openWindows()) if (!before.count(i.w.handle)) PostMessageW(reinterpret_cast<HWND>(i.w.handle), WM_CLOSE, 0, 0);
+        clearNew(before);
     }
     return opened && hit;
 }
@@ -219,6 +246,7 @@ static bool sourceCheck(bool closeNew, bool place = false) {
 struct Case { const char* kind; std::vector<std::string> names; };
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);  // [DIAG]
     if (argc > 1 && std::string(argv[1]) == "--test-window") return testWindow();
     if (argc > 1 && std::string(argv[1]) == "--test-window-stubborn") return testWindow(true);
     const bool list = argc > 1 && std::string(argv[1]) == "--list";
@@ -324,6 +352,7 @@ int main(int argc, char** argv) {
             bool busy = false;
             for (const auto& i : openWindows()) { before.insert(i.w.handle); busy = busy || belongs(i, t); }
             if (busy) { std::printf("  [%s] %s: 이미 열려 있어 건너뜀\n", c.kind, t.label.c_str()); continue; }
+            const auto seen = shown();
             const pc::Done d = exec.run(pc::Action::Launch, t);
             const bool launched = d.fail == pc::Failure::None;
             std::printf("  [%s] %s 실행: %s %s\n", c.kind, t.label.c_str(), launched ? "통과" : "실패", d.detail.c_str());
@@ -348,6 +377,7 @@ int main(int argc, char** argv) {
             }
             const int left = closeNew(t, before);
             if (left) std::printf("  [%s] 경고: 시험이 연 창 %d개가 닫히지 않음\n", c.kind, left);
+            clearNew(seen);
             tried = true;
             if (launched && focused) { done = true; break; }
             if (one) break;  // 개발 PC: 예고한 앱(종류마다 처음 시도한 하나)만 연다

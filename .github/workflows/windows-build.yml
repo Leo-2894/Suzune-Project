@@ -79,31 +79,26 @@ jobs:
             if (Test-Path $edge) { Remove-Item -Recurse -Force $edge -ErrorAction SilentlyContinue }
             if (Test-Path $keep) { robocopy $keep $edge /E /NFL /NDL /NJH /NJS /R:0 | Out-Null }
           }
-          function Measure-Phase([string]$name) {
+          function Run-Order([string]$name) {
             "[DIAG] ==== $name"
             & $diag state $name
             $stop = "$env:RUNNER_TEMP\stop-$name"; $out = "$env:RUNNER_TEMP\watch-$name.txt"
             $w = Start-Process -FilePath $diag -ArgumentList 'watch',$stop -RedirectStandardOutput $out -PassThru -NoNewWindow
-            ctest --test-dir build -R '^pcwin_live_tests$' -V | Select-String '^\s*\d+:|Passed|Failed'
-            "[DIAG] -- $name pcwin rc $LASTEXITCODE"
-            ctest --test-dir build -R '^fm_clear_live_tests$' -V | Select-String 'FAIL|Passed|Failed'
-            "[DIAG] -- $name fm_clear rc $LASTEXITCODE"
+            foreach ($t in 'bundle_live_tests','inapp_live_tests','clip_live_tests','pcwin_live_tests','fm_window_tests','fm_clear_live_tests') {
+              ctest --test-dir build -R "^$t$" -V | Select-String '^\d+: .*(DIAG|browser|electron|source|close|win32|uwp|FAIL)|Passed|\*\*\*Failed'
+            }
             New-Item $stop -ItemType File | Out-Null; $w.WaitForExit(5000) | Out-Null
-            Get-Content $out -Encoding utf8
+            "[DIAG] bring while leftovers stay"; & $diag nudge; & $diag bring
+            "[DIAG] watch log"; Get-Content $out -Encoding utf8 | Where-Object { $_ -notmatch 'bundle|suzune.exe' }
             Get-Process msedge,chrome,firefox,electron -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { "[DIAG] left $($_.Name) $($_.Count)" }
-            Reset-Browsers
           }
-          & $diag state 'start'
-          & $diag bring
-          Start-Sleep 210
-          & $diag nudge
-          Measure-Phase 'D-one-input-only'
-          ctest --test-dir build -R '^inapp_live_tests$' | Select-String 'Passed|Failed'
-          Start-Sleep 210
-          Measure-Phase 'W-inapp-then-wait'
-          Start-Sleep 210
-          Measure-Phase 'N-no-input'
-          Start-Sleep 210
-          ctest --test-dir build -R '^inapp_live_tests$' | Select-String 'Passed|Failed'
-          Measure-Phase 'I-inapp-then-now'
+          # 원래 차례 그대로: 먼저 고치기 전, 다음에 같은 컴퓨터에서 고친 시험
+          $env:SUZUNE_DIAG_NOFIX = '1'
+          Run-Order 'before-fix'
+          Reset-Browsers
+          $env:SUZUNE_DIAG_NOFIX = ''
+          Run-Order 'after-fix'
+          Reset-Browsers
+          $env:SUZUNE_DIAG_NOFIX = '1'
+          Run-Order 'before-fix-again'
           exit 0

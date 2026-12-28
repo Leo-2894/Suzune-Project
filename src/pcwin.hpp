@@ -501,11 +501,19 @@ inline bool ownFlash(HWND h) {  // 켜는 중이면 새 창을 찾아 적을 때
 struct Launching { Launching() { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); ++p.launching; } ~Launching() { Pulled& p = pulled(); std::lock_guard<std::mutex> lk(p.m); --p.launching; } };
 
 inline void pullFront(HWND h) {
+    const auto who = [](HWND w) { wchar_t c[64] = L"-"; if (w) GetClassNameW(w, c, 64); RECT r{}; if (w) GetWindowRect(w, &r); return utf8(c) + "[" + std::to_string(r.right - r.left) + "x" + std::to_string(r.bottom - r.top) + "]" + (w && IsHungAppWindow(w) ? "HUNG" : ""); };
     pulling(h);
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-    if (SetForegroundWindow(h)) return;  // 스즈네가 앞에 있지 않으면 Windows 가 막는다. 앞 창의 입력 스레드에 잠시 붙어 다시 시도한다
-    const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
-    if (fg && fg != mine && AttachThreadInput(mine, fg, TRUE)) { SetForegroundWindow(h); AttachThreadInput(mine, fg, FALSE); }
+    LASTINPUTINFO li{sizeof li, 0}; GetLastInputInfo(&li); const std::string was = who(GetForegroundWindow());
+    SetLastError(0); const BOOL one = SetForegroundWindow(h); const DWORD e1 = GetLastError(); BOOL att = FALSE, two = FALSE; DWORD e2 = 0;
+    if (!one) {
+        const DWORD fg = GetWindowThreadProcessId(GetForegroundWindow(), nullptr), mine = GetCurrentThreadId();
+        SetLastError(0);
+        if (fg && fg != mine && (att = AttachThreadInput(mine, fg, TRUE)) != FALSE) { two = SetForegroundWindow(h); AttachThreadInput(mine, fg, FALSE); }
+        e2 = GetLastError();
+    }
+    const std::string now = who(GetForegroundWindow()); Sleep(150);
+    std::printf("[DIAG] pull %s: input %lums, front %s, set %d(%lu), attach %d, set2 %d(%lu), front now %s, 150ms later %s\n", who(h).c_str(), GetTickCount() - li.dwTime, was.c_str(), one, e1, att, two, e2, now.c_str(), who(GetForegroundWindow()).c_str());
 }
 
 // 출처 주소를 기본 브라우저로 연다(/api/open, Issue #121 ④). 주소 검사(검색 결과로 받은 http(s) 주소만)는 부르는 쪽(openSource)이 한다.
