@@ -190,7 +190,7 @@ struct Task {
     Failure fail = Failure::None;
     std::string why;                 // 화면에 보일 이유·결과
     std::string say;                 // 성공을 캐릭터가 말할 문장(Done::say)
-    long long at = 0;                // 승인 대기를 시작한 시각(ms)
+    long long at = 0;                // 부탁받은 시각. 승인을 기다리면 기다리기 시작한 시각(ms)
     std::string input;               // 이 작업을 낳은 사용자 입력(창 읽기 뒤 그 부탁에 답한다)
     std::string material;            // 실행이 돌려준 화면·웹 자료. 돌려주는 사본에만 있고 작업 기록에는 없다
     std::vector<std::string> sources, queries;  // 웹 검색의 출처와 검색어(사본에만)
@@ -389,6 +389,7 @@ inline bool stopsPlay(const std::string& in) {  // "중지해 줘", "중지시�
     return std::regex_search(head, m, stop) && (m.position() < 3 || (head.compare(m.position() - 3, 3, "안") != 0 && head.compare(m.position() - 3, 3, "못") != 0));
 }
 inline bool hasActionWord(Action a, const std::string& in) {
+    if (a == Action::FileRename) if (const size_t p = in.find("이름"); p != std::string::npos) for (const char* k : {"바꿔", "변경"}) if (in.find(k, p) != std::string::npos) return true;  // "○○ 이름을 △△로 바꿔 줘"
     if ((a == Action::MediaPause || a == Action::MediaToggle) && stopsPlay(in)) for (const char* k : {"노래", "음악", "영상", "곡", "재생"}) if (in.find(k) != std::string::npos) return true;  // "다운로드 중지해 줘"는 재생 이야기가 아니다. 앱을 말한 때는 appOrigin 이 본다
     if (a == Action::Mute || a == Action::Unmute || a == Action::MediaPlay || a == Action::MediaPause || a == Action::MediaToggle) {
         const auto make = [](const std::string& what, const std::string& verb) { return std::regex(what + "(?:를|을|은|는|도|만)?" + kSoon + verb + kPlease); };
@@ -2208,6 +2209,19 @@ inline std::vector<NamedAt> namesBefore(Action a, const std::string& input, cons
     return out;
 }
 
+// 바로 앞에서 한 일의 대상을 가리킨 말을 그 이름으로 바꾼다(#175): "방금 그 창 내려 줘" → "계산기 창 내려 줘". 가리킨 말이 하나일 때만이고, 아니면 그대로 둔다
+// 바꾼 글을 전의 판정이 그대로 본다. 그래서 하지 말라는 말과 남의 일은 이름으로 말했을 때와 같다
+inline const std::regex& pointers(bool file) {
+    static const std::string when = "(?:방금|아까|금방|좀 ?전에|조금 ?전에)", made = "(?:연|켠|띄운|열었던|켰던|띄웠던|열어 ?준|켜 ?준|띄워 ?준|찾은|찾아 ?준)";
+    static const std::regex window("(^|[. ])(?:" + when + " ?(?:" + made + " ?)?(?:그 ?)?(?:창|거|것|앱|프로그램)|" + made + " ?(?:창|거|것|앱)|그 ?(?:창|앱|프로그램))(?=(?:을|를|은|는|도|만|좀|이랑|랑|하고|과|와)?(?:[ .!?,]|$))"),
+        doc("(^|[. ])(?:" + when + " ?(?:" + made + " ?)?(?:그 ?)?(?:거|것|파일)|" + made + " ?(?:거|것|파일)|그 ?파일|그거|그것)(?=(?:을|를|은|는|도|만|좀|이랑|랑|하고|과|와)?(?:[ .!?,]|$))");
+    return file ? doc : window;
+}
+inline std::string pointed(bool file, const std::string& input, const std::string& name) {
+    if (input.size() > 1000 || name.empty() || squash(input).find(squash(name)) != std::string::npos) return input;
+    const std::regex& re = pointers(file); if (std::distance(std::sregex_iterator(input.begin(), input.end(), re), std::sregex_iterator()) != 1) return input;
+    std::smatch m; std::regex_search(input, m, re); return m.prefix().str() + m[1].str() + name + (file ? "" : " 창") + m.suffix().str();
+}
 // 돌려 말한 소리와 재생의 부탁을 아는 말로 바꾼 글(soundsay::plain). 바꾼 말이 시킨 말일 때만 쓴다: "동생이 소리 안 나게 해 달래"는 그대로 두어 전처럼 묻는다
 inline std::string soundInput(Action a, const std::string& input) {
     if (!soundAction(a) && !playAction(a)) return input;
@@ -2613,7 +2627,8 @@ public:
         std::string words = given, input = raw;  // 다듬은 글로 판정하고, 기록에는 말한 그대로 남긴다
         input = soundInput(actionOf(name), raw);
         std::unique_lock<std::mutex> lk(mu_);
-        Task t; t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, actionRow(t.action).body != Body::None ? kMaxBodyBytes : t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
+        if (!external) point(actionOf(name), words, input, dot);
+        Task t; t.at = nowMs(); t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, actionRow(t.action).body != Body::None ? kMaxBodyBytes : t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         if (!dot && (t.action == Action::WindowMin || t.action == Action::WindowMax || t.action == Action::WindowRestore) && squash(t.words).empty() && meant(t.action, "지금창", squash(input))) t.words = "지금 창";  // "이 창 키워 줘"에 모델이 대상을 비웠다
         t.external = external; t.voice = voice; t.dot = dot; t.input = raw; t.words = rawBody(t.action, t.words, input); bool vague = false;
@@ -2789,7 +2804,7 @@ public:
     bool asked(Action a, std::string words, const std::string& raw, const std::string& earlier) {
         std::string input = raw;
         input = soundInput(a, raw);
-        std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; }
+        std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; point(a, words, input, true); }
         std::string doubt;
         if (perApp(*exec) && (!fitApp(*exec, a, words, input, doubt).empty() || !doubt.empty())) return true;
         const auto judge = [&](const std::string& w) { return dotOrigin(a, rawBody(a, w, input), input, earlier); };
@@ -2807,6 +2822,22 @@ private:
             for (const Target& t : f.items) if (const std::string why = blocked(t.path.rfind("http", 0) == 0 ? t.path : urlOf(words)); !why.empty()) return {Failure::Blocked, why, {}};
         return f;
     }
+    // "방금 그 창", "그거"를 바로 앞에서 된 일의 대상으로 읽는다. 그 앞의 일이 둘을 다뤘거나, 창이나 파일의 일이 아니거나, 모델이 다른 것을 골랐으면 그대로 둔다. 잠근 채로 부른다
+    void point(Action a, std::string& words, std::string& input, bool dot) const {
+        const auto any = [](Action x, std::initializer_list<Action> v) { return std::find(v.begin(), v.end(), x) != v.end(); };
+        const bool window = any(a, {Action::Focus, Action::WindowMin, Action::WindowMax, Action::WindowRestore, Action::WindowClose}), file = any(a, {Action::OpenFile, Action::FileMove, Action::FileCopy, Action::FileRename});
+        if ((!window && !file) || tasks_.empty()) return;
+        const Task& last = tasks_.back(); if (last.status != Status::Succeeded || last.external || last.gate || nowMs() - last.at > 600000) return;  // 10분이 지난 것은 "방금"이 아니다
+        const std::initializer_list<Action> opened = {Action::Launch, Action::Focus, Action::WindowMin, Action::WindowMax, Action::WindowRestore}, held = {Action::FindFile, Action::OpenFile, Action::FileMove, Action::FileRename};
+        if (!(window ? any(last.action, opened) : any(last.action, held)) || last.target.path.rfind("site:", 0) == 0) return;
+        if (tasks_.size() > 1) if (const Task& two = tasks_[tasks_.size() - 2]; two.input == last.input && (window ? any(two.action, opened) : any(two.action, held)) && squash(two.words) != squash(last.words)) return;  // 한 번에 둘을 열었다
+        const std::string path = any(last.action, {Action::FileMove, Action::FileRename}) ? last.target.to : last.target.path;
+        const std::string name = window ? trimmed(saidName(last.words)) : path.substr(path.find_last_of("\\/") + 1); if (name.empty() || (window && meantNow(name))) return;
+        const size_t gt = words.find('>'); const std::string head = trimmed(words.substr(0, gt)), rest = gt == std::string::npos || window ? std::string() : " " + words.substr(gt), stem = file && name.rfind('.') != std::string::npos ? name.substr(0, name.rfind('.')) : name;
+        if (!head.empty() && !meantNow(head) && !std::regex_search(head.substr(0, 200), pointers(file)) && squash(head) != squash(name) && squash(head) != squash(stem) && squash(head) != squash(name + "창") && squash(head) != squash(last.target.label)) return;
+        const std::string now = pointed(file, input, name); if (now != input) { words = name + rest; if (!dot && a != Action::WindowClose) input = now; }  // `.` 명령에서 앞 대화의 대상은 승인을 묻는다(SZ-08). 창 닫기도 이름만 찾아 주고 묻는다
+    }
+    static bool meantNow(const std::string& w) { const std::string s = squash(w); return s == "지금창" || s == "이창" || s == "현재창" || s == "앞창"; }
     static size_t choiceCap(Action a) { return a == Action::FindFile || a == Action::FindRecent || a == Action::RemindDelete || a == Action::DocRead ? kMaxFoundChoices : kMaxChoices; }
     static Task deny(Task& t, Status s, Failure f, const std::string& why) { t.status = s; t.fail = f; t.why = why; if (f == Failure::Blocked) t.say = why + " 그래서 열지 않았어."; return t; }
     static Task note(const Task& t, const std::string& why) { Task c = t; c.why = why; return c; }
