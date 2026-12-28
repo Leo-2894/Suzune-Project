@@ -270,17 +270,59 @@ struct FileExecutor : pc::Executor {
 
     // 사용자 글을 경로 후보로: 절대 경로, "문서\a.txt"처럼 허용 폴더 이름으로 시작하는 경로, 허용 폴더 이름 자체, 아니면 이름으로 찾기(정확히 같은 이름)
     // 그런 것이 없으면 폴더를 말로 가리킨 이름으로 본다: "문서 폴더의 a.txt" → 문서 안(하위 폴더 포함)의 a.txt, "문서 폴더" → 문서
-    std::vector<std::wstring> paths(const std::wstring& raw, bool dirs, bool files) const {
+    // sure 를 주면 파일은 꼭 같지 않은 이름으로도 찾는다(loose). 그렇게 찾은 것이 말한 그 파일인지 모르면 false 를 적는다
+    std::vector<std::wstring> paths(const std::wstring& raw, bool dirs, bool files, bool* sure = nullptr) const {
         std::vector<std::wstring> out = named(raw, dirs, files);
         if (!out.empty()) return out;
         const auto [folder, name] = inFolder(raw);
-        if (folder.empty()) return out;
+        if (folder.empty()) return files && sure ? loose(raw, {}, *sure) : out;
         const std::vector<std::wstring> bases = paths(folder, true, false);  // 앞말도 "문서 폴더의 여행"일 수 있다. 부를 때마다 글이 짧아진다
         if (name.empty()) return dirs ? bases : out;
         walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) {
             if (((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? dirs : files) && key(d.cFileName) == key(name) && within(p, bases)) out.push_back(p);
         });
-        return out;
+        return out.empty() && files && sure && !bases.empty() ? loose(name, bases, *sure) : out;
+    }
+    // 파일의 종류를 부르는 말
+    static const std::vector<const wchar_t*>* kindOf(const std::wstring& w) {
+        struct Kind { std::vector<const wchar_t*> names, exts; };
+        static const std::vector<Kind> kinds = {
+            {{L"파일"}, {}}, {{L"그림", L"이미지", L"사진", L"캡처", L"캡쳐", L"스크린샷"}, {L"png", L"jpg", L"jpeg", L"gif", L"bmp", L"webp"}}, {{L"영상", L"동영상", L"비디오"}, {L"mp4", L"mkv", L"avi", L"mov"}},
+            {{L"노래", L"음악", L"음원", L"녹음"}, {L"mp3", L"wav", L"m4a", L"flac"}}, {{L"엑셀", L"표"}, {L"xlsx", L"csv"}}, {{L"워드"}, {L"docx"}}, {{L"피피티", L"ppt", L"파워포인트"}, {L"pptx"}}, {{L"한글"}, {L"hwp", L"hwpx"}},
+            {{L"pdf", L"피디에프"}, {L"pdf"}}, {{L"메모", L"텍스트"}, {L"txt", L"md"}}, {{L"문서"}, {L"txt", L"md", L"pdf", L"docx", L"xlsx", L"pptx", L"hwp", L"hwpx"}}, {{L"압축", L"zip"}, {L"zip"}}};
+        for (const Kind& k : kinds) for (const wchar_t* n : k.names) if (w == n) return &k.exts;
+        return nullptr;
+    }
+    // 꼭 같은 이름이 없을 때: 확장자를 빼고 부른 이름, 끝에 종류를 붙인 이름("화분 사진"), 앞에 때나 "적어 둔"을 붙인 이름. 찾는 차례는 앞의 것부터고, 나온 것이 둘 이상이면 부른 쪽이 고르게 한다
+    // 앞의 모르는 말을 떼거나 낱말만 모두 든 이름으로 찾았으면 그 파일인지 모른다(sure = false: 하나여도 묻는다)
+    std::vector<std::wstring> loose(const std::wstring& raw, const std::vector<std::wstring>& bases, bool& sure) const {
+        static const std::set<std::wstring> lead = {L"지난주", L"지난주에", L"저번주", L"저번주에", L"이번주", L"이번주에", L"지난번", L"지난번에", L"저번에", L"지난달", L"지난달에", L"어제", L"그제", L"그저께", L"오늘", L"아까", L"방금", L"전에", L"예전에", L"최근에", L"며칠",
+            L"내가", L"내", L"그", L"적은", L"적어", L"쓴", L"써", L"만든", L"만들어", L"저장한", L"저장해", L"받은", L"받아", L"찍은", L"찍어", L"둔", L"뒀던", L"놓은", L"놨던", L"있는", L"있던"};
+        const auto bare = [](const std::wstring& s) { std::wstring o; for (const wchar_t c : key(s)) if (c != L' ' && c != L'_' && c != L'-') o += c; return o; };
+        const auto join = [](const std::vector<std::wstring>& v, size_t a, size_t b) { std::wstring s; for (size_t i = a; i < b; ++i) s += v[i]; return s; };
+        std::vector<std::wstring> w; { std::wstring x; for (const wchar_t c : key(trimW(raw)) + L" ") if (c == L' ') { if (!x.empty()) w.push_back(x); x.clear(); } else x += c; }
+        if (w.empty() || w.size() > 12 || raw.find_first_of(L"\\/:") != std::wstring::npos) return {};
+        struct One { std::wstring path, stem, whole, ext; }; std::vector<One> all;
+        walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) {
+            if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (!bases.empty() && !within(p, bases))) return;
+            const std::wstring n = d.cFileName, e = extOf(n); all.push_back({p, bare(e.empty() ? n : n.substr(0, n.size() - e.size() - 1)), bare(n), e});
+        });
+        std::vector<std::wstring> out; size_t end = w.size(); std::vector<const std::vector<const wchar_t*>*> kinds;
+        const auto fits = [&](const One& o) { return std::all_of(kinds.begin(), kinds.end(), [&](const auto* k) { return k->empty() || std::any_of(k->begin(), k->end(), [&](const wchar_t* e) { return o.ext == e; }); }); };
+        for (;; --end) {
+            for (size_t i = 0; i < end; ++i) {
+                const std::wstring n = bare(join(w, i, end)); if (n.size() < 2 && i) break;
+                if (i && !lead.count(w[i - 1]) && (w[i - 1].back() == L'의' || w[i - 1].back() == L'에' || w[i - 1].back() == L'서')) break;  // 모르는 곳을 말했다("docs의 b.txt"). 다른 곳의 것을 대신 찾지 않는다
+                for (const One& o : all) if (fits(o) && (o.stem == n || o.whole == n)) out.push_back(o.path);
+                if (!out.empty()) { sure = std::all_of(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(i), [&](const std::wstring& x) { return lead.count(x) > 0; }); return out; }
+            }
+            const auto* k = end > 1 ? kindOf(w[end - 1]) : nullptr; if (!k) break;
+            kinds.push_back(k);
+        }
+        std::vector<std::wstring> must; for (size_t i = 0; i < end; ++i) if (!lead.count(w[i])) must.push_back(bare(w[i]));
+        if (must.empty() || join(must, 0, must.size()).size() < 2) return {};
+        for (const One& o : all) if (fits(o) && std::all_of(must.begin(), must.end(), [&](const std::wstring& x) { return o.stem.find(x) != std::wstring::npos; })) out.push_back(o.path);
+        sure = out.empty(); return out;
     }
     static bool within(const std::wstring& p, const std::vector<std::wstring>& bases) { return std::any_of(bases.begin(), bases.end(), [&](const std::wstring& b) { return under(p, b); }); }
     // 말을 폴더와 그 안의 이름으로 나눈다. "폴더"라는 말이 없으면 허용 폴더의 이름 뒤에서만 나눈다("docs의 b.txt"는 나누지 않는다). 나눌 수 없으면 둘 다 빈 글
@@ -289,7 +331,7 @@ struct FileExecutor : pc::Executor {
         if (w.find_first_of(L"\\/:") != std::wstring::npos) return {};
         const auto rest = [](std::wstring s, bool must) -> std::wstring {  // 이음말을 뗀 뒤의 이름
             s = trimW(s);
-            for (const wchar_t* j : {L"안에 있는 ", L"속에 있는 ", L"에 있는 ", L"안에서 ", L"에서 ", L"안의 ", L"속의 ", L"의 ", L"에 ", L"안 "}) if (s.rfind(j, 0) == 0) return trimW(s.substr(wcslen(j)));
+            for (const wchar_t* j : {L"안에 있는 ", L"속에 있는 ", L"에 있는 ", L"안에서 ", L"안에 ", L"속에 ", L"에서 ", L"안의 ", L"속의 ", L"의 ", L"에 ", L"안 "}) if (s.rfind(j, 0) == 0) return trimW(s.substr(wcslen(j)));
             return must ? std::wstring() : s;
         };
         if (const size_t p = w.rfind(word); p != std::wstring::npos && p > 0) {  // 마지막 "폴더"에서 나눈다: "홈 폴더의 docs 폴더에 있는 b.txt"
@@ -297,6 +339,8 @@ struct FileExecutor : pc::Executor {
             if (tail.empty()) return {left, {}};
             if (const std::wstring name = rest(tail, tail[0] != L' '); !name.empty()) return {left, name};
         }
+        for (const wchar_t* in : {L" 안에 있는 ", L" 안에 ", L" 안의 ", L" 속에 있는 ", L" 속에 ", L" 밑에 있는 ", L" 밑에 "})  // "여행 안에 2026"
+            if (const size_t p = w.rfind(in); p != std::wstring::npos && p > 0) return {trimW(w.substr(0, p)), trimW(w.substr(p + wcslen(in)))};
         for (const Root& r : roots_)
             for (const std::wstring& n : r.names)
                 if (w.size() > n.size() && key(w.substr(0, n.size())) == key(n)) if (const std::wstring name = rest(w.substr(n.size()), w[n.size()] != L' '); !name.empty()) return {n, name};
@@ -405,6 +449,7 @@ struct FileExecutor : pc::Executor {
             const std::vector<std::wstring> bases = paths(folder, true, false); const std::wstring in = key(part);
             walk([&](const std::wstring& p, const WIN32_FIND_DATAW& d) { if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && key(d.cFileName).find(in) != std::wstring::npos && within(p, bases)) hits.push_back({p, d.ftLastWriteTime}); });
         }
+        if (hits.empty() && !k.empty()) { bool sure = true; for (const std::wstring& p : paths(name, false, true, &sure)) hits.push_back({p, spot(p).written}); }
         if (hits.empty()) return {Failure::NoTarget, k.empty() ? "허용 폴더에 파일이 없어." : "그 이름의 파일을 찾지 못했어.", {}};
         std::sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) { return CompareFileTime(&x.t, &y.t) > 0; });
         pc::Found f;
@@ -419,18 +464,19 @@ struct FileExecutor : pc::Executor {
         return f;
     }
 
-    pc::Found findOpen(bool folder, const std::wstring& w) const {
-        pc::Found f;
+    pc::Found findOpen(bool folder, std::wstring w) const {
+        for (size_t p; (p = w.find(L'>')) != std::wstring::npos;) w = trimW(w.substr(0, p)) + L" 안에 " + trimW(w.substr(p + 1));  // "여행 > 2026"
+        pc::Found f; bool sure = true;
         Where worst = Where::Missing;
         bool wrongExt = false;
-        for (const std::wstring& p : paths(w, folder, !folder)) {
+        for (const std::wstring& p : paths(w, folder, !folder, &sure)) {
             const Spot s = spot(p);
             if (s.where != Where::Inside && !(folder && s.where == Where::Root)) { if (s.where != Where::Missing) worst = s.where; continue; }
             if (((s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) != folder) continue;
             if (!folder && !allowedExt(s.path)) { wrongExt = true; continue; }
-            f.items.push_back(target(s.where == Where::Root ? roots_[s.root].names[0] : shown(s), s.path));
+            f.items.push_back(target(s.where == Where::Root ? roots_[s.root].names[0] : shown(s), s.path)); f.items.back().unsure = !sure;
         }
-        if (!f.items.empty()) return f;
+        if (!f.items.empty()) return few(f);
         if (worst != Where::Missing) return refuse(worst);
         if (wrongExt) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖).", {}};
         return refuse(Where::Missing, folder ? "그 폴더" : "그 파일");
@@ -467,10 +513,10 @@ struct FileExecutor : pc::Executor {
         if (gt == std::wstring::npos) return {Failure::NoTarget, a == Action::FileRename ? "새 이름을 같이 알려 줘. 예: a.txt > b.txt" : "어디로 옮길지 같이 알려 줘. 예: a.txt > 문서", {}};
         const std::wstring from = w.substr(0, gt), to = trimW(w.substr(gt + 1));
         if (a == Action::FileRename && !validName(to)) return {Failure::Unsupported, "Windows에서 쓸 수 없는 이름이야.", {}};
-        pc::Found f;
+        pc::Found f; bool sure = true;
         Where worst = Where::Missing;
         std::string why;
-        for (const std::wstring& p : paths(from, a != Action::FileCopy, true)) {
+        for (const std::wstring& p : paths(from, a != Action::FileCopy, true, &sure)) {
             const Spot s = spot(p);
             if (s.where != Where::Inside) { if (s.where != Where::Missing) worst = s.where; continue; }
             const bool dir = (s.attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -484,7 +530,8 @@ struct FileExecutor : pc::Executor {
                 if (d.where != Where::Inside && d.where != Where::Root) { if (d.where != Where::Missing) worst = d.where; continue; }
                 if (!(d.attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
                 if (dir && under(d.path, s.path)) { why = "폴더를 그 안으로 옮길 수 없어."; continue; }
-                const std::wstring dest = d.path + L"\\" + (a == Action::FileRename ? to : baseName(s.path));
+                const std::wstring name = to + (a == Action::FileRename && !dir && to.find(L'.') == std::wstring::npos && !extOf(s.path).empty() ? s.path.substr(s.path.rfind(L'.')) : std::wstring());  // 새 이름에 확장자를 말하지 않았으면 전의 것을 그대로 둔다
+                const std::wstring dest = d.path + L"\\" + (a == Action::FileRename ? name : baseName(s.path));
                 if (sameW(dest, s.path)) { why = "이미 그 자리에 있어."; continue; }
                 bool overwrite = false;
                 const DWORD da = GetFileAttributesW(dest.c_str());
@@ -495,14 +542,16 @@ struct FileExecutor : pc::Executor {
                     overwrite = true;  // 같은 이름 파일: 덮어쓰기 승인을 받는다
                 }
                 const std::wstring place = d.where == Where::Root ? roots_[d.root].names[0] : shown(d);
-                f.items.push_back(target(shown(s) + L" → " + (a == Action::FileRename ? to : place) + (overwrite ? L" (같은 이름 파일 덮어쓰기)" : L""), s.path, dest, overwrite));
+                f.items.push_back(target(shown(s) + L" → " + (a == Action::FileRename ? name : place) + (overwrite ? L" (같은 이름 파일 덮어쓰기)" : L""), s.path, dest, overwrite)); f.items.back().unsure = !sure;
             }
         }
-        if (!f.items.empty()) return f;
+        if (!f.items.empty()) return few(f);
         if (worst != Where::Missing) return refuse(worst);
         if (!why.empty()) return {Failure::Unsupported, why, {}};
         return refuse(Where::Missing);
     }
+    // 비슷한 이름이 승인 칸에 다 보이지 않을 만큼 많으면 고르게 하지 않고 이름을 더 묻는다
+    static pc::Found few(const pc::Found& f) { return f.items.size() > pc::kMaxChoices && f.items[0].unsure ? pc::Found{Failure::NoTarget, "비슷한 이름이 " + std::to_string(f.items.size()) + "개야. 이름을 더 말해 줘.", {}} : f; }
 
     // 글 저장: "폴더 > 파일 이름 > 적을 글"(#175). 폴더를 말하지 않았으면 문서 폴더, 이름은 "메모". 같은 이름이 있으면 번호를 붙인다. 적을 글은 Target::title 에 둔다
     pc::Found findWrite(const std::string& words) const {
