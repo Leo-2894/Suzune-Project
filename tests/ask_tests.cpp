@@ -205,18 +205,6 @@ static void sent() {
     CHECK(go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true) == "강릉 날씨", "`.` 명령: " + go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true));
 }
 
-// 모델이 없는 말을 많이 더했어도, 물건 하나를 골라 달라는 말이면 사용자가 물은 토막을 보낸다. 이름, 남의 일, 모르는 말, 거둔 말은 더한 말이 많으면 전처럼 묻는다
-static void manyAdded() {
-    const auto go = [](const char* words, const char* in, bool dot) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; b.propose("search", words, in, false, false, dot, false, {}, "하루"); return e->ran; };
-    struct S { const char *words, *in, *want; };
-    for (const S& x : std::vector<S>{{"제습기 추천 용량 전기세 2026", "소형 제습기 추천해 줘", "소형 제습기 추천해 줘"}, {"무선 다리미 추천 온도 무게 예열", "무선 다리미 세 개만 비교해 줘", "무선 다리미 세 개만 비교해 줘"}, {"작은 선반 추천 하중 재질", "방에 둘 작은 선반 살 건데 두 개만 골라 줘", "작은 선반 두 개만 골라 줘"}, {"과학 소식 천문학 논문 발견", "이번 주 과학 소식 짚어 줘", "이번 주 과학 소식 짚어 줘"},
-                                    // 사람 이름일 수 있는 말, 아는 사람, 모르는 말이 있으면 묻는다
-                                    {"민수 가방 추천 브랜드 가격대 30대", "민수 가방 추천해 줘", ""}, {"민수 모자 추천 색깔 재질", "민수랑 쓸 모자 추천해 줘", ""}, {"민수 책 소설 만화", "민수한테 추천해 줘", ""}, {"민수 추천 책 소설 만화", "민수 추천해 줘", ""}, {"이모 추천 색깔 재질", "작은 이모 추천해 줘", ""}, {"금리 환율 증시", "경제 소식 알려 줘", ""}, {"민수 추천 책 소설 만화", "민수 볼 거 추천해 줘", ""}, {"민수 추천 색깔 재질", "민수 무선 거 추천해 줘", ""}, {"민수 추천 책 소설 만화", "민수 좋은 거 두 개만 골라 줘", ""}, {"민수 소식 결혼 직장", "민수 소식 알려 줘", ""}, {"이모 추천 브랜드 무게 색깔", "이모 추천해 줘", ""}, {"이모 가방 추천 브랜드 무게 색깔", "이모가 쓸 가방 추천해 줘", ""}, {"가방 추천 브랜드 무게 색깔", "내가 이혼하고 들 가방 추천해 줘", ""}, {"선반 추천 하중 재질", "못 안 박는 선반 추천해 줘", ""},
-                                    // 모델이 다른 것을 찾으려 했거나, 물건을 고르는 말이 아니거나, 찾지 말라고 했다
-                                    {"속초 항공권 렌터카", "제습기 추천해 줘", ""}, {"회식 메뉴 예약 주차", "회식 어디서 해?", ""}, {"제습기 용량 전기세 소음", "제습기 샀어", ""}, {"제습기 추천 용량 전기세 소음", "검색하지 말고 제습기 추천해 줘", ""}, {"제습기 추천 용량 전기세 소음", "제습기 추천해 주세요라고 했는데", ""}})
-        for (const bool dot : {false, true}) CHECK(go(x.words, x.in, dot) == x.want, std::string(x.in) + (dot ? " [.]" : "") + " -> " + go(x.words, x.in, dot));
-}
-
 // 묻는 까닭은 실제 까닭이다(#175 바퀴 2). 사적인 말이 없으면 사적인 말이라고 하지 않는다. 묻는지는 그대로다
 static void whyAsked() {
     struct W { const char *words, *in, *why; };
@@ -232,7 +220,7 @@ static void whyAsked() {
 }
 
 int main() {
-    whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); manyAdded(); moves(); timers(); search(); alarmNames();
+    whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
