@@ -301,6 +301,46 @@ int main() {
         CHECK(has(say13("하이 튠 켜 줘", "launch", "하이 튠"), "찾지 못했어"));                                                                      // 앱 켜기는 그대로다
         { auto fake = std::make_shared<appdesk::Fake>(); CHECK(fake->load(st).empty()); pc::TaskBook b; b.use(appdesk::wrap(std::make_shared<Real>(menu), fake)); for (const char* in : {"소리샘 소리 꺼 줘", "쿵짝! 멈춰 줘"}) CHECK(b.propose(has(in, "멈춰") ? "media.pause" : "mute", "", in, true, false, dot).status == Status::Pending); SAME(fake->log(), ""); }
     }
+    // ---- 14. 돌려 말한 소리와 재생(#175 바퀴 1) ----
+    for (const bool dot : {false, true}) {
+        const auto go = [dot](Rig& r, const std::string& in, const std::string& a, const std::string& w) { dot ? r.dot(in, a, w) : r.chat(in, a, w); };
+        const auto want = [&](const std::string& in, const std::string& a, const std::string& w, const std::string& log) { Rig r(kHome); go(r, in, a, w); if (r.fake->log() != log) { std::printf("돌려 말한 소리%s %s [%s|%s] → %s / %s (기대 %s)\n", dot ? "." : "", in.c_str(), a.c_str(), w.c_str(), r.said().c_str(), r.fake->log().c_str(), log.c_str()); ++failures; } };
+        const auto still = [&](const std::string& in, const std::string& a, const std::string& w = {}) { Rig r(kHome); go(r, in, a, w); if (r.t.status == Status::Succeeded || !r.fake->log().empty()) { std::printf("돌려 말한 소리%s 묻지 않음: %s [%s|%s] → %s / %s\n", dot ? "." : "", in.c_str(), a.c_str(), w.c_str(), r.said().c_str(), r.fake->log().c_str()); ++failures; } };
+        // 이 PC를 가리키는 말은 앱의 이름이 아니다
+        for (const char* pc : {"노트북", "피시", "피씨", "이 컴퓨터", "내 노트북", "데스크탑"}) { want(std::string(pc) + " 소리 45로 해 줘", "volume.set", std::string(pc) + " > 45", "전체 볼륨 45"); want(std::string(pc) + " 볼륨 내려 줘", "volume.down", pc, "전체 볼륨 40"); want(std::string(pc) + " 음소거해 줘", "mute", pc, "전체 음소거"); }
+        if (!dot) still("디스코드 소리 45로 하지 말고 놔둬", "volume.set", "45");
+        // 지금의 절반
+        for (const char* in : {"소리 지금 절반으로 줄여 줘", "볼륨 반만 줄여 줘", "소리를 현재의 반쯤으로 낮춰 줘", "음량 절반 정도로 내려 줘"}) for (const char* a : {"volume.down", "volume.set"}) want(in, a, "", "전체 볼륨 25");
+        want("소리 반으로 줄여 줘", "volume.set", "50", "전체 볼륨 25"); want("크롬 소리 지금의 반으로 줄여 줘", "volume.down", "크롬", "소리 스피커 chrome.exe 볼륨 40"); want("볼륨 절반으로 맞춰 줘", "volume.set", "50", dot ? "" : "전체 볼륨 50");
+        for (const char* in : {"볼륨 절반으로 줄이지 마", "볼륨 반으로 안 줄여도 돼", "볼륨을 왜 반으로 줄이래", "동생이 볼륨 반으로 줄여 줬어", "나는 밤이면 볼륨 반으로 줄여", "주말이면 볼륨 반으로 줄여", "볼륨 반으로 줄이면 돼?", "엄마가 볼륨 지금의 절반으로 맞춰 달래", "저녁 여덟 시 반에 소리 줄여 줘", "크롬 소리는 반으로 줄이고 디스코드 소리는 키워 줘"}) { Rig r(kHome); go(r, in, "volume.set", "half"); if (!r.fake->log().empty()) { std::printf("절반 묻지 않음: %s → %s\n", in, r.fake->log().c_str()); ++failures; } }
+        // 조금: 모델이 지은 수를 쓰지 않는다. 사용자가 말한 수는 그대로다
+        want("소리 살짝만 올려 줘", "volume.up", "5", "전체 볼륨 60"); want("디스코드 소리 약간 줄여 줘", "volume.down", "디스코드 > Discord > 3", "소리 스피커 discord.exe 볼륨 40"); want("소리 조금만, 7만 올려 줘", "volume.up", "7", "전체 볼륨 57"); want("소리 조금 더 키워 줘", "volume.up", "", "전체 볼륨 60");
+        // 소리가 나지 않게
+        for (const char* in : {"크롬만 소리 안 나게 해 줘", "크롬 소리 안 들리게 해 줘", "크롬 소리 나지 않게 해 주세요", "크롬은 소리 전혀 안 나게 해 줄래"}) want(in, "mute", "크롬 > Google Chrome", "소리 스피커 chrome.exe 음소거");
+        want("소리 안 나게 해 줘", "mute", "", "전체 음소거"); want("소리 안 들리게", "mute", "", "전체 음소거");
+        for (const char* in : {"소리 안 나게 하지 마", "동생이 소리 안 나게 해 놨어", "엄마가 소리 안 나게 해 달래", "나는 밤엔 소리 안 나게 해", "소리가 안 나", "소리 안 나게 하는 법 알아?", "친구가 소리 안 나게 해 줬어", "소리 안 나게 살살 닫아 줘"}) still(in, "mute");
+        // 멈춤
+        for (const char* in : {"노래 잠깐 세워 줘", "틀어 놓은 영상 좀 세워 줄래", "듣던 거 세워 둬", "음악 일시 정지해 줘", "영상 일시 중지 부탁해"}) for (const char* a : {"media.pause", "media.toggle"}) want(in, a, "", "재생 chrome 멈춤");
+        for (const char* in : {"노래 들으면서 계획 세워 줘", "영상 세로로 세워 줘", "노래 세우지 마", "언니가 노래 세워 달래"}) still(in, "media.pause");
+        // 소리와 곡을 이름 없이 부른 말. 옆은 같은 낱말로 시키지 않은 말이다
+        for (const char* in : {"아 시끄러 좀 줄여 줘", "시끄러우니까 조금만 줄여 줄래", "시끄럽다. 얼른 낮춰 줘"}) want(in, "volume.down", "", "전체 볼륨 40");
+        for (const char* in : {"시끄러우니까 말수 좀 줄여 줘", "옆집이 시끄러워서 잠을 줄였어", "시끄러워 커튼 내려 줘", "시끄러우면 줄이래", "시끄러워 줄이지 마"}) still(in, "volume.down");
+        for (const char* in : {"다음 거 재생해 줘", "다음 걸로 넘겨 줘", "다음으로 좀 넘어가 줘", "이 음악 그만 듣고 다음 거", "지금 노래 말고 다음 걸로"}) want(in, "media.next", "", "재생 chrome 다음 곡");
+        for (const char* in : {"다음 거 뭐야", "동생이 다음 거 틀어 달래", "다음 거는 틀지 마", "다음 걸로 주문해 줘", "다음으로 미뤄 줘", "이 노래 말고 다음 거 뭐였지"}) still(in, "media.next");
+        // 물리친 값: 모델이 그것을 골랐어도 말에 맞는 값이 하나면 그 값으로 한다. 하나로 정해지지 않으면 전의 기준 그대로다
+        want("볼륨 70 말고 35로 해 줘", "volume.set", "35", "전체 볼륨 35"); want("볼륨 70 말고 35로 해 줘", "volume.set", "70", "전체 볼륨 35"); want("볼륨 70이 아니라 35로 해 줘", "volume.set", "70", "전체 볼륨 35"); want("볼륨 5 말고 25로 해 줘", "volume.set", "25", "전체 볼륨 25"); want("볼륨 5 말고 25로 해 줘", "volume.set", "5", "전체 볼륨 25");
+        want("크롬 말고 디스코드 소리 줄여 줘", "volume.down", "디스코드", "소리 스피커 discord.exe 볼륨 40"); want("크롬 말고 디스코드 소리 줄여 줘", "volume.down", "크롬", "소리 스피커 discord.exe 볼륨 40"); want("크롬 말고 스포티파이 멈춰 줘", "media.pause", "크롬", "재생 spotify.exe 멈춤");  // 모델이 물리친 앱을 골랐으면 말한 앱으로 고친다
+        want("볼륨 70으로 하지 말고 35로 해 줘", "volume.set", "35", "전체 볼륨 35"); want("볼륨 70으로 하지 말고 35로 해 줘", "volume.set", "70", "전체 볼륨 35"); if (!dot) still("볼륨 70으로 하지 말고 놔둬", "volume.set", "70");
+        for (const char* in : {"동생 자니까 소리 줄여 줘", "소리 좀 줄여 줬으면 좋겠어", "소리 줄여 주면 안돼?", "소리 줄이고 다음 곡 틀어 줘", "아까보다 소리 더 줄여 주세요", "소리 줄이자"}) want(in, "volume.down", "", "전체 볼륨 40");
+        // 원래대로: 앱이 마지막으로 바꾸기 전으로. 그사이 바뀌었거나 바꾼 적이 없으면 그대로 둔다
+        still("소리 원래대로 해 줘", "volume.set", "back");
+        for (const char* a : {"volume.set", "unmute", "volume.up"}) { Rig r(kHome); go(r, "볼륨 15로 해 줘", "volume.set", "15"); go(r, "소리 원래대로 해 줘", a, ""); SAME(r.left(), ""); }
+        { Rig r(kHome); go(r, "소리 꺼 줘", "mute", ""); go(r, "볼륨 다시 아까처럼 돌려 줘", "unmute", ""); SAME(r.left(), ""); }
+        { Rig r(kHome); go(r, "크롬 소리 줄여 줘", "volume.down", "크롬"); go(r, "크롬 소리 원래대로 돌려 줘", "volume.up", "크롬"); SAME(r.left(), ""); go(r, "크롬 소리 꺼 줘", "mute", "크롬"); go(r, "크롬 소리 원래대로 해 줘", "unmute", "크롬"); SAME(r.left(), ""); }
+        { Rig r(kHome); go(r, "볼륨 15로 해 줘", "volume.set", "15"); r.fake->master = 80; go(r, "소리 원래대로 해 줘", "volume.set", "back"); CHECK(r.t.status == Status::Failed && has(r.said(), "그사이")); SAME(r.left(), "전체 볼륨 50→80"); }
+        for (const char* in : {"소리 원래대로 하지 마", "소리가 원래대로 안 돌아와", "언니가 소리 원래대로 해 달래", "소리 원래대로 해 놨어"}) { Rig r(kHome); go(r, "볼륨 15로 해 줘", "volume.set", "15"); go(r, in, "volume.set", "back"); SAME(r.left(), "전체 볼륨 50→15"); }
+    }
+    { std::string in; while (in.size() < 3900) in += "소리 안 나게 원래대로 반으로 "; for (const char* a : {"mute", "volume.set", "media.pause"}) { Rig r(kHome); r.chat(in, a, ""); SAME(r.fake->log(), ""); } }
     // ---- 11. 앱을 다루는 실행기가 없으면 전과 같다 ----
     { pc::TaskBook b; auto dev = std::make_shared<sysctl::Devices>(); b.use(std::make_shared<sysctl::SysExecutor>(nullptr, dev)); CHECK(has(b.propose("mute", "", "크롬 소리 꺼 줘", false).why, "앱 하나의 소리만 바꾸는 건 아직 못 해")); CHECK(b.propose("media.pause", "", "멈춰", false).status == Status::Rejected); }
 

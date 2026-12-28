@@ -257,7 +257,7 @@ inline Plan parsePlan(const std::string& text) {
         if (action == "alert.list" || action == "alert.front") { p.steps.push_back({action, ""}); continue; }  // 알림 온 앱(#159). 대상은 앱이 채운다
         if (a == pc::Action::Unknown) return fail("the action is not in the list");
         if (words.empty() && !pc::actionRow(a).targetless) return fail("`" + action + "` needs a target");
-        if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
+        if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && (a != pc::Action::VolumeSet || soundsay::shown(pc::appWords(a, words).value).empty()) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
         if (a == pc::Action::RemindAdd && !alarms::parseWhen(alarms::splitSpec(words).when).ok) return fail("`" + action + "` has a wrong `when`");
         if (a == pc::Action::WindowPair && std::count(words.begin(), words.end(), '>') != 1) return fail("`" + action + "` needs `left window > right window`");
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다
@@ -292,7 +292,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
     for (const pc::ActionRow& r : pc::actionTable()) {
         if (r.action == pc::Action::Unknown) continue;
         s += std::string("- ") + r.code + " : " + r.name;
-        if (r.action == pc::Action::VolumeSet) s += " (target: number 0-100, or `app > original name > number` for one app, e.g. `디스코드 > Discord > 40`)";
+        if (r.action == pc::Action::VolumeSet) s += " (target: number 0-100, or `app > original name > number` for one app, e.g. `디스코드 > Discord > 40`. Instead of a number, `half` = half of the current volume, `back` = the volume before this app last changed it)";
         else if (r.action == pc::Action::BrightnessSet) s += " (target: number 0-100)";
         else if (r.action == pc::Action::VolumeUp || r.action == pc::Action::VolumeDown) s += " (target: `app > original name` for one app, or empty for the whole PC; add `> number` only if the user said by how much)";
         else if (r.action == pc::Action::Mute || r.action == pc::Action::Unmute) s += " (target: `app > original name` for one app, or empty for the whole PC)";
