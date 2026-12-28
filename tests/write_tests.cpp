@@ -43,16 +43,24 @@ int main() {
     // 바로 하는 말끝 모두에 "…라고" 꼴로, 시킨 말이 아닌 종류를 짝지어 본다(ask_tests 의 everyEnd 와 같다)
     for (const pc::FirmEnd& e : pc::firmEnds()) {
         const std::string end = e.end; if (end.empty() || end == "라" || end.rfind("부탁", 0) == 0) continue;
-        const std::string front = "목록5에 두부 사기라고 ", tail = "적어 " + end;
+        for (const std::string front : {"목록5에 두부 사기라고 ", "목록5에 '두부 사기'라고 ", "목록5에 두부 사기 이렇게 ", "목록5에 두부 사기라는 말을 "}) {
+        const std::string tail = "적어 " + end;
         const auto now = [&](const std::string& in) { const char* words = " > 목록5 > 두부 사기"; const bool one = pc::originOf(pc::Action::FileWrite, words, in) == pc::Origin::User, dot = pc::dotOrigin(pc::Action::FileWrite, words, in) == pc::Origin::User; if (one != dot) std::printf("  타자 %d, 점 %d: %s\n", one, dot, in.c_str()); return one || dot; };
         CHECK(now(front + tail)); CHECK(e.asks || !now(front + tail + "?"));  // "적어 주겠어?"는 전부터 묻는다(asksAbout)
         for (const char* no : {"안 ", "못 "}) CHECK(!now(front + no + tail));
-        for (const char* k : {"왜 ", "누가 ", "언제 ", "민수한테 ", "선배에게 ", "나중에 ", "이따가 ", "동생이 ", "우리 엄마는 ", "내가 ", "나는 매주 "}) { CHECK(!now(k + front + tail)); CHECK(!now(front + k + tail)); }
+        for (const char* k : {"왜 ", "누가 ", "언제 ", "민수한테 ", "선배에게 ", "나중에 ", "이따가 ", "동생이 ", "우리 엄마는 ", "내가 ", "나는 매주 ", "시숙은 "}) { CHECK(!now(k + front + tail)); CHECK(!now(front + k + tail)); }
+        }
     }
     // 적을 말이 "…라고"로 끝나도 그 앞의 사람과 때를 본다
     for (const char* in : {"두부 사기라고 목록4에 적어 놔", "목록4에 두부 사기라고 적어 둬", "우유 사야 한다고 목록4에 적어 놔"}) for (const char* who : {"", "누나가 ", "우리 형이 ", "나는 매일 ", "내가 ", "나중에 ", "왜 "}) {
         const std::string all = std::string(who) + in, words = std::string(" > 목록4 > ") + (std::string(in).find("우유") == 0 ? "우유 사야 한다" : "두부 사기"); CHECK(go(words.c_str(), all.c_str()).status == (*who ? Status::Pending : Status::Succeeded));
     }
+    // 적을 글을 어떻게 말했든, 적을 글과 적을 곳을 뺀 앞말에 모르는 말이 있으면 묻는다. 누구인지를 적어 두지 않는다
+    for (const char* in : {"'두부 사기'라고 목록6에 적어 놔", "목록6에 \"두부 사기\" 적어 둬", "목록6에 이렇게 적어 놔: 두부 사기", "목록6에 이렇게 적어 놔\n두부 사기", "두부 사기라는 말을 목록6에 적어 놔", "두부 사기라는 글 목록6에 남겨 놔", "목록6에 두부 사기 적어 놔", "두부 사기 이거 목록6에 적어 줘"}) for (const char* who : {"", "스즈네 ", "하루야 ", "그럼 이제 ", "누나가 부탁했어 ", "장 볼 거 많으니까 ", "누나가 ", "시숙은 ", "정우 ", "윗집 아저씨께서 ", "반장 되면 ", "나는 자기 전에 ", "심심할 때 ", "예전에 "}) for (const bool dot : {false, true}) {
+        const std::string all = std::string(who) + in, k = who; const bool now = k.empty() || k == "스즈네 " || k == "하루야 " || k == "그럼 이제 " || k == "누나가 부탁했어 " || k == "장 볼 거 많으니까 "; if (now && !dot && all.find(':') != std::string::npos) continue;  // 쌍점 뒤에 불러 준 것은 `.` 없이 말하면 전부터 묻는다
+        const auto a = pc::Action::FileWrite; const char* words = " > 목록6 > 두부 사기"; const bool got = (dot ? pc::dotOrigin(a, words, all) : pc::originOf(a, words, all)) == pc::Origin::User; if (got != now) { std::printf("  %s점 %d: %s\n", dot ? "" : "타자, ", got, all.c_str()); ++failures; }
+    }
+    for (const auto& [in, now] : std::vector<std::pair<std::string, bool>>{{"여행 폴더 만들고 거기에 목록6으로 두부 사기 적어", true}, {"목록5에 우유 적고 목록6에 두부 사기 적어", true}, {"시숙은 여행 폴더 만들고 목록6에 두부 사기 적어", false}, {"정우 목록5에 우유 적고 목록6에 두부 사기 적어", false}}) if ((pc::dotOrigin(pc::Action::FileWrite, " > 목록6 > 두부 사기", in) == pc::Origin::User) != now) { std::printf("  이어 시킴, 바랄 것 %d: %s\n", now, in.c_str()); ++failures; }
     // 남의 일, 지난 일, 물리친 이름과 글은 묻고, 시킨 것은 바로 적는다(#175)
     CHECK(go(" > 할일1 > 두부", "엄마가 할일1에 두부 적어 놔").status == Status::Pending);
     CHECK(go(" > 할일2 > 두부", "할일2에 두부 적어 놨어").status == Status::Pending);
