@@ -90,6 +90,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::FileNew: return {or_(one, "그 폴더") + "에 " + (two.empty() ? "새 텍스트 파일을" : eul(kind(two, "파일"))) + " ", "만들었어", "못 만들었어", "만들까?", "만드는"};
         case Action::FileWrite: return {"글을 파일에 ", "적었어", "적지 못했어", "적을까?", "적는"};
         case Action::FileAppend: return {kind(one, "파일") + " 끝에 글을 ", "더했어", "더하지 못했어", "더할까?", "더하는"};
+        case Action::AppDo: return {(one.empty() ? "그 앱" : one) + " 안에서 그 일을 ", "했어", "못 했어", "할까?", "하는"};
         case Action::FileZip: return {eul(or_(one, "그 파일")) + " ", "압축했어", "압축하지 못했어", "압축할까?", "압축하는"};
         case Action::FileUnzip: return {(one.empty() ? "그 압축 파일" : one) + "의 압축을 ", "풀었어", "못 풀었어", "풀까?", "푸는"};
         case Action::SysTime: return {"시각을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
@@ -162,6 +163,7 @@ inline std::string detail(const Task& t) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
         case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::ClipSet: return t.why;  // 무엇을 넣었는지
+        case Action::AppDo: return t.why;    // 한 걸음과 계산기의 답
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::WindowList: return t.material;  // 앱 이름
         case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
@@ -179,6 +181,7 @@ inline std::string windowName(const pc::Target& t) {
 inline Task redacted(Task t) {
     if (pc::shownOnly(t.action)) t.material.clear();  // 곡 제목과 문서의 요약·답은 밖에서 온 글이다
     if (pc::docAction(t.action)) t.words.clear();
+    if (t.action == Action::AppDo) { t.words.clear(); t.why.clear(); t.target.label = t.target.title; t.target.to.clear(); }  // 쓴 글과 단추 이름은 남기지 않는다
     if ((t.action == Action::YoutubePlay || t.action == Action::YoutubeNext) && t.status == Status::Succeeded) t.why.clear();  // 영상 제목·채널도 밖에서 온 글이다
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
     if (t.name == "알림 온 앱 앞으로 가져오기") t.target.label.clear();  // 본 앱의 이름은 /debug 에 남기지 않는다(Issue #159)
@@ -266,6 +269,14 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 창 나란히 놓기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ウィンドウは並べなかったよ。"},
     {"두 창을 나란히 놓지 못했어.", "[normal]二つのウィンドウを並べられなかったよ。"},
     {"그런데 두 창을 나란히 놓지 못했어.", "[normal]でも、二つのウィンドウを並べられなかったよ。"},
+    {"그 앱 안에서 그 일을 했어.", "[normal]そのアプリの中でやっておいたよ。"},
+    {"그 앱 안에서 그 일을 할까?", "[normal]そのアプリの中でやろうか？"},
+    {"이어서 그 앱 안에서 그 일을 할까?", "[normal]続けて、そのアプリの中でやろうか？"},
+    {"앱 안에서 일을 하는 건 할 수 있어.", "[normal]アプリの中で作業するのはできるよ。"},
+    {"앱 안에서 하기는 하지 않았어.", "[normal]アプリの中では何もしなかったよ。"},
+    {"승인 시간이 지나서 앱 안에서 하기는 하지 않았어.", "[normal]返事の時間が過ぎたから、アプリの中では何もしなかったよ。"},
+    {"그 앱 안에서 그 일을 못 했어.", "[normal]そのアプリの中ではできなかったよ。"},
+    {"그런데 그 앱 안에서 그 일을 못 했어.", "[normal]でも、そのアプリの中ではできなかったよ。"},
     // 켜진 앱 알려 주기(#175)
     {"켜진 앱을 확인했어.", "[normal]開いているアプリを確認したよ。"},
     {"켜진 앱을 확인할까?", "[normal]開いているアプリを確認しようか？"},
