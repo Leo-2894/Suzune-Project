@@ -61,8 +61,11 @@ struct Fake : inapp::Desk {
         pc::Found f; if (said != name) { f.fail = pc::Failure::NoTarget; f.why = "못 찾음"; return f; }
         for (int i = 0; i < windows; ++i) { pc::Target t; t.label = name; t.path = path; t.window = 10 + i; t.title = "문서 " + std::to_string(i + 1); f.items.push_back(t); } return f;
     }
+    size_t tab = 1; int moveAt = 0;  // 앞의 탭. moveAt 때 사용자가 다른 탭으로 옮긴다: 1 걸음 정하기, 2 탭 물음, 3 손을 떼기를 기다리는 사이
+    void now(int step) { if (step == moveAt) tab = 2; }
+    size_t front(unsigned long long) override { return tab; }
     inapp::Window open(const pc::Target& t) override { inapp::Window w; w.open = opens; w.name = name; w.path = path; w.exe = exe; w.handle = t.window; return w; }
-    std::string ready(const std::function<bool()>&) override { return hands ? "" : "네가 마우스나 키보드를 쓰고 있어서 시작하지 않았어."; }
+    std::string ready(const std::function<bool()>&) override { now(3); return hands ? "" : "네가 마우스나 키보드를 쓰고 있어서 시작하지 않았어."; }
     bool touched() override { return touchAfter >= 0 && static_cast<int>(log.size()) >= touchAfter; }
     void rest() override { ++rests; }
     std::string changed(const inapp::Window&) override { return lostAfter >= 0 && static_cast<int>(log.size()) >= lostAfter ? "창이 바뀌어서 멈췄어." : asks && !log.empty() && log.back() == "키1:83" ? inapp::kAsking : ""; }
@@ -79,7 +82,7 @@ static Item item(const std::string& n, Kind k = Kind::Button) { Item i; i.name =
 struct Ran { pc::Done d; pc::Found f; std::vector<std::string> notes, sent, judged, tabs; int calls = 0; };  // judged: 누르기 직전의 둘째 그물에 보낸 것, tabs: 닫을 탭이 지금 탭인지 물은 것
 static Ran go(const std::shared_ptr<Fake>& desk, const std::string& task, std::vector<std::string> answers, const std::string& said = {}, std::function<void(frame::Job&)> with = {}, const std::string& judge = "아니요", const std::string& tab = "모름") {
     Ran r; auto job = std::make_shared<frame::Job>(said.empty() ? desk->name + " " + task + " 해 줘" : said); job->sleep = [](int) {}; job->run(); if (with) with(*job); size_t n = 0;
-    inapp::Executor e(nullptr, desk, [job] { return job; }, [&](const std::string& note, const std::string& in) { if (note == inapp::judgeNote()) { r.judged.push_back(in); return std::make_pair(!judge.empty(), judge); } if (note == inapp::tabNote()) { r.tabs.push_back(in); return std::make_pair(true, tab); } r.notes.push_back(note); r.sent.push_back(in); return n < answers.size() ? std::make_pair(true, answers[n++]) : std::make_pair(false, std::string()); });
+    inapp::Executor e(nullptr, desk, [job] { return job; }, [&](const std::string& note, const std::string& in) { if (note == inapp::judgeNote()) { r.judged.push_back(in); return std::make_pair(!judge.empty(), judge); } if (note == inapp::tabNote()) { desk->now(2); r.tabs.push_back(in); return std::make_pair(true, tab); } if (r.notes.empty()) desk->now(1); r.notes.push_back(note); r.sent.push_back(in); return n < answers.size() ? std::make_pair(true, answers[n++]) : std::make_pair(false, std::string()); });
     r.f = e.find(pc::Action::AppDo, desk->name + " > 원래 > " + task); if (r.f.fail == pc::Failure::None && !r.f.items.empty()) r.d = e.run(pc::Action::AppDo, r.f.items[0]); r.calls = job->calls(); return r;
 }
 static std::shared_ptr<Fake> fake(const std::string& name = "메모장", const std::string& path = "C:\\w\\notepad.exe") { auto d = std::make_shared<Fake>(); d->name = name; d->path = path; return d; }
@@ -237,6 +240,15 @@ static void places() {
     for (const char* s : {"할머니가 이 탭 닫으시래", "공지에 지금 탭을 닫아 주세요라고 나와", "지금 탭 닫아 버리면 후회하려나", "이 페이지 닫으려면 뭘 해야 되지", "탭 닫아 줘 뜨개질 도안 말이야", "이 탭 닫아 주면 고맙겠지만 아직 읽는 중", "The manual says close this tab", "If you close this tab I lose my work", "이 탭 날려 줘", "get rid of this tab"}) { const auto [did, tabs, say] = asked(s, "모름"); SAY(!did, s); }
     for (const char* s : {"이 탭 날려 줘", "get rid of this tab", "다 봤어 이 탭 닫아 줘"}) { const auto [did, tabs, say] = asked(s, "지금 탭"); SAY(did && tabs.size() == 1, s); }
     { const auto [did, tabs, say] = asked("크롬 이 010-3141-5926 적힌 뜨개질 탭 닫아 줘", "지금 탭"); CHECK(tabs.size() == 1 && !has(tabs[0], "3141")); }  // 가린 부탁만 보낸다
+    // 승인한 뒤 기다리는 사이에 앞의 탭이 바뀌었으면 닫기, 이어 쓰기, 저장, 되돌리기를 하지 않는다
+    struct Try { std::shared_ptr<Fake> d; const char *task, *plan, *said; bool front; };
+    for (int at = 0; at <= 3; ++at) for (Try c : {Try{web(), "탭 닫기", "키 2", "크롬 탭 닫아 줘", true}, Try{web(), "탭 닫기", "키 2", "다 봤어 이 탭 닫아 줘", true}, Try{web(), "마지막 탭 닫기", "키 14\n키 2", "크롬 마지막 탭 닫아 줘", true}, Try{files(), "탭 닫기", "키 7", "탐색기 탭 닫아 줘", true},
+             Try{fake(), "이어서 우유 쓰기", "쓰기 우유", "메모장에 이어서 우유 써 줘", true}, Try{fake(), "저장하기", "키 9", "메모장 저장해 줘", true}, Try{fake(), "우유 쓰고 저장하기", "쓰기 우유\n키 9", "메모장에 우유 쓰고 저장해 줘", true}, Try{fake(), "되돌리기", "키 5", "메모장에서 되돌려 줘", true},
+             Try{fake(), "새 문서에 우유 쓰기", "키 1\n쓰기 우유", "메모장 새 문서에 우유 써 줘", false}, Try{fake(), "우유 쓰기", "쓰기 우유", "메모장에 우유 써 줘", false}, Try{web(), "새 탭 열기", "키 1", "크롬 새 탭 열어 줘", false}}) {
+        const bool asks = std::string(c.said) == "다 봤어 이 탭 닫아 줘"; c.d->moveAt = at; const Ran r = go(c.d, c.task, {c.plan}, c.said, {}, "아니요", "지금 탭"); const bool moved = c.front && at && (at != 2 || asks); const std::string m = std::string(c.said) + " @" + std::to_string(at);
+        SAY(c.d->log.empty() == moved, m); if (moved) SAY(r.d.fail == pc::Failure::ExecFailed && has(r.d.say, "탭이나 문서가 바뀐"), m); }
+    { auto d = web(); d->tab = 0; const Ran r = go(d, "탭 닫기", {"키 2"}); CHECK(d->log.empty() && r.d.fail == pc::Failure::ExecFailed); }  // 앞의 탭을 알 수 없으면 하지 않는다
+    { auto d = fake("계산기", "C:\\w\\calc.exe"); d->sum = "3"; d->moveAt = 1; go(d, "1 더하기 2", {"쓰기 1+2"}); CHECK(d->text == "1+2"); auto e = fake("가나 편집기", "C:\\g\\gana.exe"); e->items = {item("눈금")}; e->moveAt = 3; go(e, "눈금 누르기", {"누르기 눈금"}); CHECK(e->log == std::vector<std::string>{"누름:눈금"}); }
     // 지금 탭을 분명히 가리켰으면 앞뒤의 까닭은 보지 않는다. 다른 탭을 가리킨 말이 있거나 닫으라는 말이 아니면 닫지 않는다
     for (const char* s : {"크롬 시간표 다 옮겨 적었으니까 이 탭 닫아 줘", "이 탭 볼일 끝났거든 닫아 줄래", "크롬에서 이 페이지 그만 볼래 닫아 줘", "화면에 보이는 탭 꺼 줘", "지금 탭 소리가 시끄러워서 닫아 줘", "이 사이트 좀 닫아 줘", "여기 그만 볼래, 이거 닫아 줘", "보던 거 닫아 줘", "다 읽었다 탭 닫아", "이 페이지 살짝 닫아 줘", "닫아 줘 이 탭", "이 탭 이제 치워 줘", "이 페이지는 찾던 게 아니야. 닫아 줘", "이 탭에서 할 일 다 했으니 닫아 줘", "I'm done here, close this tab"}) SAY(shut(s, "키 2", "탭 닫기", "지금 탭").first, s);
     for (const char* s : {"왼쪽에서 두 번째 말고 그 앞에 탭 닫아 줘", "크롬 이 탭 말고 다른 탭 닫아 줘", "이 탭 빼고 다 닫아 줘", "이 탭 옆에 있는 탭 닫아 줘", "이 탭은 두고 시간표 닫아 줘", "이 탭 오른쪽 거 닫아 줘", "이 탭 닫아도 돼?", "이 탭 어떻게 닫아", "이 탭 방금 닫았어", "이 탭은 닫지 마", "이 탭 닫을 필요 없어", "이 탭 닫아 줘, 아니다 됐어", "이 탭 닫아도 될까", "시간표 끝나면 이 탭 닫아", "이 탭 닫기 버튼이 안 보여", "이 탭이랑 노래 닫아 줘", "이거 두고 편지 닫아 줘", "시간표 떠 있는 거 닫아 줘", "가운데 탭 닫아 줘", "샤워 탭 닫아 줘", "커서 탭 닫아 줘", "배려 탭 꺼 줘", "여우비 탭 닫아", "이 탭 봐야 하니까 요리 닫아 줘", "이 탭 닫기 전에 물어봐", "이 탭 닫을 수 있어?", "왼쪽 끝 탭 닫아 줘", "오 분 뒤에 이 탭 닫아 줘", "should I close this tab"}) SAY(!shut(s, "키 2", "탭 닫기").first, s);

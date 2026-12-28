@@ -28,15 +28,15 @@ enum : unsigned { kCtrl = 1, kShift = 2, kAlt = 4 };
 struct Keys { unsigned mods; unsigned short vk; };
 // must: 부탁에 이 말 가운데 하나가 있어야 한다(빈칸으로 나눔). quiet: 눌러도 바뀌는 것이 없을 수 있어 확인하지 못해도 다음 걸음을 한다
 struct Row { const char* name; Keys keys; const char* must = ""; bool quiet = false; };
-constexpr const char* kSave = "저장하기";
+constexpr const char *kSave = "저장하기", *kUndo = "되돌리기";
 constexpr const char *kNew = "새 문서 열기", *kEnd = "맨 끝으로 가기", *kFind = "찾기 칸 열기", *kSum = "계산하기", *kFresh = "새로 시작하기", *kPlain = "표준 계산기로 바꾸기", *kScience = "공학용으로 바꾸기", *kShut = "맨 앞에 보이는 탭 닫기";
 inline const std::vector<Row>& rowsOf(Room r) {
-    static const std::vector<Row> note = {{kNew, {kCtrl, 'N'}}, {kEnd, {kCtrl, VK_END}, "", true}, {kFind, {kCtrl, 'F'}}, {"다음 찾기", {0, VK_F3}}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"글자 크게 보기", {kCtrl, VK_OEM_PLUS}}, {"글자 작게 보기", {kCtrl, VK_OEM_MINUS}}, {"글자 원래 크기로 보기", {kCtrl, '0'}, "", true}, {kSave, {kCtrl, 'S'}, "저장 세이브 save"}},
-        word = {{kEnd, {kCtrl, VK_END}, "", true}, {"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {kSave, {kCtrl, 'S'}, "저장 세이브 save"}},
+    static const std::vector<Row> note = {{kNew, {kCtrl, 'N'}}, {kEnd, {kCtrl, VK_END}, "", true}, {kFind, {kCtrl, 'F'}}, {"다음 찾기", {0, VK_F3}}, {kUndo, {kCtrl, 'Z'}, "되돌 취소 undo"}, {"글자 크게 보기", {kCtrl, VK_OEM_PLUS}}, {"글자 작게 보기", {kCtrl, VK_OEM_MINUS}}, {"글자 원래 크기로 보기", {kCtrl, '0'}, "", true}, {kSave, {kCtrl, 'S'}, "저장 세이브 save"}},
+        word = {{kEnd, {kCtrl, VK_END}, "", true}, {kUndo, {kCtrl, 'Z'}, "되돌 취소 undo"}, {kSave, {kCtrl, 'S'}, "저장 세이브 save"}},
         calc = {{kSum, {0, VK_RETURN}}, {kFresh, {0, VK_ESCAPE}, "", true}, {kPlain, {kAlt, '1'}, "", true}, {kScience, {kAlt, '2'}, "", true}, {"프로그래머용으로 바꾸기", {kAlt, '4'}, "", true}},
         files = {{"뒤로 가기", {kAlt, VK_LEFT}}, {"앞으로 가기", {kAlt, VK_RIGHT}}, {"위 폴더로 가기", {kAlt, VK_UP}}, {"새 탭 열기", {kCtrl, 'T'}}, {"새로 고치기", {0, VK_F5}, "", true}, {kFind, {kCtrl, 'F'}}, {kShut, {kCtrl, 'W'}, "닫 close 종료 없애 치워 치우 클로즈 shut"}},
         web = {{"새 탭 열기", {kCtrl, 'T'}}, {kShut, {kCtrl, 'W'}, "닫 꺼 끄 close 종료 없애 치워 치우 클로즈 shut"}, {"닫은 탭 다시 열기", {kCtrl | kShift, 'T'}}, {"다음 탭으로 가기", {kCtrl, VK_TAB}}, {"이전 탭으로 가기", {kCtrl | kShift, VK_TAB}}, {"첫째 탭으로 가기", {kCtrl, '1'}, "", true}, {"둘째 탭으로 가기", {kCtrl, '2'}, "", true}, {"셋째 탭으로 가기", {kCtrl, '3'}, "", true}, {"넷째 탭으로 가기", {kCtrl, '4'}, "", true}, {"다섯째 탭으로 가기", {kCtrl, '5'}, "", true}, {"여섯째 탭으로 가기", {kCtrl, '6'}, "", true}, {"일곱째 탭으로 가기", {kCtrl, '7'}, "", true}, {"여덟째 탭으로 가기", {kCtrl, '8'}, "", true}, {"마지막 탭으로 가기", {kCtrl, '9'}, "", true}},
-        paint = {{"되돌리기", {kCtrl, 'Z'}, "되돌 취소 undo"}, {"다시 하기", {kCtrl, 'Y'}, "다시 redo"}, {"크게 보기", {kCtrl, VK_PRIOR}}, {"작게 보기", {kCtrl, VK_NEXT}}}, none;
+        paint = {{kUndo, {kCtrl, 'Z'}, "되돌 취소 undo"}, {"다시 하기", {kCtrl, 'Y'}, "다시 redo"}, {"크게 보기", {kCtrl, VK_PRIOR}}, {"작게 보기", {kCtrl, VK_NEXT}}}, none;
     switch (r) { case Room::Note: return note; case Room::Word: return word; case Room::Calc: return calc; case Room::Files: return files; case Room::Web: return web; case Room::Paint: return paint; default: return none; }
 }
 // 어느 표를 쓰는가. path 는 실행 파일 경로나 package:앱ID
@@ -309,6 +309,7 @@ enum class Pressed { No, Yes, Unsure };  // Unsure: 눌렀지만 앱이 답하�
 struct Desk {
     virtual ~Desk() = default;
     virtual Found find(const std::string& said, const std::string& real) = 0;  // 앱의 창들. 없으면 켤 앱(window 0). label 앱 이름, title 창 제목, path 실행 파일
+    virtual size_t front(unsigned long long window) = 0;                       // 그 창의 제목을 바꾼 수. 앞의 탭이나 문서가 바뀌었는지 견주기만 한다(제목은 밖으로 내지 않는다). 모르면 0
     virtual Window open(const Target& t) = 0;                                  // 앞으로 가져오거나 켠다
     virtual std::string ready(const std::function<bool()>& over) = 0;          // 손을 뗄 때까지 기다리고, 그때부터 손을 본다. 안 되면 까닭
     virtual bool touched() = 0;                                                // 그 뒤로 사용자가 마우스나 키보드를 만졌는가
@@ -323,6 +324,10 @@ struct Desk {
     virtual std::string state(const Window& w) = 0;                            // 바뀌었는지 견줄 값. 글로 내지 않는다. 읽지 못하면 빈 글
     virtual std::string answer(const Window& w) = 0;                           // 계산기의 답
 };
+// 승인한 때 앞에 있던 탭이나 문서에 하는 일인가: 탭 닫기, 저장, 되돌리기, 이어 쓰기. 새 문서부터 여는 것은 아니다
+inline bool onFront(Room r, const Plan& p) {
+    for (const Step& s : p.steps) { if (isRow(r, s, kNew)) return false; if (isRow(r, s, kShut) || isRow(r, s, kSave) || isRow(r, s, kUndo) || (s.what == Step::Write && p.on)) return true; } return false;
+}
 using Ask = std::function<std::pair<bool, std::string>(const std::string& note, const std::string& input)>;
 inline std::vector<std::string> pieces(const std::string& text, size_t n = 8) {  // 글자를 자르지 않고 몇 글자씩. 줄바꿈은 따로
     std::vector<std::string> out(1); size_t k = 0;
@@ -425,6 +430,7 @@ private:
         const std::unique_lock<std::mutex> one(busy_, std::try_to_lock); if (!one) return no(Failure::ExecFailed, "앱 안에서 하던 일이 아직 안 끝났어. 끝나면 다시 말해 줘.");
         Run r; r.job = work(); r.job->more(2 * 60 * 1000LL); r.task = t.to; r.said = r.job->ask + "\n" + t.to; r.room = roomOf(t.title, t.path);
         if (const std::string why = refuseApp(appKind(t.title, t.path)); !why.empty()) return no(Failure::NoPermission, why);
+        const size_t was = t.window ? desk->front(t.window) : 0;  // 승인한 때의 앞 탭. 모델과 사용자의 손을 기다리는 사이에 바뀔 수 있다
         std::vector<std::string> kept; r.job->show("어떻게 할지 정하는 중이야"); const From how = r.room == Room::Calc ? From::Sum : From::Ask; const std::string to = hide(t.to, &kept, how), mine = hide(r.job->ask, &kept, how); const auto [ok, said] = model(*r.job, planNote(r.room), "앱: " + t.title + "\n할 일: " + to + "\n사용자의 말: " + mine); if (!ok) return no(Failure::ExecFailed, said);
         bool lost = false; const std::string answer = shown(said, kept, &lost); static const std::regex mark("(?:숫자|메일) ?[A-Z]{1,3}(?![A-Za-z])|[(](?:숫자|메일)[)]"); const bool writes = said.find("쓰기 ") != std::string::npos;
         const auto bare = [&](const std::string& s) { std::vector<std::string> v; for (std::sregex_iterator i(s.begin(), s.end(), mark), end; i != end; ++i) { const size_t at = static_cast<size_t>(i->position()), to_ = at + static_cast<size_t>(i->length()); if (!(at > 0 && s[at - 1] == '(' && to_ < s.size() && s[to_] == ')')) v.push_back(i->str()); } return v; };
@@ -439,6 +445,7 @@ private:
         if (r.room != Room::Web && appKind("", r.w.exe) == AppKind::Browser) return no(Failure::NoPermission, refuseApp(AppKind::Page));  // 설치한 웹 앱은 시작 메뉴의 이름만 다르다
         if (const std::string why = allowed(r.w); !why.empty()) return no(Failure::NoPermission, why);
         if (const std::string busy = desk->ready([&] { return !r.job->over().empty(); }); !busy.empty()) return no(Failure::ExecFailed, r.job->over().empty() ? busy : r.job->over());
+        if (t.window && onFront(r.room, p) && (!was || desk->front(t.window) != was)) return no(Failure::ExecFailed, "승인한 뒤에 앞에 보이는 탭이나 문서가 바뀐 것 같아서 하지 않았어. 그 탭을 앞에 두고 다시 말해 줘.");
         std::string why;
         for (size_t i = 0; i < p.steps.size() && why.empty(); ++i) {
             if (r.did.size() >= kMaxSteps) { why = "다섯 걸음을 다 써서 멈췄어."; break; }  // 새 문서를 여는 걸음이 더해질 수 있다

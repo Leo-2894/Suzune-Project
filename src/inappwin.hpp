@@ -93,6 +93,7 @@ public:
         if (out.items.empty()) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
         return out;
     }
+    size_t front(unsigned long long window) override { const std::string s = titleOf(reinterpret_cast<HWND>(window)); return s.empty() ? 0 : std::hash<std::string>{}(s); }
     Window open(const pc::Target& t) override {
         s_ = std::make_unique<Session>(); Window w; ComPtr<IUIAutomation2> two;
         if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&two))) || !two) { w.why = "앱 안을 볼 수 없어서 시작하지 않았어."; return w; }
