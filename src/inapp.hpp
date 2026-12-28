@@ -248,15 +248,17 @@ inline bool ordered(const std::string& must, const std::string& said) {
     static const std::regex no("^(?:은|는|을|를|도|까지|할|하실)*(?:하|해)?(?:지(?:는|도|를|ㄴ)?(?:마|말|않|안)|진(?:마|말|않|안)|면안|말고|말아|안해|안하|안할|됐(?!으|는)|되었|필요|빼|없이|금지|싫|생략|놔둬)"),
         save("^(?:은|는|도|까지|을|를|만|좀|꼭|같이|바로|버튼|단추|키|한번|먼저|다시|부터|이|이나)*(?:$|[.,!~)]|해|하고|하기|하자|하세|하셔|하십|하시|하소|혀|ㄱㄱ|고고|잊지|까먹지|할래|할게|하라(?!고|는)|하렴|하도록|한다음|한뒤|한후|할수있(?:어|니|을까|나|겠)|되게|되도록|부탁|필요해|눌러|누르|시켜|바람|바랍|please|it|the|this|and|as|file|now)|^(?:하는것)?까지"),
         not_save("^(?:은|는|도|까지|을|를|만|좀|꼭|버튼|단추|키|이)*(?:할것(?:없|은아|이아)|필요(?:는|가)?(?:없|하지)|(?:안|못)(?:해|하|할|눌|누)|(?:해|하시|하|누르|눌러|시켜|시키)(?:주|줄|두|둘|놓|놔|버리)?(?:지|진|질|기(?:는|도)?(?:싫|말|전|귀)|고싶지|려(?:다|고했)|려던|면안|면(?:큰|곤)|ㄹ|을?필요|ㄹ필요|야하(?:나|니|냐|는지)|야돼(?:\\?|나)|도되고안|도되는데안|놨|놓은|뒀|둔|논|서는안)|기전)");
+    // 저장하지 말라고 분명히 말했으면 그 앞에 시킨 저장은 거둔 것이다. 나중에 한 말을 따른다
+    static const std::regex never("^(?:은|는|도|까지|을|를|만|좀|버튼|단추|키)*(?:(?:하|누르|시키)(?:지(?:는|도|를)?|진)(?:마|말)|말(?:고|아|자)|(?:하지않아도|안해도|안눌러도)(?:돼|되|된|괜|좋)|(?:할)?필요(?:는|가)?없|빼(?:줘|고|자|라)|(?:됐어|취소|관둬|그만둬)(?![?]))"), stop("(?:don'?t|donot|never|without)$");
     std::istringstream lines(said); bool any = false;
     const auto spoken = [](std::string s) {  // 쓸 글에 든 "저장해 주세요"는 시킨 말이 아니다: 따옴표 뒤에 "라고, 쓰, 적"이 오면 그 안을 뺀다
         for (const auto& [open, close] : {std::pair<const char*, const char*>{"\"", "\""}, {"“", "”"}, {"‘", "’"}, {"'", "'"}}) for (size_t at = 0; (at = s.find(open, at)) != std::string::npos;) {
             const size_t in = at + std::string(open).size(), end = s.find(close, in); if (end == std::string::npos) break; size_t k = end + std::string(close).size(); const size_t from = k; while (k < s.size() && s[k] == ' ') ++k; if (s.compare(k, 3, "이") == 0) k += 3;
             if (std::any_of(std::begin(kWritten), std::end(kWritten), [&](const char* w) { return s.compare(k, 3, w) == 0; })) s.replace(at, from - at, " "); else at = in; }
         return s; };
-    for (std::string line; std::getline(lines, line);) { const std::string sq = pc::squash(fold(spoken(line))); bool heard = false, told = false; std::istringstream in(must);
+    for (std::string line; std::getline(lines, line);) { const std::string sq = pc::squash(fold(spoken(line))); bool heard = false, told = false; size_t last = 0; std::istringstream in(must);
         for (std::string w; in >> w;) for (size_t at = 0; (at = sq.find(w, at)) != std::string::npos; at += w.size()) { heard = true; const std::string after = sq.substr(at + w.size(), 60), before = sq.substr(at > 12 ? at - 12 : 0, (std::min)(at, static_cast<size_t>(12)));
-            if (w == "저장" || w == "세이브" || w == "save") told = told || (std::regex_search(after, save) && !std::regex_search(after, not_save) && !std::regex_search(before, std::regex("(?:don'?t|donot|not|never|without|no|type|write)$|(?:안|못)$"))); else told = told || !std::regex_search(after, no); }
+            if (w == "저장" || w == "세이브" || w == "save") { const bool yes = (std::regex_search(after, save) && !std::regex_search(after, not_save) && !std::regex_search(before, std::regex("(?:don'?t|donot|not|never|without|no|type|write)$|(?:안|못)$"))), off = !yes && (std::regex_search(after, never) || std::regex_search(before, stop)); if ((yes || off) && at >= last) { told = yes; last = at; } } else told = told || !std::regex_search(after, no); }
         if (heard && !told) return false; any = any || told; }
     return any;
 }

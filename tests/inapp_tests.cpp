@@ -165,6 +165,9 @@ static void writing() {
     { auto d = fake(); go(d, "C:\\notes 쓰기", {"쓰기 C:\\notes"}); CHECK(d->text == "C:\\notes"); }  // 사용자가 말한 역빗금은 줄바꿈이 아니다
     { auto d = fake("가나 한글", "C:\\h\\hwp.exe"); d->text = "글"; const Ran r = go(d, "우유 쓰기", {"쓰기 우유"}); CHECK(d->text == "글" && has(r.d.say, "빈 문서가 아니라서")); }
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}); CHECK(unsaved(*d, r)); }  // 저장은 시켰을 때만
+    // 시켰다가 거둔 저장은 하지 않는다. 나중에 한 말을 따른다
+    for (const char* s : {"우유 쓰고 저장해 줘 아니다 저장은 하지 마", "우유 써서 저장해. 음 저장하지 말고 그냥 둬", "우유 쓰고 저장 눌러 줘, 아 저장 안 해도 돼", "우유 쓰고 저장까지 해 줘 아니 저장은 됐어", "write 우유 and save it, no wait, don't save", "우유 쓰고 save 해 줘 아니 저장은 빼 줘"}) { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(unsaved(*d, r), s); }
+    for (const char* s : {"우유 써 줘 저장하지 말고, 아니다 저장해 줘", "우유 쓰고 저장해 줘 저장 안 하면 날아가", "우유 쓰고 꼭 저장해 줘, 지난번엔 저장이 안 됐더라", "write 우유 and save it, don't forget"}) { auto d = fake(); go(d, "우유 쓰기", {"쓰기 우유\n키 9"}, std::string("메모장에 ") + s); SAY(!d->log.empty() && d->log.back() == "키1:83", s); }
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"키 9"}); CHECK(d->log.empty() && r.d.fail == pc::Failure::Unsupported && has(r.d.say, "저장하지 않았어")); }  // 저장을 빼면 남는 일이 없다
     { auto d = fake(); const Ran r = go(d, "우유 쓰기", {"쓰기 우유\n키 5\n키 9"}); CHECK(d->log.empty() && has(r.d.say, "되돌리기")); }  // 시키지 않은 다른 걸음은 통째로 거절한다
     { auto d = fake(); const Ran r = go(d, "우유 쓰고 저장하기", {"쓰기 우유\n키 9"}); CHECK(d->log.back() == "키1:83" && !has(r.d.say, "하지 않았어")); }
