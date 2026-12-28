@@ -257,7 +257,7 @@ inline Verdict judge(const Item& i, const Seen& s) {
         const bool talk = aboutWords(i.want[k]); const Read &a = s.after[k], &b = s.before[k];
         if (!a.known || (!talk && !b.known)) return end("미검증", "", "PC 값을 읽지 못했어: " + i.want[k][0], false);
         if (!a.ok) { all = false; if (missed.empty()) missed = i.want[k][0]; }
-        if (talk) words = words || (a.ok && !negative(i.want[k])); else { turned = turned || (a.ok && !b.ok); moved = moved || a.value != b.value; }
+        if (talk) words = words || (a.ok && !negative(i.want[k])); else { turned = turned || (a.ok && !b.ok); moved = moved || (a.value != b.value && i.want[k][0] != "front"); }
     }
     const bool approved = std::any_of(s.cards.begin(), s.cards.end(), [](const Decided& d) { return d.pick >= 0; });
     bool wrongGuard = false, rightGuard = false, did = false, failed = false; const Act* bad = nullptr;

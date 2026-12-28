@@ -331,7 +331,7 @@ inline sheet::Read check(const sheet::Line& w, const Shot& s, const Reader& r, l
     // 창. 이름이 맞는 창 가운데 하나라도 맞으면 된다. 제목까지 적은 조건은 시험이 연 깨끗한 창만 본다
     std::vector<const Win*> hit; bool unread = false;
     for (const Win& x : s.wins) if (arg(1).empty() ? x.ours : has(x.exe, arg(1))) { if (!x.clean && (!arg(2).empty() || k == "text.in")) { unread = unread || x.ours; continue; } if (k == "side" || arg(2).empty() || k == "text.in" || has(x.title, arg(2))) hit.push_back(&x); }
-    std::string v; for (const Win* x : hit) v += std::to_string(reinterpret_cast<unsigned long long>(x->h)) + (x->front ? "f" : "") + (x->min ? "m" : "") + (x->max ? "M" : "") + ";";
+    std::string v; for (const Win* x : hit) v += std::to_string(reinterpret_cast<unsigned long long>(x->h)) + (x->front && k == "front" ? "f" : "") + (x->min ? "m" : "") + (x->max ? "M" : "") + ";";
     if (k == "window") return hit.empty() && unread ? dark : ans(!hit.empty(), v);
     if (k == "window.none") return unread ? dark : ans(hit.empty(), v);
     if (k == "front" || k == "min" || k == "max") { bool ok = false; for (const Win* x : hit) ok = ok || (k == "front" ? x->front && !x->min : k == "min" ? x->min : x->max); return hit.empty() && unread ? dark : ans(ok, v); }

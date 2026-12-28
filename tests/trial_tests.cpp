@@ -150,6 +150,10 @@ static void extraActs() {
 }
 // 앱이 멈춘 뒤 15초를 더 보고, 맞으면 3초 뒤 한 번 더 읽는다(댓글 8116793029)
 static void watching15() {
+    {   // 앞의 창이 바뀐 것만으로는 바뀐 것이 아니다. 창이 새로 뜨거나 크기가 바뀐 것은 바뀐 것이다
+        const sheet::Item f = item(R"("say":["말"],"want":[["front","가"]])"); Seen s = seen("못 찾았어.", false, false); s.before[0].value = "1f;"; s.after[0].value = "1;"; CHECK(sheet::judge(f, s).result == "못 한다고 함");
+        const sheet::Item m = item(R"("say":["말"],"want":[["min","가"]])"); s.before[0].value = "1;"; s.after[0].value = "1M;"; CHECK(sheet::judge(m, s).result == "틀리게 함");
+    }
     stops::Watch w(true, 150000); CHECK(!w.done(2000, false, true) && !w.done(4900, false, true) && w.done(5000, false, true));       // 맞은 채로 3초
     stops::Watch f(true, 150000); CHECK(!f.done(2000, false, true) && !f.done(4000, false, false) && !f.done(6000, false, true) && !f.done(8000, false, true) && f.done(9000, false, true));  // 풀렸다가 다시 맞으면 처음부터
     stops::Watch n(true, 150000); CHECK(!n.done(2000, false, false) && !n.done(16999, false, false) && n.done(17000, false, false));   // 맞지 않으면 15초
