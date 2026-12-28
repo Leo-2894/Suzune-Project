@@ -168,19 +168,8 @@ static void bareWho() {
           {"file.move", "악보.pdf > 사진", "엄마 악보.pdf 사진으로 옮겨 줘", true}, {"file.move", "악보.pdf > 사진", "이제 안 쓰니까 악보.pdf 파일 사진 폴더로 얼른 옮겨 놔", true}, {"window.close", "메모장", "메모장 창 닫아 둬", true}, {"file.mkdir", "사진 > 연주", "사진 폴더 안에 연주 폴더 만들어 놔", true}}, false);
 }
 
-// 물건이나 분야 하나를 고르는 말에서는 줄여 말한 때, 값의 위아래, 쪽, 나라, 덧붙인 말을 흔한 말로 본다. 자기 이야기에 쓴 같은 말은 전처럼 묻는다
-static void commonWords() {
-    const auto go = [](const char* words, const char* in, bool dot) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; b.propose("search", words, in, false, false, dot, false, {}, "하루"); return e->ran; };
-    struct S { const char *words, *in, *want; };
-    for (const S& x : std::vector<S>{{"물통 추천 목요일", "목욜에 쓸 물통 추천해 줘", "목욜에 쓸 물통 추천해 줘"}, {"우산 추천 삼만원 이하", "삼십만 원 아래 우산 추천해 줘", "삼십만 원 아래 우산 추천해 줘"}, {"탁상 시계 추천 2만원 이하", "2만원 아래로 시계 골라 줘", "2만원 아래로 시계 골라 줘"}, {"우리나라 문화 소식 전시 공연", "우리나라 문화 쪽 소식 알려 줘", "우리나라 문화 쪽 소식 알려 줘"}, {"우산 추천 비교 튼튼함 무게", "튼튼한 우산 추천해 주세요 비교도 같이요", "튼튼한 우산 추천해 주세요"},
-                                    {"우리 쪽 사람들 모임", "우리 쪽 사람들 언제 와?", ""}, {"층간 소음 신고", "우리 집 아래층 소음 언제 끝나?", ""}, {"친정 날씨", "친정 쪽에 비 와?", ""}, {"속초 사람 모임", "속초에 같이 가는 사람 누구야?", ""}, {"약속 토요일", "토욜 약속 몇 시야?", ""}, {"회식 다음 주", "담주 회식 어디야?", ""}, {"월급 300만원 이하", "월급 300만원 아래야?", ""},
-                                    {"민수 가방 5만원 이하 추천", "민수 5만원 아래 가방 추천해 줘", ""}, {"민수 여행 추천", "민수랑 같이 볼 영화 추천해 줘", ""}, {"민수 가방 추천", "민수 가방 추천해 주세요 비교도 같이요", ""}, {"우산 추천 비교", "우산 추천해 주세요라고 했는데", ""}, {"우산 추천 비교", "우산 추천해 주세요라고 했는데 비교도 같이요", ""}})
-        for (const bool dot : {false, true}) CHECK(go(x.words, x.in, dot) == x.want, std::string(x.in) + (dot ? " [.]" : "") + " -> " + go(x.words, x.in, dot));
-}
-
 // `.` 명령도 하지 말라는 말은 켜기와 소리까지 바로 하지 않는다
 static void dotNo() {
-    commonWords();
     rows({{"volume.set", "30", "볼륨 30으로 안 올려 줘", false}, {"open.folder", "문서", "문서 폴더 열지 마", false}, {"media.pause", "", "노래 못 멈춰 줘", false}, {"volume.set", "30", "볼륨 30으로 올려 줘", true}, {"open.folder", "문서", "문서 폴더 열어", true}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮긴 뒤에 계산기 켜 줘", true}}, true);
 }
 

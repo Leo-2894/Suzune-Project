@@ -2523,7 +2523,6 @@ inline bool knownWord(const std::string& w, const std::vector<std::string>& keys
 }
 inline bool knownPiece(const std::string& text, const std::vector<std::string>& keys) { const std::vector<std::string> all = wordsOf(spaced(text)); return std::all_of(all.begin(), all.end(), [&](const std::string& w) { return knownWord(w, keys); }); }
 inline std::string withoutMe(const std::string& part);
-inline bool oneThing(const std::string& text, const std::vector<std::string>& keys);
 constexpr const char* kMust[] = {"해", "하", "돼", "되", "될", "할"};
 // 이어 말할 때의 앞말 끝("가는데", "아파서", "보러", "때문에")인가. "찾아서 알려 줘"는 시킨 말이다
 inline bool joinsOn(const std::string& w, const std::string& next = {}) {
@@ -2605,9 +2604,7 @@ inline std::vector<Asked> askedIn(const std::string& words, const std::string& i
     static const std::regex job("(?:알려|말해|찾아|알아봐|알아봐서|비교해|견줘|골라|추천해|짚어|소개해|설명해|가르쳐|뽑아|꼽아|조사해|확인해|살펴봐|훑어|보여)(?:줘|주|줄|봐|$)|궁금(?:해|한데|하다)|알고싶(?:어|다|은데)|추천(?:좀|부탁|$)"), ends("(?:야|냐|니|나|까|지|요|어|와|가|대|돼|데)$");
     static const std::regex muse("(?:(?:였|했|었|았)지|더라|(?:좋을|할|갈|볼|살|먹을|탈|입을|쓸)까)(?:요)?$"), order("검색|찾아봐|찾아줘|찾아주|알아봐|search");  // muse: 떠올리거나 함께 고민하는 말
     std::vector<Asked> out;
-    static const std::regex also("(?: 그리고)? (?:비교|후기|가격|장단점|이유|출처|링크)도 (?:같이|함께)(?:요| 해 줘| 해 주세요| 부탁해| 부탁해요)?[.!~]*$");  // 부탁 뒤에 덧붙인 말
-    for (const std::string& whole : sentences(input)) {
-        const std::string cut = whole.size() > 600 ? whole : std::regex_replace(whole, also, ""), one = cut != whole && oneThing(cut, keys) ? cut : whole;
+    for (const std::string& one : sentences(input)) {
         std::string s = squash(one).substr(0, 600); const bool mark = !s.empty() && s.back() == '?'; while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back();
         bool what = false; for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어때", "어디", "왜", "어느"}) what = what || s.find(k) != std::string::npos;
         Asked a; a.order = std::regex_search(lowerAscii(s), order); a.told = std::regex_search(s, job) && (requestForm(Action::Search, one) || asksFirmly(Action::Search, words, one) || std::regex_search(s, std::regex("(?:궁금|알고싶)[^ ]*$|추천(?:좀)?$")));
@@ -2647,14 +2644,13 @@ inline bool oneThing(const std::string& text, const std::vector<std::string>& ke
     static const std::set<std::string> shape = {"작은", "큰", "긴", "짧은", "가벼운", "튼튼한", "조용한", "편한", "저렴한", "싼", "비싼", "쓸", "살", "볼", "먹을", "탈"};  // 물건 바로 앞에 온 것만 본다
     static const std::set<std::string> field = {"경제", "정치", "사회", "문화", "연예", "과학", "기술", "국제", "스포츠", "축구", "야구", "농구", "배구", "영화", "음악", "게임", "날씨"};
     static const std::regex pick("추천|비교|견줘|골라|뽑아|꼽아"), news("소식|뉴스"), tell("짚어|알려|말해|소개|정리|요약|골라|뽑아|꼽아");
-    // 이 토막에서만 흔한 말로 보는 것: 줄여 말한 때, 값과 그 위아래, 쪽, 나라, 함께. 다른 토막에서는 "토욜 약속", "친정 쪽", "같이 갈 사람"처럼 자기 이야기에도 쓰여서 모르는 말로 둔다
-    static const std::regex common("^(?:(?:월|화|수|목|금|토|일)욜|담주|담달|낼모레)(?:에)?$|^(?:아래|위|쪽|우리나라)(?:에|에서|의|으로|로)?$|^(?:같이|함께)(?:요)?$|^(?:[0-9]{1,5}|오|십|이십|삼십|오십|백|이백)(?:만|천)(?:원)?(?:대|짜리)?$|^원(?:대|짜리)?$");
+
     const std::string flat = squash(text).substr(0, 600); const bool about = std::regex_search(flat, news); if (!std::regex_search(flat, about ? tell : pick)) return false;
     int things = 0, fields = 0; bool dressed = false; std::string last;
     for (const std::string& w : wordsOf(spaced(text))) {
         std::string n = w; for (const char* j : {"으로", "은", "는", "을", "를", "로", "도", "만"}) if (w.size() > std::string(j).size() + 3 && endsWith(w, j)) { n = w.substr(0, w.size() - std::string(j).size()); break; }
         const std::string before = last; last = w;
-        if (std::regex_search(w.substr(0, 90), common)) { if (w.rfind("아래", 0) == 0 || w.rfind("위", 0) == 0) last = "싼"; continue; }  // "5만원 아래 이어폰": 값도 물건을 꾸민다
+
         if (trait.count(w)) continue;
         const bool mark = shape.count(before) > 0 || trait.count(before) > 0;
         if (field.count(w) || field.count(n)) { ++fields; dressed = dressed || mark; continue; }
