@@ -1543,11 +1543,11 @@ inline std::vector<const char*> stemsOf(Action a) {
 }
 // 시킨 말인지(orderIn)와 물리친 대상인지를 엄격히 보는 동작. 켜기·열기와 소리·재생은 dropped 가 따로 정한 기준(#155)을 그대로 쓴다
 inline bool sizing(Action a) { return a == Action::WindowMin || a == Action::WindowMax || a == Action::WindowRestore; }
-// 창 크기를 부르는 여러 말을 아는 한 낱말로 바꿔 읽는다: "원래 크기로 만들어 줘" → "복원해 줘", "전체 화면으로 볼래" → "최대화 해 줘". 토가 붙은 말("원래 크기가", "전체 화면이라")은 시킨 말이 아니라서 그대로 둔다
+// 창 크기를 부르는 여러 말을 아는 한 낱말로 바꿔 읽는다: "원래 크기로 만들어 줘" → "복원해 줘", "전체 화면으로 볼래" → "최대화 해 줘". 토가 붙은 말("원래 크기가", "전체 화면이라")과 "원래 크기 좀 봐 봐", "원래대로 놔둬", "볼래 말래"는 시킨 말이 아니라서 그대로 둔다
 inline std::string sizeWords(Action a, std::string s) {
     static const std::string end = "(?= |$|[.!?~,])", make = " ?(?:좀 ?)?(?:만들어|바꿔|맞춰|변경해|전환해)(?!졌|져)";
-    static const std::regex back("(?:원래|본래|이전|처음) ?(?:창 ?)?(?:크기|사이즈|상태|모습)(?:로|으로)?" + end + "|(?:원래|본래|이전|처음)대로" + end), hide("안 ?보이게" + end), full("(?:전체 ?화면|최대 ?크기|최대 ?사이즈|최대|풀스크린)(?:으로|로)" + end + "|전체 ?화면" + end + "|꽉 ?차게" + end + "|(?:화면 ?)?가득" + end),
-        made("(복원|최대화|최소화|크게|작게)" + make), look("(최대화|크게|넓게) ?(?:좀 ?)?(?:볼래|보자|볼게|가자)(?:요)?" + end), open("(최대화|크게|넓게) ?(?:좀 ?)?(?:띄워|펼쳐|보여|열어|켜|늘려)(?= |$|[.!?~,]|줘|주|라)"),
+    static const std::regex back("(?:원래|본래|이전|처음) ?(?:창 ?)?(?:크기|사이즈|상태|모습)(?:(?:로|으로)" + end + "|(?= ?(?:좀|빨리|얼른|지금|바로)? ?(?:$|[.!?~,]|부탁|해(?:$|[ .!?~,]|줘|주))))|(?:원래|본래|이전|처음)대로(?! ?(?:놔|둬|두|내버려))" + end), hide("안 ?보이게" + end), full("(?:전체 ?화면|최대 ?크기|최대 ?사이즈|최대|풀스크린)(?:으로|로)" + end + "|전체 ?화면" + end + "|꽉 ?차게" + end + "|(?:화면 ?)?가득" + end),
+        made("(복원|최대화|최소화|크게|작게)" + make), look("(최대화|크게|넓게) ?(?:좀 ?)?(?:볼래|보자|볼게|가자)(?:요)?(?! ?말래)" + end), open("(최대화|크게|넓게) ?(?:좀 ?)?(?:띄워|펼쳐|보여|열어|켜|늘려)(?= |$|[.!?~,]|줘|주|라)"),
         press("(복원|최대화|최소화) ?(?:버튼|단추|아이콘)(?:을|만)? ?(?:좀 ?|한번 ?)?눌러"), keep("(내려|숨겨|치워|키워|줄여) ?두자" + end), wish("주셨으면"), soon("(복원|최대화|최소화|내려|숨겨|치워|키워|줄여|줘) (?:빨리|얼른|어서|당장|바로|지금)(?=$|[.!~])");
     s = a == Action::WindowRestore ? std::regex_replace(s, back, "복원") : a == Action::WindowMax ? std::regex_replace(s, full, "최대화") : std::regex_replace(s, hide, "최소화");
     s = std::regex_replace(std::regex_replace(std::regex_replace(std::regex_replace(s, wish, "주시면"), press, "$1 해"), made, "$1 해"), look, "$1 해 줘");
@@ -1685,6 +1685,7 @@ inline Order orderIn(Action a, const std::string& words, const std::string& raw)
             if (sizing(a)) {  // 저절로 그렇게 된 말("혼자 최소화돼", "자꾸 내려가서")과 뒤에서 묻는 말("최소화 어떻게 해")은 시킨 것이 아니다
                 static const std::regex itself("^(?:가|갔|간|갈|와|왔|오|온|져|졌|진|지는|돼|되|된|될|됐)");
                 if (std::strcmp(stem, "돌아") && std::regex_search(w[i].substr((std::min)(w[i].size(), w[i].find(stem) + std::strlen(stem))), itself)) order = false;
+                for (size_t k = i; k < end; ++k) if (endsOne(w[k], {"달라는", "달라던"})) order = false;  // "내려 달라는 말 아니야"
                 for (size_t k = end; !go && k < w.size(); ++k) if (asking(w[k]) || endsOne(w[k], {"어디", "어디야", "뭐야", "뭐지", "누구"})) order = false;
                 if ((alone && last == "좀" && end < w.size()) || (endsWith(last, "고") && past(w.back())) || (!give && endsWith(last, "기"))) order = false;  // "원래 크기 좀 말해 줘", "최대화하고 작업했어", "최소화하기 귀찮다"
             }
@@ -2663,12 +2664,16 @@ inline Fuller fullerName(const std::string& words, const std::string& input, con
     }
     const std::string n = squash(spaced(bare)); if (n.empty()) return {};
     std::string text = lowerAscii(input.substr(0, 3000)), dest = gt == std::string::npos ? std::string() : lowerAscii(words.substr(gt + 1)); dest.erase(0, dest.find_first_not_of(' ')); while (!dest.empty() && dest.back() == ' ') dest.pop_back();
-    if (const size_t p = dest.empty() ? std::string::npos : text.rfind(dest); p != std::string::npos) text.replace(p, dest.size(), "\x02");  // 새 이름이나 옮길 곳에 든 같은 낱말("일정표 v1.2")은 부른 이름이 아니다
-    const auto ends = [&](const std::vector<std::string>& w, size_t k, bool next) {  // 앞말이 여기서 끊기는가. next: 바로 뒤가 "받은, 찍은"처럼 꾸미는 말이다
+    if (const size_t last = dest.empty() ? std::string::npos : text.rfind(dest); last != std::string::npos) {  // 새 이름이나 옮길 곳에 든 같은 낱말("일정표 v1.2")은 부른 이름이 아니다. 여러 번 나오면 "로, 에, 라고"가 붙은 것이 그것이다("음악 폴더로 음악 약도")
+        static const std::regex goes("^ ?(?:폴더)?(?:으로|로|에(?! ?(?:있|둔|든))|이라고|라고)"); bool any = false;
+        if (text.find(dest) != last) for (size_t p = last;; p = text.rfind(dest, p - 1)) { if (std::regex_search(text.substr(p + dest.size(), 40), goes)) { text.replace(p, dest.size(), "\x02"); any = true; } if (p == 0 || text.rfind(dest, p - 1) == std::string::npos) break; }
+        if (!any) text.replace(last, dest.size(), "\x02");
+    }
+    const auto ends = [&](const std::vector<std::string>& w, size_t k, bool next, bool made) {  // 앞말이 여기서 끊기는가. next: 바로 뒤가 "받은, 찍은"처럼 꾸미는 말이다. made: 이름과의 사이에 그런 말이 있다("큰언니한테 어제 받은")
         const std::string& x = w[k]; if (x[0] == '\x02') return true;
-        if (endsOne(x, {"줘", "줘요", "주세요", "줄래", "줄래요", "주라", "니까", "는데", "은데", "인데", "한데", "건데", "지만", "면서", "으면", "하면", "되면", "해서", "라서", "어서", "아서", "와서", "려고", "거든", "잖아", "어요", "아요", "해요", "에요", "예요", "세요", "네요", "이야"}) || verbGo(x)) return true;
+        if (endsOne(x, {"줘", "줘요", "주세요", "줄래", "줄래요", "주라", "니까", "는데", "은데", "인데", "한데", "건데", "지만", "면서", "으면", "하면", "되면", "해서", "라서", "어서", "아서", "와서", "려고", "거든", "잖아", "어요", "아요", "해요", "에요", "예요", "세요", "네요", "이야"}) || (verbGo(x) && !oneOf(x, {"참고", "보고", "사고", "신고"}))) return true;
         if (x.size() >= 6 && endsOne(x, {"어", "다", "네", "지"}) && lastSyllable(x.substr(0, x.size() - 3)) % 28 == 20) return true;  // "필요했어"
-        if (!next && endsOne(x, {"를", "으로", "한테", "에게"})) return true;
+        if (!made && endsOne(x, {"를", "으로", "한테", "에게"})) return true;
         for (const char* j : {"에다가", "에다", "으로", "로", "에"}) if (!to.empty() && !next && endsWith(x, j) && x.size() > std::strlen(j)) { std::string y = x.substr(0, x.size() - std::strlen(j)); if ((y == "폴더" || y == "쪽") && k > 0) y = w[k - 1]; return y[0] == '\x02' || to.find(y) != std::string::npos || (endsWith(y, "폴더") && to.find(y.substr(0, y.size() - 6)) != std::string::npos); }
         return false;
     };
@@ -2679,10 +2684,10 @@ inline Fuller fullerName(const std::string& words, const std::string& input, con
             for (size_t i = 0; i < w.size(); ++i) {
                 std::string tail; for (size_t k = i; k < w.size() && tail.size() < w[i].size() + n.size(); ++k) tail += w[k];
                 const size_t at = tail.find(n); if (at == std::string::npos || at >= w[i].size() || (at > 0) != inside) continue;
-                std::string front = w[i].substr(0, at); bool known = front.empty(); size_t took = !front.empty();
+                std::string front = w[i].substr(0, at); bool known = front.empty(), made = false; size_t took = !front.empty();
                 for (size_t k = i; k-- > 0 && took < 6;) {
                     if (skip.count(w[k]) || (!who.empty() && w[k].rfind(squash(who), 0) == 0)) continue;
-                    if (ends(w, k, k + 1 < i && leadWords().count(w[k + 1]) && lastSyllable(w[k + 1]) % 28 == 4)) break;
+                    const auto verb = [&](size_t j) { return leadWords().count(w[j]) && lastSyllable(w[j]) % 28 == 4; }; if (ends(w, k, k + 1 < i && verb(k + 1), made)) break; made = made || verb(k);
                     front = w[k] + (front.empty() ? "" : " ") + front; known = known && leadWords().count(w[k]); ++took;
                 }
                 if (!took) { ++plain; continue; }
