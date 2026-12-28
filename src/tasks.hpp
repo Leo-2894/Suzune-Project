@@ -1604,7 +1604,7 @@ inline Order orderIn(Action a, const std::string& words, const std::string& raw)
     const auto to = [&](const std::string& w) { return (endsOne(w, {"한테", "에게", "더러"}) && !endsOne(w, {"나한테", "너한테", "니한테", "네한테", "저한테", "당신한테", "스즈네한테", "너에게", "나에게", "스즈네에게"})) || (endsWith(w, "께") && !endsWith(w, "함께")) || (endsWith(w, "보고") && w.size() > 6 && std::any_of(kKnown().begin(), kKnown().end(), [&](const std::string& k) { return w == k + "보고"; })) || w == "형보고"; };
     const auto asking = [](const std::string& w) { return oneOf(w, {"왜", "누가", "언제", "어떻게", "어째서", "뭐하러", "어디로", "어디에", "어디다", "무슨", "뭐로", "뭘로", "몇"}); };
     const auto later = [](const std::string& w) { return oneOf(w, {"나중에", "나중에는", "이따", "이따가", "있다가", "담에", "다음에", "언젠가", "조만간"}); };
-    const auto habit = [](const std::string& w) { return oneOf(w, {"매주", "매일", "매번", "매달", "맨날", "항상", "늘", "보통", "자주", "가끔", "평소에", "원래", "주로"}); };
+    const auto habit = [](const std::string& w) { return oneOf(w, {"매주", "매일", "매번", "매달", "맨날", "항상", "늘", "보통", "자주", "가끔", "평소에", "원래", "주로"}) || endsOne(w, {"날마다", "밤마다", "낮마다", "아침마다", "저녁마다", "점심마다", "새벽마다", "주말마다", "평일마다", "요일마다", "주마다", "달마다", "해마다", "때마다", "시간마다"}); };
     static const std::set<std::string> filler = {"그거", "그것", "이거", "이것", "걔", "다시", "도로", "나도", "나는", "나", "내가", "좀", "그냥", "이제", "지금", "바로", "빨리", "얼른", "그럼", "그러면", "그래도", "그리고", "또", "너도", "너는"};
     static const std::set<std::string> things = {"폴더", "파일", "창", "앱", "압축", "알림", "알람", "타이머", "메모", "글", "안", "하나", "전부", "모두", "다", "당장", "어서", "먼저", "일단", "잠깐", "한번", "꼭", "안녕", "응", "이름", "새", "그", "이", "저"};  // 조사 없이 와도 사람이 아닌 말
     std::vector<std::string> names;  // 첫째가 다룰 것이다
@@ -1621,7 +1621,7 @@ inline Order orderIn(Action a, const std::string& words, const std::string& raw)
         const std::vector<std::string> w = wordsOf(t); size_t from = 0;
         const auto trait = [&](size_t k) { return k + 1 < w.size() && w[k + 1][0] == '\x02' && endsOne(w[k], {"은", "는"}) && w[k].size() >= 6 && !endsOne(w[k], {"오늘은", "내일은", "어제는", "이번에는", "이번엔", "지금은", "아까는", "이제는"}) && !other(w[k]); };  // "엄마가 아끼는 ○○", "글자가 많은 ○○": 바로 뒤의 이름을 꾸미는 말이다
         const auto plainTrait = [&](size_t k) {  // 사람이 하는 일이 아닌 꾸미는 말인가: "낡은, 깨끗한, 큰, 구석에 있는". 하는 일("아끼는, 보던, 만든, 받은, 정리한")은 아는 것만 적고, 모르면 꾸미는 말로 본다(묻는 쪽)
-            static const std::regex did("(?:만든|받은|보낸|낸|준|쓴|산|적은|찍은|둔|버린|띄운|찾은|넣은|묶은|모은|읽은|들은|뽑은|놓은|담은|얻은|그린|올린|내린|돌린|고른|옮긴|남긴|맡긴|넘긴|챙긴|고친|바꾼|지운|키운|연|켠|본|온|간|꺼낸|시킨|붙인|줄인|늘린|짠|(?:정리|저장|작성|요약|부탁|말|추천|공유|편집|수정|완성|제출|복사|캡처|캡쳐|다운로드|다운|업로드|인쇄|출력|번역|녹음|녹화|촬영|스캔|전달|첨부|준비|선택|사용|검토|요청|신청|주문|등록|발표|계산|기록|디자인|제작|구매|선물|설치|압축|백업|메모|필기|조사|분석|취합|언급|얘기|이야기)한)$|^한$");
+            static const std::regex did("(?:만든|받은|보낸|낸|준|쓴|산|적은|찍은|둔|버린|띄운|찾은|넣은|묶은|모은|읽은|들은|뽑은|놓은|담은|얻은|그린|올린|내린|돌린|고른|옮긴|남긴|맡긴|넘긴|챙긴|고친|바꾼|지운|키운|연|켠|본|온|간|꺼낸|시킨|붙인|줄인|늘린|짠|(?:정리|저장|작성|요약|부탁|말|추천|공유|편집|수정|완성|제출|복사|캡처|캡쳐|다운로드|다운|업로드|인쇄|출력|번역|녹음|녹화|촬영|스캔|전달|첨부|준비|선택|사용|검토|요청|신청|주문|등록|발표|계산|기록|디자인|제작|구매|선물|설치|압축|백업|메모|필기|조사|분석|취합|언급|얘기|이야기)한|주신|하신|쓰신|만드신|[^ -~](?:내|으|기|리|키|꾸|치)신)$|^한$");
             if (k + 1 >= w.size() || w[k].empty() || w[k][0] == '\x02' || w[k][0] == kMark || oneOf(w[k], {"오늘은", "내일은", "어제는", "이번에는", "이번엔", "지금은", "아까는", "이제는"})) return false;
             if (a == Action::Search) return trait(k) && endsWith(w[k], "은");
             return (jong(w[k]) == 4 && !endsOne(w[k], {"는", "던", "면", "만", "거든"}) && !noun(w[k]) && !std::regex_search(w[k].substr((std::max)(w[k].size(), size_t(24)) - 24), did)) || (trait(k) && endsWith(w[k], "은") && !std::regex_search(w[k], did)) || endsOne(w[k], {"있는", "없는"});
@@ -2502,6 +2502,19 @@ inline std::vector<Asked> askedIn(const std::string& words, const std::string& i
     }
     return out;
 }
+// 물은 토막의 뜻을 바꾸는 말("안, 없는, 이하")이 모델이 고른 찾을 말에서 빠졌나. 빠진 채 보내면 뜻이 뒤집힌다
+// shortcut: "말고, 빼고"는 넣지 않는다. 넣으면 "맛집 말고 볼링장 알려 줘"를 괜히 묻는다
+inline bool lostTurn(const std::string& asked, const std::string& words) {
+    std::vector<std::string> have; { std::istringstream ss(spaced(words)); for (std::string w; ss >> w;) have.push_back(w); }
+    std::istringstream ss(spaced(asked));
+    for (std::string w; ss >> w;) {
+        if (oneOf(w, {"안", "못"})) { if (std::find(have.begin(), have.end(), w) == have.end()) return true; continue; }
+        if (endsOne(w, {"오전에", "오후에"})) continue;
+        for (const std::string k : {"없는", "없이", "않는", "않은", "아닌", "이상", "이하", "미만", "초과", "이내", "넘는", "넘은", "전에", "후에", "뒤에", "이전", "이후"})
+            if (endsWith(w, k) && std::none_of(have.begin(), have.end(), [&](const std::string& h) { return endsWith(h, k) || (endsWith(k, "에") && endsWith(h, k.substr(0, 3))); })) return true;  // "식후에"는 "식후"여도 된다
+    }
+    return false;
+}
 // 바로 하는 웹 검색이 밖으로 보낼 글(#175). 빈 글이면 묻는다
 // 문장이 아니라 찾을 말(words)만 보낸다. 찾을 말은 모두 물은 토막이나, 하려는 일만 말한 앞 문장("내일 부산 가.")에 있어야 한다. 나가는 글은 늘 이번 말에 있는 말뿐이다(명세 SZ-07). 답은 원래의 부탁으로 하므로 물은 것이 빠지지 않는다
 // 모델이 때와 흔한 말("날씨", "비교")이나, 말에 없는 낱말을 하나 붙였으면("몇 시까지 해?" → "운영") 찾을 말 대신 물은 토막을 보낸다. 없는 낱말을 둘 넘게 붙였으면 묻는다. 물은 토막 밖의 이야기에만 있는 말을 골랐으면 묻는다
@@ -2532,6 +2545,7 @@ inline std::string searchText(const std::string& words, const std::string& input
         size_t n = 0, chars = 0; for (; n < k.size(); ++n) if ((static_cast<unsigned char>(k[n]) & 0xC0) != 0x80 && ++chars > 2) break;  // 말끝이 달라도 되게 앞 두 글자만
         named = named || (chars >= 2 && has(where, k.substr(0, n))); changed += chars < 2 || !has(where, k.substr(0, n)) ? 2 : 1;
     }
+    added = added || lostTurn(where, words);  // 물은 토막을 그대로 보내거나, 모르는 말이 있으면 묻는다
     if ((!named && !order) || (secret && (!order || changed || added)) || ((changed || added) && privateTalk(where, who, people)) || privateTalk(words, who, people)) return {};
     if (!order && changed > 2) return {};  // 말에 없는 낱말이 둘이면 다른 것을 찾으려는 것일 수 있다
     if (!changed && !added) return words;
