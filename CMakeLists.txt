@@ -194,6 +194,8 @@ add_test(NAME inapp_tests COMMAND inapp_tests)
 add_executable(inapp_live_tests tests/inapp_live_tests.cpp)  # 지어낸 창 30개(LV-09). 자기가 만든 창에만 키를 보낸다(window 라벨)
 target_link_libraries(inapp_live_tests PRIVATE ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv advapi32 normaliz)
 add_test(NAME inapp_live_tests COMMAND inapp_live_tests)
+add_executable(zz_diag_fg tests/zz_diag_fg.cpp)  # 임시 진단: 원인을 가른 뒤 지운다
+target_link_libraries(zz_diag_fg PRIVATE ole32 shell32 user32 dwmapi userenv advapi32)
 set_tests_properties(inapp_live_tests PROPERTIES TIMEOUT 300)
 add_executable(pair_tests tests/pair_tests.cpp)  # 창 둘을 나란히 놓기(Issue #175). 가짜 창만 쓴다
 target_link_libraries(pair_tests PRIVATE ole32 shell32 user32 advapi32 normaliz)
