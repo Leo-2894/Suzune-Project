@@ -2662,6 +2662,14 @@ inline std::string searchText(const std::string& words, const std::string& input
     if (!changed && !added) return words;
     const std::string sent = askedOnly(where, who, keys); return sent.empty() ? no(privateTalk(where, who) ? kSearchPrivate : kSearchUnknown) : (fromPlan ? plans.substr(1) + " " : "") + sent;
 }
+// 묻는 말로 보지 못했어도(searchText) 사용자가 꺼낸 말인가. 찾을 말이 모두 이번 말에 있거나, 하나라도 있고 묻거나 시키는 낱말이 있으면 그렇다. 묻는 까닭을 고르는 데만 쓴다
+inline bool broughtUp(const std::string& words, const std::string& input) {
+    static const std::regex asks("[?]|어떻게|몇|얼마|언제|무슨|뭐|뭔|누구|누가|어떤|어때|어디|왜|어느|궁금|알려|찾아|알아봐|검색|추천|비교|견줘|골라|소개|짚어|설명");
+    const std::string flat = lowerAscii(squash(input)); const std::vector<std::string> keys = alarms::alarmWords(words);
+    const auto in = [&](const std::string& k) { return flat.find(k) != std::string::npos; };
+    const size_t n = std::count_if(keys.begin(), keys.end(), in);
+    return n > 0 && (n == keys.size() || std::regex_search(flat.substr(0, 2000), asks));
+}
 // 파일 이름 앞에 붙지만 이름이 아닌 것을 아는 말(때, "적어 둔")
 inline const std::set<std::string>& leadWords() {
     static const std::set<std::string> v = {"지난주", "지난주에", "저번주", "저번주에", "이번주", "이번주에", "지난번", "지난번에", "저번에", "지난달", "지난달에", "어제", "그제", "그저께", "오늘", "아까", "방금", "전에", "예전에", "최근에", "며칠", "내가", "내", "그", "적은", "적어", "쓴", "써", "만든", "만들어", "저장한", "저장해", "받은", "받아", "찍은", "찍어", "둔", "뒀던", "놓은", "놨던", "있는", "있던"};
@@ -2797,7 +2805,7 @@ public:
             }
             } catch (const std::regex_error&) { t.origin = Origin::Model; same.reset(); notAsked = "열어 달라는 말인지 확실하지 않아서"; }  // 판정하지 못하면 묻는다. 길이로 막아서 나지 않아야 하는 예외다
             if (t.action == Action::Search && t.origin == Origin::Model && !external && !dot && !takenBack(t.action, t.words, input) && !notOrdered(t.action, t.words, input) && (!unfit || unfit(input, {}).empty())) {
-                std::string cause; if (!searchText(t.words, input, who, &cause).empty()) t.origin = Origin::User; else if (cause != kSearchNotAsked) notAsked = cause;  // 사용자가 물은 말이다. 먼저 제안한 것이 아니다
+                std::string cause; if (!searchText(t.words, input, who, &cause).empty()) t.origin = Origin::User; else if (cause != kSearchNotAsked || broughtUp(t.words, input)) notAsked = cause;  // 사용자가 물은 말이다. 먼저 제안한 것이 아니다
             }
             lk.lock();
         }

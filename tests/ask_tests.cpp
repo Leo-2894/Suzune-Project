@@ -216,6 +216,12 @@ static void whyAsked() {
         }
     pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit;
     CHECK(b.propose("search", "속초 여행", "속초 여행 재밌었어", false, false, true).why.rfind("찾아 달라는 말인지", 0) == 0, "묻지 않은 말: " + b.list().back().why);
+    // 타자와 음성도 같다. 사용자가 물은 말이면 먼저 제안한 작업이라고 하지 않고, 모델이 정말 먼저 꺼냈을 때만 그렇게 말한다
+    for (const bool voice : {false, true}) {
+        const auto why = [&](const char* words, const char* in) { pc::TaskBook v; auto x = std::make_shared<Any>(); v.use(x); v.unfit = places::unfit; const pc::Task t = v.propose("search", words, in, false, voice); CHECK(x->runs == 0 && t.status == pc::Status::Pending, std::string(in) + ": 물어야 한다"); return t.why; };
+        for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"수족관 가는 길", "수족관 어떻게 가면 돼"}, {"제습기 추천 후기", "제습기 추천해 주세요 후기도 같이요"}, {"세탁기 청소", "세탁기 청소 어떻게 하더라"}}) CHECK(why(words, in).rfind("찾아 달라는 말인지", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
+        for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"속초 맛집", "모레 속초 가"}, {"속초 맛집", "오늘 심심하다"}, {"불면증 치료", "요즘 잠이 안 와"}}) CHECK(why(words, in).rfind("먼저 제안한 작업이라", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
+    }
     CHECK(b.propose("search", "속초 맛집", "오늘 심심하다", false).why.rfind("먼저 제안한 작업이라", 0) == 0, "모델이 꺼낸 것: " + b.list().back().why);
 }
 
