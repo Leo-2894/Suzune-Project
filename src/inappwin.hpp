@@ -64,6 +64,18 @@ class Desk : public inapp::Desk {
         for (DWORD i = 0; !hit; ++i) { wchar_t name[128]; DWORD n = 128; if (RegEnumKeyExW(k, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break; wchar_t path[1024] = {}; DWORD size = sizeof path; hit = RegGetValueW(k, name, L"MatchedExeFullPath", RRF_RT_REG_SZ, nullptr, path, &size) == ERROR_SUCCESS && pcwin::lowerW(path) == pcwin::lowerW(exe); }
         RegCloseKey(k); return hit;
     }
+    // Windows 에 브라우저로 등록된 실행 파일인가. 읽기만 하고 적지 않는다
+    static bool registered(const std::wstring& exe) {
+        bool hit = false; const std::wstring me = pcwin::lowerW(exe); if (me.empty()) return false;
+        for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) for (const REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
+            HKEY k = nullptr; if (hit || RegOpenKeyExW(root, L"SOFTWARE\\Clients\\StartMenuInternet", 0, KEY_READ | view, &k) != ERROR_SUCCESS) continue;
+            for (DWORD i = 0; !hit; ++i) { wchar_t name[256]; DWORD n = 256; if (RegEnumKeyExW(k, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break; wchar_t cmd[1024] = {}; DWORD size = sizeof cmd; hit = RegGetValueW(k, (std::wstring(name) + L"\\shell\\open\\command").c_str(), nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, cmd, &size) == ERROR_SUCCESS && pcwin::lowerW(cmd).find(me) != std::wstring::npos; }
+            RegCloseKey(k);
+        }
+        return hit;
+    }
+    // 이름표에 없는 브라우저는 다루지 않는다. 있는 것은 탭만 다룬다(Room::Web)
+    static std::string strange(const std::string& name, const std::string& path) { return path.rfind("package:", 0) != 0 && registered(pcwin::wide(path)) && inapp::appKind(name, path) != inapp::AppKind::Browser ? inapp::refuseApp(inapp::AppKind::Page) : std::string(); }
     static bool webAddress(const std::string& v) { const std::string s = pc::lowerAscii(v.substr(0, 8)); return s.rfind("http://", 0) == 0 || s.rfind("https://", 0) == 0; }
 public:
     // 이름으로 앱을 먼저 정하고 그 앱의 창만 고른다. 창 제목에 앱 이름이 든 다른 창(예: 웹 문서)은 고르지 않는다
@@ -72,6 +84,7 @@ public:
         pc::Found app = pc_.find(pc::Action::Launch, real.empty() ? said : said + " > " + real); if (app.fail == pc::Failure::NoTarget && (inapp::callsExplorer(said) || inapp::callsExplorer(real))) { wchar_t dir[MAX_PATH] = {}; GetWindowsDirectoryW(dir, MAX_PATH); app = {pc::Failure::None, "", {pc::Target{"파일 탐색기", pcwin::utf8(dir) + "\\explorer.exe", "", 0, 0}}}; }
         if (app.fail != pc::Failure::None) return app;
         if (pc::opensSite(pc::Action::Launch, app)) return {pc::Failure::NoTarget, "“" + said + "” 앱을 찾지 못했어.", {}};
+        for (const pc::Target& a : app.items) if (const std::string why = strange(a.label, a.path); !why.empty()) return {pc::Failure::NoPermission, why, {}};
         bool admin = false;
         for (const pc::Target& a : app.items) {
             bool any = false; for (const auto& i : windows) if (pcwin::belongs(i, a)) { admin = admin || i.w.elevated; if (i.w.elevated) continue; any = true; pc::Target t = a; t.title = pcwin::clip(i.w.title, 80); t.pid = i.w.pid; t.window = i.w.handle; out.items.push_back(t); }
@@ -87,7 +100,7 @@ public:
         unsigned long long h = t.window; if (!h) { const pc::Done d = pc_.run(pc::Action::Launch, {t.title, t.path, "", 0, 0}); if (d.fail != pc::Failure::None) { w.why = d.detail; return w; } h = d.opened.window; }
         for (const auto& i : pcwin::openWindows()) if (i.w.handle == h) {
             if (i.w.elevated || (t.window && i.w.pid != t.pid)) break;
-            w.exe = pcwin::utf8(i.path); if (knownGame(i.path)) { w.why = inapp::refuseApp(inapp::AppKind::Game); return w; }
+            w.exe = pcwin::utf8(i.path); if (knownGame(i.path)) { w.why = inapp::refuseApp(inapp::AppKind::Game); return w; } if ((w.why = strange(t.title, w.exe)) != "") return w;
             const pc::Done d = pc_.run(pc::Action::Focus, {t.title, "", "", i.w.pid, h}); if (d.fail != pc::Failure::None) { w.why = d.detail; return w; }
             w.open = true; w.name = t.title; w.pid = i.w.pid; w.handle = h; w.path = t.path.rfind("package:", 0) == 0 ? t.path : pcwin::utf8(i.path); return w;
         }
