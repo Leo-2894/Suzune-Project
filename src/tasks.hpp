@@ -83,7 +83,7 @@ inline const std::vector<ActionRow>& actionTable() {
         {Action::WindowMin, "window.min", "창 최소화", false, false, false, "최소화 내려"},
         {Action::WindowMax, "window.max", "창 최대화", false, false, false, "최대화 크게 전체화면 키워 꽉차"},
         {Action::WindowRestore, "window.restore", "창 원래 크기", false, false, false, "원래크기 복원 원래"},
-        {Action::WindowPair, "window.pair", "창 나란히 놓기", false, false, false, "나란히 반씩 절반씩 양쪽 양옆 좌우로 옆에놓 옆에놔 옆에붙"},
+        {Action::WindowPair, "window.pair", "창 나란히 놓기", false, false, false, "나란히 반씩 반반 절반씩 양쪽 양옆 좌우로 옆에놓 옆에놔 옆에붙"},
         {Action::WindowList, "window.list", "켜진 앱 확인", true, false, false, "켜진앱 켜져있 열린앱 열려있 실행중인 떠있는"},
         {Action::WindowClose, "window.close", "창 닫기", false, true, false, "닫아 닫기 닫어"},
         {Action::FileCopy, "file.copy", "파일 복사", false, true, false, "복사"},
@@ -104,7 +104,7 @@ inline const std::vector<ActionRow>& actionTable() {
         {Action::RemindAdd, "remind.add", "알림 만들기", false, false, false, "알림 알람 알려 깨워 말해줘 리마인드 챙겨 물어봐 확인해 체크해 타이머 재줘 재줄 재주 재봐 재놔 재어 세어"},
         {Action::RemindList, "remind.list", "알림 목록", true, false, false, "알림 알람"},
         {Action::RemindDelete, "remind.delete", "알림 지우기", true, false, false, "알림 알람"},
-        {Action::YoutubePlay, "youtube.play", "유튜브에서 찾아 틀기", false, false, false, "유튜브 youtube"},
+        {Action::YoutubePlay, "youtube.play", "유튜브에서 찾아 틀기", false, false, false, "유튜브 유튭 유툽 유투브 youtube"},
         {Action::YoutubeNext, "youtube.next", "유튜브 다른 영상 틀기", true, false, false, "다른거 다른걸 다른영상 다른노래 다른곡 딴거 딴걸 딴영상 딴노래"},
         {Action::DocRead, "doc.read", "문서 찾아 읽기", true, true, true, "문서 요약 정리"},
         {Action::DocAsk, "doc.ask", "열어 둔 문서에 묻기", true, false, false, "문서 거기"},
@@ -677,7 +677,7 @@ inline bool asksToOpen(const std::string& input, const std::string& url, const s
     std::string u = lowerAscii(url); for (const std::string h : {"https://", "http://"}) if (u.compare(0, h.size(), h) == 0) { u.erase(0, h.size()); break; }
     for (const Site& s : kSites()) if ((u + "/").compare(0, std::string(s.url).size() - 8, s.url + 8) == 0) show.insert(show.end(), s.words.begin(), s.words.end());
     std::vector<std::string> open = show;
-    for (const char* w : {"이", "그", "저", "그거", "저거", "에", "링크", "주소", "사이트", "홈페이지", "페이지", "영상", "동영상", "이노래", "이음악", "이곡", "이글", "이기사", "이문서", "새탭", "새창", "지금", "바로", "빨리", "얼른", "다시", "한번", "그냥"}) open.push_back(w);
+    for (const char* w : {"이", "그", "저", "그거", "저거", "에", "링크", "주소", "사이트", "홈페이지", "페이지", "영상", "동영상", "이노래", "이음악", "이곡", "이글", "이기사", "이문서", "새탭", "새창", "지금", "바로", "빨리", "얼른", "다시", "한번", "그냥", "써서", "켜서", "열어서", "켜고", "열고", "이용해서", "사용해서"}) open.push_back(w);
     if (!asked) for (const std::string verb : {"pleaseopen", "pleaselaunch", "open", "launch"}) if (in.compare(0, verb.size(), verb) == 0) {  // "open youtube"
         std::vector<std::string> en = show;
         for (const char* w : {"this", "that", "it", "the", "link", "url", "page", "site", "website", "video", "in", "with", "on", "new", "tab", "window", "now", "please"}) en.push_back(w);
@@ -2227,6 +2227,12 @@ inline std::string pointed(bool file, const std::string& input, const std::strin
     const std::regex& re = pointers(file); if (std::distance(std::sregex_iterator(input.begin(), input.end(), re), std::sregex_iterator()) != 1) return input;
     std::smatch m; std::regex_search(input, m, re); return m.prefix().str() + m[1].str() + name + (file ? "" : " 창") + m.suffix().str();
 }
+// 말끝의 "줘"를 "조"로 적은 부탁: "열어조" → "열어줘". 글의 끝에서만 본다. "강한 어조", "해조"는 그대로다
+inline std::string endFixed(const std::string& raw) {
+    if (raw.size() > 3000) return raw;
+    static const std::regex end("((?:켜|꺼|춰|놔|둬|봐|띄워|바꿔|[^ -~](?:어|아|워|와|려|여|해|겨|꿔|쳐|져)) ?)조(?=[ .!?~]*$)");
+    return std::regex_replace(raw, end, "$1줘");
+}
 // 돌려 말한 소리와 재생의 부탁을 아는 말로 바꾼 글(soundsay::plain). 바꾼 말이 시킨 말일 때만 쓴다: "동생이 소리 안 나게 해 달래"는 그대로 두어 전처럼 묻는다
 inline std::string soundInput(Action a, const std::string& input) {
     if (!soundAction(a) && !playAction(a)) return input;
@@ -2630,7 +2636,7 @@ public:
     // pre 는 여러 단계 계획의 단계다(needsApproval). earlier 는 결정 호출에 함께 준 앞 대화다(dotOrigin). who 는 지금 캐릭터의 이름이다(asksToOpen). typed 는 찾을 말을 그대로 적은 명령(/search, .검색)이다.
     Task propose(const std::string& name, const std::string& given, const std::string& raw, bool external, bool voice = false, bool dot = false, bool pre = false, const std::string& earlier = {}, const std::string& who = {}, bool typed = false) {
         std::string words = given, input = raw;  // 다듬은 글로 판정하고, 기록에는 말한 그대로 남긴다
-        input = soundInput(actionOf(name), raw);
+        input = soundInput(actionOf(name), endFixed(raw));
         std::unique_lock<std::mutex> lk(mu_);
         if (!external) point(actionOf(name), words, input, dot);
         Task t; t.at = nowMs(); t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, actionRow(t.action).body != Body::None ? kMaxBodyBytes : t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
@@ -2808,7 +2814,7 @@ public:
     // `.` 계획의 한 단계가 사용자가 직접 시킨 것인가. propose 와 같은 잣대다: 앱을 다루는 단계는 말에 맞춘 뒤에 본다. 뜻이 갈리거나 모르는 이름이 든 단계는 그 차례에 까닭을 말하고 멈춘다
     bool asked(Action a, std::string words, const std::string& raw, const std::string& earlier) {
         std::string input = raw;
-        input = soundInput(a, raw);
+        input = soundInput(a, endFixed(raw));
         std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; point(a, words, input, true); }
         std::string doubt;
         if (perApp(*exec) && (!fitApp(*exec, a, words, input, doubt).empty() || !doubt.empty())) return true;
