@@ -876,7 +876,7 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     q = a == std::string::npos ? std::string() : q.substr(a, b - a + 1);
     if (q.empty()) return sys("검색어를 같이 써 줘. 예: `/search 오늘 서울 날씨`");
     ctx.dub.cancel();
-    const pc::Task t = ctx.tasks.propose("search", q, q, false, false, true);  // 직접 적은 명령이다
+    const pc::Task t = ctx.tasks.propose("search", q, q, false, false, true, false, {}, {}, true);  // 직접 적은 명령이다
     if (t.status != pc::Status::Succeeded) { ChatResult r = sys(pc::resultText(t)); r.taskJson = pendingJson(t); return stopped(r); }
     ChatResult w = materialReply(provider, ctx, t);
     w.notice = pc::resultText(t) + (w.notice.empty() ? "" : "\n" + w.notice);
@@ -975,7 +975,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     const dot::Step& step = plan.steps[0];
     const std::string asked = query.empty() ? body : query;
     job->show(std::string(pc::actionName(pc::actionOf(step.action))) + " 하는 중이야");
-    const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier);
+    const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier, {}, !query.empty());
     if (answersWithMaterial(t)) {  // 창 읽기·클립보드·검색: 캐릭터가 그 자료로 답한다(결정 1 + 답 1)
         ChatResult w = materialReply(provider, ctx, t);
         w.notice = materialLine(t, step, !query.empty()) + (w.notice.empty() ? "" : "\n" + w.notice);

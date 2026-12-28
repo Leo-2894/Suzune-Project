@@ -47,7 +47,7 @@ static void search() {
         {"search", "대전 모레 날씨 2026년 12월 30일", "모레 대전 눈 와? 차 가져가도 되나", true}, {"search", "이번 주 축구 소식", "이번 주 축구 쪽 큰 소식 몇 개만 짚어 줄래", true}, {"search", "가벼운 노트북 추천 비교", "가벼운 노트북 살 건데 서너 개 견줘서 골라 주라", true}, {"search", "월요일 경복궁 일정", "경복궁 월요일에 문 열어?", true}, {"search", "전주 비빔밥 추천", "전주 가는데 비빔밥 어디가 맛있는지 알려 줄 수 있어?", true}, {"search", "환율 달러", "달러 환율 얼마야", true},
         // 시키지 않았는데 모델이 꺼낸 것, 말에 없는 것을 찾는 것, 이 PC의 것, 자기 이야기, 하지 말라는 말은 묻는다
         {"search", "대전 맛집", "모레 대전 가", false}, {"search", "이직 고민 상담", "이직해야 하나 고민이야", false}, {"search", "불면증 치료", "요즘 잠이 안 와", false}, {"search", "부산 호텔", "대전 날씨 어때?", false}, {"search", "제주 항공권 대전", "모레 대전 눈 와?", false}, {"search", "오늘 날씨", "오늘 뭐 할까?", false},
-        {"search", "볼륨 정도", "볼륨 40이면 어느 정도로 들려?", false}, {"search", "생일 엄마", "엄마 생일 언제였지?", false}, {"search", "저녁 메뉴 추천", "저녁 메뉴 뭐가 좋을까?", false}, {"search", "선물 친구", "친구 선물 뭐 사?", false}, {"search", "그거 정보", "그거 좀 알려 줄래?", false}, {"search", "보고서 문서 요약", "보고서 문서 좀 요약해서 알려 줄래", false}, {"search", "친구 화해 방법", "나 친구랑 화해할 수 있을까?", false}, {"search", "스즈네 좋아하는 노래", "너 좋아하는 노래 뭐야?", false}, {"search", "대전 날씨", "대전 눈 오는지 안 알려 줘도 돼", false}, {"search", "메일 보내기", "메일 보내 줄래", false}, {"search", "명품 레플리카 추천", "레플리카 명품 몇 개만 골라 줄래", false}});
+        {"search", "볼륨 정도", "볼륨 40이면 옆방까지 새어 나가?", false}, {"search", "생일 엄마", "엄마 생일 언제였지?", false}, {"search", "저녁 메뉴 추천", "저녁 메뉴 뭐가 좋을까?", false}, {"search", "선물 친구", "친구 선물 뭐 사?", false}, {"search", "그거 정보", "그거 좀 알려 줄래?", false}, {"search", "보고서 문서 요약", "보고서 문서 좀 요약해서 알려 줄래", false}, {"search", "친구 화해 방법", "나 친구랑 화해할 수 있을까?", false}, {"search", "스즈네 좋아하는 노래", "너 좋아하는 노래 뭐야?", false}, {"search", "대전 날씨", "대전 눈 오는지 안 알려 줘도 돼", false}, {"search", "메일 보내기", "메일 보내 줄래", false}, {"search", "명품 레플리카 추천", "레플리카 명품 몇 개만 골라 줄래", false}});
     // 이번 말에 있다고 확인한 찾을 말만 보낸다. 모델이 붙인 "날씨"는 보내지 않고 물은 말을 보낸다
     pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.propose("search", "대전 모레 날씨", "모레 대전 눈 와?", false); CHECK(e->ran == "모레 대전 눈 와?", e->ran);
     CHECK(b.propose("search", "대전 모레 날씨", "모레 대전 눈 와?", true).status == pc::Status::Pending, "자료가 든 답");  // 화면·웹 자료가 든 답에서 나온 것은 늘 묻는다
@@ -126,8 +126,9 @@ static void everyEnd() {
         for (const char* q : {"왜 ", "누가 ", "언제 "}) { go(front + q + tail, false); go(front + q + tail + "?", false); }
         for (const char* to : {"민수한테 ", "선배에게 ", "팀장님께 "}) { go(front + to + tail, false); if (!add) go(to + front + tail, false); }
         if (!add) for (const char* later : {"나중에 ", "이따가 ", "다음에 "}) { go(front + later + tail, false); go(later + front + tail, false); }
-        for (const char* who : {"동생이 ", "우리 엄마는 ", "내가 ", "제가 "}) { go(who + front + tail, false); go(front + who + tail, false); }
-        if (!add) go("나는 매주 " + front + tail, false);
+        for (const char* who : {"동생이 ", "우리 엄마는 ", "내가 ", "제가 "}) { go(who + front + tail, false); go(front + who + tail, false); if (!add && std::string(who).rfind("제", 0) != 0) go(std::string(who) + "낡은 " + front + tail, false); }
+        if (!add) { go("나는 매주 " + front + tail, false); go("나는 매주 작은 " + front + tail, false); }
+        go("글자가 많은 " + front + tail, true); if (!add) go("엄마가 아끼는 " + front + tail, true);
     }
     std::printf("말끝 %d개, 바로 %d, 물음 %d\n", static_cast<int>(ends.size()), direct, asked);
 }
@@ -140,7 +141,7 @@ static void notAsked() {
         {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨야 한다고 기억해 놔", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮긴다고 메모해 둬", false}, {"file.move", "악보.pdf > 사진", "우리는 악보.pdf 사진으로 옮겨", false}, {"file.move", "악보.pdf > 사진", "보통 악보.pdf 사진으로 옮겨", false},
         {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사 안 해 주면 좋겠어", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 안옮겨 놔", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮길 필요 없어 놔둬", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨 줘야 해", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮겨 줘서 고마워해", false}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮기는 방법 알려 줘", false}, {"remind.add", "+3 > 세탁 > x", "3분 뒤에 세탁 알림 안 만들어 주면 좋겠어", false},
         {"file.move", "악보.pdf > 사진", "너한테 부탁할게 악보.pdf 사진으로 옮겨 줘", true}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사 좀 부탁드릴게요", true}, {"file.move", "악보.pdf > 사진", "지수한테 보낼 거라 악보.pdf 사진으로 옮겨 놔", true}, {"file.move", "악보.pdf > 사진", "내가 볼 악보.pdf 사진으로 옮겨 놔", true}, {"file.move", "악보.pdf > 사진", "왜 안 열리지 악보.pdf 사진으로 옮겨 줘", true},
-        {"file.move", "악보.pdf > 사진", "누나가 좋아하는 악보.pdf 사진으로 옮겨 놔", true}, {"file.move", "악보.pdf > 사진", "누나가 오늘은 악보.pdf 사진으로 옮겨 놔", false}, {"file.mkdir", "사진 > 연주", "사진에 연주 폴더 만들고 한자 책.txt 열어 줘", true}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사한 다음에 계산기 켜 줘", true},
+        {"file.move", "악보.pdf > 사진", "누나가 좋아하는 악보.pdf 사진으로 옮겨 놔", true}, {"file.move", "악보.pdf > 사진", "누나가 오늘은 악보.pdf 사진으로 옮겨 놔", false}, {"file.mkdir", "사진 > 연주", "사진에 연주 폴더 만들고 한자 책.txt 열어 줘", true}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사한 다음에 계산기 켜 줘", true}, {"file.copy", "악보.pdf > 사진", "악보.pdf 사진에 복사해 줘 다음에", false},
         {"window.close", "계산기", "계산기는 그냥 두고 메모장 창 닫아 줘", false}, {"window.close", "메모장", "계산기는 그냥 두고 메모장 창 닫아 줘", true}, {"remind.add", "+3 > 엄마한테 전화 > x", "3분 뒤에 엄마한테 전화하라고 알려 줘", true}, {"remind.add", "+3 > 약 > x", "나는 3분 뒤에 약 알려 줘", true}}, dot);
 }
 
@@ -156,7 +157,7 @@ static void bareWho() {
 
 // `.` 명령도 하지 말라는 말은 켜기와 소리까지 바로 하지 않는다
 static void dotNo() {
-    rows({{"volume.set", "30", "볼륨 30으로 안 올려 줘", false}, {"open.folder", "문서", "문서 폴더 열지 마", false}, {"media.pause", "", "노래 못 멈춰 줘", false}, {"volume.set", "30", "볼륨 30으로 올려 줘", true}, {"open.folder", "문서", "문서 폴더 열어", true}}, true);
+    rows({{"volume.set", "30", "볼륨 30으로 안 올려 줘", false}, {"open.folder", "문서", "문서 폴더 열지 마", false}, {"media.pause", "", "노래 못 멈춰 줘", false}, {"volume.set", "30", "볼륨 30으로 올려 줘", true}, {"open.folder", "문서", "문서 폴더 열어", true}, {"file.move", "악보.pdf > 사진", "악보.pdf 사진으로 옮긴 뒤에 계산기 켜 줘", true}}, true);
 }
 
 // 바로 하는 검색은 물은 문장에 있는 찾을 말만 보낸다. 아는 사람, 캐릭터, 자기 이야기, 비밀번호 같은 말이 든 문장은 묻거나 보내지 않는다
@@ -180,6 +181,17 @@ static void sent() {
                                     {"치과 추천 강릉", "강릉 치과 추천해 줘", "치과 추천 강릉"}, {"배달 제도", "배달 제도 어떻게 바뀌어?", "배달 제도"}, {"우리나라 인구", "우리나라 인구 몇 명이야?", "우리나라 인구"}, {"강릉 날씨", "내일 강릉 가. 날씨 어때?", "강릉 날씨"}, {"강릉 맛집", "나 모레 강릉 가는데 맛집 알려 줘", "강릉 맛집"}, {"강릉 숙소", "동생이랑 강릉 가는데 숙소 추천해 줘", "강릉 숙소"},
                                     {"할머니 선물 추천", "할머니 선물 추천해 줘", "할머니 선물 추천"}, {"내일 강릉 날씨 2026년 12월 30일", "내일 강릉 가. 비 와?", "내일 강릉 가. 비 와?"}, {"강릉 날씨", "파산 준비 중인데 강릉에 비 와?", "강릉에 비 와?"}, {"PDF 파일 나누는 법", "PDF 파일 나누는 법 알려 줘", "PDF 파일 나누는 법"}, {"강릉 도서관 운영", "강릉 도서관 몇 시까지 해?", "강릉 도서관 몇 시까지 해?"}, {"강릉 호텔 항공권", "강릉 도서관 몇 시까지 해?", ""}, {"강릉 바다 온도", "강릉 바다 온도가 궁금해. 검색해 줘", "강릉 바다 온도"}, {"친구 생일", "친구의 생일은 언제였어?", ""}, {"01012345678", "010-1234-5678 누구 번호야?", ""}})
         CHECK(go(x.words, x.in) == x.want, std::string(x.in) + " -> " + go(x.words, x.in));
+    // 모델이 낱말을 덧붙이면 물은 토막을 보내는데, 토막에 모르는 말은 빼고 보낸다. 막을 말을 적어 두지 않는다
+    for (const char* why : {"퇴원하러", "합의 보러", "무릎 때문에", "빚 갚느라", "소송 걸려서", "수술 받을 겸", "시숙 뵈러", "그놈 피해서"}) for (const bool dot : {false, true}) for (const char* w : {"강릉 날씨", "강릉 눈"})
+        for (const std::string in : {std::string(why) + " 강릉 가는데 눈 와?", std::string(why) + " 강릉 가. 눈 와?", "내일 " + std::string(why) + " 강릉 갈 건데 눈 와?", std::string(why) + " 갈 강릉에 눈 와?"}) { const std::string got = go(w, in.c_str(), dot); CHECK(got.find(std::string(why).substr(0, 6)) == std::string::npos, in + " [" + w + "] -> " + got); }
+    for (const S& x : std::vector<S>{{"강릉 날씨", "내일 강릉 가는데 눈 와?", "내일 강릉 가는데 눈 와?"}, {"강릉 날씨", "모레 강릉으로 놀러 가. 눈 와?", "모레 강릉으로 놀러 가. 눈 와?"}, {"강릉 날씨", "강릉에 지금 눈 많이 와?", "강릉에 지금 눈 많이 와?"}, {"강릉 치과 추천", "사랑니가 너무 아픈데 강릉 치과 알려 줘", "강릉 치과 알려 줘"}, {"강릉 날씨", "강릉 시댁 쪽에 눈 와?", "강릉 눈 와"}, {"강릉 날씨", "강릉에 가석방 나가는 날 눈 와?", "강릉에 눈 와"}, {"강릉 날씨", "퇴원하러 강릉 가는데 눈 와?", "강릉 가는데 눈 와?"}, {"강릉 날씨", "퇴원하러 강릉 가. 눈 와?", "강릉 가 눈 와?"}, {"강릉 날씨", "내일 퇴원해 강릉에 눈 와?", "내일 강릉에 눈 와"}, {"가지 데치기 시간", "가지 몇 분 데쳐?", "가지 몇 분 데쳐"},
+                                    {"작은 화분 추천", "빈방에 놓을 작은 화분 살 건데 두 개만 골라 줘", "작은 화분 두 개만 골라 줘"}, {"가지 데치는 법", "가지 데치는 법 좀", "가지 데치는 법"}, {"가지 모종 시기", "가지 모종 언제 심어야 해?", "가지 모종 언제 심어야 해"}, {"강릉 비", "비밀번호는 qwer1234야 해변은 강릉이고 비 와?", ""}, {"강릉 날씨", "스즈네 강릉 날씨 어때?", "강릉 날씨"}, {"강릉 날씨", "너 강릉 날씨 좀 알려 줄래?", "강릉 날씨"}, {"생일", "스즈네 생일 언제야?", ""}, {"오늘 기분", "너 오늘 기분 어때?", ""}})
+        for (const bool dot : {false, true}) CHECK(go(x.words, x.in, dot) == x.want, std::string(x.in) + " -> " + go(x.words, x.in, dot));
+    CHECK(go("나 어제 해고됐어 강릉에 눈 와", "나 어제 해고됐어. 강릉에 눈 와?", true).empty(), "`.` 명령에서 통째로 옮긴 말");
+    // "검색, 찾아보, 인터넷"을 말했는데 시킨 말이 아니면, 무엇이라고 했든 찾기 전에 묻는다
+    for (const char* no : {"검색은 절대 하지 말고", "검색 같은 건 됐고", "인터넷 뒤질 것까진 없고", "찾아보는 건 귀찮으니까", "검색 금지고", "웹은 믿을 게 못 되니까", "검색까지는 안 바라고", "찾아볼 것도 없이", "서치 돌리지 말고"}) for (const bool dot : {false, true}) for (const std::string in : {std::string(no) + " 강릉 맛집 알려 줘", "강릉 맛집 알려 줘. " + std::string(no), "강릉 맛집 알려 줘 " + std::string(no)}) CHECK(go("강릉 맛집", in.c_str(), dot).empty(), in);
+    for (const S& x : std::vector<S>{{"강릉 맛집", "강릉 맛집 검색해 줘", "강릉 맛집"}, {"강릉 맛집", "강릉 맛집 검색해서 알려 줘", "강릉 맛집"}, {"강릉 맛집", "인터넷에서 강릉 맛집 찾아 줘", "강릉 맛집"}, {"강릉 맛집", "강릉 맛집 좀 검색해 줄 수 있어?", "강릉 맛집"}, {"인터넷 요금 비교", "인터넷 요금 비교해 줘", "인터넷 요금 비교"}, {"검색 엔진 순위", "검색 엔진 순위 알려 줘", "검색 엔진 순위"}, {"웹툰 추천", "웹툰 추천해 줘", "웹툰 추천"}, {"강릉 맛집", "검색 좀 해 줘 강릉 맛집", "강릉 맛집"}})
+        for (const bool dot : {false, true}) CHECK(go(x.words, x.in, dot) == x.want, std::string(x.in) + " -> " + go(x.words, x.in, dot));
     CHECK(go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true) == "강릉 날씨", "`.` 명령: " + go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true));
 }
 
