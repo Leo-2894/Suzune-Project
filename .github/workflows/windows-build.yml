@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - name: 빌드와 창 없는 시험
         shell: cmd
-        run: .\build.cmd -N  # 임시 진단: 짓기만 한다
+        run: .\build.cmd -LE window
       # 앱 실행·창 전면화 시험(Issue #121 PC-06)의 Electron 앱: 이 CI 안에서만 설치하고 시작 메뉴에 바로 가기를 둔다.
       - name: 시험용 Electron 앱 설치 (CI 안에서만)
         if: success() || failure()
@@ -62,43 +62,9 @@ jobs:
           "SUZUNE_PC_VSCODE=$exe" >> $env:GITHUB_ENV
       - name: 실제 창을 만드는 시험 (window)
         if: success() || failure()
-        shell: pwsh
+        shell: cmd
         env:
           SUZUNE_PC_REQUIRE: win32,uwp,browser,electron
           SUZUNE_PC_SECRET: edge,vscode
           SUZUNE_PC_SOURCE: close
-        # 임시 진단: 같은 컴퓨터에서 조건 하나씩만 바꿔 네 번 잰다
-        run: |
-          [Console]::OutputEncoding = [Text.Encoding]::UTF8
-          $diag = '.\build\zz_diag_fg.exe'; $edge = "$env:LOCALAPPDATA\Microsoft\Edge\User Data"; $keep = "$env:RUNNER_TEMP\edge-keep"
-          "[DIAG] edge profile at start: $(Test-Path $edge)"
-          if (Test-Path $edge) { robocopy $edge $keep /E /NFL /NDL /NJH /NJS /R:0 | Out-Null }
-          function Reset-Browsers {
-            Get-Process msedge,chrome,firefox,electron -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-            Start-Sleep 3
-            if (Test-Path $edge) { Remove-Item -Recurse -Force $edge -ErrorAction SilentlyContinue }
-            if (Test-Path $keep) { robocopy $keep $edge /E /NFL /NDL /NJH /NJS /R:0 | Out-Null }
-          }
-          function Run-Order([string]$name) {
-            "[DIAG] ==== $name"
-            & $diag state $name
-            $stop = "$env:RUNNER_TEMP\stop-$name"; $out = "$env:RUNNER_TEMP\watch-$name.txt"
-            $w = Start-Process -FilePath $diag -ArgumentList 'watch',$stop -RedirectStandardOutput $out -PassThru -NoNewWindow
-            foreach ($t in 'bundle_live_tests','inapp_live_tests','clip_live_tests','pcwin_live_tests','fm_window_tests','fm_clear_live_tests') {
-              ctest --test-dir build -R "^$t$" -V | Select-String '^\d+: .*(DIAG|browser|electron|source|close|win32|uwp|FAIL)|Passed|\*\*\*Failed'
-            }
-            New-Item $stop -ItemType File | Out-Null; $w.WaitForExit(5000) | Out-Null
-            "[DIAG] bring while leftovers stay"; & $diag nudge; & $diag bring
-            "[DIAG] watch log"; Get-Content $out -Encoding utf8 | Where-Object { $_ -notmatch 'bundle|suzune.exe' }
-            Get-Process msedge,chrome,firefox,electron -ErrorAction SilentlyContinue | Group-Object Name | ForEach-Object { "[DIAG] left $($_.Name) $($_.Count)" }
-          }
-          # 원래 차례 그대로: 먼저 고치기 전, 다음에 같은 컴퓨터에서 고친 시험
-          $env:SUZUNE_DIAG_NOFIX = '1'
-          Run-Order 'before-fix'
-          Reset-Browsers
-          $env:SUZUNE_DIAG_NOFIX = ''
-          Run-Order 'after-fix'
-          Reset-Browsers
-          $env:SUZUNE_DIAG_NOFIX = '1'
-          Run-Order 'before-fix-again'
-          exit 0
+        run: ctest --test-dir build -L window --output-on-failure -V  # -V: 통과해도 [secret:]·[source] 줄을 남긴다(읽은 글은 찍지 않고 글자 수·판정만 찍는다)

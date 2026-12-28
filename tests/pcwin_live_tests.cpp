@@ -41,8 +41,8 @@ static int closeNew(const pc::Target& t, const std::set<unsigned long long>& bef
     return left;
 }
 
-// CI 전용(SUZUNE_PC_SOURCE=close): 이 시험 뒤에 새로 보이는 창을 모두 치운다. openWindows() 는 제목 없는 창을 빼므로 엣지의 첫 실행 화면이 닫히지 않고 남아,
-// 뒤에 여는 앱의 앞자리와 다음 시험(fm_clear_live_tests)의 바탕을 가렸다(#175). 닫기 요청에 남으면 이 시험이 켠 프로세스만 끝낸다.
+// CI 전용(SUZUNE_PC_SOURCE=close): 이 시험 뒤에 새로 보이는 창을 모두 치운다. openWindows() 는 제목 없는 창을 빼므로 엣지가 처음 켜질 때의 제목 없는 창이 닫히지 않고 남아,
+// 뒤에 여는 앱의 앞자리와 다음 시험(fm_clear_live_tests)의 바탕을 가렸다(#175). 닫기 요청에 남으면 이 시험보다 늦게 켜진 프로세스만 끝낸다.
 static std::set<HWND> shown() {
     std::set<HWND> all;
     EnumWindows([](HWND h, LPARAM p) -> BOOL { if (IsWindowVisible(h) && !cloaked(h) && !(GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) reinterpret_cast<std::set<HWND>*>(p)->insert(h); return TRUE; }, reinterpret_cast<LPARAM>(&all));
@@ -50,7 +50,6 @@ static std::set<HWND> shown() {
 }
 static void clearNew(const std::set<HWND>& before) {
     if (env("SUZUNE_PC_SOURCE") != "close") return;
-    if (!env("SUZUNE_DIAG_NOFIX").empty()) { for (const auto& i : openWindows()) if (!before.count(reinterpret_cast<HWND>(i.w.handle))) PostMessageW(reinterpret_cast<HWND>(i.w.handle), WM_CLOSE, 0, 0); return; }  // [DIAG] 고치기 전과 같다
     FILETIME mine{}, x{}; GetProcessTimes(GetCurrentProcess(), &mine, &x, &x, &x);
     for (int round = 0; round < 10; ++round) {
         int left = 0;
@@ -246,7 +245,6 @@ static bool sourceCheck(bool closeNew, bool place = false) {
 struct Case { const char* kind; std::vector<std::string> names; };
 
 int main(int argc, char** argv) {
-    setvbuf(stdout, nullptr, _IONBF, 0);  // [DIAG]
     if (argc > 1 && std::string(argv[1]) == "--test-window") return testWindow();
     if (argc > 1 && std::string(argv[1]) == "--test-window-stubborn") return testWindow(true);
     const bool list = argc > 1 && std::string(argv[1]) == "--list";
