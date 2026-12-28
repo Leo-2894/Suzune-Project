@@ -2623,14 +2623,20 @@ inline bool lostTurn(const std::string& asked, const std::string& words) {
 // 바로 하는 웹 검색이 밖으로 보낼 글(#175). 빈 글이면 묻는다
 // 문장이 아니라 찾을 말(words)만 보낸다. 찾을 말은 모두 물은 토막이나, 하려는 일만 말한 앞 문장("내일 부산 가.")에 있어야 한다. 나가는 글은 늘 이번 말에 있는 말뿐이다(명세 SZ-07). 답은 원래의 부탁으로 하므로 물은 것이 빠지지 않는다
 // 모델이 때와 흔한 말("날씨", "비교")이나, 말에 없는 낱말을 하나 붙였으면("몇 시까지 해?" → "운영") 찾을 말 대신 물은 토막을 보낸다. 없는 낱말을 둘 넘게 붙였으면 묻는다. 물은 토막 밖의 이야기에만 있는 말을 골랐으면 묻는다
-inline std::string searchText(const std::string& words, const std::string& input, const std::string& who) {
+// why: 빈 글일 때 묻는 까닭. 사적인 말이라고 하는 것은 privateTalk 이 참일 때뿐이다
+constexpr const char* kSearchPrivate = "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서";
+constexpr const char* kSearchNotAsked = "찾아 달라는 말인지 확실하지 않아서";
+constexpr const char* kSearchOther = "찾을 말이 맞는지 확실하지 않아서";
+constexpr const char* kSearchUnknown = "뜻을 모르는 말이 있어 찾을 말이 맞는지 확실하지 않아서";
+inline std::string searchText(const std::string& words, const std::string& input, const std::string& who, std::string* why = nullptr) {
+    const auto no = [&](const char* cause) { if (why) *why = cause; return std::string(); };
     static const std::set<std::string> loose = {"오늘", "내일", "모레", "어제", "이번", "이번주", "다음주", "주", "주말", "최신", "최근", "현재", "지금", "요즘", "날씨", "예보", "기온", "추천", "비교", "정보", "뉴스", "소식", "가격", "후기", "순위", "종류", "일정", "여부", "뜻", "한국", "국내", "시간", "시기", "날짜", "이유", "방법", "법", "비용", "요금"}, blank = {"그거", "그것", "이거", "이것", "저거", "거", "것", "그", "이", "저", "뭐", "뭘", "좀"};
     static const std::regex day("[0-9]{1,4}(?:년|월|일|시)"), here("파일|문서|폴더|화면|클립보드|메일|메시지|볼륨|음량|밝기|\\.(?:txt|pdf|docx?|xlsx?|hwpx?)"), topic("법(?:$|[ ?.!을은이])|방법|이유|차이|추천|뜻|순서");  // topic: "PDF 파일 합치는 법"은 이 PC의 것이 아니다
-    std::vector<std::string> keys = alarms::alarmWords(words); keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const std::string& k) { return blank.count(k) > 0; }), keys.end()); if (keys.empty()) return {};
+    std::vector<std::string> keys = alarms::alarmWords(words); keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const std::string& k) { return blank.count(k) > 0; }), keys.end()); if (keys.empty()) return no(kSearchOther);
     const std::vector<Asked> parts = askedIn(words, input, who, keys); std::string where, plans; bool order = false, told = false;
     for (const Asked& p : parts) order = order || p.order;
     for (const Asked& p : parts) if (!order || p.order) { where += (where.empty() ? "" : " ") + p.text; told = told || p.told || p.order; }  // 검색을 시킨 문장이 있으면 그 문장만 본다
-    if (where.empty()) return {};
+    if (where.empty()) return no(kSearchNotAsked);
     static const std::set<std::string> outside = {"날씨", "예보", "기온", "뉴스", "소식", "가격", "요금", "비용", "순위", "후기"};  // "스즈네 수원 날씨 어때?"는 부르는 말이고 "스즈네 생일 언제야?"는 캐릭터를 묻는 말이다
     if (std::any_of(keys.begin(), keys.end(), [&](const std::string& k) { return outside.count(k) > 0; })) { const size_t p = where.find(' '); const std::string call = squash(where.substr(0, p)); if (p != std::string::npos && (call == "스즈네" || call == "스즈네야" || call == "너" || call == "야" || (!who.empty() && (call == squash(who) || call == squash(who) + "야" || call == squash(who) + "아")))) where.erase(0, p + 1); }
     const std::vector<std::string> all = sentences(input);
@@ -2638,7 +2644,7 @@ inline std::string searchText(const std::string& words, const std::string& input
     if (order && std::none_of(keys.begin(), keys.end(), [&](const std::string& k) { return !loose.count(k) && has(where, k); }) && all.size() > 1)  // "가나산 높이가 궁금해. 검색해 줘": 시키는 문장에 찾을 말이 없으면 바로 앞 문장이다
         for (size_t i = 1; i < all.size(); ++i) if (std::any_of(parts.begin(), parts.end(), [&](const Asked& p) { return p.order && has(all[i], lowerAscii(squash(p.text))); }) && knownPiece(all[i - 1], keys) && !privateTalk(all[i - 1], who)) { where = all[i - 1] + " " + where; break; }
     for (const std::string& one : all) { const std::string part = lastPart(one), x = onlyPlan(one, keys) ? withoutMe(one) : onlyPlan(part, keys) ? withoutMe(part) : planKeys(part, keys); if (!x.empty() && !privateTalk(x, who)) plans += " " + x; }
-    if (!order && std::regex_search(where.substr(0, 2000), here) && !std::regex_search(where.substr(0, 2000), topic)) return {};
+    if (!order && std::regex_search(where.substr(0, 2000), here) && !std::regex_search(where.substr(0, 2000), topic)) return no(kSearchNotAsked);
     const int people = told && std::regex_search(where.substr(0, 2000), std::regex("추천|선물")) ? 1 : 2;  // "부모님 선물 추천해 줘"는 누구의 이야기가 아니다
     const bool secret = privateTalk(where, who, told ? 0 : 2);  // 알려 달라는 말이면 아는 사람을 불렀어도 찾을 말에만 없으면 된다("엄마 생신 선물" → "생신 선물")
     bool named = false, added = false, fromPlan = false; int changed = 0;
@@ -2646,15 +2652,15 @@ inline std::string searchText(const std::string& words, const std::string& input
         const bool in = has(where, k) || has(plans, k); named = named || (in && !loose.count(k) && !std::regex_match(k, day));
         fromPlan = fromPlan || (in && !has(where, k)); if (in) continue;
         if (loose.count(k) || std::regex_match(k, day)) { added = true; continue; }
-        if (has(input, k)) return {};  // 묻지 않은 이야기에서 고른 말이다
+        if (has(input, k)) return no(privateTalk(input, who) ? kSearchPrivate : kSearchOther);  // 묻지 않은 이야기에서 고른 말이다
         size_t n = 0, chars = 0; for (; n < k.size(); ++n) if ((static_cast<unsigned char>(k[n]) & 0xC0) != 0x80 && ++chars > 2) break;  // 말끝이 달라도 되게 앞 두 글자만
         named = named || (chars >= 2 && has(where, k.substr(0, n))); changed += chars < 2 || !has(where, k.substr(0, n)) ? 2 : 1;
     }
     added = added || lostTurn(where, words);  // 물은 토막을 그대로 보내거나, 모르는 말이 있으면 묻는다
-    if ((!named && !order) || (secret && (!order || changed || added)) || ((changed || added) && privateTalk(where, who, people)) || privateTalk(words, who, people)) return {};
-    if (!order && changed > 2) return {};  // 말에 없는 낱말이 둘이면 다른 것을 찾으려는 것일 수 있다
+    if ((!named && !order) || (secret && (!order || changed || added)) || ((changed || added) && privateTalk(where, who, people)) || privateTalk(words, who, people)) return no(secret || privateTalk(where, who, people) || privateTalk(words, who, people) ? kSearchPrivate : kSearchOther);
+    if (!order && changed > 2) return no(kSearchOther);  // 말에 없는 낱말이 둘이면 다른 것을 찾으려는 것일 수 있다
     if (!changed && !added) return words;
-    const std::string sent = askedOnly(where, who, keys); return sent.empty() ? sent : (fromPlan ? plans.substr(1) + " " : "") + sent;
+    const std::string sent = askedOnly(where, who, keys); return sent.empty() ? no(privateTalk(where, who) ? kSearchPrivate : kSearchUnknown) : (fromPlan ? plans.substr(1) + " " : "") + sent;
 }
 // 파일 이름 앞에 붙지만 이름이 아닌 것을 아는 말(때, "적어 둔")
 inline const std::set<std::string>& leadWords() {
@@ -2790,7 +2796,9 @@ public:
                 if (wider && t.action == Action::Launch) { if (!same) same = exec->find(t.action, t.words); for (Target& x : same->items) x.unsure = x.unsure || x.partly; }
             }
             } catch (const std::regex_error&) { t.origin = Origin::Model; same.reset(); notAsked = "열어 달라는 말인지 확실하지 않아서"; }  // 판정하지 못하면 묻는다. 길이로 막아서 나지 않아야 하는 예외다
-            if (t.action == Action::Search && t.origin == Origin::Model && !external && !dot && !takenBack(t.action, t.words, input) && !notOrdered(t.action, t.words, input) && !searchText(t.words, input, who).empty() && (!unfit || unfit(input, {}).empty())) t.origin = Origin::User;
+            if (t.action == Action::Search && t.origin == Origin::Model && !external && !dot && !takenBack(t.action, t.words, input) && !notOrdered(t.action, t.words, input) && (!unfit || unfit(input, {}).empty())) {
+                std::string cause; if (!searchText(t.words, input, who, &cause).empty()) t.origin = Origin::User; else if (cause != kSearchNotAsked) notAsked = cause;  // 사용자가 물은 말이다. 먼저 제안한 것이 아니다
+            }
             lk.lock();
         }
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
@@ -2811,8 +2819,8 @@ public:
         const auto exec = exec_;
         // 바로 하는 웹 검색은 이번 말에 있다고 확인한 찾을 말만 보낸다(searchText. 다른 이야기, 앞 대화, 기억이 섞이지 않게). 사용자가 찾을 말을 그대로 적은 명령(/search)은 적은 대로 보낸다
         // 그 밖의 검색은 승인 칸에 보인 검색어 그대로 보낸다.
-        bool secret = false; const std::string send = t.action != Action::Search || t.origin != Origin::User || external ? std::string() : typed ? input : searchText(t.words, input, who); const bool ownWords = !send.empty();
-        if (t.action == Action::Search && t.origin == Origin::User && !external && !ownWords) { t.origin = Origin::Model; secret = true; }  // 사적인 말이 섞여 찾을 말만 보이고 묻는다
+        std::string cause; const std::string send = t.action != Action::Search || t.origin != Origin::User || external ? std::string() : typed ? input : searchText(t.words, input, who, &cause); const bool ownWords = !send.empty();
+        if (t.action == Action::Search && t.origin == Origin::User && !external && !ownWords) t.origin = Origin::Model;  // 보낼 말을 고르지 못했다(cause). 찾을 말만 보이고 묻는다
         lk.unlock();
         if (!apps && soundAction(t.action) && !external && appSound(input, [&](const std::string& n) { return exec->supports(Action::Launch) && exec->find(Action::Launch, n).fail == Failure::None; })) {
             lk.lock();
@@ -2842,7 +2850,7 @@ public:
         if (unsure || vague || !doubt.empty() || needsApproval(t, pre)) {
             const bool back = !pre && !t.external && t.origin == Origin::Model && takenBack(t.action, t.words, input), other = !pre && !t.external && t.origin == Origin::Model && notOrdered(t.action, t.words, input);
             t.status = Status::Pending; t.at = nowMs(); t.target = t.choices.size() == 1 ? t.choices[0] : Target{}; t.say = doubt.empty() ? f.say : doubt + (soundAction(t.action) ? " PC 전체 소리가 바뀌어." : playAction(t.action) ? " 지금 재생 중인 것에 하게 돼." : "");
-            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : t.action == Action::AppDo ? (appAsked(t.words, input) ? "앱 안에서 누르고 쓰는 일이라" : "앱 안에서 누르고 쓰는 일이고 내가 먼저 제안한 작업이라") : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : secret ? "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서" : other ? "그렇게 해 달라는 말인지 확실하지 않아서" : vague ? (t.filled == 2 ? "이야기를 어디까지 말한 것인지 확실하지 않아서" : "어느 답을 말한 것인지 확실하지 않아서") : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : t.action == Action::OpenFile || t.action == Action::FileMove || t.action == Action::FileCopy || t.action == Action::FileRename ? "말한 그 파일이 맞는지 확실하지 않아서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
+            t.why = std::string(t.action == Action::DocRead ? "문서의 글을 읽어 보내는 일이라" : t.action == Action::FileAppend ? "있는 파일의 내용을 바꾸는 일이라" : t.action == Action::AppDo ? (appAsked(t.words, input) ? "앱 안에서 누르고 쓰는 일이라" : "앱 안에서 누르고 쓰는 일이고 내가 먼저 제안한 작업이라") : back ? "부탁을 거둔 말이 함께 있는 것 같아서" : !cause.empty() ? cause.c_str() : other ? "그렇게 해 달라는 말인지 확실하지 않아서" : vague ? (t.filled == 2 ? "이야기를 어디까지 말한 것인지 확실하지 않아서" : "어느 답을 말한 것인지 확실하지 않아서") : unsure ? "지우라고 한 알림이 맞는지 확실하지 않아서" : !pre && t.origin == Origin::Model ? (t.dot ? "`.` 명령에 없는 대상·동작을 골라서" : !t.external && !notAsked.empty() ? notAsked.c_str() : t.external && !notAsked.empty() ? "화면·웹 자료가 든 대화에서 나온 작업이라" : "먼저 제안한 작업이라") : t.external ? "화면·웹 자료가 든 대화에서 나온 작업이라" : unsureTarget(t) && t.choices.size() == 1 ? (t.action == Action::SteamPlay ? "말한 이름과 꼭 같은 게임이 아니라서" : t.action == Action::OpenFile || t.action == Action::FileMove || t.action == Action::FileCopy || t.action == Action::FileRename ? "말한 그 파일이 맞는지 확실하지 않아서" : f.say.empty() ? "말한 이름과 꼭 같은 앱이 아니라서" : "말한 것보다 넓게 바뀌어서") : !tableAsks(t) ? "후보가 여럿이라"
                                 : t.voice ? "음성으로 들어온 부탁이라" : overwrites(t) ? "같은 이름 파일을 덮어쓰게 돼서" : t.action == Action::Read ? "화면 글을 보내는 창 읽기라"
                                 : "`.` 명령이 아닌 화면·클립보드 읽기라") + " 승인이 필요해." + (t.span.empty() ? "" : " " + t.span) + (f.why.empty() ? "" : " " + f.why);
             return keep(t);

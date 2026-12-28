@@ -205,8 +205,22 @@ static void sent() {
     CHECK(go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true) == "강릉 날씨", "`.` 명령: " + go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true));
 }
 
+// 묻는 까닭은 실제 까닭이다(#175 바퀴 2). 사적인 말이 없으면 사적인 말이라고 하지 않는다. 묻는지는 그대로다
+static void whyAsked() {
+    struct W { const char *words, *in, *why; };
+    for (const W& x : std::vector<W>{{"할아버지 제사", "할아버지 제사 언제야?", "사적인 말"}, {"파산 비", "나 파산 신청했어. 속초에 비 와?", "사적인 말"}, {"속초 비", "우리 이모 전화번호는 0331234567이고 속초에 비 와?", "사적인 말"},
+                                    {"속초 날씨", "속초 처가댁 근처에 눈 와?", "뜻을 모르는 말"}, {"구두 굽 추천", "굽 안 달린 구두 추천해 줘", "뜻을 모르는 말"}, {"속초 펜션 렌터카", "속초 수족관 몇 시까지 해?", "찾을 말이 맞는지"}})
+        for (const bool dot : {false, true}) {
+            pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; const pc::Task t = b.propose("search", x.words, x.in, false, false, dot, false, {}, "하루");
+            CHECK(e->runs == 0 && t.status == pc::Status::Pending && t.why.rfind(x.why, 0) == 0 && t.why.find("승인이 필요해.") != std::string::npos, std::string(x.in) + (dot ? " [.] " : " ") + t.why);
+        }
+    pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit;
+    CHECK(b.propose("search", "속초 여행", "속초 여행 재밌었어", false, false, true).why.rfind("찾아 달라는 말인지", 0) == 0, "묻지 않은 말: " + b.list().back().why);
+    CHECK(b.propose("search", "속초 맛집", "오늘 심심하다", false).why.rfind("먼저 제안한 작업이라", 0) == 0, "모델이 꺼낸 것: " + b.list().back().why);
+}
+
 int main() {
-    everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
