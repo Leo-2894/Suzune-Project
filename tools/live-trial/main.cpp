@@ -69,6 +69,17 @@ struct App {
 
 struct Opt { std::string cmd; fs::path sheet, app, out, base, chatgpt, persona = L"garam"; int budget = 0, limit = 0; bool quiet = false, noBrowser = false, setupOnly = false; std::string until; };
 
+// Windows 에 여는 일을 맡기고 기다린다. 앱을 고르라는 창이 뜨면 여는 호출이 돌아오지 않을 수 있어 따로 돌린다. 맡기기 전에 없던 그 창만 닫는다
+std::set<HWND> pickers() {
+    std::set<HWND> v; EnumWindows([](HWND h, LPARAM p) -> BOOL { if (IsWindowVisible(h) && trial::exeOf(h) == L"openwith.exe") reinterpret_cast<std::set<HWND>*>(p)->insert(h); return TRUE; }, reinterpret_cast<LPARAM>(&v)); return v;
+}
+// shortcut: 기다리지 않기로 한 뒤 늦게 열린 창은 시험의 창으로 알아보지 못할 수 있다. 실제로 보이면 그 앱을 켜는 데 드는 시간을 재서 kOpenMs 를 늘린다
+std::string openIt(std::function<bool()> run) {
+    const std::set<HWND> old = pickers(); const auto state = std::make_shared<std::atomic<int>>(-1); const auto t = Clock::now();
+    std::thread([state, run = std::move(run)] { const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); *state = run() ? 1 : 0; if (SUCCEEDED(co)) CoUninitialize(); }).detach();
+    return stops::opening([&] { return state->load(); }, [&] { bool any = false; for (const HWND h : pickers()) if (!old.count(h)) { PostMessageW(h, WM_CLOSE, 0, 0); any = true; } return any; }, [&] { Sleep(200); return since(t); });
+}
+
 // ---- 준비(set) ---- 빈 글이면 됨
 std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o) {
     const std::string& k = l[0]; const auto arg = [&](size_t n) { return n < l.size() ? l[n] : std::string(); };
@@ -93,8 +104,8 @@ std::string prepare(const sheet::Line& l, const pcread::Reader& r, const Opt& o)
         STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{}; if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return "압축하지 못했어";
         WaitForSingleObject(pi.hProcess, 20000); DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return code ? "압축하지 못했어" : "";
     }
-    if (o.noBrowser && (k == "open" || k == "url") && trial::Users::web(k == "url" ? files::wide(arg(1)) : std::wstring(at))) return "브라우저를 쓰지 않는 시험이야"; if (k == "open") { r.windows->expect(at); return files::shellOpen(at, L"") ? "" : "열지 못했어"; }
-    if (k == "url") { r.windows->expect(files::wide(arg(1))); return pcwin::openUrl(arg(1)) ? "" : "열지 못했어"; }
+    if (o.noBrowser && (k == "open" || k == "url") && trial::Users::web(k == "url" ? files::wide(arg(1)) : std::wstring(at))) return "브라우저를 쓰지 않는 시험이야"; if (k == "open") { r.windows->expect(at); return openIt([at] { return files::shellOpen(at, L""); }); }
+    if (k == "url") { r.windows->expect(files::wide(arg(1))); return openIt([u = arg(1)] { return pcwin::openUrl(u); }); }
     if (k == "run") {  // 창이 뜨기만 하는 Windows 기본 앱만. 메모장은 사용자의 옛 글을 되살릴 수 있어 넣지 않는다
         if (arg(1) != "calc.exe" && arg(1) != "mspaint.exe" && arg(1) != "explorer.exe") return "켤 수 없는 앱: " + arg(1);
         const std::wstring in = arg(2).empty() ? std::wstring() : sheet::inside(r.root, arg(2)); if (!arg(2).empty() && in.empty()) return "시험 폴더 밖의 자리"; r.windows->expect(files::wide(arg(1)));

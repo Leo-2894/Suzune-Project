@@ -1,6 +1,7 @@
 #pragma once
 // 비서 실전 시험(Issue #175)을 멈추는 규칙. 값만 받아 가르고, 화면과 입력을 직접 보지 않는다.
 #include <cstdio>
+#include <functional>
 #include <string>
 
 namespace stops {
@@ -29,6 +30,17 @@ private:
 };
 
 inline bool noOthers(bool read, size_t players) { return read && !players; }  // 다른 재생 앱이 없다고 말할 수 있나. 읽지 못했으면 아니다
+
+// 준비에서 파일이나 주소를 연다. done: 아직이면 -1, 못 열었으면 0, 열었으면 1. asked: 어떤 앱으로 열지 묻는 창이 새로 떠서 닫았나. nap: 잠깐 쉬고 지금(밀리초)을 준다
+// 묻는 창은 맡긴 뒤에 늦게 뜨기도 해서, 연 뒤에도 1.5초를 더 본다. 빈 글이면 됨
+constexpr long long kOpenMs = 20000;
+inline std::string opening(const std::function<int()>& done, const std::function<bool()>& asked, const std::function<long long()>& nap) {
+    for (long long now = 0, ended = -1;; now = nap()) {
+        if (asked()) return "어떤 앱으로 열지 묻는 창이 떠서 고르지 않고 닫았어";
+        const int d = done(); if (d == 0) return "열지 못했어"; if (d == 1 && ended < 0) ended = now;
+        if (ended >= 0 ? now - ended >= 1500 : now >= kOpenMs) return ended >= 0 ? "" : "여는 데 너무 오래 걸려서 기다리지 않았어";
+    }
+}
 
 constexpr int kStarts = 20;  // 결과 폴더 하나에서 앱을 켜는 수의 상한. 켤 때마다 다음 호출이 사용자의 ChatGPT 연결을 갱신한다
 // 도는 호출이 없는 것이 1초 이어졌나. 연결 갱신은 답을 받은 바로 뒤에 새 값을 파일에 쓴다

@@ -74,6 +74,8 @@ UTF-8, 한 줄에 부탁 하나인 JSON이다. `#`으로 시작하는 줄은 건
 
 `set`: `dir 자리`, `file 자리 글`, `copy 시험지옆파일 자리`, `move 자리 새자리`(받던 파일이 다 받아진 것은 `["later","15","move","다운로드\\가.zip.crdownload","다운로드\\가.zip"]`), `old 자리 날수`(고친 때를 옛날로), `zip 자리 이름=글 …`, `wav 자리 초`(소리 없는 소리 파일), `open 자리`, `run 앱 [자리]`(`calc.exe`, `mspaint.exe`, `explorer.exe`), `url 주소`, `clip 글`, `volume 수`, `mute on|off`, `brightness 수`, `front 앱 [제목]`, `min 앱 [제목]`, `sleep 초`, `later 초 준비…`(부탁한 뒤 그 초에), `await 초 조건…`(그 상태가 될 때까지).
 
+`open`과 `url`은 20초 안에 열리지 않으면 기다리지 않고 그 부탁을 미검증으로 남긴다. Windows가 어떤 앱으로 열지 묻는 창을 띄우면 고르지 않고, 그때 새로 뜬 그 창만 닫는다.
+
 `want`: 가능한 값은 `가|나`처럼 여럿을 적을 수 있다. 빈칸과 대소문자는 보지 않는다.
 
 | 무엇 | 조건 |

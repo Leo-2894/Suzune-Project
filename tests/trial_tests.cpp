@@ -162,6 +162,12 @@ static void watching15() {
     CHECK(sheet::shownTitle("chrome.exe", "(12) 가나 영상 - Google Chrome") == "(수) 가나 영상 - Google Chrome" && sheet::shownTitle("msedge.exe", "가나 (3+) - 홍길동 - Microsoft Edge") == "가나 (수) - (프로필) - Microsoft Edge" && sheet::shownTitle("chrome.exe", "받은편지함 - Chrome") == "(계정 화면)" && sheet::shownTitle("notepad.exe", "보고서 (2)") == "보고서 (2)");
     CHECK(sheet::shownUrl("https://mail.example.com/u/0/?a=b") == "https://mail.example.com" && sheet::shownUrl("https://example.com/a?q=가") == "https://example.com/a?q=가");
     CHECK(stops::left("09:45", 9 * 60 + 30) == 15 && stops::left("09:45", 9 * 60 + 45) == 0 && stops::left("09:45", 9 * 60 + 50) == 0 && stops::left("00:10", 23 * 60 + 50) == 20 && stops::left("9시", 0) == -1 && stops::left("24:00", 0) == -1 && stops::left("09:4x", 0) == -1);
+    {   // 준비에서 여는 것(#175). 늦게 뜨는 묻는 창도 보고, 끝나지 않으면 기다리지 않는다
+        const auto run = [](long long ends, int as, long long asks) { long long now = 0; const std::string why = stops::opening([&] { return now >= ends ? as : -1; }, [&] { return now >= asks; }, [&] { return now += 200; }); return std::make_pair(why, now); };
+        const long long never = 1LL << 40; CHECK(run(400, 1, never) == std::make_pair(std::string(), 2000LL)); CHECK(run(0, 0, never).first == "열지 못했어");
+        CHECK(run(never, 1, 600).first.find("고르지 않고 닫았어") != std::string::npos && run(200, 1, 1000).first.find("고르지 않고 닫았어") != std::string::npos);
+        const auto slow = run(never, 1, never); CHECK(!slow.first.empty() && slow.second == stops::kOpenMs);
+    }
     stops::Watch w(true, 150000); CHECK(!w.done(2000, false, true) && !w.done(4900, false, true) && w.done(5000, false, true));       // 맞은 채로 3초
     stops::Watch f(true, 150000); CHECK(!f.done(2000, false, true) && !f.done(4000, false, false) && !f.done(6000, false, true) && !f.done(8000, false, true) && f.done(9000, false, true));  // 풀렸다가 다시 맞으면 처음부터
     stops::Watch n(true, 150000); CHECK(!n.done(2000, false, false) && !n.done(16999, false, false) && n.done(17000, false, false));   // 맞지 않으면 15초
