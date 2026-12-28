@@ -994,6 +994,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
 // 찾기 결과를 뒤 단계가 쓰면 그 찾기는 열지 않고 목록만 본다(③ 결정 7703270084: 찾기는 하나여도 바로 열지 않는다).
 // shortcut: 자료 단계의 대상 글은 자료 본문의 첫 줄이다(모델을 다시 부르지 않는다). 승인 칸에 그 글이 그대로 보인다.
 inline int stepRef(const std::string& all, pc::Action a = pc::Action::Unknown) {  // 대상 안의 `@N`(앞 단계 번호), 없으면 0. 적을 글 속의 것은 보지 않는다
+    if (a == pc::Action::AppDo) return 0;  // 쓸 글이다(parsePlan 이 앞 단계의 것을 이미 막았다)
     const std::string words = pc::actionRow(a).body == pc::Body::None ? all : all.substr(0, pc::bodyAt(a, all));
     const size_t at = words.find('@');
     return at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '1' && words[at + 1] <= '3' ? words[at + 1] - '0' : 0;
