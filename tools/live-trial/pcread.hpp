@@ -256,9 +256,9 @@ inline std::string json(const Shot& s, const std::wstring& root, bool texts) {  
     o += "],\"windows\":["; int z = 0;
     for (const Win& w : s.wins) {
         ++z; if (!w.ours) continue;  // 사용자의 창은 수만 센다
-        comma(); o += "{\"z\":" + std::to_string(z) + ",\"exe\":" + jstr(w.exe) + ",\"clean\":" + (w.clean ? "true" : "false") + ",\"title\":" + jstr(w.title) + ",\"front\":" + (w.front ? "true" : "false") + ",\"min\":" + (w.min ? "true" : "false") + ",\"max\":" + (w.max ? "true" : "false") +
+        comma(); o += "{\"z\":" + std::to_string(z) + ",\"exe\":" + jstr(w.exe) + ",\"clean\":" + (w.clean ? "true" : "false") + ",\"title\":" + jstr(sheet::shownTitle(w.exe, w.title)) + ",\"front\":" + (w.front ? "true" : "false") + ",\"min\":" + (w.min ? "true" : "false") + ",\"max\":" + (w.max ? "true" : "false") +
             ",\"box\":[" + std::to_string(w.box.left) + "," + std::to_string(w.box.top) + "," + std::to_string(w.box.right) + "," + std::to_string(w.box.bottom) + "],\"style\":" + std::to_string(w.style) + ",\"ex\":" + std::to_string(w.ex) + ",\"tabs\":" + std::to_string(w.tabs);
-        if (const auto u = s.urls.find(w.h); u != s.urls.end()) o += ",\"url\":" + jstr(u->second);
+        if (const auto u = s.urls.find(w.h); u != s.urls.end()) o += ",\"url\":" + jstr(sheet::shownUrl(u->second));
         if (const auto f = s.folders.find(w.h); f != s.folders.end()) { o += ",\"folder\":" + jstr(f->second.at) + ",\"picked\":["; for (const std::string& p : f->second.picked) { comma(); o += jstr(p); } o += "]"; }
         if (texts && w.clean) o += ",\"text\":" + jstr(pcwin::readWindowText(w.h)) + ",\"selected\":" + jstr(selection(w));
         o += "}";

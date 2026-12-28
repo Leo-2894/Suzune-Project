@@ -246,6 +246,29 @@ inline bool aimed(const Item& i, const Act& a) {
     return false;
 }
 
+// 기록에 적기 전에 가린다: 메일 주소, 브라우저 제목의 알림 수, 계정이나 메일 화면의 제목, 브라우저 프로필의 이름. 원문은 어디에도 남기지 않는다
+inline std::string veil(const std::string& t) {
+    const auto left = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || std::string("._%+-").find(c) != std::string::npos; }; const auto right = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-'; };
+    std::string o; size_t from = 0;
+    for (size_t at = t.find('@'); at != std::string::npos; at = t.find('@', at + 1)) {
+        size_t a = at, b = at + 1; while (a > from && left(t[a - 1])) --a; if (a > from && a < at && t[a - 1] == '\\') a = (std::min)(at, a + (t[a] == 'u' ? 5 : 1));  // JSON 의 "\n", "\u003c" 는 이름이 아니다
+        while (b < t.size() && right(t[b])) ++b; if (a == at || t.substr(at, b - at).find('.') == std::string::npos) continue;
+        o += t.substr(from, a - from) + "(메일)"; from = b;
+    }
+    return o + t.substr(from);
+}
+inline bool browserExe(const std::string& exe) { return has(exe, "chrome|msedge|firefox|whale|brave|opera"); }
+inline std::string shownTitle(const std::string& exe, const std::string& title) {
+    if (!browserExe(exe)) return veil(title);
+    if (title.find('@') != std::string::npos || has(title, "계정|account|메일|mail|받은편지함|inbox|로그인|sign in")) return "(계정 화면)";
+    std::string t = title; const size_t edge = t.rfind("Microsoft"); if (edge != std::string::npos && has(t.substr(edge), "edge") && edge >= 3) { const size_t a = t.rfind(" - ", edge - 3 ? edge - 4 : 0); t = (a == std::string::npos ? std::string() : t.substr(0, a + 3) + "(프로필) - ") + t.substr(edge); }
+    std::string o; for (size_t i = 0; i < t.size(); ++i) { size_t e = i + 1; while (e < t.size() && std::isdigit(static_cast<unsigned char>(t[e]))) ++e; const size_t d = e; if (e < t.size() && t[e] == '+') ++e; if (t[i] == '(' && d > i + 1 && d < i + 6 && e < t.size() && t[e] == ')') { o += "(수)"; i = e; } else o += t[i]; }
+    return o;
+}
+inline std::string shownUrl(const std::string& url) {  // 계정이나 메일의 주소는 곳까지만
+    const size_t at = url.find("://"), end = at == std::string::npos ? url.find('/') : url.find('/', at + 3); const std::string host = url.substr(0, end); return has(host, "account|mail|login|auth") ? host : veil(url);
+}
+
 inline Verdict judge(const Item& i, const Seen& s) {
     Verdict v; const std::string said = s.replies.empty() ? std::string() : s.replies.back();
     v.over = s.calls > 5 || s.ms > 120000;
