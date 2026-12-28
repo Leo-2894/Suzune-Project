@@ -180,8 +180,9 @@ inline bool quietAction(pc::Action a) {
 // 실행 직전에 막을 까닭. 막지 않으면 빈 글
 inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const std::function<bool(unsigned long long)>& userWindow, const std::function<bool(unsigned long long)>& settled = [](unsigned long long) { return true; }) {
     if (quiet && !quietAction(a)) return "창 없는 연습이라 하지 않았어.";
-    if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path))) return "시험에서 켜지 않는 앱이야.";
+    if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path)) || (a == pc::Action::AppDo && bannedApp(t.title, t.path))) return "시험에서 켜지 않는 앱이야.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+    if (a == pc::Action::AppDo && t.window && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
     if (a == pc::Action::WindowPair && (userWindow(t.window) || userWindow(pc::windowOf(t.to).window))) return "시험이 연 창이 아니라서 옮기지 않았어.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 건드리지 않았어.";
     return {};
@@ -226,7 +227,7 @@ struct Guard : pc::Executor {
     bool supports(pc::Action a) const override { return base->supports(a); }
     pc::Found find(pc::Action a, const std::string& w) override { return base->find(a, w); }
     pc::Done run(pc::Action a, const pc::Target& t) override {
-        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && a == pc::Action::Launch) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
+        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && (a == pc::Action::Launch || (a == pc::Action::AppDo && !t.window))) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
         const pc::Done d = no.empty() ? base->run(a, t) : pc::Done{pc::Failure::NoPermission, no};
         trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty());
         return d;

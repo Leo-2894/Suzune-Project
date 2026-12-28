@@ -18,6 +18,7 @@
 #include "commands.hpp"
 #include "evaldesk.hpp"
 #include "ytwin.hpp"
+#include "inappwin.hpp"
 #include "pairs.hpp"
 #include "pcwin.hpp"
 #include "screenlock.hpp"
@@ -2002,6 +2003,11 @@ static int run(int argc, char** argv) {
     });
     const auto tube = mock ? nullptr : youtubeExecutor(*cmd, pcBase, *provider, tubeEyes); if (tube) pcBase = tube;  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
     const auto docBook = mock ? nullptr : docsExecutor(*cmd, pcBase, pcFiles, *provider); if (docBook) pcBase = docBook;  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
+    if (!mock) {  // 앱 안에서 하기(#175 §6)
+        auto in = std::make_shared<inapp::Executor>(pcBase, std::make_shared<inappwin::Desk>(), [c = cmd.get()] { return c->work(); }, shortAsk(*cmd, *provider));
+        if (trialUsers) in->allowed = [trialUsers](const inapp::Window& w) { return trialUsers->mine(w.handle) || !trialUsers->settled(w.handle) ? std::string("시험이 연 창이 아니라서 건드리지 않았어.") : std::string(); };
+        pcBase = in;
+    }
     std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) {
         auto g = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });
