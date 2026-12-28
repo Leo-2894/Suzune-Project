@@ -206,6 +206,7 @@ struct Task {
 // 화면에 보이는 대상 글. 알림 만들기는 앱이 쓰는 꼴("때 > 알릴 말 > 일본어") 대신 때와 알릴 말만 보인다
 inline std::string saidName(const std::string& words) { const std::string s = words.substr(0, words.find('>')); const size_t a = s.find_first_not_of(" \t"); return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(" \t") - a + 1); }  // 앱 실행의 대상 "말한 이름 > 원래 이름"에서 말한 이름(#155 §5)
 // 앱 안에서 하기의 대상 "말한 앱 이름 > 원래 이름 > 할 일". 원래 이름은 빠질 수 있고, 할 일에는 `>`가 있을 수 있다
+constexpr const char* kNotFromMaterial = "앞에서 읽거나 찾은 것은 앱 안에 넣지 않아.";
 struct AppTask { std::string said, real, task; };
 inline AppTask appTask(const std::string& words) {
     const auto cut = [](const std::string& s) { const size_t b = s.find_first_not_of(" \t\r\n"); return b == std::string::npos ? std::string() : s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1); };
@@ -2787,6 +2788,7 @@ public:
             lk.lock();
         }
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
+        if (t.action == Action::AppDo && external) { Task d = deny(t, Status::Rejected, Failure::Unsupported, kNotFromMaterial); d.say = kNotFromMaterial; return keep(d); }  // 읽은 자료(창, 웹, 클립보드)가 앱 안의 걸음을 정하지 못한다(#175 §6). 자료가 든 답도, 여러 단계의 `@N`도 여기를 지난다
         if (!exec_->supports(t.action)) return keep(deny(t, Status::Rejected, Failure::Unsupported, "이 동작은 아직 지원하지 않아."));
         if (squash(t.words).empty() && !actionRow(t.action).targetless) return keep(deny(t, Status::Rejected, Failure::NoTarget, "대상이 없어."));
         if (t.action == Action::Search && t.origin == Origin::Model && !external && unfit && (notOrdered(t.action, t.words, input) || squash(input).find(squash(t.words)) != std::string::npos))  // 찾지 말라고 했거나, 남의 일이거나, 묻지 않은 말인데 가지 않을 곳의 말이면 칸도 만들지 않는다

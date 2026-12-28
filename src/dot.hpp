@@ -264,7 +264,7 @@ inline Plan parsePlan(const std::string& text) {
         if (a == pc::Action::WindowPair && std::count(words.begin(), words.end(), '>') != 1) return fail("`" + action + "` needs `left window > right window`");
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다
         // 앱 안에서 하기는 앞 단계 결과를 받지 않는다: 읽은 자료가 걸음을 정하면 안 된다(#175 §6). 앞 단계가 없는 번호는 쓸 글이다
-        if (a == pc::Action::AppDo) { for (size_t at = 0; (at = words.find('@', at)) != std::string::npos; ++at) if ((!at || !std::isalnum(static_cast<unsigned char>(words[at - 1]))) && at + 1 < words.size() && words[at + 1] >= '1' && words[at + 1] - '0' <= static_cast<int>(p.steps.size()) && (at + 2 == words.size() || !std::isdigit(static_cast<unsigned char>(words[at + 2])))) { p.steps.clear(); p.cannot = "앞에서 읽거나 찾은 것은 앱 안에 넣지 않아."; return p; } }
+        if (a == pc::Action::AppDo) { for (size_t at = 0; (at = words.find('@', at)) != std::string::npos; ++at) if ((!at || !std::isalnum(static_cast<unsigned char>(words[at - 1]))) && at + 1 < words.size() && words[at + 1] >= '1' && words[at + 1] - '0' <= static_cast<int>(p.steps.size()) && (at + 2 == words.size() || !std::isdigit(static_cast<unsigned char>(words[at + 2])))) { p.steps.clear(); p.cannot = pc::kNotFromMaterial; return p; } }
         else if (const size_t at = words.find('@'); at != std::string::npos && (pc::actionRow(a).body == pc::Body::None || at < pc::bodyAt(a, words)) && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
             const int n = words[at + 1] - '0';
             if (n < 1 || n > static_cast<int>(p.steps.size()) || words.find('@', at + 1) != std::string::npos) return fail("`@N` must be one earlier line");
