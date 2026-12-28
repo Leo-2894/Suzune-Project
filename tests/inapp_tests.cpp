@@ -120,6 +120,13 @@ static void rules() {
     }
     // 가리기
     CHECK(inapp::masked("hana.kim@example.com 의 편지") == "(메일) 의 편지" && inapp::masked("전화 010-1234-5678 로") == "전화 (숫자) 로" && inapp::masked("카드 1234 5678 9012 3456") == "카드 (숫자)" && inapp::masked("2026년 12월") == "2026년 12월" && inapp::masked("A4 크기 100%") == "A4 크기 100%");
+    // 창이 준 이름은 빈칸과 쉼표로 나눈 번호도 하나로 본다. 부탁의 글은 계산기가 아니면 자릿수가 섞인 열 자리부터 하나로 본다
+    for (const char* s : {"본관 317 0924 5518 63", "4471 2093 8816 회원", "예약 402 77 10386", "주문 71093 4482 1650", "좌석 31, 4470, 28", "20 11 07 문의"}) { const std::string h = inapp::masked(s); SAY(has(h, "(숫자)") && h.find_first_of("0123456789") == std::string::npos, h); }
+    for (const char* s : {"12월 24일", "3층 회의실 402", "100% 보기", "1 2 3 4"}) SAY(inapp::masked(s) == s, s);
+    { using inapp::From; using inapp::hide; const auto of = [](const char* s, From how) { std::vector<std::string> kept; const std::string h = hide(s, &kept, how); SAY(inapp::shown(h, kept) == s, s); return h; };
+      for (const char* s : {"317 0924 5518 63", "402 77 10386", "71093 4482 1650"}) { SAY(of(s, From::Ask) == "(숫자A)", s); SAY(of(s, From::Sum) == s, s); }
+      for (const char* s : {"7 18 250 400", "120 450 600", "90, 85, 100, 77, 92", "4471 2093 8816"}) SAY(of(s, From::Ask) == s, s); }
+    { auto d = fake(); const Ran r = go(d, "계좌 317 0924 5518 63 쓰기", {"쓰기 계좌 (숫자A)"}); CHECK(d->text == "계좌 317 0924 5518 63" && !has(r.sent.at(0), "5518")); }
     CHECK(!has(inapp::masked("ｈａｎａ＠example.com"), "example") && !has(inapp::masked("(02) 123-4567"), "4567") && !has(inapp::masked("가@나.한국, b@c.kr"), "@"));
     for (const char* s : {"02—987—6543", "02–987–6543", "02·987·6543", "02ㆍ987ㆍ6543", "02_987_6543", "02,987,6543", "02 / 987 / 6543", "０２－９８７－６５４３", "02\xE2\x80\x8B" "987\xE2\x80\x8B" "6543", "sora @ example.net", "sora@ example.net", "sora @example.net", "ｓｏｒａ＠ｅｘａｍｐｌｅ．ｎｅｔ", "sora@example .net", "소라@보기.한국"}) {  // 부탁의 글도 단추 이름과 같게 가리고, 되살리면 쓴 그대로다
         std::vector<std::string> kept; const std::string h = inapp::hide(std::string("앞 ") + s + " 뒤", &kept); SAY(kept.size() == 1 && h.size() == std::string("앞 (숫자A) 뒤").size() && inapp::shown(h, kept) == std::string("앞 ") + s + " 뒤", h); }

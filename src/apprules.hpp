@@ -173,7 +173,9 @@ inline std::string refuseApp(AppKind k) {
 // 모델에 보내기 전에 가린다: 전자우편 주소와 여섯 자리부터의 숫자. 숫자 사이의 문장 부호는 넘어가고, "@"와 점 둘레의 빈칸도 넘어간다. 전각 글자도 같게 본다.
 // kept 를 주면 "(숫자A)"처럼 번호를 붙이고 가린 것을 담아, 답에서 되살릴 수 있다(shown). 스물여섯을 넘으면 AA, AB 로 간다
 inline std::string label(size_t i) { std::string s; for (++i; i; i = (i - 1) / 26) s.insert(s.begin(), static_cast<char>('A' + (i - 1) % 26)); return s; }
-inline std::string hide(const std::string& text, std::vector<std::string>* kept) {
+// 어디서 온 글인가에 따라 빈칸으로 나눈 수를 달리 본다. Sum: 계산기의 부탁(늘어놓은 수는 따로), Ask: 그 밖의 부탁(계좌처럼 자릿수가 섞인 긴 묶음은 하나로), Name: 창이 준 이름(빈칸과 쉼표도 이어 본다)
+enum class From { Sum, Ask, Name };
+inline std::string hide(const std::string& text, std::vector<std::string>* kept, From how = From::Sum) {
     const std::wstring w = wide(text); const size_t n = w.size(); std::wstring f = w;  // f: 견줄 꼴. 보이지 않는 글자는 0
     for (size_t i = 0; i < n; ++i) if (w[i] >= 0x80) { const std::wstring x = plain(utf8(w.substr(i, 1))); if (x.empty()) f[i] = 0; else if (x.size() == 1) f[i] = x[0]; }
     for (wchar_t& c : f) if (c == 0x318D || c == 0x119E || c == 0x11A2) c = 0x00B7;  // 자판의 "ㆍ"는 한글 낱자이지만 가운뎃점으로 쓴다
@@ -190,17 +192,21 @@ inline std::string hide(const std::string& text, std::vector<std::string>* kept)
         if (a < left && b > right && (!gap || dot)) { cut(a, b, "메일"); at = b - 1; }
     }
     // 숫자: 빈칸 없이 부호로 붙은 묶음은 하나로 보고 여섯 자리부터 가린다. 빈칸이 끼면 줄표로 이었거나 전화번호나 카드 번호의 꼴일 때만 잇는다. 쉼표에 빈칸이 붙었으면 늘어놓은 수다("12, 30, 45")
-    struct Run { size_t a, b; std::vector<size_t> len; std::wstring head; bool next = false; }; std::vector<Run> runs;  // len: 묶음마다 자릿수, head: 첫 묶음, next: 앞의 것과 빈칸 셋 안에 있다
+    struct Run { size_t a, b; std::vector<size_t> len; std::wstring head; bool next = false, bare = false; }; std::vector<Run> runs;  // len: 묶음마다 자릿수, head: 첫 묶음, next: 앞의 것과 빈칸 셋 안에 있다, bare: 그 사이가 빈칸뿐이다
     for (size_t i = 0, from = n; i < n;) {
         if (used[i] || !digit(i)) { if (from < n && (used[i] || letter(i) || std::wstring(L"+*^=%<>|\\\n\r\u00D7\u00F7").find(f[i]) != std::wstring::npos) && f[i]) from = n; ++i; continue; }
         size_t e = i; std::wstring g; while (e < n && !used[e] && (digit(e) || !f[e])) { if (f[e]) g += f[e]; ++e; } while (e > i && !f[e - 1]) --e;
-        size_t marks = 0, dashes = 0; bool space = false, comma = false; if (from < n) for (size_t k = from; k < i; ++k) { marks += f[k] != 0; dashes += f[k] == L'-' || (f[k] >= 0x2010 && f[k] <= 0x2015) || f[k] == 0x2212; space = space || f[k] == L' ' || f[k] == L'\t'; comma = comma || f[k] == L','; if (f[k] == 0x3001) marks = 9; }
-        if (from < n && marks <= 3 && (!space || dashes == 1) && !(space && comma)) { runs.back().b = e; runs.back().len.push_back(g.size()); } else runs.push_back({i, e, {g.size()}, g, from < n && marks <= 3 && !comma});
+        size_t marks = 0, dashes = 0, blanks = 0; bool space = false, comma = false; if (from < n) for (size_t k = from; k < i; ++k) { marks += f[k] != 0; dashes += f[k] == L'-' || (f[k] >= 0x2010 && f[k] <= 0x2015) || f[k] == 0x2212; space = space || f[k] == L' ' || f[k] == L'\t'; blanks += f[k] == L' ' || f[k] == L'\t'; comma = comma || f[k] == L','; if (f[k] == 0x3001 && how != From::Name) marks = 9; }
+        if (from < n && marks <= 3 && (how == From::Name || ((!space || dashes == 1) && !(space && comma)))) { runs.back().b = e; runs.back().len.push_back(g.size()); } else runs.push_back({i, e, {g.size()}, g, from < n && marks <= 3 && !comma, from < n && marks <= 3 && blanks == marks});
         i = from = e;
     }
     const auto phone = [&](const Run& r, const std::vector<size_t>& v) { size_t all = 0; for (const size_t k : v) all += k; const bool abroad = r.a > 0 && f[r.a - 1] == L'+';
         return (v.size() == 3 && r.head[0] == L'0' && v[0] <= 4 && v[0] >= 2 && (v[1] == 3 || v[1] == 4) && v[2] == 4) || (abroad && v.size() > 2 && all >= 10 && all <= 15) || (r.head == L"82" && v.size() == 4 && v[1] <= 3 && v[2] >= 3 && v[2] <= 4 && v[3] == 4) || v == std::vector<size_t>{4, 4, 4, 4} || v == std::vector<size_t>{4, 6, 5}; };
     for (size_t i = 0; i < runs.size();) {
+        if (how == From::Ask) {  // "204 0815 3360 27": 빈칸만으로 나눈 묶음 셋부터, 모두 열 자리부터, 자릿수가 섞였으면 하나의 번호로 본다
+            size_t j = i, sum = 0; bool mixed = false; for (; j < runs.size() && runs[j].len.size() == 1 && (j == i || runs[j].bare); ++j) { sum += runs[j].len[0]; mixed = mixed || runs[j].len[0] != runs[i].len[0]; }
+            if (j > i + 2 && sum >= 10 && mixed) { cut(runs[i].a, runs[j - 1].b, "숫자"); i = j; continue; }
+        }
         std::vector<size_t> v; size_t best = 0; for (size_t j = i; j < runs.size() && v.size() < 6 && (j == i || runs[j].next); ++j) { v.insert(v.end(), runs[j].len.begin(), runs[j].len.end()); if (j > i && phone(runs[i], v)) best = j; }
         size_t all = 0; for (const size_t k : runs[i].len) all += k; if (best || all >= 6) cut(runs[i].a, runs[best ? best : i].b, "숫자"); i = (best ? best : i) + 1;
     }
@@ -208,7 +214,7 @@ inline std::string hide(const std::string& text, std::vector<std::string>* kept)
     for (const Cut& c : cuts) { out += utf8(w.substr(from, c.a - from)); const std::string what = utf8(w.substr(c.a, c.b - c.a)); std::string no; if (kept) { auto at = std::find(kept->begin(), kept->end(), what); no = label(static_cast<size_t>(at - kept->begin())); if (at == kept->end()) kept->push_back(what); } out += std::string("(") + c.kind + no + ")"; from = c.b; }
     return out + utf8(w.substr(from));
 }
-inline std::string masked(const std::string& name) { return hide(utf8(plain(name)), nullptr); }
+inline std::string masked(const std::string& name) { return hide(utf8(plain(name)), nullptr, From::Name); }
 // 답에 든 표시를 되살린다. 되살린 글은 다시 보지 않는다. 모르는 표시가 있으면 lost 가 참이다
 inline std::string shown(const std::string& s, const std::vector<std::string>& kept, bool* lost = nullptr) {
     std::string out;
