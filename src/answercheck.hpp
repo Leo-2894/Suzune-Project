@@ -3,6 +3,8 @@
 // 지시문만으로는 막히지 않았다(Issue #91). 걸린 답은 화면에도 대화 맥락에도 넣지 않는다. 캐릭터 이름·말투는 여기에 적지 않는다.
 // shortcut: 한국어 문장의 부분 문자열 규칙이라 돌려 말한 인정은 놓치고 드물게 잘못 걸 수 있다. 놓치는 말이 측정에서 보이면 규칙을 넓힌다.
 #include <initializer_list>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -334,8 +336,25 @@ inline bool asksOtherLanguage(const std::string& input) {
 // shortcut: 숫자, 따옴표, 쌍점, 까닭, 못 찾았다는 말이 있으면 답으로 본다. 다른 말끝의 다짐은 놓친다. 재기에서 보이면 말끝을 더한다
 inline bool onlyPromise(const std::string& text) {
     const auto ends = [](const std::string& s, const char* w) { const size_t n = std::char_traits<char>::length(w); return s.size() >= n && s.compare(s.size() - n, n, w) == 0; };
+    const auto split = [](const std::string& s) { std::vector<std::string> v; std::istringstream in(s); for (std::string w; in >> w;) { while (!w.empty() && w.back() == ',') w.pop_back(); if (!w.empty()) v.push_back(w); } return v; };
+    // "… 중이야"는 남의 일을 알려 준 말일 때가 많다("경찰이 조사 중이야"). 모르는 낱말이 하나도 없고, 찾아보는 일이거나 받은 자료를 다루는 일일 때만 내가 하겠다는 말이다
+    const auto busy = [&](const std::string& s) {
+        static const std::regex search("^(?:(?:찾아|알아|살펴|들여다|훑어|읽어)?보는|검색(?:하는)?)$"), work("^(?:찾는|찾고|읽는|정리(?:하는)?|확인(?:하는)?|조사(?:하는)?|추리는|고르는|간추리는|읽어|찾아|알아|살펴)$"), mine("^(?:(?:찾은|받은|검색한|검색|읽은)|내가|제가|(?:자료|내용)(?:를|을|도|들을|부터)?)$"),
+            idle("^(?:좋아|그래|알겠어|알았어|음|자|물론|잠깐|잠시|지금|아직|이제|한창|하나씩|천천히|꼼꼼히|열심히|바로|더|좀|조금|나는|저는|난|전|응|네|것(?:을|들을)?|거|글(?:을)?|결과(?:를)?|관련)$");
+        std::vector<std::string> w = split(s); bool looks = false, own = false;
+        if (std::string& last = w.back(); last.rfind("중", 0) == 0) w.pop_back(); else last.resize(last.rfind("중"));
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (std::regex_match(w[i], search)) looks = looks || w[i] != "보는" || (i && std::regex_match(w[i - 1], work)); else if (!std::regex_match(w[i], work) && !std::regex_match(w[i], mine) && !std::regex_match(w[i], idle)) return false;
+            own = own || std::regex_match(w[i], mine);
+        }
+        return looks || own;
+    };
+    const auto others = [&](const std::string& s) {  // "시에서 곧 정리하겠습니다": 하는 이가 따로 있다
+        static const std::regex who("^.+(?:이|가|께서|에서)$"), not_("^(?:내가|제가|(?:많|깊|높|같|굳|가까|깨끗|일일|틈틈)이|(?:자료|내용|글|웹|인터넷|화면|창|문서|여기|거기|이 중)에서)$");
+        const std::vector<std::string> w = split(s); return std::any_of(w.begin(), w.end(), [&](const std::string& x) { return std::regex_match(x, who) && !std::regex_match(x, not_); });
+    };
     const auto willDo = [&](const std::string& s) {  // "…ㄹ게(요)", "…ㄹ까(요)", "…겠어(요)", "…겠습니다", "…는 중이야"
-        for (const char* w : {"겠습니다", "겠어", "겠어요", "중이야", "중이에요", "중입니다", "중"}) if (ends(s, w)) return true;
+        for (const char* w : {"겠습니다", "겠어", "겠어요"}) if (ends(s, w)) return !others(s);
         for (const char* w : {"게", "게요", "까", "까요"}) if (ends(s, w)) {
             size_t i = s.size() - std::char_traits<char>::length(w), at = i; while (at && (static_cast<unsigned char>(s[--at]) & 0xC0) == 0x80) {}
             if (at < i) { const unsigned v = impl::nextCode(s, at); if (v >= 0xAC00 && v <= 0xD7A3 && (v - 0xAC00) % 28 == 8) return true; }
@@ -349,7 +368,8 @@ inline bool onlyPromise(const std::string& text) {
         size_t letters = 0; for (const unsigned char c : s) letters += (c & 0xC0) != 0x80;
         if (letters > 60 || s.find_first_of("0123456789:\"'|`") != impl::npos || impl::any(s, {"못", "없", " 안 ", "모르", "니까", "라서", "지만", "는데", "라고", "“", "‘"}) || s.rfind("안 ", 0) == 0) return false;
         size_t two = s.rfind(' '); if (two != impl::npos && two) two = s.rfind(' ', two - 1);  // 하겠다는 일은 끝의 두 낱말에 있다
-        if (willDo(s) && impl::any(two == impl::npos ? s : s.substr(two), {"찾", "알아", "검색", "확인", "살펴", "살피", "조사", "정리", "읽", "추려", "골라", "간추", "짚", "들여다", "보겠", "볼게", "보고", "말해", "알려", "적", "저장", "답"})) { promised = true; continue; }
+        const bool now = ends(s, "중이야") || ends(s, "중이에요") || ends(s, "중입니다") || ends(s, "중");
+        if (now ? busy(s) : willDo(s) && impl::any(two == impl::npos ? s : s.substr(two), {"찾", "알아", "검색", "확인", "살펴", "살피", "조사", "정리", "읽", "추려", "골라", "간추", "짚", "들여다", "보겠", "볼게", "보고", "말해", "알려", "적", "저장", "답"})) { promised = true; continue; }
         if (letters <= 14 && impl::any(s, {"잠깐", "잠시", "조금만", "금방", "기다려"})) continue;
         if (!impl::isOne(s, {"네", "넵", "예", "응", "어", "그래", "좋아", "좋아요", "자", "음", "알았어", "알았어요", "알겠어", "알겠어요", "알겠습니다", "물론", "물론이지"})) return false;
     }
