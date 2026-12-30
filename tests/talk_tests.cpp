@@ -129,6 +129,17 @@ static void lastAnswers(const fs::path& home) {
     {   // 다짐뿐인 말은 마지막 답이라고 해도 적지 않는다(#175)
         const fs::path p = dir(); One o(p); o.say("매실차 효능이 뭐야", "잠깐만, 살펴보고 정리해 줄게."); o.say("방금 답 저장해 줘", "저장할게.", "file.write", " > 차 > [마지막 답]"); CHECK(o.last().status == Status::Rejected && has(o.last().why, "적을 답이 아직 없어") && !fs::exists(p / L"차.txt"));
     }
+    // 다짐을 적어 달라고 한 글은 거절하지 않는다. 찾아서 적으라는 말이면 다짐은 답이 아니다(#175)
+    struct Vow { const char *in, *act, *words; bool ok; };
+    for (const bool dot : {false, true}) for (const Vow& v : {Vow{"내일까지 확인하겠다고 답장.txt에 적어 줘", "file.write", " > 답장 > 내일까지 확인하겠습니다.", true}, Vow{"집은 내가 알아본다고 새 파일에 써 줘", "file.write", " > 집 > 집은 제가 알아보겠습니다.", true}, Vow{"이모한테 보낼 답장 하나 지어서 저장해 줘", "file.write", " > 답장 > 네, 읽어 볼게요.", true},
+            Vow{"일지.txt에 서랍 정리하겠다고 덧붙여 줘", "file.append", "일지.txt > 서랍을 정리하겠습니다.", true}, Vow{"지금 찾는 중이라고 공손하게 써서 복사해 줘", "clip.set", "지금 찾는 중입니다.", true},
+            Vow{"쑥차 효능 찾아서 저장해 줘", "file.write", " > 쑥 > 찾아볼게.", false}, Vow{"쑥차가 좋다고 하던데 효능 적어 줘", "file.write", " > 쑥 > 알아볼게.", false}, Vow{"늦는다고 답장 써서 저장해 줘", "file.write", " > 답장 > 바로 적어 볼게.", false}, Vow{"일지.txt에 어제 날씨 덧붙여 줘", "file.append", "일지.txt > 확인해 볼게.", false}, Vow{"쑥차 효능 복사해 줘", "clip.set", "찾아보겠습니다.", false}}) {
+        const fs::path p = dir(); std::ofstream(p / L"일지.txt") << "앞줄\n"; One o(p); o.m.plan = std::string(v.act) + "|" + v.words; o.say((dot ? "." : "") + std::string(v.in), "그럴게.", v.act, v.words);
+        const bool ok = o.last().status == Status::Pending || o.last().status == Status::Succeeded; if (ok != v.ok) { std::printf("다짐 적기 %d: %s → %s\n", dot, v.in, o.last().why.c_str()); ++failures; }
+    }
+    for (const Vow& v : {Vow{"가게에 곧 확인하겠다고 답장 문구 써 줘", "", "네, 곧 확인하겠습니다.", true}, Vow{"쑥차 효능 알려 줘", "", "찾아볼게.", false}}) {
+        const fs::path p = dir(); One o(p); o.say(v.in, v.words); o.say("방금 답 저장해 줘", "저장할게.", "file.write", " > 글 > [마지막 답]"); CHECK((o.last().status == Status::Rejected) != v.ok);
+    }
     // 자료를 받고도 "찾아보겠다"는 말만 오면 한 번 다시 받고, 그래도 그러면 답하지 못했다고 한다. 그 말을 적지도, 했다고도 하지 않는다(#175)
     for (const char* s : {"찾아볼게.", "알겠어. 잠깐만 기다려 줘. 바로 확인해 볼게!", "네, 자료를 살펴보고 정리해 드리겠습니다.", "[scene:none] 화면을 본다.\n지금 알아보는 중이야…", "그럼 하나씩 읽어 볼까?", "자료를 살펴보는 중이야.", "찾은 글을 정리하는 중이에요.", "내용을 읽어 보는 중입니다. 잠깐만!"}) CHECK(answercheck::onlyPromise(CommandContext::plain(s)));
     for (const char* s : {"", "응.", "생강차가 좋아.", "찾아봤는데 생강차가 좋대. 더 알아볼게.", "관련 글을 못 찾겠어. 다시 찾아볼게.", "답은 7이야. 적어 둘게.", "제목은 '봄밤'이야. 말해 줄게.", "비가 오니까 우산 챙겨. 또 알려 줄게.", "내일 비가 오겠어.", "답장 고마워, 잘 쓸게.", "산책하기 좋은 날이겠어요.", "오늘은 여기까지 할게.", "배숙을 마셔 볼까?", "그 집은 지금 공사 중이야.", "지금은 내부 정리 중이야.", "소방서가 아직 불난 까닭을 조사 중이야.", "구청에서 서류를 확인하는 중입니다.", "감독이 새 배우를 찾는 중이래. 아직 고르는 중이야.", "아직 확인 중이야.", "변호사가 자료를 살펴보는 중이야.", "협회에서 곧 정리하겠습니다."}) if (answercheck::onlyPromise(s)) { std::printf("답을 다짐으로 봄: %s\n", s); ++failures; }

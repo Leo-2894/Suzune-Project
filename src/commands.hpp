@@ -174,7 +174,7 @@ struct CommandContext {
     // 스즈네의 마지막 답. 일을 시킨 턴의 앞말("저장할게")은 답이 아니다. 무엇을 말하는지 분명하지 않으면 sure 가 거짓이고, 안내 줄에만 나온 결과면 더 앞으로 넘어가지 않는다
     pc::TaskBook::Talk lastAnswer(const pc::Written& at, const std::string& input) {
         // shortcut: 앞말인지 답인지는 길이로 가른다(줄이 둘 이상이거나 200바이트를 넘으면 답). 어느 쪽이든 보이고 묻는다
-        if (const std::string cur = plain(saying); cur.find('\n') != std::string::npos || cur.size() > 200 || (answered && !cur.empty())) return {cur, {}, false};
+        if (const std::string cur = plain(saying); cur.find('\n') != std::string::npos || cur.size() > 200 || (answered && !cur.empty())) return {cur, {}, false, {}, input};
         bool sure = !turns.empty() && turns.back().heard + 1 == heard;
         const std::vector<pc::Task> all = tasks.list();
         const auto points = [&](size_t i, bool kept) {  // i 번째 턴의 답이 이번 말이 가리킨 글인가. 그 답을 넣기만 한 턴이면 답을 낳은 앞 턴의 부탁을 본다
@@ -186,15 +186,15 @@ struct CommandContext {
         for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom;) {
             const Turn& t = turns[i]; const std::string text = plain(t.text); std::vector<pc::Task> own;
             for (const pc::Task& k : all) if (k.id > t.from && k.id <= t.to) own.push_back(k);
-            if (t.user.rfind("[먼저 말 걸기", 0) == 0 && t.ok) return {text, {}, false};
-            if (t.ok && readTurn(t.user)) return {text + (chain::looksUp(input) ? cited(t.sources) : ""), {}, sure && t.from == t.to && points(i, false)};
+            if (t.user.rfind("[먼저 말 걸기", 0) == 0 && t.ok) return {text, {}, false, {}, t.user};
+            if (t.ok && readTurn(t.user)) return {text + (chain::looksUp(input) ? cited(t.sources) : ""), {}, sure && t.from == t.to && points(i, false), {}, t.user};
             for (size_t k = own.size(); k--;) if (pc::actionRow(own[k].action).body != pc::Body::None && !own[k].external) {  // 앞에서 적은 글이 있으면 그 글이다
                 const std::string body = pc::writtenOf(own[k].action, own[k].words).text; if (body.empty() || body == pc::kTalk || body == pc::kLastAnswer || own[k].filled == 2) continue;
-                return {body, {}, sure && own[k].filled == 1 && own[k].status == pc::Status::Succeeded && points(i, true)};
+                return {body, {}, sure && own[k].filled == 1 && own[k].status == pc::Status::Succeeded && points(i, true), {}, t.user};
             }
             const bool tells = std::any_of(own.begin(), own.end(), [](const pc::Task& k) { return pc::infoAction(k.action) || pc::materialAction(k.action) || pc::shownOnly(k.action) || k.action == pc::Action::FindFile; });
             if (tells || static_cast<long long>(own.size()) < t.to - t.from || (t.app && t.from == t.to && !t.notice.empty() && t.user[0] != '[')) return {{}, "방금 것은 안내 줄에 보인 결과라서 옮겨 적지 못해. 적을 글을 말해 줘.", false};
-            if (t.ok && !t.app && t.from == t.to && !text.empty()) return {text, {}, sure && points(i, false)};
+            if (t.ok && !t.app && t.from == t.to && !text.empty()) return {text, {}, sure && points(i, false), {}, t.user};
             sure = false;
         }
         return {};
@@ -1400,7 +1400,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     const auto once = [&](const std::string& in) { try { return web ? provider.replyWeb(in, material) : provider.replyScreen(in, material); } catch (const std::exception&) { return ChatResult{false, "응답 처리 중 오류가 났어."}; } };
     const auto empty = [&](const ChatResult& a) {  // 자료를 받고도 하겠다는 말뿐이다(#175). 적을 글을 제안에 직접 썼으면 답이 온 것이다
         const pc::Action does = pc::actionOf(a.taskName); const std::string body = does == pc::Action::Unknown ? std::string() : pc::writtenOf(does, a.taskWords).text;
-        return a.ok && read.action != pc::Action::ClipTranslate && (a.taskName.empty() || body == pc::kLastAnswer || body == pc::kTalk) && answercheck::onlyPromise(ctx.plain(a.text));
+        return a.ok && read.action != pc::Action::ClipTranslate && (a.taskName.empty() || body == pc::kLastAnswer || body == pc::kTalk) && answercheck::onlyPromise(ctx.plain(a.text)) && !answercheck::dictated(ctx.plain(a.text), read.input);
     };
     r = once(ask);
     if (empty(r)) {

@@ -2904,7 +2904,7 @@ public:
 
     std::function<bool(const std::string& name)> site;  // 목록 사이트의 이름인가. 부탁 뒤의 "○○ 안 켜도 돼"가 다른 것을 두고 한 말인지 볼 때 쓴다(#155 R3-1)
 
-    struct Talk { std::string text, why; bool sure = true; std::string span; };  // why: 글이 없는 까닭, sure: 어느 글인지 분명한가. 아니면 글을 보이고 묻는다. span: 이야기면 오간 말의 수와 끝 줄
+    struct Talk { std::string text, why; bool sure = true; std::string span, asked; };  // asked: 그 답을 낳은 부탁, why: 글이 없는 까닭, sure: 어느 글인지 분명한가. 아니면 글을 보이고 묻는다. span: 이야기면 오간 말의 수와 끝 줄
     std::function<Talk(bool last, const Written& at, const std::string& input)> talk;  // 적을 글 자리의 [대화]와 [마지막 답](last)을 채울 글(#175)
 
     void use(std::shared_ptr<Executor> e) { std::lock_guard<std::mutex> lk(mu_); exec_ = e ? std::move(e) : std::make_shared<Executor>(); }
@@ -2991,10 +2991,10 @@ public:
             if (const Written w = writtenOf(t.action, t.words); w.text == kTalk || w.text == kLastAnswer) {  // 여기서 한 번 채운다. 승인할 때는 보인 글 그대로다
                 lk.unlock(); const Talk got = talk ? talk(w.text == kLastAnswer, w, input) : Talk{}; lk.lock();
                 if (got.text.empty()) return keep(deny(t, Status::Rejected, Failure::NoTarget, got.why.empty() ? "아직 나눈 이야기가 없어." : got.why));
-                if (answercheck::onlyPromise(got.text)) return keep(deny(t, Status::Rejected, Failure::NoTarget, "하겠다는 말뿐이고 적을 답이 아직 없어."));  // #175
+                if (answercheck::onlyPromise(got.text) && !answercheck::dictated(got.text, got.asked)) return keep(deny(t, Status::Rejected, Failure::NoTarget, "하겠다는 말뿐이고 적을 답이 아직 없어."));  // #175
                 vague = !got.sure; t.filled = w.text == kLastAnswer ? 1 : 2; t.span = got.span;
                 const Body b = actionRow(t.action).body; t.words = (b == Body::Folder ? w.folder + " > " : "") + (b != Body::Text ? w.name + " > " : "") + kFilled + got.text;
-            } else if (!external && !writtenIn(t.action, t.words, input) && (leak::in(w.text, input) || answercheck::onlyPromise(w.text))) return keep(deny(t, Status::Rejected, Failure::Unsupported, "적을 글에 엉뚱한 말이 섞여서 적지 않았어. 다시 부탁해 줘."));  // 모델의 속말이나 하겠다는 말뿐이다(#175)
+            } else if (!external && !writtenIn(t.action, t.words, input) && (leak::in(w.text, input) || (answercheck::onlyPromise(w.text) && !answercheck::dictated(w.text, input)))) return keep(deny(t, Status::Rejected, Failure::Unsupported, "적을 글에 엉뚱한 말이 섞여서 적지 않았어. 다시 부탁해 줘."));  // 모델의 속말이나 하겠다는 말뿐이다(#175)
         }
         const auto exec = exec_;
         // 바로 하는 웹 검색은 이번 말에 있다고 확인한 찾을 말만 보낸다(searchText. 다른 이야기, 앞 대화, 기억이 섞이지 않게). 사용자가 찾을 말을 그대로 적은 명령(/search)은 적은 대로 보낸다

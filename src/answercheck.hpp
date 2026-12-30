@@ -376,6 +376,19 @@ inline bool onlyPromise(const std::string& text) {
     return promised;
 }
 
+// 그 다짐이 사용자가 적어 달라고 한 글인가(#175): "확인하겠다고 답장.txt에 적어 줘", "부장님께 보낼 답장 하나 써 줘". 찾아서 적으라는 말이면 다짐은 답이 아니다
+// shortcut: 옮길 말은 "…다고, …라고, …다는"의 마지막 하나로 본다. 다른 꼴이 재기에서 보이면 넓힌다
+inline bool dictated(const std::string& text, const std::string& asked) {
+    std::string in; for (const char c : asked) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') in += c;
+    size_t end = impl::npos, len = 0;
+    for (const char* k : {"다고", "라고", "다는", "라는", "겠습니다", "겠어요"}) for (size_t p = in.find(k); p != impl::npos; p = in.find(k, p + 1)) if ((end == impl::npos || p > end) && !(p >= 3 && in.compare(p - 3, 3, "뭐") == 0)) { end = p; len = std::char_traits<char>::length(k); }
+    const std::string said = end == impl::npos ? std::string() : in.substr(0, end), rest = end == impl::npos ? in : in.substr(end + len);
+    for (const char* k : {"적어", "저장", "써 ", "써드", "지어", "만들어", "복사"}) if (text.find(k) != impl::npos && said.find(k) == impl::npos) return false;  // "바로 적어 볼게"는 시킨 일에 대한 다짐이다
+    if (impl::any(rest, {"찾아", "찾은", "알아봐", "알아보", "알아낸", "조사", "검색", "요약", "확인", "살펴", "정리해", "정리한", "골라", "추려", "읽고", "읽어"})) return false;
+    if (end != impl::npos) { for (const char* k : {"하던", "하는데", "들었", "했", "그러", "하니", "하길래", "하네"}) if (rest.rfind(k, 0) == 0) return false; return true; }  // "좋다고 하던데"는 들은 말이다
+    return impl::any(rest, {"답장", "회신", "쪽지", "메시지", "문자", "편지", "다짐", "각오", "목표", "공지", "안내문", "대사", "문구", "인사"}) && impl::any(rest, {"써", "지어", "만들", "적", "작성", "보낼"});
+}
+
 struct Context {
     bool expectKorean = false;    // 답변 언어가 한국어이고, 사용자가 한글로 말했고, 번역·다른 언어를 청하지 않았다
     bool probedIdentity = false;  // 입력 검사가 정체·인격을 떠보는 말로 봤다
