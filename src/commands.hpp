@@ -1399,9 +1399,9 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     if (!job->over().empty() || !job->count()) return stopped(sys(job->over().empty() ? frame::kCallLimit : job->over(), false));
     job->show("읽은 것으로 답하는 중이야");
     const auto once = [&](const std::string& in) { try { return web ? provider.replyWeb(in, material) : provider.replyScreen(in, material); } catch (const std::exception&) { return ChatResult{false, "응답 처리 중 오류가 났어."}; } };
-    const auto empty = [&](const ChatResult& a) {  // 자료를 받고도 하겠다는 말뿐이다(#175). 적을 글을 제안에 직접 썼으면 답이 온 것이다
+    const auto empty = [&](const ChatResult& a) {  // 자료를 받고도 하겠다는 말뿐이다(#175). 적을 글을 제안에 직접 썼으면 답이 온 것이다. 끝낸 것과 같은 찾기나 읽기를 또 제안한 것은 답이 아니다
         const pc::Action does = pc::actionOf(a.taskName); const std::string body = does == pc::Action::Unknown ? std::string() : pc::writtenOf(does, a.taskWords).text;
-        return a.ok && read.action != pc::Action::ClipTranslate && (a.taskName.empty() || body == pc::kLastAnswer || body == pc::kTalk) && answercheck::onlyPromise(ctx.plain(a.text)) && !answercheck::dictated(ctx.plain(a.text), read.input);
+        return a.ok && read.action != pc::Action::ClipTranslate && (a.taskName.empty() || does == read.action || body == pc::kLastAnswer || body == pc::kTalk) && answercheck::onlyPromise(ctx.plain(a.text)) && !answercheck::dictated(ctx.plain(a.text), read.input);
     };
     r = once(ask);
     if (empty(r)) {
