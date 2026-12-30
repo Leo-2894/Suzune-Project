@@ -281,6 +281,22 @@ static void option() {  // 앱 쪽 시험 옵션
         trial::Opened o = all[0]; i = {}; i.w.handle = 5; i.path = L"C:\\x\\mspaint.exe"; CHECK(trial::Users::follows(i, o)); o.before = {5}; CHECK(!trial::Users::follows(i, o)); CHECK(u.mine(0) && u.mine(0x7ffffffe));  // 켤 때 이미 있던 창, 모르는 창
         CHECK(trial::Users::whole(1, 1) && trial::Users::whole(2, 2) && !trial::Users::whole(2, 1) && !trial::Users::whole(1, 2) && !trial::Users::whole(0, 0));  // 브라우저의 탭은 연 수와 꼭 같아야 한다
         CHECK(u.steady(L"msedge.exe", 1, 1) && u.steady(L"msedge.exe", 2, 2) && !u.steady(L"msedge.exe", 40, 3) && !u.steady(L"msedge.exe", 3, 3) && u.steady(L"chrome.exe", 1, 1) && !u.steady(L"chrome.exe", 1, 2) && u.steady(L"chrome.exe", 2, 2));  // 처음에는 같다가 나중에 옛 탭이 들어오면 그때부터 시험의 창이 아니다. 아직 덜 열린 것은 다시 본다
+        // 앱이 스스로 연 탭과 새 문서도 센다
+        u.tab(L"chrome.exe", 1); CHECK(u.opens(L"chrome.exe") == 2 && u.opens(L"msedge.exe") == 0 && u.shut(L"chrome.exe") == 0 && u.opened().size() == 5); u.tab(L"chrome.exe", -1); CHECK(u.opens(L"chrome.exe") == 1 && u.shut(L"chrome.exe") == 1); u.tab(L"chrome.exe", 1, true); CHECK(u.opens(L"chrome.exe") == 2 && u.shut(L"chrome.exe") == 0);
+        CHECK(!u.wrote(77, 1, 5)); u.note(77, 2, 31); CHECK(u.wrote(77, 2, 31) && u.wrote(77, 1, 4) && !u.wrote(77, 2, 32) && !u.wrote(77, 3, 31) && !u.wrote(77, 0, 0) && !u.wrote(77, -1, -1) && !u.wrote(78, 2, 31));  // 글자가 다르면 사람이 고친 것, 탭이 더 많으면 되살아난 것이다
+        u.note(77, 3, 40); CHECK(u.wrote(77, 3, 40) && !u.wrote(77, 3, 31)); u.note(79, 1, -1); CHECK(!u.wrote(79, 1, -1));
+    }
+    {   // 화면 잠그기: 시험지에 그것 하나만 있을 때 한 번만 진짜다
+        int real = 0, told = 0; const auto lock = [&] { ++real; return true; }; const auto say = [&](bool ok) { told += ok; };
+        const auto fake = trial::lockOnce(false, lock, say); CHECK(fake() && fake() && real == 0 && told == 2); const auto once = trial::lockOnce(true, lock, say); CHECK(once() && real == 1 && once() && once() && real == 1);
+        CHECK(stops::realLock(1, true, false, false, 0) && !stops::realLock(2, true, false, false, 0) && !stops::realLock(1, false, false, false, 0) && !stops::realLock(1, true, true, false, 0) && !stops::realLock(1, true, false, true, 0) && !stops::realLock(1, true, false, false, 1));
+    }
+    {   // 휴지통에서는 원래 자리가 시험 폴더인 것만 치운다. 가짜 휴지통으로 본다
+        const fs::path bin = base / L"bin", who = bin / L"S-1"; fs::create_directories(who); const std::wstring root = (base / L"시험").wstring();
+        const auto put = [&](const wchar_t* id, const std::wstring& at, bool body) { std::string s(28, '\0'); s[0] = 2; const DWORD n = static_cast<DWORD>(at.size() + 1); std::memcpy(s.data() + 24, &n, 4); s.append(reinterpret_cast<const char*>(at.c_str()), n * 2); std::ofstream(who / (std::wstring(L"$I") + id), std::ios::binary) << s; if (body) std::ofstream(who / (std::wstring(L"$R") + id)) << "x"; };
+        put(L"AAA.txt", root + L"\\문서\\가.txt", true); put(L"BBB.txt", (base / L"시험 아님" / L"나.txt").wstring(), true); put(L"CCC.txt", root + L"\\다.txt", false); put(L"DDD.txt", root + L"\\..\\라.txt", true); put(L"EEE", root + L"\\빈 폴더", false); fs::create_directories(who / L"$REEE" / L"속");
+        const auto has = [&](const wchar_t* n) { return fs::exists(who / n); }; CHECK(pcread::binned(bin, root).size() == 3 && pcread::emptyBin(bin, root) == 1);
+        CHECK(!has(L"$IAAA.txt") && !has(L"$RAAA.txt") && !has(L"$IEEE") && !has(L"$REEE") && has(L"$IBBB.txt") && has(L"$RBBB.txt") && has(L"$ICCC.txt") && has(L"$IDDD.txt") && has(L"$RDDD.txt"));  // 내용이 없는 것과 자리가 이상한 것은 그대로 둔다
     }
     struct Fake : pc::Executor { int ran = 0; bool supports(A) const override { return true; } pc::Done run(A, const pc::Target&) override { ++ran; return {}; } }; const auto fake = std::make_shared<Fake>(); const auto trace = std::make_shared<trial::Trace>(base / L"trace.jsonl");
     trial::Guard g(fake, trace, false, mine); t.window = 7; t.label = "일기장"; CHECK(g.run(A::WindowClose, t).fail == pc::Failure::NoPermission && fake->ran == 0); std::vector<std::wstring> told; g.opening = [&](const std::wstring& x) { told.push_back(x); return std::string(x == L"site:https://a.com" ? "안 돼" : ""); }; t.window = 0; CHECK(g.run(A::VolumeSet, t).fail == pc::Failure::None && fake->ran == 1);

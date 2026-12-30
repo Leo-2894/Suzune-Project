@@ -811,7 +811,7 @@ static int run(int argc, char** argv) {
     setupConsole(wantConsole);  // 인자 오류 메시지도 콘솔이 있으면 UTF-8 로 보인다
     bool fail = false, mock = false, open = true, devtools = false, forceNoRuntime = false; unsigned port = 8765; std::string personaName, dumpPrompt, debugDir, memoryDir, dataDir, avatarArg, avatarDir, overlayHotkey = overlay::kDefaultHotkey, fmHotkey = fm::kDefaultHotkey, fmFocusHotkey = fm::kDefaultFocusHotkey;
     unsigned long restartFrom = 0;
-    std::string trialDir; bool trialQuiet = false, trialNoWeb = false;
+    std::string trialDir; bool trialQuiet = false, trialNoWeb = false, trialLock = false;
     std::string chatgptDir, whisperInstallRun, sttFile, sttHint, standbyFile, standbyNames, micHotkey = voiceinput::kDefaultMicHotkey, listenHotkey = voiceinput::kDefaultListenHotkey;
     bool checkWebSearch = false, calFake = false, pcFake = false, voiceInstallRun = false, kokoroInstallRun = false;
     std::map<std::string, std::string> evalExtra;  // --cal-eval-run 의 나머지 --eval-<키>=<값>
@@ -841,6 +841,8 @@ static int run(int argc, char** argv) {
             trialQuiet = true;
         } else if (a == "--trial-no-browser") {  // 개발용: 브라우저로 열리는 것은 열지 않는다(사용자의 옛 탭이 되살아나는 PC)
             trialNoWeb = true;
+        } else if (a == "--trial-real-lock") {  // 개발용: 화면 잠그기만 한 번 진짜로 한다. 시험 도구가 lock 시험지에만 붙인다. 절전과 끄기는 이 옵션으로도 가짜다
+            trialLock = true;
         } else if (a.rfind("--restart-from=", 0) == 0) {  // 캐릭터를 바꿔 다시 시작할 때 앱이 붙인다
             const auto n = a.substr(15);
             if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos) { std::fprintf(stderr, "올바르지 않은 --restart-from 이야.\n"); return 2; }
@@ -968,7 +970,7 @@ static int run(int argc, char** argv) {
     }
     // 화면의 연결 해제가 지정한 폴더의 토큰을 지우지 않게, 창 없는 실행에서만 받는다
     if (!chatgptDir.empty() && (open || dataDir.empty())) { std::fprintf(stderr, "--chatgpt-dir 는 --no-open, --data-dir 와 함께 써.\n"); return 2; }
-    if (!trialDir.empty() || trialQuiet || trialNoWeb) {  // 사용자의 자료와 창을 쓰는 실행에는 섞이지 않게 한다
+    if (!trialDir.empty() || trialQuiet || trialNoWeb || trialLock) {  // 사용자의 자료와 창을 쓰는 실행에는 섞이지 않게 한다
         const std::string why = open || mock || dataDir.empty() || trialDir.empty() ? std::string("--trial-dir 는 --no-open, --data-dir 와 함께 써. --mock 과는 쓰지 않아.") : trial::unfit(std::filesystem::u8path(trialDir));
         if (!why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 2; }
     }
@@ -2005,7 +2007,7 @@ static int run(int argc, char** argv) {
     const auto tube = mock ? nullptr : youtubeExecutor(*cmd, pcBase, *provider, tubeEyes); if (tube) pcBase = tube;  // 유튜브에서 찾아 틀기(#139 §4-1). 모의 모드에서는 가짜 실행기가 흉내 낸다
     const auto docBook = mock ? nullptr : docsExecutor(*cmd, pcBase, pcFiles, *provider); if (docBook) pcBase = docBook;  // 문서 찾아서 요약하고 이어 묻기(#139 §4-2)
     if (!mock) {  // 앱 안에서 하기(#175 §6)
-        auto in = std::make_shared<inapp::Executor>(pcBase, std::make_shared<inappwin::Desk>(), [c = cmd.get()] { return c->work(); }, shortAsk(*cmd, *provider));
+        auto in = std::make_shared<inapp::Executor>(pcBase, trialUsers ? std::make_shared<trial::AppDesk>(trialUsers) : std::make_shared<inappwin::Desk>(), [c = cmd.get()] { return c->work(); }, shortAsk(*cmd, *provider));
         if (trialUsers) in->allowed = [trialUsers](const inapp::Window& w) { return trialUsers->mine(w.handle) || !trialUsers->settled(w.handle) ? std::string("시험이 연 창이 아니라서 건드리지 않았어.") : std::string(); };
         pcBase = in;
     }
@@ -2030,7 +2032,7 @@ static int run(int argc, char** argv) {
             w->lock = waitwin::lock;
             if (trialTrace) {
                 w->downloads = (fs::u8path(trialDir) / L"다운로드").u8string();
-                w->lock = [trialTrace] { trialTrace->add("power.lock", {}, {}, 0, false); return true; };
+                w->lock = trial::lockOnce(trialLock && !trialQuiet, waitwin::lock, [trialTrace](bool ok) { trialTrace->add("power.lock", {}, {ok ? pc::Failure::None : pc::Failure::ExecFailed}, 0, false); });
                 w->power = [trialTrace](bool off) { trialTrace->add(off ? "power.off" : "power.sleep", {}, {}, 0, false); return true; };  // 마지막 한 걸음만 가짜다
             }
         }
