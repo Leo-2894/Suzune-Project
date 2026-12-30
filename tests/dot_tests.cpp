@@ -374,6 +374,10 @@ int main() {
     {   // 번역 방향: 언어를 대면 그 언어, 아니면 한국어, 원문이 한국어면 영어
         const std::string ko = std::string(kClipHead) + " (5자)\n---\n안녕하세요 반가워요", en = std::string(kClipHead) + " (5자)\n---\nHello, nice to meet you";
         CHECK(has(translateAsk(".클립보드 번역", ko), "영어로 번역") && has(translateAsk(".클립보드 번역", en), "한국어로 번역"));
+        for (const auto& [name, lang] : {std::pair<const char*, const char*>{"영어", "영어"}, {"영문", "영어"}, {"English", "영어"}, {"일본어", "일본어"}, {"일어", "일본어"}, {"Japanese", "일본어"}, {"중국어", "중국어"}, {"Chinese", "중국어"}, {"한국어", "한국어"}, {"한글", "한국어"}, {"Korean", "한국어"}, {"스페인어", "스페인어"}, {"Spanish", "스페인어"},
+                 {"프랑스어", "프랑스어"}, {"French", "프랑스어"}, {"독일어", "독일어"}, {"German", "독일어"}, {"베트남어", "베트남어"}, {"Vietnamese", "베트남어"}})
+            for (const std::string& from : {ko, en}) if (const std::string got = translateAsk(std::string("복사한 글 ") + name + "로 번역해 줘", from); got != std::string("\n(앱 안내: 복사해 둔 글을 ") + lang + "로 번역해 줘.)") { std::printf("번역: %s →%s\n", name, got.c_str()); ++failures; }
+        CHECK(has(translateAsk("복사한 글에 무슨 일이 일어났는지 번역해 줘", en), "한국어로"));  // "일어났"은 일본어가 아니다
         CHECK(has(translateAsk(".복사한 글 일본어로 번역해", ko), "일본어로") && has(translateAsk("클립보드 english로 바꿔 줘", ko), "영어로"));
         CommandContext ctx; Counting p; p.text = "Hello.";
         clipCtx(ctx, [] { return Read{State::Text, "안녕하세요"}; });

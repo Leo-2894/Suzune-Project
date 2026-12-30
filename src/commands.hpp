@@ -1359,10 +1359,13 @@ inline bool answersWithMaterial(const pc::Task& t) {
 
 // 클립보드 번역의 방향(#131 §5): 사용자가 언어를 대면 그 언어, 아니면 한국어. 원문이 한국어면 영어. 부탁 글에 붙여 보낸다
 inline std::string translateAsk(const std::string& input, const std::string& material) {
-    const std::string in = pc::squash(input);
-    for (const auto& [lang, keys] : std::initializer_list<std::pair<const char*, std::initializer_list<const char*>>>{
-             {"영어", {"영어", "영문", "english"}}, {"일본어", {"일본어", "일어", "japanese"}}, {"중국어", {"중국어", "chinese"}}, {"한국어", {"한국어", "한글로", "korean"}},
-             {"스페인어", {"스페인어", "spanish"}}, {"프랑스어", {"프랑스어", "french"}}, {"독일어", {"독일어", "german"}}, {"베트남어", {"베트남어", "vietnamese"}}})
+    // 안쪽도 vector 다: initializer_list 를 담으면 그 배열이 먼저 사라져 최적화한 빌드에서 언어가 틀렸다(#175). "독일어"는 "일어"를 담고 있어 앞에 둔다
+    static const std::vector<std::pair<const char*, std::vector<const char*>>> langs = {
+        {"영어", {"영어", "영문", "english"}}, {"독일어", {"독일어", "german"}}, {"일본어", {"일본어", "일어", "japanese"}}, {"중국어", {"중국어", "chinese"}}, {"한국어", {"한국어", "한글로", "korean"}},
+        {"스페인어", {"스페인어", "spanish"}}, {"프랑스어", {"프랑스어", "french"}}, {"베트남어", {"베트남어", "vietnamese"}}};
+    std::string in = pc::squash(input);
+    for (const std::string wake : {"일어나", "일어난", "일어날", "일어났", "일어서", "일어선", "일어설"}) for (size_t p; (p = in.find(wake)) != std::string::npos;) in.replace(p, wake.size(), " ");
+    for (const auto& [lang, keys] : langs)
         for (const char* k : keys) if (in.find(k) != std::string::npos) return std::string("\n(앱 안내: 복사해 둔 글을 ") + lang + "로 번역해 줘.)";
     size_t hangul = 0, letters = 0;  // 원문(자료 본문)의 한글 글자 비율
     const size_t body = material.find("\n---\n");
