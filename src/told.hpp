@@ -72,7 +72,7 @@ inline bool several(const std::string& s) {
     const Words w = split(s); const bool order = firm(s);
     for (size_t i = 0; i + 1 < w.size(); ++i) {
         const bool man = std::regex_match(w[i], person), sound = i && ends(w[i], "나는") && w[i].size() == 6 && (w[i - 1] == "소리" || w[i - 1] == "냄새");
-        if (sound || (!topic(w[i]) && !(man && !actor("x" + w[i]) && ends(w[i], "도")))) continue;
+        if (sound || w[i].find('.') != std::string::npos || (!topic(w[i]) && !(man && !actor("x" + w[i]) && ends(w[i], "도")))) continue;
         if (std::regex_match(w[i], self)) return true;
         if (order && !man && ends(w[i], "는") && std::regex_match(w[i + 1], thing)) continue;  // "담그는 법"
         for (size_t k = i + 1; k < w.size() && !found(w[k], verb); ++k)  // 임자말과 풀이말 사이에 다룰 것이 따로 있다: "정우는 계산기 켜고"
