@@ -228,7 +228,7 @@ inline Plan quick(const std::string& body) {
 
 // 결정 호출의 고정 답 형식 검사. 한 줄에 `동작|대상` 하나, 최대 3줄. 할 수 없으면 `none|이유` 또는 `none|이유|가까운 동작` 한 줄.
 // 동작 표에 없는 동작, 대상이 필요한데 빈 대상, 0~100 밖의 볼륨·밝기 값, 줄 안의 `|` 둘 이상, 앞 단계가 아닌 `@N`은 형식 오류다.
-inline Plan parsePlan(const std::string& text) {
+inline Plan parsePlan(const std::string& text, bool dayMove = false) {  // dayMove: 맞춘 알림의 날만 바꾸라는 말이다. 시각이 없어도 앱이 옛 시각을 쓴다
     Plan p;
     std::vector<std::string> lines;
     for (size_t pos = 0; pos <= text.size();) {
@@ -259,7 +259,7 @@ inline Plan parsePlan(const std::string& text) {
         if (a == pc::Action::Unknown) return fail("the action is not in the list");
         if (words.empty() && !pc::actionRow(a).targetless) return fail("`" + action + "` needs a target");
         if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && (a != pc::Action::VolumeSet || soundsay::shown(pc::appWords(a, words).value).empty()) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
-        if (a == pc::Action::RemindAdd && !alarms::parseWhen(alarms::splitSpec(words).when).ok) return fail("`" + action + "` has a wrong `when`");
+        if (a == pc::Action::RemindAdd && !dayMove && !alarms::parseWhen(alarms::splitSpec(words).when).ok) return fail("`" + action + "` has a wrong `when`");
         if (a == pc::Action::AppDo) { const pc::AppTask w = pc::appTask(words); if (w.said.empty() || w.task.empty()) return fail("`" + action + "` needs `app name > original name > what to do`"); }
         if (a == pc::Action::WindowPair && std::count(words.begin(), words.end(), '>') != 1 && std::count(words.begin(), words.end(), '>') != 3) return fail("`" + action + "` needs `left window > right window`");
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다

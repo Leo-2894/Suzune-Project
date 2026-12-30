@@ -399,6 +399,18 @@ int main() {
             { App a({}, now); put9(a, {{"창문 닫기", t9, 0}}, true); CHECK(!has(ask(a, way, "잊지 말고 밤 10시에 약 먹으라고 알려 줘", "pm 10:00 > 약 먹기").taskJson, " → ")); }  // 묻더라도 새로 만들지를 묻는다
             { App a({}, now); const ChatResult r = ask(a, way, "그거 밤 10시로 바꿔 줘", "pm 10:00 > 창문 닫기"); CHECK(!has(r.taskJson, " → ")); }  // 맞춘 알림이 없으면 전과 같다
         }
+        // 날이나 되풀이만 말했으면 시각은 그대로다. 모델이 지어 적은 시각도, 빠뜨린 시각도 쓰지 않는다
+        struct Day { const char *in, *day; long long due; unsigned repeat; };
+        for (const int way : {Dot, Chat, Pair}) for (const Day& g : {Day{"내일로 미뤄 줘", "d+1", t9 + kDay, 0}, Day{"창문 알림 토요일로 옮겨 줘", "토", t9 + 4 * kDay, 0}, Day{"9시 알림 모레로 바꿔 줘", "d+2", t9 + 2 * kDay, 0}, Day{"9시로 맞춘 알림 내일로 바꿔 줘", "d+1", t9 + kDay, 0}, Day{"그거 이틀만 늦춰 줄래?", "d+2", t9 + 2 * kDay, 0},
+                Day{"그 알림 매일로 바꿔 줘", "daily", t9, kDaily}, Day{"오늘 말고 내일로 바꿔 줘", "d+1", t9 + kDay, 0}, Day{"아니 내일로 해 줘", "d+1", t9 + kDay, 0}, Day{"시간 말고 날짜만 내일로 바꿔 줘", "d+1", t9 + kDay, 0}})
+            for (const std::string w : {g.day + std::string(" 7:00"), g.day + std::string(" 21:00"), std::string(g.day), std::string("3:15"), std::string()}) {
+                App a({}, now); put9(a, {{"창문 닫기", t9, 0}}, true); ask(a, way, g.in, w + " > 창문 닫기"); const std::vector<pc::Task> all = a.ctx.tasks.list(); if (!all.empty() && all.back().status == pc::Status::Pending) afterApproval(a.model, a.ctx, a.ctx.tasks.approve(all.back().id, 0));
+                const std::vector<Alarm> v = a.ctx.reminders.list(); if (v.size() != 1 || v[0].due != g.due || v[0].repeat != g.repeat) { std::printf("날만 바꾸기 %d: %s [%s] → %s\n", way, g.in, w.c_str(), v.empty() ? "" : whenLabel(v[0], now).c_str()); ++failures; }
+            }
+        for (const Day& g : {Day{"내일 7시로 바꿔 줘", "d+1 am 7:00", d + kDay + 7 * 3600, 0}, Day{"내일 아침으로 미뤄 줘", "d+1 am 8:00", d + kDay + 8 * 3600, 0}, Day{"내일 아홉 시 반으로 바꿔 줘", "d+1 am 9:30", d + kDay + 9 * 3600 + 1800, 0}, Day{"30분 미뤄 줘", "+30", t9 + 1800, 0}, Day{"오늘 밤 11시로 미뤄 줘", "d+0 pm 11:00", t9 + 7200, 0}}) {  // 시각을 말했으면 전과 같다
+            App a({}, now); put9(a, {{"창문 닫기", t9, 0}}, true); ask(a, Chat, g.in, std::string(g.day) + " > 창문 닫기"); afterApproval(a.model, a.ctx, a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0)); CHECK(a.ctx.reminders.list().size() == 1 && a.ctx.reminders.list()[0].due == g.due);
+        }
+        for (const char* w : {"9:00", "", "d+0 9:00"}) { App a({}, at(2026, 12, 15, 22)); std::string why; a.ctx.reminders.add(t9 + kDay, 0, "창문 닫기", "x", why); CHECK(ask(a, Chat, "창문 알림 오늘로 당겨 줘", std::string(w) + " > 창문 닫기").taskJson.empty() && a.ctx.reminders.list()[0].due == t9 + kDay); }  // 오늘 그 시각은 지났다
         { App a({}, now); a.model.plan = "remind.add|21:00 > 창문 닫기"; a.say(".밤 9시에 창문 닫으라고 알려 줘"); CHECK(a.ctx.reminders.list().size() == 1); a.now += 60; CHECK(has(ask(a, Chat, "아 그거 9시 40분으로 바꿔 줘", "21:40 > 창문 닫기").taskJson, "오후 9:40")); }  // 방금 말로 맞춘 것
         { App a({}, now); std::string why; CHECK(a.ctx.reminders.add(t9, kDaily, "약", "x", why, true)); CHECK(!ask(a, Dot, "약 알림 10시로 바꿔 줘", "22:00 > 약").taskJson.empty()); afterApproval(a.model, a.ctx, a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0)); const Alarm x = a.ctx.reminders.list().at(0); CHECK(x.check && x.repeat == kDaily && x.due == t9 + 3600); }  // 했는지 묻기는 그대로
         for (const char* in : {"바꿔줘", "11시로바꿔줄래?", "변경해주세요", "바꿔줘고마워", "미뤄", "수정해줄수있어?", "바꿔서알려줘"}) CHECK(changeEnd(in));

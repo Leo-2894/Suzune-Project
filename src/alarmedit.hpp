@@ -39,20 +39,57 @@ inline int named(const std::string& text, const std::string& part) {
     });
     return n;
 }
-struct Clock { int at = 0, half = 0; };  // 12시간으로 센 분, 1 오전 2 오후
+struct Clock { int at = 0, half = 0; bool to = false; };  // 12시간으로 센 분, 1 오전 2 오후, "…로"가 붙은 새 시각("9시로 맞춘 알림"은 아니다)
 inline std::vector<Clock> clocks(const std::string& text) {
-    static const std::regex at("(?:(오전|오후) )?([0-9]{1,2}):([0-9]{2})"); const std::string s = clockWords(text); std::vector<Clock> v;
-    for (std::sregex_iterator m(s.begin(), s.end(), at), end; m != end; ++m) v.push_back({smallNumber((*m)[2]) % 12 * 60 + smallNumber((*m)[3]), (*m)[1].matched ? (*m)[1].str() == "오전" ? 1 : 2 : 0});
+    static const std::regex at("(?:(오전|오후) )?([0-9]{1,2}):([0-9]{2})( *(?:반|쯤|정각)* *(?:으로|로)(?! *(?:맞춘|설정|예약|잡|(?:맞춰|해) *(?:둔|놓|놨|뒀))))?"); const std::string s = clockWords(text); std::vector<Clock> v;
+    for (std::sregex_iterator m(s.begin(), s.end(), at), end; m != end; ++m) v.push_back({smallNumber((*m)[2]) % 12 * 60 + smallNumber((*m)[3]), (*m)[1].matched ? (*m)[1].str() == "오전" ? 1 : 2 : 0, (*m)[4].matched});
     return v;
 }
 inline bool sameClock(const Clock& c, long long sec) { const int m = static_cast<int>(sec / 60); return m % 720 == c.at && (!c.half || (m >= 720) == (c.half == 2)); }
+
+// ---- 날이나 되풀이만 바꾸기("내일로 미뤄 줘"). 모델이 적은 시각은 쓰지 않고 옛 시각을 지킨다 ----
+// 날을 말했고 새 시각은 말하지 않았는가. "6시 알림 내일로"의 6시는 옛 알림을 부른 말이다
+// shortcut: 아는 날 말만 본다("크리스마스로"는 전처럼 모델이 적은 때를 쓴다). 재기에서 보이면 더한다
+inline bool dayOnly(const std::string& input, const std::vector<Alarm>& items) {
+    static const std::regex day("오늘|내일|모레|글피|하루|이틀|사흘|나흘|일주일|주일|[0-9]일|요일|매일|날마다|맨날|매주|평일|주중|주말|말일|월말|보름|다음주|다음달|(?:십|이|삼|사|오|육|칠|팔|구)일(?:로|에|날)"),
+        time("(?:[0-9]|반|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|십|이|삼|사|오|육|칠|팔|구)(?:시간|분|초)|(?:오전|오후|아침|새벽|점심|저녁|낮|밤|정오|자정|퇴근|출근)(?:때|쯤|시간|나절)*(?:으로|로|에(?!맞|있|해|하는|먹|울리는|잡))|일찍|늦게");
+    const std::string in = flat(input); if (input.size() > 600 || !std::regex_search(in, day) || std::regex_search(in, time)) return false;
+    const std::vector<Clock> v = clocks(input);
+    return std::none_of(v.begin(), v.end(), [&](const Clock& c) { return c.to || std::none_of(items.begin(), items.end(), [&](const Alarm& a) { return sameClock(c, (a.due ? a.due : a.at) % kDay); }); });
+}
+inline bool redo(const std::string& in) {  // "아니 11시로 해 줘"
+    static const std::regex again("^(?:아니|아냐|아참|참)|로(?:다시|좀)*(?:해|맞춰|부탁)(?:해)?(?:줘|주세요|줄래|[.!?~]|$)"); return std::regex_search(in, again);
+}
+inline bool dayMove(const std::string& input, const std::vector<Alarm>& items) { const std::string in = flat(input); return !items.empty() && dayOnly(input, items) && (changeEnd(in) || redo(in) || hasAny(in, {"말고"})); }
+// 사용자가 마지막으로 말한 날이나 되풀이. 모델이 날을 적지 않았을 때 쓴다. 셈해야 하는 날("다음 주 화요일")은 모른다
+inline When lastDay(const std::string& in) {
+    std::string best; size_t at = 0; const auto see = [&](size_t p, const std::string& w) { if (p != std::string::npos && (best.empty() || p >= at)) { best = w; at = p; } };
+    for (const auto& [k, w] : {std::pair<const char*, const char*>{"오늘", "d+0"}, {"내일", "d+1"}, {"모레", "d+2"}, {"글피", "d+3"}, {"매일", "daily"}, {"날마다", "daily"}, {"평일", "weekday"}}) see(in.rfind(k), w);
+    if (!hasAny(in, {"다음", "지난", "이번"})) for (int i = 0; i < 7; ++i) see(in.rfind(std::string(weekdayName(i)) + "요일"), (hasAny(in, {"매주", "마다"}) ? "weekly " : "") + std::string(weekdayName(i)));
+    return best.empty() ? When{} : parseWhen(best + " 1:00");
+}
+inline int shiftDays(const std::string& in) {  // "이틀 미뤄 줘" 2, "하루 당겨 줘" -1, 없으면 0. "이틀 뒤로"는 오늘부터 세는 말이다
+    static const std::regex by("(하루|이틀|사흘|나흘|일주일|([0-9]{1,2})일)(?:만|정도|쯤|더|좀)*(미뤄|미루|미룰|늦춰|늦추|늦출|(당겨|당기|당길))"); std::smatch m; if (!std::regex_search(in, m, by)) return 0;
+    const std::string d = m[1].str(); const int n = m[2].matched ? smallNumber(m[2].str()) : d == "하루" ? 1 : d == "이틀" ? 2 : d == "사흘" ? 3 : d == "나흘" ? 4 : 7; return m[4].matched ? -n : n;
+}
+constexpr const char* kOnce = "되풀이하는 알림을 한 번만 다르게 바꾸는 건 못 해서 그대로 뒀어.";
+inline std::string movedDay(const Alarm& a, When w, const std::string& in, long long now, Alarm& to) {
+    const long long base = a.due ? a.due : a.at, sec = base % kDay; const bool cycle = a.repeat && a.repeat != kDaily;
+    if (const int n = shiftDays(in)) { if (cycle) return kOnce; to.due = base + n * kDay; if (a.repeat && to.due <= now) to.due = nextAfter(to.due, a.repeat, now); }
+    else {
+        if (!w.ok) return "무엇으로 바꿀지 몰라서 알림을 바꾸지 않았어. 새 시각이나 알릴 말을 같이 말해 줘.";
+        if (a.repeat && !w.repeat) return kOnce;
+        const int h = static_cast<int>(sec / 3600); w.hour = h % 12 ? h % 12 : 12; w.half = h < 12 ? 1 : 2; w.minute = static_cast<int>(sec / 60 % 60);
+        to.due = resolve(w, now) + sec % 60; to.repeat = w.repeat; if (w.ahead == 0 && to.due / kDay != now / kDay) to.due = 0;  // 오늘 그 시각은 지났다. 말없이 내일로 넘기지 않는다
+    }
+    return to.due <= now ? "이미 지난 때라서 알림을 바꾸지 않았어." : "";
+}
 
 // 바꾼 뒤에 하는 말: "12월 15일(화) 오후 9:40에 알려줄게."
 inline std::string willTell(const Alarm& a, long long now) { return (a.repeat ? repeatText(a.repeat) + " " + timeText(a.due) : dueText(a.due, now)) + (a.check ? "에 물어볼게." : "에 알려줄게."); }
 
 // 옛 알림 a 를 w 로 옮긴 시각과 반복. 못 하면 까닭
 inline std::string moved(const Alarm& a, const When& w, const std::string& in, long long now, Alarm& to) {
-    const char* const kOnce = "되풀이하는 알림을 한 번만 다르게 바꾸는 건 못 해서 그대로 뒀어.";
     const long long base = a.due ? a.due : a.at; const bool dated = w.ahead >= 0 || w.weekday >= 0 || w.month;
     if (w.plus && hasAny(in, {"미뤄", "미루", "미룰", "늦춰", "늦추", "늦출", "당겨", "당기", "당길"}) && !hasAny(in, {"뒤", "후로", "후에", "있다"})) {  // "10분 미뤄 줘"는 옛 시각에서 센다
         to.due = base + (hasAny(in, {"당겨", "당기", "당길"}) ? -w.plus : w.plus);
@@ -75,13 +112,14 @@ inline std::string moved(const Alarm& a, const When& w, const std::string& in, l
 // given 은 모델이 새로 만들자고 한 알림(때 > 알릴 말 > 일본어), last 는 조금 전에 만든 알림의 번호다. 고치라는 말이 아니면 아무것도 돌려주지 않는다
 inline std::optional<Edit> edit(const std::string& given, const std::string& input, const std::vector<Alarm>& items, unsigned last, long long now) {
     if (items.empty() || input.size() > 600) return std::nullopt;
-    const Spec s = splitSpec(fixWords(given, input)); const When w = parseWhen(s.when); const std::string in = flat(input);
+    const Spec s = splitSpec(fixWords(given, input)); When w = parseWhen(s.when); const std::string in = flat(input);
     const auto made = std::find_if(items.begin(), items.end(), [&](const Alarm& a) { return a.id == last; });
     const size_t cut = input.find("말고"); const std::string left = cut == std::string::npos ? std::string() : flat(input.substr(0, cut)), right = left.empty() ? std::string() : flat(input.substr(cut + 6));
-    const bool instead = !left.empty() && !right.empty() && !pc::endsWith(left, "지"), verb = changeEnd(in);  // "잊지 말고 알려 줘"는 아니다
-    static const std::regex again("^(?:아니|아냐|아참|참)|로(?:다시|좀)*(?:해|맞춰|부탁)(?:해)?(?:줘|주세요|줄래|[.!?~]|$)");
+    const bool instead = !hasAny(left.size() > 9 ? left.substr(left.size() - 9) : left, {"시간", "시각"}) && !left.empty() && !right.empty() && !pc::endsWith(left, "지"), verb = changeEnd(in);  // "잊지 말고 알려 줘"는 아니다
+    const bool days = dayOnly(input, items) && (!instead || dayOnly(input.substr(cut), items));  // "오늘 말고 내일로"도 날만 바꾼다
+    if (days) { if (!w.ok) w = parseWhen(s.when + " 1:00"); if (!w.ok || w.plus || (w.ahead < 0 && w.weekday < 0 && !w.month && !w.repeat)) { const int n = w.plus / static_cast<int>(kDay), odd = w.plus % static_cast<int>(kDay); w = lastDay(in); if (!w.ok && n && !odd) w = parseWhen("d+" + std::to_string(n) + " 1:00"); } }
     if (!instead && !verb) {  // "아니 11시로 해 줘": 조금 전 알림의 말을 모델이 그대로 다시 적었고 사용자는 때만 말했다
-        if (made == items.end() || made->text != memoryLine(s.text) || made->text == "알림" || textSaid(s.text, in) || onlyTimer(s.text, in) || !whenSaid(w, in) || !std::regex_search(in, again) || hasAny(in, {"도", "또", "더", "추가", "하나"})) return std::nullopt;
+        if (made == items.end() || made->text == "알림" || (!(days && s.text == "알림") && (made->text != memoryLine(s.text) || textSaid(s.text, in) || onlyTimer(s.text, in))) || !(days || whenSaid(w, in)) || !redo(in) || hasAny(in, {"도", "또", "더", "추가", "하나"})) return std::nullopt;
     } else if (!instead && hasAny(flat(s.text), {"바꾸", "바꿔", "교체", "고치", "옮기", "미루"}) && !hasAny(s.text, {"알림", "알람", "시간"})) return std::nullopt;  // 알릴 내용이 바꾸는 일이다
 
     // 새로 알릴 말을 말했는가: "A 말고 B", "B 로 바꿔 줘", "B 하라고 바꿔 줘"
@@ -94,7 +132,7 @@ inline std::optional<Edit> edit(const std::string& given, const std::string& inp
     std::vector<Alarm> pick; int best = 0;
     for (const Alarm& a : items) if (const int n = named(a.text, part); n && n >= best) { if (n > best) pick.clear(); best = n; pick.push_back(a); }
     std::vector<Clock> old = clocks(part);
-    if (!instead && w.ok && !w.plus) old.erase(std::remove_if(old.begin(), old.end(), [&](const Clock& c) { return (w.hour % 12) * 60 + w.minute == c.at && (!c.half || (w.hour > 12 ? 2 : w.half) == c.half); }), old.end());  // 새 시각은 뺀다
+    if (!instead && !days && w.ok && !w.plus) old.erase(std::remove_if(old.begin(), old.end(), [&](const Clock& c) { return c.to || (w.hour % 12) * 60 + w.minute == c.at && (!c.half || (w.hour > 12 ? 2 : w.half) == c.half); }), old.end());  // 새 시각은 뺀다
     if (!old.empty()) {
         std::vector<Alarm> at; for (const Alarm& a : pick.empty() ? items : pick) if (std::any_of(old.begin(), old.end(), [&](const Clock& c) { return sameClock(c, (a.due ? a.due : a.at) % kDay); })) at.push_back(a);
         if (!at.empty()) pick = at; else if (pick.empty()) { if (instead) return std::nullopt; return Edit{"그런 알림을 찾지 못해서 바꾸지 않았어. `/alarm`으로 목록을 봐 줘.", {}}; }  // "7시 말고 8시에 알려 줘"는 고쳐 말한 새 부탁일 수 있다
@@ -104,7 +142,7 @@ inline std::optional<Edit> edit(const std::string& given, const std::string& inp
         std::string named_; size_t head = instead ? part.size() : 0; if (!instead) for (const char* k : {"알림", "알람"}) if (const size_t p = part.rfind(k); p != std::string::npos) head = (std::max)(head, p);  // "세탁기 알림"의 앞말
         for (const std::string& x : alarmWords(clockWords(part.substr(0, head)))) if (x.find(':') == std::string::npos && !std::regex_match(x, pointer) && !dayWord(x, now, 0, now) && !hasAny(x, {"오늘", "내일", "오전", "오후", "요일", "매일"})) named_ = x;
         if (named_.empty() && !instead && !content && s.text != "알림" && textSaid(s.text, in) && std::none_of(items.begin(), items.end(), [&](const Alarm& a) { return a.text == memoryLine(s.text); })) named_ = s.text;  // "세탁기 확인 11시로 바꿔 줘"
-        if (!named_.empty()) { if (instead) return std::nullopt; return Edit{"그런 알림을 찾지 못해서 바꾸지 않았어. `/alarm`으로 목록을 봐 줘.", {}}; }
+        if (!named_.empty() && !(instead && days && (verb || redo(in)))) { if (instead) return std::nullopt; return Edit{"그런 알림을 찾지 못해서 바꾸지 않았어. `/alarm`으로 목록을 봐 줘.", {}}; }
         if (made != items.end()) pick = {*made}; else pick = items;
     }
 
@@ -112,7 +150,8 @@ inline std::optional<Edit> edit(const std::string& given, const std::string& inp
     for (const Alarm& a : pick) {
         Alarm to = a; std::string no; const bool text = fresh(a.text);
         if (text) { to.text = memoryLine(s.text); to.ja = usableJa(s.ja); if (to.text.size() > kMaxTextBytes) no = "알릴 말이 너무 길어서 알림을 바꾸지 않았어."; }
-        if (no.empty() && w.ok && (!text || whenSaid(w, in))) no = moved(a, w, in, now, to);
+        if (no.empty() && days && !text) no = movedDay(a, w, in, now, to);
+        else if (no.empty() && w.ok && (!text || whenSaid(w, in))) no = moved(a, w, in, now, to);
         else if (no.empty() && !w.ok && !text) no = "무엇으로 바꿀지 몰라서 알림을 바꾸지 않았어. 새 시각이나 알릴 말을 같이 말해 줘.";
         if (no.empty() && to.due == a.due && to.repeat == a.repeat && to.text == a.text) no = "그 알림은 이미 그렇게 맞춰져 있어.";
         if (no.empty()) e.to.emplace_back(a, to); else if (e.no.empty()) e.no = no;

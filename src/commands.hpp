@@ -1039,7 +1039,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
             return f;
         }
         { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); }
-        plan = dot::parsePlan(d.text);
+        plan = dot::parsePlan(d.text, alarms::dayMove(body, ctx.reminders.list()));
         if (!plan.error) { ++tries; break; }
     }
     if (plan.error) return end("무슨 말인지 몰라서 아무것도 안 했어. 다르게 말해 주거나 점 없이 부탁해 줘.");
