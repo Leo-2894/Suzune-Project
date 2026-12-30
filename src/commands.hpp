@@ -983,7 +983,7 @@ inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandCon
     dropPair(plan.steps, body);
     if (plan.steps.size() < 2 || std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) return std::nullopt;
     std::string targets; for (const dot::Step& s : plan.steps) targets += s.words + "\n";
-    if (telling::stranger(body, targets, ctx.info.persona)) return std::nullopt;  // 누가, 언제인지 모르는 말이 앞에 있다
+    if (telling::stranger(body, targets, ctx.info.persona) || telling::surplus(body, plan.steps)) return std::nullopt;  // 누가, 언제인지 모르는 말이 앞에 있거나, 계획에 없는 부탁이 남아 있다
     if (std::optional<ChatResult> p = placePlan(provider, ctx, body, plan.steps, {}, 1, ticket, "")) return p;
     return startPlan(provider, ctx, body, plan.steps, ticket, {}, "");
 }

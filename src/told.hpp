@@ -4,9 +4,11 @@
 // 애매하면 말하는 글로 본다: 그러면 전에 가던 길로 갈 뿐이다. 정규식은 UTF-8 바이트로 돈다: 한글은 대괄호에 넣지 않고 늘 (?:) 로 묶는다.
 // shortcut: 조사 없이 붙은 모르는 이름은 계획의 대상을 본 뒤에만 안다(stranger). 자주 틀리면 아는 말을 더한다
 #include <algorithm>
+#include <functional>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace telling {
@@ -94,6 +96,56 @@ inline bool stranger(const std::string& s, std::string targets, const std::strin
         ++odd; subject += actor(raw);
     }
     return false;
+}
+
+// 말에 있는 부탁이 계획의 걸음보다 많은가: "아래 말을 한 줄로 줄여 줘 약도.txt 별관으로 옮기고 눈금 열어 줘". 남는 부탁이 있으면 나머지는 그 부탁이 다룰 글일 수 있다.
+// 말을 부탁마다 끊고, 부탁마다 제 걸음을 하나씩 찾아 준다. 걸음의 대상이 든 부탁, 같은 종류의 일을 말한 부탁, 말에 없는 대상(주소)의 걸음이 맞는 짝이다
+// shortcut: 시키는 말끝 없이 적은 부탁("한 줄 요약 …")은 글을 가리키는 말이 있을 때만 안다. 자주 놓치면 말끝을 더한다
+template <class Steps>
+bool surplus(const std::string& s, const Steps& steps) {
+    static const std::regex give("^(?:줘|줘요|줘라|주라|주세요|주십시오|주고|주시[^ ]*|주면|줄래|줄래요|줄|봐|봐요|봐라|보고|놔|놔줘|놓고|둬|둬줘|두고|버려|버리고|나서|그리고)$"),
+        asked("[^ ]+(?:줘|줘요|줘라|주세요|주십시오|줄래|줄래요)$|^부탁[^ ]*$"),
+        bare("(?:^|[^ ])(?:열어|켜|띄워|닫아|꺼|내려|올려|줄여|키워|높여|낮춰|맞춰|바꿔|옮겨|만들어|풀어|멈춰|틀어|적어|써|버려|지워|넣어|붙여|읽어|외워|고쳐|다듬어|뽑아|골라|추려|합쳐)$|^(?:해|봐)$|^(?:[^ ]{3}){2,}해$"),
+        link("(?:^하|[^ ]하|열|켜|띄우|닫|끄|내리|올리|줄이|키우|높이|낮추|맞추|바꾸|옮기|만들|풀|멈추|틀|적|버리|지우|넣|붙이|넘기|읽|외우|고치|다듬|뽑|고르|추리|합치|쓰|찾|알아보|찾아보)고$|(?:조사해|검색해|알아봐|찾아봐)서$"),
+        after("^(?:다음|뒤|후)(?:에)?$"), pointed("(?:^| )(?:아래|밑|위|앞|다음|이|그|저|여기|방금)(?:에|의)? ?(?:쓴|적은|있는|한)? ?(?:글|말|문장|문구|문단|단락|내용|본문|설명|안내문|지시문|텍스트)(?:을|를|은|는|만|에|의|에서|이)?(?= |$)"),
+        makes("^(?:file\\.(?:new|write|append)|clip\\.)");
+    const auto flat = [](const std::string& t) { std::string o; for (const char c : t) if (c != ' ') o += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; return o; };
+    const auto past = [](const std::string& w) {  // "옮긴", "켠": ㄴ 받침으로 끝났다
+        if (w.size() < 3) return false; const auto c = [&](size_t k) { return static_cast<unsigned>(static_cast<unsigned char>(w[w.size() - k])); };
+        const unsigned v = (c(3) & 0x0F) << 12 | (c(2) & 0x3F) << 6 | (c(1) & 0x3F); return v >= 0xAC00 && v <= 0xD7A3 && (v - 0xAC00) % 28 == 4;
+    };
+    bool written = false; for (const auto& x : steps) written = written || found(x.action, makes);
+    if (!written && found(s, pointed)) return true;
+    Words all; { std::istringstream in(s); for (std::string w; in >> w;) all.push_back(w); }
+    std::vector<std::string> asks(1);
+    for (size_t i = 0; i < all.size(); ++i) {
+        const auto bareWord = [&](size_t k) { const Words one = split(all[k]); return one.empty() ? std::string() : one[0]; };
+        const std::string w = bareWord(i), next = i + 1 < all.size() ? bareWord(i + 1) : std::string();
+        asks.back() += w + " ";
+        if (w.find('.') != std::string::npos) continue;
+        const bool given = std::regex_match(next, give), then = past(w) && std::regex_match(next, after);
+        if (!given && !then && !found(w, asked) && !found(w, bare) && !found(w, link)) continue;
+        while (i + 1 < all.size() && (std::regex_match(bareWord(i + 1), give) || (then && std::regex_match(bareWord(i + 1), after)))) asks.back() += bareWord(++i) + " ";
+        asks.emplace_back();
+    }
+    if (asks.back().empty()) asks.pop_back();
+    else if (asks.size() > 1) { asks[asks.size() - 2] += asks.back(); asks.pop_back(); }  // "… 줄 수 있어"의 끝
+    if (asks.size() > steps.size()) return true;
+    static const std::vector<std::pair<std::regex, std::regex>> kinds = [] {
+        std::vector<std::pair<std::regex, std::regex>> v; const auto add = [&v](const char* a, const char* b) { v.emplace_back(std::regex(a), std::regex(b)); };
+        add("^(?:launch|open|find)", "열|켜|켠|띄|실행|틀|들어가"); add("^(?:window\\.close|app\\.quit)", "닫|꺼|끄|끈|종료"); add("^window\\.(?!close)", "최소|최대|내려|내리|올려|크기|크게|작게|나란|전체|창"); add("^volume", "볼륨|소리|음량|음소거"); add("^brightness", "밝|어둡");
+        add("^(?:media|youtube)", "곡|노래|음악|영상|재생|멈|틀"); add("^file\\.(?:move|copy)", "옮|이동|복사|넣"); add("^file\\.rename", "이름|제목"); add("^file\\.(?:mkdir|new|write|append)|^clip", "만들|적|써|쓰|저장|정리|남겨|넣|추가"); add("^file\\.(?:zip|unzip)", "압축|풀"); add("^file\\.trash", "버|휴지통|지우|지워"); return v;
+    }();
+    const std::string whole = flat(s);
+    const auto fits = [&](const std::string& ask, const auto& x) {
+        const std::string in = flat(ask); bool known = false, seen = false, listed = false;
+        std::string part; for (std::istringstream words(x.words); std::getline(words, part, '>');) if (const std::string t = flat(part); t.size() >= 3) { if (in.find(t) != std::string::npos) return true; seen = seen || whole.find(t) != std::string::npos; }
+        for (const auto& [does, says] : kinds) if (found(x.action, does)) { listed = true; known = known || found(ask, says); }
+        return known || (!seen && !flat(x.words).empty() && x.action.rfind("volume", 0) != 0) || !listed;
+    };
+    std::vector<bool> used(steps.size());
+    const std::function<bool(size_t)> pair = [&](size_t k) { if (k == asks.size()) return true; for (size_t i = 0; i < steps.size(); ++i) if (!used[i] && fits(asks[k], steps[i])) { used[i] = true; if (pair(k + 1)) return true; used[i] = false; } return false; };
+    return !pair(0);
 }
 
 }  // namespace telling

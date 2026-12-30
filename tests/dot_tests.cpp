@@ -856,6 +856,15 @@ int main() {
             for (const char* e : {"수첩.txt 다락으로 옮기고 달력 열어", "수첩.txt는 다락으로 옮기고 달력도 켜"}) quiet(who + std::string(e));
         for (const char* who : {"누나는 맨날 ", "시숙은 ", "처제가 ", "우리 이모는 늘 "}) quiet(who + std::string("수첩.txt 다락으로 옮기고 달력 열어 줘"));
         for (const char* tail : {" 영어로 바꿔 줘", " 존댓말로 고쳐서 적어 줘", " 공손하게 바꿔 줘", " 짧게 줄여 줘", " 일본어로 적어", " 그대로 적어 줘", " 맞춤법 맞춰 줘", " 이 문장 자연스럽게 바꿔 줘", ", 이걸 한국어로 옮겨 줘"}) quiet("수첩.txt 다락으로 옮기고 달력 열어" + std::string(tail));
+        // 계획보다 부탁이 많은 말: 남은 부탁이 나머지를 글로 다루라는 뜻일 수 있다
+        for (const char* f : {"아래 말을 한 줄로 줄여 줘 ", "이 글을 표로 만들어 줘. ", "큰 소리로 읽어 줄래 ", "핵심만 뽑아 봐 ", "교정 좀 부탁해, ", "몇 가지를 시킨 건지 세어 줘: "}) for (const char* e : {"수첩.txt 다락으로 옮기고 달력 열어 줘", "수첩.txt는 다락으로 옮기고 달력도 켜"}) quiet(f + std::string(e));
+        for (const char* b : {" 이거 한 문장으로 합쳐 줘", ". 방금 말 더 부드럽게 바꿔 줘", " 이 부탁 짧게 만들어 줘"}) quiet("수첩.txt 다락으로 옮기고 달력 열어 줘" + std::string(b));
+        quiet("수첩.txt 다락으로 옮기고 그 말을 외워 주고 달력 열어 줘");
+        const auto left = [](const char* s, const char* plan) { return telling::surplus(s, dot::parsePlan(plan).steps); };
+        CHECK(left("이 문장을 줄여 줘 메모장이랑 계산기 켜고 볼륨 내려 줘", "launch|메모장\nlaunch|계산기\nvolume.down|"));  // 한 부탁이 앱 둘을 켜도 남는 부탁은 남는다
+        for (const auto& [s, plan] : {std::pair<const char*, const char*>{"메모장이랑 계산기 켜고 볼륨 내려 줘", "launch|메모장\nlaunch|계산기\nvolume.down|"}, {"수첩.txt 열고 최대화해 줘", "open.file|수첩.txt\nwindow.max|수첩.txt"}, {"브라우저 켜고 음악 멈춰 줘", "launch|크롬\nmedia.pause|"}, {"수첩.txt 찾아서 열고 소리 줄여 줘", "open.file|수첩.txt\nvolume.down|"},
+                 {"유튜브하고 지메일 열고 볼륨 낮춰 줘", "open.url|https://www.youtube.com/\nopen.url|https://mail.google.com/\nvolume.down|"}, {"메모장 열어 주고 계산기 꺼 주고 노래 틀어 줘", "launch|메모장\nwindow.close|계산기\nmedia.play|"}, {"폴더 하나 만들어 놓고 거기로 수첩.txt 옮겨 줘", "file.mkdir|새 폴더\nfile.move|수첩.txt > 새 폴더"}, {"김치 담그는 법 알아보고 메모로 남겨 줘", "search|김치 담그는 법\nfile.new|김치 > @1"}})
+            if (left(s, plan)) { std::printf("FAIL 남는 부탁 없음 %s\n", s); ++failures; }
         // 분명히 시킨 말은 지금처럼 묻지 않고 한다
         for (const char* s : {"수첩.txt 다락으로 옮기고 달력 열어 줘", "수첩.txt 다락으로 옮기고 달력 열어", "수첩.txt는 다락으로 옮기고 달력은 열어 줘", "지금 수첩.txt 다락으로 옮기고 달력 켜", "다운로드에 있는 수첩.txt 다락으로 옮기고 달력 켜 줘", "수첩.txt 다락으로 옮긴 다음 달력 켜 주세요", "일단 수첩.txt를 다락으로 옮기고 달력 켜 줄래", "아까 말고 지금 수첩.txt 다락으로 옮기고 달력 켜라"}) { go(s, both); const bool no = std::string(s).rfind("아까", 0) == 0; if (!no && fake->runs != 2) { std::printf("FAIL 부탁 %s (한 것 %d)\n", s, fake->runs); ++failures; } }
         for (const char* s : {"지금 나오는 노래 끄고 메모장 켜 줘", "크롬은 소리 끄고 메모장 켜 줘", "고양이 사진 열고 볼륨 줄여 줘", "소리 나는 앱 닫고 메모장 켜 줘", "창을 원래 크기로 바꾸고 소리 켜 줘", "늘 듣던 노래 틀고 볼륨 20으로 해 줘", "내가 받은 표.xlsx 열고 크롬 닫아 줘", "번역기 켜고 메모장 열어 줘", "사진 이름을 영어로 바꾸고 메모장 켜 줘", "밝은 화면으로 바꾸고 볼륨은 30으로 맞춰 줘", "요즘 노래 틀고 소리 좀 줄여 줘", "메모장은 닫고 계산기도 켜 줘", "한글 켜고 메모장 닫아 줘", "수첩.txt 다락으로 옮기고 일기.txt는 이름을 하루.txt로 바꿔"}) if (!chain::several(s)) { std::printf("FAIL 시킨 말 %s\n", s); ++failures; }
