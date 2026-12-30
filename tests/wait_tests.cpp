@@ -421,6 +421,13 @@ int main() {
         CHECK(later::read("밤 11시 20분에 PC 꺼 줘", "", 22 * 3600).when == "오후 11시 20분에" && later::read("12시에 PC 꺼 줘", "", 9 * 3600).when == "오후 12시에" && later::read("한 시간 반 뒤에 PC 꺼 줘").when == "1시간 30분 뒤에");
         for (const char* no : {"컴퓨터 끄지 말아 줘", "화면 잠가 줘 아 됐어", "형이 컴퓨터 끄래", "형이 한 시간 뒤에 꺼 달라고 했어", "나 어제 컴퓨터 꺼 줬는데", "컴퓨터 꺼?", "컴퓨터 꺼도 될까", "화면 잠그는 법", "보일러 10분 뒤에 꺼 줘", "거실 컴퓨터 꺼 줘",
                                "10분 뒤에 컴퓨터 끄라고 알려 줘", "15분 뒤에 볼륨 20?", "'화면 잠가 줘'가 일본어로 뭐야", "모레 3시에 컴퓨터 꺼 줘", "5분마다 소리 줄여 줘", "5분 뒤에 아니 10분 뒤에 컴퓨터 꺼 줘", "10분 뒤에 볼륨 130으로 해 줘", "소리 줄여 줘", ""}) CHECK(got(no) == "-");
+        // 묻는 말, 버릇, 남이 한다는 말은 시킨 말이 아니다. "몇 분 뒤에"도 같다(#175)
+        for (const char* lead : {"어떻게 ", "이렇게 ", "왜 ", "뭐 하려고 ", "어디 가는데 ", "누가 보는데 ", "뭐 하게 ", "나는 늘 남이 못 보게 ", "나는 남이 볼 거니까 ", "저는 졸려 ", "시숙은 애들이 만지니까 ", "누구는 못 보게 ", "우리 이모는 피곤해 ", "정우 애들이 못 보게 ", "처제가 남이 못 보게 ", "막내가 자려고 ", "요즘은 애들이 보니까 ", "항상 남이 못 보게 ", "회사 규칙이라서 ", "점심에는 사람이 많은데 ", "보통 자리 비울 거니까 ", "친구가 아무도 못 보게 ", "습관이라서 "})
+            for (const char* e : {"화면 잠가", "화면 잠가요", "10분 뒤에 볼륨 줄여", "10분 뒤에 음악 꺼", "한 시간 뒤에 화면 잠가"}) if (got((std::string(lead) + e).c_str()) != "-") { std::printf("FAIL 시킨 말 아님 %s%s\n", lead, e); ++failures; }
+        for (const char* lead : {"어떻게 ", "왜 ", "나는 늘 남이 못 보게 ", "시숙은 애들이 만지니까 ", "처제가 남이 못 보게 ", "우리 이모는 피곤해 "}) CHECK(got((std::string(lead) + "화면 잠가 줘").c_str()) == "-");
+        for (const char* lead : {"잠깐 나갔다 올게 ", "남이 못 보게 ", "누가 못 보게 ", "누가 볼지도 모르니까 ", "애들이 만지니까 ", "자리 비우니까 ", "나 이제 자려고 ", "오늘은 그만할 거니까 ", "미도리야 졸려 ", "엄마가 오니까 ", "언제 올지 모르니까 ", "보는 사람이 있으니까 "})
+            for (const char* e : {"화면 잠가 줘", "화면 잠가", "10분 뒤에 볼륨 줄여 줘"}) if (got((std::string(lead) + e).c_str()) == "-") { std::printf("FAIL 시킨 말 %s%s\n", lead, e); ++failures; }
+        CHECK(got("나는 이제 나갈 거니까 화면 잠가 줘") == "0 pc.lock" && got("어디 좀 갔다 올 건데 화면 잠가 줘") == "0 pc.lock");
         for (const char* t : {"이따가 컴퓨터 꺼 줘", "밥 다 되면 컴퓨터 꺼 줘", "30분쯤 뒤 자동으로 꺼지게", "내일 꺼 줘"}) CHECK(later::timed(t));
         for (const char* t : {"컴퓨터 꺼 줘", "이 분위기에 컴퓨터 꺼 줘", "화면 잠가 줘"}) CHECK(!later::timed(t));
     }
@@ -433,6 +440,8 @@ int main() {
         {   // 잠그기는 바로 한다. 시키지 않은 말, 거둔 말, 남의 말이면 앱이 먼저 하지 않는다
             Power p; const ChatResult r = p.pc.say(d + "화면 잠가 줘"); CHECK(p.locks == 1 && p.pc.model.calls == 0 && r.taskJson.empty() && has(r.text, "화면을 잠갔어"));
             p.sticks = false; CHECK(has(p.pc.say(d + "컴퓨터 잠가 줘").text, "못 잠갔어") && p.locks == 2);
+            for (const char* no : {"어떻게 화면 잠가", "나는 늘 남이 못 보게 화면 잠가", "시숙은 애들이 만지니까 화면 잠가", "처제가 자려고 화면 잠가"}) for (const char* plan : {"pc.lock|", "none|x"}) { const size_t waits = p.pc.ctx.waits.list().size(); p.pc.say(d + no, {plan}); if (d.empty()) CHECK(p.locks == 2); p.pc.say(d + "나는 늘 졸려 10분 뒤에 볼륨 줄여", {"none|x"}); CHECK(p.pc.ctx.waits.list().size() == waits); }
+            p.locks = 2;
             for (const char* no : {"화면 잠그지 마", "화면 잠가 줘 아니다 됐어", "누나가 화면 잠가 달래", "아까 화면 잠갔어"}) p.pc.say(d + no, {"none|x"});
             CHECK(p.locks == 2);
         }

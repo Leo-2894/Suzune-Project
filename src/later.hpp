@@ -6,6 +6,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "told.hpp"
 
 namespace later {
 
@@ -63,14 +64,15 @@ inline int number(const std::string& s) {  // "25", "이십오", "열두". 읽�
     return sum + one;
 }
 // 때를 뗀 나머지의 앞말이 버려도 되는 말인가: 부르는 말, 군말, 까닭("나갔다 올 테니까"). 남의 말을 옮기거나 지난 일이거나 다른 날이면 아니다
-inline bool lead(std::vector<std::string> w, const std::string& who) {
+// 묻는 말, 임자말, 버릇을 말한 것이면 시킨 말이 아니다(told.hpp). order: 시키는 말끝이 분명하다
+inline bool lead(std::vector<std::string> w, const std::string& who, bool order) {
     const auto call = [&who](const std::string& x) { for (const std::string& n : split(who)) if (x.rfind(n, 0) == 0) { const std::string r = x.substr(n.size()); for (const char* k : {"", "야", "아", "이야", "씨", "님"}) if (r == k) return true; } return false; };
     static const std::regex filler("^(?:야|저기|저기요|있잖아|혹시|그럼|그러면|이제|자|음|아|어|오케이|좋아|그래|그리고|미안한데|미안하지만|부탁인데|안녕|응|좀)$");
     size_t i = 0; while (i < w.size() && (call(w[i]) || std::regex_match(w[i], filler))) ++i;
     if (i == w.size()) return true;
     const std::string s = join(w, i, w.size());
     static const std::regex why("(?:니까|니깐|거든|거든요|는데|은데|건데|인데|텐데|려고|테니|게|게요|거야|거예요|라서|졸려|피곤해)$"), not_("라고|다고|냐고|자고 했|래서|그러는데|라는데|다는데|냐는데|달라|달래|라던|했는데|하던데|었는데|았는데|말하|말했|시켰|시키|아까|어제|그때|옛날|예전|지난|내일|모레|나중|취소|말고|지 ?마|번역|이라는|영어로|만약|혹시라도");
-    return s.size() <= 120 && std::regex_search(s, why) && !std::regex_search(s, not_);
+    return s.size() <= 120 && std::regex_search(s, why) && !std::regex_search(s, not_) && !told::front({w.begin() + static_cast<std::ptrdiff_t>(i), w.end()}, s, order);
 }
 inline bool clauses(const std::vector<std::string>& w, size_t from, std::vector<Step>& out) {
     if (out.size() >= 3) return false;
@@ -133,9 +135,10 @@ inline Order read(const std::string& raw, const std::string& who = {}, int nowSe
     Order o; if (!detail::takeTime(s, nowSec, o)) return no;
     const std::vector<std::string> w = detail::split(s);
     if (w.empty() || w.size() > 30) return no;
+    const bool order = told::firm(s);
     for (size_t i = 0; i < w.size(); ++i) {
         std::vector<Step> steps;
-        if (!detail::lead({w.begin(), w.begin() + static_cast<std::ptrdiff_t>(i)}, who) || !detail::clauses(w, i, steps)) continue;
+        if (!detail::lead({w.begin(), w.begin() + static_cast<std::ptrdiff_t>(i)}, who, order) || !detail::clauses(w, i, steps)) continue;
         if (steps[0].action == "notify") return no;  // 알려 주기만 하는 말은 알림이다
         for (size_t k = 0; k + 1 < steps.size(); ++k) if (power(steps[k].action)) return no;
         if (!o.afterMs && (steps.size() > 1 || !(power(steps[0].action) || steps[0].action == "pc.lock"))) return no;  // 지금 할 소리와 재생은 전에 가던 길로 간다
