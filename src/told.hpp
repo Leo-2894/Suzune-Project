@@ -119,7 +119,7 @@ bool surplus(const std::string& s, const Steps& steps) {
     Words all; { std::istringstream in(s); for (std::string w; in >> w;) all.push_back(w); }
     std::vector<std::string> asks(1);
     for (size_t i = 0; i < all.size(); ++i) {
-        const auto bareWord = [&](size_t k) { const Words one = split(all[k]); return one.empty() ? std::string() : one[0]; };
+        const auto bareWord = [&](size_t k) { const Words one = split(all[k]); std::string w = one.empty() ? std::string() : one[0]; while (!w.empty() && std::string(",.!~:;)").find(w.back()) != std::string::npos) w.pop_back(); return w; };
         const std::string w = bareWord(i), next = i + 1 < all.size() ? bareWord(i + 1) : std::string();
         asks.back() += w + " ";
         if (w.find('.') != std::string::npos) continue;
