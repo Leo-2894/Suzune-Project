@@ -838,6 +838,18 @@ int main() {
         // 알아보고 문서로 남기기. 적을 글은 보이고 묻는다
         for (const char* s : {"전기 자전거 종류 조사해서 문서로 정리해 줘", "부산 숙소 알아보고 메모로 남겨 줘", "김치 담그는 법 찾아본 다음에 파일로 저장해 주세요"}) if (!chain::several(s)) { std::printf("FAIL 조사 %s\n", s); ++failures; }
         for (const char* s : {"전기 자전거 종류 조사해 줘", "형이 숙소 알아보고 문서로 정리해 달래", "숙소 알아보고 문서로 정리했어", "숙소 알아보고 문서로 정리하지 마", "숙소 알아보고 메일로 보내 줘", "어제 조사해서 문서로 정리해 뒀어", "숙소 알아봐서 문서로 정리하면 돼?", "숙소 알아보고 문서로 정리해 줘 아니 됐어"}) if (chain::several(s)) { std::printf("FAIL 조사 아님 %s\n", s); ++failures; }
+        // 하는 일을 말하거나 그 글을 다루라는 말은 계획이 서도 하지 않는다(#175). 모델은 늘 계획을 낸다고 본다
+        const std::vector<std::string> both = {"file.move|수첩.txt > 다락\nlaunch|달력 > Calendar"};
+        const auto quiet = [&](const std::string& s) { const ChatResult q = go(s.c_str(), both); if (fake->runs || p.replies != 1 || !q.taskJson.empty()) { std::printf("FAIL 부탁 아님 %s (한 것 %d)\n", s.c_str(), fake->runs); ++failures; } };
+        for (const char* who : {"나는 늘 ", "요즘은 ", "저는 보통 ", "매일 ", "주말에는 ", "평소엔 ", "대개 ", "회사에서는 ", "난 가끔 ", "요새 나는 ", "항상 ", "퇴근길에는 ", "습관적으로 ",  // 늘 그렇게 한다
+                                "누구는 ", "시숙은 ", "정우는 ", "우리 이모는 ", "팀장님은 ", "다들 ", "옆집 애는 ", "처제가 ", "막내가 ", "민지도 가끔 ", "사람들은 ", "남들은 ", "누가 ", "어떻게 ", "왜 ", "정우 ", "우리 막내 ", "퇴근하고 ", "퇴근 전에 ", "하루에 한 번씩 ", "일 끝나고 ", "숙제하고 ", "씻고 "})  // 남이 한다, 묻는다
+            for (const char* e : {"수첩.txt 다락으로 옮기고 달력 열어", "수첩.txt는 다락으로 옮기고 달력도 켜"}) quiet(who + std::string(e));
+        for (const char* who : {"누나는 맨날 ", "시숙은 ", "처제가 ", "우리 이모는 늘 "}) quiet(who + std::string("수첩.txt 다락으로 옮기고 달력 열어 줘"));
+        for (const char* tail : {" 영어로 바꿔 줘", " 존댓말로 고쳐서 적어 줘", " 공손하게 바꿔 줘", " 짧게 줄여 줘", " 일본어로 적어", " 그대로 적어 줘", " 맞춤법 맞춰 줘", " 이 문장 자연스럽게 바꿔 줘", ", 이걸 한국어로 옮겨 줘"}) quiet("수첩.txt 다락으로 옮기고 달력 열어" + std::string(tail));
+        // 분명히 시킨 말은 지금처럼 묻지 않고 한다
+        for (const char* s : {"수첩.txt 다락으로 옮기고 달력 열어 줘", "수첩.txt 다락으로 옮기고 달력 열어", "수첩.txt는 다락으로 옮기고 달력은 열어 줘", "지금 수첩.txt 다락으로 옮기고 달력 켜", "다운로드에 있는 수첩.txt 다락으로 옮기고 달력 켜 줘", "수첩.txt 다락으로 옮긴 다음 달력 켜 주세요", "일단 수첩.txt를 다락으로 옮기고 달력 켜 줄래", "아까 말고 지금 수첩.txt 다락으로 옮기고 달력 켜라"}) { go(s, both); const bool no = std::string(s).rfind("아까", 0) == 0; if (!no && fake->runs != 2) { std::printf("FAIL 부탁 %s (한 것 %d)\n", s, fake->runs); ++failures; } }
+        for (const char* s : {"지금 나오는 노래 끄고 메모장 켜 줘", "크롬은 소리 끄고 메모장 켜 줘", "고양이 사진 열고 볼륨 줄여 줘", "소리 나는 앱 닫고 메모장 켜 줘", "창을 원래 크기로 바꾸고 소리 켜 줘", "늘 듣던 노래 틀고 볼륨 20으로 해 줘", "내가 받은 표.xlsx 열고 크롬 닫아 줘", "번역기 켜고 메모장 열어 줘", "사진 이름을 영어로 바꾸고 메모장 켜 줘", "밝은 화면으로 바꾸고 볼륨은 30으로 맞춰 줘", "요즘 노래 틀고 소리 좀 줄여 줘", "메모장은 닫고 계산기도 켜 줘", "한글 켜고 메모장 닫아 줘"}) if (!chain::several(s)) { std::printf("FAIL 시킨 말 %s\n", s); ++failures; }
+        go("메모장 켜고 볼륨 20으로 줄여 줘", {"none|x"}); CHECK(has(p.lastNote, "부탁이 아니야")); go(".메모장 켜고 볼륨 20으로 줄여 줘", {"none|x"}); CHECK(!has(p.lastNote, "부탁이 아니야"));  // 이 길에서만 더한다
         go("메모장 켜고 볼륨 줄이고 다음 곡 틀고 크롬 닫아 줘", {"launch|메모장 > Notepad\nvolume.down|\nmedia.next|\nwindow.close|크롬"}); CHECK(fake->runs == 0);  // 넷은 하지 않고 나눠 달라고 한다
     }
 

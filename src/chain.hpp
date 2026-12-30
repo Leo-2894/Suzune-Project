@@ -5,6 +5,7 @@
 // 정규식은 UTF-8 바이트로 돈다: 한글은 대괄호에 넣지 않고 늘 (?:) 로 묶는다.
 #include <regex>
 #include <string>
+#include "told.hpp"
 
 namespace chain {
 
@@ -35,7 +36,7 @@ inline bool several(const std::string& raw) {
     std::string low = [&] { std::string t = s; for (char& c : t) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a'); return t; }();
     const bool research = std::regex_search(low, lookLink()) && std::regex_search(low, note);
     if (research) low = std::regex_replace(low, lookLink(), "| ");
-    if ((!research && !std::regex_search(low, last)) || std::regex_search(std::regex_replace(low, std::regex("화면|장면"), "|"), other) || std::regex_search(low, who) || std::regex_search(low, when)) return false;
+    if ((!research && !std::regex_search(low, last)) || std::regex_search(std::regex_replace(low, std::regex("화면|장면"), "|"), other) || std::regex_search(low, who) || std::regex_search(low, when) || told::several(low)) return false;
     return research || std::regex_search(low, link) || std::regex_search(low, both) || std::regex_search(low, pair);
 }
 

@@ -963,13 +963,15 @@ inline bool shortPlan(const std::string& body, size_t steps) { const size_t n = 
 inline void dropPair(std::vector<dot::Step>& steps, const std::string& body) {
     if (steps.size() > 1 && pc::actionOf(steps.back().action) == pc::Action::WindowPair && !pc::hasActionWord(pc::Action::WindowPair, pc::squash(body))) steps.pop_back();
 }
+// 점 없이 온 말에만 붙인다(#175). `.`으로 시작한 말은 늘 시킨 말이다
+inline constexpr const char* kMaybeTold = "\nThis text came from ordinary chat, so it may not be a command at all. If it is not a request to do these things right now, answer only `none|부탁이 아니야`. That covers what the user or someone else usually does or did, a question, and a request about the sentence itself (translate it, rewrite it, write it down). Endings such as `열어` and `켜` can be either: look at who does it and when. A plain order such as `그림판 켜고 메모장 닫아` is a request.\n";
 // 점 없이 여러 가지를 한 번에 시킨 말(chain.hpp, #175): `.` 명령과 같은 지시로 계획을 받아 같은 길로 한다. 계획이 두 단계가 안 되면 답하지 않고 대화로 보낸다. 앞 대화는 주지 않는다
 inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket) {
     if (!chain::several(body)) return std::nullopt;
     const std::shared_ptr<frame::Job> job = ctx.work(); job->show("할 일을 정하는 중이야");
     ChatResult d;
     try {
-        const auto got = job->call([&provider, note = dot::instruction(alarms::todayText(ctx.clock().now), false), body] { return provider.decide(note, body); });
+        const auto got = job->call([&provider, note = dot::instruction(alarms::todayText(ctx.clock().now), false) + kMaybeTold, body] { return provider.decide(note, body); });
         if (!got) return tell(provider, ctx, ticket, body, job->over() + " 아무것도 안 했어.");
         d = *got;
     } catch (const std::exception&) { return std::nullopt; }
@@ -980,6 +982,8 @@ inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandCon
     if (plan.tooMany) return tell(provider, ctx, ticket, body, "한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘.");
     dropPair(plan.steps, body);
     if (plan.steps.size() < 2 || std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) return std::nullopt;
+    std::string targets; for (const dot::Step& s : plan.steps) targets += s.words + "\n";
+    if (told::stranger(body, targets, ctx.info.persona)) return std::nullopt;  // 누가, 언제인지 모르는 말이 앞에 있다
     if (std::optional<ChatResult> p = placePlan(provider, ctx, body, plan.steps, {}, 1, ticket, "")) return p;
     return startPlan(provider, ctx, body, plan.steps, ticket, {}, "");
 }
