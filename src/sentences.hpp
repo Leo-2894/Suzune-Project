@@ -42,6 +42,7 @@ inline std::string instruction(const PersonaState& persona, const std::string& n
 struct Rules {
     answercheck::Context check; std::string said;  // said: 이번 말과 바로 앞의 사용자 말
     bool scened = false, voiced = true;            // voiced: 일본어를 번갈아 받는 답. 아니면 표시를 찾지 않고 한국어만 나눈다
+    std::string source{};                          // 앞의 답들. 거기 있던 영어 글을 옮긴 것은 속말이 아니다
 };
 struct Block { std::string korean, japanese; size_t heard = 0; };  // 화면에 보인 한국어 한 덩어리와 그 일본어(받은 그대로). heard: 음성으로 보낸 조각 수
 
@@ -188,7 +189,7 @@ private:
             if (loose_ != npos) { raw_.resize(loose_); loose_ = npos; }
             return;
         }
-        if (plain_ && !tagged(body) && !opens(body, "```") && leak::sentence(u.text, rules_.said)) { tripped = "모델의 속말"; return; }  // 이 문장부터는 보이지도 말하지도 않는다(#175)
+        if (plain_ && !tagged(body) && !opens(body, "```") && leak::sentence(u.text, rules_.said, rules_.source)) { tripped = "모델의 속말"; return; }  // 이 문장부터는 보이지도 말하지도 않는다(#175)
         if (!tagged(body)) loose_ = npos;
         raw_ += (raw_.empty() ? "" : tagged(body) || shown.empty() || tagged(raw_.substr(raw_.rfind('\n') + 1)) ? "\n" : sep) + body;  // 앱의 줄은 앞뒤로 줄을 바꾼다
         if (rules_.scened && opens(u.text, "[scene:")) if (const size_t end = u.text.find(']'); end != npos) u.text = trimmed(u.text.substr(end + 1));  // 맨 앞이 아닌 지문 줄: 표시는 보이지 않는다
@@ -204,7 +205,7 @@ private:
         if (all.size() > kMaxReplyBytes) { full_ = true; from = (std::min)(from, blocks.size() - 1); return; }  // 화면의 길이 상한. 보이지 않은 글은 말하지도 않는다
         answercheck::Context check = rules_.check; if (!shown.empty()) check.expectKorean = false;  // 첫 문장이 나간 뒤에는 언어 점검으로 자르지 않는다(Issue #168 결정 8086557674). 다른 점검은 그대로 본다
         if (const char* why = answercheck::violation(all, check)) { tripped = why; flagged = true; return; }
-        if (rules_.voiced) if (const char* why = dubtext::broken(next, rules_.said, true, true)) { tripped = why; return; }
+        if (rules_.voiced) if (const char* why = dubtext::broken(plain_ ? leak::own(next, rules_.said, rules_.source) : next, rules_.said, true, true)) { tripped = why; return; }
         shown = next; Block& block = blocks.back(); block.korean += (block.korean.empty() ? "" : sep) + text;
         if (onShow) onShow(sep + text);
     }
@@ -295,7 +296,7 @@ private:
     void push(const std::vector<dubtext::Part>& v) {
         for (const auto& p : v) {
             if (mute_ || blocks.size() - 1 >= from) return;
-            if (dubtext::wrong(p.text, first_) || (plain_ && leak::sentence(p.text, rules_.said))) { mute_ = true; return; }  // 이 덩어리의 나머지는 읽지 않는다
+            if (dubtext::wrong(p.text, first_) || (plain_ && leak::sentence(p.text, rules_.said, rules_.source))) { mute_ = true; return; }  // 이 덩어리의 나머지는 읽지 않는다
             first_ = false; ++blocks.back().heard; if (onSpeak) onSpeak(p);
         }
     }

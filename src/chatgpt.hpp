@@ -862,6 +862,7 @@ private:
         const std::string lang = answerLanguage(language ? language() : std::string());
         const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string(), lang);
         std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
+        std::string source = screen;             // 이번 자료와 앞의 답: 여기서 옮긴 외국어는 모델의 속말이 아니다(#175)
         std::string items = exampleItems(now, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -872,7 +873,7 @@ private:
             }
             for (size_t i = first; i < history_.size(); ++i) {
                 items += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
-                if (history_[i].first == "user") recent.push_back(history_[i].second);
+                if (history_[i].first == "user") recent.push_back(history_[i].second); else if (history_[i].first == "assistant") source += "\n" + history_[i].second;
             }
         }
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
@@ -892,11 +893,11 @@ private:
             return call(system, all, std::string(), nullptr, v, live);
         };
         const bool plain = screen.empty() && !talk, scened = !now.narration.empty();
-        ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced}, voice, request) : checkedAnswer([&](const char* note) {
-            const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });
+        ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced, source}, voice, request) : checkedAnswer([&](const char* note) {
+            const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), source, voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });
             return one.ok && nothing(one, plain) ? failed({"response_empty"}) : one;  // 작업·기억·알림 줄만 온 답은 정상(PR #123 R1-1, Issue #168)
-        }, context, askedNow(recent));
-        cutLeak(res, context, askedNow(recent), voice);
+        }, context, askedNow(recent), source);
+        cutLeak(res, context, askedNow(recent), source, voice);
         if (res.ok && nothing(res, plain)) return failed({"response_empty"});
         if (!res.ok) return res;
         std::string& text = res.text;

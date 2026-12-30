@@ -1428,6 +1428,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
         r.taskJson = pendingJson(t);
         noteResult(provider, ctx, say::record(t));
     }
+    if (r.ok && !r.cut.empty()) r.notice += (r.notice.empty() ? "" : "\n") + r.cut;  // 말없이 빼지 않는다(#175)
     if (r.ok && r.meta.contentLen == 0) r.meta.contentLen = r.text.size();
     r.meta.time = ctx.now();
     const size_t app = read.material.find('\n');
@@ -1480,7 +1481,7 @@ inline std::function<std::pair<bool, std::string>(const std::string&, const std:
     return [&ctx, &provider](const std::string& note, const std::string& input) {
         const ChatResult r = provider.decide(note, input);
         if (r.ok) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(r.meta); }
-        std::string text = r.ok ? leak::cut(r.text, input) : std::string();  // 모델의 속말은 뺀다. 속말뿐이면 못 받은 것이다(#175)
+        std::string text = r.ok ? leak::cut(r.text, input, input) : std::string();  // 모델의 속말은 뺀다. 속말뿐이면 못 받은 것이다(#175)
         const bool ok = r.ok && (r.text.empty() || !text.empty());
         return std::make_pair(ok, std::move(text));
     };
@@ -1503,7 +1504,7 @@ inline std::function<std::pair<bool, std::string>(const std::string&, const std:
         if (!got || job->stopped()) return {false, job->over().empty() ? std::string(frame::kCallLimit) : job->over()};
         const std::string s = dot::trim(got->text); const bool cut = got->meta.doneReason == "length";
         if (!got->ok || s.empty() || cut) return {false, cut ? "고친 글이 끝까지 오지 않았어." : "연결된 AI에서 고친 글을 받지 못했어."};
-        if (leak::in(s, how + "\n" + text)) return {false, "고친 글에 엉뚱한 말이 섞여서 쓰지 않았어."};
+        if (leak::in(s, how + "\n" + text, text)) return {false, "고친 글에 엉뚱한 말이 섞여서 쓰지 않았어."};
         return {true, s};
     };
 }

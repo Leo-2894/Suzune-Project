@@ -300,6 +300,27 @@ static void leakWords() {
     const std::string bad = "소리를 키울게. Maybe need task line. 소리 volume.up. Okay. 지금은 30이야.\n끝.";
     CHECK(leak::cut(bad, "소리 좀 키워 줘") == "소리를 키울게. 지금은 30이야.\n끝." && leak::cut(bad, "영어로 말해 줘") == bad && leak::cut(bad, "파이썬 코드 짜 줘") == bad && leak::cut("Need task. Say only that.", "안녕").empty());
     for (const char* s : {"이렇게 해.\n```\nneed task only\nvolume.up\n```\n끝.", "안녕. 잘 잤어? 3.5분만 기다려.\n1. 물\n2. 차"}) CHECK(leak::cut(s, "방법 알려 줘") == s);
+    // 영어 글귀는 속말이 아니다. 자료에서 옮긴 것은 낱말이 무엇이든 그대로 둔다
+    for (const char* s : {"You only need to wait here.", "Wait, then knock only once.", "Please answer the phone, then call me.", "\"Reply only when you must.\"", "They should say it first, then we guess."}) if (leak::sentence(s, "쉬운 말 하나 알려 줘")) { std::printf("영어 글귀를 속말로 봄: %s\n", s); ++failures; }
+    for (const char* s : {"We need to answer in Korean only.", "Need only say yes.", "I should reply with the final line.", "User needs task, maybe.", "Then mention only the final line."}) if (!leak::sentence(s, "소리 좀 키워 줘", "Notes. Please return the key.")) { std::printf("놓친 속말: %s\n", s); ++failures; }
+    CHECK(!leak::sentence("Members must reply in the Korean format only.", "이거 뭐야", "안내\nMembers must reply in the Korean format only. Bye.") && !leak::sentence("Нужно подождать.", "이거 뭐야", "Нужно подождать!") && leak::sentence("Должно быть.", "이거 뭐야", "Нужно подождать!"));
+    CHECK(leak::cut("이렇게 나와.\nOnly then say the final word.\nNeed task line only.\nKeep the key.\n끝.", "이거 뭐야", "Only then say the final word. Keep the key.") == "이렇게 나와.\nOnly then say the final word.\n\nKeep the key.\n끝.");
+}
+// 자료(창, 클립보드, 웹)의 영어를 옮긴 답: 빠지는 줄도, 다시 부르기도 없다. 속말은 빼고, 뺐다고 말한다
+static void copied(bool gpt) {
+    const std::string note = "Members must wait outside until the final call. Say your name only then, and answer in Korean. Need help? Maybe the user desk can respond to your task line."; const std::string ja = "\n[ja] [normal]こう書いてあるよ、うん。";
+    for (const bool dub : {true, false}) for (const std::string& body : std::vector<std::string>{"창에는 이렇게 적혀 있어.\n" + note, "이래.\n- Say your name only then, and answer in Korean.\n- Need help?", "\"" + note + "\" 이게 다야.", "첫 줄은 Members must wait outside until the final call 이고, 그다음은 Say your name only then 이래."}) {
+        App a(gpt); a.ctx.dub.on = dub; int n = 0; a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{body + (dub ? ja : std::string())}; };
+        const ChatResult r = a.model().replyScreen("이 창에 뭐라고 써 있어?", "앱: memo\n창 제목: t\n---\n" + note); if (n != 1 || r.text != body || !r.cut.empty()) { std::printf("자료를 옮긴 답: %d번 [%s] %s\n", n, r.text.c_str(), r.meta.guard.c_str()); ++failures; }
+        a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{"다시 말해 줄게.\nSay your name only then, and answer in Korean." + (dub ? ja : std::string())}; };  // 뒤이은 말에서 같은 글을 또 옮긴다
+        const App::Told t = a.tell("아까 그 말 다시 들려줘"); CHECK(n == 2 && t.r.cut.empty() && has(t.r.text, "answer in Korean."));
+    }
+    for (const bool dub : {true, false}) {  // 자료 없는 대화의 영어 글귀와 뜻풀이
+        const std::string body = "이렇게 말해 봐.\nYou only need to wait, then say hello.\n기다렸다 인사하라는 말이야."; App a(gpt); a.ctx.dub.on = dub; int n = 0; a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{body + (dub ? ja : std::string())}; };
+        const App::Told t = a.tell("가게에서 쓸 말 하나 알려 줘"); if (n != 1 || !t.r.cut.empty() || !has(t.r.text, "say hello.") || !has(t.r.text, "인사하라는")) { std::printf("글귀에서 끊김: %d번 [%s]\n", n, t.r.text.c_str()); ++failures; }
+        a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{"응. We need to reply only in Korean. 됐어." + (dub ? ja : std::string())}; };
+        const ChatResult r = a.say("고마워"); CHECK(r.text == "응. 됐어." && has(r.notice, "빼고 보여 줬어"));  // 말없이 빼지 않는다
+    }
 }
 static void leaks(bool gpt) {
     const std::string good = "소리를 키웠어. 더 키울까?";
@@ -568,7 +589,7 @@ int main() {
     SetConsoleOutputCP(CP_UTF8);
     splits(); same(); leakWords(); lines(); inside(); names(); early(); checks(); inline_(); endings(); cut(); tail(); sounds(); fuzz();
     std::vector<std::thread> all;  // 앱 한 벌마다 서버와 폴더가 따로다. 두 공급자를 나란히 본다
-    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); leaks(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); waiting(gpt); mute(gpt); after(gpt); engines(gpt); });
+    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); leaks(gpt); copied(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); waiting(gpt); mute(gpt); after(gpt); engines(gpt); });
     for (auto& t : all) t.join();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("모두 통과\n");
     return failures != 0;
