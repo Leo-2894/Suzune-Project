@@ -167,8 +167,9 @@ struct Target {
     bool overwrite = false;         // 같은 이름 파일을 덮어쓴다(글로 시켜도 승인을 받는다)
     bool unsure = false;            // 말한 그 앱인지 확실하지 않다(앱의 원래 이름으로 찾았는데 이름이 일부만 같거나, 지우고 되돌리는 항목이다). 하나뿐이어도 묻는다(#155 §5)
     bool partly = false;            // 앱 이름이 찾은 말과 꼭 같지 않거나 지우고 되돌리는 항목이다. 라운드 7에서 새로 부탁으로 보는 말이면 묻는다(TaskBook::propose)
+    unsigned long long mark = 0;    // 이름으로는 알 수 없는 내용의 표시(클립보드 글의 해시). 승인한 그것인지 견주기만 하고 어디에도 적지 않는다(#175)
 };
-inline bool same(const Target& a, const Target& b) { return a.path == b.path && a.title == b.title && a.pid == b.pid && a.window == b.window && a.to == b.to && a.overwrite == b.overwrite; }
+inline bool same(const Target& a, const Target& b) { return a.path == b.path && a.title == b.title && a.pid == b.pid && a.window == b.window && a.to == b.to && a.overwrite == b.overwrite && a.mark == b.mark; }
 
 // 앱이 확인한 창 하나를 뒤 단계의 대상 글로 쓰는 꼴. 이름으로 다시 찾으면 같은 앱의 다른 창이 걸린다(U-1)
 inline std::string windowRef(const Target& t) { return "window:" + std::to_string(t.window) + ":" + std::to_string(t.pid); }

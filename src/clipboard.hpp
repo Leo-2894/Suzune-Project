@@ -78,6 +78,8 @@ struct Executor : pc::Executor {
             : s == State::Busy ? "다른 앱이 클립보드를 쓰고 있어서 읽지 못했어. 잠시 뒤 다시 해 줘." : "클립보드에 글이 없어.";
         return s == State::Excluded ? pc::Failure::NoPermission : s == State::Busy ? pc::Failure::ExecFailed : pc::Failure::NoTarget;
     }
+    // 승인 칸을 띄울 때의 글인지 알아볼 표시. 글은 남기지 않는다(#175)
+    static unsigned long long markOf(const std::string& text) { const unsigned long long h = std::hash<std::string>{}(text); return h ? h : 1; }
     pc::Found find(pc::Action a, const std::string& w) override {
         if (a == pc::Action::ClipSet) {
             const std::string text = pc::writtenOf(a, w).text; if (text.empty()) return {pc::Failure::NoTarget, "넣을 글이 없어.", {}};
@@ -85,9 +87,10 @@ struct Executor : pc::Executor {
         }
         const bool change = a == pc::Action::ClipEdit && edit;
         if (!pc::clipAction(a) && !change) return base->find(a, w);
-        const State s = read().state;  // 글은 여기서 버린다. 실행할 때 다시 읽는다
-        if (s != State::Text) { pc::Found f; f.fail = refused(s, f.why); return f; }
+        const Read r = read();  // 글은 여기서 버리고 표시만 남긴다. 실행할 때 다시 읽는다
+        if (r.state != State::Text) { pc::Found f; f.fail = refused(r.state, f.why); return f; }
         pc::Found f{pc::Failure::None, "", {pc::Target{"복사해 둔 글", "clipboard", "", 0, 0}}};
+        f.items[0].mark = markOf(r.text);
         if (change) { f.items[0].title = w.substr(0, w.find('\n')); f.why = "고칠 방법: " + f.items[0].title + "\n누르면 이 글을 연결된 AI에 보내고, 복사해 둔 원래 글은 고친 글로 바뀌어."; }
         return f;
     }
@@ -102,6 +105,7 @@ struct Executor : pc::Executor {
         if (!pc::clipAction(a) && !change) return base->run(a, t);
         Read r = read();
         if (r.state != State::Text) { pc::Done d; d.fail = refused(r.state, d.detail); return d; }
+        if (t.mark && markOf(r.text) != t.mark) return {pc::Failure::ExecFailed, "그사이 다른 것을 복사해서 하지 않았어."};
         if (change) {  // 일부만 고쳐 바꾸면 나머지 글이 없어지므로, 다 보낼 수 없는 글은 고치지 않는다
             if (r.text.size() > kMaxBytes) return {pc::Failure::ExecFailed, "복사해 둔 글이 길어서(6000바이트까지) 고치지 않았어. 글은 그대로 있어."};
             if (maskNumbers(r.text) != r.text) return {pc::Failure::NoPermission, "카드나 계좌 번호 같은 긴 숫자가 있어서 보내지 않았어. 글은 그대로 있어."};

@@ -85,6 +85,35 @@ int main() {
     CHECK(kept("밥 먹었어", "  ", "받지 못했어")); m.done = "length"; CHECK(kept("밥 먹었어", "밥 먹", "끝까지 오지")); m.done.clear();
     board = ""; CHECK(edit("복사한 글 존댓말로 바꿔서 다시 넣어 줘", "존댓말로").status == Status::Failed && has(last().why, "글이 없어"));
     { board = "밥 먹었어"; edit("복사한 글 존댓말로 바꿔서 다시 넣어 줘", "존댓말로"); const auto was = clip->edit; clip->edit = [&](const std::string&, const std::string&) { board = "새로 복사한 것"; return std::make_pair(true, std::string("밥 먹었어요")); }; const pc::Task k = yes(""); CHECK(k.status == Status::Failed && has(k.why, "다른 것을 복사해서") && board == "새로 복사한 것"); clip->edit = was; }
+    {   // 승인 칸이 떠 있는 동안 다른 글을 복사했으면 보내지도 바꾸지도 않고 다시 묻는다(#175). 글과 표시는 아무 데도 적지 않는다
+        const std::string how = "존댓말로", in = "복사한 글 존댓말로 바꿔서 다시 넣어 줘"; board = "밥 먹었어"; edit(in, how); const long long id = last().id;
+        const auto press = [&](const std::string& answer) { m.plan = answer; m.sent.clear(); const Working w(ctx.work()); const pc::Task k = ctx.tasks.approve(id, 0); afterApproval(m, ctx, k); return k; };
+        int n = writes; board = "비밀 쪽지"; pc::Task k = press("엉뚱한 글"); const std::string mark = std::to_string(k.choices.empty() ? 0 : k.choices[0].mark);
+        CHECK(k.status == Status::Pending && has(k.why, "바뀌어서") && has(k.why, "고칠 방법: 존댓말로") && m.sent.find("쪽지") == std::string::npos && board == "비밀 쪽지" && writes == n && mark != "0");
+        for (const std::string& all : {debugMarkdown(ctx), pc::resultText(k), pendingJson(k)}) CHECK(!has(all, "쪽지") && !has(all, mark));
+        k = press("비밀 쪽지입니다"); CHECK(k.status == Status::Succeeded && has(m.sent, "[글]\n비밀 쪽지") && board == "비밀 쪽지입니다" && writes == n + 1);
+        for (const bool empty : {true, false}) {  // 비었거나 글이 아닌 것이 되었으면 하지 않는다
+            board = "밥 먹었어"; edit(in, how); n = writes; m.sent.clear(); m.plan = "x"; const auto was = clip->read; if (empty) board.clear(); else clip->read = [] { return clipboard::Read{clipboard::State::Excluded, {}}; };
+            const pc::Task e = ctx.tasks.approve(last().id, 0); CHECK(e.status == Status::Failed && m.sent.empty() && writes == n); clip->read = was;
+        }
+        // 묻는 요약과 번역도 같다. 같은 글을 다시 복사한 것은 같은 글이다
+        for (const char* act : {"clip.summary", "clip.translate"}) {
+            board = "첫 글"; pc::Task s = ctx.tasks.propose(act, "", "음", false); CHECK(s.status == Status::Pending); board = "둘째 글"; s = ctx.tasks.approve(s.id, 0); CHECK(s.status == Status::Pending && s.material.empty());
+            s = ctx.tasks.approve(s.id, 0); CHECK(s.status == Status::Succeeded && has(s.material, "둘째 글"));
+            s = ctx.tasks.propose(act, "", "음", false); board = std::string("둘째") + " 글"; CHECK(ctx.tasks.approve(s.id, 0).status == Status::Succeeded);
+            pc::Target other; other.mark = clipboard::Executor::markOf("다른 글"); const pc::Done d = clip->run(pc::actionOf(act), other); CHECK(d.fail == pc::Failure::ExecFailed && d.material.empty());  // 다시 찾은 뒤 읽기 전에 바뀐 때
+        }
+        // 여러 단계 계획: 계획을 승인한 뒤 바뀐 글도, 그 차례의 칸이 뜬 뒤 바뀐 글도 다시 묻는다
+        struct Plan : Model { std::vector<std::string> plans; size_t at = 0; int screens = 0; ChatResult decide(const std::string&, const std::string& i) override { sent += i + "\n"; return {true, at < plans.size() ? plans[at++] : "x"}; } ChatResult replyScreen(const std::string&, const std::string& s) override { ++screens; sent += s + "\n"; return {true, "읽었어."}; } };
+        for (const char* first : {"clip.summary|\nclip.set|끝", "clip.edit|존댓말로\nclip.summary|"}) {
+            const bool sum = std::string(first).rfind("clip.s", 0) == 0; Plan p; CommandContext c; c.dub.on = false; auto x = std::make_shared<clipboard::Executor>(nullptr, clip->read); x->write = clip->write; x->edit = clipEditor(c, p); c.tasks.use(x); p.plans = {first, "고친 글"};
+            const auto ok = [&] { const Working w(c.work()); return afterApproval(p, c, c.tasks.approve(c.tasks.list().back().id, 0)); };
+            board = "첫 글"; handleInput(p, c, sum ? ".복사한 글 요약하고 끝이라고 복사해 줘" : ".복사한 글 존댓말로 고치고 요약해 줘", VoiceNote{}); CHECK(c.tasks.list().back().status == Status::Pending); p.sent.clear(); n = writes;
+            if (!sum) { ok(); CHECK(c.tasks.list().back().action == pc::Action::ClipEdit && c.tasks.list().back().status == Status::Pending); p.sent.clear(); }
+            board = "둘째 글"; ok(); CHECK(c.tasks.list().back().status == Status::Pending && !has(p.sent, "둘째 글") && writes == n && p.screens == 0);
+            ok(); CHECK(has(p.sent, "둘째 글"));
+        }
+    }
     CHECK(has(ctx.tasks.prompt(), "clip.set") && has(dot::instruction(), "clip.set"));
     std::printf(failures ? "clipset_tests: %d failures\n" : "clipset_tests ok\n", failures);
     return failures ? 1 : 0;

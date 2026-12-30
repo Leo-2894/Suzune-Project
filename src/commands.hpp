@@ -1227,6 +1227,9 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         if (action == pc::Action::Read) {
             const pc::Found f = ctx.tasks.look(action, kReadLook);
             again = f.fail != pc::Failure::None || f.items.empty() || i >= run->shown.size() || !pc::same(f.items[0], run->shown[i]);
+        } else if (pc::clipAction(action)) {  // 계획을 승인한 뒤 다른 글을 복사했으면 그 글은 승인한 것이 아니다(#175)
+            const pc::Found f = ctx.tasks.look(action, words);
+            again = f.fail == pc::Failure::None && !f.items.empty() && (i >= run->shown.size() || !pc::same(f.items[0], run->shown[i]));
         }
         // 글을 적는 단계는 계획을 승인했어도 이번 말에 없는 글이면 글을 보이고 묻는다(#175). 앞 단계 결과 `@N`은 빼고 본다
         bool own = true; if (pc::actionRow(action).body != pc::Body::None) { std::string w = s.words; if (stepRef(w, action)) w.erase(w.find('@'), 2); own = ctx.tasks.asked(action, w, run->body, {}); }
@@ -1316,7 +1319,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
                 if (f.fail == pc::Failure::None && !f.items.empty()) run->shown[i] = f.items[0];
                 auto line = [&](const std::string& label) { return "\n읽을 창: " + (label.empty() ? std::string("(맨 앞 창을 찾지 못했어)") : label) + " (" + std::to_string(i + 1) + "단계)"; };
                 windows += line(run->shown[i].label); logged += line(say::windowName(run->shown[i]));
-            }
+            } else if (const pc::Found f = ctx.tasks.look(a, steps[i].words); f.fail == pc::Failure::None && !f.items.empty()) run->shown[i] = f.items[0];  // 클립보드: 지금 글의 표시(#175)
             continue;
         }
         // R2 F1: `@N`(앞 단계 결과) 부분만 직접 시킴의 예외다. 나머지 조각과 대상 없는 동작은 N5 대로 본다
