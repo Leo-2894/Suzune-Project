@@ -486,6 +486,32 @@ inline bool sharedHost(const std::wstring& path) {
     return false;
 }
 inline bool under(const std::wstring& path, const std::wstring& dir) { const std::wstring d = lowerW(dir) + L"\\"; return !dir.empty() && lowerW(path).compare(0, d.size(), d) == 0; }
+// 끝내려는 프로그램에 남은 창 하나(#175). openWindows 는 다른 가상 데스크톱의 창, 제목이 없는 창, 숨은 창을 빼므로 끝내기 직전에는 이것으로 따로 본다
+struct Remnant {
+    bool visible = false;  // WS_VISIBLE. 다른 가상 데스크톱의 창도 그렇다
+    bool framed = false;   // 제목 글이 있고, 제목 줄, 크기 조절 테두리, 최소화 단추 가운데 하나라도 있다
+    bool asked = false;    // 우리가 닫기 요청을 보낸 창이다
+    bool parked = false;   // 스토어 앱의 틀이나 속 창인데 어느 데스크톱에도 없다(잠든 앱)
+};
+// 이 창이 있으면 끝내지 않는가(순수 함수). 저장하지 않은 글이 있을 수 있는데 물을 틈을 주지 않았거나 아직 답을 못 받은 창이다.
+// 숨은 창은 틀과 제목이 있으면 끝내지 않는다: 늘 그런 창을 두는 앱과 창을 숨겨 둔 앱을 가를 수 없다. 제목이 없는 숨은 창은 프로그램이 신호를 받으려고 두는 것이라 세지 않는다. 닫기 요청을 받고 스스로 숨은 창은 물을 틈이 있었으므로 끝낸다
+inline bool holdsQuit(const Remnant& w) { return w.visible ? !w.parked : w.framed && !w.asked; }
+inline std::vector<Remnant> remnants(const std::vector<Running>& procs, const pc::Target& t, const std::vector<HWND>& asked) {
+    ComScope com; Microsoft::WRL::ComPtr<IVirtualDesktopManager> desks; CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&desks));
+    std::vector<HWND> hs; EnumWindows([](HWND h, LPARAM l) -> BOOL { reinterpret_cast<std::vector<HWND>*>(l)->push_back(h); return TRUE; }, reinterpret_cast<LPARAM>(&hs));
+    std::vector<Remnant> out;
+    for (HWND h : hs) {
+        DWORD pid = 0; GetWindowThreadProcessId(h, &pid); wchar_t cls[64] = L""; GetClassNameW(h, cls, 64); const bool frame = std::wstring(cls) == L"ApplicationFrameWindow";
+        // 스토어 앱의 틀 창은 다른 프로세스(ApplicationFrameHost)의 것이라 밝힌 앱 ID 로 잇는다
+        if (std::none_of(procs.begin(), procs.end(), [&](const Running& r) { return r.pid == pid; }) && !(frame && t.path.rfind("package:", 0) == 0 && ownedBy(L"", [&] { const std::wstring id = windowAppId(h); return id.substr(0, id.find(L'!')); }(), t.path))) continue;
+        Remnant r; const LONG style = GetWindowLongW(h, GWL_STYLE); GUID desk{};
+        r.visible = (style & WS_VISIBLE) != 0; r.framed = GetWindowTextLengthW(h) > 0 && ((style & WS_CAPTION) == WS_CAPTION || (style & (WS_THICKFRAME | WS_MINIMIZEBOX))); r.asked = std::find(asked.begin(), asked.end(), h) != asked.end();
+        r.parked = (frame || std::wstring(cls) == L"Windows.UI.Core.CoreWindow") && cloaked(h) && desks && SUCCEEDED(desks->GetWindowDesktopId(h, &desk)) && desk == GUID{};
+        out.push_back(r);
+    }
+    return out;
+}
+
 // "계산기 > Calculator"가 가리키는 켜진 앱(순수 함수, 시험 대상). 시작 메뉴의 이름이나 실행 파일 이름으로만 고른다: 창 제목에 그 말이 들었다고 다른 앱의 문서 창을 닫지 않는다.
 // 대상의 to 는 닫을 창들이다. 승인한 뒤 창이 늘거나 줄면 다시 묻는다
 inline pc::Found quitTargets(const std::string& words, const std::vector<App>& menu, const std::vector<Running>& procs, const std::vector<WinInfo>& windows) {
@@ -508,7 +534,7 @@ inline pc::Found quitTargets(const std::string& words, const std::vector<App>& m
     }
     if (up) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 앱이라 끌 수 없어.", {}};
     if (f.items.empty()) return {pc::Failure::NoTarget, shared ? "Windows나 여러 앱이 함께 쓰는 프로그램이라 완전히 끄지 않아. 창을 닫는 건 할 수 있어." : "그 앱은 지금 켜져 있지 않아.", {}};
-    f.why = "창을 모두 닫고, 뒤에 남은 프로그램까지 끝내. 저장할지 묻는 창이 뜨면 거기서 멈춰.";
+    f.why = "창을 모두 닫고, 뒤에 남은 프로그램까지 끝내. 저장할지 묻는 창이 뜨거나 보이지 않는 창이 남아 있으면 거기서 멈춰.";
     return f;
 }
 inline std::vector<Running> running() {  // 이 로그인 세션의 프로세스. 스즈네 자신은 뺀다
@@ -712,6 +738,8 @@ private:
         wchar_t win[MAX_PATH] = L""; GetWindowsDirectoryW(win, MAX_PATH);
         for (const Running& r : left) if (under(r.path, win)) return {pc::Failure::VerifyFailed, "창은 모두 닫았는데, Windows에 든 프로그램이라 남은 것은 끝내지 않았어."};
         if (!left.empty() && open()) return {pc::Failure::VerifyFailed, "창이 아직 남아 있어서 끝내지 않았어. 저장할지 묻는 창이면 직접 답해 줘."};
+        const auto held = [&] { const auto all = remnants(left, t, hs); return std::any_of(all.begin(), all.end(), holdsQuit); };
+        for (int i = 0; !left.empty() && held(); ++i, left = mine()) { if (i >= quitWaitMs / 100) return {pc::Failure::VerifyFailed, "보이지 않는 창이 남아 있어서 끝내지 않았어. 다른 데스크톱에 있거나 숨어 있는 창일 수 있어. 저장할 것이 있는지 보고 직접 꺼 줘."}; pause(); }
         for (const Running& r : left) if (const HANDLE p = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid)) { if (ownedBy(processPath(p), packageFamily(p), t.path)) TerminateProcess(p, 0); CloseHandle(p); }  // 번호가 다른 프로그램에 다시 쓰였으면 두어야 한다
         for (int i = 0; !left.empty() && i < 20; ++i) { pause(); left = mine(); }
         if (!left.empty()) return {pc::Failure::VerifyFailed, "창은 모두 닫았는데 프로그램이 아직 남아 있어."};

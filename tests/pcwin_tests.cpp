@@ -86,6 +86,12 @@ int main() {
         CHECK(quit("가나 페인트 > Gana Paint") == "Gana Paint (창 2개)=window:1:11 window:2:12;" && quit("가나 셈틀") == "가나 셈틀=window:4:41;" && quit("다라 > Dara") == "dara (창 없이 켜져 있음)=;");
         CHECK(quit("없는 앱") == "대상 없음" && quit("탐색 창") == "대상 없음" && quit("upper") == "권한 부족" && quit("쓰는 법") == "대상 없음" && quit("") == "대상 없음");
         CHECK(ownedBy(L"C:\\G\\gpaint.exe", L"", "C:\\g\\GPAINT.exe") && !ownedBy(L"C:\\g\\gpaint.exe", L"", "package:Gana.Calc_1!App") && !ownedBy(L"", L"", "C:\\g\\gpaint.exe") && !ownedBy(L"", L"", "package:"));
+        {   // 끝내기 직전에 남은 창: 다른 데스크톱의 창(보이게 두었지만 화면에 없다)이나 숨겨 둔 창이 있으면 끝내지 않는다. {visible, framed, asked, parked}
+            const auto stops = [](std::vector<Remnant> v) { return std::any_of(v.begin(), v.end(), holdsQuit); };
+            CHECK(stops({{true, true, false, false}}) && stops({{true, false, false, false}}) && stops({{true, true, true, false}}));  // 다른 데스크톱의 창, 틀 없는 창, 닫으라 했는데 남은 창
+            CHECK(stops({{false, true, false, false}}) && stops({{false, false, false, false}, {false, true, false, false}}));  // 숨겨 둔 창
+            CHECK(!stops({}) && !stops({{false, false, false, false}}) && !stops({{false, true, true, false}}) && !stops({{true, true, false, true}, {true, false, false, true}}));  // 분명히 끝낼 수 있는 때: 창이 없음, 틀 없는 숨은 창만, 닫기 요청을 받고 숨은 창, 잠든 스토어 앱
+        }
         CHECK(under(L"C:\\Windows\\System32\\a.exe", L"C:\\WINDOWS") && !under(L"C:\\WindowsApps\\a.exe", L"C:\\Windows") && !under(L"C:\\a.exe", L""));
         pc::Task t; t.origin = pc::Origin::User; t.dot = true; t.action = pc::Action::AppQuit; t.choices = {pc::Target{}}; CHECK(pc::needsApproval(t) && pc::needsApproval(t, true));  // 어떤 길로 와도 묻는다
     }

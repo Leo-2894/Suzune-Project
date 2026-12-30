@@ -110,6 +110,34 @@ static int testWindow(bool stubborn = false) {  // stubborn: 닫기 요청(WM_CL
     return 0;
 }
 
+// 앱 완전히 끄기(#175) 시험 창: 닫으라 하면 숨기만 하고 프로그램은 남는다. more: 1 다른 데스크톱의 창처럼 화면에 없는 창, 2 숨겨 둔 창을 하나 더 둔다
+static int stayWindow(int more) {
+    WNDCLASSW c{}; c.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT { if (m == WM_CLOSE) { ShowWindow(h, SW_HIDE); return 0; } return DefWindowProcW(h, m, w, l); };
+    c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"SuzuneQuitTest"; RegisterClassW(&c);
+    if (more) { const HWND x = CreateWindowExW(WS_EX_NOACTIVATE, c.lpszClassName, L"Suzune quit test 2", WS_OVERLAPPEDWINDOW, 60, 60, 200, 100, nullptr, nullptr, c.hInstance, nullptr); if (more == 1) { BOOL on = TRUE; DwmSetWindowAttribute(x, DWMWA_CLOAK, &on, sizeof on); ShowWindow(x, SW_SHOWNOACTIVATE); } }
+    CreateWindowExW(0, c.lpszClassName, L"Suzune quit test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 420, 200, nullptr, nullptr, c.hInstance, nullptr);
+    MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+static int quitChecks() {
+    namespace fs = std::filesystem; std::error_code ec; wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const fs::path exe = fs::temp_directory_path() / (L"suzune-quit-" + std::to_wstring(GetCurrentProcessId()) + L".exe"); fs::copy_file(self, exe, fs::copy_options::overwrite_existing, ec);  // 같은 실행 파일은 스즈네 자신으로 보고 뺀다
+    int bad = 0; const char* names[] = {"남은 창 없음", "다른 데스크톱의 창", "숨은 창"};
+    for (int more = 0; more < 3; ++more) {
+        std::wstring cmd = L"\"" + exe.wstring() + L"\" --quit-window " + std::to_wstring(more); STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { std::printf("  [끄기] 시험 창을 띄우지 못함\n"); ++bad; continue; }
+        pc::Target t; t.label = "Suzune quit test"; t.path = utf8(exe.wstring()); int n = 0;
+        for (int i = 0; i < 40 && t.to.empty(); ++i) { Sleep(100); n = 0; for (const auto& w : openWindows()) if (w.w.pid == pi.dwProcessId) ++n, t.to = pc::windowRef({"", "", "", w.w.pid, w.w.handle}); }
+        WinExecutor exec; exec.quitWaitMs = 1500; const pc::Done d = t.to.empty() ? pc::Done{pc::Failure::NoTarget, ""} : exec.run(pc::Action::AppQuit, t);
+        const bool gone = WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0, ok = n == 1 && (more ? d.fail == pc::Failure::VerifyFailed && !gone : d.fail == pc::Failure::None && gone);
+        std::printf("  [끄기] %s: %s(%s, 프로그램 %s)\n", names[more], ok ? "통과" : "실패", pc::failureName(d.fail), gone ? "끝남" : "남음"); bad += !ok;
+        if (!gone) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 3000); }  // 이 시험이 띄운 프로세스만
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    for (int i = 0; i < 20 && !fs::remove(exe, ec); ++i) Sleep(100);
+    return bad;
+}
+
 // 창 읽기 대상이 이 시험이 띄운 창일 때만 읽는다(사용자 창은 읽지 않는다). 읽은 글은 콘솔·파일에 남기지 않고 글자 수만 본다.
 static bool readMine(WinExecutor& exec, unsigned long long mine, std::string& got, std::string& why) {
     const pc::Found f = exec.find(pc::Action::Read, "지금 창");
@@ -247,6 +275,7 @@ struct Case { const char* kind; std::vector<std::string> names; };
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--test-window") return testWindow();
     if (argc > 1 && std::string(argv[1]) == "--test-window-stubborn") return testWindow(true);
+    if (argc > 2 && std::string(argv[1]) == "--quit-window") return stayWindow(std::atoi(argv[2]));
     const bool list = argc > 1 && std::string(argv[1]) == "--list";
     // --extra: 암호 칸·출처 열기 시험(환경 변수로 고른 것)만 한다. 개발 PC 에서 예고한 창만 열 때
     const bool extraOnly = argc > 1 && std::string(argv[1]) == "--extra";
@@ -334,7 +363,7 @@ int main(int argc, char** argv) {
         if (WaitForSingleObject(pi.hProcess, 0) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);  // 이 시험이 띄운 프로세스만
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
-    failures += buriedWindows();
+    failures += buriedWindows() + quitChecks();
     {   // 없는 창은 대상 없음
         const bool ok = exec.find(pc::Action::WindowMin, "스즈네시험에없는창이름").fail == pc::Failure::NoTarget;
         std::printf("  [window] 없는 창: %s\n", ok ? "통과" : "실패");
