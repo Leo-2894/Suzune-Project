@@ -110,6 +110,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::YoutubePlay: { const pc::Tube t = pc::tubeOf(words); std::string q = typed(t.query, input); if (!q.empty() && pc::anyOf(t)) q += " 채널 영상"; return {"유튜브에서 " + (q.empty() ? std::string("찾은 영상을") : eul(q)) + " ", "틀었어", "못 틀었어", "찾아서 틀까?", "찾아 트는"}; }
         case Action::YoutubeNext: return {"다른 영상을 ", "틀었어", "못 틀었어", "틀까?", "트는"};
         case Action::DocRead: return {"문서를 ", "읽었어", "못 읽었어", "읽고 답할까? 글을 연결된 AI에 보내게 돼.", "찾아 요약하는"};
+        case Action::DocPair: return {"문서 둘을 ", "견줬어", "못 견줬어", "견줘 볼까? 두 글을 연결된 AI에 보내게 돼.", "견주는"};
         case Action::DocAsk: return {"문서에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
         default: return {"그 일은 ", "했어", "못 해", "할까?", "하는"};
     }
@@ -171,7 +172,7 @@ inline std::string detail(const Task& t) {
         case Action::AppDo: return t.why;    // 한 걸음과 계산기의 답
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::WindowList: return t.material;  // 앱 이름
-        case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
+        case Action::DocRead: case Action::DocAsk: case Action::DocPair: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
         default: return {};
@@ -581,6 +582,21 @@ inline constexpr Spoken kSpoken[] = {
     {"아래에서 고르면 이어서 할게.", "[normal]下から選んでくれたら、続きをやるよ。"},
     {"재생했어.", "[normal]再生したよ。"},
     {"멈췄어.", "[normal]止めたよ。"},
+    {"문서 둘을 견줬어.", "[normal]二つの文書を比べたよ。"},
+    {"문서 둘을 못 견줬어.", "[normal]二つの文書は比べられなかったよ。"},
+    {"그런데 문서 둘을 못 견줬어.", "[normal]でも、二つの文書は比べられなかったよ。"},
+    {"문서 둘을 견주는 건 할 수 있어.", "[normal]二つの文書を比べるのはできるよ。"},
+    {"문서 둘을 견줘 볼까?", "[normal]二つの文書を比べてみようか？"},
+    {"이어서 문서 둘을 견줘 볼까?", "[normal]続けて、二つの文書を比べてみようか？"},
+    {"두 글을 연결된 AI에 보내게 돼.", "[normal]二つの文章は、つながっているエーアイに送ることになるよ。"},
+    {"두 문서의 글은 똑같아.", "[normal]二つの文書は、まったく同じだよ。"},
+    {"문서 둘 견주기는 하지 않았어.", "[normal]文書は比べなかったよ。"},
+    {"승인 시간이 지나서 문서 둘 견주기는 하지 않았어.", "[normal]返事の時間が過ぎたから、文書は比べなかったよ。"},
+    {"어떤 문서 둘을 견줄지 말해 줘.", "[normal]どの二つの文書を比べるか教えて。"},
+    {"견줄 문서를 찾지 못했어.", "[normal]比べる文書が見つからなかったよ。"},
+    {"문서 이름을 확인해 줘.", "[normal]文書の名前を確かめてね。"},
+    {"이름이 비슷한 문서가 많아.", "[normal]似た名前の文書がたくさんあるよ。"},
+    {"이름을 끝까지 말해 줘.", "[normal]名前を最後まで教えて。"},
     {"문서를 읽고 요약했어.", "[normal]文書を読んで、まとめたよ。"},
     {"아래에 적어 뒀어.", "[normal]下に書いておいたよ。"},
     {"다 읽지는 못해서 어디까지인지 아래에 같이 적어 뒀어.", "[normal]全部は読めなかったから、どこまで読んだかも下に書いておいたよ。"},
