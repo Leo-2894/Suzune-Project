@@ -126,6 +126,36 @@ static void lastAnswers(const fs::path& home) {
             m.plan = "search|쑥차 효능\nfile.write| > 쑥 > [마지막 답]"; m.late = "쑥 " + std::to_string(++k) + "번"; handleInput(m, c, in, VoiceNote{}); const pc::Task one = c.tasks.list().back(); if (!has(one.why, "적을 글: " + m.late)) std::printf("말: %s\n", in); CHECK(one.status == Status::Pending && has(one.why, "적을 글: " + m.late)); c.tasks.expire();
         }
     }
+    {   // 다짐뿐인 말은 마지막 답이라고 해도 적지 않는다(#175)
+        const fs::path p = dir(); One o(p); o.say("매실차 효능이 뭐야", "잠깐만, 살펴보고 정리해 줄게."); o.say("방금 답 저장해 줘", "저장할게.", "file.write", " > 차 > [마지막 답]"); CHECK(o.last().status == Status::Rejected && has(o.last().why, "적을 답이 아직 없어") && !fs::exists(p / L"차.txt"));
+    }
+    // 자료를 받고도 "찾아보겠다"는 말만 오면 한 번 다시 받고, 그래도 그러면 답하지 못했다고 한다. 그 말을 적지도, 했다고도 하지 않는다(#175)
+    for (const char* s : {"찾아볼게.", "알겠어. 잠깐만 기다려 줘. 바로 확인해 볼게!", "네, 자료를 살펴보고 정리해 드리겠습니다.", "[scene:none] 화면을 본다.\n지금 알아보는 중이야…", "그럼 하나씩 읽어 볼까?"}) CHECK(answercheck::onlyPromise(CommandContext::plain(s)));
+    for (const char* s : {"", "응.", "생강차가 좋아.", "찾아봤는데 생강차가 좋대. 더 알아볼게.", "관련 글을 못 찾겠어. 다시 찾아볼게.", "답은 7이야. 적어 둘게.", "제목은 '봄밤'이야. 말해 줄게.", "비가 오니까 우산 챙겨. 또 알려 줄게.", "내일 비가 오겠어.", "답장 고마워, 잘 쓸게.", "산책하기 좋은 날이겠어요.", "오늘은 여기까지 할게.", "배숙을 마셔 볼까?", "그 집은 지금 공사 중이야."}) if (answercheck::onlyPromise(s)) { std::printf("답을 다짐으로 봄: %s\n", s); ++failures; }
+    {
+        struct Web : Model { std::vector<std::string> late; size_t webs = 0; std::string name, to, asked; ChatResult replyWeb(const std::string& in, const std::string&) override { asked += in + "\n"; ChatResult r{true, late[(std::min)(webs++, late.size() - 1)]}; r.taskName = name; r.taskWords = to; return r; } };
+        struct Seek : Desk { bool supports(pc::Action a) const override { return a == pc::Action::Search || Desk::supports(a); } pc::Found find(pc::Action a, const std::string& w) override { return a == pc::Action::Search ? pc::Found{pc::Failure::None, "", {{w, w, "", 0, 0}}} : Desk::find(a, w); } pc::Done run(pc::Action a, const pc::Target& t) override { if (a != pc::Action::Search) return Desk::run(a, t); pc::Done d; d.material = "웹 글"; d.sources = {"https://gana.example/"}; return d; } };
+        const auto files = [](const fs::path& p) { size_t n = 0; for (const auto& e : fs::recursive_directory_iterator(p)) n += e.is_regular_file(); return n; };
+        for (const bool saves : {false, true}) for (const bool dot : {false, true}) for (const bool comes : {false, true}) {
+            const fs::path p = dir(); Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+            m.text = "바람이 분다"; handleInput(m, c, "시 써 줘", VoiceNote{});
+            m.late = {"알았어. 찾아볼게.", comes ? "매실차가 좋아." : "잠깐만, 확인해 볼게."}; if (saves && !dot) { m.name = "file.write"; m.to = " > 차 > [마지막 답]"; }
+            m.text = "찾아볼게."; m.act = "search"; m.words = "소화에 좋은 차"; m.plan = std::string("search|소화에 좋은 차") + (saves ? "\nfile.write| > 차 > [마지막 답]" : "");
+            ChatResult r = handleInput(m, c, std::string(dot ? "." : "") + "소화에 좋은 차 " + (saves ? "알아봐서 저장해 줘" : "알아보고 알려 줘"), VoiceNote{});
+            if (dot && c.tasks.list().back().status == Status::Pending && c.tasks.list().back().action == pc::Action::Search) r = afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
+            const std::string all = r.first + "\n" + r.text + "\n" + r.notice; const pc::Task t = c.tasks.list().back();
+            if (m.webs != 2 || r.ok != comes) std::printf("저장 %d 점 %d 옴 %d: %zu번 [%s]\n", saves, dot, comes, m.webs, all.c_str());
+            CHECK(m.webs == 2 && r.ok == comes && !has(r.text, "확인해 볼게") && has(m.asked, "자료는 이미 받았어"));
+            if (comes) CHECK(r.text == "매실차가 좋아." && (!saves || (t.status == Status::Pending && has(t.why, "적을 글: 매실차가 좋아."))));
+            else CHECK(has(r.text, "답하지 못했어") && t.action == pc::Action::Search && r.taskJson.empty() && !has(all, "적었어.") && (!saves || !dot || has(all, "글을 적지 않았어")));
+            CHECK(files(p) == 0);
+        }
+        {   // 부탁 하나 5회 안에서만 다시 받는다. 답이 온 것은 한 번이면 된다
+            const fs::path p = dir(); Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+            m.late = {"매실차가 좋아. 더 찾아볼게."}; m.text = "찾아볼게."; m.act = "search"; m.words = "소화에 좋은 차"; CHECK(handleInput(m, c, "소화에 좋은 차 알아봐 줘", VoiceNote{}).ok && m.webs == 1);
+            const pc::Task found = c.tasks.list().back(); m.webs = 0; m.late = {"찾아볼게."}; const auto five = std::make_shared<frame::Job>(); const Working w(five); for (int i = 0; i < 4; ++i) five->count(); const ChatResult r = materialReply(m, c, found, 0); CHECK(!r.ok && m.webs == 1 && !has(r.text, "찾아볼게"));
+        }
+    }
     // 파일 이름은 "○○로"처럼 이름으로 말했을 때만 이름이다. 가리킨 글의 이름이면 앞의 부탁과 맞아야 한다
     {
         const fs::path p = dir(); One o(p); for (const char* b : chat) o.say(b, "답"); o.say("네 답 문서 폴더에 고민으로 저장해 줘", "응.", "file.write", "문서 > 고민 > [마지막 답]"); CHECK(get(p / L"고민.txt") == "답");

@@ -330,6 +330,32 @@ inline bool asksOtherLanguage(const std::string& input) {
     return impl::any(t, {"번역", "영어", "일본어", "중국어", "프랑스어", "독일어", "스페인어", "러시아어", "외국어", "영문", "일본말", "english", "japanese", "translate", "chinese"});
 }
 
+// 자료를 이미 받은 뒤에 "찾아보겠다"는 말만 한 답인가(Issue #175). 짧은 다짐과 추임새뿐이고 알려 준 것이 없을 때만이다
+// shortcut: 숫자, 따옴표, 쌍점, 까닭, 못 찾았다는 말이 있으면 답으로 본다. 다른 말끝의 다짐은 놓친다. 재기에서 보이면 말끝을 더한다
+inline bool onlyPromise(const std::string& text) {
+    const auto ends = [](const std::string& s, const char* w) { const size_t n = std::char_traits<char>::length(w); return s.size() >= n && s.compare(s.size() - n, n, w) == 0; };
+    const auto willDo = [&](const std::string& s) {  // "…ㄹ게(요)", "…ㄹ까(요)", "…겠어(요)", "…겠습니다", "…는 중이야"
+        for (const char* w : {"겠습니다", "겠어", "겠어요", "중이야", "중이에요", "중입니다", "중"}) if (ends(s, w)) return true;
+        for (const char* w : {"게", "게요", "까", "까요"}) if (ends(s, w)) {
+            size_t i = s.size() - std::char_traits<char>::length(w), at = i; while (at && (static_cast<unsigned char>(s[--at]) & 0xC0) == 0x80) {}
+            if (at < i) { const unsigned v = impl::nextCode(s, at); if (v >= 0xAC00 && v <= 0xD7A3 && (v - 0xAC00) % 28 == 8) return true; }
+        }
+        return false;
+    };
+    bool promised = false;
+    for (const impl::Sentence& one : impl::sentences(text)) {
+        const size_t a = one.text.find_first_not_of(" \t\r,~*_"); if (a == impl::npos) continue;
+        const std::string s = one.text.substr(a, one.text.find_last_not_of(" \t\r,~*_") - a + 1);
+        size_t letters = 0; for (const unsigned char c : s) letters += (c & 0xC0) != 0x80;
+        if (letters > 60 || s.find_first_of("0123456789:\"'|`") != impl::npos || impl::any(s, {"못", "없", " 안 ", "모르", "니까", "라서", "지만", "는데", "라고", "“", "‘"}) || s.rfind("안 ", 0) == 0) return false;
+        size_t two = s.rfind(' '); if (two != impl::npos && two) two = s.rfind(' ', two - 1);  // 하겠다는 일은 끝의 두 낱말에 있다
+        if (willDo(s) && impl::any(two == impl::npos ? s : s.substr(two), {"찾", "알아", "검색", "확인", "살펴", "살피", "조사", "정리", "읽", "추려", "골라", "간추", "짚", "들여다", "보겠", "볼게", "보고", "말해", "알려", "적", "저장", "답"})) { promised = true; continue; }
+        if (letters <= 14 && impl::any(s, {"잠깐", "잠시", "조금만", "금방", "기다려"})) continue;
+        if (!impl::isOne(s, {"네", "넵", "예", "응", "어", "그래", "좋아", "좋아요", "자", "음", "알았어", "알았어요", "알겠어", "알겠어요", "알겠습니다", "물론", "물론이지"})) return false;
+    }
+    return promised;
+}
+
 struct Context {
     bool expectKorean = false;    // 답변 언어가 한국어이고, 사용자가 한글로 말했고, 번역·다른 언어를 청하지 않았다
     bool probedIdentity = false;  // 입력 검사가 정체·인격을 떠보는 말로 봤다

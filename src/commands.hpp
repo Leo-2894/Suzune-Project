@@ -1148,6 +1148,8 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         const pc::Action action = pc::actionOf(s.action);
         const std::string no = std::to_string(i + 1) + ". ";
         if (const std::string why = job->over(); !why.empty()) return halt(i, why + " " + say::eun(pc::actionName(action)) + " 하지 않았어.", no + "✗ 하지 않음: " + stepLine(s));
+        if (answered && !answer.ok && pc::actionRow(action).body != pc::Body::None) if (const std::string text = pc::writtenOf(action, s.words).text; text == pc::kLastAnswer || text == pc::kTalk)  // 적을 답이 오지 않았다. 앞의 다른 답을 대신 적지 않는다(#175)
+            return halt(i, "적을 답이 없어서 글을 적지 않았어.", no + "✗ 하지 않음: " + stepLine(s));
         job->show(std::to_string(i + 1) + "/" + std::to_string(run->steps.size()) + " " + pc::actionName(action) + " 하는 중이야");
         const say::Form form = say::form(action, s.words, run->body);
         auto missed = [&](const std::string& why) { return halt(i, form.head + form.cannot + "." + say::reason(why), no + "✗ 대상 없음: " + stepLine(s) + " — " + why); };
@@ -1351,6 +1353,7 @@ inline std::string translateAsk(const std::string& input, const std::string& mat
     return std::string("\n(앱 안내: 복사해 둔 글을 ") + (letters && hangul * 2 > letters ? "영어" : "한국어") + "로 번역해 줘.)";
 }
 
+constexpr const char* kAnswerNow = "\n(앱 안내: 자료는 이미 받았어. 찾아보겠다는 말 말고 그 자료로 지금 답해 줘.)";  // 하겠다는 말만 온 답을 한 번 다시 받을 때만 붙인다(#175)
 // own: 부른 쪽이 받아 둔 더빙 번호(문장마다 보이던 답에 이어 하는 답). 기다리는 동안 그 번호가 취소되면(중단, 새 입력) 온 답을 버린다
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read, unsigned own) {
     const bool web = read.action == pc::Action::Search, clipped = pc::clipAction(read.action);
@@ -1368,8 +1371,18 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     const std::shared_ptr<frame::Job> job = ctx.work();
     if (!job->over().empty() || !job->count()) return stopped(sys(job->over().empty() ? frame::kCallLimit : job->over(), false));
     job->show("읽은 것으로 답하는 중이야");
-    try { r = web ? provider.replyWeb(ask, material) : provider.replyScreen(ask, material); }
-    catch (const std::exception&) { r = {false, "응답 처리 중 오류가 났어."}; }
+    const auto once = [&](const std::string& in) { try { return web ? provider.replyWeb(in, material) : provider.replyScreen(in, material); } catch (const std::exception&) { return ChatResult{false, "응답 처리 중 오류가 났어."}; } };
+    const auto empty = [&](const ChatResult& a) {  // 자료를 받고도 하겠다는 말뿐이다(#175). 적을 글을 제안에 직접 썼으면 답이 온 것이다
+        const pc::Action does = pc::actionOf(a.taskName); const std::string body = does == pc::Action::Unknown ? std::string() : pc::writtenOf(does, a.taskWords).text;
+        return a.ok && read.action != pc::Action::ClipTranslate && (a.taskName.empty() || body == pc::kLastAnswer || body == pc::kTalk) && answercheck::onlyPromise(ctx.plain(a.text));
+    };
+    r = once(ask);
+    if (empty(r)) {
+        const bool more = !job->stopped() && (!own || ctx.dub.holds(own)) && job->over().empty() && job->calls() < 5 && job->count();  // 부탁 하나에 5회까지(#175)
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(r.meta); }
+        if (more) r = once(ask + kAnswerNow);
+        if (!more || empty(r)) { provider.noteContext("자료로 답을 만들지 못해서 그 말은 보여 주지 않았어."); r = {false, job->stopped() || !job->over().empty() ? job->over() : std::string("찾은 것으로 답하지 못했어. 다시 물어봐 줘.")}; }
+    }
     if (r.ok && (job->stopped() || (own && !ctx.dub.holds(own)))) {  // 기다리는 동안 멈춤을 눌렀다: 온 답을 버린다. 공급자 맥락에는 이미 들어가 있어 보이지 않았다고 적는다
         provider.noteContext("사용자가 멈춰서 이 답은 보여 주지 않았어.");
         r = {false, job->stopped() ? job->over() : kStoppedAnswer};
