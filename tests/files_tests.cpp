@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
         }
         // 모델이 앞말이나 폴더를 빠뜨렸다. 이번 말에서 이름 바로 앞에 모르는 말이 있으면 그 말까지 넣어 찾고, 없으면 묻는다
         put(d + L"\\아랫집 고양이.txt", "N"); put(d + L"\\악보.pdf", "N");
+        for (const char* in : {"악보 둘째 폴더로 옮겨 줘", "둘째 폴더로 악보 옮겨 줘", "둘째 폴더로 악보 좀 둘째에 옮겨 줘"}) if (!fullerName("악보 > 둘째", in, "").words.empty()) { std::printf("앞말이 없는데 있다고 봄: %s\n", in); ++failures; }
         for (const bool dot : {false, true}) {
             struct Ask { const char *a, *w, *in; const wchar_t* got; };  // got: 바로 한 파일. 비면 하지 않았다
             for (const Ask& x : {Ask{"open.file", "악보", "악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "저번에 받은 악보 좀 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "손님이 기다리니까 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "창문 닫고 왔어, 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "말로 폴더에 있는 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "하루야 그 악보 열어 줘", L"악보.pdf"},
@@ -165,7 +166,9 @@ int main(int argc, char** argv) {
                     Ask{"file.move", "악보 > 둘째", "피아노 악보 둘째 폴더로 옮겨 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "둘째 폴더로 피아노 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째", "둘째에 있는 악보 둘째 폴더로 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 연습", "피아노 악보 이름을 연습으로 바꿔 줘", nullptr},
                     // 옮길 곳과 같은 앞말, "…고"로 끝나지만 이름인 앞말, 사람과 이름 사이에 때가 낀 말
                     Ask{"file.move", "악보 > 둘째", "둘째 폴더로 둘째 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째 폴더", "둘째에 둘째 악보 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 봄", "이름을 봄으로 봄 악보 바꿔 줘", nullptr}, Ask{"open.file", "악보", "참고 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "신고 악보 좀 열어 줘", nullptr},
-                    Ask{"open.file", "악보", "막내한테 그저께 받은 악보 열어 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "원장님에게 아까 받은 악보 둘째 폴더로 옮겨 줘", nullptr}}) {
+                    Ask{"open.file", "악보", "막내한테 그저께 받은 악보 열어 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "원장님에게 아까 받은 악보 둘째 폴더로 옮겨 줘", nullptr},
+                    // 옮길 곳과 같은 낱말이 앞에서 다른 뜻으로 쓰였다(#175 바퀴 2)
+                    Ask{"file.move", "악보 > 둘째", "둘째에서 받은 악보 둘째 폴더로 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째", "둘째에 저장한 악보 둘째 폴더로 복사해 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "둘째로 만든 악보 둘째 폴더로 옮겨 줘", nullptr}}) {
                 TaskBook b; b.use(fx); const size_t n = opened.size(); const Task r = b.propose(x.a, x.w, x.in, false, false, dot, false, {}, "하루"); const bool did = r.status == Status::Succeeded;
                 if (did != (x.got != nullptr) || (did && r.target.path != u8(d + L"\\" + x.got)) || (!did && (opened.size() != n || !exists(d + L"\\악보.pdf")))) { std::printf("앞말을 빠뜨린 파일%s: %s → %s %s\n", dot ? "." : "", x.in, r.target.path.c_str(), r.why.c_str()); ++failures; }
                 opened.resize(n);

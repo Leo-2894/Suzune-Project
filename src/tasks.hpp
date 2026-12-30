@@ -2808,7 +2808,7 @@ inline Fuller fullerName(const std::string& words, const std::string& input, con
     const std::string n = squash(spaced(bare)); if (n.empty()) return {};
     std::string text = lowerAscii(input.substr(0, 3000)), dest = gt == std::string::npos ? std::string() : lowerAscii(words.substr(gt + 1)); dest.erase(0, dest.find_first_not_of(' ')); while (!dest.empty() && dest.back() == ' ') dest.pop_back();
     if (const size_t last = dest.empty() ? std::string::npos : text.rfind(dest); last != std::string::npos) {  // 새 이름이나 옮길 곳에 든 같은 낱말("일정표 v1.2")은 부른 이름이 아니다. 여러 번 나오면 "로, 에, 라고"가 붙은 것이 그것이다("음악 폴더로 음악 약도")
-        static const std::regex goes("^ ?(?:폴더)?(?:으로|로|에(?! ?(?:있|둔|든))|이라고|라고)"); bool any = false;
+        static const std::regex goes("^ ?(?:폴더)?(?:(?:으로|로)(?! ?(?:만든|된|받은|찍은|저장한|적은|쓴))|에(?!서| ?(?:있|둔|든|온|받|저장|넣어 ?둔|올려 ?둔|올린|모아|적은|찍은|만든))|이라고|라고)"); bool any = false;
         if (text.find(dest) != last) for (size_t p = last;; p = text.rfind(dest, p - 1)) { if (std::regex_search(text.substr(p + dest.size(), 40), goes)) { text.replace(p, dest.size(), "\x02"); any = true; } if (p == 0 || text.rfind(dest, p - 1) == std::string::npos) break; }
         if (!any) text.replace(last, dest.size(), "\x02");
     }
