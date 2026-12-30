@@ -21,6 +21,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -471,6 +472,58 @@ inline std::string appName(const WinInfo& i, const std::vector<App>& apps) {
     return best.empty() ? knownName(i.w.exe) : best;
 }
 
+// ---- 앱 완전히 끄기(#175) ----
+struct Running { unsigned long pid = 0; std::wstring path, family; bool elevated = false; };
+inline std::string stemOf(const std::wstring& path) { std::wstring b = lowerW(path.substr(path.find_last_of(L"\\/") + 1)); if (endsWithI(b, L".exe")) b.resize(b.size() - 4); return pc::squash(utf8(b)); }
+inline bool ownedBy(const std::wstring& path, const std::wstring& family, const std::string& target) {  // target: Target::path 와 같은 꼴
+    if (target.rfind("package:", 0) != 0) return !path.empty() && lowerW(path) == lowerW(wide(target));
+    const std::wstring id = wide(target.substr(8)); return !family.empty() && lowerW(family) == lowerW(id.substr(0, id.find(L'!')));
+}
+// 여러 앱이 함께 쓰는 실행 파일과 Windows 의 것. 이름으로 골라도 그 앱 하나가 아니라서 끝내지 않는다
+inline bool sharedHost(const std::wstring& path) {
+    const std::string s = stemOf(path);
+    for (const char* k : {"explorer", "applicationframehost", "svchost", "dwm", "rundll32", "dllhost", "conhost", "java", "javaw", "python", "pythonw", "node", "electron", "wscript", "cscript", "mshta", "msedgewebview2"}) if (s == k) return true;
+    return false;
+}
+inline bool under(const std::wstring& path, const std::wstring& dir) { const std::wstring d = lowerW(dir) + L"\\"; return !dir.empty() && lowerW(path).compare(0, d.size(), d) == 0; }
+// "계산기 > Calculator"가 가리키는 켜진 앱(순수 함수, 시험 대상). 시작 메뉴의 이름이나 실행 파일 이름으로만 고른다: 창 제목에 그 말이 들었다고 다른 앱의 문서 창을 닫지 않는다.
+// 대상의 to 는 닫을 창들이다. 승인한 뒤 창이 늘거나 줄면 다시 묻는다
+inline pc::Found quitTargets(const std::string& words, const std::vector<App>& menu, const std::vector<Running>& procs, const std::vector<WinInfo>& windows) {
+    pc::Found f; bool shared = false, up = false;
+    const auto add = [&](const std::string& label, const std::string& path) {
+        if (std::any_of(f.items.begin(), f.items.end(), [&](const pc::Target& t) { return pc::lowerAscii(t.path) == pc::lowerAscii(path); })) return;
+        bool on = false; for (const Running& r : procs) if (ownedBy(r.path, r.family, path)) { on = true; up = up || r.elevated; }
+        if (!on) return;
+        if (path.rfind("package:", 0) != 0 && sharedHost(wide(path))) { shared = true; return; }
+        pc::Target t; t.path = path; int n = 0;
+        for (const WinInfo& i : windows) if (belongs(i, {label, path, "", 0, 0})) { if (!n++) t.window = i.w.handle; t.to += (t.to.empty() ? "" : " ") + pc::windowRef({"", "", "", i.w.pid, i.w.handle}); }
+        t.label = label + (n > 1 ? " (창 " + std::to_string(n) + "개)" : n ? "" : " (창 없이 켜져 있음)");
+        f.items.push_back(t);
+    };
+    for (size_t p = 0; p <= words.size() && f.items.empty(); ) {
+        const size_t q = (std::min)(words.find('>', p), words.size()); const std::string one = words.substr(p, q - p); p = q + 1;
+        for (const App& a : matchApps(one, menu)) if (!undoing(a.name) && a.args.empty()) add(a.name, appPath(a));
+        const auto keys = keysFor(one);
+        if (f.items.empty()) for (const Running& r : procs) if (const std::string s = stemOf(r.path); !r.path.empty() && std::find(keys.begin(), keys.end(), s) != keys.end()) add(knownName(s), utf8(r.path));
+    }
+    if (up) return {pc::Failure::NoPermission, "관리자 권한으로 실행 중인 앱이라 끌 수 없어.", {}};
+    if (f.items.empty()) return {pc::Failure::NoTarget, shared ? "Windows나 여러 앱이 함께 쓰는 프로그램이라 완전히 끄지 않아. 창을 닫는 건 할 수 있어." : "그 앱은 지금 켜져 있지 않아.", {}};
+    f.why = "창을 모두 닫고, 뒤에 남은 프로그램까지 끝내. 저장할지 묻는 창이 뜨면 거기서 멈춰.";
+    return f;
+}
+inline std::vector<Running> running() {  // 이 로그인 세션의 프로세스. 스즈네 자신은 뺀다
+    std::vector<Running> out; const std::wstring self = ownExe(); const bool meUp = selfElevated(); DWORD mine = 0; ProcessIdToSessionId(GetCurrentProcessId(), &mine);
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (snap == INVALID_HANDLE_VALUE) return out;
+    PROCESSENTRY32W e{}; e.dwSize = sizeof e;
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
+        DWORD session = 0; if (!ProcessIdToSessionId(e.th32ProcessID, &session) || session != mine) continue;
+        const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID); if (!p) continue;
+        Running r{e.th32ProcessID, processPath(p), packageFamily(p), !meUp && elevated(p)}; CloseHandle(p);
+        if (!r.path.empty() && lowerW(r.path) != self) out.push_back(r);
+    }
+    CloseHandle(snap); return out;
+}
+
 // 켜진 앱의 이름들(창마다 하나, 앞에 있는 창부터)로 답을 만든다(#175). 이름은 material 에만 넣는다: 화면의 안내 줄에만 보이고 모델과 /debug 로는 가지 않는다(pc::shownOnly)
 inline pc::Done openApps(const std::vector<std::string>& windows) {
     std::vector<std::string> names; int unknown = 0;
@@ -565,13 +618,15 @@ class WinExecutor : public pc::Executor {
     }
 public:
     int waitMs = 15000;  // 앱 창이 뜨기를 기다리는 시간
+    int quitWaitMs = 5000;  // 앱 완전히 끄기: 창이 닫히기를 기다리는 시간. 남은 프로그램이 스스로 끝나기도 그 절반만큼 기다린다
     int closeWaitMs = 3000;  // 창 닫기: 닫으라는 요청 뒤 창이 사라지기를 기다리는 시간(#131 ②)
     static bool sizing(pc::Action a) { return a == pc::Action::WindowMin || a == pc::Action::WindowMax || a == pc::Action::WindowRestore || a == pc::Action::WindowClose; }
-    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read || a == pc::Action::WindowList || sizing(a); }
+    bool supports(pc::Action a) const override { return a == pc::Action::Launch || a == pc::Action::Focus || a == pc::Action::Read || a == pc::Action::WindowList || a == pc::Action::AppQuit || sizing(a); }
 
     pc::Found find(pc::Action a, const std::string& words) override {
         const std::string sq = pc::squash(words);
         if (a == pc::Action::WindowList) return {pc::Failure::None, "", {pc::Target{}}};
+        if (a == pc::Action::AppQuit) return quitTargets(words, startApps(), running(), openWindows());
         if (a == pc::Action::Read || (sizing(a) && (sq == "지금창" || sq == "이창" || sq == "현재창" || sq == "지금보는창" || sq == "앞창"))) {
             // 사용자가 마지막으로 보던 창: 스즈네 창을 뺀 일반 창 중 Z 순서가 가장 앞인 창. 항상 위 창(작은 떠 있는 창)은 다른 창이 없을 때만 고른다.
             const auto infos = openWindows();
@@ -609,6 +664,7 @@ public:
         if (a == pc::Action::Launch) return launch(t);
         if (a == pc::Action::Read) return read(t);
         if (a == pc::Action::WindowList) { std::vector<std::string> names; const auto menu = startApps(); for (const auto& i : openWindows()) names.push_back(appName(i, menu)); return openApps(names); }
+        if (a == pc::Action::AppQuit) return quit(t);
         if (sizing(a)) return size(a, t);
         return {pc::Failure::Unsupported, "이 동작은 아직 지원하지 않아."};
     }
@@ -636,6 +692,28 @@ private:
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         return {pc::Failure::VerifyFailed, "창 크기가 바뀌지 않았어. 그 창이 크기 바꾸기를 막았을 수 있어."};
+    }
+
+    // 앱 완전히 끄기(#175, 늘 승인 뒤): 승인할 때 있던 창에 보통의 닫기 요청을 보내고, 창이 모두 닫혔을 때만 뒤에 남은 프로그램을 끝낸다. 저장할지 묻는 창이 남아 있으면 끝내지 않는다.
+    // 성공은 그 앱의 프로세스가 하나도 없는 것으로만 정한다
+    pc::Done quit(const pc::Target& t) {
+        const auto pause = [] { std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
+        const auto mine = [&] { std::vector<Running> v = running(); v.erase(std::remove_if(v.begin(), v.end(), [&](const Running& r) { return !ownedBy(r.path, r.family, t.path); }), v.end()); return v; };
+        std::vector<HWND> hs; { std::istringstream in(t.to); for (std::string r; in >> r;) { const pc::Target w = pc::windowOf(r); const HWND h = reinterpret_cast<HWND>(w.window); DWORD pid = 0; if (h && IsWindow(h) && (GetWindowThreadProcessId(h, &pid), pid == w.pid)) hs.push_back(h); } }
+        for (HWND h : hs) PostMessageW(h, WM_CLOSE, 0, 0);
+        const auto shown = [&] { return std::any_of(hs.begin(), hs.end(), [](HWND h) { return IsWindow(h) && IsWindowVisible(h) && !cloaked(h); }); };
+        for (int i = 0; shown() && i < quitWaitMs / 100; ++i) pause();
+        const auto open = [&] { const auto all = openWindows(); return std::any_of(all.begin(), all.end(), [&](const WinInfo& i) { return belongs(i, {t.label.substr(0, t.label.find(" (")), t.path, "", 0, 0}); }); };
+        if (shown() || open()) return {pc::Failure::VerifyFailed, "창이 아직 남아 있어서 끝내지 않았어. 저장할지 묻는 창이면 직접 답해 줘."};
+        std::vector<Running> left = mine();
+        for (int i = 0; !left.empty() && i < quitWaitMs / 200; ++i) { pause(); left = mine(); }
+        wchar_t win[MAX_PATH] = L""; GetWindowsDirectoryW(win, MAX_PATH);
+        for (const Running& r : left) if (under(r.path, win)) return {pc::Failure::VerifyFailed, "창은 모두 닫았는데, Windows에 든 프로그램이라 남은 것은 끝내지 않았어."};
+        if (!left.empty() && open()) return {pc::Failure::VerifyFailed, "창이 아직 남아 있어서 끝내지 않았어. 저장할지 묻는 창이면 직접 답해 줘."};
+        for (const Running& r : left) if (const HANDLE p = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid)) { if (ownedBy(processPath(p), packageFamily(p), t.path)) TerminateProcess(p, 0); CloseHandle(p); }  // 번호가 다른 프로그램에 다시 쓰였으면 두어야 한다
+        for (int i = 0; !left.empty() && i < 20; ++i) { pause(); left = mine(); }
+        if (!left.empty()) return {pc::Failure::VerifyFailed, "창은 모두 닫았는데 프로그램이 아직 남아 있어."};
+        return {pc::Failure::None, "앱이 하나도 남지 않은 것을 확인했어."};
     }
 
     pc::Done read(const pc::Target& t) {

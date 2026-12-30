@@ -8,6 +8,7 @@
 #include <shlobj.h>
 #include <string>
 #include <vector>
+#include "screenlock.hpp"
 #include "waits.hpp"
 
 namespace waitwin {
@@ -82,6 +83,13 @@ struct WinProbe : waits::Probe {
         return s.BatteryLifePercent;
     }
 };
+
+// 화면 잠그기(#175). 요청이 받아들여진 뒤 실제로 잠긴 것까지 본다
+inline bool lock() {
+    if (!LockWorkStation()) return false;
+    for (int i = 0; i < 30; ++i) { if (screenlock::locked()) return true; Sleep(100); }
+    return false;
+}
 
 // PC 끄기(off)·절전을 Windows 에 요청한다. 강제로 끄지 않는다(EWX_FORCE 없음): 저장하지 않은 문서가 있는 앱이 막으면 꺼지지 않는다
 inline bool power(bool off) {

@@ -171,10 +171,10 @@ inline bool bannedApp(const std::string& name, const std::string& path) {
     for (const char* k : {"토스", "toss", "스팀", "steam", "에픽", "epic", "배틀넷", "battle.net", "라이엇", "riot"}) if (n.rfind(k, 0) == 0) return true;
     return p.find("steam") != std::string::npos || p.find("\\epic games\\") != std::string::npos || p.find("\\riot games\\") != std::string::npos;
 }
-// 창과 소리 없이 하는 연습(--trial-quiet)에서 되는 일
+// 창과 소리 없이 하는 연습(--trial-quiet)에서 되는 일. 잠그기·끄기·절전은 시험에서 마지막 한 걸음이 가짜다(main.cpp)
 inline bool quietAction(pc::Action a) {
     using A = pc::Action;
-    for (A x : {A::Search, A::FindFile, A::FindRecent, A::FileCopy, A::FileMove, A::FileRename, A::FileMkdir, A::FileNew, A::FileAppend, A::FileWrite, A::FileZip, A::FileUnzip, A::SysTime, A::SysBattery, A::SysDisk, A::RemindAdd, A::RemindList, A::RemindDelete, A::DocRead, A::DocAsk}) if (a == x) return true;
+    for (A x : {A::Search, A::FindFile, A::FindRecent, A::FileCopy, A::FileMove, A::FileRename, A::FileMkdir, A::FileNew, A::FileAppend, A::FileWrite, A::FileZip, A::FileUnzip, A::SysTime, A::SysBattery, A::SysDisk, A::RemindAdd, A::RemindList, A::RemindDelete, A::DocRead, A::DocAsk, A::PcLock, A::PcOff, A::PcSleep}) if (a == x) return true;
     return false;
 }
 // 실행 직전에 막을 까닭. 막지 않으면 빈 글
@@ -182,6 +182,11 @@ inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const 
     if (quiet && !quietAction(a)) return "창 없는 연습이라 하지 않았어.";
     if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path)) || (a == pc::Action::AppDo && bannedApp(t.title, t.path))) return "시험에서 켜지 않는 앱이야.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+    if (a == pc::Action::AppQuit) {  // Windows 에 딸린 앱만, 그 앱의 창이 모두 시험이 연 것일 때만 끝낸다
+        const std::string p = pc::lowerAscii(t.path); std::istringstream all(t.to); int n = 0;
+        for (std::string r; all >> r; ++n) if (const unsigned long long h = pc::windowOf(r).window; userWindow(h) || !settled(h)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+        if (!n || (p.rfind("package:microsoft.", 0) != 0 && p.find("\\windows\\") == std::string::npos)) return "시험이 켠 앱인지 알 수 없어서 끝내지 않았어.";
+    }
     if (a == pc::Action::AppDo && t.window && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
     if (a == pc::Action::WindowPair && (userWindow(t.window) || userWindow(pc::windowOf(t.to).window))) return "시험이 연 창이 아니라서 옮기지 않았어.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 건드리지 않았어.";

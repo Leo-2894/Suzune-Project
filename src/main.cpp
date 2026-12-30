@@ -2008,7 +2008,7 @@ static int run(int argc, char** argv) {
         if (trialUsers) in->allowed = [trialUsers](const inapp::Window& w) { return trialUsers->mine(w.handle) || !trialUsers->settled(w.handle) ? std::string("시험이 연 창이 아니라서 건드리지 않았어.") : std::string(); };
         pcBase = in;
     }
-    std::shared_ptr<pc::Executor> doer = alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
+    std::shared_ptr<pc::Executor> doer = std::make_shared<PowerExecutor>(alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider), *cmd);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) {
         auto g = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });
         g->settled = [trialUsers](unsigned long long h) { return trialUsers->settled(h); }; g->opening = [trialUsers, trialNoWeb](const std::wstring& t) { if (trialNoWeb && trial::Users::web(t)) return std::string("브라우저를 쓰지 않는 시험이야."); trialUsers->expect(t); return std::string(); };
@@ -2021,12 +2021,15 @@ static int run(int argc, char** argv) {
         if (mock) {
             std::error_code ec; fs::create_directories(root / "wait-downloads", ec);
             w->downloads = (root / "wait-downloads").u8string();
+            w->lock = [] { std::printf("화면 잠그기(가짜): 실제로는 하지 않았어\n"); std::fflush(stdout); return true; };
             w->power = [](bool off) { std::printf("PC %s(가짜): 실제로는 하지 않았어\n", off ? "끄기" : "절전"); std::fflush(stdout); return true; };
         } else {
             w->downloads = waitwin::downloads();
             w->power = waitwin::power;
+            w->lock = waitwin::lock;
             if (trialTrace) {
                 w->downloads = (fs::u8path(trialDir) / L"다운로드").u8string();
+                w->lock = [trialTrace] { trialTrace->add("power.lock", {}, {}, 0, false); return true; };
                 w->power = [trialTrace](bool off) { trialTrace->add(off ? "power.off" : "power.sleep", {}, {}, 0, false); return true; };  // 마지막 한 걸음만 가짜다
             }
         }

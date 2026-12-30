@@ -132,7 +132,7 @@ add_test(NAME bundle_live_tests COMMAND bundle_live_tests)
 add_executable(wait_tests tests/wait_tests.cpp)  # 기다렸다가 이어서 하기(Issue #142 §4-1). 흉내 낸 폴더·프로세스·배터리·시계만 쓴다
 add_test(NAME wait_tests COMMAND wait_tests)
 add_executable(wait_live_tests tests/wait_live_tests.cpp)  # 기다리기의 실제 값 읽기: 임시 폴더의 실제 파일과 창 없는 프로세스(ping). 창·소리 없음
-target_link_libraries(wait_live_tests PRIVATE shell32 ole32)
+target_link_libraries(wait_live_tests PRIVATE shell32 ole32 user32 wtsapi32)
 add_test(NAME wait_live_tests COMMAND wait_live_tests)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
