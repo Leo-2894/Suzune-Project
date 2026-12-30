@@ -169,11 +169,36 @@ target_link_libraries(appctl_tests PRIVATE shell32 ole32 advapi32 normaliz)
 add_test(NAME appctl_tests COMMAND appctl_tests)
 set_tests_properties(appctl_tests PROPERTIES TIMEOUT 60)
 # 열기·찾기·파일 정리와 사용자 폴더 경계(Issue #131 ③). 임시 폴더를 허용 폴더로 넣어 실제 파일로 시험한다(열기는 가짜 함수로 기록만 한다).
+add_executable(append_tests tests/append_tests.cpp)  # 있는 메모 끝에 더하기(Issue #175). 임시 폴더만 쓴다
+target_link_libraries(append_tests PRIVATE shell32 ole32 advapi32 normaliz)
+add_test(NAME append_tests COMMAND append_tests)
+add_executable(ask_tests tests/ask_tests.cpp)  # 분명히 시킨 일은 바로, 그 밖은 묻기(Issue #175 바퀴 1). 가짜 실행기만 쓴다
+target_link_libraries(ask_tests PRIVATE ws2_32 winhttp crypt32 bcrypt user32 gdi32 shell32 ole32 advapi32 normaliz)
+add_test(NAME ask_tests COMMAND ask_tests)
+add_executable(talk_tests tests/talk_tests.cpp)  # 나눈 이야기를 파일로(Issue #175). 가짜 모델과 임시 폴더만 쓴다
+target_link_libraries(talk_tests PRIVATE ws2_32 winhttp crypt32 bcrypt user32 gdi32 shell32 ole32 advapi32 normaliz)
+add_test(NAME talk_tests COMMAND talk_tests)
+add_executable(write_tests tests/write_tests.cpp)  # 글을 적어 새 파일로 저장하기(Issue #175). 임시 폴더만 쓴다
+target_link_libraries(write_tests PRIVATE shell32 ole32 advapi32 normaliz)
+add_test(NAME write_tests COMMAND write_tests)
 add_executable(files_tests tests/files_tests.cpp)
 target_link_libraries(files_tests PRIVATE shell32 ole32 advapi32 normaliz)
 add_test(NAME files_tests COMMAND files_tests)
 set_tests_properties(files_tests PROPERTIES TIMEOUT 60)
+add_executable(point_tests tests/point_tests.cpp)  # "방금 그 창", "그거"(Issue #175). 가짜 창과 파일만 쓴다
+target_link_libraries(point_tests PRIVATE ole32 shell32 user32 advapi32 normaliz)
+add_test(NAME point_tests COMMAND point_tests)
+add_executable(pair_tests tests/pair_tests.cpp)  # 창 둘을 나란히 놓기(Issue #175). 가짜 창만 쓴다
+target_link_libraries(pair_tests PRIVATE ole32 shell32 user32 advapi32 normaliz)
+add_test(NAME pair_tests COMMAND pair_tests)
+add_executable(zip_tests tests/zip_tests.cpp)  # 압축하기와 풀기(Issue #175). 임시 폴더의 지어낸 파일만 쓴다
+target_link_libraries(zip_tests PRIVATE shell32 ole32 advapi32 normaliz)
+add_test(NAME zip_tests COMMAND zip_tests)
+set_tests_properties(zip_tests PROPERTIES TIMEOUT 120)
 # 실제 클립보드 읽기(Issue #131 ④ §5). 클립보드를 덮어써서 window 라벨로 CI 에서만 돈다(사용자 PC 에서는 ctest -LE window 로 빠진다).
+add_executable(clipset_tests tests/clipset_tests.cpp)  # 글을 클립보드에 넣기(Issue #175). 가짜 클립보드만 쓴다
+target_link_libraries(clipset_tests PRIVATE ws2_32 winhttp crypt32 bcrypt user32 gdi32 shell32 ole32 advapi32 normaliz)
+add_test(NAME clipset_tests COMMAND clipset_tests)
 add_executable(clip_live_tests tests/clip_live_tests.cpp)
 add_test(NAME clip_live_tests COMMAND clip_live_tests)
 set_tests_properties(clip_live_tests PROPERTIES TIMEOUT 60)
@@ -264,10 +289,19 @@ add_executable(chatgpt_tests tests/chatgpt_tests.cpp)
 target_compile_definitions(chatgpt_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" PROMPTS_DIR="${CMAKE_SOURCE_DIR}/prompts" EVAL_CHECKLIST="${CMAKE_SOURCE_DIR}/tools/persona-gen-eval/checklist.json")
 add_test(NAME chatgpt_tests COMMAND chatgpt_tests)
 set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
+# 비서 실전 시험(Issue #175). live_trial 은 개발용 도구라 설치본에 넣지 않는다(쓰는 법: tools/live-trial/README.md). CI 는 짓기만 하고 돌리지 않는다.
+set(TRIAL_LIBS ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz wtsapi32 gdi32 version)
+add_executable(live_trial tools/live-trial/main.cpp src/smtc.cpp)
+target_link_libraries(live_trial PRIVATE ${TRIAL_LIBS})
+add_executable(trial_tests tests/trial_tests.cpp src/smtc.cpp)
+target_link_libraries(trial_tests PRIVATE ${TRIAL_LIBS})
+add_test(NAME trial_tests COMMAND trial_tests)
+add_test(NAME trial_live_tests COMMAND trial_tests --live)
+set_tests_properties(trial_tests trial_live_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(flash_live_tests watchwin_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(trial_live_tests flash_live_tests watchwin_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test ask_tests clipset_tests talk_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests point_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

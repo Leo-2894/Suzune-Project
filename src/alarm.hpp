@@ -7,6 +7,7 @@
 //   wake 는 깨우는 부탁, check 는 했는지 물어 달라는 부탁(매일 할 일, Issue #139 §4-3)이라는 표시다. 모델이 아니라 앱이 사용자 글을 보고 붙인다(fixWords).
 #include <algorithm>
 #include <cstdio>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@ namespace alarms {
 
 constexpr long long kDay = 86400;
 constexpr int kMaxPlusMinutes = 366 * 1440, kMinPlusSeconds = 10;
+constexpr size_t kMaxPointBytes = 2000;  // 지울 알림을 가리킨 말에서 시각을 찾아보는 길이
 constexpr unsigned kDaily = 127, kWeekdays = 31;  // 반복 요일 비트: 월=1, 화=2, … 일=64
 
 inline std::string trim(const std::string& s) {
@@ -184,6 +186,9 @@ inline long long lastBefore(long long due, unsigned repeat, long long now) {
     for (int d = 0; d <= 7; ++d) if (repeat & 1u << weekdayOf(today - d) && (today - d) * kDay + sec <= now) return (today - d) * kDay + sec >= due ? (today - d) * kDay + sec : 0;
     return 0;
 }
+
+// 날을 말하지 않았거나 "오늘"이라고 했는데, 오늘 그 시각이 지나 다음 날로 넘어갔는가
+inline bool rolled(const When& w, long long due, long long now) { return !w.plus && !w.repeat && w.weekday < 0 && !w.month && w.ahead <= 0 && due / kDay > now / kDay; }
 
 // ---- 보이는 글 ----
 inline std::string timeText(long long due) {  // "오후 3:00"
@@ -479,9 +484,34 @@ inline std::string fixWords(const std::string& words, const std::string& input) 
     if (w.ok) s.when = whenText(w);
     return joinSpec(s);
 }
-inline bool said(const std::string& words, const std::string& input) { const Spec s = splitSpec(words); const std::string in = flat(input); return whenSaid(parseWhen(s.when), in) && textSaid(s.text, in); }
+// 무엇을 하는지 말하지 않고 시간만 재 달라고 했으면("3분만 재 줘") 모델이 붙인 "타이머", "시간 끝" 같은 말은 새로 지어낸 것이 아니다
+inline bool onlyTimer(const std::string& text, const std::string& in) {
+    if (!hasAny(in, {"타이머", "재줘", "재줄", "재주", "재봐", "재놔", "재어", "세어"})) return false;
+    static const std::regex plain("^(?:타이머|시간|알림|알람|[0-9]+(?:분|초|시간)|끝(?:났어|남)?|종료|완료|다됐어|됐어|됨|지났어|경과|이|가|\\.|!)+$"); return std::regex_search(flat(text).substr(0, 200), plain);
+}
+inline bool said(const std::string& words, const std::string& input) { const Spec s = splitSpec(words); const std::string in = flat(input); return whenSaid(parseWhen(s.when), in) && (textSaid(s.text, in) || onlyTimer(s.text, in)); }
 
 // ---- 말로 지우기: 사용자가 말한 알림인가 ----
+// 글 속의 시각을 목록에 보이는 꼴로 바꾼다: "15:06", "오후 3시 6분", "pm 3:06" → "오후 3:06". 오전·오후를 모르면 "3:06"만 적는다
+inline std::string clockWords(const std::string& text) {
+    static const std::regex at("(?:(오전|오후|아침|새벽|저녁|낮|밤|[aApP][mM]) *)?(?:([0-9]{1,2}):([0-9]{2})(?![0-9])|(?:([0-9]{1,2})|(열두|열한|다섯|여섯|일곱|여덟|아홉|한|두|세|네|열)) *시(?!간)(?: *([0-9]{1,2}) *분| *(반)(?=$|[ .,!?]|에)| *((?:일|이|삼|사|오|육|칠|팔|구|십)+) *분)?)(?:에|짜리)?");
+    std::string out, rest = text.substr(0, kMaxPointBytes); std::smatch m;
+    while (std::regex_search(rest, m, at)) {
+        const std::string before = m.prefix().str(), half = m[1].str(); int h = -1, mi = 0;
+        if (m[2].matched) { h = smallNumber(m[2].str()); mi = smallNumber(m[3].str()); }
+        else if (m[4].matched) h = smallNumber(m[4].str());
+        else for (int n = 1; n <= 12; ++n) if (m[5].str() == nativeHour(n)) h = n;
+        if (m[6].matched) mi = smallNumber(m[6].str());
+        else if (m[7].matched) mi = 30;
+        else if (m[8].matched) { mi = 60; for (int n = 1; n < 60; ++n) if (m[8].str() == sinoNumber(n)) mi = n; }
+        const bool loose = before.empty() || before.back() == ' ' || !half.empty() || (!m[5].matched && !(before.back() >= '0' && before.back() <= '9'));  // 다른 낱말이나 수의 끝이 아니다
+        if (h < 0 || h > 23 || mi > 59 || !loose) { out += before + m.str(); rest = m.suffix(); continue; }
+        const std::vector<int> v = h == 0 ? std::vector<int>{1} : h > 12 ? std::vector<int>{2} : half.size() == 2 ? std::vector<int>{half[0] == 'p' || half[0] == 'P' ? 2 : 1} : halvesAt(half, half.size(), h);
+        const std::string clock = timeText((h % 12 + (!v.empty() && v[0] == 2 ? 12 : 0)) * 3600LL + mi * 60);
+        out += before + " " + (v.empty() ? clock.substr(clock.find(' ') + 1) : clock) + " "; rest = m.suffix();
+    }
+    return out + rest + (text.size() > kMaxPointBytes ? text.substr(kMaxPointBytes) : std::string());
+}
 // 빈칸·쉼표로 나눈 낱말. "알림·알람"은 조사까지 떼어 버린다("회의알림을" → "회의")
 inline std::vector<std::string> alarmWords(const std::string& s) {
     std::string t;
@@ -527,14 +557,31 @@ inline std::vector<std::string> namedWords(const std::string& input, bool& asked
 }
 // 찾은 알림 하나(label: 보이는 때와 알릴 말)를 묻지 않고 지워도 되는가. 지우라는 말이 있어야 하고, 가리키는 말이 없으면 된다.
 // 가리켰으면 모델도 대상을 적었고(words), 사용자가 쓴 낱말이 모두 그 알림에 낱말 그대로 있어야 한다.
-// shortcut: 때를 셈하거나("내일", "3시") 말끝을 맞춰 보지 않아("물 마시라는" ↔ "물 마시기") 그런 말은 묻는다. 자주 묻게 되면 때 비교를 더한다
-inline bool pointsAt(const std::string& label, const std::string& words, const std::string& input) {
+// shortcut: 날짜를 셈하거나("내일") 말끝을 맞춰 보지 않아("물 마시라는" ↔ "물 마시기") 그런 말은 묻는다. 자주 묻게 되면 때 비교를 더한다
+inline bool pointsAtWords(const std::string& label, const std::string& words, const std::string& input) {
     bool asked = false;
     const std::vector<std::string> said = namedWords(input, asked), have = alarmWords(label);
     if (!asked) return false;
     if (said.empty()) return true;
     if (alarmWords(words).empty()) return false;
     return std::all_of(said.begin(), said.end(), [&](const std::string& w) { return w != "다음" && std::find(have.begin(), have.end(), w) != have.end(); });  // "다음"은 반복 알림의 때에 붙는 안내 말이다
+}
+
+inline bool pointsAt(const std::string& label, const std::string& words, const std::string& input) { return pointsAtWords(label, words, input) || pointsAtWords(label, words, clockWords(input)); }  // 적은 그대로, 아니면 시각의 꼴을 맞춰서
+// 모델이 적은 지울 대상의 낱말이 모두 사용자의 말에 있는가. 시각은 꼴을 맞춰 본다("15:06" ↔ "오후 3시 6분"). 시각이 없는 대상은 보지 않는다
+inline bool clockSaid(const std::string& words, const std::string& input) {
+    const std::vector<std::string> v = alarmWords(clockWords(words)), in = alarmWords(clockWords(input));
+    return std::any_of(v.begin(), v.end(), [](const std::string& w) { return w.find(':') != std::string::npos; }) && std::all_of(v.begin(), v.end(), [&](const std::string& w) { return std::find(in.begin(), in.end(), w) != in.end(); });
+}
+
+// 지울 알림을 찾는 말의 낱말 하나가 이 알림의 날을 가리키는가: 오늘·내일·d+N, 12/21, 2026-12-21, 월요일, 매일·평일
+inline bool dayWord(const std::string& word, long long due, unsigned repeat, long long now) {
+    const When w = parseWhen(word + " 1:00"); const Date d = dateOf(due / kDay);
+    if (!w.ok || w.half || w.wake || w.check) return false;
+    if (w.repeat) return w.repeat == repeat;
+    if (w.weekday >= 0) return repeat ? (repeat & 1u << w.weekday) != 0 : weekdayOf(due / kDay) == w.weekday;
+    if (w.month) return w.month == d.m && w.day == d.d && (!w.year || w.year == d.y);
+    return w.ahead >= 0 && due / kDay == now / kDay + w.ahead;
 }
 
 // ---- 모델에게 주는 때 형식(대화 지시와 `.` 결정 지시가 함께 쓴다) ----

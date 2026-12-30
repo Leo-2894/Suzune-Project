@@ -257,10 +257,11 @@ inline Plan parsePlan(const std::string& text) {
         if (action == "alert.list" || action == "alert.front") { p.steps.push_back({action, ""}); continue; }  // 알림 온 앱(#159). 대상은 앱이 채운다
         if (a == pc::Action::Unknown) return fail("the action is not in the list");
         if (words.empty() && !pc::actionRow(a).targetless) return fail("`" + action + "` needs a target");
-        if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
+        if ((a == pc::Action::VolumeSet || a == pc::Action::BrightnessSet) && (a != pc::Action::VolumeSet || soundsay::shown(pc::appWords(a, words).value).empty()) && !percent(a == pc::Action::VolumeSet ? pc::appWords(a, words).value : words)) return fail("`" + action + "` needs a number 0-100");
         if (a == pc::Action::RemindAdd && !alarms::parseWhen(alarms::splitSpec(words).when).ok) return fail("`" + action + "` has a wrong `when`");
+        if (a == pc::Action::WindowPair && std::count(words.begin(), words.end(), '>') != 1) return fail("`" + action + "` needs `left window > right window`");
         // 앞 단계 결과 `@N`(#131 §2): 대상 안에 하나만, N 은 이 줄보다 앞 단계여야 한다
-        if (const size_t at = words.find('@'); at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
+        if (const size_t at = words.find('@'); at != std::string::npos && (pc::actionRow(a).body == pc::Body::None || at < pc::bodyAt(a, words)) && at + 1 < words.size() && words[at + 1] >= '0' && words[at + 1] <= '9') {
             const int n = words[at + 1] - '0';
             if (n < 1 || n > static_cast<int>(p.steps.size()) || words.find('@', at + 1) != std::string::npos) return fail("`@N` must be one earlier line");
         }
@@ -291,7 +292,7 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
     for (const pc::ActionRow& r : pc::actionTable()) {
         if (r.action == pc::Action::Unknown) continue;
         s += std::string("- ") + r.code + " : " + r.name;
-        if (r.action == pc::Action::VolumeSet) s += " (target: number 0-100, or `app > original name > number` for one app, e.g. `디스코드 > Discord > 40`)";
+        if (r.action == pc::Action::VolumeSet) s += " (target: number 0-100, or `app > original name > number` for one app, e.g. `디스코드 > Discord > 40`. Instead of a number, `half` = half of the current volume, `back` = the volume before this app last changed it)";
         else if (r.action == pc::Action::BrightnessSet) s += " (target: number 0-100)";
         else if (r.action == pc::Action::VolumeUp || r.action == pc::Action::VolumeDown) s += " (target: `app > original name` for one app, or empty for the whole PC; add `> number` only if the user said by how much)";
         else if (r.action == pc::Action::Mute || r.action == pc::Action::Unmute) s += " (target: `app > original name` for one app, or empty for the whole PC)";
@@ -301,6 +302,13 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::SettingsOpen) s += " (target: exactly one of " + pc::settingList() + ". Any other settings page cannot be opened. Plain `설정` is `launch|설정 > Settings`)";
         else if (r.action == pc::Action::SteamPlay) s += " (target: `game name as the user wrote it > original name`. Only when the user said 스팀 or calls it a Steam game. Opening Steam itself is `launch|스팀 > Steam`)";
         else if (r.action == pc::Action::FileCopy || r.action == pc::Action::FileMove) s += " (target: `file > destination folder`)";
+        else if (r.action == pc::Action::FileWrite) s += " (target: `folder > file name > text`. Saves the text as a new .txt file. Leave folder and file name empty if the user did not say them, like ` > > text`. Typing into an open app window is not this action. Copy the text as the user dictated it, and use `\\n` for a line break. To save the conversation so far use only `[대화]` as the text, and to save the assistant's last answer use only `[마지막 답]`; the app fills them in. To look something up and save it, use `search` first, then this action with `[마지막 답]`)";
+        else if (r.action == pc::Action::FileAppend) s += " (target: `file name > text`. Adds the text to the end of an existing .txt or .md file. Copy the text as the user dictated it)";
+        else if (r.action == pc::Action::ClipSet) s += " (target: the text to put on the clipboard, exactly as the user dictated it. For the assistant's last answer use only `[마지막 답]`, for the conversation so far only `[대화]`; the app fills them in)";
+        else if (r.action == pc::Action::FileZip) s += " (target: `file or folder`, or `file or folder > destination folder or new name` only if the user said it. Makes one .zip)";
+        else if (r.action == pc::Action::FileUnzip) s += " (target: `zip file`, or `zip file > destination folder` only if the user said it)";
+        else if (r.action == pc::Action::WindowList) s += " (no target) tells which apps have a window open now. The app writes the names itself";
+        else if (r.action == pc::Action::WindowPair) s += " (target: `left window > right window`, both names as the user wrote them, in the order the user said them. Puts two open windows side by side, half the screen each. It does not open apps: if the user also asks to open them, write `launch` lines first and still use the names here, not `@N`)";
         else if (r.action == pc::Action::Launch) s += " (target: always `the app name as the user wrote it > the app's original name`, e.g. `피씨 매니저 > PC Manager`; only the user's name if you do not know the original name)";
         else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";
         else if (r.action == pc::Action::FileMkdir) s += " (target: `parent folder > new folder name`)";

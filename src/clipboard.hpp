@@ -1,5 +1,5 @@
 #pragma once
-// 클립보드 요약·번역의 읽기(Issue #131 §5). 글만 읽고, 비었거나 글이 아니면 "클립보드에 글이 없어",
+// 클립보드 요약·번역의 읽기(Issue #131 §5)와 글 넣기(#175). 글만 읽고, 비었거나 글이 아니면 "클립보드에 글이 없어",
 // 암호 관리자 등이 "기록 제외"로 표시한 내용(ExcludeClipboardContentFromMonitorProcessing·CanIncludeInClipboardHistory=0)은 읽지 않는다.
 // 6000바이트를 넘으면 앞부분만 쓴다. 숫자 가리기와 요청에 넣는 일은 commands.hpp(materialReply)가 한다. 읽은 글은 작업 기록에 남지 않는다(pc::Done::material).
 #ifndef NOMINMAX
@@ -49,25 +49,50 @@ inline Read readNow() {
     return r;
 }
 
+// 글을 넣는다. 넣을 자리를 먼저 마련하고 나서 비운다(마련하지 못하면 있던 것을 그대로 둔다)
+inline bool writeNow(const std::string& text) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    HGLOBAL g = n > 0 ? GlobalAlloc(GMEM_MOVEABLE, (static_cast<size_t>(n) + 1) * sizeof(wchar_t)) : nullptr;
+    wchar_t* w = g ? static_cast<wchar_t*>(GlobalLock(g)) : nullptr;
+    if (w) { MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), w, n); w[n] = 0; GlobalUnlock(g); }
+    bool open = false;
+    for (int i = 0; w && i < 10 && !(open = OpenClipboard(nullptr) != 0); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const bool ok = open && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, g);
+    if (open) CloseClipboard();
+    if (!ok && g) GlobalFree(g);
+    return ok;
+}
+
 // 클립보드 동작은 이 실행기가, 나머지는 base 가 한다. read 는 시험에서 가짜로 바꾼다.
 struct Executor : pc::Executor {
     explicit Executor(std::shared_ptr<pc::Executor> b, std::function<Read()> r = readNow) : base(b ? std::move(b) : std::make_shared<pc::Executor>()), read(std::move(r)) {}
     std::shared_ptr<pc::Executor> base;
     std::function<Read()> read;
+    std::function<bool(const std::string&)> write = writeNow;
 
-    bool supports(pc::Action a) const override { return pc::clipAction(a) || base->supports(a); }
+    bool supports(pc::Action a) const override { return pc::clipAction(a) || a == pc::Action::ClipSet || base->supports(a); }
     static pc::Failure refused(State s, std::string& why) {
         why = s == State::Excluded ? "기록 제외로 표시된 클립보드 내용(암호 관리자 등)이라 읽지 않았어."
             : s == State::Busy ? "다른 앱이 클립보드를 쓰고 있어서 읽지 못했어. 잠시 뒤 다시 해 줘." : "클립보드에 글이 없어.";
         return s == State::Excluded ? pc::Failure::NoPermission : s == State::Busy ? pc::Failure::ExecFailed : pc::Failure::NoTarget;
     }
     pc::Found find(pc::Action a, const std::string& w) override {
+        if (a == pc::Action::ClipSet) {
+            const std::string text = pc::writtenOf(a, w).text; if (text.empty()) return {pc::Failure::NoTarget, "넣을 글이 없어.", {}};
+            pc::Target t{"클립보드", "clipboard", "", 0, 0}; t.title = text; return {pc::Failure::None, pc::shownBody("넣을 글", text), {t}};
+        }
         if (!pc::clipAction(a)) return base->find(a, w);
         const State s = read().state;  // 글은 여기서 버린다. 실행할 때 다시 읽는다
         if (s != State::Text) { pc::Found f; f.fail = refused(s, f.why); return f; }
         return {pc::Failure::None, "", {pc::Target{"복사해 둔 글", "clipboard", "", 0, 0}}};
     }
     pc::Done run(pc::Action a, const pc::Target& t) override {
+        if (a == pc::Action::ClipSet) {  // 넣은 뒤 다시 읽어 같은지만 본다
+            std::string s; for (const char c : t.title) { if (c == '\r') continue; if (c == '\n') s += '\r'; s += c; }
+            if (!write(s)) return {pc::Failure::ExecFailed, "다른 앱이 클립보드를 쓰고 있어서 넣지 못했어. 잠시 뒤 다시 해 줘."};
+            if (read().text != s) return {pc::Failure::VerifyFailed, "넣은 글이 클립보드에 있는지 확인하지 못했어."};
+            return {pc::Failure::None, "넣은 글: " + pc::briefBody(t.title)};
+        }
         if (!pc::clipAction(a)) return base->run(a, t);
         Read r = read();
         if (r.state != State::Text) { pc::Done d; d.fail = refused(r.state, d.detail); return d; }

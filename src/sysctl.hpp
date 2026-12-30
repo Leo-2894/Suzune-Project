@@ -67,6 +67,8 @@ inline std::string songLines(const std::string& track) {
 }
 
 struct SysExecutor : pc::Executor {
+    struct Left { int volume = -1, muted = -1, wasVolume = -1, wasMuted = -1; };  // 앱이 마지막으로 바꾼 뒤의 소리와 그 전의 소리. 메모리에만 둔다
+    Left left_; std::mutex leftMu_;
     SysExecutor(std::shared_ptr<pc::Executor> b, std::shared_ptr<Devices> d) : base(b ? std::move(b) : std::make_shared<pc::Executor>()), dev(d ? std::move(d) : std::make_shared<Devices>()) {}
     std::shared_ptr<pc::Executor> base;
     std::shared_ptr<Devices> dev;
@@ -82,32 +84,43 @@ struct SysExecutor : pc::Executor {
         const int v = percentOf(w);
         if (sound(a) && dev->volume() < 0) return {Failure::NoTarget, "소리 출력 장치가 없어.", {}};
         if (light(a) && dev->brightness() < 0) return {Failure::Unsupported, "이 화면은 밝기를 바꿀 수 없어.", {}};
-        if ((setter || (step && !pc::squash(w).empty())) && v < 0) return {Failure::NoTarget, "값(0~100)을 알아듣지 못했어.", {}};
+        const std::string turn = a == pc::Action::VolumeSet ? soundsay::shown(w) : std::string();  // "지금의 절반", "바꾸기 전으로"
+        if (turn.empty() && (setter || (step && !pc::squash(w).empty())) && v < 0) return {Failure::NoTarget, "값(0~100)을 알아듣지 못했어.", {}};
         if (mediaAct(a) && !dev->media().session) return {Failure::NoTarget, "재생 중인 앱이 없어.", {}};
         if (a == pc::Action::SysBattery && !dev->battery().present) return {Failure::NoTarget, "배터리가 없는 PC야.", {}};
         if (a == pc::Action::SysDisk && dev->drives().empty()) return {Failure::NoTarget, "남은 공간을 읽을 드라이브가 없어.", {}};
         const char* label = sound(a) ? "기본 출력 장치" : light(a) ? "내장 화면" : mediaAct(a) ? "지금 재생 중인 앱" : "이 PC";
-        return {Failure::None, "", {pc::Target{label, (setter || step) && v >= 0 ? std::to_string(v) : "", "", 0, 0}}};
+        return {Failure::None, "", {pc::Target{label + turn, !turn.empty() ? w : (setter || step) && v >= 0 ? std::to_string(v) : "", "", 0, 0}}};
     }
 
     pc::Done run(pc::Action a, const pc::Target& t) override {
         using pc::Action; using pc::Failure;
         if (!mine(a)) return base->run(a, t);
-        const int v = t.path.empty() ? -1 : percentOf(t.path);
+        int v = t.path.empty() ? -1 : percentOf(t.path);
         if (sound(a)) {
+            const int before = dev->volume(), quiet = dev->muted();
+            if (t.path == soundsay::kHalf) v = before / 2;
+            if (t.path == soundsay::kBack) {
+                Left l; { std::lock_guard<std::mutex> lk(leftMu_); l = left_; }
+                if (l.volume < 0) return {Failure::NoTarget, soundsay::kNoBack};
+                if (std::abs(before - l.volume) > 1 || quiet != l.muted) return {Failure::NoTarget, soundsay::kMoved};  // 사용자가 그사이 바꿨으면 그대로 둔다
+                if (l.wasMuted != l.muted) return run(l.wasMuted == 1 ? Action::Mute : Action::Unmute, {});
+                v = l.wasVolume;
+            }
+            const auto remember = [&] { std::lock_guard<std::mutex> lk(leftMu_); left_ = {dev->volume(), dev->muted(), before, quiet}; };
             if (a == Action::Mute || a == Action::Unmute) {
                 const bool on = a == Action::Mute;
                 if (!dev->setMuted(on)) return {Failure::ExecFailed, "음소거를 바꾸지 못했어."};
                 if (!settle([&] { return dev->muted() == (on ? 1 : 0); }, settleMs)) return {Failure::VerifyFailed, "음소거를 바꾸라고 했지만 다시 읽어 보니 그대로야."};
-                return {Failure::None, on ? "소리를 껐어." : "소리를 다시 켰어."};
+                remember(); return {Failure::None, on ? "소리를 껐어." : "소리를 다시 켰어."};
             }
-            const int now = dev->volume();
+            const int now = before;
             const int want = a == Action::VolumeSet ? v : clamp100(now + (a == Action::VolumeUp ? 1 : -1) * (v < 0 ? 10 : v));
             if (!dev->setVolume(want)) return {Failure::ExecFailed, "볼륨을 바꾸지 못했어."};
             int got = -1;
             if (!settle([&] { got = dev->volume(); return got >= want - 1 && got <= want + 1; }, settleMs))
                 return {Failure::VerifyFailed, "볼륨을 " + std::to_string(want) + "(으)로 바꾸라고 했지만 다시 읽어 보니 " + std::to_string(got) + "이야."};
-            const bool off = dev->muted() == 1;  // 음소거는 저절로 풀지 않고 알리기만 한다(#131 결정 7734443826 §7)
+            remember(); const bool off = dev->muted() == 1;  // 음소거는 저절로 풀지 않고 알리기만 한다(#131 결정 7734443826 §7)
             return pc::told("볼륨 " + std::to_string(now) + " → " + std::to_string(got) + (off ? " (음소거 중)" : ""), changed("볼륨", a == Action::VolumeSet, now, got) + (off ? " 아직 음소거라 소리는 안 나." : ""));
         }
         if (light(a)) {

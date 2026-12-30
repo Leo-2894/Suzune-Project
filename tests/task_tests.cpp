@@ -451,6 +451,9 @@ int main() {
         // #155 §3-1: 앞의 다른 일을 하지 말라고 한 문장은 뒤의 부탁을 부정하지 않는다. 같은 일이나 같은 대상, 뒤에 붙인 거절은 그대로 부정이다
         for (const char* s : {"그건 하지 마. 크롬 열어 줘", "그건 하지 마 크롬 열어 줘", "그건 하지 마, 크롬 열어 줘", "아니 됐어. 크롬 열어 줘"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::User);
         for (const char* s : {"크롬 열지 마. 크롬 말이야, 그거 열어", "크롬 열어 줘. 아니다 열지 마", "크롬 열어 줘. 하지 마", "그건 하지 마. 크롬 무거워"}) CHECK(originOf(Action::Launch, "크롬", s) == Origin::Model);
+        // 어느 브라우저로 열지 돌려 말한 꼴(#175). 옆은 시키지 않은 말이다
+        for (const char* in : {"크롬 켜서 네이버 들어가 줘", "크롬 이용해서 네이버 열어 줘", "크롬 열고 네이버 띄워"}) CHECK(originOf(Action::OpenUrl, "크롬 > https://www.naver.com/", in) == Origin::User);
+        for (const char* in : {"크롬 켜서 네이버 열어 봤어", "크롬 켜서 네이버 열지 마", "크롬 켜서 네이버 열어?", "동생이 크롬 켜서 네이버 열어 달래", "크롬 켜서 네이버 메일 써 줘"}) CHECK(originOf(Action::OpenUrl, "크롬 > https://www.naver.com/", in) == Origin::Model);
         CHECK(originOf(Action::OpenUrl, "https://www.naver.com/", "그건 하지 마. 네이버 열어 줘") == Origin::User && originOf(Action::OpenUrl, "https://www.naver.com/", "네이버 열지 마. 그냥 열어 줘") == Origin::Model);
         for (const char* s : {"그건 하지 마. 볼륨 올려 줘", "그건 됐어. 볼륨 좀 크게", "비 오니까 창문 열지 마! 볼륨 올려"}) CHECK(originOf(Action::VolumeUp, "", s) == Origin::User);
         {   // R1-2(#155 라운드 1 판정): 하지 말라는 여섯 꼴. 부정이 그 동작에 걸렸을 때만 묻고, 다른 일에 걸렸으면 그대로 한다

@@ -266,10 +266,17 @@ struct Executor : pc::Executor {
         if (a == pc::Action::RemindList) return {Failure::None, "", {pc::Target{"맞춘 알림", "alarms", "", 0, 0}}};
         std::string key = pc::squash(w);  // 지울 알림의 말. "알림"·"전부" 같은 말뿐이면 모두 후보다
         for (const char* k : {"알림", "알람", "모두", "전부", "목록"}) for (size_t p; (p = key.find(k)) != std::string::npos;) key.erase(p, std::char_traits<char>::length(k));
+        const std::vector<std::string> said = alarmWords(clockWords(w));  // 때로 가리켰으면 낱말마다 본다: 시각은 그대로, 날은 셈해서, 나머지는 보이는 글에 있어야 한다
+        const bool timed = std::any_of(said.begin(), said.end(), [](const std::string& s) { return s.find(':') != std::string::npos; });
         pc::Found f;
         for (const Alarm& x : items) {
             const std::string label = whenLabel(x, t) + " · " + textLabel(x), l = pc::squash(label);
-            if (key.empty() || l.find(key) != std::string::npos) f.items.push_back(pc::Target{label, std::to_string(x.id), "", 0, 0});
+            const std::vector<std::string> have = alarmWords(label);
+            const auto points = [&](const std::string& s) {
+                return s == ">" || (s.find(':') != std::string::npos ? std::find(have.begin(), have.end(), s) != have.end() : l.find(s) != std::string::npos || dayWord(s, x.due ? x.due : x.at, x.repeat, t));
+            };
+            const size_t at = l.find(key); const bool whole = at != std::string::npos && !(timed && at && key[0] >= '0' && key[0] <= '9' && l[at - 1] >= '0' && l[at - 1] <= '9');  // "1:06"은 "11:06"이 아니다
+            if (key.empty() || whole || (timed && std::all_of(said.begin(), said.end(), points))) f.items.push_back(pc::Target{label, std::to_string(x.id), "", 0, 0});
         }
         if (f.items.empty()) return {Failure::NoTarget, "그런 알림을 찾지 못했어. `/alarm`으로 목록을 봐 줘.", {}};
         if (f.items.size() > pc::kMaxFoundChoices) f.why = "더 있어(" + std::to_string(f.items.size() - pc::kMaxFoundChoices) + "개). `/alarm`에서 지울 수 있어.";
@@ -301,9 +308,10 @@ struct Executor : pc::Executor {
         if (!due) return {Failure::ExecFailed, "이미 지난 시각이야."};
         if (!book.add(due, when.repeat, text, ja, why, when.check)) return {Failure::ExecFailed, why};
         if (when.check) {
-            const std::string ask = when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 했는지 물어볼게. 다음은 " + dueText(due, at) + "이야." : dueText(due, at) + "에 한 번 물어볼게. 매일 물어볼 거면 \"매일\"을 넣어서 말해 줘.";
+            const std::string ask = (rolled(when, due, at) ? "오늘은 이미 지난 시각이라 내일이야. " : std::string()) + (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 했는지 물어볼게. 다음은 " + dueText(due, at) + "이야." : dueText(due, at) + "에 한 번 물어볼게. 매일 물어볼 거면 \"매일\"을 넣어서 말해 줘.");
             return pc::told(ask, ask);
         }
+        if (rolled(when, due, at)) { const std::string next = "오늘은 이미 지난 시각이라 내일 알려줄게. " + dueText(due, at) + "이야."; return pc::told(next, next); }
         const std::string said = (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 알려줄게. 다음은 " + dueText(due, at) + "이야." : when.plus % 60 ? secondsText(when.plus, due) + "에 알려줄게." : dueText(due, at) + "에 알려줄게.");
         return pc::told(said, said);
     }

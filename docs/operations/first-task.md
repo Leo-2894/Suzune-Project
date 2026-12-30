@@ -18,7 +18,7 @@
 - 기능이 헤더 단위로 나뉘어 있다: 대화 엔진과 공급자(`ollama.hpp`, `provider.hpp`), 페르소나(`persona.hpp`), 일본어 더빙(`kokoro.hpp`, Python 작업 프로세스를 자식으로 띄움), 오버레이(`overlay.hpp`), PC 조작(`pc.hpp`, `actions.hpp`), 화면(`screen.hpp`), 저장(`storage.hpp`). 화면은 `web/` 폴더의 HTML·JS(2D·3D 아바타 포함)를 실행 파일이 띄우는 방식이다.
 - 테스트는 `tests/`의 C++ 실행 파일(`agent_tests`, `local_tests`, `pc_tests` 등)과 Python QA 도구다.
 - 기존 구현에 Ollama Cloud 공급자가 준비돼 있지만 모의 서버로만 검증했고 실제 연결은 하지 않았다(`Suzune-Cloud-Handoff-2026-10-13/ollama_cloud.md`, 2026-10-14 기록). 직접 API의 모델 식별자는 `gpt-oss:120b`라고 적혀 있다. 이 저장소에서 다시 확인해야 한다.
-- 이 PC에는 Visual Studio 18 Community의 MSVC와 내장 CMake가 있다. `cmake`와 `ninja`는 PATH에 없다. Node.js와 Python은 PATH에 있다.
+- 이 PC에는 Visual Studio Build Tools 18의 MSVC와 내장 CMake가 있다(`C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools`). `cmake`와 `ninja`는 PATH에 없다. Node.js와 Python은 PATH에 있다.
 - 기획 기록(기초 명세 v0.1)은 기존 구현을 그대로 유지하는 것을 전제로 하지 않고 대폭 재설계를 허용한다.
 
 추천안은 다음과 같다. 사용자가 정한다.

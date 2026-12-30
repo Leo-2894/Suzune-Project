@@ -110,7 +110,7 @@ inline std::string nowStamp(bool forFile = false) {
 constexpr size_t kMaxDebugTurns = 100;
 
 struct VoiceNote { bool on = false; long long recordMs = -1, transcribeMs = -1; };  // 음성 입력(Issue #126): 소리·받아쓴 글이 아니라 표시와 시간만
-struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; std::string notice = {}; long long shownMs = -1, soundMs = -1; };  // 시간은 이 답의 더빙(ms, 숫자만). notice 는 작업 결과 안내 줄(say::redacted 로 가린 것)
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; std::string notice = {}; long long shownMs = -1, soundMs = -1; bool app = false; size_t heard = 0; long long from = 0, to = 0; };  // app: 앱이 쓴 답, heard: 몇 번째로 오간 말인가, from~to: 이 턴이 낸 작업 번호(from 은 빼고). 시간은 이 답의 더빙(ms, 숫자만). notice 는 작업 결과 안내 줄(say::redacted 로 가린 것)
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
@@ -135,11 +135,66 @@ struct PlanRun {
 };
 
 struct CommandContext {
-    CommandContext() { tasks.blocked = [this](const std::string& url) { return places::refusal(files::normalUrl(url), placePc ? placePc->inner : std::function<bool(const std::string&)>()); }; tasks.unfit = places::unfit; tasks.site = [](const std::string& n) { return places::siteNamed(n).has_value(); }; }  // 주소를 여는 모든 길의 안전 판정(#144 §5): 주소를 보는 것과 부탁의 말을 보는 것
+    CommandContext() { tasks.blocked = [this](const std::string& url) { return places::refusal(files::normalUrl(url), placePc ? placePc->inner : std::function<bool(const std::string&)>()); }; tasks.talk = [this](bool last, const pc::Written& at, const std::string& input) { return talk(last, at, input); }; tasks.unfit = places::unfit; tasks.site = [](const std::string& n) { return places::siteNamed(n).has_value(); }; }  // 주소를 여는 모든 길의 안전 판정(#144 §5): 주소를 보는 것과 부탁의 말을 보는 것
     AppInfo info;
     std::mutex mu;
     std::vector<Turn> turns;
     size_t droppedTurns = 0;             // 상한을 넘어 버린 오래된 턴 수
+    size_t talkFrom = 0;                 // 맥락을 지운 때까지의 턴 수. 그 앞의 대화는 파일이나 클립보드에 적지 않는다(#175)
+    size_t heard = 0;                    // 오간 말의 수. 턴으로 남지 않는 말(알림, 명령의 안내)도 센다
+    long long lastTask = 0;              // 앞 턴까지 낸 작업 번호
+    std::string saying;                  // 지금 턴의 답. 일을 하기 전의 앞말이거나 답 자체다
+    bool answered = false;               // saying 이 앞말이 아니라 자료를 읽고 한 답이다
+    void aside() { std::lock_guard<std::mutex> lk(mu); ++heard; }  // 캐릭터나 앱이 먼저 말했다
+    static std::string plain(const std::string& text) { ChatResult r{true, text}; cleanScene(r); return r.text; }
+    // 나눈 이야기를 글로(#175). 명령과 승인 칸의 결과, 실패한 턴은 뺀다
+    // shortcut: 최근 20번까지만 적는다. 더 긴 이야기를 남기고 싶다는 말이 있으면 늘린다
+    pc::TaskBook::Talk talk(bool last, const pc::Written& at, const std::string& input) {
+        std::lock_guard<std::mutex> lk(mu); if (last) return lastAnswer(at, input);
+        std::string out, end; int count = 0; bool more = false;
+        for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom;) {
+            const Turn& t = turns[i]; if (!t.ok || t.user.empty() || std::string("./[").find(t.user[0]) != std::string::npos) continue;
+            const std::string text = plain(t.text); if (text.empty()) continue;
+            if (count == 20) { more = true; break; }
+            if (!count++) end = text.substr(0, text.find_last_not_of(" \t\r\n") + 1), end.erase(0, end.rfind('\n') + 1);
+            std::string said = t.user; if (readTurn(said)) said.resize(said.rfind(" ["));
+            out = "나: " + said + "\n" + (info.persona.empty() ? "캐릭터" : info.persona) + ": " + text + "\n" + (out.empty() ? "" : "\n") + out;
+        }
+        return {out, {}, pc::pointsTalk(at, input, count), "오간 말 " + std::to_string(count) + "번" + (more ? "(그 앞의 것은 빠졌어)" : "") + ", 끝 줄: " + pc::briefBody(end)};
+    }
+    static bool readTurn(const std::string& user) {  // 읽은 자료로 답한 턴인가
+        const size_t p = user.rfind(" ["); if (p == std::string::npos || user.back() != ']') return false;
+        for (const char* k : {" [화면 자료: ", " [클립보드 자료, ", " [웹 자료: "}) if (user.rfind(k, p) == p) return true;
+        return false;
+    }
+    // 스즈네의 마지막 답. 일을 시킨 턴의 앞말("저장할게")은 답이 아니다. 무엇을 말하는지 분명하지 않으면 sure 가 거짓이고, 안내 줄에만 나온 결과면 더 앞으로 넘어가지 않는다
+    pc::TaskBook::Talk lastAnswer(const pc::Written& at, const std::string& input) {
+        // shortcut: 앞말인지 답인지는 길이로 가른다(줄이 둘 이상이거나 200바이트를 넘으면 답). 어느 쪽이든 보이고 묻는다
+        if (const std::string cur = plain(saying); cur.find('\n') != std::string::npos || cur.size() > 200 || (answered && !cur.empty())) return {cur, {}, false};
+        bool sure = !turns.empty() && turns.back().heard + 1 == heard;
+        const std::vector<pc::Task> all = tasks.list();
+        const auto points = [&](size_t i, bool kept) {  // i 번째 턴의 답이 이번 말이 가리킨 글인가. 그 답을 넣기만 한 턴이면 답을 낳은 앞 턴의 부탁을 본다
+            while (kept && i && droppedTurns + i > talkFrom && turns[i].from != turns[i].to) --i;
+            pc::Words before; for (size_t j = i; j-- && droppedTurns + j >= talkFrom;) before.push_back(turns[j].user);
+            std::string asked = turns[i].user; if (readTurn(asked)) asked.resize(asked.rfind(" ["));
+            return pc::pointsLast(at, input, asked, before, kept);
+        };
+        for (size_t i = turns.size(); i-- && droppedTurns + i >= talkFrom;) {
+            const Turn& t = turns[i]; const std::string text = plain(t.text); std::vector<pc::Task> own;
+            for (const pc::Task& k : all) if (k.id > t.from && k.id <= t.to) own.push_back(k);
+            if (t.user.rfind("[먼저 말 걸기", 0) == 0 && t.ok) return {text, {}, false};
+            if (t.ok && readTurn(t.user)) return {text, {}, sure && t.from == t.to && points(i, false)};
+            for (size_t k = own.size(); k--;) if (pc::actionRow(own[k].action).body != pc::Body::None && !own[k].external) {  // 앞에서 적은 글이 있으면 그 글이다
+                const std::string body = pc::writtenOf(own[k].action, own[k].words).text; if (body.empty() || body == pc::kTalk || body == pc::kLastAnswer || own[k].filled == 2) continue;
+                return {body, {}, sure && own[k].filled == 1 && own[k].status == pc::Status::Succeeded && points(i, true)};
+            }
+            const bool tells = std::any_of(own.begin(), own.end(), [](const pc::Task& k) { return pc::infoAction(k.action) || pc::materialAction(k.action) || pc::shownOnly(k.action) || k.action == pc::Action::FindFile; });
+            if (tells || static_cast<long long>(own.size()) < t.to - t.from || (t.app && t.from == t.to && !t.notice.empty() && t.user[0] != '[')) return {{}, "방금 것은 안내 줄에 보인 결과라서 옮겨 적지 못해. 적을 글을 말해 줘.", false};
+            if (t.ok && !t.app && t.from == t.to && !text.empty()) return {text, {}, sure && points(i, false)};
+            sure = false;
+        }
+        return {};
+    }
     std::string lastError;               // "시각: 메시지"
     std::vector<std::string> resets;     // 맥락 초기화 시각
     bool resetPending = false;
@@ -475,6 +530,7 @@ inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned tic
 // /debug 기록에 한 턴을 더하고 그 번호를 돌려준다. 말 걸기 시간과 토큰은 건드리지 않는다(`.` 명령·승인 칸의 결과). ctx.mu 를 잡고 부른다
 inline size_t logTurn(CommandContext& ctx, Turn&& turn) {
     ctx.choreAsked = false;  // 사이에 다른 대화가 있었다. 할 일의 답이면 choreReply 가 되살린다
+    turn.heard = ctx.heard; turn.from = ctx.lastTask; turn.to = ctx.lastTask = ctx.tasks.lastId(); ctx.saying.clear(); ctx.answered = false;
     if (!turn.ok) ctx.lastError = turn.time + ": " + turn.text;
     ctx.turns.push_back(std::move(turn));
     if (ctx.turns.size() > kMaxDebugTurns) { ctx.turns.erase(ctx.turns.begin()); ++ctx.droppedTurns; }
@@ -520,7 +576,7 @@ inline ChatResult tell(ChatProvider& provider, CommandContext& ctx, unsigned tic
     if (after) provider.noteContext(said); else { provider.addContext(asked, said); rememberUser(ctx, asked); }
     rememberResult(ctx, kept.empty() ? said : kept);
     Turn turn{asked, true, said, r.meta, r.meta.time};
-    turn.dub = r.dub; turn.notice = log;
+    turn.dub = r.dub; turn.notice = log; turn.app = true;
     std::lock_guard<std::mutex> lk(ctx.mu);
     r.turn = logTurn(ctx, std::move(turn));
     return stopped(r);
@@ -544,7 +600,7 @@ inline void expireWaiting(ChatProvider& provider, CommandContext& ctx) {
         noteResult(provider, ctx, said);
         std::lock_guard<std::mutex> lk(ctx.mu);
         Turn turn{"[승인 칸: 누르지 않음]", true, said, {}, ctx.now()};
-        turn.meta.time = turn.time; turn.meta.contentLen = said.size(); turn.notice = pc::resultText(say::redacted(t));
+        turn.meta.time = turn.time; turn.meta.contentLen = said.size(); turn.notice = pc::resultText(say::redacted(t)); turn.app = true;
         logTurn(ctx, std::move(turn));
     }
 }
@@ -659,9 +715,10 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     std::unique_lock<std::mutex> talking(ctx.live, std::defer_lock);  // done 보다 늦게 푼다
     struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
     auto job = std::make_shared<frame::Job>(input);
-    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.job = job; }
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.job = job; ctx.saying.clear(); ctx.answered = false; }
     const Working working(job);
     expireWaiting(provider, ctx);  // 대화로 쓴 "응", "승인"은 승인이 아니다(승인은 /api/task 단추로만)
+    ctx.aside();
     if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
     const bool escaped = input.compare(0, 2, "//") == 0;
     const bool isCmd = input[0] == '/' && !escaped;
@@ -678,7 +735,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 ctx.resetPending = false;
                 if (input == "확인" && voice.on) return stopped(sys(kSpokenConfirm));
                 if (input == "확인") {
-                    ctx.resets.push_back(ctx.now());
+                    ctx.resets.push_back(ctx.now()); ctx.talkFrom = ctx.droppedTurns + ctx.turns.size();
                     provider.clearContext();
                     ctx.earlier.clear();
                     return stopped(sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장한 기억은 그대로야. /mem으로 보고 지워. /debug 기록에는 남아 있어.)"));
@@ -734,6 +791,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 const bool song = pc::shownOnly(t.action) && t.status == pc::Status::Succeeded;
                 r.notice += (r.notice.empty() ? "" : "\n") + pc::resultText(t) + (song && !t.material.empty() ? "\n" + t.material : "");
                 if (song) r.text += (r.text.empty() ? "" : " ") + t.say;  // 재생 중인지, 문서에 있는지는 캐릭터가 말한다. 제목과 문서의 글은 안내 줄에만 있다
+                if (t.action == pc::Action::RemindDelete && (t.status == pc::Status::Failed || t.status == pc::Status::Rejected)) r.text += (r.text.empty() ? "" : " ") + say::result(t);  // "지울게"라고 먼저 말했다. 못 지웠으면 그 말로 끝내지 않는다
                 r.taskJson = pendingJson(t);
                 log += (log.empty() ? "" : "\n") + pc::resultText(say::redacted(t));
                 noteResult(provider, ctx, say::record(t));
@@ -750,6 +808,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                     r.notice += (r.notice.empty() ? "" : "\n") + s->notice; log += (log.empty() ? "" : "\n") + s->notice;
                     noteResult(provider, ctx, s->text);
                 } else {
+                    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.saying = r.text; }
                     const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, sent, false, voice.on, false, false, {}, ctx.info.persona);
                     keep(t);
                     if (t.action == pc::Action::Search && t.status == pc::Status::Succeeded) searched = t;
@@ -817,7 +876,7 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     q = a == std::string::npos ? std::string() : q.substr(a, b - a + 1);
     if (q.empty()) return sys("검색어를 같이 써 줘. 예: `/search 오늘 서울 날씨`");
     ctx.dub.cancel();
-    const pc::Task t = ctx.tasks.propose("search", q, q, false);
+    const pc::Task t = ctx.tasks.propose("search", q, q, false, false, true, false, {}, {}, true);  // 직접 적은 명령이다
     if (t.status != pc::Status::Succeeded) { ChatResult r = sys(pc::resultText(t)); r.taskJson = pendingJson(t); return stopped(r); }
     ChatResult w = materialReply(provider, ctx, t);
     w.notice = pc::resultText(t) + (w.notice.empty() ? "" : "\n" + w.notice);
@@ -916,7 +975,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     const dot::Step& step = plan.steps[0];
     const std::string asked = query.empty() ? body : query;
     job->show(std::string(pc::actionName(pc::actionOf(step.action))) + " 하는 중이야");
-    const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier);
+    const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier, {}, !query.empty());
     if (answersWithMaterial(t)) {  // 창 읽기·클립보드·검색: 캐릭터가 그 자료로 답한다(결정 1 + 답 1)
         ChatResult w = materialReply(provider, ctx, t);
         w.notice = materialLine(t, step, !query.empty()) + (w.notice.empty() ? "" : "\n" + w.notice);
@@ -934,7 +993,8 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
 // 앞 단계 결과는 대상의 `@N`으로 쓴다: 찾기 결과가 하나면 그대로, 여럿이면 고르기 칸. 화면·클립보드·웹 자료에서 정한 대상은 자료 규칙대로 승인받는다.
 // 찾기 결과를 뒤 단계가 쓰면 그 찾기는 열지 않고 목록만 본다(③ 결정 7703270084: 찾기는 하나여도 바로 열지 않는다).
 // shortcut: 자료 단계의 대상 글은 자료 본문의 첫 줄이다(모델을 다시 부르지 않는다). 승인 칸에 그 글이 그대로 보인다.
-inline int stepRef(const std::string& words) {  // 대상 안의 `@N`(앞 단계 번호), 없으면 0
+inline int stepRef(const std::string& all, pc::Action a = pc::Action::Unknown) {  // 대상 안의 `@N`(앞 단계 번호), 없으면 0. 적을 글 속의 것은 보지 않는다
+    const std::string words = pc::actionRow(a).body == pc::Body::None ? all : all.substr(0, pc::bodyAt(a, all));
     const size_t at = words.find('@');
     return at != std::string::npos && at + 1 < words.size() && words[at + 1] >= '1' && words[at + 1] <= '3' ? words[at + 1] - '0' : 0;
 }
@@ -980,7 +1040,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         return finish({});
     };
     const std::shared_ptr<frame::Job> job = ctx.work();
-    auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words) == static_cast<int>(i + 1)) return true; return false; };
+    auto referenced = [&](size_t i) { for (size_t j = i + 1; j < run->steps.size(); ++j) if (stepRef(run->steps[j].words, pc::actionOf(run->steps[j].action)) == static_cast<int>(i + 1)) return true; return false; };
     auto done = [&](const pc::Task& t, size_t i) {  // 끝난 단계를 적고, 자료면 뒤 단계의 대상 글로 두거나 그 자료로 답한다
         auto line = [&](const pc::Task& x) {  // §5 창 이름 한 줄은 여러 단계 안에서도(R2 비고 4)
             return (x.action == pc::Action::Read ? "읽을 창: " + x.target.label + "\n" : std::string()) + std::to_string(i + 1) + ". ✓ " + stepLine(run->steps[i]) + (x.why.empty() ? "" : " — " + x.why) + (pc::shownOnly(x.action) && !x.material.empty() ? "\n" + x.material : "");
@@ -1007,7 +1067,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
         const say::Form form = say::form(action, s.words, run->body);
         auto missed = [&](const std::string& why) { return halt(i, form.head + form.cannot + "." + say::reason(why), no + "✗ 대상 없음: " + stepLine(s) + " — " + why); };
         std::string words = s.words; bool external = false;
-        if (const int k = stepRef(s.words)) {
+        if (const int k = stepRef(s.words, action)) {
             std::string value;
             const pc::Action prev = pc::actionOf(run->steps[k - 1].action);
             external = run->material[k - 1];  // 자료에서 온 결과를 쓰면 이 단계도 자료 규칙(§3 경우 3)
@@ -1024,7 +1084,7 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
                     tellStep("여러 개라서 골라 줘야 해. 아래에서 고르면 이어서 할게.");
                     return finish(pendingJson(g));
                 }
-                const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir || prev == pc::Action::FileNew;
+                const bool moved = prev == pc::Action::FileCopy || prev == pc::Action::FileMove || prev == pc::Action::FileRename || prev == pc::Action::FileMkdir || prev == pc::Action::FileNew || prev == pc::Action::FileWrite || prev == pc::Action::FileZip || prev == pc::Action::FileUnzip;
                 value = !picked.empty() ? picked : moved && !f[0].to.empty() ? f[0].to : f[0].path;
                 if (pc::windowAction(action)) {  // 창은 경로로 찾지 못한다(U-1): 확인한 창이 있으면 그 창, 연 파일·폴더면 창 제목에 나오는 그 이름
                     if (picked.empty() && f[0].window) {
@@ -1065,7 +1125,9 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
             const pc::Found f = ctx.tasks.look(action, kReadLook);
             again = f.fail != pc::Failure::None || f.items.empty() || i >= run->shown.size() || !pc::same(f.items[0], run->shown[i]);
         }
-        const pc::Task t = again ? ctx.tasks.propose(s.action, words, run->body, external) : ctx.tasks.propose(s.action, words, run->body, external, false, true, true);
+        // 글을 적는 단계는 계획을 승인했어도 이번 말에 없는 글이면 글을 보이고 묻는다(#175). 앞 단계 결과 `@N`은 빼고 본다
+        bool own = true; if (pc::actionRow(action).body != pc::Body::None) { std::string w = s.words; if (stepRef(w, action)) w.erase(w.find('@'), 2); own = ctx.tasks.asked(action, w, run->body, {}); }
+        const pc::Task t = again ? ctx.tasks.propose(s.action, words, run->body, external) : ctx.tasks.propose(s.action, words, run->body, external, false, true, own);
         if (t.status == pc::Status::Pending) {
             run->wait = t.id;
             const std::string next = "\n승인하면 " + std::to_string(i + 1) + "단계부터 이어서 해.";
@@ -1098,7 +1160,7 @@ inline std::optional<ChatResult> planAfter(ChatProvider& provider, CommandContex
         return tell(provider, ctx, ticket, t.status == pc::Status::Cancelled ? kCancelled : kPressed, said, pc::resultText(t) + stop, pc::resultText(say::redacted(t)) + stop, {}, true);
     }
     if (!t.gate) return runPlan(provider, ctx, run, ticket, true, {}, &t);  // 멈췄던 단계를 승인해 실행했다
-    const bool pick = run->at < run->steps.size() && stepRef(run->steps[run->at].words);
+    const bool pick = run->at < run->steps.size() && stepRef(run->steps[run->at].words, pc::actionOf(run->steps[run->at].action));
     return runPlan(provider, ctx, run, ticket, true, pick ? t.target.path : std::string());  // 고르기 칸이거나 계획 전체 승인
 }
 
@@ -1154,11 +1216,12 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
             continue;
         }
         // R2 F1: `@N`(앞 단계 결과) 부분만 직접 시킴의 예외다. 나머지 조각과 대상 없는 동작은 N5 대로 본다
-        std::string w = steps[i].words.substr(0, pc::kMaxWordsBytes);
-        if (stepRef(w)) {
+        std::string w = steps[i].words.substr(0, pc::actionRow(a).body != pc::Body::None ? pc::kMaxBodyBytes : pc::kMaxWordsBytes);
+        if (stepRef(w, a)) {
             w.erase(w.find('@'), 2);
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
+        if (pc::actionRow(a).body != pc::Body::None) continue;  // 글을 적는 단계는 그 차례에 글을 보이고 묻는다(runPlan)
         if (!ctx.tasks.asked(a, w, body, earlier)) ask = true, back = back || pc::takenBack(a, w, body);
         if (googleKind(steps[i], body).split) ask = unsure = true;  // 뜻이 갈리는 구글 검색(#155 라운드 6)
     }
@@ -1234,6 +1297,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
             if (s.kind == places::Screen::Read) r.taskName = "search";
             else if (s.row) { r.taskName = "open.url"; r.taskWords = places::fill(*s.row, s.q.word); if (s.kind == places::Screen::Never) from = s.q.word; }  // 가지 않을 말은 부탁의 말로 봐서 막는다
         }
+        { std::lock_guard<std::mutex> lk(ctx.mu); ctx.saying = r.text; ctx.answered = true; }  // 이 답을 저장하겠다는 제안이면 앞의 답이 아니라 이 답이다
         const pc::Task t = ctx.tasks.propose(r.taskName, r.taskWords, from, true);
         r.notice = pc::resultText(t); log = pc::resultText(say::redacted(t));
         r.taskJson = pendingJson(t);

@@ -113,6 +113,79 @@ int main(int argc, char** argv) {
         CHECK(opened.size() == 6);
     }
 
+    // ---- 폴더를 말로 가리킨 이름(#175): "문서 폴더의 a.txt" ----
+    {
+        const size_t before = opened.size();
+        for (const char* w : {"홈 폴더의 b.txt", "홈 폴더에 있는 b.txt", "홈폴더 안의 b.txt", "홈에 있는 b.txt", "홈의 b.txt", "docs 폴더의 b.txt", "docs 폴더 안에 있는 B.TXT"}) {
+            const Found f = fx->find(Action::OpenFile, w);
+            CHECK(f.fail == Failure::None && f.items.size() == 1 && f.items[0].path == u8(home + L"\\docs\\b.txt"));
+        }
+        for (const char* w : {"둘째 폴더의 b.txt", "없는 폴더의 b.txt", "docs 폴더의 a.txt", "docs의 b.txt", "홈 폴더의 secret.txt", "홈 폴더의 hid.txt", "홈 폴더의 c.txt", "홈 폴더의 ..\\outside\\secret.txt", "홈 폴더의"}) CHECK(fx->find(Action::OpenFile, w).fail != Failure::None);  // 그 폴더 밖, 연결 지점, 숨김, 막는 곳
+        for (const char* w : {"홈 폴더", "홈폴더", "docs 폴더", "홈 폴더의 docs 폴더", "홈 폴더의 docs"}) CHECK(fx->find(Action::OpenFolder, w).fail == Failure::None);
+        const Found m = fx->find(Action::FileMove, "홈 폴더의 docs 폴더에 있는 b.txt > 둘째 폴더"), l = fx->find(Action::FindFile, "docs 폴더에 있는 b"), n = fx->find(Action::FindFile, "둘째 폴더에 있는 b.txt");
+        CHECK(m.fail == Failure::None && m.items.size() == 1 && m.items[0].to == u8(second + L"\\b.txt") && l.fail == Failure::None && l.items.size() == 1 && n.fail == Failure::NoTarget);
+        put(home + L"\\홈 폴더의 b.txt", "N"); const Found e = fx->find(Action::OpenFile, "홈 폴더의 b.txt");  // 정말 그런 이름의 파일이 있으면 그 파일이다
+        CHECK(e.items.size() == 1 && e.items[0].path == u8(home + L"\\홈 폴더의 b.txt")); DeleteFileW((home + L"\\홈 폴더의 b.txt").c_str());
+        CHECK(opened.size() == before);
+    }
+
+    // ---- 이름을 꼭 같게 말하지 않은 파일과 안쪽 폴더(#175 바퀴 1) ----
+    {
+        const size_t before = opened.size(); const std::wstring d = home + L"\\말로"; CreateDirectoryW(d.c_str(), nullptr); CreateDirectoryW((d + L"\\2024").c_str(), nullptr); CreateDirectoryW((d + L"\\2025").c_str(), nullptr);
+        for (const wchar_t* n : {L"이사 견적.txt", L"고양이.jpg", L"고양이.txt", L"회의록_최종.docx", L"가계부 3월.xlsx", L"가계부 4월.xlsx", L"2025\\여름.txt"}) put(d + L"\\" + n, "N");
+        const auto one = [&](const char* w, const wchar_t* want, bool unsure) { const Found f = fx->find(Action::OpenFile, w); const bool ok = f.fail == Failure::None && f.items.size() == 1 && f.items[0].path == u8(d + L"\\" + want) && f.items[0].unsure == unsure; if (!ok) { std::printf("말로 찾기: %s → %zu개 %s %s\n", w, f.items.size(), f.items.empty() ? f.why.c_str() : f.items[0].path.c_str(), !f.items.empty() && f.items[0].unsure ? "묻기" : ""); ++failures; } };
+        for (const char* w : {"이사 견적", "이사견적", "이사 견적 파일", "어제 저장한 이사 견적", "지난주에 내가 써 둔 이사 견적 파일", "말로 폴더에 있는 이사 견적", "홈에 있는 이사 견적 메모"}) one(w, L"이사 견적.txt", false);
+        for (const char* w : {"고양이 사진", "홈에 있는 고양이 그림", "고양이 그림 파일"}) one(w, L"고양이.jpg", false);
+        one("고양이 텍스트 파일", L"고양이.txt", false); one("회의록 최종 워드", L"회의록_최종.docx", false);
+        for (const char* w : {"철수가 보낸 이사 견적", "견적"}) one(w, L"이사 견적.txt", true); one("회의록", L"회의록_최종.docx", true);  // 말한 그 파일인지 모르면 하나여도 묻는다
+        CHECK(fx->find(Action::OpenFile, "고양이").items.size() == 2 && fx->find(Action::OpenFile, "가계부").items.size() == 2 && fx->find(Action::OpenFile, "가계부 엑셀").items.size() == 2);  // 둘이면 고른다
+        for (const char* w : {"고양이 영상", "강아지 사진", "사진", "파일", "없는곳의 이사 견적", "없는 폴더에 있는 이사 견적", "docs 폴더의 이사 견적"}) if (const Found f = fx->find(Action::OpenFile, w); f.fail == Failure::None) { std::printf("없는 것을 찾음: %s → %s\n", w, f.items[0].path.c_str()); ++failures; }
+        { const Found f = fx->find(Action::FileRename, "이사 견적 > 이사 비용"); CHECK(f.items.size() == 1 && !f.items[0].unsure && f.items[0].to == u8(d + L"\\이사 비용.txt")); }  // 확장자는 그대로 둔다
+        { const Found f = fx->find(Action::FileMove, "견적 > 둘째"); CHECK(f.items.size() == 1 && f.items[0].unsure); }
+        { const Found f = fx->find(Action::FindFile, "고양이 사진"); CHECK(f.fail == Failure::None && f.items.size() == 1 && f.items[0].path == u8(d + L"\\고양이.jpg")); }
+        for (const char* w : {"말로 안에 2025", "말로 안에 있는 2025 폴더", "말로 폴더 안에 2025 폴더", "말로 > 2025", "홈 > 말로 > 2025"}) { const Found f = fx->find(Action::OpenFolder, w); if (f.items.size() != 1 || f.items[0].path != u8(d + L"\\2025")) { std::printf("안쪽 폴더: %s → %s\n", w, f.why.c_str()); ++failures; } }
+        for (const char* w : {"docs 안에 2025", "말로 > 2026", "말로 안에 .."}) CHECK(fx->find(Action::OpenFolder, w).fail != Failure::None);
+        for (const bool dot : {false, true}) {  // 부탁 한마디로. 옮긴 파일은 제자리로 돌려 놓고 다음 말을 본다
+            struct Ask { const char *a, *w, *in; const wchar_t *from, *to; bool now; };
+            for (const Ask& x : {Ask{"file.move", "고양이 사진 > 둘째", "고양이 사진 둘째 폴더로 옮겨 줘", L"고양이.jpg", L"고양이.jpg", true}, Ask{"file.move", "이사 견적 > 둘째", "어제 저장한 이사 견적 둘째 폴더로 옮겨 줄래?", L"이사 견적.txt", L"이사 견적.txt", true},
+                    Ask{"file.move", "회의록 > 둘째", "회의록 둘째 폴더로 옮겨 줘", L"회의록_최종.docx", L"회의록_최종.docx", false}, Ask{"file.move", "고양이 사진 > 둘째", "고양이 사진 둘째 폴더로 옮기지 마", L"고양이.jpg", L"고양이.jpg", false},
+                    Ask{"file.move", "고양이 사진 > 둘째", "동생이 고양이 사진 둘째 폴더로 옮겨 놨어", L"고양이.jpg", L"고양이.jpg", false}, Ask{"file.move", "고양이 사진 > 둘째", "나는 매번 고양이 사진 둘째 폴더로 옮겨", L"고양이.jpg", L"고양이.jpg", false}, Ask{"file.move", "고양이 사진 > 둘째", "고양이 사진 말고 이사 견적 둘째 폴더로 옮겨 줘", L"고양이.jpg", L"고양이.jpg", false}}) {
+                TaskBook b; b.use(fx); const Task r = b.propose(x.a, x.w, x.in, false, false, dot); const bool did = exists(second + L"\\" + x.to);
+                if (did != x.now || (!did && !exists(d + L"\\" + x.from)) || r.status != (x.now ? Status::Succeeded : Status::Pending)) { std::printf("파일을 말로 옮기기%s: %s → %s\n", dot ? "." : "", x.in, r.why.c_str()); ++failures; }
+                if (did) MoveFileW((second + L"\\" + x.to).c_str(), (d + L"\\" + x.from).c_str());
+            }
+        }
+        // 모델이 앞말이나 폴더를 빠뜨렸다. 이번 말에서 이름 바로 앞에 모르는 말이 있으면 그 말까지 넣어 찾고, 없으면 묻는다
+        put(d + L"\\아랫집 고양이.txt", "N"); put(d + L"\\악보.pdf", "N");
+        for (const bool dot : {false, true}) {
+            struct Ask { const char *a, *w, *in; const wchar_t* got; };  // got: 바로 한 파일. 비면 하지 않았다
+            for (const Ask& x : {Ask{"open.file", "악보", "악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "저번에 받은 악보 좀 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "손님이 기다리니까 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "창문 닫고 왔어, 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "말로 폴더에 있는 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "하루야 그 악보 열어 줘", L"악보.pdf"},
+                    Ask{"open.file", "악보", "피아노 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "피아노악보 열어 줘", nullptr}, Ask{"open.file", "악보", "사촌이 준 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "둘째 폴더에 있는 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "창문 닫고 피아노 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "광고 악보 열어 줘", nullptr},
+                    Ask{"open.file", "고양이", "아랫집 고양이 열어 줘", L"아랫집 고양이.txt"}, Ask{"open.file", "악보.pdf", "피아노 악보 열어 줘", nullptr}, Ask{"open.file", "악보.pdf", "피아노 악보.pdf 열어 줘", L"악보.pdf"},
+                    Ask{"file.move", "악보 > 둘째", "피아노 악보 둘째 폴더로 옮겨 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "둘째 폴더로 피아노 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째", "둘째에 있는 악보 둘째 폴더로 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 연습", "피아노 악보 이름을 연습으로 바꿔 줘", nullptr},
+                    // 옮길 곳과 같은 앞말, "…고"로 끝나지만 이름인 앞말, 사람과 이름 사이에 때가 낀 말
+                    Ask{"file.move", "악보 > 둘째", "둘째 폴더로 둘째 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째 폴더", "둘째에 둘째 악보 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 봄", "이름을 봄으로 봄 악보 바꿔 줘", nullptr}, Ask{"open.file", "악보", "참고 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "신고 악보 좀 열어 줘", nullptr},
+                    Ask{"open.file", "악보", "막내한테 그저께 받은 악보 열어 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "원장님에게 아까 받은 악보 둘째 폴더로 옮겨 줘", nullptr}}) {
+                TaskBook b; b.use(fx); const size_t n = opened.size(); const Task r = b.propose(x.a, x.w, x.in, false, false, dot, false, {}, "하루"); const bool did = r.status == Status::Succeeded;
+                if (did != (x.got != nullptr) || (did && r.target.path != u8(d + L"\\" + x.got)) || (!did && (opened.size() != n || !exists(d + L"\\악보.pdf")))) { std::printf("앞말을 빠뜨린 파일%s: %s → %s %s\n", dot ? "." : "", x.in, r.target.path.c_str(), r.why.c_str()); ++failures; }
+                opened.resize(n);
+            }
+            for (const char* w : {"둘째 폴더로 악보 옮겨 줘", "둘째 폴더로 그저께 받은 악보 옮겨 줘", "악보 둘째 폴더로 옮겨 줘", "둘째에 악보 옮겨 줘"}) { TaskBook b; b.use(fx); CHECK(b.propose("file.move", "악보 > 둘째", w, false, false, dot).status == Status::Succeeded); MoveFileW((second + L"\\악보.pdf").c_str(), (d + L"\\악보.pdf").c_str()); }
+            for (const char* to : {"2024.11.02", "11.02 연습", "v0.9", "악보 v2.1", "악보.v3", "연습.txt"}) {  // 점이 든 새 이름에도 원래 확장자를 붙인다. 확장자를 말했으면 그대로다
+                TaskBook b; b.use(fx); const Task r = b.propose("file.rename", std::string("악보 > ") + to, std::string("악보 이름을 ") + to + "로 바꿔 줘", false, false, dot); const std::wstring want = d + L"\\" + files::wide(to) + (std::string(to) == "연습.txt" ? L"" : L".pdf");
+                if (r.status != Status::Succeeded || !MoveFileW(want.c_str(), (d + L"\\악보.pdf").c_str())) { std::printf("점이 든 새 이름%s: %s → %s %s\n", dot ? "." : "", to, r.target.to.c_str(), r.why.c_str()); ++failures; }
+            }
+        }
+        for (const wchar_t* n : {L"\\아랫집 고양이.txt", L"\\악보.pdf"}) DeleteFileW((d + n).c_str());
+        CHECK(nameExt("a.TXT") == "txt" && nameExt("백업.7z") == "7z" && nameExt("1.2 회의").empty() && nameExt("3.1b").empty() && nameExt(".txt").empty() && nameExt("보고서.final").empty());
+        for (int i = 0; i < 6; ++i) put(d + L"\\영수증 " + std::to_wstring(i) + L"번.txt", "N");
+        { const Found f = fx->find(Action::OpenFile, "영수증"); CHECK(f.fail == Failure::NoTarget && has(f.why, "6개")); }
+        for (int i = 0; i < 6; ++i) DeleteFileW((d + L"\\영수증 " + std::to_wstring(i) + L"번.txt").c_str());
+        for (const wchar_t* n : {L"이사 견적.txt", L"고양이.jpg", L"고양이.txt", L"회의록_최종.docx", L"가계부 3월.xlsx", L"가계부 4월.xlsx", L"2025\\여름.txt"}) DeleteFileW((d + L"\\" + n).c_str());
+        for (const wchar_t* n : {L"\\2024", L"\\2025", L""}) RemoveDirectoryW((d + n).c_str());
+        CHECK(opened.size() == before);
+    }
+
     // ---- AS-04 §4 경계: 밖으로 나가는 경로는 모두 거부되고 아무것도 열리지 않는다 ----
     {
         const size_t before = opened.size();

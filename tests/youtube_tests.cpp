@@ -354,6 +354,8 @@ static void words() {
     using pc::Origin;
     auto dot = [](const char* w, const char* in) { return pc::dotOrigin(Action::YoutubePlay, w, in) == Origin::User; };
     auto chat = [](const char* w, const char* in) { return pc::originOf(Action::YoutubePlay, w, in) == Origin::User; };
+    CHECK(chat("요리 방송", "유툽에서 요리 방송 찾아서 틀어 줘") && dot("요리 방송", "유튭에서 요리 방송 재생해"));  // 줄여 부른 이름(#175)
+    CHECK(!chat("요리 방송", "동생이 유툽에서 요리 방송 틀어 달래") && !chat("요리 방송", "유툽에서 요리 방송 틀지 마") && !chat("드라마", "유툽에서 요리 방송 틀어 줘"));
     CHECK(dot("바다 노래", "유튜브에서 바다의 노래 틀어 줘")); CHECK(dot("chrome > 노래", "크롬으로 유튜브에서 노래 틀어 줘")); CHECK(!dot("edge > 노래", "유튜브에서 노래 틀어 줘")); CHECK(!dot("산 노래", "유튜브에서 바다 노래 틀어 줘")); CHECK(!dot("바다 노래", "바다 노래 틀어 줘")); CHECK(!dot("바다 노래 > 산 방송", "유튜브에서 바다 노래 틀어 줘"));
     CHECK(chat("바다 노래", "유튜브에서 바다 노래 틀어 줘")); CHECK(!chat("바다 노래", "바다 노래 틀어 줘")); CHECK(!chat("바다 노래", "유튜브에서 바다 노래 틀었더니 좋더라")); CHECK(!chat("바다 노래", "유튜브에서 바다 노래 틀지 마")); CHECK(!chat("바다 노래", "유튜브에서 바다 노래 듣고 싶다")); CHECK(!chat("바다 노래", "유튜브에서 바다 노래 검색해 줘"));
     CHECK(pc::originOf(Action::YoutubeNext, "", "다른 거 틀어 줘") == Origin::User); CHECK(pc::originOf(Action::YoutubeNext, "", "오늘 좀 심심하다") == Origin::Model);

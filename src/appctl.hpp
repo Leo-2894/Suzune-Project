@@ -136,6 +136,8 @@ struct Executor : pc::Executor {
     }
 
 private:
+    struct Left { bool mute = false; std::map<std::string, int> was, now; };  // 앱마다, 마지막으로 바꾸기 전과 바꾼 뒤의 소리. 메모리에만 둔다
+    std::map<std::string, Left> left_; std::mutex leftMu_;
     // ---- 소리(§6-1) ----
     static std::string voiceKey(const Voice& v) { return v.path.empty() ? ownerOf(v) : lower(v.path); }
     static std::vector<Group> voiceGroups(const std::vector<Voice>& vs) {
@@ -154,14 +156,15 @@ private:
     pc::Found findVoice(pc::Action a, const pc::AppWords& w) {
         using pc::Failure;
         const int v = sysctl::percentOf(w.value);
-        if ((a == pc::Action::VolumeSet && v < 0) || (!w.value.empty() && v < 0)) return {Failure::NoTarget, "값(0~100)을 알아듣지 못했어.", {}};
+        const std::string turn = a == pc::Action::VolumeSet ? soundsay::shown(w.value) : std::string();
+        if (turn.empty() && ((a == pc::Action::VolumeSet && v < 0) || (!w.value.empty() && v < 0))) return {Failure::NoTarget, "값(0~100)을 알아듣지 못했어.", {}};
         const std::vector<Group> all = voiceGroups(pc_->voices());
-        const std::string value = v < 0 ? "" : std::to_string(v);
+        const std::string value = !turn.empty() ? w.value : v < 0 ? "" : std::to_string(v);
         const auto items = [&](const std::vector<Group>& gs, bool unsure) {
             pc::Found f;
             for (const Group& g : gs) {
                 const std::string name = nameFor(g, w), same = std::count_if(gs.begin(), gs.end(), [&](const Group& x) { return nameFor(x, w) == name; }) > 1 ? " (" + stem(g.key) + ")" : "";
-                pc::Target t{name + same + " 소리", "sound:" + g.key, name, 0, 0, value}; t.unsure = unsure; f.items.push_back(t);
+                pc::Target t{name + same + " 소리" + turn, "sound:" + g.key, name, 0, 0, value}; t.unsure = unsure; f.items.push_back(t);
             }
             return f;
         };
@@ -192,12 +195,19 @@ private:
         using pc::Action; using pc::Failure;
         const std::string key = t.path.substr(6), what = t.title + " 소리"; const std::vector<Voice> before = voicesOf(key);
         if (before.empty()) return {Failure::NoTarget, "지금 소리를 내는 앱 중에 " + say::i(t.title) + " 없어."};
+        const auto idOf = [](const Voice& x) { return x.device + "\n" + x.id; }; std::map<std::string, int> past, old;
+        if (t.to == soundsay::kBack) {
+            Left l; { std::lock_guard<std::mutex> lk(leftMu_); if (const auto it = left_.find(key); it != left_.end()) l = it->second; }
+            if (l.now.empty()) return {Failure::NoTarget, soundsay::kNoBack};
+            for (const Voice& x : before) if (const auto it = l.now.find(idOf(x)); it == l.now.end() || (l.mute ? static_cast<int>(x.muted) != it->second : std::abs(x.volume - it->second) > 1)) return {Failure::NoTarget, soundsay::kMoved};
+            if (l.mute) a = std::any_of(l.was.begin(), l.was.end(), [](const auto& x) { return x.second == 0; }) ? Action::Unmute : Action::Mute; else past = l.was;
+        }
         const bool mute = a == Action::Mute, muting = mute || a == Action::Unmute, quiet = std::none_of(before.begin(), before.end(), [](const Voice& v) { return v.active; });
         const int v = sysctl::percentOf(t.to); std::map<std::string, int> want, was; bool all = true;
         for (const Voice& x : before) {
             const std::string id = x.device + "\n" + x.id;
-            want[id] = muting ? mute : a == Action::VolumeSet ? v : sysctl::clamp100(x.volume + (a == Action::VolumeUp ? 1 : -1) * (v < 0 ? 10 : v));
-            was[id] = x.volume;
+            want[id] = muting ? mute : t.to == soundsay::kHalf ? x.volume / 2 : !past.empty() ? past[id] : a == Action::VolumeSet ? v : sysctl::clamp100(x.volume + (a == Action::VolumeUp ? 1 : -1) * (v < 0 ? 10 : v));
+            was[id] = x.volume; old[id] = muting ? static_cast<int>(x.muted) : x.volume;
             all = (muting ? x.muted == mute || pc_->setMuted(x, mute) : x.volume == want[id] || pc_->setVolume(x, want[id])) && all;
         }
         std::vector<Voice> now; const auto right = [&](const Voice& x) { const auto it = want.find(x.device + "\n" + x.id); return it == want.end() || (muting ? x.muted == mute : (std::abs(x.volume - it->second) <= 1 && (x.volume != was[it->first] || it->second == was[it->first]))); };  // 1을 바꾸라고 했는데 그대로인 것은 맞은 것이 아니다
@@ -206,6 +216,7 @@ private:
             const bool some = std::any_of(now.begin(), now.end(), right) && now.size() > 1;
             return {all ? Failure::VerifyFailed : Failure::ExecFailed, now.empty() ? what + "를 바꾸는 사이에 그 앱의 소리가 없어져서 확인하지 못했어." : some ? what + "가 여럿인데 일부만 바뀌었어." : what + "를 바꾸라고 했지만 다시 읽어 보니 " + (muting || now[0].volume == was[now[0].device + "\n" + now[0].id] ? "그대로야." : "시킨 값이 아니야.")};
         }
+        { std::lock_guard<std::mutex> lk(leftMu_); left_[key] = {muting, old, want}; }
         const std::string rest = quiet ? " 지금은 소리를 내고 있지 않아." : "";
         const auto same = [&](const Voice& x) { return muting ? x.muted == mute : x.volume == want[x.device + "\n" + x.id]; };
         const bool still = std::all_of(before.begin(), before.end(), same);

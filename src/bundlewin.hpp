@@ -56,7 +56,7 @@ inline bool sits(HWND h, const std::string& spot, const bundles::Box& want) {
 }
 
 // 창 하나를 놓고 다시 잰다. 응답 없는 창에 묶이지 않게 비동기로 보내고 최대 waitMs 동안 다시 잰다
-inline CommandContext::Placed place(const pc::Target& t, const std::string& spot, const bundles::Box& saved, int waitMs = 3000) {
+inline CommandContext::Placed place(const pc::Target& t, const std::string& spot, const bundles::Box& saved, int waitMs = 3000, HWND on = nullptr) {  // on: 이 창이 있는 모니터에 놓는다(없으면 그 창의 모니터)
     const PixelScope px;
     HWND h = reinterpret_cast<HWND>(t.window);
     DWORD pid = 0;
@@ -67,7 +67,7 @@ inline CommandContext::Placed place(const pc::Target& t, const std::string& spot
         if (up) return {false, "관리자 권한으로 실행 중인 창이라 옮길 수 없어."};
     }
     if (spot == "saved" && bundles::width(saved) <= 0) return {false, "저장한 위치가 잘못돼서 옮기지 않았어."};
-    const bundles::Box want = aim(h, spot, saved);
+    const bundles::Box want = aim(on ? on : h, spot, saved);
     // 보이는 테두리 want 가 되게 바깥 사각형을 보이지 않는 테두리 두께만큼 넓혀 보낸다(응답 없는 창에 묶이지 않게 비동기)
     auto send = [h](const bundles::Box& b) {
         RECT outer{}; GetWindowRect(h, &outer); const RECT vis = frame(h);
