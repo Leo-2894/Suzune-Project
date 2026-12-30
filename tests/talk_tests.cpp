@@ -132,14 +132,14 @@ static void lastAnswers(const fs::path& home) {
     // 자료를 받고도 "찾아보겠다"는 말만 오면 한 번 다시 받고, 그래도 그러면 답하지 못했다고 한다. 그 말을 적지도, 했다고도 하지 않는다(#175)
     for (const char* s : {"찾아볼게.", "알겠어. 잠깐만 기다려 줘. 바로 확인해 볼게!", "네, 자료를 살펴보고 정리해 드리겠습니다.", "[scene:none] 화면을 본다.\n지금 알아보는 중이야…", "그럼 하나씩 읽어 볼까?", "자료를 살펴보는 중이야.", "찾은 글을 정리하는 중이에요.", "내용을 읽어 보는 중입니다. 잠깐만!"}) CHECK(answercheck::onlyPromise(CommandContext::plain(s)));
     for (const char* s : {"", "응.", "생강차가 좋아.", "찾아봤는데 생강차가 좋대. 더 알아볼게.", "관련 글을 못 찾겠어. 다시 찾아볼게.", "답은 7이야. 적어 둘게.", "제목은 '봄밤'이야. 말해 줄게.", "비가 오니까 우산 챙겨. 또 알려 줄게.", "내일 비가 오겠어.", "답장 고마워, 잘 쓸게.", "산책하기 좋은 날이겠어요.", "오늘은 여기까지 할게.", "배숙을 마셔 볼까?", "그 집은 지금 공사 중이야.", "지금은 내부 정리 중이야.", "소방서가 아직 불난 까닭을 조사 중이야.", "구청에서 서류를 확인하는 중입니다.", "감독이 새 배우를 찾는 중이래. 아직 고르는 중이야.", "아직 확인 중이야.", "변호사가 자료를 살펴보는 중이야.", "협회에서 곧 정리하겠습니다."}) if (answercheck::onlyPromise(s)) { std::printf("답을 다짐으로 봄: %s\n", s); ++failures; }
-    {   // 남의 일을 알려 준 짧은 답은 다시 부르지 않고 그대로 보인다(#175)
-        struct Web : Model { int webs = 0; ChatResult search(const std::string&) override { return {true, "웹 글"}; } ChatResult replyWeb(const std::string&, const std::string&) override { ++webs; return {true, "소방서가 아직 까닭을 조사 중이야."}; } } m; CommandContext c; c.dub.on = false;
-        const ChatResult r = handleInput(m, c, "/search 시장 불난 까닭", VoiceNote{}); CHECK(r.ok && r.text == "소방서가 아직 까닭을 조사 중이야." && m.webs == 1);
-    }
     {
         struct Web : Model { std::vector<std::string> late; size_t webs = 0; std::string name, to, asked; ChatResult replyWeb(const std::string& in, const std::string&) override { asked += in + "\n"; ChatResult r{true, late[(std::min)(webs++, late.size() - 1)]}; r.taskName = name; r.taskWords = to; return r; } };
         struct Seek : Desk { bool supports(pc::Action a) const override { return a == pc::Action::Search || Desk::supports(a); } pc::Found find(pc::Action a, const std::string& w) override { return a == pc::Action::Search ? pc::Found{pc::Failure::None, "", {{w, w, "", 0, 0}}} : Desk::find(a, w); } pc::Done run(pc::Action a, const pc::Target& t) override { if (a != pc::Action::Search) return Desk::run(a, t); pc::Done d; d.material = "웹 글"; d.sources = {"https://gana.example/"}; return d; } };
         const auto files = [](const fs::path& p) { size_t n = 0; for (const auto& e : fs::recursive_directory_iterator(p)) n += e.is_regular_file(); return n; };
+        {   // 남의 일을 알려 준 짧은 답은 다시 부르지 않고 그대로 보인다(#175)
+            Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, dir().wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d); m.late = {"소방서가 아직 까닭을 조사 중이야."}; m.text = "찾아볼게."; m.act = "search"; m.words = "시장 불난 까닭";
+            const ChatResult r = handleInput(m, c, "시장 불난 까닭 알아보고 알려 줘", VoiceNote{}); CHECK(r.ok && r.text == "소방서가 아직 까닭을 조사 중이야." && m.webs == 1);
+        }
         for (const bool saves : {false, true}) for (const bool dot : {false, true}) for (const bool comes : {false, true}) {
             const fs::path p = dir(); Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
             m.text = "바람이 분다"; handleInput(m, c, "시 써 줘", VoiceNote{});
