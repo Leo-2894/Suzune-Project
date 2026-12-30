@@ -59,12 +59,13 @@ struct Fake : inapp::Desk {
     int touchAfter = -1, lostAfter = -1, tick = 0, rests = 0; bool gone = false;    // 몇 번 한 뒤에 손을 댔는가, 창이 바뀌었는가
     pc::Found find(const std::string& said, const std::string&) override {
         pc::Found f; if (said != name) { f.fail = pc::Failure::NoTarget; f.why = "못 찾음"; return f; }
+        if (!windows) { pc::Target t; t.label = name; t.path = path; f.items.push_back(t); }  // 꺼져 있다
         for (int i = 0; i < windows; ++i) { pc::Target t; t.label = name; t.path = path; t.window = 10 + i; t.title = "문서 " + std::to_string(i + 1); f.items.push_back(t); } return f;
     }
     size_t tab = 1; int moveAt = 0;  // 앞의 탭. moveAt 때 사용자가 다른 탭으로 옮긴다: 1 걸음 정하기, 2 탭 물음, 3 손을 떼기를 기다리는 사이
     void now(int step) { if (step == moveAt) tab = 2; }
     size_t front(unsigned long long) override { return tab; }
-    inapp::Window open(const pc::Target& t) override { inapp::Window w; w.open = opens; w.name = name; w.path = path; w.exe = exe; w.handle = t.window; return w; }
+    int opened = 0; inapp::Window open(const pc::Target& t) override { ++opened; inapp::Window w; w.open = opens; w.name = name; w.path = path; w.exe = exe; w.handle = t.window; return w; }
     std::string ready(const std::function<bool()>&) override { now(3); return hands ? "" : "네가 마우스나 키보드를 쓰고 있어서 시작하지 않았어."; }
     bool touched() override { return touchAfter >= 0 && static_cast<int>(log.size()) >= touchAfter; }
     void rest() override { ++rests; }
@@ -227,6 +228,10 @@ static void places() {
     const auto web = [] { auto d = fake("크롬", "C:\\g\\chrome.exe"); d->items = {item("가나", Kind::Tab)}; return d; };
     { auto d = web(); go(d, "새 탭 열기", {"키 1"}); CHECK(d->log == std::vector<std::string>{"키1:84"}); }
     { auto d = web(); go(d, "탭 닫기", {"키 2"}); CHECK(d->log.size() == 1); }
+    // 브라우저가 꺼져 있으면 켜지 않고, 묻는 칸도 모델 호출도 없이 하지 않는다. 새 탭은 전처럼 켜서 연다
+    for (const char* s : {"탭 닫기", "이 탭 닫기", "지금 페이지를 닫기", "탭 좀 꺼 주기", "close this tab"}) { auto d = web(); d->windows = 0; const Ran r = go(d, s, {"키 2"}); SAY(r.f.fail == pc::Failure::NoTarget && has(r.f.why, "켜지 않았어") && !d->opened && d->log.empty() && !r.calls, s); }
+    { auto d = web(); d->windows = 0; const Ran r = go(d, "보던 것 치우기", {"키 2"}, "크롬 이 탭 닫아 줘"); CHECK(!d->opened && d->log.empty() && has(r.d.say, "켜지 않았어")); }  // 할 일의 글에 탭이 없어도 걸음을 보고 멈춘다
+    { auto d = web(); d->windows = 0; go(d, "새 탭 열기", {"키 1"}); CHECK(d->opened == 1 && d->log.size() == 1); }
     // 앱은 탭의 이름을 읽지 않는다: 맨 앞에 보이는 탭과, 몇째인지 말해 먼저 간 탭만 닫는다
     const auto shut = [&](const char* said, const char* plan, const char* task, const char* tab = "모름") { auto d = web(); const Ran r = go(d, task, {plan}, said, {}, "아니요", tab); return std::make_pair(!d->log.empty() && d->log.back() == "키1:87", r.d.say); };
     for (const char* s : {"크롬 탭 닫아 줘", "크롬에서 탭 하나만 꺼 줘", "크롬탭닫아줘", "지금 보고 있는 크롬 탭 닫아 줘", "크롬 이 탭 좀 닫아 줄래?", "크롬 보고 있는 페이지 탭 닫아", "졸리네. 크롬 탭 닫아 줘", "크롬 탭 닫고 메모장도 꺼 줘", "close this tab", "응"}) SAY(shut(s, "키 2", "탭 닫기", "지금 탭").first, s);

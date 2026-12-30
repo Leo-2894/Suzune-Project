@@ -331,6 +331,12 @@ inline bool onFront(Room r, const Plan& p) {
     for (const Step& s : p.steps) { if (isRow(r, s, kNew)) return false; if (isRow(r, s, kShut) || isRow(r, s, kSave) || isRow(r, s, kUndo) || (s.what == Step::Write && p.on)) return true; } return false;
 }
 using Ask = std::function<std::pair<bool, std::string>(const std::string& note, const std::string& input)>;
+// 꺼진 브라우저에는 닫을 탭이 없다. 켜서 되살아난 탭을 닫지 않는다
+constexpr const char* kNoTab = "브라우저가 켜져 있지 않아서 닫을 탭이 없어. 켜지 않았어.";
+inline bool shutsTab(const std::string& task) {
+    static const std::regex shut("(?:탭|페이지|tab)(?:을|를|좀|만|하나)*(?:닫|꺼|끄|close)|close.*tab"), opens("새탭|열|띄|newtab|open");
+    const std::string s = pc::lowerAscii(pc::squash(task)).substr(0, 300); return std::regex_search(s, shut) && !std::regex_search(s, opens);
+}
 inline std::vector<std::string> pieces(const std::string& text, size_t n = 8) {  // 글자를 자르지 않고 몇 글자씩. 줄바꿈은 따로
     std::vector<std::string> out(1); size_t k = 0;
     for (size_t i = 0; i < text.size();) { size_t e = i + 1; while (e < text.size() && (static_cast<unsigned char>(text[e]) & 0xC0) == 0x80) ++e; const std::string c = text.substr(i, e - i); i = e; if (c == "\n" || k >= n || out.back() == "\n") { if (!out.back().empty()) out.emplace_back(); k = 0; } out.back() += c; ++k; }
@@ -352,6 +358,7 @@ private:
         const bool many = f.items.size() > 1;
         for (Target& t : f.items) {
             if (const std::string why = refuseApp(appKind(t.label, t.path)); !why.empty()) return {Failure::NoPermission, why, {}};
+            if (!t.window && roomOf(t.label, t.path) == Room::Web && shutsTab(w.task)) return {Failure::NoTarget, kNoTab, {}};
             const std::string name = t.label; t.label = name + ": " + w.task + (many && !t.title.empty() ? " · " + t.title : ""); t.title = name; t.to = w.task;  // 창 제목은 하는 사이에 바뀔 수 있어 견주지 않는다
         }
         f.why = "이 앱 안에서 키를 누르고 글을 써. 다섯 걸음까지 하고, 마우스나 키보드를 만지면 바로 멈춰. 맞는 단축키가 없으면 단추 이름을 연결된 AI에 보내서 고르고, 눌러도 되는 단추인지 물어. 메일 주소와 긴 숫자는 가리지만, 이름만으로 가려지지 않는 개인 정보가 남을 수 있어.";
@@ -440,6 +447,7 @@ private:
         for (size_t i = 0; i < kept.size() && writes; ++i) { const std::string a = "숫자" + label(i) + ")", b = "메일" + label(i) + ")"; const auto has = [&](const std::string& x) { return x.find(a) != std::string::npos || x.find(b) != std::string::npos; }; lost = lost || (has(to) && !has(said)); if (r.room == Room::Calc && has(said) && several(kept[i], r.said)) return no(Failure::Unsupported, "수가 여럿 붙어 있어서 계산하지 않았어. 수 사이에 더하기 같은 기호를 넣어 말해 줘."); }  // 할 일에 있던 것을 빠뜨리고 썼다고 하지 않는다
         if (lost) return no(Failure::Unsupported, "가린 번호나 주소를 제자리에 되돌리지 못해서 하지 않았어.");
         const Plan p = checked(r.room, planOf(r.room, answer, r.said), r.said); r.on = p.on; if (!p.why.empty()) return no(Failure::Unsupported, p.why);  // 창을 건드리기 전에 모두 본다
+        if (!t.window && r.room == Room::Web && std::any_of(p.steps.begin(), p.steps.end(), [&](const Step& s) { return isRow(r.room, s, kShut); }) && std::none_of(p.steps.begin(), p.steps.end(), [](const Step& s) { return s.what == Step::Key && s.row == 0; })) return no(Failure::NoTarget, kNoTab);  // 첫 줄은 새 탭 열기다
         if (r.room != Room::Files && r.job->calls() + std::count_if(p.steps.begin(), p.steps.end(), [](const Step& s) { return s.what == Step::Press; }) > kMaxCalls) return no(Failure::Unsupported, "눌러도 되는지 모두 물어볼 수 없어서 시작하지 않았어. 나눠서 시켜 줘.");
         if (p.ask) { r.job->show("닫을 탭이 맞는지 확인하는 중이야"); const auto [heard, tab] = model(*r.job, tabNote(), "부탁: " + hide(r.job->ask, nullptr, From::Ask)); if (!heard) return no(Failure::ExecFailed, tab); if (!nowTab(tab)) return no(Failure::Unsupported, kWhichTab); }
         r.job->show("앱을 앞으로 가져오는 중이야"); const Hand hand{*desk}; r.w = desk->open(t); if (!r.w.open) return no(Failure::ExecFailed, r.w.why.empty() ? "앱 창을 열지 못했어." : r.w.why);
