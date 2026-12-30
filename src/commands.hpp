@@ -23,6 +23,7 @@
 #include "alarmstore.hpp"
 #include "youtube.hpp"
 #include "docs.hpp"
+#include "chain.hpp"
 #include "waits.hpp"
 #include "bundles.hpp"
 #include "tidy.hpp"
@@ -123,6 +124,7 @@ struct AppInfo {
 constexpr const char* kReadLook = "지금 창";
 struct PlanRun {
     std::string body;                               // `.` 뒤 명령 글
+    std::string mark = ".";                         // 기록에서 그 글 앞에 붙일 것. 점 없이 시킨 여러 가지(chain.hpp)는 비운다
     std::vector<dot::Step> steps;
     std::vector<std::vector<pc::Target>> found;     // 끝난 단계의 대상(찾기는 찾은 목록)
     std::vector<std::string> from;                  // 뒤 단계가 쓸 자료 단계의 대상 글(가린 자료의 첫 줄). 자료 원문은 두지 않는다
@@ -514,6 +516,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline std::optional<ChatResult> laterCommand(ChatProvider& provider, CommandContext& ctx, const std::string& asked, const std::string& body, unsigned ticket, bool dot, bool voice);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
 inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
@@ -523,7 +526,7 @@ inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const st
 inline std::optional<ChatResult> screenDo(CommandContext& ctx, std::string& name, std::string& words, const std::string& input);
 inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls);
 inline std::string savedUrl(CommandContext& ctx, const std::string& name);
-inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket);
+inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket, const char* mark = ".");
 inline std::string siteUnfit(CommandContext& ctx, pc::Action a, const std::string& words, const std::string& body);
 inline places::Kind googleKind(const dot::Step& s, const std::string& body);
 inline bool answersWithMaterial(const pc::Task& t);
@@ -761,6 +764,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
             return *l;
         }
+        if (!escaped && !voice.on) if (std::optional<ChatResult> c = chainCommand(provider, ctx, sent, ticket)) return *c;  // "메모장 켜고 볼륨 20으로 해 줘"(#175)
         if (!escaped && docs::follows(sent) && ctx.tasks.look(pc::Action::DocAsk, sent).fail == pc::Failure::None) {  // 열어 둔 문서를 가리켜 묻는 분명한 말: 대화 모델이 내용을 짐작해 답하지 않게 바로 문서에서 찾는다
             const pc::Task t = ctx.tasks.propose("doc.ask", sent, sent, false, voice.on);
             const ChatResult r = tell(provider, ctx, ticket, sent, say::result(t), say::detail(t), say::detail(say::redacted(t)), pendingJson(t));
@@ -893,7 +897,7 @@ inline std::string failLine(const pc::Task& t, const dot::Step& s) {
     if (t.fail == pc::Failure::Unsupported) return "이건 아직 못 해: " + stepLine(s) + " — " + t.why;
     return "✗ " + (t.fail == pc::Failure::None ? std::string("거부") : pc::failureName(t.fail)) + ": " + stepLine(s) + (t.why.empty() ? "" : " — " + t.why);
 }
-inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps, unsigned ticket, const std::string& earlier);
+inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps, unsigned ticket, const std::string& earlier, const char* mark = ".");
 // 자료로 답한 명령의 안내 줄. 창 읽기는 읽은 창 이름을 앞에 한 줄 보인다(§5)
 inline std::string materialLine(const pc::Task& t, const dot::Step& step, bool search) {
     if (search) return pc::resultText(t);
@@ -902,6 +906,30 @@ inline std::string materialLine(const pc::Task& t, const dot::Step& step, bool s
 constexpr const char* kStepLimit = "한 번에 3가지까지만 해. 빠진 게 있으면 이어서 시켜 줘.";
 // 네 가지 이상 시킨 것으로 보이는데 계획이 그보다 짧은가(#131 결정 7734443826 §4: 일부만 하고 말없이 끝내지 않는다)
 inline bool shortPlan(const std::string& body, size_t steps) { const size_t n = dot::pieces(body); return n > dot::kMaxSteps && steps < n; }
+// "둘 다 켜 줘"에 모델이 보탠 창 나란히 놓기를 뺀다. 나란히 놓으라고 한 말이 없으면 시키지 않은 일이다(#175)
+inline void dropPair(std::vector<dot::Step>& steps, const std::string& body) {
+    if (steps.size() > 1 && pc::actionOf(steps.back().action) == pc::Action::WindowPair && !pc::hasActionWord(pc::Action::WindowPair, pc::squash(body))) steps.pop_back();
+}
+// 점 없이 여러 가지를 한 번에 시킨 말(chain.hpp, #175): `.` 명령과 같은 지시로 계획을 받아 같은 길로 한다. 계획이 두 단계가 안 되면 답하지 않고 대화로 보낸다. 앞 대화는 주지 않는다
+inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket) {
+    if (!chain::several(body)) return std::nullopt;
+    const std::shared_ptr<frame::Job> job = ctx.work(); job->show("할 일을 정하는 중이야");
+    ChatResult d;
+    try {
+        const auto got = job->call([&provider, note = dot::instruction(alarms::todayText(ctx.clock().now), false), body] { return provider.decide(note, body); });
+        if (!got) return tell(provider, ctx, ticket, body, job->over() + " 아무것도 안 했어.");
+        d = *got;
+    } catch (const std::exception&) { return std::nullopt; }
+    if (!d.ok) return std::nullopt;  // 연결이 안 되면 대화도 같은 까닭을 말한다
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(d.meta); }
+    dot::Plan plan = dot::parsePlan(d.text);
+    if (plan.error || !plan.cannot.empty()) return std::nullopt;
+    if (plan.tooMany) return tell(provider, ctx, ticket, body, "한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘.");
+    dropPair(plan.steps, body);
+    if (plan.steps.size() < 2 || std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) return std::nullopt;
+    if (std::optional<ChatResult> p = placePlan(provider, ctx, body, plan.steps, {}, 1, ticket, "")) return p;
+    return startPlan(provider, ctx, body, plan.steps, ticket, {}, "");
+}
 // `.` 명령(Issue #131 §1). 앱이 실제 결과를 확인한 뒤 캐릭터가 답한다(tell). 입력은 자동 기억에 넣지 않는다.
 // 모델 호출: 모델 없이 알아들은 짧은 명령 0, 그 밖은 결정 1(형식 오류면 한 번 더), `.검색`은 /search 와 같다. 창 읽기 결과는 자료 답 경로로 캐릭터가 답한다.
 // 두 단계 이상이면 startPlan(여러 단계)으로 간다.
@@ -970,6 +998,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         for (size_t i = 0; i < plan.steps.size(); ++i) s += "\n" + std::to_string(i + 1) + ". " + stepLine(plan.steps[i]);
         return end("한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘.", s, s);
     }
+    dropPair(plan.steps, body);
     if (plan.steps.size() == 1 && pc::actionOf(plan.steps[0].action) == pc::Action::Read && watching::asksAlerts(body)) plan.steps[0] = {watching::kList, ""};  // 새 알림을 묻는 말에 창을 읽지 않는다
     if (std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) {  // 알림 온 앱(#159)
         if (plan.steps.size() > 1) return end("알림 온 앱은 다른 일과 함께 못 해서 아무것도 안 했어. 따로 시켜 줘.");
@@ -1028,16 +1057,16 @@ inline ChatResult runPlan(ChatProvider& provider, CommandContext& ctx, const std
             endPlan(ctx, run);
             if (shortPlan(run->body, run->steps.size())) tellStep(kStepLimit);  // 모델이 네 가지를 세 줄로 줄였다(라운드 2의 B 관찰)
         }
-        if (!answered) return tell(provider, ctx, ticket, after ? kPressed : "." + run->body, run->said, run->text, run->log, json, after);
+        if (!answered) return tell(provider, ctx, ticket, after ? kPressed : run->mark + run->body, run->said, run->text, run->log, json, after);
         // 자료로 답한 계획: 다른 단계의 결과를 그 답보다 먼저 말한다(대화 검색의 첫 답과 같은 자리)
         ChatResult r = answer;
         r.first = run->said + (run->earlier.empty() ? "" : (run->said.empty() ? "" : "\n") + run->earlier);
         r.notice = run->text + (answer.notice.empty() ? "" : "\n" + answer.notice);
         if (!json.empty()) r.taskJson = json;
         noteTurn(ctx, r.turn, run->said + (run->said.empty() ? "" : "\n") + run->log);
-        if (!after) rememberUser(ctx, "." + run->body);
+        if (!after) rememberUser(ctx, run->mark + run->body);
         if (!run->said.empty()) rememberResult(ctx, run->said);
-        if (!run->said.empty()) { if (r.ok || after) provider.noteContext(run->said); else provider.addContext("." + run->body, run->said); }
+        if (!run->said.empty()) { if (r.ok || after) provider.noteContext(run->said); else provider.addContext(run->mark + run->body, run->said); }
         return stopped(r);
     };
     // i 단계에서 멈춘다: 된 것(run->said)에 이어 안 된 것과 하지 않은 단계를 말한다
@@ -1202,9 +1231,9 @@ inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, con
     return tell(provider, ctx, ctx.dub.cancel(), pressed, say::result(t), say::detail(t), say::detail(say::redacted(t)), r.taskJson, true);
 }
 
-inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps, unsigned ticket, const std::string& earlier) {
+inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, const std::vector<dot::Step>& steps, unsigned ticket, const std::string& earlier, const char* mark) {
     auto run = std::make_shared<PlanRun>();
-    run->body = body; run->steps = steps;
+    run->body = body; run->mark = mark; run->steps = steps;
     run->found.resize(steps.size()); run->from.resize(steps.size()); run->material.resize(steps.size()); run->shown.resize(steps.size());
     std::string head = "계획(" + std::to_string(steps.size()) + "단계):", windows, logged, names;
     bool ask = false, reads = false, unsure = false, back = false;
@@ -1229,7 +1258,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
             w.erase(w.find('@'), 2);
             if (!pc::actionRow(a).targetless && pc::squash(w).find_first_not_of('>') == std::string::npos) continue;  // `@N`뿐인 대상
         }
-        if (pc::actionRow(a).body != pc::Body::None || a == pc::Action::AppDo) continue;  // 글을 적는 단계와 앱 안에서 하기는 그 차례에 보이고 묻는다(runPlan)
+        if (pc::actionRow(a).body != pc::Body::None || a == pc::Action::AppDo || a == pc::Action::FileTrash || a == pc::Action::AppQuit || pc::pcPower(a)) continue;  // 글을 적는 단계, 앱 안에서 하기, 버리기와 끄기는 그 차례에 보이고 묻는다(runPlan)
         if (!ctx.tasks.asked(a, w, body, earlier)) ask = true, back = back || pc::takenBack(a, w, body);
         if (googleKind(steps[i], body).split) ask = unsure = true;  // 뜻이 갈리는 구글 검색(#155 라운드 6)
     }
@@ -1240,7 +1269,7 @@ inline ChatResult startPlan(ChatProvider& provider, CommandContext& ctx, const s
         run->wait = g.id;
         const std::string shown = head + windows + "\n" + pc::resultText(g), json = pendingJson(g);
         g.why = why + logged;
-        return tell(provider, ctx, ticket, "." + body, say::eul(names) + " 차례로 할까? 아래 단추를 누르면 할게.", shown, head + logged + "\n" + pc::resultText(g), json);
+        return tell(provider, ctx, ticket, mark + body, say::eul(names) + " 차례로 할까? 아래 단추를 누르면 할게.", shown, head + logged + "\n" + pc::resultText(g), json);
     }
     run->text = run->log = head;
     return runPlan(provider, ctx, run, ticket, false);
@@ -2484,8 +2513,8 @@ inline ChatResult placeDo(ChatProvider& provider, CommandContext& ctx, unsigned 
 // 있던 `.` 길의 계획에서 사이트를 여는 단계를, 묻거나 열기 전에 본다(R3-1). 말투가 아니라 모델이 정한 동작을 보므로 어떤 말로 부탁해도 같다. 괜찮으면 빈 값이다.
 // 1. 가지 않는 종류의 말이 든 부탁이면 계획을 통째로 하지 않는다. 2. 모델이 기억으로 적은 처음 보는 주소는 쓰지 않는다: 부를 수 있는 호출이 남았으면 웹 검색으로 찾아 판정하고, 아니면 열지 않고 말한다.
 // 사용자가 친 주소(앞 대화 포함), 아는 곳의 주소, 읽은 자료에서 온 주소(`@N`, 늘 승인)는 전과 같다
-inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket) {
-    const std::string asked = "." + body;
+inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket, const char* mark) {
+    const std::string asked = mark + body;
     for (const dot::Step& s : steps) if (const std::string no = siteUnfit(ctx, pc::actionOf(s.action), s.words, body); !no.empty()) return tell(provider, ctx, ticket, asked, no + " 그래서 열지 않았어.");
     if (!ctx.placePc) return std::nullopt;
     const auto typed = [&](const std::string& url) { return pc::addressIn(url, body) || pc::addressIn(url, earlier); };

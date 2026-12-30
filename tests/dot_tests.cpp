@@ -801,6 +801,21 @@ int main() {
         CHECK(has(r.text, "하지 말라는 말이라서") && p.decides == 0 && fake->runs == 0);
     }
 
+    // ---- 점 없이 여러 가지를 한 번에(#175, chain.hpp) ----
+    for (const char* s : {"메모장 켜고 볼륨 20으로 줄여 줘", "크롬 닫고 계산기 열어줘", "소리 끄고 화면 밝기 40으로 맞춰 줘", "그림판이랑 계산기 둘 다 켜 줘", "유튜브하고 지메일 한꺼번에 열어 줘", "문서에 여행 폴더 만들고 거기로 지도.png 옮겨 줘", "노래 멈춘 다음에 넷플릭스 켜 주세요", "다운로드 폴더 열고 크롬 최소화해 줘", "영수증.zip 풀고 원본은 휴지통에 버려 줘", "메모장이랑 계산기 켜 줘", "깃허브랑 나무위키 두 개 띄워 줄래", "볼륨 15로 낮추고 다음 곡으로 넘기고 메모장 꺼 줘", "메모장 열어 주고 소리 좀 키워 줘", "보고서.txt 바탕화면으로 복사하고 메모장 닫아 주세요", "크롬 켠 다음 계산기도 켜줘", "캘린더랑 메일 띄워 줘", "사진 폴더 열고 메모장 최대화해 주세요", "일기.txt 문서로 옮기고 이름을 하루.txt로 바꿔 줘", "음악 틀고 소리 25로 해 줘"}) CHECK(chain::several(s));
+    for (const char* s : {"메모장 켜 줘", "밥 먹고 산책 갔다 왔어", "형이 메모장 켜고 소리 줄여 달래", "어제 메모장 켜고 소리 줄여 줬어", "메모장 켜고 볼륨 줄이는 법 알아?", "메모장 켜고 소리 줄여 줘 아 취소", "메모장 켜지 말고 소리 줄여 줘", "게임 켜고 노는데 소리 좀 줄여 줘", "비 오면 창문 닫고 불 꺼 줘", "10분 뒤에 메모장 닫고 소리 꺼 줘", "세 시에 메모장 닫고 소리 꺼 줘", "십 분 있다가 크롬 닫고 불 꺼 줘", "나중에 메모장 닫고 소리 꺼 줘", "동생이 컴퓨터 켜고 게임 틀어", "친구랑 볼 영화 두 개 골라 줘", "크롬 켜고 껐다가 다시 켜는 거 귀찮아", "\"메모장 켜고 소리 줄여 줘\"를 영어로 써 줘", "엄마한테 불 끄고 문 닫아 달라고 해 줘", "나는 불 끄고 자는 게 좋아", "창문 열고 청소했어", "이거 켜고 저거 끄고 하느라 바빴어", "메모장 켜고 소리 줄여 줄 필요 없어", "매일 메모장 켜고 소리 줄여 줘", "음악 틀고 공부하면 잘 돼?", "동생이랑 유튜브 켜 줘", "너는 불 끄고 자?", "옷 개고 방 청소해", "시간 되면 메모장 켜고 음악 틀어 줘", "주말에 이불 빨고 방 닦고 창문 열어 뒀어", "커피랑 빵 사 줘", "아빠가 티비 켜고 소리 키워", "이 노래 틀고 춤추면 재밌어", "피아노 치고 노래 불러 줘", "메모장 열고 저녁에 산책하는 거 기억해", "창문 닫고 하늘을 봐서 행복해", "하늘아, 메모장 켜 줘", "불 끄고 누워서 생각해"}) CHECK(!chain::several(s));
+    {
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "대화 답"; const auto go = [&](const char* in, std::vector<std::string> plans) { p.plans = std::move(plans); p.decides = p.replies = 0; fake->runs = 0; return handleInput(p, ctx, in); };
+        ChatResult r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"launch|메모장 > Notepad\nvolume.set|20"}); CHECK(fake->runs == 2 && p.decides == 1 && p.replies == 0 && r.taskJson.empty() && did(r.text));
+        CHECK(!has(ctx.turns.back().user, ".메모장") && has(ctx.turns.back().user, "메모장 켜고"));  // 기록에는 말한 그대로 남는다
+        r = go("유튜브랑 지메일 둘 다 열어 줘", {"open.url|https://www.youtube.com/\nopen.url|https://mail.google.com/\nwindow.pair|유튜브 > 지메일"}); CHECK(fake->runs == 2 && r.taskJson.empty());  // 시키지 않은 나란히 놓기는 뺀다
+        r = go(".유튜브랑 지메일 둘 다 열어서 나란히 놔 줘", {"open.url|https://www.youtube.com/\nopen.url|https://mail.google.com/\nwindow.pair|유튜브 > 지메일"}); CHECK(has(r.text + r.notice, "나란히"));
+        r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"launch|메모장 > Notepad\nlaunch|그림판 > Paint"}); CHECK(fake->runs == 0 && !r.taskJson.empty());  // 말에 없는 앱이 끼면 전체를 묻는다
+        r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"none|못 해"}); CHECK(fake->runs == 0 && p.decides == 1 && p.replies == 1 && has(r.text, "대화 답"));  // 계획이 서지 않으면 대화로 간다
+        r = go("형이 메모장 켜고 소리 줄여 달래", {"launch|메모장 > Notepad\nvolume.down|"}); CHECK(fake->runs == 0 && p.decides == 0 && p.replies == 1);
+        go("메모장 켜고 볼륨 줄이고 다음 곡 틀고 크롬 닫아 줘", {"launch|메모장 > Notepad\nvolume.down|\nmedia.next|\nwindow.close|크롬"}); CHECK(fake->runs == 0);  // 넷은 하지 않고 나눠 달라고 한다
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("dot_tests ok\n");
     return 0;

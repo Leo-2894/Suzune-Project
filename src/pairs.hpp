@@ -1,5 +1,6 @@
 #pragma once
 // 창 둘을 나란히 놓기(Issue #175). 창은 창 크기 바꾸기와 같은 찾기로 찾고, 놓는 것은 작업 환경 묶음의 놓기(bundlewin::place)를 부른 쪽이 넣는다.
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -15,8 +16,9 @@ struct Executor : pc::Executor {
 
     pc::Found find(pc::Action a, const std::string& words) override {  // "왼쪽 창 > 오른쪽 창"
         if (a != pc::Action::WindowPair) return base->find(a, words);
-        const size_t gt = words.find('>'); const std::string one = pc::trimmed(words.substr(0, gt)), two = gt == std::string::npos ? std::string() : pc::trimmed(words.substr(gt + 1));
-        if (one.empty() || two.empty() || two.find('>') != std::string::npos) return {pc::Failure::NoTarget, "나란히 놓을 창 둘을 말해 줘.", {}};
+        size_t gt = words.find('>'); if (std::count(words.begin(), words.end(), '>') == 3) gt = words.find('>', gt + 1);  // 둘 다 "말한 이름 > 원래 이름"으로 적었다
+        const std::string one = pc::trimmed(words.substr(0, gt)), two = gt == std::string::npos ? std::string() : pc::trimmed(words.substr(gt + 1));
+        if (one.empty() || two.empty() || std::count(two.begin(), two.end(), '>') != std::count(one.begin(), one.end(), '>')) return {pc::Failure::NoTarget, "나란히 놓을 창 둘을 말해 줘.", {}};
         const pc::Found l = base->find(pc::Action::WindowRestore, one), r = base->find(pc::Action::WindowRestore, two);
         for (const auto& [f, name] : {std::pair<const pc::Found&, const std::string&>{l, one}, {r, two}}) if (f.fail != pc::Failure::None) return {f.fail, (name.rfind("window:", 0) == 0 ? "" : name + ": ") + f.why, {}};
         pc::Found f; const bool same = pc::squash(one) == pc::squash(two);

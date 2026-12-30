@@ -315,6 +315,45 @@ int main(int argc, char** argv) {
         CHECK(ex.status == Status::Failed && ex.fail == Failure::Unsupported && has(ex.why, "tool") && opened.size() == before + 3);
     }
 
+    // ---- 휴지통으로 버리기(#175). 실제 휴지통 대신 옆 폴더로 옮긴다. 늘 묻는다 ----
+    {
+        std::vector<std::wstring> binned; files::Binned answer = files::Binned::Yes; const std::wstring bin = base + L"\\bin"; CreateDirectoryW(bin.c_str(), nullptr);
+        fx->recycle = [&](const std::wstring& p) { binned.push_back(p); if (answer == files::Binned::Yes) MoveFileW(p.c_str(), (bin + L"\\" + std::to_wstring(binned.size())).c_str()); return answer; };
+        TaskBook b; b.use(fx); const auto go = [&](const char* a, const std::string& w, const std::string& in, bool dot = true, bool ext = false) { return b.propose(a, w, in, ext, false, dot); };
+        put(home + L"\\docs\\묵은 표.txt", "OLD"); CreateDirectoryW((second + L"\\든 것").c_str(), nullptr); put(second + L"\\든 것\\x.txt", "X"); CreateDirectoryW((home + L"\\docs\\빈칸").c_str(), nullptr);
+        for (const bool dot : {true, false}) for (const char* a : {"file.trash", "file.move"}) {  // 어떤 길로 와도, 옮기기로 적어도 버리는 일이고 묻는다
+            const Task t = go(a, std::string("docs 폴더에 있는 묵은 표.txt") + (std::string(a) == "file.move" ? " > 휴지통" : ""), "docs 폴더에 있는 묵은 표.txt 휴지통에 버려 줘", dot);
+            CHECK(t.action == Action::FileTrash && t.status == Status::Pending && t.choices.size() == 1 && has(t.why, "버리는 일이라") && binned.empty());
+        }
+        CHECK(b.propose("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘", false, false, true, true).status == Status::Pending && binned.empty());  // 승인한 계획 안에서도 다시 묻는다
+        Task t = go("file.trash", "홈 > 묵은 표", "묵은 표 지워 줘"); CHECK(t.status == Status::Pending && b.cancel(t.id).status != Status::Succeeded && binned.empty() && get(home + L"\\docs\\묵은 표.txt") == "OLD");
+        answer = files::Binned::Refused; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); t = b.approve(t.id, 0); CHECK(t.fail == Failure::Unsupported && has(t.why, "그대로 뒀어") && get(home + L"\\docs\\묵은 표.txt") == "OLD");
+        answer = files::Binned::Failed; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); CHECK(b.approve(t.id, 0).fail == Failure::ExecFailed && get(home + L"\\docs\\묵은 표.txt") == "OLD");
+        answer = files::Binned::Yes; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); t = b.approve(t.id, 0); CHECK(t.status == Status::Succeeded && !exists(home + L"\\docs\\묵은 표.txt") && has(t.why, "되돌릴 수 있어"));
+        const size_t n = binned.size();
+        CHECK(go("file.trash", "둘째 > 든 것", "든 것 폴더 버려 줘").fail == Failure::Unsupported && go("file.trash", "홈", "홈 폴더 지워 줘").fail != Failure::None && go("file.trash", "없는 것", "없는 것 버려 줘").fail == Failure::NoTarget && binned.size() == n);
+        t = go("file.trash", "빈칸 폴더", "docs에 빈칸 폴더 지워 줘"); CHECK(t.status == Status::Pending && has(t.choices[0].label, "빈 폴더"));
+        put(home + L"\\docs\\빈칸\\새로.txt", "N"); CHECK(b.approve(t.id, 0).fail == Failure::Unsupported && binned.size() == n);  // 묻는 사이에 무엇이 들어왔다
+        CHECK(go("file.trash", files::utf8(out + L"\\x.txt"), "버려 줘").fail == Failure::NoPermission && binned.size() == n);  // 허용 폴더 밖
+        wipe(second + L"\\든 것"); wipe(home + L"\\docs\\빈칸"); fx->recycle = [](const std::wstring&) { return files::Binned::Failed; };
+    }
+
+    // ---- 있으면 열고 없으면 만들기, 꾸미는 말이 붙은 자리(#175) ----
+    {
+        TaskBook b; b.use(fx); const size_t n = opened.size(); const std::string ask = "홈에 쪽지함 폴더 있으면 열고 없으면 만들어 줘";
+        for (const char* no : {"홈에 쪽지함 폴더 있으면 열고 없으면 만들지 마", "홈에 쪽지함 폴더 있으면 열고 없으면 만들어 달래", "홈에 쪽지함 폴더 있으면 열고 없으면 만들어 줘 아 됐어"}) for (const char* a : {"file.mkdir", "find.file"})
+            CHECK(b.propose(a, "홈 > 쪽지함", no, false).status != Status::Succeeded && !exists(home + L"\\쪽지함"));
+        CHECK(b.propose("find.file", "홈 > 쪽지함", ask, false, true).status == Status::Pending && b.propose("file.mkdir", "홈 > 쪽지함", ask, true).status == Status::Pending && !exists(home + L"\\쪽지함"));  // 말로 했거나 자료가 시켰다
+        Task t = b.propose("open.folder", "홈 > 쪽지함", ask, false); CHECK(t.status == Status::Succeeded && t.action == Action::FileMkdir && exists(home + L"\\쪽지함") && opened.size() == n);
+        t = b.propose("file.mkdir", "홈 > 쪽지함", ask, false); CHECK(t.status == Status::Succeeded && t.action == Action::OpenFolder && opened.size() == n + 1);
+        CHECK(b.propose("file.mkdir", "홈 > 쪽지함", "홈에 쪽지함 폴더 만들어 줘", false).fail == Failure::Unsupported);  // 열라는 말이 없으면 열지 않는다
+        wipe(home + L"\\쪽지함"); put(second + L"\\어제것.txt", "Y");
+        for (const char* w : {"둘째에 온 어제것.txt", "둘째에 받아 둔 어제것.txt", "둘째에 저장한 어제것.txt"}) { t = b.propose("open.file", w, std::string(w) + " 열어 줘", false); CHECK(t.status == Status::Succeeded); }
+        t = b.propose("find.file", "어제것.txt", "둘째에 어제것.txt 있나 찾아봐", false); CHECK(t.status == Status::Succeeded);
+        CHECK(b.propose("find.file", "어제것.txt", "둘째에 어제것.txt 찾아보지 마", false).status == Status::Pending && b.propose("find.file", "어제것.txt", "언니가 어제것.txt 찾아봤어", false).status == Status::Pending);
+        DeleteFileW((second + L"\\어제것.txt").c_str());
+    }
+
     // ---- 파일 정리(AS-02·AS-05) ----
     {
         TaskBook b; b.use(fx);

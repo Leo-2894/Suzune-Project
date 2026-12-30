@@ -385,6 +385,11 @@ int main(int argc, char** argv) {
         if (!done) std::printf("[%s] %s%s\n", c.kind, tried ? "실패" : "확인하지 못함", needed ? " (필수)" : "");
         if (!done && (tried || needed)) ++failures;
     }
+    if (!env("SUZUNE_PC_SOURCE").empty()) {  // 실제 휴지통(#175). 휴지통에 시험 파일이 남아서 CI 에서만 한다
+        const std::filesystem::path f = std::filesystem::temp_directory_path() / (L"suzune-recycle-" + std::to_wstring(GetCurrentProcessId()) + L".txt"); std::ofstream(f) << "x";
+        const bool ok = files::recycleBin(f.wstring()) == files::Binned::Yes && !std::filesystem::exists(f) && files::recycleBin(f.wstring()) == files::Binned::Failed;
+        std::printf("[휴지통] %s\n", ok ? "성공" : "실패"); if (!ok) ++failures;
+    }
     if (failures) { std::printf("pcwin_live_tests: %d failures\n", failures); return 1; }
     std::printf("pcwin_live_tests ok\n");
     return 0;

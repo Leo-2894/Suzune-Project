@@ -61,6 +61,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::PcLock: return {"화면을 ", "잠갔어", "못 잠갔어", "잠글까?", "잠그는"};
         case Action::PcOff: return {"PC를 ", "끌게", "못 껐어", "끌까?", "끄는"};
         case Action::PcSleep: return {"PC를 절전 모드로 ", "할게", "못 했어", "할까?", "하는"};
+        case Action::FileTrash: return {eul(or_(one, "그 파일")) + " 휴지통으로 ", "보냈어", "못 보냈어", "보낼까?", "보내는"};
         case Action::AppQuit: return {eul(or_(one, "그 앱")) + " 완전히 ", "껐어", "못 껐어", "끌까?", "끄는"};
         case Action::WindowClose: return {win, "닫았어", "못 닫았어", "닫을까?", "닫는"};
         case Action::Read: return {"지금 창 글을 ", "읽었어", "못 읽었어", "읽을까?", "읽는"};
@@ -165,7 +166,7 @@ inline std::string detail(const Task& t) {
     if (t.status != Status::Succeeded) return t.why.find('\n') == std::string::npos ? std::string() : t.why;
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
-        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
+        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileTrash: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
         case Action::ClipSet: return t.why;  // 무엇을 넣었는지
         case Action::AppDo: return t.why;    // 한 걸음과 계산기의 답
         case Action::MediaNow: return t.material;  // 제목·가수
@@ -319,6 +320,15 @@ inline constexpr Spoken kSpoken[] = {
     {"화면의 취소 단추로 멈출 수 있어.", "[normal]画面の取り消しボタンで止められるよ。"},
     {"기다렸다가 하는 건 12시간 안의 일만 할 수 있어.", "[normal]待ってからやるのは、12時間以内のことだけできるよ。"},
     {"그래서 아무것도 안 했어.", "[normal]だから何もしなかったよ。"},
+    // 휴지통으로 버리기(#175)
+    {"그 파일을 휴지통으로 보냈어.", "[normal]そのファイルをごみ箱に入れたよ。"},
+    {"그 파일을 휴지통으로 못 보냈어.", "[normal]そのファイルをごみ箱に入れられなかったよ。"},
+    {"그런데 그 파일을 휴지통으로 못 보냈어.", "[normal]でも、そのファイルをごみ箱に入れられなかったよ。"},
+    {"그 파일을 휴지통으로 보낼까?", "[normal]そのファイルをごみ箱に入れようか？"},
+    {"이어서 그 파일을 휴지통으로 보낼까?", "[normal]続けて、そのファイルをごみ箱に入れようか？"},
+    {"파일을 휴지통으로 보내는 건 할 수 있어.", "[normal]ファイルをごみ箱に入れるのはできるよ。"},
+    {"휴지통으로 버리기는 하지 않았어.", "[normal]ごみ箱には入れなかったよ。"},
+    {"승인 시간이 지나서 휴지통으로 버리기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ごみ箱には入れなかったよ。"},
     // 켜진 앱 알려 주기(#175)
     {"켜진 앱을 확인했어.", "[normal]開いているアプリを確認したよ。"},
     {"켜진 앱을 확인할까?", "[normal]開いているアプリを確認しようか？"},

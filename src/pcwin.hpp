@@ -641,17 +641,19 @@ public:
             const auto infos = openWindows();
             std::vector<Win> wins;
             for (const auto& i : infos) wins.push_back(i.w);
-            auto hits = matchWindows(words, wins);
+            const size_t gt = words.find('>'); const std::string said = gt == std::string::npos ? words : pc::trimmed(words.substr(0, gt)), real = gt == std::string::npos ? std::string() : pc::trimmed(words.substr(gt + 1));  // "말한 이름 > 원래 이름"(#155 §5)
+            auto hits = matchWindows(said, wins);
             // 창 제목에 앱 이름이 없는 앱(예: 제목이 문서 이름뿐인 Electron 앱)도 찾게, 그 이름의 시작 메뉴 앱과 같은 실행 파일·패키지의 창을 더한다
             const auto menu = startApps();
-            const auto apps = matchApps(words, menu);
-            for (const auto& i : infos) {
+            const auto grow = [&](const std::vector<App>& apps) { for (const auto& i : infos) {
                 if (std::any_of(hits.begin(), hits.end(), [&](const Win& h) { return h.handle == i.w.handle; })) continue;
                 if (std::any_of(apps.begin(), apps.end(), [&](const App& x) { return belongs(i, {x.name, appPath(x), "", 0, 0}); })) hits.push_back(i.w);
-            }
+            } };
+            grow(matchApps(said, menu)); bool guess = false;
+            if (hits.empty() && !real.empty()) { grow(matchKeys({pc::squash(real)}, menu, true)); guess = true; }  // 원래 이름은 모델이 적은 것이라 정확히 같은 앱의 창만 본다. 창 제목은 보지 않는다
             if (hits.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
             pc::Found f;
-            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w, appName(*std::find_if(infos.begin(), infos.end(), [&](const WinInfo& i) { return i.w.handle == w.handle; }), menu)));
+            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w, appName(*std::find_if(infos.begin(), infos.end(), [&](const WinInfo& i) { return i.w.handle == w.handle; }), menu))), f.items.back().unsure = guess && a == pc::Action::WindowClose;
             if (f.items.empty()) return {pc::Failure::NoPermission, a == pc::Action::Focus ? "관리자 권한으로 실행 중인 창이라 앞으로 가져올 수 없어." : "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
             return f;
         }
