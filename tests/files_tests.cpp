@@ -189,6 +189,35 @@ int main(int argc, char** argv) {
         CHECK(opened.size() == before);
     }
 
+    // ---- 폴더, 파일, 옮길 곳을 따로 적은 대상(#175 바퀴 2): "docs > 나들이.txt > 둘째" ----
+    {
+        const std::wstring in = home + L"\\docs\\안쪽"; CreateDirectoryW(in.c_str(), nullptr); put(home + L"\\docs\\나들이.txt", "N"); put(home + L"\\docs\\나들이 최종.txt", "N"); put(in + L"\\시간표.txt", "N");
+        struct Ask { const char *a, *w, *in; std::wstring from, to; bool now; };  // now: 묻지 않고 했다
+        for (const bool dot : {false, true}) for (const Ask& x : {
+                Ask{"file.move", "docs > 나들이.txt > 둘째", "docs에 있는 나들이.txt 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", true}, Ask{"file.move", "홈 > docs > 나들이.txt > 둘째 폴더", "홈의 docs에 있는 나들이.txt 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", true},
+                Ask{"file.rename", "docs>나들이.txt>소풍.txt", "docs에 있는 나들이.txt 이름을 소풍.txt로 바꿔 줘", home + L"\\docs\\나들이.txt", home + L"\\docs\\소풍.txt", true}, Ask{"file.rename", "docs 폴더 > 나들이.txt > 봄 소풍", "docs 폴더에 있는 나들이.txt 이름을 봄 소풍으로 바꿔 줘", home + L"\\docs\\나들이.txt", home + L"\\docs\\봄 소풍.txt", true},
+                Ask{"file.move", "docs > 시간표.txt > 둘째", "docs에 있는 시간표.txt 둘째 폴더로 옮겨 줘", in + L"\\시간표.txt", second + L"\\시간표.txt", true}, Ask{"file.move", "홈 > 나들이.txt > 둘째", "나들이.txt 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", false},  // 모델이 붙인 폴더
+                Ask{"file.move", "docs > 나들이.txt > 둘째", "둘째에 있는 나들이.txt docs로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", false},  // 거꾸로 적었다
+                Ask{"file.move", "docs > 나들이.txt > 둘째", "docs에 있는 나들이.txt 둘째 폴더로 옮기지 마", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", false}, Ask{"file.move", "docs > 최종 > 둘째", "docs에 있는 최종 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이 최종.txt", second + L"\\나들이 최종.txt", false}}) {
+            TaskBook b; b.use(fx); Task t = b.propose(x.a, x.w, x.in, false, false, dot); if (t.status == Status::Pending && !x.now) { CHECK(t.choices.size() == 1 && t.choices[0].path == u8(x.from) && t.choices[0].to == u8(x.to)); CHECK(exists(x.from) && !exists(x.to)); continue; }
+            if (t.status != Status::Succeeded || !x.now || !MoveFileW(x.to.c_str(), x.from.c_str())) { std::printf("세 칸 대상%s: %s → %s\n", dot ? "." : "", x.in, t.why.c_str()); ++failures; }
+        }
+        put(in + L"\\나들이.txt", "M");  // 그 폴더 안에 같은 이름이 둘이어도, 적은 자리에 있는 것이 그것이다. 적은 자리에 없고 안쪽에 둘이면 고른다
+        CHECK(fx->find(Action::FileMove, "홈\\docs\\나들이.txt > 둘째").items.size() == 1 && fx->find(Action::FileMove, "홈\\나들이.txt > 둘째").items.size() == 2);
+        for (const char* w : {"없는 폴더 > 나들이.txt > 둘째", "둘째 > 나들이.txt > 홈", "docs > 없는 것.txt > 둘째", "docs > 나들이.txt > 없는 폴더", "docs > ..\\..\\outside\\secret.txt > 둘째", "..\\outside > secret.txt > 둘째", "> > 둘째", "docs > > 둘째", "docs > 나들이.txt >"}) for (const char* a : {"file.move", "file.copy"}) {
+            TaskBook b; b.use(fx); const Task t = b.propose(a, w, std::string(w) + " 옮겨 줘", false, false, true); if (t.status == Status::Pending || t.status == Status::Succeeded) { std::printf("하지 않을 세 칸 대상: %s → %s\n", w, t.why.c_str()); ++failures; }
+        }
+        for (const std::string& w : {u8(out) + " > secret.txt > 둘째", "docs > 나들이.txt > " + u8(out), std::string("홈 > ..\\outside > 둘째")}) { TaskBook b; b.use(fx); const Task t = b.propose("file.move", w, w + "로 옮겨 줘", false, false, true); CHECK(t.fail == Failure::NoPermission || t.fail == Failure::NoTarget); }
+        CHECK(get(out + L"\\secret.txt") == "secret" || exists(out + L"\\secret.txt"));
+        for (const char* w : {"docs > 나들이.txt > 둘째", "나들이.txt > 둘째", "docs\\나들이.txt > 둘째"}) {  // 방금 찾은 것을 "그거"로 가리켰다. 모델이 폴더까지 적어도 같다
+            DeleteFileW((in + L"\\나들이.txt").c_str()); TaskBook b; b.use(fx); CHECK(b.propose("find.file", "나들이.txt", "나들이.txt 찾아 줘", false).status == Status::Succeeded); const Task t = b.propose("file.move", w, "그거 둘째 폴더로 옮겨 줘", false);
+            if (t.status != Status::Succeeded || !MoveFileW((second + L"\\나들이.txt").c_str(), (home + L"\\docs\\나들이.txt").c_str())) { std::printf("그거를 세 칸으로: %s → %s\n", w, t.why.c_str()); ++failures; }
+        }
+        { TaskBook b; b.use(fx); b.propose("find.file", "나들이.txt", "나들이.txt 찾아 줘", false); CHECK(b.propose("file.move", "둘째 > 나들이.txt > docs", "그거 docs로 옮겨 줘", false).status != Status::Succeeded); }  // 모델이 다른 폴더의 것을 골랐다
+        for (const wchar_t* n : {L"\\나들이.txt", L"\\나들이 최종.txt", L"\\안쪽\\시간표.txt"}) DeleteFileW((home + L"\\docs" + n).c_str());
+        RemoveDirectoryW(in.c_str());
+    }
+
     // ---- AS-04 §4 경계: 밖으로 나가는 경로는 모두 거부되고 아무것도 열리지 않는다 ----
     {
         const size_t before = opened.size();

@@ -2501,6 +2501,14 @@ inline std::string instruction(const Executor& e) {
            "- 실행할지, 승인이 필요한지, 성공했는지는 앱이 정하고 알린다. 대사에서 '열었어', '찾았어'처럼 결과를 단정하지 않고, 승인을 대신 받거나 승인됐다고 말하지 않는다.";
 }
 
+// 폴더까지 따로 적은 옮기기와 이름 바꾸기("문서 > a.txt > 사진")를 앱이 아는 꼴("문서\a.txt > 사진")로 맞춘다(#175). 마지막 `>`의 뒤가 옮길 곳이나 새 이름이다
+inline std::string arrows(Action a, const std::string& words) {
+    if (a != Action::FileMove && a != Action::FileCopy && a != Action::FileRename) return words;
+    std::string out; std::vector<std::string> part; std::istringstream all(words); for (std::string x; std::getline(all, x, '>');) part.push_back(trimmed(x));
+    if (part.size() < 3 || std::any_of(part.begin(), part.end(), [](const std::string& x) { return x.empty(); })) return words;  // 칸을 비웠으면 맞추지 않는다. 폴더를 통째로 옮기게 된다
+    for (size_t i = 0; i + 1 < part.size(); ++i) out += (i ? "\\" : "") + part[i];
+    return out + " > " + part.back();
+}
 // "a.txt > 휴지통"으로 옮기는 것은 버리는 일이다. 그 앞의 대상, 아니면 빈 글
 inline std::string trashed(const std::string& name, const std::string& words) {
     const Action a = actionOf(name); const size_t gt = words.rfind('>'); if ((a != Action::FileMove && a != Action::FileCopy) || gt == std::string::npos) return {};
@@ -2906,7 +2914,7 @@ public:
     Task propose(const std::string& name, const std::string& given, const std::string& raw, bool external, bool voice = false, bool dot = false, bool pre = false, const std::string& earlier = {}, const std::string& who = {}, bool typed = false) {
         if (const std::string w = trashed(name, given); !w.empty()) return propose("file.trash", w, raw, external, voice, dot, pre, earlier, who, typed);
         if (comparing(name, given, raw)) return propose("doc.compare", given, raw, external, voice, dot, pre, earlier, who, typed);
-        std::string words = given, input = raw;  // 다듬은 글로 판정하고, 기록에는 말한 그대로 남긴다
+        std::string words = arrows(actionOf(name), given), input = raw;  // 다듬은 글로 판정하고, 기록에는 말한 그대로 남긴다
         input = soundInput(actionOf(name), endFixed(raw));
         std::unique_lock<std::mutex> lk(mu_);
         if (!external) point(actionOf(name), words, input, dot);
@@ -3048,7 +3056,7 @@ public:
         const auto exec = exec_;
         lk.unlock();
         if (a == Action::Unknown || !exec->supports(a)) return {Failure::Unsupported, "이 동작은 아직 지원하지 않아.", {}};
-        return seek(*exec, a, words);
+        return seek(*exec, a, arrows(a, words));
     }
 
     // 승인 칸의 실행 단추. pick 은 후보 번호다. 대기 중이 아니거나, 만료됐거나, 실행 직전에 찾은 대상이 다르면 실행하지 않는다.
@@ -3104,7 +3112,7 @@ public:
     // `.` 계획의 한 단계가 사용자가 직접 시킨 것인가. propose 와 같은 잣대다: 앱을 다루는 단계는 말에 맞춘 뒤에 본다. 뜻이 갈리거나 모르는 이름이 든 단계는 그 차례에 까닭을 말하고 멈춘다
     bool asked(Action a, std::string words, const std::string& raw, const std::string& earlier) {
         std::string input = raw;
-        input = soundInput(a, endFixed(raw));
+        input = soundInput(a, endFixed(raw)); words = arrows(a, words);
         std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; point(a, words, input, true); }
         std::string doubt;
         if (perApp(*exec) && (!fitApp(*exec, a, words, input, doubt).empty() || !doubt.empty())) return true;
@@ -3134,7 +3142,8 @@ private:
         if (tasks_.size() > 1) if (const Task& two = tasks_[tasks_.size() - 2]; two.input == last.input && (window ? any(two.action, opened) : any(two.action, held)) && squash(two.words) != squash(last.words)) return;  // 한 번에 둘을 열었다
         const std::string path = any(last.action, {Action::FileMove, Action::FileRename}) ? last.target.to : last.target.path;
         const std::string name = window ? trimmed(saidName(last.words)) : path.substr(path.find_last_of("\\/") + 1); if (name.empty() || (window && meantNow(name))) return;
-        const size_t gt = words.find('>'); const std::string head = trimmed(words.substr(0, gt)), rest = gt == std::string::npos || window ? std::string() : " " + words.substr(gt), stem = file && name.rfind('.') != std::string::npos ? name.substr(0, name.rfind('.')) : name;
+        const size_t gt = words.find('>'); std::string head = trimmed(words.substr(0, gt)); const std::string rest = gt == std::string::npos || window ? std::string() : " " + words.substr(gt), stem = file && name.rfind('.') != std::string::npos ? name.substr(0, name.rfind('.')) : name;
+        if (const size_t sep = head.find_last_of("\\/"); file && sep != std::string::npos && head.find(':') == std::string::npos && squash(last.target.label + " " + path).find(squash(head.substr(0, sep))) != std::string::npos) head = trimmed(head.substr(sep + 1));  // 그 파일이 있는 폴더까지 적었다("문서\a.txt")
         if (!head.empty() && !meantNow(head) && !std::regex_search(head.substr(0, 200), pointers(file)) && squash(head) != squash(name) && squash(head) != squash(stem) && squash(head) != squash(name + "창") && squash(head) != squash(last.target.label)) return;
         const std::string now = pointed(file, input, name); if (now != input) { words = name + rest; if (!dot && a != Action::WindowClose) input = now; }  // `.` 명령에서 앞 대화의 대상은 승인을 묻는다(SZ-08). 창 닫기도 이름만 찾아 주고 묻는다
     }

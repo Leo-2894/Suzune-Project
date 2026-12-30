@@ -42,7 +42,8 @@ inline std::string typed(const std::string& words, const std::string& input) {
 
 struct Form { std::string head; const char *done, *cannot, *ask, *able; };  // "크롬 창을 " + "닫았어" / "못 닫았어" / "닫을까?" / "닫는"(건 할 수 있어)
 // words 는 동작의 대상 글(여러 단계면 계획에 적힌 그대로, `@N`은 "그 파일"이 된다), app 은 찾은 앱 이름(앱 실행에만)
-inline Form form(Action a, const std::string& words, const std::string& input, const std::string& app = {}) {
+inline Form form(Action a, const std::string& given, const std::string& input, const std::string& app = {}) {
+    const std::string words = pc::arrows(a, given);
     const size_t gt = words.find('>');
     const std::string one = typed(words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
     auto or_ = [](const std::string& s, const char* other) { return s.empty() ? std::string(other) : s; };

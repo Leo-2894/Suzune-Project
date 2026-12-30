@@ -275,8 +275,10 @@ struct FileExecutor : pc::Executor {
     // sure 를 주면 파일은 꼭 같지 않은 이름으로도 찾는다(loose). 그렇게 찾은 것이 말한 그 파일인지 모르면 false 를 적는다
     std::vector<std::wstring> paths(const std::wstring& raw, bool dirs, bool files, bool* sure = nullptr) const {
         std::vector<std::wstring> out = named(raw, dirs, files);
-        if (!out.empty()) return out;
-        const auto [folder, name] = inFolder(raw);
+        const size_t sep = raw.find_last_of(L"\\/"); const bool part = sep != std::wstring::npos && raw.find(L':') == std::wstring::npos && !network(trimW(raw)) && (out.empty() || (files && GetFileAttributesW(out[0].c_str()) == INVALID_FILE_ATTRIBUTES));  // "여행\a.txt": 그 자리에 없으면 그 폴더 안에서 이름으로 찾는다
+        if (!out.empty() && !part) return out;
+        const auto [folder, name] = part ? std::pair<std::wstring, std::wstring>{trimW(raw.substr(0, sep)), trimW(raw.substr(sep + 1))} : inFolder(raw);
+        out.clear();
         if (folder.empty()) return files && sure ? loose(raw, {}, *sure) : out;
         const std::vector<std::wstring> bases = paths(folder, true, false);  // 앞말도 "문서 폴더의 여행"일 수 있다. 부를 때마다 글이 짧아진다
         if (name.empty()) return dirs ? bases : out;
