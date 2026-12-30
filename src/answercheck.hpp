@@ -396,6 +396,7 @@ inline bool onlyPromise(const std::string& text) {
 }
 
 // 그 다짐이 사용자가 적어 달라고 한 글인가(#175): "확인하겠다고 답장.txt에 적어 줘", "부장님께 보낼 답장 하나 써 줘". 찾아서 적으라는 말이면 다짐은 답이 아니다
+// "이사한다는 소식 알려 줘"처럼 묻는 말에도 "…다는"이 있어서, 적거나 남기거나 저장하거나 복사하라는 말이 뒤따를 때만 불러 준 글로 본다
 // shortcut: 옮길 말은 "…다고, …라고, …다는"의 마지막 하나로 본다. 다른 꼴이 재기에서 보이면 넓힌다
 inline bool dictated(const std::string& text, const std::string& asked) {
     std::string in; for (const char c : asked) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') in += c;
@@ -404,7 +405,11 @@ inline bool dictated(const std::string& text, const std::string& asked) {
     const std::string said = end == impl::npos ? std::string() : in.substr(0, end), rest = end == impl::npos ? in : in.substr(end + len);
     for (const char* k : {"적어", "저장", "써 ", "써드", "지어", "만들어", "복사"}) if (text.find(k) != impl::npos && said.find(k) == impl::npos) return false;  // "바로 적어 볼게"는 시킨 일에 대한 다짐이다
     if (impl::any(rest, {"찾아", "찾은", "알아봐", "알아보", "알아낸", "조사", "검색", "요약", "확인", "살펴", "정리해", "정리한", "골라", "추려", "읽고", "읽어"})) return false;
-    if (end != impl::npos) { for (const char* k : {"하던", "하는데", "들었", "했", "그러", "하니", "하길래", "하네"}) if (rest.rfind(k, 0) == 0) return false; return true; }  // "좋다고 하던데"는 들은 말이다
+    static const std::regex write("(?:적어|써|남겨|지어|만들어|저장해|복사해|추가해|메모해|작성해|더해|붙여|넣어|담아)(?:서|줘|주|줄|드려|드릴|달라|봐|둬|두|놔|놓아|라|요|저장|복사|[.!~]|$)|(?:바꿔|고쳐)(?:서|줘|주|줄)|(?:저장|복사|추가|메모)(?:좀)?(?:해줘|해주|해줄|부탁|[.!~]|$)|보낼까|보내면좋");
+    if (!std::regex_search(rest, write)) return false;
+    static const std::regex about("^(?:[^.!?]{0,60})(?:말|글|답|회신|메시지|문자|쪽지|메모|안내|편지|메일|공지|문구|문장|내용|약속|다짐|식으로|거|걸|것)");
+    if (end != impl::npos) { const std::string mark = in.substr(end, len); if ((mark == "다는" || mark == "라는") && (rest.rfind("데", 0) == 0 || !std::regex_search(rest, about))) return false;  // "이사한다는데", "이사한다는 소식 적어 줘"는 들은 일이다
+        for (const char* k : {"해서", "하던", "하는데", "들었", "했", "그러", "하니", "하길래", "하네"}) if (rest.rfind(k, 0) == 0) return false; return true; }  // "좋다고 하던데"는 들은 말이다
     return impl::any(rest, {"답장", "회신", "쪽지", "메시지", "문자", "편지", "다짐", "각오", "목표", "공지", "안내문", "대사", "문구", "인사"}) && impl::any(rest, {"써", "지어", "만들", "적", "작성", "보낼"});
 }
 

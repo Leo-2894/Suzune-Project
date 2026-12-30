@@ -133,7 +133,8 @@ static void lastAnswers(const fs::path& home) {
     struct Vow { const char *in, *act, *words; bool ok; };
     for (const bool dot : {false, true}) for (const Vow& v : {Vow{"내일까지 확인하겠다고 답장.txt에 적어 줘", "file.write", " > 답장 > 내일까지 확인하겠습니다.", true}, Vow{"집은 내가 알아본다고 새 파일에 써 줘", "file.write", " > 집 > 집은 제가 알아보겠습니다.", true}, Vow{"이모한테 보낼 답장 하나 지어서 저장해 줘", "file.write", " > 답장 > 네, 읽어 볼게요.", true},
             Vow{"일지.txt에 서랍 정리하겠다고 덧붙여 줘", "file.append", "일지.txt > 서랍을 정리하겠습니다.", true}, Vow{"지금 찾는 중이라고 공손하게 써서 복사해 줘", "clip.set", "지금 찾는 중입니다.", true},
-            Vow{"쑥차 효능 찾아서 저장해 줘", "file.write", " > 쑥 > 찾아볼게.", false}, Vow{"쑥차가 좋다고 하던데 효능 적어 줘", "file.write", " > 쑥 > 알아볼게.", false}, Vow{"늦는다고 답장 써서 저장해 줘", "file.write", " > 답장 > 바로 적어 볼게.", false}, Vow{"일지.txt에 어제 날씨 덧붙여 줘", "file.append", "일지.txt > 확인해 볼게.", false}, Vow{"쑥차 효능 복사해 줘", "clip.set", "찾아보겠습니다.", false}}) {
+            Vow{"쑥차 효능 찾아서 저장해 줘", "file.write", " > 쑥 > 찾아볼게.", false}, Vow{"쑥차가 좋다고 하던데 효능 적어 줘", "file.write", " > 쑥 > 알아볼게.", false}, Vow{"늦는다고 답장 써서 저장해 줘", "file.write", " > 답장 > 바로 적어 볼게.", false}, Vow{"일지.txt에 어제 날씨 덧붙여 줘", "file.append", "일지.txt > 확인해 볼게.", false}, Vow{"쑥차 효능 복사해 줘", "clip.set", "찾아보겠습니다.", false},
+            Vow{"방앗간이 문을 닫는다는 소식 적어 줘", "file.write", " > 소식 > 찾아볼게.", false}, Vow{"기차표 값이 오른다는데 얼마인지 적어 줘", "file.write", " > 값 > 확인해 볼게.", false}, Vow{"표는 내가 찾아본다는 말 메모로 남겨 줘", "file.write", " > 메모 > 표는 내가 찾아볼게.", true}, Vow{"저녁에 살펴보겠다고 메모 좀 해 줘", "file.write", " > 메모 > 저녁에 살펴보겠습니다.", true}}) {
         const fs::path p = dir(); std::ofstream(p / L"일지.txt") << "앞줄\n"; One o(p); o.m.plan = std::string(v.act) + "|" + v.words; o.say((dot ? "." : "") + std::string(v.in), "그럴게.", v.act, v.words);
         const bool ok = o.last().status == Status::Pending || o.last().status == Status::Succeeded; if (ok != v.ok) { std::printf("다짐 적기 %d: %s → %s\n", dot, v.in, o.last().why.c_str()); ++failures; }
     }
@@ -151,6 +152,15 @@ static void lastAnswers(const fs::path& home) {
             Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, dir().wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d); m.late = {"소방서가 아직 까닭을 조사 중이야."}; m.text = "찾아볼게."; m.act = "search"; m.words = "시장 불난 까닭";
             const ChatResult r = handleInput(m, c, "시장 불난 까닭 알아보고 알려 줘", VoiceNote{}); CHECK(r.ok && r.text == "소방서가 아직 까닭을 조사 중이야." && m.webs == 1);
             m.webs = 0; m.late = {"식물원 여는 시간을 찾아보는 중이야.", "아홉 시에 열어."}; m.words = "식물원 여는 시간"; const ChatResult again = handleInput(m, c, "식물원 여는 시간 찾아서 알려 줘", VoiceNote{}); CHECK(again.ok && again.text == "아홉 시에 열어." && m.webs == 2);  // 찾는 것을 적은 다짐도 다짐이다
+        }
+        // 묻는 말의 "…다고, …라는"은 불러 준 글이 아니다: 다짐뿐이면 다시 받는다. 적어 달라고 한 다짐은 그대로 답이다(#175)
+        struct Heard { const char *in, *late; bool again; };
+        for (const bool dot : {false, true}) for (const Heard& h : {Heard{"방앗간이 문을 닫는다는 이야기 알려 줘", "찾아볼게.", true}, Heard{"쑥차가 몸에 좋다고 하는 까닭이 뭐야", "바로 확인해 보겠습니다.", true}, Heard{"옛날엔 소금이 돈이었다고 책에 써 있던데 진짜야?", "알아볼게.", true}, Heard{"'봄밤'이라는 노래 누가 불렀어?", "잠깐만, 찾아볼게.", true}, Heard{"기차표 값이 오른다는데 언제야?", "살펴볼게.", true}, Heard{"가게 간판을 바꾼다는 글 봤는데 왜 바꿔", "알아볼게.", true},
+                Heard{"이 글에 모레까지 확인하겠다고 답장 써 줘", "모레까지 확인하겠습니다.", false}, Heard{"이 쪽지에 내가 알아본다는 답 한 줄 적어 줘", "내가 알아볼게.", false}, Heard{"이 공지에 달 안내 문구 하나 지어 줘", "지금 조사하는 중입니다.", false}, Heard{"방앗간이 문을 닫는다는 이야기 알려 줘", "구청이 까닭을 조사 중이야.", false}}) {
+            Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, dir().wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+            m.late = {h.late, "내용은 세 가지야."}; m.text = "잠깐만."; m.act = "search"; m.words = h.in; m.plan = std::string("search|") + h.in;
+            ChatResult r = handleInput(m, c, (dot ? "." : "") + std::string(h.in), VoiceNote{}); if (c.tasks.list().back().status == Status::Pending) r = afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
+            if (!r.ok || m.webs != (h.again ? 2u : 1u) || r.text != (h.again ? "내용은 세 가지야." : h.late)) { std::printf("다짐 %d: %s → %zu번 [%s]\n", dot, h.in, m.webs, r.text.c_str()); ++failures; }
         }
         for (const bool saves : {false, true}) for (const bool dot : {false, true}) for (const bool comes : {false, true}) {
             const fs::path p = dir(); Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
