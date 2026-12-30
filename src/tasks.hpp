@@ -1831,8 +1831,9 @@ inline bool notOrdered(Action a, const std::string& words, const std::string& in
 inline bool asksFirmly(Action a, const std::string& words, const std::string& input) { return strictAsk(a) && orderIn(a, words, input).firm; }
 // 창을 시킨 말 바로 뒤에 짧게 거뒀는가(#175 바퀴 2): "내려 줘 잠깐만", "키워 줘. 스톱". 뒤에 남은 말이 한두 낱말이면 아는 덧말("고마워, 빨리")일 때만 그대로 하고 모르면 묻는다. 더 길면 거두는 말이 있을 때만 묻는다
 inline bool cutShort(Action a, const std::string& words, const std::string& input) {
-    static const std::regex tail("^(?:해|줘|주|줄|놔(?!둬)|놓아|둬|봐|부탁|좀$|한번|볼래|볼게|보자|크게|작게|꽉|가득|버튼|눌러|시켜)"), kind("^(?:고마|고맙|감사|땡큐|부탁|빨리|얼른|어서|당장|지금|바로|제발|응$|네$|좀$|알겠|알았|알지|오케이|ㅎ|ㅋ|ㅠ|요$|꼭$|진짜$|정말$|그리고$|한번$|이제$|다시$|먼저$|일단$|스즈네)|(?:아|야|님|씨|해|어|여|워|네|서|까|데|돼|든|파|게)$"),  // 뒤의 것은 부르는 말과 까닭("복잡해서", "안 보여")이다
-        back("^(?:(?:아|아아|어|엇|앗|음|흠|에이|에잇|야|역시|그냥|지금은|방금|아까|말은|말한|시킨|부탁한|한|거|건|것|그거|이거|그건|이건|창|마음|마음이|생각이|생각해|보니|보니까|이대로|그대로|직접|스즈네|스즈네야|\x01[^ ]*) )*(?:잠깐|잠시|기다려|스톱|스탑|멈춰|정지|노노|노$|노 노|아니(?! ?(?:진짜|정말|너무)? ?(?:고마|고맙|감사))|아냐|아뇨|안 ?돼|됐(?:고|다|네|어|습니다)|그만|관두|관둘|패스|취소|무시|잊어|없던|없었던|필요 ?없|실수|잘못|나중에|이따|내가 (?:할|하)|하지 ?(?:마|말)|(?:그거|이거|그건|이건) ?말고|말고$|말자|말래|안 ?할(?:래|게)|안 ?해(?:도|$| )|괜찮|바뀌|바꿨|틀렸|헷갈|(?:할|둘)게|(?:그냥|냅|놔|이대로|그대로) ?(?:둬|두|둘))");
+    static const std::regex tail("^(?:해|줘|주|줄|놔(?!둬|두)|놓아|둬|봐|부탁|좀$|한번|볼래|볼게|보자|크게|작게|꽉|가득|버튼|눌러|시켜)"), kind("^(?:고마|고맙|감사|땡큐|부탁|빨리|얼른|어서|당장|지금|바로|제발|응$|네$|좀$|알겠|알았|알지|오케이|ㅎ|ㅋ|ㅠ|요$|꼭$|진짜$|정말$|그리고$|한번$|이제$|다시$|먼저$|일단$|스즈네)|(?:아|야|님|씨|해|어|여|워|네|서|까|데|돼|든|파|게|려)$"),  // 뒤의 것은 부르는 말과 까닭("복잡해서", "안 보여")이다
+        back("(?:^| )(?:잠깐|잠시|잠만|기다려|스톱|스탑|멈춰|정지|노노|노$|노 노|아니(?! ?(?:진짜|정말|너무)? ?(?:고마|고맙|감사))|아닌|아냐|아뇨|안 ?돼|됐(?:고|다|네|어|습니다)|그만|관두|관둘|패스|취소|무시|잊어|없던|없었던|필요 ?없|실수|잘못|나중에|이따|내가 (?:할|하)|하지 ?(?:마|말)|(?:그거|이거|그건|이건) ?말고|말고$|말자|말래|안 ?할(?:래|게)|안 ?해(?:도|$| )|괜찮|바뀌|바꿨|틀렸|헷갈|(?:할|둘)게|(?:그냥|냅|놔|이대로|그대로) ?(?:둬|두|둘)|놔두|냅두|싫(?:어|다))"),
+        mine("^(?:그건|이건|저건|지금은|아직은|방금은|아까는|오늘은|말은|나는|난|역시는|그거는|이거는)$");
     std::string s = spaced(input).substr(0, 3000); if (sizing(a)) s = sizeWords(a, s); else s = pairWords(s);
     std::vector<std::string> names; for (size_t p = 0; p <= words.size();) { const size_t q = (std::min)(words.find('>', p), words.size()); names.push_back(squash(words.substr(p, q - p))); p = q + 1; }
     std::string t = marked(s, names); std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(".,!?~", c) && c; }, ' ');
@@ -1841,7 +1842,12 @@ inline bool cutShort(Action a, const std::string& words, const std::string& inpu
     if (at == w.size() || politeEnd(s.substr(0, s.find_last_not_of(" .,!?~") + 1))) return false;  // "내려 주실 수 있나요": 부탁으로 끝났다
     for (++at; at < w.size() && std::regex_search(w[at], tail); ) ++at;
     std::string rest; for (size_t i = at; i < w.size(); ++i) rest += (rest.empty() ? "" : " ") + w[i];
-    if (std::regex_search(rest, back)) return true;
+    for (std::sregex_iterator m(rest.begin(), rest.end(), back), end; m != end; ++m) {  // 그 앞에서 다른 일을 말했으면("숙제는 나중에 할게", "알람 취소해 줘", "엑셀 창 내릴 필요 없어") 그 일을 말한 것이다
+        const std::vector<std::string> before = wordsOf(rest.substr(0, static_cast<size_t>(m->position()))); const std::string it = m->str();
+        const bool other = std::any_of(before.begin(), before.end(), [&](const std::string& x) { return (x.size() >= 6 && endsOne(x, {"은", "는", "엔"}) && !std::regex_search(x, mine)) || endsOne(x, {"외에", "밖에", "외"}) || std::any_of(verbs.begin(), verbs.end(), [&](const char* k) { return x.rfind(k, 0) == 0; }); }),
+                   thing = !before.empty() && it.find("취소") != std::string::npos && !oneOf(before.back(), {"말", "말은", "거", "건", "것", "그거", "이거", "그건", "이건", "방금", "그냥", "아", "아니", "역시", "다시", "지금", "부탁"});
+        if (!other && !thing && !(before.size() == 1 && before[0] == "이제" && it.find("됐다") != std::string::npos)) return true;
+    }
     return at < w.size() && w.size() - at <= 2 && std::all_of(w.begin() + at, w.end(), [](const std::string& x) { return x[0] != kMark && (!std::regex_search(x, kind) || (x.size() >= 6 && lastSyllable(x.substr(0, x.size() - 3)) % 28 == 20 && x.find("겠") == std::string::npos && x.find("못했") == std::string::npos && !endsWith(x, "있어"))); });  // "마음 상했어"처럼 지난 일은 까닭인지 모른다
 }
 // 되돌리기 어려운 일은 시키는 말 뒤에 거두는 말이 있기만 하면 그렇다고 본다. 무엇을 취소하라는 말인지 몰라도 묻는다. 그 밖의 일은 "그냥 둬" 여섯 꼴만 여기서 보고, 나머지는 전처럼 dropped 가 본다
