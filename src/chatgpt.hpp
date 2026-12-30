@@ -895,7 +895,8 @@ private:
         ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced}, voice, request) : checkedAnswer([&](const char* note) {
             const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });
             return one.ok && nothing(one, plain) ? failed({"response_empty"}) : one;  // 작업·기억·알림 줄만 온 답은 정상(PR #123 R1-1, Issue #168)
-        }, context);
+        }, context, askedNow(recent));
+        cutLeak(res, context, askedNow(recent), voice);
         if (res.ok && nothing(res, plain)) return failed({"response_empty"});
         if (!res.ok) return res;
         std::string& text = res.text;

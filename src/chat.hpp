@@ -399,13 +399,22 @@ inline ChatResult recheckedAnswer(const ResponseMeta& first, ChatResult again, c
 }
 // 걸리지 않으면 한 번만 부른다. 걸리면 한 번 다시 받고, 그것도 걸리면 말 없는 반응으로 바꾼다(걸린 글은 화면·맥락·기억 요약에 남기지 않는다).
 // 다시 받기가 실패하면 그 실패를 돌려준다. 걸린 첫 답으로 되돌아가지 않는다.
+// asked 를 주면 모델의 속말(leak.hpp)이 섞인 답도 한 번 다시 받는다(#175)
 template <class Once>
-ChatResult checkedAnswer(Once once, const answercheck::Context& context) {
+ChatResult checkedAnswer(Once once, const answercheck::Context& context, const std::string& asked = {}) {
     ChatResult first = once(nullptr);
     if (!first.ok) return first;
     const char* why = answercheck::violation(first.text, context);
+    if (!why && !asked.empty() && context.expectKorean && !context.crisis && leak::in(first.text, asked)) return recheckedAnswer(first.meta, once(nullptr), "answer_broken", context);
     if (!why) return first;
     return recheckedAnswer(first.meta, once(retryNote(why)), why, context);
+}
+
+// 다시 받은 답에도 남은 속말을 뺀다. 함께 온 일본어는 버리고, 남은 글을 따로 번역해 읽는다. 문장마다 보인 답은 이미 걸렀다
+inline void cutLeak(ChatResult& r, const answercheck::Context& context, const std::string& asked, std::shared_ptr<onecall::Voice>& voice) {
+    if (!r.ok || r.live || !context.expectKorean || context.crisis) return;
+    std::string text = leak::cut(r.text, asked); if (text == r.text) return;
+    r.text = std::move(text); voice.reset(); r.meta.guard += (r.meta.guard.empty() ? "" : ",") + std::string("answer_cut");
 }
 
 // ---- 답과 일본어를 한 호출로(Issue #158) ----
@@ -847,7 +856,8 @@ private:
         ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced}, voice, request) : checkedAnswer([&](const char* note) {
             const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
             return one.ok && nothing(one, plain) ? bad : one;  // 작업·기억·알림 줄만 온 답은 정상(PR #123 R1-1, Issue #168)
-        }, context);
+        }, context, askedNow(recent));
+        cutLeak(res, context, askedNow(recent), voice);
         if (res.ok && nothing(res, plain)) return bad;
         if (!res.ok) return res;
         std::string& text = res.text;

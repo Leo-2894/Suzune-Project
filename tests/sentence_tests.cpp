@@ -288,6 +288,32 @@ static void tripped(bool gpt) {
 }
 
 // SS-04: 일본어가 빠지거나 어긋난 답, 끊긴 답
+// 모델의 속말(#175 바퀴 2). 영어 메모, 뜬금없는 다른 문자, 앱 안의 동작 이름은 보이지도 들리지도 적히지도 않는다. 보통 답은 자르지 않는다
+static void leakWords() {
+    std::vector<std::string> table; for (const auto& r : pc::actionTable()) if (const std::string c = pc::actionCode(r.action); c.find('.') != std::string::npos) table.push_back(c);
+    for (const std::string& c : table) if (std::find(leak::codes().begin(), leak::codes().end(), c) == leak::codes().end()) { std::printf("속말에서 볼 동작 이름이 빠짐: %s\n", c.c_str()); ++failures; }
+    CHECK(leak::codes().size() == table.size());
+    for (const char* s : {"Должно быть?", "ตอนนี้ล่ะ", "Maybe the user wants volume.", "Reply in korean only.", "창 목록은 window.list.", "Then say final line.", "volume.up 하면 돼.", "The answer should be short.", "(need a task line)"}) if (!leak::sentence(s, "소리 좀 키워 줘")) { std::printf("놓친 속말: %s\n", s); ++failures; }
+    for (const char* s : {"소리 키웠어.", "Let It Be.", "OK!", "Need for Speed.", "Only Then Say Maybe 같은 제목이야.", "report.final.txt 파일이야.", "app.do.txt", "C:\\file.new", "example.com/doc.read", "RTX 4070 SUPER.", "- PC", "1. ", "1,200원.", "α β γ δ", "| need | task |", "東京。", "ありがとう。", "I am fine, thank you.", "USB-C to HDMI.", "모스크바(Москва)는 추워."}) if (leak::sentence(s, "소리 좀 키워 줘")) { std::printf("보통 글을 속말로 봄: %s\n", s); ++failures; }
+    CHECK(!leak::sentence("volume.up 은 소리를 키우는 이름이야.", "volume.up 이 뭐야?"));
+    for (const char* tail : {"Maybe need task line only.", " Должно быть?", "\nReply only then. volume.up 끝."}) { sentences::Rules k; k.check.expectKorean = true; const auto h = read(std::string("알았어.\n[ja] [normal]わかったよ、うん。") + tail, 1, k); CHECK(h->shown == "알았어." && !has(h->spoken, "task") && !has(h->spoken, "Долж") && !has(h->spoken, "volume")); }
+    const std::string bad = "소리를 키울게. Maybe need task line. 소리 volume.up. Okay. 지금은 30이야.\n끝.";
+    CHECK(leak::cut(bad, "소리 좀 키워 줘") == "소리를 키울게. 지금은 30이야.\n끝." && leak::cut(bad, "영어로 말해 줘") == bad && leak::cut(bad, "파이썬 코드 짜 줘") == bad && leak::cut("Need task. Say only that.", "안녕").empty());
+    for (const char* s : {"이렇게 해.\n```\nneed task only\nvolume.up\n```\n끝.", "안녕. 잘 잤어? 3.5분만 기다려.\n1. 물\n2. 차"}) CHECK(leak::cut(s, "방법 알려 줘") == s);
+}
+static void leaks(bool gpt) {
+    const std::string good = "소리를 키웠어. 더 키울까?";
+    for (const bool dub : {true, false}) for (const size_t step : {size_t(0), size_t(1)}) {
+        const auto ja = [&](const char* s) { return dub ? std::string("\n[ja] [normal]") + s : std::string(); };
+        { App a(gpt); a.ctx.dub.on = dub; int n = 0; a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; return ++n == 1 ? Play{"Maybe the user wants volume.\n알았어." + ja("分かったわ、うん。"), step} : Play{good, step}; };  // 아무것도 보이기 전이면 한 번 다시 받는다
+            const App::Told t = a.tell("소리가 좀 작네"); CHECK(n == 2 && t.r.ok && t.r.text == good && !has(a.voiced(), "分かった") && !has(debugMarkdown(a.ctx), "the user wants")); }
+        { App a(gpt); a.ctx.dub.on = dub; int n = 0; a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{"알았어." + ja("分かったわ、うん。") + (dub ? "\n[ko] " : " ") + "Должно быть? 소리는 volume.up. 끝." + ja("終わりよ、うん。") + "\n[task:launch] 메모장", step}; };
+            const App::Told t = a.tell("소리가 좀 작네"); CHECK(n == 1 && t.shown == "알았어." && t.r.text == "알았어." && !t.r.cut.empty() && t.r.taskJson.empty() && !has(a.voiced(), "終わり") && !has(debugMarkdown(a.ctx), "volume.up")); }
+        { App a(gpt); a.ctx.dub.on = dub; int n = 0; a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{"알았어. Need task line. 됐어." + ja("分かったわ、うん。"), step}; };  // 다 받아 보이는 답. 다시 받은 답에도 있으면 뺀다
+            const ChatResult r = a.say("소리가 좀 작네"); CHECK(n == 2 && r.ok && r.text == "알았어. 됐어."); a.clear(); a.read(r.dub); CHECK(!dub || a.voiced() == kOther); }
+        { App a(gpt); a.ctx.dub.on = dub; a.server.play = [&](const std::string&) { return Play{"Say need, then task. 이건 영어 문장이야.", step}; }; CHECK(has(a.say("영어 문장 하나 만들어 줘").text, "Say need")); }
+    }
+}
 static void spoiled(bool gpt) {
     struct Case { const char* name; Play play; std::string shown, voiced; size_t translated; bool cut = false; std::string asked = {}; };
     Play fail{kLong + "\n", 1}; fail.text = fail.text.substr(0, fail.text.find("\n[mem")); fail.fail = "error"; Play full = fail; full.fail = "length"; Play cut = fail; cut.fail.clear(); cut.cut = true;
@@ -540,9 +566,9 @@ static void engines(bool gpt) { App a(gpt); auto other = std::make_shared<OtherS
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    splits(); same(); lines(); inside(); names(); early(); checks(); inline_(); endings(); cut(); tail(); sounds(); fuzz();
+    splits(); same(); leakWords(); lines(); inside(); names(); early(); checks(); inline_(); endings(); cut(); tail(); sounds(); fuzz();
     std::vector<std::thread> all;  // 앱 한 벌마다 서버와 폴더가 따로다. 두 공급자를 나란히 본다
-    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); waiting(gpt); mute(gpt); after(gpt); engines(gpt); });
+    for (const bool gpt : {true, false}) all.emplace_back([gpt] { good(gpt); tripped(gpt); spoiled(gpt); leaks(gpt); kept(gpt); closing(gpt); foreign(gpt); stopped(gpt); held(gpt); tasks(gpt); searching(gpt); busy(gpt); waiting(gpt); mute(gpt); after(gpt); engines(gpt); });
     for (auto& t : all) t.join();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("모두 통과\n");
     return failures != 0;

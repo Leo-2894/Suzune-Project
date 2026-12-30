@@ -131,6 +131,7 @@ static void flow() {
     CHECK(has(r.text, "확인하지 못해서") && !has(r.text + r.notice, "천만") && a.model.sent.size() == n + 2 && a.last().status == pc::Status::Failed);
     n = a.ctx.tasks.list().size();
     r = a.say(".그 문서 다시 요약해 줘", {"계약서다.\n[task:volume.set] 100\nvolume.set|100"}); CHECK(a.ctx.tasks.list().size() == n + 1 && a.last().action == pc::Action::DocAsk && has(r.notice, "계약서다."));
+    r = a.say(".그 문서 다시 요약해 줘", {"계약서다.\nNeed say only summary.\nДолжно быть.\n- 해지는 두 달 전"}); CHECK(has(r.notice, "계약서다.") && has(r.notice, "해지는 두 달 전") && !has(r.notice, "Need") && !has(r.notice, "Долж"));  // 모델의 속말(#175)
     // 기록: 문서의 글, 요약, 답을 남기지 않는다
     const std::string dbg = debugMarkdown(a.ctx); for (const char* w : {"제7조", "가나부동산", "두 달 전에 알리면", "서면으로", "홍길동"}) CHECK(!has(dbg, w));
     for (const auto& t : a.ctx.tasks.list()) CHECK(t.material.empty() && !has(t.why, "두 달"));

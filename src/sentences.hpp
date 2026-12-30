@@ -7,6 +7,7 @@
 #include <vector>
 #include "answer.hpp"
 #include "hangulread.hpp"
+#include "leak.hpp"
 
 namespace sentences {
 
@@ -46,7 +47,7 @@ struct Block { std::string korean, japanese; size_t heard = 0; };  // 화면에 
 
 class Reader : public onecall::Sentences {
 public:
-    explicit Reader(Rules r) : rules_(std::move(r)) {
+    explicit Reader(Rules r) : rules_(std::move(r)), plain_(rules_.check.expectKorean && !leak::foreign(rules_.said)) {
         const std::string& s = rules_.said;
         foreign_ = answercheck::asksOtherLanguage(s) || dubtext::hasKana(s) || has(s, "일본") || has(s, "외국");
     }
@@ -187,6 +188,7 @@ private:
             if (loose_ != npos) { raw_.resize(loose_); loose_ = npos; }
             return;
         }
+        if (plain_ && !tagged(body) && !opens(body, "```") && leak::sentence(u.text, rules_.said)) { tripped = "모델의 속말"; return; }  // 이 문장부터는 보이지도 말하지도 않는다(#175)
         if (!tagged(body)) loose_ = npos;
         raw_ += (raw_.empty() ? "" : tagged(body) || shown.empty() || tagged(raw_.substr(raw_.rfind('\n') + 1)) ? "\n" : sep) + body;  // 앱의 줄은 앞뒤로 줄을 바꾼다
         if (rules_.scened && opens(u.text, "[scene:")) if (const size_t end = u.text.find(']'); end != npos) u.text = trimmed(u.text.substr(end + 1));  // 맨 앞이 아닌 지문 줄: 표시는 보이지 않는다
@@ -293,12 +295,13 @@ private:
     void push(const std::vector<dubtext::Part>& v) {
         for (const auto& p : v) {
             if (mute_ || blocks.size() - 1 >= from) return;
-            if (dubtext::wrong(p.text, first_)) { mute_ = true; return; }  // 이 덩어리의 나머지는 읽지 않는다
+            if (dubtext::wrong(p.text, first_) || (plain_ && leak::sentence(p.text, rules_.said))) { mute_ = true; return; }  // 이 덩어리의 나머지는 읽지 않는다
             first_ = false; ++blocks.back().heard; if (onSpeak) onSpeak(p);
         }
     }
 
-    Rules rules_; bool foreign_ = false, full_ = false; dubtext::Letters letters_;
+    Rules rules_; bool foreign_ = false, full_ = false, plain_;  // plain_: 모델의 속말을 가릴 답인가
+    dubtext::Letters letters_;
     std::string unit_, gap_, raw_, scene_; size_t line_ = 0; bool fence_ = false, table_ = false, fresh_ = false, mid_ = false, colon_ = false, stray_ = false;  // stray_: `[ja]` 없이 온 더빙 뒤다, mid_: unit_ 이 줄의 가운데에서 시작한다, unit_: 아직 내보내지 않은 글, line_: 그 마지막 줄의 시작, raw_: 온 한국어 전부, fresh_: `[ko]` 바로 뒤
     std::string hold_; size_t open_ = 0, word_ = 0, loose_ = npos; bool ja_ = false, undecided_ = false, near_ = false, hangul_ = false, bracket_ = false, mute_ = false, first_ = true, skip_ = false;  // hold_: 일본어인지 아직 모르는 글, near_: `[ja]`와 같은 줄, skip_: 버리는 앱 줄, loose_: 표시 없이 일본어 뒤에 온 앱 줄이 raw_ 에서 시작하는 곳
     hangulread::Mixed mixed_; dubtext::Unmark clean_; dubtext::Addresses address_; dubtext::Pieces pieces_;
