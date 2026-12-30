@@ -72,7 +72,7 @@ inline bool lead(std::vector<std::string> w, const std::string& who, bool order)
     if (i == w.size()) return true;
     const std::string s = join(w, i, w.size());
     static const std::regex why("(?:니까|니깐|거든|거든요|는데|은데|건데|인데|텐데|려고|테니|게|게요|거야|거예요|라서|졸려|피곤해)$"), not_("라고|다고|냐고|자고 했|래서|그러는데|라는데|다는데|냐는데|달라|달래|라던|했는데|하던데|었는데|았는데|말하|말했|시켰|시키|아까|어제|그때|옛날|예전|지난|내일|모레|나중|취소|말고|지 ?마|번역|이라는|영어로|만약|혹시라도");
-    return s.size() <= 120 && std::regex_search(s, why) && !std::regex_search(s, not_) && !told::front({w.begin() + static_cast<std::ptrdiff_t>(i), w.end()}, s, order);
+    return s.size() <= 120 && std::regex_search(s, why) && !std::regex_search(s, not_) && !telling::front({w.begin() + static_cast<std::ptrdiff_t>(i), w.end()}, s, order);
 }
 inline bool clauses(const std::vector<std::string>& w, size_t from, std::vector<Step>& out) {
     if (out.size() >= 3) return false;
@@ -135,7 +135,7 @@ inline Order read(const std::string& raw, const std::string& who = {}, int nowSe
     Order o; if (!detail::takeTime(s, nowSec, o)) return no;
     const std::vector<std::string> w = detail::split(s);
     if (w.empty() || w.size() > 30) return no;
-    const bool order = told::firm(s);
+    const bool order = telling::firm(s);
     for (size_t i = 0; i < w.size(); ++i) {
         std::vector<Step> steps;
         if (!detail::lead({w.begin(), w.begin() + static_cast<std::ptrdiff_t>(i)}, who, order) || !detail::clauses(w, i, steps)) continue;

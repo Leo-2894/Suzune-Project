@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace told {
+namespace telling {
 
 using Words = std::vector<std::string>;
 inline Words split(const std::string& s) { Words v; std::istringstream in(s); for (std::string w; in >> w;) { while (!w.empty() && std::string(",.!~").find(w.back()) != std::string::npos) w.pop_back(); if (!w.empty()) v.push_back(w); } return v; }
@@ -96,4 +96,4 @@ inline bool stranger(const std::string& s, std::string targets, const std::strin
     return false;
 }
 
-}  // namespace told
+}  // namespace telling
