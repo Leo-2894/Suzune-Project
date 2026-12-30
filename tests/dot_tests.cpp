@@ -567,6 +567,28 @@ int main() {
         }
         { Task t = ctx.tasks.propose("app.do", "메모장 > Notepad > 우유 쓰기", "메모장에 우유 써 줘", true); CHECK(t.status == Status::Rejected && fake->runs == 2); }  // 자료라는 표시가 붙었으면 어느 길이든 같다
     }
+    {   // 간단한 셈(#175): 계산기라고 말하지 않았으면 앱 안에서 하겠다고 묻지 않고 앱이 풀어 답한다
+        for (const auto& [task, said] : {std::pair<const char*, const char*>{"12 곱하기 7", "답은 84야."}, {"9000 빼기 1250 곱하기 3", "답은 5,250이야."}, {"2+3*4", "답은 14야."}, {"(2 + 3) × 4", "답은 20이야."}, {"1,234,567 더하기 3", "답은 1,234,570이야."}, {"48000원의 15퍼센트", "답은 7,200이야."},
+                 {"3만 원 나누기 4명 계산하기", "답은 7,500이야."}, {"20000에서 13500원을 빼기", "답은 6,500이야."}, {"10 ÷ 4", "답은 2.5야."}, {"100 나누기 3", "답은 약 33.333333이야."}, {"5 빼기 12", "답은 -7이야."}, {"0.1+0.2", "답은 0.3이야."}, {"2^10", "답은 1,024야."}, {"-1500 더하기 500", "답은 -1,000이야."}, {"30000을 4로 나누기", "답은 7,500이야."}, {"5천에 3만을 더하기", "답은 35,000이야."}})
+            if (const std::string got = sums::solve(task).said; got != said) { std::printf("셈: %s → %s\n", task, got.c_str()); ++failures; }
+        for (const char* task : {"", "환율 계산", "7", "7 18 250 더하기", "7, 18, 250 더하기", "3만 5천 더하기", "9의 제곱근", "10 나누기 0", "100달러 곱하기 3", "12 곱하기", "곱하기 3", "(2+3", "평균 구하기 3+4", "12.3.4+1", "9^9^9^9", "1 더하기 2 어제", "30000을 4로 나누기 2", "30000에 4 500 더하기", "3에 4"}) if (!sums::solve(task).shown.empty()) { std::printf("풀면 안 되는 셈: %s → %s\n", task, sums::solve(task).said.c_str()); ++failures; }
+        struct Apps : FakeExecutor { bool supports(Action a) const override { return a == Action::AppDo || FakeExecutor::supports(a); } };
+        for (const bool dot : {true, false}) {
+            const auto ask = [&](const std::string& in, const std::string& task, const std::string& talk = "계산해 볼게.") { struct R { ChatResult r; std::shared_ptr<Apps> f; size_t tasks; int calls; }; CommandContext c; auto f = std::make_shared<Apps>(); c.tasks.use(f); Counting p; p.plans = {"app.do|" + task}; p.text = talk + "\n[task:app.do] " + task; const ChatResult r = handleInput(p, c, (dot ? "." : "") + in); return R{r, f, c.tasks.list().size(), p.replies + p.decides}; };
+            for (const char* in : {"2,400원짜리 여섯 개면 얼마야", "2400 곱하기 6 해 줘", "공책 여섯 권 값 좀 알려 줄래"}) { const auto k = ask(in, "계산기 > Calculator > 2400 곱하기 6"); CHECK(has(k.r.text, "답은 14,400이야.") && k.r.taskJson.empty() && k.f->runs == 0 && k.tasks == 0 && k.calls == 1 && has(k.r.notice, "2400*6 = 14,400")); }
+            { const auto k = ask("원둘레 좀 구해 줘", "계산기 > Calculator > 반지름 3인 원둘레"); CHECK(has(k.r.text, "바로 풀지 못했어") && k.r.taskJson.empty() && k.tasks == 0); }
+            if (dot) {  // 모델이 셈은 못 한다고 하면 식만 한 번 더 받아 푼다. 식이 아니면 전처럼 못 한다고 하고, 셈이 아닌 말에는 더 부르지 않는다
+                const auto none = [&](const std::string& in, const std::string& why, const std::string& sum) { struct R { ChatResult r; int calls; std::string note; }; CommandContext c; auto f = std::make_shared<Apps>(); c.tasks.use(f); Counting p; p.plans = {why, sum}; const ChatResult r = handleInput(p, c, in); CHECK(f->runs == 0 && r.taskJson.empty() && c.tasks.list().empty()); return R{r, p.decides, p.lastNote}; };
+                { const auto k = none(".공책 여섯 권에 2,400원씩이면 다 해서 얼마야", "none|계산은 못 해|app.do", "2400*6"); CHECK(k.r.text == "답은 14,400이야." && k.calls == 2 && k.note == sums::kNote); }
+                { const auto k = none(".공책 6권이면 얼마야", "none|계산은 못 해|app.do", "none"); CHECK(has(k.r.text, "못 해.") && !has(k.r.text, "답은") && k.calls == 2); }
+                for (const char* in : {".메일 3통 보내 줘", ".계산기로 3 더하기 4 해 줘", ".원둘레 계산해 줘"}) { const auto k = none(in, has(in, "메일") ? "none|메일은 못 보내|" : "none|계산은 못 해|app.do", "3+4"); CHECK(!has(k.r.text, "답은") && k.calls == 1); }
+            }
+            // 계산기를 말했거나 가리켰으면 전처럼 묻는다. 다른 앱도 전과 같다
+            for (const char* in : {"계산기에서 2400 곱하기 6 해 줘", "계산기로 2400 곱하기 6 해 줘", "거기에 2400 곱하기 6 넣어 줘", "그 앱에서 2400 곱하기 6 해 줘"}) { const auto k = ask(in, "계산기 > Calculator > 2400 곱하기 6"); CHECK(!k.r.taskJson.empty() && !has(k.r.text, "14,400") && k.f->runs == 0 && k.tasks == 1); }
+            { const auto k = ask("우유 사기 적어 줘", "메모장 > Notepad > 우유 사기 쓰기"); CHECK(!k.r.taskJson.empty() && k.f->runs == 0); }
+            if (!dot) { const auto k = ask("2400원짜리 여섯 개면 얼마야", "계산기 > Calculator > 2400 곱하기 6", "모두 14,400원이야."); CHECK(k.r.text == "모두 14,400원이야." && k.r.taskJson.empty()); const auto w = ask("2400원짜리 여섯 개면 얼마야", "계산기 > Calculator > 2400 곱하기 6", "114,400원쯤이야."); CHECK(has(w.r.text, "답은 14,400이야.")); }
+        }
+    }
     {   // F2: 자료에서 나온 대상은 찾기·파일 정리·고르기 칸을 거쳐도 자료 표시가 이어져, 쓰는 단계마다 승인받는다
         CommandContext ctx; Counting p;
         auto fake = clipCtx(ctx, [] { return Read{State::Text, "보고서\n둘째 줄"}; });

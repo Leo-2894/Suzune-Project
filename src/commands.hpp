@@ -21,6 +21,7 @@
 #include "dot.hpp"
 #include "say.hpp"
 #include "alarmedit.hpp"
+#include "sums.hpp"
 #include "youtube.hpp"
 #include "docs.hpp"
 #include "chain.hpp"
@@ -851,6 +852,12 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                     if (!c->shown.empty()) r.notice += (r.notice.empty() ? "" : "\n") + c->shown;
                     log += (log.empty() ? "" : "\n") + line; noteResult(provider, ctx, c->json.empty() ? c->said : "알림을 바꿀지 승인 칸으로 물었어. 아직 바꾸지 않았어.");
                 }
+            if (r.ok && pc::actionOf(r.taskName) == pc::Action::AppDo) if (const std::string sum = sums::plain(r.taskWords, sent); !sum.empty()) {  // 간단한 셈(#175): 앱 안에서 하겠다고 묻지 않고 답을 잇는다
+                const sums::Answer a = sums::solve(sum); r.taskName.clear(); r.taskWords.clear();
+                if (!sums::told(r.text, a)) r.text += (r.text.empty() ? "" : " ") + a.said;
+                if (!a.shown.empty()) { r.notice += (r.notice.empty() ? "" : "\n") + a.shown; log += (log.empty() ? "" : "\n") + a.shown; }
+                noteResult(provider, ctx, a.said);
+            }
             if (live && r.ok && (!r.taskName.empty() || !r.remind.empty())) {  // 일을 시작하기 전에 알린다. 화면은 끝날 때까지 입력을 막고 진행 줄과 "멈춤"을 보인다(PR #172 R1-1, R2-1)
                 const pc::Action first = r.taskName.empty() ? pc::Action::RemindAdd : pc::actionOf(r.taskName);
                 job->show(first == pc::Action::Unknown ? std::string("화면을 여는 중이야") : std::string(pc::actionName(first)) + " 하는 중이야");
@@ -1032,6 +1039,14 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         if (!plan.error) { ++tries; break; }
     }
     if (plan.error) return end("무슨 말인지 몰라서 아무것도 안 했어. 다르게 말해 주거나 점 없이 부탁해 줘.");
+    if (!plan.cannot.empty() && tries < 4 && sums::refused(plan.cannot, pc::actionOf(plan.closest) == pc::Action::AppDo, body)) {  // 셈을 못 한다고 했다(#175): 식만 받아 앱이 푼다. 식이 아니면 전처럼 못 한다고 한다
+        const auto got = job->call([&provider, body] { try { return provider.decide(sums::kNote, body); } catch (const std::exception&) { return ChatResult{false, {}}; } });
+        if (got && got->ok) {
+            { std::lock_guard<std::mutex> lk(ctx.mu); ctx.tokens.add(got->meta); }
+            if (const sums::Answer a = sums::solve(dot::trim(got->text)); !a.shown.empty()) return end(a.said, a.shown, a.shown);
+        }
+        if (job->stopped()) return end(job->over() + " 아무것도 안 했어.");
+    }
     if (!plan.cannot.empty()) {
         // 이유는 모델의 글이다: 지나치게 길거나 할 수 있는 일을 스스로 말하면 쓰지 않는다. 대안은 앱이 동작 표와 실행기로 확인한 것만 말하고 실행하지 않는다(결정 7734443826 §5)
         std::string why = plan.cannot.size() > 300 || pc::squash(plan.cannot).find("수있") != std::string::npos ? std::string() : say::reason(plan.cannot);
@@ -1057,6 +1072,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         if (const std::optional<AlarmSaid> c = alarmChange(ctx, add->words, body)) return end(c->said + (std::count_if(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return s.action == "remind.add"; }) > 1 ? " 알림은 한 번에 하나씩 바꿔. 나머지는 따로 말해 줘." : ""), c->shown, c->shown, c->json);  // 지우고 새로 만들기로 적은 것도 고치기다
     if (plan.steps.size() > 1) return startPlan(provider, ctx, body, plan.steps, ticket, earlier);
     const dot::Step& step = plan.steps[0];
+    if (pc::actionOf(step.action) == pc::Action::AppDo) if (const std::string sum = sums::plain(step.words, body); !sum.empty()) { const sums::Answer a = sums::solve(sum); return end(a.said, a.shown, a.shown); }  // 간단한 셈(#175)
     const std::string asked = query.empty() ? body : query;
     job->show(std::string(pc::actionName(pc::actionOf(step.action))) + " 하는 중이야");
     const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier, ctx.info.persona, !query.empty());
