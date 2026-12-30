@@ -120,6 +120,7 @@ static void lastAnswers(const fs::path& home) {
         m.plan = "search|목에 좋은 차\nfile.write| > 차 둘 > [마지막 답]"; m.late = "배숙도 좋아."; m.act.clear(); ChatResult s = handleInput(m, c, ".목에 좋은 차 알아보고 차 둘에 저장해", VoiceNote{});
         for (int i = 0; i < 3 && c.tasks.list().back().status == Status::Pending && !has(c.tasks.list().back().why, "배숙"); ++i) afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
         CHECK(c.tasks.list().back().status == Status::Pending && has(c.tasks.list().back().why, "적을 글: 배숙도 좋아.") && !fs::exists(p / L"차 둘.txt"));
+        c.tasks.approve(c.tasks.list().back().id, 0); CHECK(get(p / L"차 둘.txt") == "배숙도 좋아.\r\n\r\n출처:\r\n- https://gana.example/");  // 조사해서 남기는 글에는 출처도 적는다(#175)
         // 알아보고 적어 달라는 말은 찾으라고 시킨 말이라, 묻는 것은 적을 글 하나뿐이다
         int k = 0; for (const char* in : {".쑥차 효능 알아보고 쑥에 적어 줘", ".쑥차 효능 찾아보고 쑥에 저장해", ".쑥차 효능 검색하고 쑥에 메모해 줘", ".쑥차 효능 알아봐서 쑥 파일로 남겨 줘"}) {
             m.plan = "search|쑥차 효능\nfile.write| > 쑥 > [마지막 답]"; m.late = "쑥 " + std::to_string(++k) + "번"; handleInput(m, c, in, VoiceNote{}); const pc::Task one = c.tasks.list().back(); if (!has(one.why, "적을 글: " + m.late)) std::printf("말: %s\n", in); CHECK(one.status == Status::Pending && has(one.why, "적을 글: " + m.late)); c.tasks.expire();

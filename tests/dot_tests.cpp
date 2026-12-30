@@ -813,6 +813,9 @@ int main() {
         r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"launch|메모장 > Notepad\nlaunch|그림판 > Paint"}); CHECK(fake->runs == 0 && !r.taskJson.empty());  // 말에 없는 앱이 끼면 전체를 묻는다
         r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"none|못 해"}); CHECK(fake->runs == 0 && p.decides == 1 && p.replies == 1 && has(r.text, "대화 답"));  // 계획이 서지 않으면 대화로 간다
         r = go("형이 메모장 켜고 소리 줄여 달래", {"launch|메모장 > Notepad\nvolume.down|"}); CHECK(fake->runs == 0 && p.decides == 0 && p.replies == 1);
+        // 알아보고 문서로 남기기. 적을 글은 보이고 묻는다
+        for (const char* s : {"전기 자전거 종류 조사해서 문서로 정리해 줘", "부산 숙소 알아보고 메모로 남겨 줘", "김치 담그는 법 찾아본 다음에 파일로 저장해 주세요"}) if (!chain::several(s)) { std::printf("FAIL 조사 %s\n", s); ++failures; }
+        for (const char* s : {"전기 자전거 종류 조사해 줘", "형이 숙소 알아보고 문서로 정리해 달래", "숙소 알아보고 문서로 정리했어", "숙소 알아보고 문서로 정리하지 마", "숙소 알아보고 메일로 보내 줘", "어제 조사해서 문서로 정리해 뒀어", "숙소 알아봐서 문서로 정리하면 돼?", "숙소 알아보고 문서로 정리해 줘 아니 됐어"}) if (chain::several(s)) { std::printf("FAIL 조사 아님 %s\n", s); ++failures; }
         go("메모장 켜고 볼륨 줄이고 다음 곡 틀고 크롬 닫아 줘", {"launch|메모장 > Notepad\nvolume.down|\nmedia.next|\nwindow.close|크롬"}); CHECK(fake->runs == 0);  // 넷은 하지 않고 나눠 달라고 한다
     }
 

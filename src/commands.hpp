@@ -111,7 +111,7 @@ inline std::string nowStamp(bool forFile = false) {
 constexpr size_t kMaxDebugTurns = 100;
 
 struct VoiceNote { bool on = false; long long recordMs = -1, transcribeMs = -1; };  // 음성 입력(Issue #126): 소리·받아쓴 글이 아니라 표시와 시간만
-struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; std::string notice = {}; long long shownMs = -1, soundMs = -1; bool app = false; size_t heard = 0; long long from = 0, to = 0; };  // app: 앱이 쓴 답, heard: 몇 번째로 오간 말인가, from~to: 이 턴이 낸 작업 번호(from 은 빼고). 시간은 이 답의 더빙(ms, 숫자만). notice 는 작업 결과 안내 줄(say::redacted 로 가린 것)
+struct Turn { std::string user; bool ok; std::string text; ResponseMeta meta; std::string time; unsigned dub = 0; long long translateMs = -1, synthMs = -1; VoiceNote voice; std::string notice = {}; long long shownMs = -1, soundMs = -1; bool app = false; size_t heard = 0; long long from = 0, to = 0; std::vector<std::string> sources = {}; };  // sources: 웹 자료로 한 답의 출처. app: 앱이 쓴 답, heard: 몇 번째로 오간 말인가, from~to: 이 턴이 낸 작업 번호(from 은 빼고). 시간은 이 답의 더빙(ms, 숫자만). notice 는 작업 결과 안내 줄(say::redacted 로 가린 것)
 
 struct AppInfo {
     std::string mode, persona, version = "dev", buildSha = "unknown", debugDir;
@@ -164,6 +164,7 @@ struct CommandContext {
         }
         return {out, {}, pc::pointsTalk(at, input, count), "오간 말 " + std::to_string(count) + "번" + (more ? "(그 앞의 것은 빠졌어)" : "") + ", 끝 줄: " + pc::briefBody(end)};
     }
+    static std::string cited(const std::vector<std::string>& urls) { std::string s; for (const std::string& u : urls) s += "\n- " + u; return s.empty() ? s : "\n\n출처:" + s; }  // 조사해서 문서로 남기는 글에는 출처도 적는다(#175)
     static bool readTurn(const std::string& user) {  // 읽은 자료로 답한 턴인가
         const size_t p = user.rfind(" ["); if (p == std::string::npos || user.back() != ']') return false;
         for (const char* k : {" [화면 자료: ", " [클립보드 자료, ", " [웹 자료: "}) if (user.rfind(k, p) == p) return true;
@@ -185,7 +186,7 @@ struct CommandContext {
             const Turn& t = turns[i]; const std::string text = plain(t.text); std::vector<pc::Task> own;
             for (const pc::Task& k : all) if (k.id > t.from && k.id <= t.to) own.push_back(k);
             if (t.user.rfind("[먼저 말 걸기", 0) == 0 && t.ok) return {text, {}, false};
-            if (t.ok && readTurn(t.user)) return {text, {}, sure && t.from == t.to && points(i, false)};
+            if (t.ok && readTurn(t.user)) return {text + (chain::looksUp(input) ? cited(t.sources) : ""), {}, sure && t.from == t.to && points(i, false)};
             for (size_t k = own.size(); k--;) if (pc::actionRow(own[k].action).body != pc::Body::None && !own[k].external) {  // 앞에서 적은 글이 있으면 그 글이다
                 const std::string body = pc::writtenOf(own[k].action, own[k].words).text; if (body.empty() || body == pc::kTalk || body == pc::kLastAnswer || own[k].filled == 2) continue;
                 return {body, {}, sure && own[k].filled == 1 && own[k].status == pc::Status::Succeeded && points(i, true)};
@@ -1349,7 +1350,7 @@ inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, con
     if (r.ok && r.scened) cleanScene(r);
     if (r.ok && !r.text.empty()) ctx.dub.offer(ticket, r.text, r.dub, r.dubNote, r.voice);
     turn.dub = r.dub; turn.notice = log;
-    if (web) { r.sources = read.sources; r.queries = read.queries; }  // 답이 실패해도 무엇을 검색했는지는 보인다
+    if (web) { turn.sources = r.sources = read.sources; r.queries = read.queries; }  // 답이 실패해도 무엇을 검색했는지는 보인다
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         for (const auto& u : read.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
