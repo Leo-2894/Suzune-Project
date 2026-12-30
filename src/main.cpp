@@ -1997,7 +1997,8 @@ static int run(int argc, char** argv) {
     if (trialTrace) pcFiles->open = trialOpen;
     const auto tubeEyes = std::make_shared<ytwin::WinEyes>();
     if (trialTrace) { tubeEyes->openWith = trialOpen; tubeEyes->mine = [trialUsers](HWND h) { return !trialUsers->mine(reinterpret_cast<unsigned long long>(h)); }; }  // 사용자의 탭은 주소도 읽지 않는다
-    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(std::make_shared<clipboard::Executor>(pcFiles));  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
+    const auto clip = std::make_shared<clipboard::Executor>(pcFiles); if (!mock) clip->edit = clipEditor(*cmd, *provider);
+    std::shared_ptr<pc::Executor> pcBase = mock ? (pcFake ? std::make_shared<pc::FakeExecutor>() : nullptr) : std::static_pointer_cast<pc::Executor>(clip);  // 소리·밝기·미디어·시스템 정보(#131 ②), 열기·찾기·파일 정리(#131 ③), 클립보드(#131 ④)
     if (!mock) pcBase = std::make_shared<pairs::Executor>(pcBase, [](const pc::Target& t, const std::string& spot, const pc::Target& on) {  // 창 둘을 나란히 놓기(#175)
         const CommandContext::Placed p = bundlewin::place(t, spot, {}, 3000, reinterpret_cast<HWND>(on.window)); return pc::Done{p.ok ? pc::Failure::None : pc::Failure::VerifyFailed, p.why};
     });

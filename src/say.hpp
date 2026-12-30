@@ -102,6 +102,7 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::SysBattery: return {"배터리를 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::SysDisk: return {"남은 공간을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::ClipSet: return {"클립보드에 글을 ", "넣었어", "넣지 못했어", "넣을까?", "넣는"};
+        case Action::ClipEdit: return {"복사해 둔 글을 ", "고쳐서 넣었어", "못 고쳤어", "고쳐서 다시 넣을까? 그 글을 연결된 AI에 보내고, 지금 복사해 둔 글은 고친 글로 바뀌어.", "고쳐 넣는"};
         case Action::ClipSummary: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "요약할까?", "요약하는"};
         case Action::ClipTranslate: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "번역할까?", "번역하는"};
         case Action::RemindAdd: return {"알림을 ", "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
@@ -168,7 +169,7 @@ inline std::string detail(const Task& t) {
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
         case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileTrash: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
-        case Action::ClipSet: return t.why;  // 무엇을 넣었는지
+        case Action::ClipSet: case Action::ClipEdit: return t.why;  // 무엇을 넣었는지, 고친 글이 몇 자인지
         case Action::AppDo: return t.why;    // 한 걸음과 계산기의 답
         case Action::MediaNow: return t.material;  // 제목·가수
         case Action::WindowList: return t.material;  // 앱 이름
@@ -582,6 +583,12 @@ inline constexpr Spoken kSpoken[] = {
     {"아래에서 고르면 이어서 할게.", "[normal]下から選んでくれたら、続きをやるよ。"},
     {"재생했어.", "[normal]再生したよ。"},
     {"멈췄어.", "[normal]止めたよ。"},
+    {"복사해 둔 글을 고쳐서 넣었어.", "[normal]コピーしてある文章を直して入れ直したよ。"},
+    {"복사해 둔 글을 못 고쳤어.", "[normal]コピーしてある文章は直せなかったよ。"},
+    {"그런데 복사해 둔 글을 못 고쳤어.", "[normal]でも、コピーしてある文章は直せなかったよ。"},
+    {"복사해 둔 글을 고쳐 넣는 건 할 수 있어.", "[normal]コピーした文章を直して入れ直すのはできるよ。"},
+    {"복사해 둔 글을 고쳐서 다시 넣을까?", "[normal]コピーしてある文章を直して入れ直そうか？"},
+    {"이어서 복사해 둔 글을 고쳐서 다시 넣을까?", "[normal]続けて、コピーしてある文章を直して入れ直そうか？"},
     {"문서 둘을 견줬어.", "[normal]二つの文書を比べたよ。"},
     {"문서 둘을 못 견줬어.", "[normal]二つの文書は比べられなかったよ。"},
     {"그런데 문서 둘을 못 견줬어.", "[normal]でも、二つの文書は比べられなかったよ。"},
@@ -590,6 +597,9 @@ inline constexpr Spoken kSpoken[] = {
     {"이어서 문서 둘을 견줘 볼까?", "[normal]続けて、二つの文書を比べてみようか？"},
     {"두 글을 연결된 AI에 보내게 돼.", "[normal]二つの文章は、つながっているエーアイに送ることになるよ。"},
     {"두 문서의 글은 똑같아.", "[normal]二つの文書は、まったく同じだよ。"},
+    {"그 글을 연결된 AI에 보내고, 지금 복사해 둔 글은 고친 글로 바뀌어.", "[normal]その文章はつないであるAIに送って、いまのコピーは直した文章に変わるよ。"},
+    {"복사한 글 고쳐 넣기는 하지 않았어.", "[normal]コピーした文章は直さなかったよ。"},
+    {"승인 시간이 지나서 복사한 글 고쳐 넣기는 하지 않았어.", "[normal]返事の時間が過ぎたから、コピーした文章は直さなかったよ。"},
     {"문서 둘 견주기는 하지 않았어.", "[normal]文書は比べなかったよ。"},
     {"승인 시간이 지나서 문서 둘 견주기는 하지 않았어.", "[normal]返事の時間が過ぎたから、文書は比べなかったよ。"},
     {"어떤 문서 둘을 견줄지 말해 줘.", "[normal]どの二つの文書を比べるか教えて。"},
