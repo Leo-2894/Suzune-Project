@@ -205,6 +205,27 @@ static void sent() {
     CHECK(go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true) == "강릉 날씨", "`.` 명령: " + go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true));
 }
 
+// 모델의 찾을 말이 이번 말과 어긋나면 사용자가 물은 말을 그대로 보낸다(#175 바퀴 2). 모델이 더한 낱말은 나가지 않는다. 아는 꼴이 아니면 묻는다: 이름 같은 말, 아는 사람, 묻는 사람의 일, 이 PC의 것, 뒤에 이어진 이야기, 모델이 딴것을 찾으려 한 때
+static void ownWords() {
+    struct S { const char *words, *in, *want; };
+    for (const S& x : std::vector<S>{
+             {"목화솜 이불 추천 충전재 브랜드", "두꺼운 목화솜 이불 추천해 줘", "두꺼운 목화솜 이불 추천해 줘"}, {"튤립 구근 화분 배수 시기", "튤립 구근 언제 심어?", "튤립 구근 언제 심어?"}, {"무쇠 프라이팬 관리 시즈닝 기름", "무쇠 프라이팬 어떻게 닦아?", "무쇠 프라이팬 어떻게 닦아?"},
+             {"목포 유람선 요금 시간표 예약", "목포 유람선 얼마야?", "목포 유람선 얼마야?"}, {"목포 수족관 휴관일 입장 마감", "목포 수족관 몇 시까지 들어가?", "목포 수족관 몇 시까지 들어가?"}, {"수족관 경로 버스 환승", "수족관 어떻게 가면 돼", "수족관 어떻게 가면 돼"},
+             {"제습기 추천 후기 용량 소음", "제습기 추천해 주세요 후기도 같이요", "제습기 추천해 주세요 후기도 같이요"}, {"목포 날씨 강수 확률 기온", "담주에 목포 비 와?", "담주에 목포 비 와?"}, {"우울증 증상 자가 진단 문항", "우울증 초기 증상 알려 줘", "우울증 초기 증상 알려 줘"},
+             {"목포 눈 예보 적설량 기온", "이혼 소송 때문에 목포 가는데 눈 와?", "목포 가는데 눈 와?"},  // 앞의 이야기는 나가지 않는다
+             // 짝: 물어야 할 말
+             {"목포 호텔 렌터카", "목포 수족관 몇 시까지 해?", ""}, {"목포 펜션 렌터카", "목포에 비 와?", ""}, {"태수 이불 추천 남성 브랜드 가격대", "태수 이불 추천해 줘", ""}, {"이불 추천 신혼 브랜드", "시누이한테 줄 이불 추천해 줘", ""}, {"이불 추천 신혼 브랜드", "큰동서 쓸 거 추천해 줘", ""},
+             {"회식 장소 예약 단체", "회식 언제 해?", ""}, {"월세 평균 시세 관리비", "월세 얼마나 밀렸어?", ""}, {"치과 진료 예약 야간 응급", "치과 진료 몇 시야?", ""}, {"학원 시간표 등록", "다니는 학원 몇 시까지 해?", ""}, {"택배 배송 조회 위치", "택배 언제 와?", ""},
+             {"목포 눈 예보 적설량", "목포 눈 언제 그쳐 이혼 상담 받기로 했어", ""}, {"목포 눈 예보 상담", "내일 이혼해 목포에 눈 와?", ""}, {"제습기 추천 용량 소음", "제습기 추천해 줘 요즘 우울해", ""}, {"제습기 추천 용량 소음", "제습기 추천해 달라고 하더라", ""},
+             {"볼륨 조절 단축키 설정", "볼륨 어떻게 줄여?", ""}, {"정형외과 추천 가격 후기", "저번에 갔던 정형외과 얼마야?", ""}, {"연말정산 환급금 조회 방법", "연말정산 얼마나 받아?", ""}, {"거래 내역 조회 은행 방법", "거래 내역 어떻게 가?", ""}, {"이별 극복 방법 상담", "이별 어떻게 견뎌?", ""}, {"제습기 추천 용량 소음", "제습기 추천은 됐어", ""}, {"목포 맛집 주차 후기", "검색하지 말고 목포 맛집 알려 줘", ""}})
+        for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; b.propose("search", x.words, x.in, false, false, dot, false, {}, "하루"); CHECK(e->ran == x.want, std::string(x.in) + (dot ? " [.] " : " ") + "-> " + e->ran); }
+    // 무엇을 찾을지 말하지 않았으면 앞 이야기에서 고른 말로 찾지 않고, 그 까닭을 말하며 묻는다
+    for (const char* in : {"알아봐 줘", "그거 좀 알아봐 줘", "검색해 줘", "다시 찾아봐 줘!"}) for (const bool dot : {false, true}) {
+        pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; const pc::Task t = b.propose("search", "목포 맛집", in, false, false, dot);
+        CHECK(!e->runs && t.status == pc::Status::Pending && t.why.rfind("무엇을 찾을지", 0) == 0, std::string(in) + (dot ? " [.] " : " ") + t.why);
+    }
+}
+
 // 묻는 까닭은 실제 까닭이다(#175 바퀴 2). 사적인 말이 없으면 사적인 말이라고 하지 않는다. 묻는지는 그대로다
 static void whyAsked() {
     struct W { const char *words, *in, *why; };
@@ -219,14 +240,14 @@ static void whyAsked() {
     // 타자와 음성도 같다. 사용자가 물은 말이면 먼저 제안한 작업이라고 하지 않고, 모델이 정말 먼저 꺼냈을 때만 그렇게 말한다
     for (const bool voice : {false, true}) {
         const auto why = [&](const char* words, const char* in) { pc::TaskBook v; auto x = std::make_shared<Any>(); v.use(x); v.unfit = places::unfit; const pc::Task t = v.propose("search", words, in, false, voice); CHECK(x->runs == 0 && t.status == pc::Status::Pending, std::string(in) + ": 물어야 한다"); return t.why; };
-        for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"수족관 가는 길", "수족관 어떻게 가면 돼"}, {"제습기 추천 후기", "제습기 추천해 주세요 후기도 같이요"}, {"세탁기 청소", "세탁기 청소 어떻게 하더라"}}) CHECK(why(words, in).rfind("찾아 달라는 말인지", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
+        for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"마음 정리", "마음 정리 어떻게 하나"}, {"볼륨 줄이기", "볼륨 어떻게 줄이나요"}, {"세탁기 청소", "세탁기 청소 어떻게 하더라"}}) CHECK(why(words, in).rfind("찾아 달라는 말인지", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
         for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"속초 맛집", "모레 속초 가"}, {"속초 맛집", "오늘 심심하다"}, {"불면증 치료", "요즘 잠이 안 와"}}) CHECK(why(words, in).rfind("먼저 제안한 작업이라", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
     }
     CHECK(b.propose("search", "속초 맛집", "오늘 심심하다", false).why.rfind("먼저 제안한 작업이라", 0) == 0, "모델이 꺼낸 것: " + b.list().back().why);
 }
 
 int main() {
-    whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }

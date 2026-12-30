@@ -975,7 +975,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     const dot::Step& step = plan.steps[0];
     const std::string asked = query.empty() ? body : query;
     job->show(std::string(pc::actionName(pc::actionOf(step.action))) + " 하는 중이야");
-    const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier, {}, !query.empty());
+    const pc::Task t = ctx.tasks.propose(step.action, step.words, asked, false, false, true, false, earlier, ctx.info.persona, !query.empty());
     if (answersWithMaterial(t)) {  // 창 읽기·클립보드·검색: 캐릭터가 그 자료로 답한다(결정 1 + 답 1)
         ChatResult w = materialReply(provider, ctx, t);
         w.notice = materialLine(t, step, !query.empty()) + (w.notice.empty() ? "" : "\n" + w.notice);

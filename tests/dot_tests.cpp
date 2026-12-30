@@ -266,6 +266,13 @@ int main() {
         const ChatResult r = handleInput(p, ctx, ".검색 서울 날씨");
         CHECK(r.ok && !r.system && p.searches == 1 && p.webs == 1 && p.decides == 0);
     }
+    {   // `.`의 웹 검색도 지금 캐릭터의 이름을 안다(#175 바퀴 2). 캐릭터를 묻는 말은 밖에서 찾지 않고 묻는다
+        for (const char* name : {"새별", ""}) {
+            CommandContext ctx; Counting p; p.text = "응."; ctx.info.persona = name;
+            ctx.tasks.use(std::make_shared<SearchExecutor>(std::make_shared<FakeExecutor>(), [&p](const std::string& q) { return webSearch(p, q); }));
+            p.plans = {"search|새별 생일"}; handleInput(p, ctx, ".새별 생일 알려 줘"); CHECK(p.searches == (*name ? 0 : 1));
+        }
+    }
     {   // 음성: 앞 `.`을 지워 대화로 보낸다(말로는 `.` 명령을 만들 수 없다)
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "응.";
         handleInput(p, ctx, ".볼륨 30", VoiceNote{true, 1000, 500});

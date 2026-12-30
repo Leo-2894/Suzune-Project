@@ -2546,7 +2546,7 @@ inline std::string withoutMe(const std::string& part) {
 }
 // 지난 일이나 기분을 말한 낱말인가("냈는데", "울었어", "힘들어서"). "개봉했던"처럼 뒤를 꾸미는 말은 아니다
 inline bool storyWord(const std::string& w) {
-    static const std::regex mood("^(?:힘들|우울|아프|아파|슬프|슬퍼|외로|외롭|속상|괴로|죽고)");
+    static const std::regex mood("^(?:힘들|우울(?!증|장애)|아프(?!리카|간)|아파(?!트|치)|슬프|슬퍼|외로|외롭|속상|괴로|죽고)");
     if (std::regex_search(w, mood)) return !endsWith(w, "때");
     if (endsWith(w, "던")) return false;
     for (size_t i = 0; i + 3 <= w.size(); ++i) if ((static_cast<unsigned char>(w[i]) & 0xF0) == 0xE0) { const std::string c = w.substr(i, 3); const int k = lastSyllable(c); if (k >= 0 && k % 28 == 20 && c != "있" && c != "겠") return true; }
@@ -2584,17 +2584,27 @@ inline std::string askedOnly(const std::string& text, const std::string& who, co
     }
     return out;
 }
+inline bool howTo(const std::string& flat) {  // "어떻게"가 다루는 법이나 가는 길을 묻는가. "이별 어떻게 견디나, 볼륨 어떻게 줄이나"는 아니다
+    static const std::regex care("어떻게(?:씻|닦|빨아|빠나|세탁|청소|없애|제거|보관|손질|만들|만드|끓|구워|굽|삶|데치|데쳐|찌|쪄|담그|담가|절이|절여|무쳐|볶|튀기|튀겨|키우|키워|심|말려|말리|접어|접나|묶|먹|생겼|신청|발급|예매)"), way("(?:에서|서)[^ ]*까지(?:는)?(?:버스로|기차로|지하철로|차로|걸어서)?어떻게(?:가|간)|(?:역|공항|터미널)에서[^ ]{2,24}어떻게(?:가|간)|(?:역|공항|터미널|케이블카|공항버스|도서관|박물관|미술관|수족관|동물원|식물원|수목원|해수욕장|스키장)(?:은|는|에|까지)?어떻게(?:가|간)"),
+        desk("(?:신고|신청|환불|발급|갱신|해지|손질|세탁|보관|(?:입장|이용|주차)(?:요금|료)|(?:운영|영업|관람|진료)시간)(?:은|는|이|가)?어떻게(?:하|해|되|돼)");
+    const std::string way_ = std::regex_replace(flat.substr(0, 600), std::regex("(?:내|지|구|영)역"), "곳");  // "거래 내역"은 역이 아니다
+    return std::regex_search(flat.substr(0, 600), care) || std::regex_search(flat.substr(0, 600), desk) || std::regex_search(way_, way);
+}
+// 부탁 뒤에 덧붙인 아는 말("… 추천해 주세요 비교도 같이요")을 뗀다
+inline std::string withoutAdd(const std::string& one) {
+    static const std::regex add("[ ,]+(?:비교|후기|가격|순위|장단점|장점|단점)(?:도|까지)(?: ?(?:같이|함께))?(?:요)?[.!~ ]*$"); std::smatch m; const std::string s = one.substr(0, 600); return std::regex_search(s, m, add) && s.size() == one.size() ? s.substr(0, static_cast<size_t>(m.position())) : one;
+}
 inline std::vector<Asked> askedIn(const std::string& words, const std::string& input, const std::string& who, const std::vector<std::string>& keys) {
     static const std::regex job("(?:알려|말해|찾아|알아봐|알아봐서|비교해|견줘|골라|추천해|짚어|소개해|설명해|가르쳐|뽑아|꼽아|조사해|확인해|살펴봐|훑어|보여)(?:줘|주|줄|봐|$)|궁금(?:해|한데|하다)|알고싶(?:어|다|은데)|추천(?:좀|부탁|$)"), ends("(?:야|냐|니|나|까|지|요|어|와|가|대|돼|데)$");
     static const std::regex muse("(?:(?:였|했|었|았)지|더라|(?:좋을|할|갈|볼|살|먹을|탈|입을|쓸)까)(?:요)?$"), order("검색|찾아봐|찾아줘|찾아주|알아봐|search");  // muse: 떠올리거나 함께 고민하는 말
     std::vector<Asked> out;
-    for (const std::string& one : sentences(input)) {
-        std::string s = squash(one).substr(0, 600); const bool mark = !s.empty() && s.back() == '?'; while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back();
-        bool what = false; for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어때", "어디", "왜", "어느"}) what = what || s.find(k) != std::string::npos;
+    for (const std::string& whole : sentences(input)) {
+        const std::string one = withoutAdd(whole); std::string s = squash(one).substr(0, 600); const bool mark = !s.empty() && s.back() == '?'; while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back();
+        bool what = howTo(s); for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어때", "어디", "왜", "어느"}) what = what || s.find(k) != std::string::npos;
         Asked a; a.order = std::regex_search(lowerAscii(s), order); a.told = std::regex_search(s, job) && (requestForm(Action::Search, one) || asksFirmly(Action::Search, words, one) || std::regex_search(s, std::regex("(?:궁금|알고싶)[^ ]*$|추천(?:좀)?$")));
         { const std::vector<std::string> last = wordsOf(spaced(one)); if (last.size() > 1 && last.back() == "좀" && knownWord(last[last.size() - 2], keys)) a.told = true; }  // "김치 담그는 법 좀"
         if (!a.order && !a.told && !((mark || (what && std::regex_search(s, ends))) && !std::regex_search(s, muse))) continue;
-        std::vector<std::string> w; { std::istringstream in(one); for (std::string x; in >> x;) w.push_back(x); }
+        std::vector<std::string> w; { std::istringstream in(whole); for (std::string x; in >> x;) w.push_back(x); }
         size_t from = 0; bool plan = false; std::string head, before;
         for (size_t i = 0; i + 1 < w.size(); ++i) {
             head += (head.empty() ? "" : " ") + w[i]; std::string x = w[i]; while (!x.empty() && std::string(".,!~").find(x.back()) != std::string::npos) x.pop_back();
@@ -2620,13 +2630,73 @@ inline bool lostTurn(const std::string& asked, const std::string& words) {
     }
     return false;
 }
+// 모델이 고른 찾을 말이 이번 말과 어긋날 때, 묻는 대신 사용자가 물은 토막(where)을 그대로 보내도 되는가(#175 바퀴 2). 나가는 것은 사용자가 직접 물은 한 마디뿐이고, 모델이 더한 낱말은 나가지 않는다
+// 막을 말이 아니라 넘길 꼴을 적어 둔다: 모델도 같은 것을 찾으려 했고(물은 말의 중심이 찾을 말에 있다), 한 마디로 끝나고, 모르는 낱말은 셋까지이며 이름이나 이야기로 보이지 않고, 물음은 누구의 일도 아닌 것(값, 걸리는 시간, 다루는 법, 여는 곳의 때)이다. 하나라도 모르면 아니다(묻는다)
+// "내 월급, 면접 언제, 회식 어디"처럼 묻는 사람의 일은 밖에서 찾을 수 없다. 알려 달라고 시킨 말("이혼 절차 알려 줘")은 물음이 아니라서 그 종류를 보지 않는다
+// shortcut: 이름은 글자 꼴로만 짐작한다. 두 글자 물건이 이름처럼 생기면 묻고, 드문 이름은 모른다. 자주 틀리면 글자를 더한다
+inline bool nameLike(const std::string& w) {  // "민준, 김민준"처럼 생긴 말
+    static const std::string family = "김이박최정강조윤장임한오서신권황안송류전홍고문양손배백허유남심노하곽성차주우구나민진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예봉사부",
+        first = "가강건경고광규근기나남다도동라루리마명미민병보상서석선설성세소솔송수순승시신아안양여연영예용우원유윤은이인일재정제종주준지진찬창채철초춘태하한해현형혜호홍화효희빛새슬봄", second = "결경국권규균근기나남담덕도동라란람랑래련름리린림미민별빈빛상서석선섭성솔수숙순슬승식아안애연열영예옥온완용우욱운웅원유윤율은인일임자재전정제조주준중지진찬채철태하학한해향혁현형혜호홍화환후훈휘희";
+    static const std::set<std::string> thing = {"서울", "수원", "인천", "대전", "제주", "경주", "전주", "진주", "원주", "여수", "나주", "영주", "양주", "성남", "하남", "안동", "안산", "안성", "용인", "서산", "아산", "양산", "마산", "울산", "일산", "정선", "태안", "해남", "남해", "동해", "서해", "강원", "경기", "영동", "안양", "고성", "양평", "가평", "인도", "이란", "남원", "수서", "신안", "영암", "영화", "수도", "도시", "도로", "유리", "안경", "전화", "수영", "지진", "소주", "수리", "기준", "이유", "기온", "여름", "소리", "도서", "주식", "우주", "지하", "고기", "나라", "여권", "서류", "보험", "가지", "가스", "미래", "지구", "소화", "전기", "주소", "연도", "은하", "시장", "공원", "수납", "소재", "효과", "사용", "화성", "아래", "이름", "하나", "소식", "초기", "우유", "제철"};
+    const auto in = [](const std::string& set, const std::string& c) { for (size_t i = 0; i + 3 <= set.size(); i += 3) if (set.compare(i, 3, c) == 0) return true; return false; };
+    if (thing.count(w) || lastSyllable(w) < 0) return false;
+    return (w.size() == 6 && in(first, w.substr(0, 3)) && in(second, w.substr(3))) || (w.size() == 9 && in(family, w.substr(0, 3)) && in(first, w.substr(3, 3)) && in(second, w.substr(6)));
+}
+inline bool ownAsk(const std::string& where, const std::string& who, const std::vector<std::string>& keys, bool told, const std::set<std::string>& loose) {
+    static const std::regex pc("파일|문서|폴더|화면|클립보드|메일|메시지|볼륨|음량|밝기|블루투스|와이파이|탭|메모장|설정|바로가기|아이콘"),
+        kin("시댁|처가|친정|외가|본가|큰집|시누이|시동생|동서|제부|제수|처형|올케|매제|매부|조카|사돈|팀원|동료|상사|부하|직원|동창|동기|선배|후배|이웃|집주인|세입자|아기|아이|애기|아들|딸|사람|우리(?!나라)|다니는|아는|그놈|전남친|전여친"),
+        mine("월급|연봉|용돈|급여|보너스|면접|회식|모임|약속|상견례|소개팅|결혼|이혼|파혼|퇴사|이직|출근|퇴근|회사|직장|학원|유치원|어린이집|수업|시험|성적|학점|검진|검사|수술|입원|퇴원|진료|결과|택배|배송|주문|통장|계좌|잔고|잔액|대출|빚|재산|거래|내역|비밀번호|비번|암호|주민|전화번호|연락처|주소|일기|이력서|생일|생신|제사|기일|나이|몸무게|키|체중|임신|유산|생리|회비|야유회|소풍|엠티|워크숍|운동회|졸업|입학|장례|돌잔치|지난번|저번|아까|그때|얼마나(?:받|내|냈|남|모|벌|썼)|환급|벌금|과태료|세금|관리비|월세|보증금|등록금|학비|병원비|택시비|왜(?:안|못|자꾸|이렇|이리|나|날)|(?:뭐|무슨[^ ]{0,12})(?:먹|입|들|볼|봐|하|해|사|살|신)"),
+        open("도서관|박물관|미술관|수족관|동물원|식물원|놀이공원|공원|해수욕장|스키장|눈썰매장|빙상장|영화관|터미널|공항|역(?:$| )|지하철|버스|열차|기차|유람선|여객선|케이블카|막차|첫차|축제|벚꽃|단풍|개봉|출시|개장|개막|월드컵|올림픽|공휴일|추석|설날|태풍|장마|약국|은행|우체국|주민센터|보건소|마트|백화점|시장|수목원"),
+        yes("(?:열어|닫아|해|있어|하나|열려|쉬어)(?:요)?$"), enter("몇시까지(?:들어|입장)"), goes("(?:언제|몇시|몇월|며칠)(?:에|쯤|까지|부터)*(?:가|와|봐|만나|먹|자|일어|들어와|돌아와)"), grow("언제(?:심|피|펴|수확|따|갈아|교체)"), cost("얼마(?:야|예요|에요|나|쯤|정도|$|인|마다|들)|몇(?:분|시간|도|개|번|그램|컵|리터|칼로리|킬로|원)|며칠(?:마다|동안|까지|떠|걸|가)"), other("언제|몇시|몇월|며칠|어디|누구|누가|몇살|몇명"), kind("추천|골라|비교|알려|설명|소개|짚어|꼽아|뽑아|견줘|가르쳐|검색|찾아|알아봐");
+    static const std::regex plain("^(?:(?:월|화|수|목|금|토|일)욜(?:에|날)?|담주(?:에)?|담달(?:에)?|새로|오래|직접|아래|아래로|우리나라|국내)$"), wh("^(?:몇|얼마|언제|무슨|뭐|누구|누가|어떤|어떻게|어디|왜|어느|며칠)"), add("^(?:비교|후기|가격|순위|장단점|종류|방법|이유|특징|차이)(?:도|까지|랑|하고)?$|^(?:같이|함께)(?:요)?$"), aux("^(?:줘|줘요|주|주라|줄|줄래|줄래요|주세요|주실|주시|봐|봐줘|돼|돼요|되|될|해|하|싶|좋|있)"), noun("(?:에|에서|에서는|으로|로|까지|부터|마다|의|을|를|용|도|만)$"), order("알려|골라|해|찾아|짚어|꼽아|뽑아|견줘|가르쳐|알아봐"), look("(?:운|한|로운|스러운|잘하는)$|^(?:넓은|좁은|얇은|깊은|얕은|짙은|밝은|높은|낮은|굵은|가는|여는|노는|찬|매운|추운|더운|놓을|둘|신을|입을|덮을|깔|걸)$");
+    const std::vector<std::string> w = wordsOf(spaced(where)); const std::string text = spaced(where).substr(0, 600), flat = [&] { std::string s = squash(where).substr(0, 600); while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back(); return s; }();
+    if (w.empty() || w.size() > 12 || std::regex_search(text, kin) || std::regex_search(flat, pc) || privateTalk(where, who)) return false;
+    if (told ? !std::regex_search(flat, kind) : std::regex_search(flat, mine)) return false;
+    bool strict = false;  // "수원 토욜에 비 와?, 도서관 일욜에 열어?"는 모르는 낱말이 하나도 없을 때만
+    if (!told) {  // 물음의 종류
+        const bool when = std::regex_search(flat, other), how = flat.find("어떻게") != std::string::npos;
+        const bool rain = std::regex_search(text, std::regex("(?:^| )(?:비|눈)(?:가|도)?(?: |$)")) && !std::regex_search(flat, goes), place = std::regex_search(text, open) && std::regex_search(flat, yes); strict = !how && !when && (rain || place);
+        if (strict) {} else if (how ? !howTo(flat) : when ? std::regex_search(flat, goes) || !(std::regex_search(text, open) || std::regex_search(flat, enter) || std::regex_search(flat, grow) || std::regex_search(flat, cost)) : !(std::regex_search(flat, cost) || flat.find("왜") != std::string::npos || flat.find("무슨") != std::string::npos || flat.find("뭐") != std::string::npos || knownPiece(where, keys))) return false;
+    }
+    // 모델도 같은 것을 찾으려 했는가. "강릉 도서관 몇 시까지 해?"에 "강릉 호텔"을 골랐으면 딴것이다. 물은 말의 중심(마지막 이름말)이나 이름말 둘이 찾을 말에 있어야 한다
+    static const std::regex wet("(?:^| )(?:비|눈)(?:가|도)?(?: |$)"), sky("날씨|비|눈|강수|강우|강설|예보|기온|기상"); size_t shared = 0; bool head = false;
+    for (const std::string& x : w) {
+        if (std::regex_search(x, wh) || (told && std::regex_search(x, order))) break; if (knownWord(x, {}) || x.size() < 6 || std::regex_search(x, plain)) continue;
+        head = std::any_of(keys.begin(), keys.end(), [&](const std::string& k) { return k.size() >= 6 && !loose.count(k) && (k.find(x.substr(0, 6)) != std::string::npos || x.find(k.substr(0, 6)) != std::string::npos); }); shared += head;
+    }
+    if (std::regex_search(text, wet) ? std::none_of(keys.begin(), keys.end(), [&](const std::string& k) { return std::regex_search(k, sky); }) : !shared || (!head && shared < 2)) return false;
+    int odd = 0; bool asked = false, key = false; std::string sofar;
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i]; sofar += (i ? " " : "") + x; const std::string next = i + 1 < w.size() ? w[i + 1] : std::string(); const bool last = next.empty(), own = std::regex_search(x, plain), known = own || knownWord(x, keys) || (x.size() >= 6 && std::any_of(keys.begin(), keys.end(), [&](const std::string& k) { return k.rfind(x, 0) == 0; })), light = i > 0 && x == "거" && std::regex_search(w[i - 1], std::regex("(?:운|한|은|큰|싼)$"));  // light: "가벼운 거 추천해 줘". "줄 거, 쓸 거"는 누구에게 줄지 모른다
+        if (oneOf(x, {"안", "못", "말고", "빼고"}) && !knownPiece(where, keys)) return false;  // 모르는 말과 함께면 무엇을 뒤집는지 모른다
+        if (storyWord(x) || (!last && joinsOn(x, next) && !onlyPlan(sofar, keys)) || (!light && endsOne(x, {"거", "것", "걸"})) || (!own && !std::regex_search(x, aux) && endsOne(x, {"래", "라고", "라는", "다는", "대요"})) || (!knownWord(x, {}) && nameLike(x))) return false;
+        if (x.size() > 6) for (const char* j : {"이", "가", "은", "는", "을", "를", "의", "랑", "도", "와", "과"}) if (endsWith(x, j) && nameLike(x.substr(0, x.size() - 3))) return false;
+        key = key || std::any_of(keys.begin(), keys.end(), [&](const std::string& k) { return k.size() > 3 && x.rfind(k, 0) == 0; });
+        const bool request = std::regex_search(x, kind), ends = !last && !std::regex_search(next, aux);
+        if (asked && !request && !std::regex_search(x, aux) && !std::regex_search(x, add)) return false;  // 시킨 말 뒤에 다른 말이 이어진다
+        if (request && told && !std::regex_search(x, add)) asked = asked || std::regex_search(x, order);
+        const int k = lastSyllable(x); const int vowel = k < 0 ? -1 : k / 28 % 21;
+        const bool shut = k >= 0 && k % 28 == 0 && (vowel == 0 || (vowel == 1 && endsOne(x, {"해", "내", "대", "래"})) || vowel == 4 || vowel == 6 || vowel == 9 || vowel == 14);  // "이혼해, 그쳐, 와"처럼 말을 맺는 끝소리
+        if (known) { if (ends && !request && shut && !own && !knownWord(x, {}) && std::find(keys.begin(), keys.end(), x) == keys.end() && !std::regex_search(x, noun)) return false; if (ends && oneOf(x, {"와", "와요", "해", "해요", "돼", "돼요", "있어", "없어", "나와", "가", "가요", "좋아", "많아"})) return false; continue; }
+        if (!last && !std::regex_search(x, noun) && !std::regex_search(x, look) && (shut || endsOne(x, {"이", "가", "은", "는", "랑", "한테", "에게", "께", "요", "다", "네", "지", "죠", "야", "고", "서", "면", "니", "나", "까", "게"})) && !(endsWith(x, "고") && std::regex_search(next, look)) && !std::regex_search(next, aux)) return false;
+        if (!last && endsOne(x, {"한테", "에게", "께", "랑"})) return false;
+        if (last && !shut && vowel != 1 && !endsOne(x, {"요", "나", "니", "지", "까", "야"}) && !told) return false;
+        if (strict || ++odd > 3) return false;
+    }
+    return key;
+}
+inline bool emptyOrder(const std::string& where) {  // "알아봐 줘", "그거 좀 검색해 줘": 찾으라고만 했다
+    static const std::regex bare("^(?:그거|그것|이거|이것|저거|그|이|좀|한번|다시|지금|빨리|얼른|인터넷에서|웹에서|인터넷|웹)*(?:검색|찾아|알아)[^ ]*$"), topic("검색(?:엔진|어|창|기록)");
+    std::string s = squash(where).substr(0, 200); while (!s.empty() && std::string(".!?~").find(s.back()) != std::string::npos) s.pop_back(); return std::regex_search(s, bare) && !std::regex_search(s, topic);
+}
 // 바로 하는 웹 검색이 밖으로 보낼 글(#175). 빈 글이면 묻는다
 // 문장이 아니라 찾을 말(words)만 보낸다. 찾을 말은 모두 물은 토막이나, 하려는 일만 말한 앞 문장("내일 부산 가.")에 있어야 한다. 나가는 글은 늘 이번 말에 있는 말뿐이다(명세 SZ-07). 답은 원래의 부탁으로 하므로 물은 것이 빠지지 않는다
-// 모델이 때와 흔한 말("날씨", "비교")이나, 말에 없는 낱말을 하나 붙였으면("몇 시까지 해?" → "운영") 찾을 말 대신 물은 토막을 보낸다. 없는 낱말을 둘 넘게 붙였으면 묻는다. 물은 토막 밖의 이야기에만 있는 말을 골랐으면 묻는다
+// 모델이 때와 흔한 말("날씨", "비교")이나, 말에 없는 낱말을 하나 붙였으면("몇 시까지 해?" → "운영") 찾을 말 대신 물은 토막을 보낸다. 없는 낱말을 둘 이상 붙였거나 토막에 모르는 말이 있으면 물은 토막이 누구의 이야기도 아닌 꼴일 때만 그 토막을 보내고(ownAsk), 아니면 묻는다. 검색을 시킨 말("찾아봐 줘")은 낱말의 수를 보지 않는다. 물은 토막 밖의 이야기에만 있는 말을 골랐으면 묻는다
 // why: 빈 글일 때 묻는 까닭. 사적인 말이라고 하는 것은 privateTalk 이 참일 때뿐이다
 constexpr const char* kSearchPrivate = "사적인 말이 섞인 것 같아 찾을 말만 보내려고 해서";
 constexpr const char* kSearchNotAsked = "찾아 달라는 말인지 확실하지 않아서";
 constexpr const char* kSearchOther = "찾을 말이 맞는지 확실하지 않아서";
+constexpr const char* kSearchEmpty = "무엇을 찾을지 이번 말에서 듣지 못해서";
 constexpr const char* kSearchUnknown = "뜻을 모르는 말이 있어 찾을 말이 맞는지 확실하지 않아서";
 inline std::string searchText(const std::string& words, const std::string& input, const std::string& who, std::string* why = nullptr) {
     const auto no = [&](const char* cause) { if (why) *why = cause; return std::string(); };
@@ -2658,9 +2728,12 @@ inline std::string searchText(const std::string& words, const std::string& input
     }
     added = added || lostTurn(where, words);  // 물은 토막을 그대로 보내거나, 모르는 말이 있으면 묻는다
     if ((!named && !order) || (secret && (!order || changed || added)) || ((changed || added) && privateTalk(where, who, people)) || privateTalk(words, who, people)) return no(secret || privateTalk(where, who, people) || privateTalk(words, who, people) ? kSearchPrivate : kSearchOther);
-    if (!order && changed > 2) return no(kSearchOther);  // 말에 없는 낱말이 둘이면 다른 것을 찾으려는 것일 수 있다
+    const auto own = [&] { return ownAsk(where, who, keys, told, loose) ? (fromPlan ? plans.substr(1) + " " : "") + where : std::string(); };
+    if (!order && changed > 2) { const std::string mine = own(); return mine.empty() ? no(kSearchOther) : mine; }  // 말에 없는 낱말이 둘이면 다른 것을 찾으려는 것일 수 있다. 모델의 말 대신 물은 말로 찾는다
+    if (order && !named && emptyOrder(where)) return no(kSearchEmpty);
     if (!changed && !added) return words;
-    const std::string sent = askedOnly(where, who, keys); return sent.empty() ? no(privateTalk(where, who) ? kSearchPrivate : kSearchUnknown) : (fromPlan ? plans.substr(1) + " " : "") + sent;
+    std::string sent = askedOnly(where, who, keys); if (sent.empty()) if (const std::string mine = own(); !mine.empty()) return mine;
+    return sent.empty() ? no(privateTalk(where, who) ? kSearchPrivate : kSearchUnknown) : (fromPlan ? plans.substr(1) + " " : "") + sent;
 }
 // 묻는 말로 보지 못했어도(searchText) 사용자가 꺼낸 말인가. 찾을 말이 모두 이번 말에 있거나, 하나라도 있고 묻거나 시키는 낱말이 있으면 그렇다. 묻는 까닭을 고르는 데만 쓴다
 inline bool broughtUp(const std::string& words, const std::string& input) {
