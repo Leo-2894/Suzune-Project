@@ -337,11 +337,30 @@ inline bool asksOtherLanguage(const std::string& input) {
 inline bool onlyPromise(const std::string& text) {
     const auto ends = [](const std::string& s, const char* w) { const size_t n = std::char_traits<char>::length(w); return s.size() >= n && s.compare(s.size() - n, n, w) == 0; };
     const auto split = [](const std::string& s) { std::vector<std::string> v; std::istringstream in(s); for (std::string w; in >> w;) { while (!w.empty() && w.back() == ',') w.pop_back(); if (!w.empty()) v.push_back(w); } return v; };
+    const auto last = [](const std::string& w) { unsigned v = 0; for (size_t i = 0; i < w.size();) v = impl::nextCode(w, i); return v >= 0xAC00 && v <= 0xD7A3 ? static_cast<int>((v - 0xAC00) % 28) : -1; };  // 끝 글자의 받침
+    // 찾는 이가 따로 적혀 있는가. "천문대가 여는지", "사람이 적은 해변"처럼 찾는 것을 꾸미는 말은 사람이나 기관일 때만 찾는 이로 본다
+    const auto seeker = [&](const std::string& s) {
+        static const std::regex party("^.*(?:경찰|소방서|소방관|소방대|구조대|구청|시청|군청|도청|교육청|기상청|정부|협회|위원회|당국|검찰|감독|의사|변호사|기자|형사|학자|수사팀|연구팀|팀|직원|담당자|상담원|주인|선생님|교수님|사장님|씨|들|측|쪽|가족|친구|엄마|아빠|언니|누나|동생|오빠|가게|매장|식당|회사|업체|제조사|학교|병원)(?:이|가|은|는|도|에서|에서는|에서도|께서|께서는)$"),
+            self("^(?:내가|제가|우리가|(?:자료|내용|글|웹|인터넷|화면|창|문서|여기|거기|이중)에서)$"), noun("(?:물가|주가|휴가|시가|유가|허가|추가|평가|작가|국가|상가|정가|단가|원가|놀이|먹이|높이|깊이|넓이|길이|많이|깊이|같이|굳이|일일이|틈틈이|깨끗이|가까이)$");
+        std::vector<std::string> w = split(s); size_t clause = 0;  // clause: "…는지" 앞까지
+        for (size_t i = 0; i < w.size(); ++i) for (const char* k : {"지", "지를", "지도", "지는"}) if (w[i].size() > 3 && ends(w[i], k)) clause = i + 1;
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (std::regex_match(w[i], self)) continue;
+            if (std::regex_match(w[i], party)) return true;
+            const bool ga = ends(w[i], "가"), i_ = ends(w[i], "이"), at = ends(w[i], "에서"); if (!(ga || i_ || at || ends(w[i], "께서")) || std::regex_search(w[i], noun)) continue;
+            if (ga || i_) { const int b = last(w[i].substr(0, w[i].size() - 3)); if (b < 0 || (b == 0) != ga) continue; }  // 받침과 맞지 않으면 조사가 아니다("차이", "작가")
+            size_t n = i + 1; while (n < w.size() && impl::isOne(w[n], {"가장", "제일", "더", "덜", "안", "잘", "아주", "꽤"})) ++n;
+            if (i < clause || (n < w.size() && last(w[n]) == 4)) continue;  // 뒤의 말을 꾸민다
+            return true;
+        }
+        return false;
+    };
     // "… 중이야"는 남의 일을 알려 준 말일 때가 많다("경찰이 조사 중이야"). 모르는 낱말이 하나도 없고, 찾아보는 일이거나 받은 자료를 다루는 일일 때만 내가 하겠다는 말이다
     const auto busy = [&](const std::string& s) {
         static const std::regex search("^(?:(?:찾아|알아|살펴|들여다|훑어|읽어)?보는|검색(?:하는)?)$"), work("^(?:찾는|찾고|읽는|정리(?:하는)?|확인(?:하는)?|조사(?:하는)?|추리는|고르는|간추리는|읽어|찾아|알아|살펴)$"), mine("^(?:(?:찾은|받은|검색한|검색|읽은)|내가|제가|(?:자료|내용)(?:를|을|도|들을|부터)?)$"),
             idle("^(?:좋아|그래|알겠어|알았어|음|자|물론|잠깐|잠시|지금|아직|이제|한창|하나씩|천천히|꼼꼼히|열심히|바로|더|좀|조금|나는|저는|난|전|응|네|것(?:을|들을)?|거|글(?:을)?|결과(?:를)?|관련)$");
         std::vector<std::string> w = split(s); bool looks = false, own = false;
+        static const std::regex seek("(?:^|[ ])(?:(?:찾아|알아) ?보는|찾는|검색(?:하는)?) ?중(?:이야|이에요|입니다)?$"), people("(?:사람|범인|주인|증인|감독|직원|회원|배우|회장|후보|가족|친구|자)(?:을|를) (?:찾는|찾아 ?보는)"); if (std::regex_search(s, seek)) return !seeker(s) && !std::regex_search(s, people);  // 찾는 것이 무엇이든 찾는 이가 없으면 내가 찾는다는 말이다. 사람을 찾는 것은 내 일이 아니다
         if (std::string& last = w.back(); last.rfind("중", 0) == 0) w.pop_back(); else last.resize(last.rfind("중"));
         for (size_t i = 0; i < w.size(); ++i) {
             if (std::regex_match(w[i], search)) looks = looks || w[i] != "보는" || (i && std::regex_match(w[i - 1], work)); else if (!std::regex_match(w[i], work) && !std::regex_match(w[i], mine) && !std::regex_match(w[i], idle)) return false;
@@ -354,7 +373,7 @@ inline bool onlyPromise(const std::string& text) {
         const std::vector<std::string> w = split(s); return std::any_of(w.begin(), w.end(), [&](const std::string& x) { return std::regex_match(x, who) && !std::regex_match(x, not_); });
     };
     const auto willDo = [&](const std::string& s) {  // "…ㄹ게(요)", "…ㄹ까(요)", "…겠어(요)", "…겠습니다", "…는 중이야"
-        for (const char* w : {"겠습니다", "겠어", "겠어요"}) if (ends(s, w)) return !others(s);
+        for (const char* w : {"겠습니다", "겠어", "겠어요"}) if (ends(s, w)) { static const std::regex seek("(?:찾|알아|검색)[^ ]*(?: ?(?:보|드리)[^ ]*)?$"); return std::regex_search(s, seek) ? !seeker(s) : !others(s); }
         for (const char* w : {"게", "게요", "까", "까요"}) if (ends(s, w)) {
             size_t i = s.size() - std::char_traits<char>::length(w), at = i; while (at && (static_cast<unsigned char>(s[--at]) & 0xC0) == 0x80) {}
             if (at < i) { const unsigned v = impl::nextCode(s, at); if (v >= 0xAC00 && v <= 0xD7A3 && (v - 0xAC00) % 28 == 8) return true; }
