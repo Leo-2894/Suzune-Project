@@ -374,13 +374,14 @@ inline pc::Done webSearch(ChatProvider& provider, const std::string& request) {
 }
 
 // 화면 승인 칸에 보낼 대기 작업(JSON 객체). 대기 중이 아니면 빈 문자열.
+constexpr const char* kAlarmEdit = "알림 바꾸기";
 inline std::string pendingJson(const pc::Task& t) {
     if (t.status != pc::Status::Pending) return {};
     std::string s = "{\"id\":" + std::to_string(t.id) + ",\"action\":\"" + jsonEscape(pc::taskTitle(t)) + "\",\"why\":\"" + jsonEscape(t.why) +
                     "\",\"seconds\":" + std::to_string(pc::kApprovalMs / 1000) + ",\"choices\":[";
     for (size_t i = 0; i < t.choices.size(); ++i) {
         const pc::Target& c = t.choices[i];
-        const std::string where = alarms::Executor::mine(t.action) ? std::string() : !c.title.empty() ? c.title : c.path;  // 알림의 경로는 앱 안의 번호·형식이다
+        const std::string where = alarms::Executor::mine(t.action) || t.name == kAlarmEdit ? std::string() : !c.title.empty() ? c.title : c.path;  // 알림의 경로는 앱 안의 번호·형식이다
         s += std::string(i ? "," : "") + "\"" + jsonEscape(c.label + (where.empty() || where == c.label ? "" : " — " + where)) + "\"";
     }
     return s + "]}";
@@ -717,7 +718,7 @@ inline std::optional<AlarmSaid> alarmChange(CommandContext& ctx, const std::stri
     std::vector<pc::Target> choices; const auto line = [&](const alarms::Alarm& a) { return alarms::whenLabel(a, now) + " · " + alarms::textLabel(a); };
     for (size_t i = 0; i < e->to.size() && i < pc::kMaxFoundChoices; ++i) choices.push_back({line(e->to[i].first) + " → " + line(e->to[i].second), std::to_string(i), "", 0, 0});
     const bool one = choices.size() == 1;
-    const pc::Task g = ctx.tasks.hold("알림 바꾸기", one ? "맞춰 둔 알림을 바꾸는 일이라 승인이 필요해." : "어느 알림인지 몰라서 골라 줘.", std::move(choices), input);
+    const pc::Task g = ctx.tasks.hold(kAlarmEdit, one ? "맞춰 둔 알림을 바꾸는 일이라 승인이 필요해." : "어느 알림인지 몰라서 골라 줘.", std::move(choices), input);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.alarmAsk = g.id; ctx.alarmTo = e->to; }
     return AlarmSaid{one ? "그 알림을 이렇게 바꿀까? 아래 단추를 누르면 할게." : "어느 알림을 바꿀까? 아래에서 골라 줘.", pc::resultText(g), pendingJson(g)};
 }
