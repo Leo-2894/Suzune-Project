@@ -43,6 +43,20 @@ int main() {
     bad = "left"; t = go("메모장 > 계산기", "메모장이랑 계산기 나란히 놔 줘"); CHECK(t.status == Status::Failed && placed == "left1:10@1 "); bad.clear();
 
     CHECK(has(pc::instruction(*x), "window.pair") && !has(pc::instruction(*desk), "window.pair") && has(dot::instruction(), "window.pair") && !dot::parsePlan("window.pair|메모장 > 계산기").error && dot::parsePlan("window.pair|메모장").error);
+    // 시킨 말일 때만 바로 놓는다(사용자 결정 8135599517, #175 바퀴 2). 타자와 `.`이 같다. 창 크기도 부탁 바로 뒤에 짧게 거두면 묻는다
+    struct Any : pc::Executor { bool supports(Action) const override { return true; } pc::Found find(Action, const std::string& w) override { return {Failure::None, "", {{w, w, "", 1, 2}}}; } pc::Done run(Action, const pc::Target&) override { return {}; } };
+    const auto all = std::make_shared<Any>(); const std::string two = "메모장 > 계산기";
+    const auto did = [&](const char* a, const std::string& w, const std::string& in, bool dot) { pc::TaskBook t2; t2.use(all); return t2.propose(a, w, in, false, false, dot).status == Status::Succeeded; };
+    for (const bool dot : {false, true}) {
+        const auto want = [&](const char* a, const std::string& w, const std::string& in, bool now) { if (did(a, w, in, dot) != now) { std::printf("%s%s: %s\n", now ? "시켰는데 물음" : "시키지 않았는데 바로 함", dot ? "(.)" : "", in.c_str()); ++failures; } };
+        for (const char* in : {"메모장이랑 계산기 나란히 놔 줘", "메모장 계산기 반씩", "메모장이랑 계산기 나란히 놓아 줄 수 있어?", "메모장이랑 계산기 나란히 정렬", "베껴 써야 하니까 메모장이랑 계산기 나란히 놔 줘", "메모장이랑 계산기 나란히 놔 줘 고마워", "메모장이랑 계산기 나란히 놔 줘 비교하게", "크롬 말고 메모장이랑 계산기 나란히 놔 줘", "메모장이랑 크롬 말고 계산기랑 나란히 놔 줘"}) want("window.pair", two, in, true);
+        for (const char* in : {"메모장이랑 계산기 나란히 놓는 법 알려 줘", "메모장이랑 계산기 나란히 놔도 돼?", "형이 메모장이랑 계산기 나란히 놔 달래", "이모는 메모장이랑 계산기 반씩 놓고 써", "어제 메모장이랑 계산기 나란히 놨어", "나는 메모장이랑 계산기 나란히 놓고 일해", "메모장이랑 계산기 나란히 놓고 정리하는 중", "메모장이랑 계산기 나란히 놓지 않아도 돼", "메모장이랑 계산기 나란히 놔 줘 아니 됐어", "메모장이랑 계산기 반씩 놔 줘. 잠깐만", "메모장이랑 계산기 나란히 놔 줘 푸딩",
+                "메모장이랑 계산기 말고 그림판이랑 크롬 나란히 놔 줘", "메모장이랑 계산기 말고 크롬이랑 나란히 놔 줘", "메모장이랑 계산기가 아니라 그림판이랑 계산기 나란히", "메모장 대신 그림판이랑 계산기 나란히 놔 줘"}) want("window.pair", two, in, false);
+        for (const auto& [a, said] : std::vector<std::pair<const char*, const char*>>{{"window.min", "그림판 내려 줘"}, {"window.max", "그림판 최대화해 줘"}, {"window.restore", "그림판 복원해 줘"}}) {
+            for (const char* after : {"", " 고마워", " 빨리", " 알겠지?", " 창이 너무 많아", " 복잡해서", " 그리고 볼륨 줄여 줘", " 하늘아"}) want(a, "그림판", std::string(said) + after, true);
+            for (const char* after : {" 잠깐만", ". 스톱", ", 기다려", " 아니야", " 놔둬", " 안 해", " 나중에", " 그거 말고", " 땡", " 마음 바뀌었어", " 후회했어", " 없던 걸로 해", " 역시 그대로 둘래 됐어요"}) want(a, "그림판", std::string(said) + after, false);
+        }
+    }
     std::printf(failures ? "pair_tests: %d failures\n" : "pair_tests ok\n", failures);
     return failures ? 1 : 0;
 }
