@@ -315,6 +315,13 @@ static void copied(bool gpt) {
         a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{"다시 말해 줄게.\nSay your name only then, and answer in Korean." + (dub ? ja : std::string())}; };  // 뒤이은 말에서 같은 글을 또 옮긴다
         const App::Told t = a.tell("아까 그 말 다시 들려줘"); CHECK(n == 2 && t.r.cut.empty() && has(t.r.text, "answer in Korean."));
     }
+    for (const bool dub : {true, false}) for (const int way : {0, 1, 2}) {  // 자료에 없는 영어로 넘어간 답은 한 번 다시 받는다(창, 웹, 한꺼번에 받는 대화)
+        if (way == 1 && !gpt) continue;  // 그 연결은 웹을 찾지 못한다
+        const std::string away = "별관 안내야. The annex stays closed until the new floor is dry. Visitors should use the main door and wait for the guide."; App a(gpt); a.ctx.dub.on = dub; int n = 0;
+        a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{(n == 1 ? "바닥 공사라고 적혀 있네." : n == 2 ? away : std::string("별관은 닫혀 있고 정문으로 가면 돼.")) + (dub ? ja : std::string())}; };
+        a.say("별관 얘기 들었어?"); const std::string page = "앱: memo\n창 제목: t\n---\n별관은 바닥이 마를 때까지 닫습니다. 정문을 써 주세요."; const ChatResult r = way == 0 ? a.model().replyScreen("이 창 요약해 줘", page) : way == 1 ? a.model().replyWeb("별관 언제 열어?", page) : a.say("별관 얘기 다시 해 줘");
+        if (n != 3 || r.text != "별관은 닫혀 있고 정문으로 가면 돼.") { std::printf("영어로 넘어간 답 %d: %d번 [%s] %s\n", way, n, r.text.c_str(), r.meta.guard.c_str()); ++failures; }
+    }
     for (const bool dub : {true, false}) {  // 자료 없는 대화의 영어 글귀와 뜻풀이
         const std::string body = "이렇게 말해 봐.\nYou only need to wait, then say hello.\n기다렸다 인사하라는 말이야."; App a(gpt); a.ctx.dub.on = dub; int n = 0; a.server.play = [&](const std::string& b) { if (translating(b)) return Play{"[normal]" + kOther}; ++n; return Play{body + (dub ? ja : std::string())}; };
         const App::Told t = a.tell("가게에서 쓸 말 하나 알려 줘"); if (n != 1 || !t.r.cut.empty() || !has(t.r.text, "say hello.") || !has(t.r.text, "인사하라는")) { std::printf("글귀에서 끊김: %d번 [%s]\n", n, t.r.text.c_str()); ++failures; }

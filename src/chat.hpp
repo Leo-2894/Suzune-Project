@@ -405,7 +405,7 @@ ChatResult checkedAnswer(Once once, const answercheck::Context& context, const s
     ChatResult first = once(nullptr);
     if (!first.ok) return first;
     answercheck::Context seen = context;
-    if (seen.expectKorean && !source.empty()) { const std::string mine = leak::own(first.text, asked, source); seen.expectKorean = !(dubtext::hasHangul(mine) && !answercheck::lacksKorean(mine)); }
+    if (seen.expectKorean && !source.empty()) { const std::string mine = leak::own(first.text, asked, source, true); seen.expectKorean = !(dubtext::hasHangul(mine) && !answercheck::lacksKorean(mine)); }
     const char* why = answercheck::violation(first.text, seen);
     if (!why && !asked.empty() && context.expectKorean && !context.crisis && leak::in(first.text, asked, source)) return recheckedAnswer(first.meta, once(nullptr), "answer_broken", context);
     if (!why) return first;

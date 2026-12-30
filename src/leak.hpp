@@ -83,8 +83,8 @@ inline std::vector<Piece> pieces(const std::string& text) {  // 문장마다. �
     }
     return v;
 }
-// 답이 제 말로 쓴 부분. 자료에서 옮긴 외국어, 따옴표 안의 글귀, 속말이 아닌 외국어 문장은 뺀다. 영어가 많다고 망가진 답으로 보거나 다시 받지 않게 한다
-inline std::string own(const std::string& text, const std::string& said, const std::string& source) {
+// 답이 제 말로 쓴 부분. 자료에서 옮긴 외국어, 따옴표 안의 글귀, 속말이 아닌 외국어 문장은 뺀다. all 이면 자료에 없는 외국어 문장은 남긴다(다른 언어로 넘어간 답을 찾는 점검). 영어가 많다고 망가진 답으로 보거나 다시 받지 않게 한다
+inline std::string own(const std::string& text, const std::string& said, const std::string& source, bool all = false) {
     std::string bare, out;
     for (size_t at = 0; at < text.size();) {
         const size_t nl = text.find('\n', at), next = nl == std::string::npos ? text.size() : nl + 1; std::string s = text.substr(at, next - at); at = next;
@@ -98,7 +98,7 @@ inline std::string own(const std::string& text, const std::string& said, const s
     }
     for (const Piece& p : pieces(bare)) {
         if (p.code) { out += p.s; continue; }
-        if (!dubtext::hasHangul(p.s)) { if (dubtext::hasKana(p.s) || sentence(p.s, said, source)) out += p.s; else if (p.s.back() == '\n') out += '\n'; continue; }
+        if (!dubtext::hasHangul(p.s)) { if (dubtext::hasKana(p.s) || (all && !taken(p.s, source)) || sentence(p.s, said, source)) out += p.s; else if (p.s.back() == '\n') out += '\n'; continue; }
         for (size_t i = 0; i < p.s.size();) {  // 한국어 사이에 옮겨 적은 영어: "첫 줄은 Only then … 이래"
             size_t e = i; while (e < p.s.size() && static_cast<unsigned char>(p.s[e]) < 0x80) ++e;
             const std::string run = p.s.substr(i, e - i); if (dubtext::latinWords(run).size() < 3 || !taken(run, source)) out += run; else if (run.back() == '\n') out += '\n';
