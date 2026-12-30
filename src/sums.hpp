@@ -27,7 +27,8 @@ inline std::string expression(const std::string& task) {
             if (number && !joined) return {};  // "7 18"을 한 수로 붙이지 않는다
             const size_t a = i; while (i < task.size() && ((task[i] >= '0' && task[i] <= '9') || ((task[i] == '.' || task[i] == ',') && i + 1 < task.size() && task[i + 1] >= '0' && task[i + 1] <= '9'))) ++i;
             std::string n = task.substr(a, i - a); size_t at = i; while (at < task.size() && task[at] == ' ') ++at;
-            for (const Word& w : {Word{"퍼센트", "/100"}, Word{"프로", "/100"}, Word{"%", "/100"}, Word{"천", "*1000"}, Word{"만", "*10000"}, Word{"억", "*100000000"}}) if (task.compare(at, std::strlen(w.text), w.text) == 0) { n = "(" + n + w.to + ")"; i = at + std::strlen(w.text); break; }
+            if ((n = inapp::sumOf(n)).empty()) return {};
+            for (const Word& w : {Word{"퍼센트", "%"}, Word{"프로", "%"}, Word{"%", "%"}, Word{"천", "*1000"}, Word{"만", "*10000"}, Word{"억", "*100000000"}}) if (task.compare(at, std::strlen(w.text), w.text) == 0) { n = *w.to == '%' ? n + w.to : "(" + n + w.to + ")"; i = at + std::strlen(w.text); break; }
             at = i; if (at < task.size() && task[at] == ' ') ++at; if (take(at, tails)) i = at;
             out.push_back(n); number = true;
             for (const char* j; i < task.size() && (j = take(i, joins)) != nullptr;) if (*j) out.push_back(j);
@@ -38,24 +39,36 @@ inline std::string expression(const std::string& task) {
     }
     if (out.size() == 5 && out[3] == "|") out.erase(out.begin() + 3);
     if (out.size() == 4 && out[1] == "|" && out[3].size() == 1 && std::strchr("+-*/", out[3][0])) out = {out[0], out[3], out[2]};  // 셈하는 말이 뒤에 온 꼴
-    std::string s; bool op = false; for (const std::string& t : out) { if (t == "|") return {}; s += t; op = op || t.find_first_of("+-*/^") != std::string::npos; }
-    return op ? inapp::sumOf(s) : std::string();
+    std::string s; bool op = false; for (const std::string& t : out) { if (t == "|") return {}; s += t; op = op || t.find_first_of("+-*/^%") != std::string::npos; }
+    for (size_t at; (at = s.find("**")) != std::string::npos;) s.replace(at, 2, "^");
+    std::string bare = s; bare.erase(std::remove(bare.begin(), bare.end(), '%'), bare.end());
+    return op && !inapp::sumOf(bare).empty() ? s : std::string();
 }
 // 식의 값. 곱셈과 나눗셈이 먼저다. 식이 온전하지 않거나 0으로 나누면 빈 값
+// "A 더하기 B%"의 B%는 A에 대한 비율이다. A가 항 하나일 때만 풀고, 무엇의 비율인지 갈리면("100+10%+10%", "1000-10%*50") 빈 값이다. 그 밖의 B%는 0.01B다
 class Parser {
 public:
     explicit Parser(const std::string& s) : s_(s) {}
-    std::optional<double> run() { const double v = sum(); return bad_ || i_ != s_.size() || !std::isfinite(v) ? std::nullopt : std::optional<double>(v); }
+    std::optional<double> run() { const double v = sum().v; return bad_ || i_ != s_.size() || !std::isfinite(v) ? std::nullopt : std::optional<double>(v); }
 private:
     bool eat(char c) { if (i_ >= s_.size() || s_[i_] != c) return false; ++i_; return true; }
-    double sum() { double v = product(); for (;;) { if (eat('+')) v += product(); else if (eat('-')) v -= product(); else return v; } }
-    double product() { double v = power(); for (;;) { if (eat('*')) v *= power(); else if (eat('/')) v /= power(); else return v; } }
-    double power() { if (eat('-')) return -power(); const double v = atom(); return eat('^') ? std::pow(v, power()) : v; }
-    double atom() {
-        if (++deep_ > 100) { bad_ = true; return 0; }
-        if (eat('(')) { const double v = sum(); if (!eat(')')) bad_ = true; return v; }
+    struct Term { double v = 0; bool part = false, leads = false; };  // part: 퍼센트만으로 된 값, leads: 퍼센트로 시작한 곱셈
+    Term sum() {
+        const size_t from = i_; Term t = product(); const bool whole = !t.part && from < s_.size() && s_[from] != '-' && s_.substr(from, i_ - from).find('%') == std::string::npos;
+        for (int n = 1;; ++n) {
+            const bool plus = eat('+'); if (!plus && !eat('-')) return {t.v, t.part, false};
+            const Term next = product(); const bool of = next.part && !t.part;
+            if (next.leads || (t.part && !next.part) || (of && !(whole && n == 1))) bad_ = true;
+            const double by = of ? t.v * next.v : next.v; t.v += plus ? by : -by;
+        }
+    }
+    Term product() { Term t = power(); const bool part = t.part || t.leads; for (;;) { if (eat('*')) t = {t.v * power().v, false, part}; else if (eat('/')) t = {t.v / power().v, false, part}; else return t; } }
+    Term power() { if (eat('-')) { const Term t = power(); return {-t.v, t.part, t.leads}; } const Term t = atom(); return eat('^') ? Term{std::pow(t.v, power().v), false, t.part} : t; }
+    Term atom() {
+        if (++deep_ > 100) { bad_ = true; return {}; }
+        if (eat('(')) { const Term t = sum(); if (!eat(')')) bad_ = true; return t; }
         const size_t a = i_; while (i_ < s_.size() && ((s_[i_] >= '0' && s_[i_] <= '9') || s_[i_] == '.')) ++i_;
-        if (a == i_ || s_[a] == '.') bad_ = true; return std::strtod(s_.substr(a, i_ - a).c_str(), nullptr);
+        if (a == i_ || s_[a] == '.') bad_ = true; const double v = std::strtod(s_.substr(a, i_ - a).c_str(), nullptr); return eat('%') ? Term{v / 100, true, false} : Term{v, false, false};
     }
     const std::string s_; size_t i_ = 0; int deep_ = 0; bool bad_ = false;
 };
