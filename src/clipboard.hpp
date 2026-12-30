@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include "memory.hpp"
 #include "tasks.hpp"
 
 namespace clipboard {
@@ -69,8 +70,9 @@ struct Executor : pc::Executor {
     std::shared_ptr<pc::Executor> base;
     std::function<Read()> read;
     std::function<bool(const std::string&)> write = writeNow;
+    std::function<std::pair<bool, std::string>(const std::string& how, const std::string& text)> edit;  // 고친 글이나 못 한 까닭. 없으면 고치기는 하지 않는다
 
-    bool supports(pc::Action a) const override { return pc::clipAction(a) || a == pc::Action::ClipSet || base->supports(a); }
+    bool supports(pc::Action a) const override { return pc::clipAction(a) || a == pc::Action::ClipSet || (a == pc::Action::ClipEdit && edit) || base->supports(a); }
     static pc::Failure refused(State s, std::string& why) {
         why = s == State::Excluded ? "기록 제외로 표시된 클립보드 내용(암호 관리자 등)이라 읽지 않았어."
             : s == State::Busy ? "다른 앱이 클립보드를 쓰고 있어서 읽지 못했어. 잠시 뒤 다시 해 줘." : "클립보드에 글이 없어.";
@@ -81,10 +83,13 @@ struct Executor : pc::Executor {
             const std::string text = pc::writtenOf(a, w).text; if (text.empty()) return {pc::Failure::NoTarget, "넣을 글이 없어.", {}};
             pc::Target t{"클립보드", "clipboard", "", 0, 0}; t.title = text; return {pc::Failure::None, pc::shownBody("넣을 글", text), {t}};
         }
-        if (!pc::clipAction(a)) return base->find(a, w);
+        const bool change = a == pc::Action::ClipEdit && edit;
+        if (!pc::clipAction(a) && !change) return base->find(a, w);
         const State s = read().state;  // 글은 여기서 버린다. 실행할 때 다시 읽는다
         if (s != State::Text) { pc::Found f; f.fail = refused(s, f.why); return f; }
-        return {pc::Failure::None, "", {pc::Target{"복사해 둔 글", "clipboard", "", 0, 0}}};
+        pc::Found f{pc::Failure::None, "", {pc::Target{"복사해 둔 글", "clipboard", "", 0, 0}}};
+        if (change) { f.items[0].title = w.substr(0, w.find('\n')); f.why = "고칠 방법: " + f.items[0].title; }
+        return f;
     }
     pc::Done run(pc::Action a, const pc::Target& t) override {
         if (a == pc::Action::ClipSet) {  // 넣은 뒤 다시 읽어 같은지만 본다
@@ -93,9 +98,22 @@ struct Executor : pc::Executor {
             if (read().text != s) return {pc::Failure::VerifyFailed, "넣은 글이 클립보드에 있는지 확인하지 못했어."};
             return {pc::Failure::None, "넣은 글: " + pc::briefBody(t.title)};
         }
-        if (!pc::clipAction(a)) return base->run(a, t);
+        const bool change = a == pc::Action::ClipEdit && edit;
+        if (!pc::clipAction(a) && !change) return base->run(a, t);
         Read r = read();
         if (r.state != State::Text) { pc::Done d; d.fail = refused(r.state, d.detail); return d; }
+        if (change) {  // 일부만 고쳐 바꾸면 나머지 글이 없어지므로, 다 보낼 수 없는 글은 고치지 않는다
+            if (r.text.size() > kMaxBytes) return {pc::Failure::ExecFailed, "복사해 둔 글이 길어서(6000바이트까지) 고치지 않았어. 글은 그대로 있어."};
+            if (maskNumbers(r.text) != r.text) return {pc::Failure::NoPermission, "카드나 계좌 번호 같은 긴 숫자가 있어서 보내지 않았어. 글은 그대로 있어."};
+            const auto got = edit(t.title, r.text);
+            if (!got.first) return {pc::Failure::ExecFailed, got.second + " 글은 그대로 있어."};
+            const Read now = read(); if (now.state != State::Text || now.text != r.text) return {pc::Failure::ExecFailed, "고치는 동안 다른 것을 복사해서 바꾸지 않았어."};
+            std::string s; for (const char c : got.second) { if (c == '\r') continue; if (c == '\n') s += '\r'; s += c; }
+            if (!write(s)) return {pc::Failure::ExecFailed, "다른 앱이 클립보드를 쓰고 있어서 넣지 못했어. 잠시 뒤 다시 해 줘."};
+            if (read().text != s) return {pc::Failure::VerifyFailed, "고친 글이 클립보드에 있는지 확인하지 못했어."};
+            size_t n = 0; for (unsigned char c : got.second) n += (c & 0xC0) != 0x80;
+            return {pc::Failure::None, "고친 글 " + std::to_string(n) + "자를 넣었어. 붙여 넣으면 돼."};
+        }
         const bool cut = r.text.size() > kMaxBytes;
         if (cut) {  // UTF-8 글자 중간에서 자르지 않는다
             size_t n = kMaxBytes;
