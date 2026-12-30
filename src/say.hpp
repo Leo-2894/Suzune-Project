@@ -32,10 +32,9 @@ inline std::string ro(const std::string& w) { const int f = finalSound(w); retur
 
 // 사용자가 입력한 말이면 그 말(경로를 입력했으면 마지막 이름만), 아니면 빈 글
 inline std::string typed(const std::string& words, const std::string& input) {
-    const std::string sq = pc::squash(words);
-    if (sq.empty() || pc::squash(input).find(sq) == std::string::npos) return {};
     const size_t sep = words.find_last_of("\\/");
-    const std::string w = sep == std::string::npos ? words : words.substr(sep + 1);
+    const std::string w = sep == std::string::npos ? words : words.substr(sep + 1), sq = pc::squash(w);
+    if (sq.empty() || pc::squash(input).find(sq) == std::string::npos) return {};
     const size_t a = w.find_first_not_of(" \t\r\n"), b = w.find_last_not_of(" \t\r\n");
     return a == std::string::npos ? std::string() : w.substr(a, b - a + 1);
 }
@@ -45,7 +44,8 @@ struct Form { std::string head; const char *done, *cannot, *ask, *able; };  // "
 inline Form form(Action a, const std::string& given, const std::string& input, const std::string& app = {}) {
     const std::string words = pc::arrows(a, given);
     const size_t gt = words.find('>');
-    const std::string one = typed(words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
+    const bool inside = a == Action::FileTrash || a == Action::OpenFile || a == Action::OpenFolder || a == Action::FindFile;  // "폴더 > 이름": 그 일을 하는 것은 폴더가 아니라 뒤의 것이다
+    const std::string one = typed(inside ? words.substr(words.rfind('>') + 1) : words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
     auto or_ = [](const std::string& s, const char* other) { return s.empty() ? std::string(other) : s; };
     auto kind = [](const std::string& s, const std::string& k) { return s.empty() ? "그 " + k : pc::endsWith(s, k) ? s : s + " " + k; };  // "크롬" → "크롬 창"
     const pc::AppWords own = pc::soundAction(a) || pc::playAction(a) ? pc::appWords(a, words) : pc::AppWords{};  // 앱 하나를 말했으면 그 이름을 붙인다

@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include "../src/files.hpp"
+#include "../src/say.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -363,6 +364,15 @@ int main(int argc, char** argv) {
         answer = files::Binned::Failed; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); CHECK(b.approve(t.id, 0).fail == Failure::ExecFailed && get(home + L"\\docs\\묵은 표.txt") == "OLD");
         answer = files::Binned::Yes; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); t = b.approve(t.id, 0); CHECK(t.status == Status::Succeeded && !exists(home + L"\\docs\\묵은 표.txt") && has(t.why, "되돌릴 수 있어"));
         const size_t n = binned.size();
+        CHECK(say::result(t) == "묵은 표.txt를 휴지통으로 보냈어.");
+        for (const bool dot : {true, false}) {  // 폴더가 아니라 버리는 것의 이름을 말한다(#175 바퀴 2)
+            struct Ask { const char *w, *in, *name; }; put(home + L"\\docs\\헌 표.txt", "OLD");
+            for (const Ask& x : {Ask{"docs > 헌 표.txt", "docs에 있는 헌 표.txt 버려 줘", "헌 표.txt를"}, Ask{"홈 > docs > 헌 표", "홈에 docs 안에 있는 헌 표 지워 줘", "헌 표를"}, Ask{"docs\\헌 표.txt", "docs에 있는 헌 표.txt 버려 줘", "헌 표.txt를"}, Ask{"docs > 빈칸", "docs에 빈칸 지워 줘", "빈칸을"}, Ask{"docs > 헌 표.txt", "docs에 있는 그거 버려 줘", "그 파일을"}}) {
+                const Task p = go("file.trash", x.w, x.in, dot); const std::string ask = say::result(p); CHECK(p.status == Status::Pending); if (ask != std::string(x.name) + " 휴지통으로 보낼까? 아래 단추를 누르면 할게.") { std::printf("버리는 것의 이름: %s → %s\n", x.in, ask.c_str()); ++failures; }
+                Task s = p; s.status = Status::Succeeded; CHECK(say::result(s) == std::string(x.name) + " 휴지통으로 보냈어."); s.status = Status::Failed; CHECK(say::result(s).rfind(std::string(x.name) + " 휴지통으로 못 보냈어.", 0) == 0);
+            }
+            DeleteFileW((home + L"\\docs\\헌 표.txt").c_str());
+        }
         CHECK(go("file.trash", "둘째 > 든 것", "든 것 폴더 버려 줘").fail == Failure::Unsupported && go("file.trash", "홈", "홈 폴더 지워 줘").fail != Failure::None && go("file.trash", "없는 것", "없는 것 버려 줘").fail == Failure::NoTarget && binned.size() == n);
         t = go("file.trash", "빈칸 폴더", "docs에 빈칸 폴더 지워 줘"); CHECK(t.status == Status::Pending && has(t.choices[0].label, "빈 폴더"));
         put(home + L"\\docs\\빈칸\\새로.txt", "N"); CHECK(b.approve(t.id, 0).fail == Failure::Unsupported && binned.size() == n);  // 묻는 사이에 무엇이 들어왔다
