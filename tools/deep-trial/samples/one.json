@@ -3,6 +3,7 @@
   "character": "하루",
   "memory": ["기억표시: 사용자는 등산을 좋아한다"],
   "pcState": "상태표시: CPU 12%",
+  "today": "2031-02-03",
   "connection": "chatgpt",
   "mode": "켜짐",
   "before": [

@@ -15,6 +15,9 @@ assert.deepStrictEqual(steps(2), ['평소 대화']); assert.deepStrictEqual(step
 const never = ['기억표시', '상태표시', '평소말표시', '평소답표시', '빠른물음표시', '빠른결과표시', '빠른답표시', '화면표시', '화면답표시', '작업말표시', '작업결과표시', '옛물음표시', '옛결론표시', '옛사실표시', '앞사실표시'];
 for (const i of [0, 1]) for (const r of of(i)) { for (const w of never) assert(!r.body.includes(w), r.step + ' ' + w); assert.strictEqual(r.body.includes('인격표시'), r.step === '답하기', r.step); }
 for (const r of of(0)) assert(!/앞(물음|결론)표시/.test(r.body), r.step);
+// 오늘 날짜: 나누기, 맞춰 보기, 답하기에만 한 줄. 찾기, 더 찾기, 빠른 검색의 찾기에는 없다
+for (const i of [0, 1]) for (const r of of(i)) assert.strictEqual(r.body.split('오늘: 2031-02-03').length - 1, ['나누기', '맞춰 보기', '답하기'].includes(r.step) ? 1 : 0, r.step);
+assert(!of(3).find(r => r.step === '빠른 검색 찾기').body.includes('오늘:')); assert(of(2)[0].body.includes('오늘: 2031-02-03'));
 for (const r of of(1)) assert.strictEqual(r.body.includes('등대는 20미터고 1910년에'), ['나누기', '답하기'].includes(r.step), r.step);
 for (const w of ['기억표시', '상태표시', '인격표시']) assert(of(2)[0].body.includes(w), w);  // 평소 대화에는 전처럼 간다. 넣은 시작 상태가 정말 들어갔다는 뜻이기도 하다
 for (const w of never.filter(x => !/^(옛사실|앞사실|기억|상태)/.test(x))) assert(asks.some(r => r.body.includes(w) || r.response.includes(w)), w);

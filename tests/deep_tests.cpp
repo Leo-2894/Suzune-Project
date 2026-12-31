@@ -151,6 +151,13 @@ static void unknowns() {
     { App a; a.say("/search"); a.m.answerOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "1,200미터") && has(r.text, "결론을 정리하지 못해서")); }
 }
 
+static void dated() {  // 오늘 날짜는 나누기, 맞춰 보기, 답하기에 한 줄. 찾기와 더 찾기에는 찾을 말만 간다
+    App a; a.ctx.memory.today = [] { return std::string("2031-02-03"); }; a.m.check = "빠짐: 가나산 날씨 | 가나산 2031년 날씨"; a.say("/search"); a.say("올해 가나산 높이가 얼마야?");
+    CHECK(a.m.of(DeepStep::Plain) == 2 && a.m.of(DeepStep::Web) == 3 && a.m.of(DeepStep::Persona) == 1);
+    for (const Sent& s : a.m.sent) CHECK(count(s.note + s.input, "오늘: 2031-02-03\n") == (s.step == DeepStep::Web ? 0u : 1u));
+    CHECK(std::any_of(a.m.sent.begin(), a.m.sent.end(), [](const Sent& s) { return s.step == DeepStep::Web && s.input == "가나산 2031년 날씨"; }));  // 찾을 말에 든 연도는 그대로 간다
+}
+
 static void follow() {
     App a; a.say("/search"); a.say("평소에 한 비밀 이야기야"); a.say("가나산 높이가 얼마야?"); a.m.sent.clear();
     a.say("그럼 오르는 데 얼마나 걸려?"); CHECK(!a.m.sent.empty());
@@ -188,13 +195,13 @@ static void limits() {
         Model m; m.plan = "찾을 말: 가나산 높이\n찾을 말: 가나산 위치\n찾을 말: 셋\n찾을 말: 넷"; frame::Job job("x"); std::atomic<long long> clock{0}; job.nowMs = [&] { return clock.load(); }; job.run();
         std::atomic<int> webs{0}; m.before = [&](const Sent& s) { if (s.step == DeepStep::Web && ++webs == 2) clock = deep::kFindMs + 1; };
         m.before = [&, inner = m.before](const Sent& s) { inner(s); if (s.step == DeepStep::Web) std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
-        const deep::Report r = deep::run(m, job, "가나산 높이가 얼마야?", {}); CHECK(r.calls <= 4 && m.of(DeepStep::Web) == 2 && !r.stopped);
+        const deep::Report r = deep::run(m, job, "가나산 높이가 얼마야?", {}, "2031-02-03"); CHECK(r.calls <= 4 && m.of(DeepStep::Web) == 2 && !r.stopped);
     }
     {   // 하나가 120초를 넘기면 그것만 버리고 이어 간다
         Model m; frame::Job job("x"); std::atomic<long long> clock{0}; job.nowMs = [&] { return clock.load(); }; job.run(); std::atomic<bool> hold{true};
         m.before = [&](const Sent& s) { if (s.input == "가나산 위치") { clock = 121 * 1000; while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(5)); } else if (s.input == "가나산 높이") {} };
         std::thread free([&] { std::this_thread::sleep_for(std::chrono::milliseconds(700)); hold = false; });
-        const deep::Report r = deep::run(m, job, "가나산 높이가 얼마야?", {}); free.join(); CHECK(m.of(DeepStep::Persona) == 1 && has(r.text, "가나산 위치")); std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const deep::Report r = deep::run(m, job, "가나산 높이가 얼마야?", {}, "2031-02-03"); free.join(); CHECK(m.of(DeepStep::Persona) == 1 && has(r.text, "가나산 위치")); std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 }
 
@@ -217,16 +224,17 @@ static void wire() {
         chatgpt::Provider gpt(auth, web, p, [] { return std::string("m-test"); }); gpt.deepWeb = &slow;
         gpt.memoryPrompt = [] { return std::string("기억표시"); }; gpt.pcState = [] { return std::string("상태표시"); }; gpt.cannotNote = "못하는일표시"; gpt.setHistory({{"user", "대화표시"}, {"assistant", "대답표시"}});
         CHECK(gpt.noDeep().empty());
-        slow.text = "찾을 말: 하나\n찾을 말: 둘"; frame::Job job("x"); job.run(); const deep::Report r = deep::run(gpt, job, "물음표시", {"앞물음표시", "앞결론표시"}); if (slow.bodies.empty()) std::printf("%s\n", r.text.c_str());
+        slow.text = "찾을 말: 하나\n찾을 말: 둘"; frame::Job job("x"); job.run(); const deep::Report r = deep::run(gpt, job, "물음표시", {"앞물음표시", "앞결론표시"}, "2031-02-03"); if (slow.bodies.empty()) std::printf("%s\n", r.text.c_str());
         CHECK(web.bodies.empty() && slow.bodies.size() == 5);  // 나누기 1, 찾기 2, 맞춰 보기 1, 답하기 1. 긴 연결로만 간다
         for (size_t i = 0; i < slow.bodies.size(); ++i) {
             const std::string& b = slow.bodies[i]; const bool last = i + 1 == slow.bodies.size(), search = i == 1 || i == 2;
             for (const char* no : {"기억표시", "대화표시", "대답표시", "상태표시", "못하는일표시"}) CHECK(!has(b, no));
             CHECK(has(b, "인격표시") == last && has(b, "예시대답") == last && has(b, "web_search") == search && has(b, "web_search_call.action.sources") == search && has(b, "앞결론표시") == (i == 0 || last) && has(b, "물음표시") == !search);
             CHECK(!has(b, "[task:") && !has(b, "[mem:"));
+            CHECK(count(b, "오늘: 2031-02-03") == (search ? 0u : 1u) && has(b, "오늘:") == !search);  // 날짜 한 줄은 찾기에 가지 않는다
         }
         CHECK(gpt.history().size() == 2);
-        slow.bodies.clear(); slow.text = "빠른"; gpt.search("검색표시"); gpt.replyWeb("검색표시", "자료"); CHECK(web.bodies.size() == 2 && slow.bodies.empty() && !has(web.bodies[0], "include") && has(web.bodies[1], "기억표시"));  // 빠른 검색이 보내는 것은 그대로다
+        slow.bodies.clear(); slow.text = "빠른"; gpt.search("검색표시"); gpt.replyWeb("검색표시", "자료"); CHECK(web.bodies.size() == 2 && slow.bodies.empty() && !has(web.bodies[0], "include") && !has(web.bodies[0], "오늘:") && !has(web.bodies[1], "오늘:") && has(web.bodies[1], "기억표시"));  // 빠른 검색이 보내는 것은 그대로다
     }
     std::error_code ec; std::filesystem::remove_all(dir, ec);
 }
@@ -277,7 +285,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); order(); sources(); unknowns(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
+    switches(); routes(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }

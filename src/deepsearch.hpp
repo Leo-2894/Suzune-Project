@@ -366,7 +366,8 @@ inline std::string factLines(const std::vector<Fact>& facts, bool marks) {
     std::string s; for (size_t i = 0; i < facts.size(); ++i) s += std::to_string(i + 1) + ". " + facts[i].text + " (" + (facts[i].date.empty() ? "" : facts[i].date + ", ") + siteOf(facts[i].urls[0]) + (marks && facts[i].old ? ", 오래된 자료" : "") + ")\n";
     return s.empty() ? "(없음)\n" : s;
 }
-inline Report run(ChatProvider& provider, frame::Job& job, const std::string& question, const Past& past) {
+inline Report run(ChatProvider& provider, frame::Job& job, const std::string& question, const Past& past, const std::string& today) {  // today: "연-월-일". 나누기, 맞춰 보기, 답하기에만 간다
+    const std::string day = "오늘: " + today + "\n";
     Report r; const long long start = job.nowMs(), findEnd = start + kFindMs, end = start + kTotalMs - 2000; const int before = job.calls();
     job.more(kTotalMs); job.allow(before + kMaxCalls);
     const auto calls = [&] { return job.calls() - before; };
@@ -395,7 +396,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     };
 
     job.show("찾을 말을 나누는 중이야");
-    const ChatResult plan = ask(DeepStep::Plain, kPlanNote, pastText(past) + "[이번 물음]\n" + question, findEnd);
+    const ChatResult plan = ask(DeepStep::Plain, kPlanNote, day + pastText(past) + "[이번 물음]\n" + question, findEnd);
     if (job.stopped()) return finish(false, job.over());
     if (!plan.ok) return finish(false, plan.text.empty() ? "찾을 말을 나누다가 시간이 다 돼서 멈췄어." : plan.text);
     r.queries = planIn(plan.text);
@@ -410,7 +411,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     if (job.nowMs() < findEnd) {
         job.show("맞춰 보는 중이야");
         std::string asked; for (const std::string& q : r.queries) asked += "- " + q + "\n";
-        const ChatResult c = ask(DeepStep::Plain, kCheckNote, "[물음]\n" + question + "\n[찾은 말]\n" + asked + "[찾은 사실]\n" + factLines(facts, false), findEnd);
+        const ChatResult c = ask(DeepStep::Plain, kCheckNote, day + "[물음]\n" + question + "\n[찾은 말]\n" + asked + "[찾은 사실]\n" + factLines(facts, false), findEnd);
         if (job.stopped()) return finish(false, job.over());
         if (c.ok) { checked = true; marks = marksIn(c.text, facts.size()); }
     }
@@ -432,7 +433,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     job.show("답을 정리하는 중이야");
     std::string differ; for (const auto& g : marks.differ) { differ += "- "; for (size_t n : g) differ += std::to_string(n) + " "; differ += "\n"; }
     std::string lost; for (const std::string& m : missing) lost += "- " + m + "\n";
-    const ChatResult a = ask(DeepStep::Persona, std::string(kAnswerNote) + "\n\n[찾은 사실]\n" + factLines(facts, true) + (differ.empty() ? "" : "[서로 다른 말을 하는 사실]\n" + differ) + (lost.empty() ? "" : "[찾지 못한 것]\n" + lost), pastText(past) + (past.question.empty() ? "" : "[이번 물음]\n") + question, end);
+    const ChatResult a = ask(DeepStep::Persona, std::string(kAnswerNote) + "\n\n" + day + "[찾은 사실]\n" + factLines(facts, true) + (differ.empty() ? "" : "[서로 다른 말을 하는 사실]\n" + differ) + (lost.empty() ? "" : "[찾지 못한 것]\n" + lost), pastText(past) + (past.question.empty() ? "" : "[이번 물음]\n") + question, end);
     if (job.stopped()) return finish(false, job.over());
     Said said; if (a.ok) said = saidIn(a.text, facts.size());
     if (facts.empty() && said.unknown.empty() && missing.empty()) missing.push_back("물은 것에 맞는 내용을 찾지 못했어.");

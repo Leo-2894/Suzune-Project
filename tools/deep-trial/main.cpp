@@ -157,6 +157,7 @@ struct App {
         const fs::path settings = dir / L"settings.txt"; characters::writeSetting(settings, "provider", provider); characters::writeSetting(settings, "model", paper.str("model").empty() ? "gpt-6-luna" : paper.str("model"));
         conn = std::make_unique<connection::Connection>(settings, &ollama, &auth, [] { return std::string("fake-key-0123456789"); });
         gpt = std::make_unique<chatgpt::Provider>(auth, web, p, [c = conn.get()] { return c->model(); }); conn->gpt = gpt.get();
+        if (const std::string day = paper.str("today"); !day.empty()) ctx.memory.today = [day] { return day; };
         ctx.memory.useFile(dir / fs::u8path("memory-" + name + ".dat"));
         if (ctx.memory.view().items.empty()) for (const std::string& s : strings(paper, "memory")) ctx.memory.remember("시험", true, 0, s);
         gpt->memoryPrompt = [this] { const std::string m = ctx.memory.prompt(), t = ctx.tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(ctx.clock().now)); };  // main.cpp 의 chatNotes 와 같다
