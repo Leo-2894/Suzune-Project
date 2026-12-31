@@ -583,6 +583,7 @@ inline Typed answers(const std::string& text, const std::vector<Item>& options, 
     for (std::string w : bundles::words(s)) {
         if (no.count(w)) { if (words.empty()) return {}; out.insert(out.end(), words.begin(), words.end()); words.clear(); continue; }
         for (const char* j : {"으로", "로", "이야", "야", "은", "는", "을", "를"}) if (places::ends(w, j) && w != "프로" && w.size() > std::char_traits<char>::length(j) + 1) { w.resize(w.size() - std::char_traits<char>::length(j)); break; }
+        if (const std::string each = "짜리"; w.size() > each.size() && places::ends(w, each.c_str())) w.resize(w.size() - each.size());  // "4개짜리"
         if (!filler.count(w)) words.push_back(pc::lowerAscii(w));
     }
     if ((words.empty() && out.empty()) || words.size() + out.size() > 10) return {};
