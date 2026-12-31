@@ -1,0 +1,46 @@
+{
+  "persona": "인격표시. 너는 하루다. 짧고 다정한 반말을 쓴다.",
+  "character": "하루",
+  "memory": ["기억표시: 사용자는 등산을 좋아한다"],
+  "pcState": "상태표시: CPU 12%",
+  "connection": "chatgpt",
+  "mode": "켜짐",
+  "before": [
+    {"user": "평소말표시 오늘 좀 피곤해", "answer": "평소답표시 푹 쉬어."},
+    {"quick": "빠른물음표시 등산화", "result": "빠른결과표시", "answer": "빠른답표시", "sources": ["https://quick.example/a"]},
+    {"user": "이 화면 요약해 줘", "screen": "화면표시 글", "answer": "화면답표시"},
+    {"task": "작업말표시", "result": "작업결과표시"},
+    {"deep": {"question": "옛물음표시 한라산 높이는 얼마야?", "conclusion": "옛결론표시 1947미터야.", "facts": [{"text": "옛사실표시 한라산은 1947미터다", "urls": ["https://old.example/a", "https://old2.example/b"]}]}},
+    {"deep": {"question": "앞물음표시 북한산 높이는 얼마야?", "conclusion": "앞결론표시 836미터야.", "facts": [{"text": "앞사실표시 북한산은 836미터다", "urls": ["https://last.example/a"]}]}}
+  ],
+  "steps": {
+    "나누기": {"text": "찾을 말: 등대 높이\n찾을 말: 등대 지은 해"},
+    "찾기": [
+      {"match": "높이", "text": "사실: 등대는 20미터다 | 2026-01-02 | https://a.example/1 https://b.example/1\n사실: 지어낸표시 등대는 30미터다 | - | https://made.example/x", "sources": ["https://a.example/1", "https://b.example/1"], "queries": ["등대 높이"], "opened": ["https://made.example/x"]},
+      {"match": "지은 해", "text": "사실: 등대는 1910년에 섰다 | - | https://c.example/1", "sources": ["https://c.example/1"], "cited": ["https://c.example/1"], "delayMs": 50}
+    ],
+    "맞춰 보기": {"text": "빠짐: 등대 색 | 등대 색"},
+    "더 찾기": {"text": "없음"},
+    "답하기": {"text": "결론: 등대는 20미터고 1910년에 섰어.\n사실: 1, 2\n모름: 등대 색"},
+    "평소 대화": {"text": "그래."},
+    "빠른 검색 찾기": {"text": "찾은 글", "sources": ["https://q.example/1"]},
+    "빠른 검색 답하기": {"text": "빠른 답."}
+  },
+  "inputs": [
+    "항구에 있는 등대는 높이가 얼마고 언제 지었어?",
+    "그건 언제 지었어?",
+    "고마워",
+    "/search 등대",
+    {"input": "바닷가 등대는 몇 개나 있어?", "steps": {"찾기": [{"hang": true}, {"hang": true}]}, "stop": {"at": "찾기", "afterMs": 100}},
+    {"input": "섬에 있는 등대는 누가 관리해?", "steps": {"나누기": {"status": 500, "body": "x"}}},
+    "우리 엄마가 다니는 병원은 몇 시에 열어?",
+    "[취소]",
+    "/search",
+    "/search",
+    "[캐릭터 바꾸기] 나래",
+    "딥 서치 켜 줘",
+    "[앱 다시 켜기]",
+    "[연결] ollama",
+    "딥 서치 켜 줘"
+  ]
+}
