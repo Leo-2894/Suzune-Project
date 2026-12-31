@@ -314,7 +314,8 @@ int main(int argc, char** argv) {
     std::vector<fs::path> list; if (fs::is_directory(papers)) { for (const auto& e : fs::directory_iterator(papers)) if (e.path().extension() == ".json") list.push_back(e.path()); } else list.push_back(papers);
     std::sort(list.begin(), list.end());
     chatgpt::WinHttpWeb web; web.timeoutMs = static_cast<unsigned>(deep::kRequestMs); std::unique_ptr<chatgpt::Auth> auth;
-    if (budget.max) {
+    if (budget.max && !budget.left()) budget.halt = true;  // 시각이나 상한이 지났으면 저장된 연결을 보지 않는다
+    else if (budget.max) {
         wchar_t* appdata = nullptr; size_t len = 0; _wdupenv_s(&appdata, &len, L"APPDATA"); auth = std::make_unique<chatgpt::Auth>(web, fs::path(appdata ? appdata : L"") / L"Suzune" / L"chatgpt.dat"); free(appdata);
         if (auth->state() != chatgpt::Auth::State::Stored) { std::puts("ChatGPT 연결이 없어. 시작하지 않았어."); return 3; }
     }
