@@ -89,6 +89,7 @@ inline bool asksQuestion(const std::string& raw, const std::vector<std::string>&
     if (e != std::string::npos && raw[e] == '?') return true;
     if (w.empty()) return false;
     if (w.size() > 2 && pc::endsWith(w.back(), "야") && pc::endsWith(w[w.size() - 2], "야")) return true;  // "채소야 과일이야"
+    if (w.size() > 2 && (ends(w.back(), {"나요", "까요", "인가요", "건가요"}) || (oneOf(w.back(), {"되나", "될까"}) && pc::endsWith(w[w.size() - 2], "도")) || (pc::endsWith(w.back(), "야") && std::find(w.begin(), w.end() - 1, w.back()) != w.end() - 1))) return true;  // "마셔도 되나", "오르는 중이야 내리는 중이야"
     if (!questionWord(w)) return false;
     for (const char* k : {"야", "지", "니", "냐", "까", "나", "나요", "가요", "요", "죠", "예요", "에요", "대", "래", "해", "돼", "어", "아", "달라", "달라요", "더라", "더라고", "던가", "인가", "은가", "는가", "습니까", "여", "려", "져", "와", "가"}) if (pc::endsWith(w.back(), k)) return true;
     return false;
@@ -143,6 +144,8 @@ inline bool defines(const std::vector<std::string>& w) { return w.size() > 1 && 
 inline bool mine(const std::string& text, std::vector<std::string> w, bool find) {
     // "몇으로 돼 있는지 알려 줘"는 "몇으로 돼 있어?"와 같은 물음이다. 끝의 알려 달라는 말을 떼고 본다
     size_t n = w.size(); while (n > 1 && (asksToFind(w[n - 1]) || oneOf(w[n - 1], {"줘", "좀", "봐", "줄래", "줘요", "주세요", "알려", "말해", "확인해", "한번"}))) --n;
+    size_t last = n; while (last > 1 && oneOf(w[last - 1], {"알", "수", "있을까", "있을까요", "있어", "있어요", "있나", "있나요", "있니", "알아", "알아요", "아세요", "아니", "기억나", "기억해"})) --last;
+    if (last < n && ends(w[last - 1], {"는지", "은지", "던지", "건지", "인지"})) n = last;  // "몇 번 갔는지 알 수 있을까?"도 같다
     if (n < w.size() && ends(w[n - 1], {"는지", "은지", "던지", "건지", "인지", "했는지"})) { w.resize(n); find = false; }
     std::string s; if (find || w.size() == n) for (const std::string& x : w) s += x; else s = text;
     static const std::set<std::string> device = {"컴퓨터", "노트북", "데스크톱", "피씨", "피시", "pc", "모니터", "화면", "키보드", "마우스", "스피커", "이어폰", "헤드폰", "헤드셋", "마이크", "웹캠", "카메라", "프린터", "하드", "외장하드", "하드디스크", "디스크", "드라이브", "ssd", "usb", "램", "메모리", "cpu", "gpu", "그래픽카드", "공유기", "와이파이", "블루투스", "인터넷", "윈도우", "크롬", "엣지", "배터리", "휴대폰", "핸드폰", "폰", "프로그램", "앱", "브라우저", "팬", "소리", "음량", "바탕화면", "메일함", "창", "탭", "다운로드", "설치", "업데이트", "업로드", "동기화", "백업", "복사", "압축", "인쇄", "녹화", "전송", "파일", "폴더", "관리자", "아이콘", "재생", "저장", "저장공간", "로그인", "방화벽", "드라이버", "캘린더", "달력", "자막", "휴지통", "입력기", "채널", "표시줄", "스크롤", "커서", "백그라운드"};
@@ -165,7 +168,7 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
     const auto known = [&](const std::string& x) { return named(x, device) || named(x, trait) || named(x, record); };
     bool law = std::regex_search(t, general) || std::regex_search(t, how), told = false, other = false, foreign = false, now = false, before = false, things = false, marked = false, site = false, may = false, cond = false, inside = false; int nouns = 0;
     for (size_t i : about) {
-        const bool k = known(w[i]); foreign = foreign || !k; told = told || (ends(w[i], {"은", "는"}) && !k && !(i + 1 < w.size() && known(w[i + 1]) && (i || pastModifier(w[i]))));  // "줄이는 설정", "찍은 영상"은 꾸밈말이다
+        const bool k = known(w[i]); foreign = foreign || !k; told = told || (ends(w[i], {"은", "는"}) && !k && w[i] != "놓은" && !(i + 1 < w.size() && known(w[i + 1]) && (i || pastModifier(w[i]))));  // "줄이는 설정", "찍은 영상"은 꾸밈말이다
         other = other || (!k && w[i].size() > 6 && ends(w[i], {"이", "가", "도"})); nouns += !k; site = site || (!k && pc::endsWith(w[i], "에서"));
     }
     for (size_t i = 0; i < w.size(); ++i) {
@@ -187,6 +190,8 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
         if (starts(x, {"놨", "뒀", "해놨", "해뒀"}) && !starts(x, {"놨도", "뒀도"})) return true;  // "어디 뒀더라?", "몇 분으로 해 놨지?"
         const bool kept = ends(x, {"둔", "놓은", "뒀던", "놨던"});
         if (kept && (oneOf(next, thing) || known(next) || oneOf(x == "둔" || x == "놓은" ? prev : x.substr(0, x.size() - (pc::endsWith(x, "둔") ? 3 : 6)), {"해", "적어", "써", "저장해", "메모해", "정해", "정리해", "기록해", "예약해", "받아", "모아", "열어", "찍어", "만들어"}))) return true;  // "적어 둔 아이디어"
+        const size_t verb = x == "둔" || x == "놓은" ? i - 1 : i;  // "넣어 둔"의 넣어, "모아둔"
+        if (kept && i && !law && !told && verb < w.size() && (before || starts(w[verb], {"복사", "녹화", "녹음", "캡처", "백업", "압축", "설치", "다운"}) || (verb && ends(w[verb - 1], {"에", "에다", "에다가"}) && (named(w[verb - 1], device) || named(w[verb - 1], record))))) return true;  // "아까 해 둔 …", "즐겨찾기에 넣어 둔 …"
         const bool did = pastModifier(x) || pc::endsWith(x, "던");
         if (did && !other && !told && !law && (oneOf(next, thing) || known(next)) && !(i && !oneOf(prev, {"새로", "마지막으로", "따로", "바로"}) && pc::endsWith(prev, "로"))) return true;  // "예매한 거", "듣던 노래"
         if (before && !other && !told && ((did && !next.empty() && !starts(next, {"거"}) && i && named(prev, past)) || named(x, record))) return true;  // "지난주에 쓴 돈", "지난번 회의록"
@@ -197,8 +202,10 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
     if (now && nouns < 2 && !told && !other && std::regex_search(t, std::regex("중(?:이야|이지|이니|인가|이에요)"))) return true;  // "지금 통화 중이야?"
     // 2. 세상 일이라는 표시가 있는가
     const bool been = (pastWord(w.back()) && !ends(w.back(), {"대", "래", "다며"})) || (w.size() > 1 && pastWord(w[w.size() - 2])), copula = std::regex_search(t, std::regex("(?:누구|어디|뭐|무엇|몇(?:개|시|대|주|호|도|배)|얼마|언제)(?:이)?였"));
-    if (things && !told && (nouns < 2 || inside || now || been || s.find("있") != std::string::npos) && !site && (!law || (now && std::regex_search(t, state)))) return true;
+    if (things && !told && (nouns < 2 || inside || now || been || s.find("있") != std::string::npos) && !site && (!law || (now && (std::regex_search(t, state) || s.find("고있는") != std::string::npos)))) return true;
     if (std::regex_search(t, state) && !told && !law && !(other && foreign)) return true;
+    static const std::set<std::string> held = {"보험", "약정", "구독", "렌탈", "할부", "멤버십", "회원권", "이용권", "정기권", "보증기간", "보증", "계약", "쿠폰", "대출", "적금"};
+    if (!told && !law && std::any_of(w.begin(), w.end(), [&](const std::string& x) { return named(x, held); }) && std::regex_search(t, std::regex("(?:언제|며칠)(?:까지|에|쯤)?(?:끝나|만료|갱신|빠져나가|돌아와)"))) return true;  // "인터넷 약정 언제 끝나?"
     if (law || told) return false;
     if (now && foreign && s.find("몇시") != std::string::npos) return false;  // "뉴욕 지금 몇 시야?"
     if (std::regex_search(t, when)) return std::none_of(w.begin(), w.end(), [](const std::string& x) { return named(x, holiday) || std::any_of(kOpen.begin(), kOpen.end(), [&](const std::string& k) { return x.find(k) != std::string::npos; }); });
@@ -351,6 +358,8 @@ constexpr const char* kAnswerNote =
 
 // ---- 글 다듬기 ----
 inline std::string cut(std::string s, size_t max) { if (s.size() > max) { size_t n = max; while (n && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n; s.resize(n); } return s; }
+// 모델의 응답을 읽기 전에: 이어지는 빈칸은 하나로 줄이고(길게 이어지면 std::regex 가 예외를 던진다) 지나치게 긴 글은 자른다
+inline std::string calm(const std::string& text) { std::string o; for (char c : text) { if (c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!o.empty() && o.back() != ' ')) o += c; } return cut(std::move(o), 60000); }
 inline size_t urlAt(const std::string& s, size_t from) { const size_t a = s.find("https://", from), b = s.find("http://", from); return (std::min)(a, b); }
 inline size_t urlEnd(const std::string& s, size_t at) { size_t e = at; int open = 0; for (; e < s.size(); ++e) { const unsigned char c = static_cast<unsigned char>(s[e]); if (c <= 0x20 || c == '"' || c == '<' || c == '>' || c == '|' || c == ']' || c == '`' || c == '\\' || (c == ')' && open <= 0)) break; open += c == '(' ? 1 : c == ')' ? -1 : 0; } while (e > at && (s[e - 1] == ',' || s[e - 1] == '.' || s[e - 1] == ';')) --e; return e; }
 inline std::vector<std::string> urlsIn(const std::string& s) { std::vector<std::string> v; for (size_t a = urlAt(s, 0); a != std::string::npos;) { const size_t e = urlEnd(s, a); v.push_back(s.substr(a, e - a)); a = urlAt(s, (std::max)(e, a + 7)); } return v; }
@@ -553,7 +562,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     job.more(kTotalMs); job.allow(before + kMaxCalls);
     const auto calls = [&] { return job.calls() - before; };
     const auto ask = [&](DeepStep step, const std::string& note, const std::string& input, long long until) -> ChatResult {  // 빈 글과 거짓: 멈췄거나 시간이 다 됐다
-        try { const auto got = job.call([&provider, step, note, input] { return provider.deep(step, note, input); }, (std::min)(until, job.nowMs() + kRequestMs)); return got ? *got : ChatResult{false, ""}; }
+        try { const auto got = job.call([&provider, step, note, input] { return provider.deep(step, note, input); }, (std::min)(until, job.nowMs() + kRequestMs)); if (!got) return {false, ""}; ChatResult x = *got; x.text = calm(x.text); return x; }
         catch (const std::exception&) { return {false, "찾는 중 오류가 났어."}; }
     };
     const auto finish = [&](bool ok, const std::string& text) { r.ok = ok; r.stopped = job.stopped(); r.calls = calls(); if (!text.empty()) r.text = text; return r; };

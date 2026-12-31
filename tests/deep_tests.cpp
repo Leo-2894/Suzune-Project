@@ -100,6 +100,25 @@ static void longText() {  // 같은 말이 되풀이되는 긴 글을 붙여 넣
     CHECK(deep::reminds("3시에알려줘") && deep::reminds("내일병원가라고말해줘") && deep::reminds("이따꼭깨워줘") && !deep::reminds("3시경기결과가뭐야?다른것도알려줘") && deep::sharedPlay("문열고음악틀어줘") && deep::atSite("구글 말고 네이버에서 찾아 줘", "구글말고네이버에서찾아줘"));
 }
 
+static void grimyAnswers() {  // 응답에 빈칸이나 주소가 끝없이 이어져도 꺼지거나 오래 멈추지 않고, 그 앞뒤의 글은 그대로 읽는다
+    int wrong = 0; const auto began = std::chrono::steady_clock::now();
+    for (const char* piece : {" ", "\t", "\r", "[ ", "( ", "[1, ", "https://gana.example/height "}) for (const size_t size : {size_t(1500), size_t(400000)}) for (int where = 0; where < 6; ++where) {
+        std::string w; while (w.size() < size) w += piece;
+        App a; a.say("/search");
+        if (where == 0) a.m.plan = (*piece == ' ' || *piece == '\t' || *piece == '\r') ? w + a.m.plan : a.m.plan + "\n찾을 말:" + w;  // 빈칸은 아무리 길어도 뒤의 줄을 읽고, 다른 글은 6만 자까지만 읽는다
+        if (where == 1) a.m.found["가나산 높이"].text += "\n사실: 가" + w + "나 |" + w + "| https://gana.example/height";
+        if (where == 2) a.m.check = "같음: 1," + w + "2\n빠짐: 높이" + w + "|" + w + "가나산 높이";
+        if (where == 3) a.m.answer = "결론: 가나산은 1200미터야.\n사실: 1" + w + "\n모름: 날씨" + w + "몰라";
+        if (where == 4) a.m.answer = "결론: 가나산은 1200미터야." + w + "\n" + w + "\n사실: 1";
+        if (where == 5) a.m.answer = "결론: 가나산은 1200미터야.\n사실: 1\n[ja]" + w + "ガナ山" + w + "だよ。";
+        std::string text; bool ok = false; try { const ChatResult r = a.say("가나산 높이가 얼마야?"); ok = r.ok; text = r.text; } catch (const std::exception&) {}
+        if (!ok || text.rfind("가나산은 1200미터야.", 0) != 0) { std::printf("이상한 응답: 자리 %d, %s x%zu\n", where, *piece == '\t' ? "탭" : *piece == '\r' ? "CR" : piece, size); ++wrong; }
+    }
+    CHECK(wrong == 0); CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(40));
+    App b; b.say("/search"); b.ctx.memory.today = []() -> std::string { throw std::runtime_error("x"); }; ChatResult r; try { r = b.say("가나산 높이가 얼마야?"); } catch (const std::exception&) { r.text = "꺼짐"; }
+    CHECK(!r.ok && has(r.text, "오류가 나서 멈췄어") && b.on());  // 뜻밖의 오류에도 앱은 꺼지지 않고 까닭을 말한다
+}
+
 static void owners() {  // 이 PC와 내 자료를 묻는 말은 딥 서치로 가지 않고, 세상 일을 묻는 말은 간다. 두 방향을 따로 센다
     int leaked = 0, missed = 0;
     for (const char* s : {"지난달에 만든 영상 찾아 줘", "노트북 온도 지금 몇 도야?", "메모해 둔 거 뭐였지?", "치과 가는 날이 언제야?", "어제 끄고 잤나?", "화면 두 개로 나눠져 있어?", "친구한테 빌려준 책이 뭐였지?", "읽다 만 소설 뭐였지?", "지금 쓰는 요금제 뭐야?", "드라이버 최신이야?", "글자 크기 몇으로 해 뒀어?", "헬스장 몇 번 갔지?", "키보드 언어 뭐로 돼 있어?",
@@ -112,6 +131,20 @@ static void owners() {  // 이 PC와 내 자료를 묻는 말은 딥 서치로 �
     for (const char* s : {"나 오늘 회사 쉬어도 괜찮아?", "너무 늦게 자도 괜찮아?", "나 이 옷 입어도 괜찮아?", "너 괜찮아?"}) CHECK(!deep::wants(s, "하루", false));  // 캐릭터에게 한 말은 그대로다
 }
 
+static void ownedShapes() {  // 말이 아니라 꼴로 가른다: 내가 든 것의 끝, 지금 쓰고 있는 것, 해 둔 것, 어디에 넣어 둔 것, 돌려 묻는 끝말. 꼴이 비슷한 세상 일은 그대로 간다
+    int leaked = 0, missed = 0;
+    for (const char* s : {"인터넷 약정 언제 끝나?", "정수기 렌탈 언제 만료돼?", "헬스장 회원권 언제까지야?", "휴대폰 할부 언제 끝나는지 알려 줘", "운전자 보험 며칠에 갱신돼?",
+                          "지금 인터넷 제일 많이 쓰고 있는 앱 뭐야?", "지금 디스크 가장 많이 차지하고 있는 폴더가 어디예요?", "현재 소리 내고 있는 브라우저 탭이 뭐야?",
+                          "방금 복사해 둔 주소 뭐였어?", "어제 녹화해 둔 강의 어디 있어?", "아까 캡처해 놓은 장면 찾아 줘", "저번에 백업해 둔 시점이 언제야?",
+                          "북마크에 넣어 둔 여행 글 찾아 줘", "메모에 적어 놓은 준비물 뭐였지?", "바탕화면에 모아 둔 자료 목록 알려 줘", "캘린더에 올려 둔 행사 뭐뭐 있어?",
+                          "지난달 도서관 몇 번 갔는지 알 수 있을까?", "작년에 치과 몇 번 갔는지 알아?", "이번 주에 물 몇 잔 마셨는지 알 수 있어요?"})
+        if (deep::wants(s, "하루", false)) { std::printf("웹으로 나감: %s\n", s); ++leaked; }
+    for (const char* s : {"장마 언제 끝나?", "자동차 보험은 안 들면 벌금이 얼마야?", "약정 끝나기 전에 해지하면 위약금 얼마나 나와?", "지금 세계에서 제일 많이 쓰고 있는 브라우저가 뭐야?", "지금 사람들이 가장 많이 쓰고 있는 앱 뭐야?",
+                          "삶아 둔 달걀은 냉장고에서 며칠 가?", "냉장고에 넣어 둔 밥은 며칠까지 먹어도 돼?", "조선이 언제 망했는지 알 수 있을까?", "피라미드를 누가 지었는지 알아?",
+                          "두통약 먹고 우유 마셔도 되나", "세 살 아이가 열이 나면 바로 응급실에 가야 하나요", "요즘 쌀값은 오르는 중이야 내리는 중이야"})
+        if (!deep::wants(s, "하루", false)) { std::printf("웹으로 안 감: %s\n", s); ++missed; }
+    CHECK(leaked == 0); CHECK(missed == 0);
+}
 static void pointing() {  // 가리킬 것이 그 말 안에 있거나 새 주제가 오면 앞 딥 서치의 것을 보내지 않는다
     int carried = 0, lost = 0;
     for (const char* s : {"버스랑 지하철 둘 중에 뭐가 더 빨라?", "양파는 껍질째 그대로 얼려도 돼?", "그럼 두루미는 겨울에 어디로 가?", "낙타하고 말 둘 중에 누가 더 빨라?", "신라 때도 그 왕관 썼어?", "세종대왕 때 그때 장영실도 있었어?", "이거 말고 태권도 띠 순서 알려 줘", "그건 그렇고 달까지 거리가 얼마야?", "그건 나중에 보고 기차 예매 방법 알려 줘", "그래서 카페인은 몇 시간 가?", "그러면 전기차 보조금은 얼마야?",
@@ -336,7 +369,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); owners(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }

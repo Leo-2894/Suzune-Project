@@ -19,7 +19,7 @@ inline ChatResult deepRun(ChatProvider& provider, CommandContext& ctx, const std
     deep::Past past;
     { std::lock_guard<std::mutex> lk(ctx.mu); if (ctx.deep.since <= 1 && deep::follows(ask)) past = ctx.deep.last; }  // 새 물음이면 앞 딥 서치의 것을 보내지 않는다
     const std::shared_ptr<frame::Job> job = ctx.work();
-    const deep::Report d = deep::run(provider, *job, ask, past, ctx.memory.today());
+    deep::Report d; try { d = deep::run(provider, *job, ask, past, ctx.memory.today()); } catch (const std::exception&) { d.text = "찾는 중 오류가 나서 멈췄어."; d.calls = job->calls(); }
     ChatResult r{d.ok, d.text};
     r.queries = d.queries; r.sources = d.sources;
     if (d.calls) r.callNote = "이번에 " + std::to_string(d.calls) + "번 불렀어";
