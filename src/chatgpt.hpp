@@ -680,7 +680,7 @@ inline std::vector<std::string> searchSources(const std::string& body) {
 }
 
 // 딥 서치의 출처(Issue #177 §3-5): 검색이 돌려준 주소 목록(action.sources)과, 모델이 연 적만 있는 것이 아닌 인용 주소. searchSources 는 모델이 스스로 연 주소도 함께 모아서 쓰지 않는다
-inline std::vector<std::string> foundSources(const std::string& body) {
+inline std::vector<std::string> foundSources(const std::string& body, std::vector<std::string>* pages = nullptr) {  // pages: 모델이 연 주소
     std::vector<std::string> listed, cited, opened;
     const auto add = [](std::vector<std::string>& to, const json::Value* v) { if (v && v->type == json::Value::Type::String && webAddress(v->s) && std::find(to.begin(), to.end(), v->s) == to.end()) to.push_back(v->s); };
     const auto each = [](const json::Value* v, const std::function<void(const json::Value&)>& fn) { if (v && v->type == json::Value::Type::Array) for (const auto& x : v->items) fn(x); };
@@ -696,6 +696,7 @@ inline std::vector<std::string> foundSources(const std::string& body) {
     }
     const auto among = [](const std::vector<std::string>& v, const std::string& u) { return std::any_of(v.begin(), v.end(), [&](const std::string& x) { return deep::sameUrl(x) == deep::sameUrl(u); }); };  // 추적 표시나 끝의 빗금이 붙어도 같은 주소다
     for (const std::string& u : cited) if (!among(opened, u) && !among(listed, u)) listed.push_back(u);
+    if (pages) *pages = opened;
     return listed;
 }
 
@@ -775,6 +776,12 @@ public:
         std::string items = exampleItems(now, "developer") + "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"},";
         if (dubbing && dubbing() && lang == "ko") items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(onecall::instruction(now, nameNote ? nameNote() : std::string()) + "\n\n이번 답의 대사는 `결론:` 뒤의 글뿐이다. `사실:`, `다름:`, `모름:` 줄은 옮기지 않는다.") + "\"},";
         return call(assembleSystem(now, std::string(), lang), items + ask, {}, nullptr, nullptr, nullptr, deepWeb);
+    }
+    ChatResult shop(const std::string& note, const std::string& input, const std::vector<std::string>& sites) override {
+        std::string raw, only; for (const std::string& s : sites) only += (only.empty() ? "" : ",") + std::string("\"") + jsonEscape(s) + "\"";
+        ChatResult r = call(note, "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}", "\"tools\":[{\"type\":\"web_search\"" + (only.empty() ? std::string() : ",\"filters\":{\"allowed_domains\":[" + only + "]}") + "}],\"include\":[\"web_search_call.action.sources\"],", &raw, nullptr, nullptr, deepWeb);
+        if (r.ok) { r.sources = foundSources(raw, &r.opened); r.queries = searchQueries(raw); }
+        return r;
     }
     // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 자리 없이 note 를 개발자 지시로 넣는다. 맥락에는 (지시, 답) 쌍으로 남아 사용자가 답하면 이어진다
     ChatResult talk(const std::string& note) override {

@@ -29,6 +29,7 @@
 #include "places.hpp"
 #include "watch.hpp"
 #include "deepsearch.hpp"
+#include "bestprice.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -274,6 +275,8 @@ struct CommandContext {
     std::string placeLook;
     struct Deep { std::atomic<bool> on{false}; deep::Past last; int since = 0; long long gate = 0; std::string ask; };  // 딥 서치(#177): 켜짐, 바로 앞 딥 서치와 그 뒤의 대화 수, 승인을 기다리는 물음. 모두 메모리에만(on 밖은 mu 로 보호)
     Deep deep;
+    struct Best { best::Trip trip; std::vector<best::Item> options; long long gate = 0; bool fresh = false; best::Report last; };  // 최저가 찾기(#177 §4): 묻는 동안 기다리는 것과 마지막 결과. 메모리에만(mu 로 보호). fresh: 칸을 보인 뒤의 첫 입력이다
+    Best best;
     std::optional<PlaceAsk> placeAsk;  // 저장·처음 가는 곳·사이트 고르기 승인을 기다리는 것(mu 로 보호)
     // 지켜보기(Issue #159). watchPc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 본 앱은 watch 의 메모리에만 있다
     struct WatchPc {
@@ -327,7 +330,7 @@ inline void rememberResult(CommandContext& ctx, const std::string& said) {  // �
     std::string& r = ctx.earlier.back().result;
     r = earlierText(r + (r.empty() ? "" : " ") + said);
 }
-inline void forgetEarlier(CommandContext& ctx) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.earlier.clear(); ctx.deep.on = false; ctx.deep.last = {}; }
+inline void forgetEarlier(CommandContext& ctx) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.earlier.clear(); ctx.deep.on = false; ctx.deep.last = {}; ctx.best = {}; }
 inline std::string earlierLines(CommandContext& ctx) {
     std::lock_guard<std::mutex> lk(ctx.mu);
     std::string out;
@@ -519,6 +522,8 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
 inline ChatResult deepSwitch(ChatProvider& provider, CommandContext& ctx, bool on);  // 딥 서치(#177)는 deepcmd.hpp
 inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void()>& begin);
 inline std::optional<ChatResult> deepAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
+inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool waiting, const std::function<void()>& begin);  // 최저가 찾기(#177 §4)는 bestcmd.hpp
+inline std::optional<ChatResult> bestAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
 inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
@@ -725,6 +730,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     const Working working(job);
     expireWaiting(provider, ctx);  // 대화로 쓴 "응", "승인"은 승인이 아니다(승인은 /api/task 단추로만)
     ctx.aside();
+    bool choosing = false; { std::lock_guard<std::mutex> lk(ctx.mu); std::swap(choosing, ctx.best.fresh); }  // 최저가 찾기의 고르기 칸 바로 다음 입력인가
     if (input.empty() || input.size() > kMaxInputBytes) return handleChat(provider, input);  // 같은 실패 문구
     const bool escaped = input.compare(0, 2, "//") == 0;
     const bool isCmd = input[0] == '/' && !escaped;
@@ -769,7 +775,9 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
             return r;
         }
-        if (!escaped) if (auto d = deepReply(provider, ctx, sent, ticket, voice, [&] { if (live) { live({{}, {}, {}, 0, true}); talking.unlock(); } })) return *d;
+        const auto begin = [&] { if (live) { live({{}, {}, {}, 0, true}); talking.unlock(); } };
+        if (!escaped) if (auto b = bestReply(provider, ctx, sent, ticket, voice, choosing, begin)) return *b;
+        if (!escaped) if (auto d = deepReply(provider, ctx, sent, ticket, voice, begin)) return *d;
         job->count();
         unsigned dub = 0; std::shared_ptr<onecall::Voice> flowing;
         const LiveSink sink{[&](const std::shared_ptr<onecall::Voice>& v) { flowing = v; ctx.dub.follow(ticket, v); },
@@ -1186,6 +1194,7 @@ inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, con
     if (std::optional<ChatResult> o = placeAfter(provider, ctx, t)) return *o;
     if (std::optional<ChatResult> w = watchAfter(provider, ctx, t)) return *w;
     if (std::optional<ChatResult> d = deepAfter(provider, ctx, t)) return *d;
+    if (std::optional<ChatResult> b = bestAfter(provider, ctx, t)) return *b;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -2580,3 +2589,4 @@ inline std::optional<ChatResult> placeAfter(ChatProvider& provider, CommandConte
 }
 
 #include "deepcmd.hpp"
+#include "bestcmd.hpp"
