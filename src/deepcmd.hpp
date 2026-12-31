@@ -49,7 +49,9 @@ inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContex
     if (!provider.noDeep().empty()) { ctx.deep.on = false; return std::nullopt; }  // 연결이 바뀌었다
     bool after = false;
     { std::lock_guard<std::mutex> lk(ctx.mu); after = ctx.deep.since == 0 && !ctx.deep.last.question.empty(); }
-    if (!deep::wants(ask, ctx.info.persona, after)) { std::lock_guard<std::mutex> lk(ctx.mu); ++ctx.deep.since; return std::nullopt; }
+    // 열어 둔 문서(#139)가 있으면 그 문서에 묻는 말일 수 있다. 찾아 달라거나 세상의 지식을 묻는 말일 때만 웹으로 보낸다
+    const bool doc = ctx.tasks.supports(pc::Action::DocAsk) && ctx.tasks.look(pc::Action::DocAsk, ask).fail == pc::Failure::None;
+    if (!deep::wants(ask, ctx.info.persona, after) || (doc && !deep::worldly(ask))) { std::lock_guard<std::mutex> lk(ctx.mu); ++ctx.deep.since; return std::nullopt; }
     const bool secret = pc::privateTalk(ask, ctx.info.persona);
     if (!secret && !voice.on) { begin(); return deepRun(provider, ctx, ask, ticket, voice, false); }
     const pc::Task g = ctx.tasks.hold("딥 서치", std::string(secret ? "사적인 말이 섞인 것 같아서" : "음성으로 들어온 부탁이라") + " 승인이 필요해.", {pc::Target{"'" + deep::cut(ask, pc::kMaxWordsBytes) + "' 딥 서치", "", "", 0, 0}}, ask);
