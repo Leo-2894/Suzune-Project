@@ -68,7 +68,7 @@ inline Form form(Action a, const std::string& given, const std::string& input, c
         case Action::Read: return {"지금 창 글을 ", "읽었어", "못 읽었어", "읽을까?", "읽는"};
         case Action::Search: return {"웹에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
         case Action::OpenFile: return {eul(or_(one, "그 파일")) + " ", "열었어", "못 열었어", "열까?", "여는"};
-        case Action::OpenFolder: return {eul(kind(one, "폴더")) + " ", "열었어", "못 열었어", "열까?", "여는"};
+        case Action::OpenFolder: return {eul(kind(one, "폴더")) + (pc::inExplorer(a, input) ? " 따로 " : " "), "열었어", "못 열었어", "열까?", "여는"};
         case Action::OpenUrl: return {"그 주소를 ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::FindFile: return {eul(kind(one, "파일")) + " ", "찾았어", "못 찾았어", "열까?", "찾는"};
         case Action::FindRecent: return {"최근 파일을 ", "찾았어", "못 찾았어", "열까?", "찾는"};

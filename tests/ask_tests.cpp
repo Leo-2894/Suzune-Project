@@ -301,6 +301,16 @@ static void openInside() {
         }
     // 읽은 자료로 답하는 대화가 낸 것은 되돌리지 않고 전처럼 거절한다
     for (const char* inside : {"탐색기 > File Explorer > 악보 폴더로 들어가기", "크롬 > Chrome > 새 탭에 깃허브 열기"}) { pc::TaskBook b; auto e = std::make_shared<Opener>(); b.use(e); const pc::Task t = b.propose("app.do", inside, "탐색기에서 악보 폴더로 들어가 줘", true); CHECK(e->did.empty() && t.status == pc::Status::Rejected, t.why); }
+    // 폴더 열기로 못 찾는 폴더는 열린 탐색기 안의 것일 수 있어 앱 안에서 하기로 묻는다. 찾아지는 것, 하지 말라는 말, 탐색기를 말하지 않은 것은 아니다
+    for (const bool dot : {false, true}) {
+        const Seen a = told("탐색기에서 여름 폴더로 들어가 줘", "open.folder", "여름", dot); CHECK(a.did.empty() && a.action == "app.do" && a.status == pc::Status::Pending, a.text());
+        for (const char* in : {"탐색기에서 여름 폴더로 가지 말고 기다려 줘", "여름 폴더 열어 줘", "여름 폴더로 이동해 줘"}) { const Seen b = told(in, "open.folder", "여름", dot); CHECK(b.did.empty() && b.action != "app.do", std::string(in) + " " + b.text()); }
+        // 폴더를 따로 열었다고 사실대로 말한다. 탐색기를 말하지 않았으면 전과 같다
+        const Seen c = told("탐색기로 악보 폴더 열어 줘", "open.folder", "악보", dot), d = told("악보 폴더 열어 줘", "open.folder", "악보", dot); CHECK(c.did == "open.folder 악보;" && c.why.find("창은 옮기지 않고 폴더를 따로 열었어.") != std::string::npos, c.text()); CHECK(d.did == c.did && d.why.find("따로") == std::string::npos, d.text());
+        pc::TaskBook b; auto e = std::make_shared<Opener>(); b.use(e); const pc::Task t = b.propose("open.folder", "악보", "탐색기 창을 악보 쪽으로", false, false, dot);
+        if (t.status == pc::Status::Pending) CHECK(t.why.find("창은 옮기지 않고 폴더를 따로 열어.") != std::string::npos && say::result(t).find("악보 폴더를 따로 열까?") != std::string::npos, t.why + say::result(t));
+        else CHECK(say::result(t) == "악보 폴더를 따로 열었어.", say::result(t));
+    }
     // 여러 단계 계획은 그대로 둔다
     { const Seen a = told("탐색기에서 악보 폴더로 가고 음소거해 줘", "mute", "\napp.do|탐색기 > File Explorer > 악보 폴더로 가기", true); CHECK(a.did.find("open.folder") == std::string::npos, a.text()); }
 }

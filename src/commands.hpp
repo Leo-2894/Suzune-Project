@@ -534,6 +534,7 @@ inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContex
 inline std::string siteUnfit(CommandContext& ctx, pc::Action a, const std::string& words, const std::string& body);
 // 모델이 "앱 안에서 하기"로 적은 폴더 열기와 주소 열기를 제 동작으로 되돌린다(#175, pc::opensOne). 그 동작의 판정과 막는 곳을 모두 지나게, 검색 화면과 사이트를 보기 전에 부른다. 폴더는 그 이름으로 찾아질 때만이다
 inline void openOutside(CommandContext& ctx, std::string& name, std::string& words, const std::string& input) {
+    if (pc::actionOf(name) == pc::Action::OpenFolder && ctx.tasks.supports(pc::Action::AppDo)) if (const std::string in = pc::insideInstead(words, input); !in.empty() && ctx.tasks.look(pc::Action::OpenFolder, words).fail == pc::Failure::NoTarget) { name = "app.do"; words = in; return; }  // 거꾸로, 폴더 열기로는 닿을 수 없는 폴더
     if (pc::actionOf(name) != pc::Action::AppDo) return;
     const pc::Opens o = pc::opensOne(words, input, ctx.info.persona); const pc::Action a = pc::actionOf(o.action);
     if (!ctx.tasks.supports(a) || (a == pc::Action::OpenFolder && ctx.tasks.look(a, o.words).fail != pc::Failure::None)) return;
