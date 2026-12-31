@@ -52,6 +52,23 @@ inline const std::set<std::string>& weakPc() {  // PC의 것일 수도, 세상�
     static const std::set<std::string> v = {"배터리", "충전", "용량", "공간", "저장공간", "디스크", "화면", "밝기", "소리", "노래", "음악", "곡", "영상", "프로그램", "앱", "문서", "메모", "노트북", "컴퓨터", "데스크톱", "피씨", "피시", "pc", "와이파이", "블루투스", "인터넷", "크롬", "브라우저", "마우스", "키보드", "스피커", "이어폰", "cpu", "램", "메모리", "그래픽카드", "제목", "가수", "퍼센트", "퍼센트야", "남았어", "남아", "남은", "나와", "나오는", "듣는", "재생", "일정", "메일", "이메일", "문자", "메시지", "카톡", "전화", "약속", "캘린더", "목소리", "말투"};
     return v;
 }
+inline bool named(const std::string& w, const std::set<std::string>& v) {  // 조사가 붙어 있어도 그 낱말인가. "창이", "일정에"
+    if (oneOf(w, v)) return true;
+    for (const char* j : {"에서는", "에서도", "으로는", "에서", "에는", "에도", "이랑", "으로", "까지", "부터", "보다", "처럼", "한테", "이야", "들은", "들이", "들을", "들", "은", "는", "이", "가", "을", "를", "의", "에", "도", "만", "와", "과", "랑", "로", "야"}) if (pc::endsWith(w, j) && oneOf(w.substr(0, w.size() - std::string(j).size()), v)) return true;
+    return false;
+}
+inline bool starts(const std::string& w, std::initializer_list<const char*> v) { for (const char* k : v) if (w.rfind(k, 0) == 0) return true; return false; }
+inline bool ends(const std::string& w, std::initializer_list<const char*> v) { for (const char* k : v) if (pc::endsWith(w, k)) return true; return false; }
+// 첫 꼴 뒤에 둘째 꼴이 오는가. `.*`로 이으면 첫 꼴이 되풀이되는 긴 글에서 std::regex 가 예외를 던진다. stop 이 있으면 그 글자를 넘어 잇지 않는다
+inline bool then(const std::string& s, const std::regex& first, const std::regex& second, char stop = 0) {
+    for (size_t from = 0; from <= s.size();) {
+        const size_t e = stop ? s.find(stop, from) : std::string::npos; const std::string part = s.substr(from, e == std::string::npos ? e : e - from); std::smatch m;
+        if (std::regex_search(part, m, first) && std::regex_search(part.substr(static_cast<size_t>(m.position(0) + m.length(0))), second)) return true;
+        if (e == std::string::npos) break;
+        from = e + 1;
+    }
+    return false;
+}
 inline bool webMark(const std::string& s) {  // 붙여 쓴 글에 방법, 뜻, 까닭처럼 세상의 지식을 묻는 말이 있는가
     static const std::regex r("방법|하는법|는법(?:이|을|은|도|좀|알려|가르쳐|설명|찾아|$)|뜻(?:이|을|은|좀|알려|뭐|$)|차이(?:가|를|점|는|알려|뭐|$)|이유|원리|역사|추천|비교|후기|장단점|가격|시세|순위|최신|뉴스|소식|평점|효능|부작용|규정|법률|통계|발매|출시|개봉|날씨|환율|주가|인구|높이|넓이|수도(?:가|는|를|알려|어디|$)|발명|만든사람|유래");
     return std::regex_search(s.substr(0, 1500), r);
@@ -71,9 +88,123 @@ inline bool asksQuestion(const std::string& raw, const std::vector<std::string>&
     const size_t e = raw.find_last_not_of(" \t\r\n~!.ㅋㅎㅠㅜ");
     if (e != std::string::npos && raw[e] == '?') return true;
     if (w.empty()) return false;
+    if (w.size() > 2 && pc::endsWith(w.back(), "야") && pc::endsWith(w[w.size() - 2], "야")) return true;  // "채소야 과일이야"
     if (!questionWord(w)) return false;
-    for (const char* k : {"야", "지", "니", "냐", "까", "나", "나요", "가요", "죠", "예요", "에요", "대", "래", "해", "돼", "어", "아", "달라", "달라요", "더라", "더라고", "던가", "인가", "은가", "는가", "습니까", "여", "려", "져", "와", "가"}) if (pc::endsWith(w.back(), k)) return true;
+    for (const char* k : {"야", "지", "니", "냐", "까", "나", "나요", "가요", "요", "죠", "예요", "에요", "대", "래", "해", "돼", "어", "아", "달라", "달라요", "더라", "더라고", "던가", "인가", "은가", "는가", "습니까", "여", "려", "져", "와", "가"}) if (pc::endsWith(w.back(), k)) return true;
     return false;
+}
+inline int coda(const std::string& w, size_t at) {  // 그 자리 글자의 받침 번호. 없으면 0, 한글이 아니면 -1
+    if (at + 2 >= w.size()) return -1;
+    const unsigned u = (static_cast<unsigned char>(w[at]) & 0x0Fu) << 12 | (static_cast<unsigned char>(w[at + 1]) & 0x3Fu) << 6 | (static_cast<unsigned char>(w[at + 2]) & 0x3Fu);
+    return (static_cast<unsigned char>(w[at]) & 0xF0) == 0xE0 && u >= 0xAC00 && u <= 0xD7A3 ? static_cast<int>((u - 0xAC00) % 28) : -1;
+}
+// "듣는", "하는"처럼 뒷말을 꾸미는 풀이말. 이름씨는 받침 뒤에 은을 쓰므로 받침 뒤의 는은 늘 풀이말이다
+inline bool doing(const std::string& x) {
+    static const std::set<std::string> v = {"하는", "되는", "보는", "쓰는", "가는", "오는", "사는", "자는", "타는", "주는", "치는", "마시는", "배우는", "만드는", "다니는", "부르는", "나오는", "들어가는", "키우는", "줄이는", "보내는", "지우는", "바꾸는", "빌리는", "고르는"};
+    return x.size() >= 6 && pc::endsWith(x, "는") && (coda(x, x.size() - 6) > 0 || oneOf(x, v));
+}
+// "먹으면", "켜면" 같은 조건
+inline bool supposes(const std::string& x) { static const std::set<std::string> no = {"라면", "냉면", "화면", "장면", "표면", "수면", "가면", "측면", "당면", "정면", "비빔면"}; return x.size() > 3 && pc::endsWith(x, "면") && !oneOf(x, no); }
+// 그 말이 스스로 무엇을 묻는지 말해 주는 낱말(주제)의 자리. 묻는 말, 때, 이음말, 꾸미는 말과 맨 끝의 풀이말은 뺀다
+inline std::vector<size_t> topicsOf(const std::vector<std::string>& w) {
+    static const std::set<std::string> skip = {"쪽", "조금", "조금만", "날", "그런", "이런", "저런", "아직", "벌써", "갑자기", "자꾸", "계속", "이렇게", "그렇게", "저렇게", "보통", "평균", "대개", "원래", "직접", "혼자", "같이", "함께", "다른", "다음", "이전", "마지막", "처음", "정도", "그저께", "그제", "엊그제", "어저께", "작년", "재작년", "올해", "내년", "저번", "지난", "지난번", "지난주", "지난달", "예전", "전", "오전", "오후", "주", "달", "년", "이번주", "이번달", "하루", "일주일", "한달", "해야", "걸려", "들어", "있는", "없는", "하는", "되는", "됐는지", "있는지", "열어", "적어", "저장해", "뭐뭐", "가지", "가지나", "개나", "장이나", "안읽은", "읽은", "둘", "셋", "모두", "전부", "각각", "서로", "중", "중에", "중에서", "말고", "그렇고", "상관없는데", "관계없는데", "얘긴데", "얘기인데", "이야긴데", "자세히", "구체적으로", "간단히", "그때", "그곳", "거기", "그중"};
+    static const std::set<std::string> bound = {"데", "데는", "거", "것", "건", "게", "걸", "거야", "거지", "법", "동안", "곳", "중", "때", "사람", "길", "날", "수", "지"}, may = {"돼", "돼요", "되나", "되나요", "되지", "되니", "되는", "될까", "될까요", "괜찮아", "괜찮나", "괜찮을까", "괜찮은", "안", "상관", "좋아"}, notAdverb = {"가게", "무게", "집게", "지게"}, short1 = {"물", "빵", "차", "술", "약", "개", "소", "닭", "꿀", "콩", "쌀", "밥", "김", "껌", "곰", "뱀", "벌", "새", "눈", "비", "달", "별", "강", "섬", "배", "돈", "금", "옷", "책", "꽃", "풀", "코", "귀", "손", "발", "피", "뼈", "암", "쥐"};
+    std::vector<size_t> v;
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i], next = i + 1 < w.size() ? w[i + 1] : std::string();
+        const bool counted = i && (starts(w[i - 1], {"몇"}) || oneOf(w[i - 1], {"한", "두", "세", "네", "여러"}) || std::isdigit(static_cast<unsigned char>(w[i - 1].back())));  // "몇 개", "두 잔"의 단위
+        if (counted && x.size() <= 9 && starts(x, {"개", "명", "대", "장", "권", "잔", "병", "시", "분", "초", "쪽", "번", "통", "곡", "편", "주", "달", "년", "점", "강", "마리"})) continue;
+        if ((x.size() <= 3 && (counted || !oneOf(x, short1))) || doing(x) || named(x, plainWords()) || named(x, skip) || questionWord({x}) || jamoOnly(x) || asksToFind(x)) continue;
+        if (i + 1 == w.size() && w.size() > 1 && !webMark(x)) continue;
+        if (supposes(x) || ends(x, {"하고", "되고", "가고", "보고", "먹고", "끼고", "찍고", "씻고", "싶고", "않고", "있고", "없고", "오고", "해서", "아서", "어서", "가서", "와서", "려서", "라서", "니까", "는데", "은데", "려고", "지만", "거나"})) continue;
+        if ((pc::endsWith(x, "게") && !oneOf(x, notAdverb)) || (pc::endsWith(x, "고") && next.rfind("있", 0) == 0)) continue;
+        if (ends(x, {"아도", "어도", "해도", "가도", "와도", "봐도", "여도", "려도", "워도", "둬도", "놔도", "타도", "자도", "사도", "셔도", "켜도", "줘도", "써도", "꺼도", "나도", "라도", "져도", "쳐도"}) && oneOf(next, may)) continue;
+        if (ends(x, {"는", "은", "을", "던", "한", "된"}) && named(next, bound)) continue;
+        if (ends(x, {"아도", "해도", "워도", "둬도", "놔도", "줘도", "봐도"})) continue;
+        if (oneOf(x, {"비", "눈"}) && starts(next, {"오", "내리"})) continue;  // "비 오는 날에도"는 조건이다
+        if (pc::endsWith(x, "야") && starts(next, {"돼", "되", "해", "하"})) continue;  // "일어나야 돼"
+        v.push_back(i);
+    }
+    return v;
+}
+// 지난 일을 묻는 풀이말인가: 받침 ㅆ("봤더라", "했지"). "있어", "하겠어"는 아니다
+inline bool pastWord(const std::string& w) { for (size_t i = 0; i + 2 < w.size(); i += 3) if (coda(w, i) == 20 && w.compare(i, 3, "있") != 0 && w.compare(i, 3, "겠") != 0) return true; return false; }
+inline bool pastModifier(const std::string& w) {  // "받은", "예매한", "바꾼" 같은 지난 일의 꾸밈말. 성질을 말하는 것과 명사는 아니다
+    static const std::set<std::string> no = {"좋은", "작은", "많은", "같은", "비싼", "매운", "짧은", "높은", "낮은", "넓은", "좁은", "얇은", "젊은", "늙은", "괜찮은", "나은", "유명한", "비슷한", "필요한", "중요한", "안전한", "위험한", "특이한", "신기한", "편한", "강한", "약한", "흔한", "심한", "가능한", "똑같은", "특별한", "간단한", "이상한", "건강한", "튼튼한", "저렴한", "기한", "유통기한", "제한", "북한", "남한", "권한", "무한", "기린", "가까운", "무거운", "가벼운", "더운", "추운", "어려운", "쉬운"}, one = {"산", "잔", "본", "간", "온", "든", "쓴", "깐", "낸", "준", "켠", "끈", "난", "탄"};
+    return !oneOf(w, no) && (oneOf(w, one) || (w.size() > 3 && ends(w, {"은", "한", "된", "운", "쓴", "킨", "린", "친", "낸", "깐", "힌", "뀐", "꾼", "뜬", "튼", "켠", "어본", "아본", "해본", "어준", "아준", "해준", "려준"})));
+}
+// "얼려도 돼?", "먹어도 괜찮아?"의 허락을 묻는 꼴. "온도 괜찮아?"는 아니다
+inline bool allows(const std::string& x, const std::string& next) { return pc::endsWith(x, "도") && !ends(x, {"온도", "속도", "감도", "정도", "상도", "한도", "각도", "농도", "강도", "밀도", "습도"}) && starts(next, {"돼", "되", "될", "괜찮", "상관"}); }
+// 이름이나 뜻을 묻는 꼴: "쿠키가 뭐야?". 받는 말이 자리 앞 하나다
+inline bool defines(const std::vector<std::string>& w) { return w.size() > 1 && w.back().rfind("뭐야", 0) == 0 && !questionWord({w[w.size() - 2]}) && w[w.size() - 2].size() > 3 && ends(w[w.size() - 2], {"이", "가"}); }
+// 세상 일을 묻는 말인가, 이 PC나 내 일을 묻는 말인가. 찾아 달라는 말이 아닌 물음은 세상 일이라는 표시가 있을 때만 그렇다고 본다:
+// 무엇에 대한 일반론인지("두부는", "공룡이 왜"), 조건이나 허락("먹으면", "얼려도 돼"), 방법, 세상에 일어난 일("망했어", "나왔어").
+// 누가 했는지 말하지 않고 지난 일을 물으면("어디까지 봤더라?") 내 일이다. 낱말 목록만으로는 처음 보는 말을 가르지 못해서 꼴을 먼저 본다
+inline bool mine(const std::string& text, std::vector<std::string> w, bool find) {
+    // "몇으로 돼 있는지 알려 줘"는 "몇으로 돼 있어?"와 같은 물음이다. 끝의 알려 달라는 말을 떼고 본다
+    size_t n = w.size(); while (n > 1 && (asksToFind(w[n - 1]) || oneOf(w[n - 1], {"줘", "좀", "봐", "줄래", "줘요", "주세요", "알려", "말해", "확인해", "한번"}))) --n;
+    if (n < w.size() && ends(w[n - 1], {"는지", "은지", "던지", "건지", "인지", "했는지"})) { w.resize(n); find = false; }
+    std::string s; if (find || w.size() == n) for (const std::string& x : w) s += x; else s = text;
+    static const std::set<std::string> device = {"컴퓨터", "노트북", "데스크톱", "피씨", "피시", "pc", "모니터", "화면", "키보드", "마우스", "스피커", "이어폰", "헤드폰", "헤드셋", "마이크", "웹캠", "카메라", "프린터", "하드", "외장하드", "하드디스크", "디스크", "드라이브", "ssd", "usb", "램", "메모리", "cpu", "gpu", "그래픽카드", "공유기", "와이파이", "블루투스", "인터넷", "윈도우", "크롬", "엣지", "배터리", "휴대폰", "핸드폰", "폰", "프로그램", "앱", "브라우저", "팬", "소리", "음량", "바탕화면", "메일함", "창", "탭", "다운로드", "설치", "업데이트", "업로드", "동기화", "백업", "복사", "압축", "인쇄", "녹화", "전송", "파일", "폴더", "관리자", "아이콘", "재생", "저장", "저장공간", "로그인", "방화벽", "드라이버", "캘린더", "달력", "자막", "휴지통", "입력기", "채널", "표시줄", "스크롤", "커서", "백그라운드"};
+    static const std::set<std::string> trait = {"온도", "속도", "밝기", "주사율", "해상도", "용량", "공간", "자리", "잔량", "전원", "버전", "사양", "상태", "언어", "이름", "감도", "잉크", "주소", "퍼센트", "프로", "배경", "설정", "보호기", "연결", "충전", "정리", "개수", "크기", "시간", "볼륨", "목록", "곡", "신호", "소음", "모드", "권한", "마감", "내용", "제목", "답", "모델", "모델명", "음악", "노래"};
+    static const std::set<std::string> record = {"메모", "일기", "녹음", "캡처", "스크린샷", "사진", "사진첩", "영상", "동영상", "문서", "엑셀", "피피티", "ppt", "pdf", "발표", "자료", "보고서", "이력서", "회의록", "목록", "리스트", "편지", "글", "필기", "노트", "링크", "글꼴", "표", "일정", "약속", "회의", "예약", "할일", "메일", "이메일", "문자", "비밀번호", "비번", "즐겨찾기", "북마크", "통장", "아이디어", "숙제", "과제", "스케줄", "시간표", "알바", "디데이", "가계부", "모임", "미팅", "면접", "수업", "학원", "월급", "용돈", "택배", "기록", "카드값", "월세", "관리비"};
+    static const std::set<std::string> past = {"어제", "그제", "그저께", "엊그제", "아까", "방금", "저번", "지난", "지난번", "지난주", "지난달", "작년", "전", "예전", "오전"}, thing = {"거", "것", "게", "건", "걸", "거야", "거지", "거는", "거를", "거에", "일", "일이", "데", "곳", "내용", "노래", "음악", "날짜", "날", "시각", "사이트", "장소", "번호"};
+    static const std::set<std::string> holiday = {"수능", "추석", "설날", "설", "월드컵", "올림픽", "크리스마스", "성탄절", "석가탄신일", "어린이날", "선거", "대선", "총선", "연휴", "공휴일", "장마", "제철", "동지", "하지", "초복", "중복", "말복", "입춘", "부활절", "개기일식", "일식", "월식", "블랙프라이데이", "한글날", "광복절"};
+    static const std::vector<std::string> kOpen = {"박물관", "미술관", "도서관", "놀이공원", "대학교", "축제", "대회", "영화제"};  // 누구에게나 같은 때가 있는 곳과 행사
+    static const std::set<std::string> family = {"엄마", "아빠", "어머니", "아버지", "할머니", "할아버지", "누나", "형", "오빠", "언니", "동생", "이모", "삼촌", "고모", "남편", "아내", "친구", "여자친구", "남자친구"};
+    static const std::regex general("보통|최초|평균|대개|대체로|일반적|려면|적정|정상|권장|수명|최대|(?:며칠|몇일)(?:안에|이내)|언제(?:나와|출시|개봉)|언제부터|발명|처음(?:나왔|생겼|만들|시작)|나라|세계|수록|보다|비싸|종류|둘중|중에(?:뭐|어느|어떤)|뭐가(?:더|달라|좋|제일좋|가장좋)|(?:제일|가장)(?:많이|인기|유명)");
+    static const std::regex how("어떻게(?:해|하|돼|되|고치|고쳐|만들|생|없애|풀|써|쓰|먹|가)|몸에(?:안)?좋|에안?좋아\\??$|안좋(?:아|다는|대)");
+    static const std::regex happened("(?:망했|멸망했|멸종했|침몰했|열렸|끝났|나왔|생겼|태어났|죽었|돌아가셨|만들어졌|개봉했|개통했|시작했|시작됐|일어났|터졌|발견했|발견됐|발명했|발명됐|지어졌|세워졌|세웠|독립했|통일했|통일됐|이겼|우승했|출시됐|출시했|바뀌었|올랐|떨어졌|사라졌|살았|결혼했|데뷔했|비싸졌|유행했|금지됐|폐지됐)");
+    static const std::regex when("(?:언제|몇시|며칠)(?:이)?(?:야|지|예요|였|죠|까지(?:야|지|였)|더라)|(?:얼마나|며칠|몇일)(?:이나)?(?:더)?남았|몇.{1,12}째");
+    static const std::regex state("(?:돼|되어|맞춰져|켜져|꺼져|깔려|열려|꽂혀|떠|잡아먹고|나오고|돌아가고)있|고있(?:어|나|니|지|는지)|잡혔|끊겼|풀렸|비었|(?:연결|인식|설치|저장|다운)(?:됐|되어|돼)|(?:안|잘)(?:돼|나와|들려|켜져|꺼져|열려|잡혀|맞아|보여|움직여|눌려|먹혀|떠)\\??$");
+    const std::string t = s.substr(0, 1500);
+    if (w.empty()) return false;
+    if (!find && !tellsHow(t)) for (size_t i = 0; i + 1 < w.size(); ++i) if (oneOf(w[i], {"내", "제", "나의", "저의"}) && (named(w[i + 1], device) || named(w[i + 1], record))) return true;  // "내 이력서 최신 버전"
+    if (webMark(std::regex_replace(t, std::regex("최신(?:버전)?(?:이야|이지|인가|이니|맞아)\\??$"), ""))) return false;  // "드라이버 최신이야?"는 이 PC의 상태다
+    const std::vector<size_t> about = topicsOf(w);
+    const auto known = [&](const std::string& x) { return named(x, device) || named(x, trait) || named(x, record); };
+    bool law = std::regex_search(t, general) || std::regex_search(t, how), told = false, other = false, foreign = false, now = false, before = false, things = false, marked = false, site = false, may = false, cond = false, inside = false; int nouns = 0;
+    for (size_t i : about) {
+        const bool k = known(w[i]); foreign = foreign || !k; told = told || (ends(w[i], {"은", "는"}) && !k && !(i + 1 < w.size() && known(w[i + 1]) && (i || pastModifier(w[i]))));  // "줄이는 설정", "찍은 영상"은 꾸밈말이다
+        other = other || (!k && w[i].size() > 6 && ends(w[i], {"이", "가", "도"})); nouns += !k; site = site || (!k && pc::endsWith(w[i], "에서"));
+    }
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i]; const std::string next = i + 1 < w.size() ? w[i + 1] : std::string();
+        told = told || (ends(x, {"사람은", "사람들은", "사람들이"})); other = other || x == "누가";
+        marked = marked || (known(x) && ends(x, {"은", "는"})); may = may || allows(x, next); inside = inside || (named(x, device) && pc::endsWith(x, "에") && x.rfind("인터넷", 0) != 0); cond = cond || supposes(x);
+        now = now || x == "지금" || x == "현재"; before = before || named(x, past); things = things || ((named(x, device) || named(x, record)) && !ends(x, {"은", "는"}) && !(i && i + 1 == w.size() && pc::endsWith(x, "야")));
+    }
+    law = law || (foreign && !before && !now && s.find("받을수있") != std::string::npos) || ((may || cond) && (foreign || marked || (cond && !things))) || (defines(w) && !known(w[w.size() - 2]));
+    // 1. 내 것이라고 말한 것
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i]; const std::string prev = i ? w[i - 1] : std::string(), next = i + 1 < w.size() ? w[i + 1] : std::string();
+        if (!law && oneOf(x, {"내", "제", "나의", "저의", "내꺼", "내거"}) && !next.empty() && !(next[0] >= '0' && next[0] <= '9')) return true;  // "제 3의 물결"은 아니다
+        if (!law && !told && x == "우리" && !starts(next, {"은하", "몸", "말"})) return true;
+        if (!law && !told && ends(x, {"한테", "에게"}) && next.size() > 3 && (pastModifier(next) || pastWord(next) || pastWord(w.back()))) return true;  // "친구한테 빌려준 책"
+        if (!other && !told && !next.empty() && ((x == "만" && pc::endsWith(prev, "다")) || (doing(x) && (prev == "지금" || prev == "요즘")))) return true;  // "읽다 만 소설", "지금 쓰는 요금제"
+        if (!law && !told && oneOf(stem(x), family) && !next.empty() && next != "사이" && !ends(x, {"한테", "에게", "랑"})) return true;  // "아빠 핸드폰 번호 뭐야?"
+        if (!law && !told && x == "다" && i + 2 == w.size() && pastWord(next)) return true;  // "프린트 다 나왔어?"
+        if (starts(x, {"놨", "뒀", "해놨", "해뒀"}) && !starts(x, {"놨도", "뒀도"})) return true;  // "어디 뒀더라?", "몇 분으로 해 놨지?"
+        const bool kept = ends(x, {"둔", "놓은", "뒀던", "놨던"});
+        if (kept && (oneOf(next, thing) || known(next) || oneOf(x == "둔" || x == "놓은" ? prev : x.substr(0, x.size() - (pc::endsWith(x, "둔") ? 3 : 6)), {"해", "적어", "써", "저장해", "메모해", "정해", "정리해", "기록해", "예약해", "받아", "모아", "열어", "찍어", "만들어"}))) return true;  // "적어 둔 아이디어"
+        const bool did = pastModifier(x) || pc::endsWith(x, "던");
+        if (did && !other && !told && !law && (oneOf(next, thing) || known(next)) && !(i && !oneOf(prev, {"새로", "마지막으로", "따로", "바로"}) && pc::endsWith(prev, "로"))) return true;  // "예매한 거", "듣던 노래"
+        if (before && !other && !told && ((did && !next.empty() && !starts(next, {"거"}) && i && named(prev, past)) || named(x, record))) return true;  // "지난주에 쓴 돈", "지난번 회의록"
+    }
+    if (find) return false;
+    if (inside && !told && !foreign && questionWord(w)) return true;  // "하드디스크에 뭐가 제일 많아?"
+    if (nouns < 2 && !law && !told && !other && !marked && std::regex_search(t, std::regex("어디(?:에)?(?:있|갔|뒀|놨|놓)"))) return true;  // "열쇠 어디 있어?". 이름 하나만으로는 세상 일인지 알 수 없다
+    if (now && nouns < 2 && !told && !other && std::regex_search(t, std::regex("중(?:이야|이지|이니|인가|이에요)"))) return true;  // "지금 통화 중이야?"
+    // 2. 세상 일이라는 표시가 있는가
+    const bool been = (pastWord(w.back()) && !ends(w.back(), {"대", "래", "다며"})) || (w.size() > 1 && pastWord(w[w.size() - 2])), copula = std::regex_search(t, std::regex("(?:누구|어디|뭐|무엇|몇(?:개|시|대|주|호|도|배)|얼마|언제)(?:이)?였"));
+    if (things && !told && (nouns < 2 || inside || now || been || s.find("있") != std::string::npos) && !site && (!law || (now && std::regex_search(t, state)))) return true;
+    if (std::regex_search(t, state) && !told && !law && !(other && foreign)) return true;
+    if (law || told) return false;
+    if (now && foreign && s.find("몇시") != std::string::npos) return false;  // "뉴욕 지금 몇 시야?"
+    if (std::regex_search(t, when)) return std::none_of(w.begin(), w.end(), [](const std::string& x) { return named(x, holiday) || std::any_of(kOpen.begin(), kOpen.end(), [&](const std::string& k) { return x.find(k) != std::string::npos; }); });
+    if (marked && !std::regex_search(t, state) && !now && questionWord(w)) return false;  // "와이파이는 누가 만들었어?"
+    if (been && !copula) return !(foreign && (other || std::regex_search(t, happened)));
+    return !foreign && !std::any_of(w.begin(), w.end(), [&](const std::string& x) { return known(x) && ends(x, {"은", "는"}); });
 }
 // 캐릭터에게 묻거나 나눈 이야기를 묻는 말
 inline bool toCharacter(const std::string& raw, const std::string& s, const std::vector<std::string>& w, const std::string& who) {
@@ -83,19 +214,21 @@ inline bool toCharacter(const std::string& raw, const std::string& s, const std:
     const std::string full = pc::squash(who); const bool word = oneOf(full, common); const std::string name = word ? std::string() : full;
     if (word && (raw.rfind(full + ",", 0) == 0 || oneOf(full + "야", {w.front(), w.back()}) || oneOf(full + "아", {w.front(), w.back()}))) return true;
     for (const std::string& x : w) if (oneOf(x, you) || stem(x) == "스즈네" || x == "스즈네야" || (!name.empty() && (stem(x) == name || x == name || x == name + "야" || x == name + "아"))) return true;
-    static const std::regex talk("뭐해|뭐하(?:고|니|는|냐|지)|뭐했|잘잤|잘자|잤어|밥(?:은|을)?먹었|배고(?:파|프)|심심|졸려|졸리|피곤|힘들|우울|외로|속상|기분|취미|보고싶|사랑해|고마|미안|안녕|반가|화났|삐졌|울었|괜찮아\\??$|어떻게생각|생각해\\??$|어떨것같|어떨거같|기억(?:나|해|하)|뭐라고(?:했|말)|무슨말(?:했|을했|이야)|(?:아까|방금)(?:내가|우리|한|했)|같이(?:놀|할래|갈래|볼래|먹을래|하자|가자|보자|먹자|해줘)|놀(?:자|래|까)|할래|갈래|(?:뭐|뭘)(?:먹|입|하|할|볼|보)(?:을까|를까|지|까)\\??$|들어줄래|응원해|위로해|칭찬해|대답(?:이|을|은|안|해|좀)|이름이뭐|몇살(?:이|\\??$)|(?:오늘|어제|주말|하루|요즘)(?:은|는)?(?:어땠|어때|어떻게지)|(?:내가|나는|난).{0,90}(?:했지|했더라|했었지|말했지|그랬지|뭐였지)|우리(?:가|는|둘이)?(?:언제|어디서|어떻게|처음).{0,60}(?:만났|만난|알게|친해)|^(?:나|나는|난|내가|저|저는|제가).{0,200}(?:같아|보여|어울려|이상해|예뻐|멋져|멋있어|귀여워|맞지|잘했지|잘하지|괜찮지)\\??$|^(?:나|난|나는|내가)(?:이제|지금|오늘|내일)?(?:뭐|뭘|무엇|어떻게|어디).{0,30}(?:할까|좋을까|될까|하지)\\??$|^(?:나|난|나만|내가).{0,40}(?:거야|건가|걸까|거지)\\??$|생일(?:이|은)?언제|꿈이뭐|노래불러|농담|이야기해줘|얘기해줘|재밌는(?:얘기|이야기)|나(?:한테|를|랑)");
+    static const std::regex talk("뭐해|뭐하(?:고|니|는|냐|지)|뭐했|잘잤|잘자|잤어|밥(?:은|을)?먹었|배고(?:파|프)|심심|졸려|졸리|피곤|힘들|우울|외로|속상|기분|취미|보고싶|사랑해|고마|미안|안녕|반가|화났|삐졌|울었|어떻게생각|생각해\\??$|어떨것같|어떨거같|기억(?:나|해|하)|뭐라고(?:했|말)|무슨말(?:했|을했|이야)|(?:아까|방금)(?:내가|우리|한|했)|같이(?:놀|할래|갈래|볼래|먹을래|하자|가자|보자|먹자|해줘)|놀(?:자|래|까)|할래|갈래|(?:뭐|뭘)(?:먹|입|하|할|볼|보)(?:을까|를까|지|까)\\??$|들어줄래|응원해|위로해|칭찬해|대답(?:이|을|은|안|해|좀)|^(?:너|넌|네|니)?이름이뭐|몇살(?:이|\\??$)|(?:오늘|어제|주말|하루|요즘)(?:은|는)?(?:어땠|어때|어떻게지)|(?:내가|나는|난).{0,90}(?:했지|했더라|했었지|말했지|그랬지|뭐였지)|우리(?:가|는|둘이)?(?:언제|어디서|어떻게|처음).{0,60}(?:만났|만난|알게|친해)|^(?:나|나는|난|내가|저|저는|제가).{0,200}(?:같아|보여|어울려|이상해|예뻐|멋져|멋있어|귀여워|맞지|잘했지|잘하지|괜찮지)\\??$|^(?:나|난|나는|내가)(?:이제|지금|오늘|내일)?(?:뭐|뭘|무엇|어떻게|어디).{0,30}(?:할까|좋을까|될까|하지)\\??$|^(?:나|난|나만|내가).{0,40}(?:거야|건가|걸까|거지)\\??$|생일(?:이|은)?언제|꿈이뭐|노래불러|농담|이야기해줘|얘기해줘|재밌는(?:얘기|이야기)|나(?:한테|를|랑)");
     if (std::regex_search(s.substr(0, 1500), talk)) return true;
+    // "너무 늦게 가도 괜찮아?"는 캐릭터에게, "두부는 얼려도 괜찮아?"는 세상에 묻는 말이다: 무엇이 괜찮은지가 말 안에 있다
+    if (pc::endsWith(w.back(), "괜찮아") && !(w.size() > 1 && (allows(w[w.size() - 2], w.back()) || ends(w[w.size() - 2], {"까지", "마다"})) && !topicsOf(w).empty() && std::none_of(w.begin(), w.end(), [](const std::string& x) { return oneOf(x, {"나", "내가", "나도", "나만", "제가", "우리"}); }))) return true;
     // "좋아하는 계절이 뭐야?"는 캐릭터에게, "한국인이 좋아하는 라면이 뭐야?"는 세상에 묻는 말이다
     static const std::set<std::string> like = {"좋아하는", "싫어하는", "무서워하는", "아끼는", "좋아해", "싫어해", "좋아하니", "좋아", "싫어"};
-    for (size_t i = 0; i < w.size(); ++i) if (oneOf(w[i], like) && !(i && oneOf(w[i - 1], {"게", "더", "덜", "가장", "제일", "것이", "편이"}))) { bool other = false; for (size_t k = 0; k < i; ++k) other = other || (stem(w[k]) != w[k] && !oneOf(stem(w[k]), plainWords())); if (!other) return true; }
+    for (size_t i = 0; i < w.size(); ++i) if (oneOf(w[i], like) && !(i && oneOf(w[i - 1], {"게", "더", "덜", "가장", "제일", "것이", "편이", "안", "몸에", "눈에", "건강에", "피부에"}))) { bool other = false; for (size_t k = 0; k < i; ++k) other = other || (stem(w[k]) != w[k] && !oneOf(stem(w[k]), plainWords())); if (!other) return true; }
     return false;
 }
-inline bool sharedPlay(const std::string& s) { static const std::regex r("(?:켜져|꺼져|열려|열어|띄워|깔려|설치돼|설치되어)(?:있|놓|둔)|열린(?:창|파일|폴더|탭|앱)|(?:최근|방금|아까)(?:에)?(?:내가)?(?:연|열어본|받은|저장한|만든|쓴)(?:문서|파일|폴더|글|메모|사진)|(?:복사|저장)(?:한|해둔|해놓은)거|맞춰(?:둔|놓은)|다음(?:거|곡)|(?:문서|파일|메모|메모장|엑셀|노트|목록)(?:로|에|에다)?(?:정리|저장|적어|써|남겨|만들어)|적어(?:도|줘|주|줄)|열고.*(?:찾|검색|틀)|지금몇(?:시|신)|(?:방금|아까|최근에?|다운)(?:다운)?(?:받은|받았던|로드한|캡처한|찍은)|(?:인터넷|와이파이|블루투스|이어폰|헤드폰|마우스|키보드|프린터|모니터|스피커|마이크).{0,20}(?:연결돼|연결됐|연결되어|끊겼|끊긴|꽂혀|켜져|꺼져)|^이(?:사진|그림|글|문장|노래|영상|옷)|투명모드|지켜보기|오버레이|목록[0-9]|(?:틀어져|중지된|재생된)(?:있|거)|(?:최소화|최대화)(?:하고|해|했)|(?:켤|끌|켜줄|꺼줄|틀어줄|띄울|열어줄|닫아줄)(?:수(?:있|없)|줄(?:알|몰))|(?:메일|문자|카톡|메시지|전화)(?:이|가)?(?:온|왔|안왔|와있)|(?:지금|방금)?(?:나오는|듣는|듣고있는|재생중인|틀어놓은|틀어둔)(?:노래|음악|곡|영상|거)|(?:이|내|우리|우리집|여기)(?:컴퓨터|노트북|피씨|피시|pc|데스크톱)|(?:컴퓨터|노트북|피씨|피시|pc)에(?:있는|저장|깔린|설치된)"); return std::regex_search(s.substr(0, 1500), r); }
+inline bool sharedPlay(const std::string& s) { static const std::regex r("(?:켜져|꺼져|열려|열어|띄워|깔려|설치돼|설치되어)(?:있|놓|둔)|열린(?:창|파일|폴더|탭|앱)|(?:최근|방금|아까)(?:에)?(?:내가)?(?:연|열어본|받은|저장한|만든|쓴)(?:문서|파일|폴더|글|메모|사진)|(?:복사|저장)(?:한|해둔|해놓은)거|맞춰(?:둔|놓은)|다음(?:거|곡)|(?:문서|파일|메모|메모장|엑셀|노트|목록)(?:로|에|에다)?(?:정리|저장|적어|써|남겨|만들어)|적어(?:도|줘|주|줄)|^지금몇(?:시|신)|(?:방금|아까|최근에?|다운)(?:다운)?(?:받은|받았던|로드한|캡처한|찍은)|(?:인터넷|와이파이|블루투스|이어폰|헤드폰|마우스|키보드|프린터|모니터|스피커|마이크).{0,20}(?:연결돼|연결됐|연결되어|끊겼|끊긴|꽂혀|켜져|꺼져)|^이(?:사진|그림|글|문장|노래|영상|옷)|투명모드|지켜보기|오버레이|목록[0-9]|(?:틀어져|중지된|재생된)(?:있|거)|(?:최소화|최대화)(?:하고|해|했)|(?:켤|끌|켜줄|꺼줄|틀어줄|띄울|열어줄|닫아줄)(?:수(?:있|없)|줄(?:알|몰))|(?:메일|문자|카톡|메시지|전화)(?:이|가)?(?:온|왔|안왔|와있)|(?:지금|방금)?(?:나오는|듣는|듣고있는|재생중인|틀어놓은|틀어둔)(?:노래|음악|곡|영상|거)|(?:이|내|우리|우리집|여기)(?:컴퓨터|노트북|피씨|피시|pc|데스크톱)|(?:컴퓨터|노트북|피씨|피시|pc)에(?:있는|저장|깔린|설치된)"); static const std::regex open("열고"), next("(?:찾|검색|틀)"); return std::regex_search(s.substr(0, 1500), r) || then(s.substr(0, 1500), open, next); }
 // "네이버에서 찾아 줘", "이미지 검색해 줘"는 그 화면을 여는 말이다(#144, #155). "네이버 말고", "네이버랑 구글 비교"는 아니다
 inline bool atSite(const std::string& input, const std::string& s) {
-    static const std::regex find("(?:찾|검색|골라)"), pic("(?:이미지|사진|그림)(?:을|를|좀)?(?:검색|찾아)"), other("(?:말고|대신|아니라|비교|차이)"), place("(?:몰|쇼핑|스토어|마켓|홈페이지|사이트|사전|앱|지도|브라우저|크롬|엣지)(?:에서|에|으로|로)");
+    static const std::regex find("(?:찾|검색|골라)"), pic("(?:이미지|사진|그림)(?:을|를|좀)?(?:검색|찾아)"), other("(?:말고|대신|아니라|비교|차이)"), instead("(?:말고|아니라|대신).{0,90}에서"), place("(?:몰|쇼핑|스토어|마켓|홈페이지|사이트|사전|앱|지도|브라우저|크롬|엣지)(?:에서|에|으로|로)");
     const std::string t = s.substr(0, 1500);
-    if (!std::regex_search(t, find) || (std::regex_search(t, other) && !std::regex_search(t, std::regex("(?:말고|아니라|대신).*에서.*(?:찾|검색|골라)")))) return false;
+    if (!std::regex_search(t, find) || (std::regex_search(t, other) && !then(t, instead, find))) return false;
     return places::siteIn(input).has_value() || std::regex_search(t, pic) || std::regex_search(t, place);
 }
 // 파일, 드라이브, 문서를 가리키는 말. 문서 일(#139)과 파일 일은 PC에 시키는 말이다. "계약서 쓰는 법"처럼 방법을 물으면 아니다
@@ -108,54 +241,77 @@ inline bool fileWork(const std::string& input, const std::string& s) {
     return std::regex_search(t, doc) && !tellsHow(t) && !(std::regex_search(t, topic) && !std::regex_search(t, std::regex("(?:그|이|저|내|방금|아까|지난|어제)(?:의)?(?:문서|안내문|설명서|계약서|보고서|명단|초안|기록|회의록|파일)|(?:문서|안내문|설명서|계약서|보고서|명단|초안|회의록)(?:에서|찾아서|읽고)")));
 }
 inline bool reminds(const std::string& s) {  // "3시에 알려 줘", "10분 뒤에 말해 줘"
-    static const std::regex r("(?:[0-9]+|한|두|세|네|다섯|열)(?:시|시간|분|초)(?:반|[0-9]+분)?(?:에|뒤에|뒤|후에|후|있다가|전에)?(?:[^?]*)(?:알려|말해|깨워|불러)(?:줘|주세요|줄래|주라)"), when("[0-9]{1,2}:[0-9]{2}(?:에)?.*(?:알려|말해|깨워)|(?:으면|되면|하면|나면|지면|오면|넘으면|라고|다고|자고)[\"']*(?:나한테|나에게|꼭|좀|바로)?(?:알려|말해|깨워|불러)(?:줘|주세요|줄래|주라)|(?:월[0-9]{1,2}일|내일|모레)(?:에|아침에|저녁에)?.{0,40}끝나면"), late("^(?:이따|이따가|나중에|있다가).*(?:알려|말해)|(?:이따|나중에|있다가|내일|모레)[^?]*(?:하라고|가라고|먹으라고|챙기라고|한다고)(?:알려|말해)");
-    return std::regex_search(s.substr(0, 1500), r) || std::regex_search(s.substr(0, 1500), when) || std::regex_search(s.substr(0, 1500), late) || (waits::asks(s) && std::regex_search(s.substr(0, 1500), std::regex("(?:알려|말해|해|꺼|켜|열어|닫아)(?:줘|주세요|줄래|주라)$")));
+    static const std::regex time("(?:[0-9]{1,4}|한|두|세|네|다섯|열)(?:시|분|초)"), clock("[0-9]{1,2}:[0-9]{2}"), later("(?:이따|나중에|있다가|내일|모레)"), wake("(?:알려|말해|깨워|불러)(?:줘|주세요|줄래|주라)"), tell("(?:알려|말해|깨워)"), order("(?:하라고|가라고|먹으라고|챙기라고|한다고)(?:알려|말해)");
+    static const std::regex when("(?:으면|되면|하면|나면|지면|오면|넘으면|라고|다고|자고)[\"']*(?:나한테|나에게|꼭|좀|바로)?(?:알려|말해|깨워|불러)(?:줘|주세요|줄래|주라)|(?:월[0-9]{1,2}일|내일|모레)(?:에|아침에|저녁에)?.{0,40}끝나면");
+    static const std::regex last("(?:알려|말해|해|꺼|켜|열어|닫아)(?:줘|주세요|줄래|주라)$");
+    const std::string t = s.substr(0, 1500);
+    return then(t, time, wake, '?') || then(t, clock, tell) || std::regex_search(t, when) || (starts(t, {"이따", "나중에", "있다가"}) && then(t, later, tell)) || then(t, later, order, '?') || (std::regex_search(t, last) && waits::asks(s));
 }
-// 바로 앞 딥 서치에 이어 묻는 말인가. 앞 물음과 결론을 보낼지가 여기서 갈리므로 가리키는 말이 있을 때만 그렇다고 본다
-inline bool follows(const std::string& input) {
+// 바로 앞 딥 서치에 이어 묻는 말인가. 앞 물음과 결론을 보낼지가 여기서 갈린다. 가리키는 말이 있고, 그것이 가리킬 것이 이 말 안에 없을 때만 그렇다고 본다.
+// 잘못 보면 상관없는 앞 물음이 나가므로, 모르면 아니라고 한다
+inline bool followsRaw(const std::string& input) {
     const std::string s = pc::squash(input); const std::vector<std::string> w = pc::wordsOf(pc::spaced(input));
     if (w.empty()) return false;
-    static const std::set<std::string> it = {"그거", "그건", "그게", "그걸", "그것", "그것도", "그거랑", "그것은", "그중", "그중에", "그중에서", "그중에선", "이거", "이건", "이게", "이걸", "거기", "거긴", "거기는", "거기서", "그곳", "그때", "그쪽", "그사람", "걔", "걔는", "둘다", "그대로"}, lead = {"그럼", "그러면", "그래서", "그렇다면", "그러니까"};
-    if (oneOf(w[0], lead)) return true;
+    static const std::set<std::string> it = {"그거", "그건", "그게", "그걸", "그것", "그중", "이거", "이건", "이게", "이걸", "거기", "거긴", "그곳", "그때", "그쪽", "걔", "거기서"}, lead = {"그럼", "그러면", "그래서", "그렇다면", "그러니까"};
+    // 앞에서 찾은 것의 한 면이나 조건을 묻는 낱말. 새 주제로 치지 않는다: "그럼 가격은?", "그럼 겨울에는 언제 열어?"
+    static const std::set<std::string> aspect = {"가격", "값", "비용", "요금", "입장료", "높이", "길이", "넓이", "크기", "무게", "깊이", "두께", "나이", "위치", "주소", "시간", "기간", "거리", "이유", "까닭", "원인", "방법", "장점", "단점", "차이", "효과", "효능", "부작용", "종류", "재료", "맛", "색", "색깔", "이름", "뜻", "역사", "주인", "감독", "작가", "주인공", "배우", "인구", "날씨", "계절", "순서", "조건", "자격", "준비물", "후기", "평점", "결과", "속도", "온도", "칼로리", "성분", "주차", "자료", "최근", "최신", "예약", "할인", "메뉴", "출처", "근거", "결론", "요약", "핵심", "정답", "물가", "아이", "아이들", "어른", "초보자", "초보", "노인", "임산부", "어린이", "여자", "남자", "학생", "외국인", "봄", "여름", "가을", "겨울", "주말", "평일", "휴일", "아침", "저녁", "우리나라", "한국", "외국", "해외", "사람들"};
+    std::vector<size_t> own; for (size_t i : topicsOf(w)) if (!named(w[i], aspect)) own.push_back(i);
+    const auto before = [&](size_t i) { return !own.empty() && own[0] < i; };
+    const size_t first = oneOf(w[0], lead) ? 1 : 0;
+    static const std::regex aside("^(?:그럼|그런데|근데)?(?:이거|그거|이건|그건|저거|그것)(?:(?:은|는)?그렇고|(?:은|는)?다른(?:얘기|이야기|얘긴)|(?:랑|이랑|하고|과|와)?(?:는)?(?:상관없|관계없|별개)|(?:알아|아니|있잖아|됐고|됐어))"), instead("^(?:그럼|그런데|근데)?(?:이거|그거|이것|그것)말고");
+    if (std::regex_search(s.substr(0, 200), aside)) return false;  // "그건 그렇고 …"는 화제를 바꾸는 말이다
+    if (w.size() > 2 && oneOf(w[0], {"그건", "이건", "그거", "이거"}) && !own.empty()) for (size_t i = 1; i < 3; ++i) if (pc::endsWith(w[i], "고") && w[i] != "말고" && own.back() > i) return false;  // "그건 알겠고 …"
+    if (std::regex_search(s.substr(0, 200), instead)) return own.empty();  // "이거 말고 다른 건?"은 이어 묻기, 뒤에 새 주제가 있으면 아니다
     for (size_t i = 0; i < w.size(); ++i) {
-        if (oneOf(w[i], it)) return true;
-        if (w[i] == "그" && i + 1 < w.size() && !oneOf(w[i + 1], {"유명한", "흔한", "많은", "좋은", "비싼", "어떤"})) return true;  // "그 회사", "그 중에"
-        if ((w[i] == "둘" || w[i] == "셋" || w[i] == "이" || w[i] == "두") && i + 1 < w.size() && (w[i + 1].rfind("중", 0) == 0 || (w[i] == "두" && w[i + 1] == "개" && i + 2 < w.size() && w[i + 2].rfind("중", 0) == 0))) return true;
+        const std::string next = i + 1 < w.size() ? w[i + 1] : std::string();
+        const bool points = named(w[i], it) || (w[i] == "그" && !next.empty() && !oneOf(next, {"유명한", "흔한", "많은", "좋은", "비싼", "어떤"})) || oneOf(w[i], {"둘다", "둘중", "둘중에", "둘이"}) ||
+            (oneOf(w[i], {"둘", "셋", "이"}) && (next.rfind("중", 0) == 0 || (w[i] != "이" && next == "다"))) || (w[i] == "두" && next == "개" && i + 2 < w.size() && w[i + 2].rfind("중", 0) == 0);
+        const bool pair = !named(w[i], it) && w[i] != "그";
+        if (points) return !before(i) && !(pair && std::any_of(w.begin(), w.end(), [&](const std::string& x) { return x.size() > 3 && !named(x, it) && ends(x, {"랑", "와", "과", "하고"}); }));  // "버스랑 지하철 둘 중에"의 둘은 이 말 안에 있다
     }
-    static const std::regex more("^(?:좀)?(?:더|조금더)(?:자세히|찾아|알려|말해|설명|구체적)|^(?:자세히|구체적으로)|^왜(?:그래|그런데|그런거야|그렇대|그럴까|지|죠|야)?\\??$|^(?:또|다른건|다른거)(?:없어|있어|는)?\\??$|(?:방금|아까|위에서|앞에서)(?:찾은|찾아준|알려준|말한|답한)|^(?:첫|두|세|네)번째|^출처(?:는|가)?");
-    if (std::regex_search(s.substr(0, 600), more)) return true;
-    return w.size() == 1 && w[0].size() >= 9 && w[0].size() <= 24 && (pc::endsWith(w[0], "은") || pc::endsWith(w[0], "는")) && input.find('?') != std::string::npos;  // "가격은?"
+    if (first) return own.empty() || (w.size() > 2 && w[1] == "더");  // "그럼 더 높은 산은 어디야?"는 앞의 것과 견주는 말이다
+    static const std::regex told("(?:방금|아까|위에서|앞에서)(?:찾은|찾아준|알려준|말한|답한)"), more("^(?:좀|조금만|조금)?더.{0,60}(?:찾아|알려|말해|설명)|^더.{0,40}(?:있어|없어)|^(?:좀|조금)?더(?:자세히|구체적)|^(?:자세히|구체적으로)|^왜(?:그래|그런데|그런거야|그렇대|그럴까|지|죠|야)?\\??$|^(?:또|다른건|다른거)(?:없어|있어|는)?\\??$|^출처");
+    if (std::regex_search(s.substr(0, 600), told)) return true;
+    if (own.empty() && (std::regex_search(s.substr(0, 600), more) || (w.size() == 2 && w[0] == "다른" && ends(w[1], {"은", "는", "도"})))) return true;
+    const size_t nth = w.size() > 1 && oneOf(w[0], {"첫", "두", "세", "네"}) && w[1].rfind("번째", 0) == 0 ? 1 : oneOf(w[0], {"첫번째", "두번째", "세번째", "네번째"}) ? 0 : w.size();
+    if (nth < w.size() && (own.empty() || own[0] <= nth + 1)) return nth + 1 < w.size() && named(w[nth + 1], {"거", "것", "건", "게", "걸", "출처", "사실", "결과", "내용", "링크", "자료", "곳"});  // "두 번째 거", "두 번째로 높은 산"은 아니다
+    return w.size() == 1 && w[0].size() >= 9 && w[0].size() <= 24 && ends(w[0], {"은", "는"}) && input.find('?') != std::string::npos;  // "가격은?"
 }
-inline bool worldly(const std::string& input) { const std::string s = pc::squash(input); return webMark(s) || asksToFind(std::regex_replace(s, std::regex("[.!?~]+$"), "")); }
+// 가르다가 예외가 나면 이어 묻기도 딥 서치도 아니다. 평소 대화로 간다
+inline bool follows(const std::string& input) { try { return followsRaw(input); } catch (const std::exception&) { return false; } }
+inline std::string trimEnd(std::string s) { while (!s.empty() && (s.back() == '.' || s.back() == '!' || s.back() == '~' || s.back() == '?')) s.pop_back(); return s; }
+inline bool worldly(const std::string& input) { try { const std::string s = pc::squash(input); return webMark(s) || asksToFind(trimEnd(s)); } catch (const std::exception&) { return false; } }
 // after: 바로 앞에 끝난 딥 서치가 있다. 그때는 가리키는 말만 있어도("그건 왜 그래?") 딥 서치다
-inline bool wants(const std::string& input, const std::string& who, bool after) {
+inline bool wantsRaw(const std::string& input, const std::string& who, bool after) {
     const std::string s = pc::squash(input); const std::vector<std::string> w = pc::wordsOf(pc::spaced(input));
-    if (s.empty() || w.empty() || (pc::endNegated(input) && !(questionWord(w) && asksQuestion(input, w))) || answercheck::crisisText(input) || !detectPersonaStrip(input).empty()) return false;
-    std::string ends = s; while (!ends.empty() && (ends.back() == '.' || ends.back() == '!' || ends.back() == '~' || ends.back() == '?')) ends.pop_back();
-    const bool find = asksToFind(ends), ask = asksQuestion(input, w);
-    if (!find && !ask && !(w.size() >= 2 && w.size() <= 6 && std::regex_search(ends.substr(ends.size() > 30 ? ends.size() - 30 : 0), std::regex("(?:날씨|가격|높이|방법|법|차이|이유|뜻|순위|환율|인구|일정)$")))) return false;
-    if (!find && ((pc::asksToRun(input) && !questionWord(w)) || std::regex_search(ends, std::regex("(?:줘|줘요|주세요|줄래|주라|주실래요|줄래요|줄수있어|줄수있니|줄수있을까|줄까|줄까요|주겠어|주시겠어요|주실수있어요)$")))) return false;  // 찾아 달라는 말이 아닌 부탁
+    if (s.empty() || w.empty() || (pc::endNegated(input) && !asksQuestion(input, w)) || answercheck::crisisText(input) || !detectPersonaStrip(input).empty()) return false;
+    const std::string body = trimEnd(s); const bool find = asksToFind(body), ask = asksQuestion(input, w);
+    if (!find && !ask && !(w.size() >= 2 && w.size() <= 6 && std::regex_search(body.substr(body.size() > 30 ? body.size() - 30 : 0), std::regex("(?:날씨|가격|높이|방법|법|차이|이유|뜻|순위|환율|인구|일정)$")))) return false;
+    if (!find && ((pc::asksToRun(input) && !questionWord(w)) || std::regex_search(body.substr(body.size() > 60 ? body.size() - 60 : 0), std::regex("(?:줘|줘요|주세요|줄래|주라|주실래요|줄래요|줄수있어|줄수있니|줄수있을까|줄까|줄까요|주겠어|주시겠어요|주실수있어요)$")))) return false;  // 찾아 달라는 말이 아닌 부탁
     if (toCharacter(input, s, w, who) && !(find && webMark(s) && s.find("나한테") == std::string::npos && w[0] != "너")) return false;
-    if (reminds(ends) || sharedPlay(s) || atSite(input, s) || fileWork(input, ends)) return false;
+    if (reminds(body) || sharedPlay(s) || atSite(input, s) || fileWork(input, body) || mine(s, w, find || (after && follows(input)))) return false;
     // 앞에 끝난 딥 서치가 없는데 가리키는 말로 시작하면 평소 대화나 열어 둔 문서의 이야기다. 그 이야기는 웹에 보내지 않으므로 찾을 수도 없다
     if (!after && (oneOf(w[0], {"거기서", "거기", "거기에", "그거", "그건", "그게", "그걸", "이거", "이건", "이게", "이걸"}) || (w.size() > 1 && (w[0] == "그" || w[0] == "이") && oneOf(stem(w[1]), {"문서", "파일", "글", "사이트", "화면", "창"})))) return false;
-    size_t topic = 0, weak = 0; bool strong = false;
+    size_t topic = 0, weak = 0; bool strong = false, marked = false;
     for (size_t i = 0; i < w.size(); ++i) {
         const std::string x = stem(w[i]);
-        if (oneOf(x, strongPc()) || oneOf(w[i], strongPc())) { strong = true; continue; }
-        if (oneOf(x, weakPc()) || oneOf(w[i], weakPc())) { ++weak; continue; }
+        if (named(w[i], strongPc())) { strong = true; continue; }
+        if (oneOf(x, weakPc()) || oneOf(w[i], weakPc())) { ++weak; marked = marked || deep::ends(w[i], {"은", "는"}); continue; }
         if (oneOf(x, plainWords()) || oneOf(w[i], plainWords()) || (i + 1 == w.size() && !webMark(w[i]) && w.size() > 1)) continue;  // 맨 끝은 거의 풀이말이다
         if (i + 1 < w.size() && w[i].size() > 3 && oneOf(w[i + 1], {"거", "것", "게", "건", "수", "때", "거야", "거지"}) && (pc::endsWith(w[i], "는") || pc::endsWith(w[i], "을") || pc::endsWith(w[i], "은") || oneOf(w[i], {"바꿀", "할", "볼", "갈", "만들", "만든", "바뀐", "생긴"}))) continue;  // "재밌는 거", "먹을 수"의 앞말은 무엇인지를 말하지 않는다
         if (jamoOnly(w[i]) || asksToFind(w[i])) continue;
         ++topic;
     }
-    if (strong && !tellsHow(s)) return false;
+    static const std::regex howTo("어떻게(?:해|하|바꾸|만들|고치|없애|지우)");
+    if (strong && !tellsHow(s) && !defines(w) && !std::regex_search(s.substr(0, 1500), howTo)) return false;
     if (webMark(s) && (topic || weak || strong)) return true;
     if (after && !weak && !strong && follows(input)) return true;
-    if (!topic) return webMark(s) && w.size() > 1;
+    if (!topic) return (webMark(s) && w.size() > 1) || (marked && !strong && questionWord(w)) || ((weak || strong) && std::regex_search(s.substr(0, 1500), howTo));  // "와이파이는 누가 만들었어?". 이 PC의 상태를 묻는 말은 위의 mine 이 걸렀다
     if (topic == 1 && w.size() <= 3 && !find && !questionWord(w)) for (const char* k : {"데", "네", "구나", "군", "다", "라"}) if (pc::endsWith(w.back(), k)) return false;  // "대단한데?"는 묻는 말이 아니라 놀란 말이다
     return true;
 }
+
+inline bool wants(const std::string& input, const std::string& who, bool after) { try { return wantsRaw(input, who, after); } catch (const std::exception&) { return false; } }
 
 // ---- 모델에게 주는 지시와 받는 꼴 ----
 constexpr const char* kPlanNote =

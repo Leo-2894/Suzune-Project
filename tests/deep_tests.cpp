@@ -88,6 +88,42 @@ static void routes() {
     App off; off.say("가나산 높이가 얼마야?"); CHECK(off.m.sent.empty() && off.m.chats.size() == 1);  // 꺼져 있으면 전과 같다
 }
 
+static void longText() {  // 같은 말이 되풀이되는 긴 글을 붙여 넣고 물어도 끝나지 않고 답이 나온다. 입력 상한까지 늘린다
+    int wrong = 0;
+    for (const char* piece : {"3시 ", "09:30 출발 10:00 도착\n", "1시간 걷고 2시간 쉬고 ", "내일 ", "이따가 ", "나중에 알려 ", "12월 3일 ", "열고 ", "네이버 말고 ", "대신 앱에서 ", "문서 ", "사진 ", "내가 ", "우리 처음 ", "마이크 ", "그거 ", "감자 ", "ㅋ", "a:"})
+        for (const char* tail : {"제일 늦은 게 뭐야?", "알려 줘", ""}) for (const size_t size : {size_t(600), size_t(1400), kMaxInputBytes}) {
+            std::string text; while (text.size() + std::string(piece).size() + std::string(tail).size() <= size) text += piece;
+            App a; a.say("/search"); bool ok = false; try { ok = a.say(text + tail).ok; } catch (const std::exception&) {}
+            if (!ok) { std::printf("긴 글: %s x%zu %s\n", piece, size, tail); ++wrong; }
+        }
+    CHECK(wrong == 0);
+    CHECK(deep::reminds("3시에알려줘") && deep::reminds("내일병원가라고말해줘") && deep::reminds("이따꼭깨워줘") && !deep::reminds("3시경기결과가뭐야?다른것도알려줘") && deep::sharedPlay("문열고음악틀어줘") && deep::atSite("구글 말고 네이버에서 찾아 줘", "구글말고네이버에서찾아줘"));
+}
+
+static void owners() {  // 이 PC와 내 자료를 묻는 말은 딥 서치로 가지 않고, 세상 일을 묻는 말은 간다. 두 방향을 따로 센다
+    int leaked = 0, missed = 0;
+    for (const char* s : {"지난달에 만든 영상 찾아 줘", "노트북 온도 지금 몇 도야?", "메모해 둔 거 뭐였지?", "치과 가는 날이 언제야?", "어제 끄고 잤나?", "화면 두 개로 나눠져 있어?", "친구한테 빌려준 책이 뭐였지?", "읽다 만 소설 뭐였지?", "지금 쓰는 요금제 뭐야?", "드라이버 최신이야?", "글자 크기 몇으로 해 뒀어?", "헬스장 몇 번 갔지?", "키보드 언어 뭐로 돼 있어?",
+                          "엄마 전화번호 어디 적어 놨어?", "휴가 며칠 남았어?", "컴퓨터가 왜 자꾸 멈춰?", "프린트 다 나왔어?", "내 이력서 최신 버전 어느 거야?", "마지막 백업이 며칠 전이야?", "폴더 안에 몇 개 들었어?", "이번 주 약속 몇 개야?", "그래픽카드 온도 괜찮아?", "블루투스 켜면 뭐 잡혀?", "우리 집 주소 저장돼 있어?", "모니터 주사율 몇으로 돼 있는지 알려 줘", "마지막으로 백업한 날짜 알려 줘", "아빠 핸드폰 번호 뭐야?", "열쇠 어디 있어?", "남은 용량 얼마야?", "하드디스크에 뭐가 제일 많이 차지해?", "캡처본 몇 개 쌓였어?"})
+        if (deep::wants(s, "하루", false)) { std::printf("웹으로 나감: %s\n", s); ++leaked; }
+    for (const char* s : {"두부는 얼려도 괜찮아?", "라면 하루에 두 개 먹으면 몸에 안 좋아?", "스쿼트 매일 해도 괜찮아?", "노트북 배터리 자주 충전하면 안 좋아?", "와이파이는 누가 만들었어?", "사막여우 귀는 왜 커?", "로마 제국 언제 망했어?", "토끼도 물 마셔?", "4k 모니터 쓰려면 그래픽카드 뭐 필요해?", "지금 미국은 몇 시야?", "뉴욕 지금 몇 시야?", "녹차는 하루 몇 잔까지 괜찮아?", "브라우저 쿠키가 뭐야?",
+                          "윈도우에서 화면 녹화 어떻게 해?", "비밀번호는 몇 자리가 안전해?", "컴퓨터는 왜 0과 1을 써?", "남산타워 몇 시까지 열어?", "귤 껍질 끓여 마시면 몸에 좋아?", "이메일은 누가 처음 만들었어?", "모니터 청소할 때 물티슈 써도 돼?", "로켓이 어떻게 우주까지 가는지 설명해 줘", "노트북 화면 닦을 때 알코올 써도 되는지 알려 줘", "세계에서 제일 긴 다리 어디 있어요?", "태풍 이름은 누가 지어요"})
+        if (!deep::wants(s, "하루", false)) { std::printf("웹으로 안 감: %s\n", s); ++missed; }
+    CHECK(leaked == 0); CHECK(missed == 0);
+    for (const char* s : {"나 오늘 회사 쉬어도 괜찮아?", "너무 늦게 자도 괜찮아?", "나 이 옷 입어도 괜찮아?", "너 괜찮아?"}) CHECK(!deep::wants(s, "하루", false));  // 캐릭터에게 한 말은 그대로다
+}
+
+static void pointing() {  // 가리킬 것이 그 말 안에 있거나 새 주제가 오면 앞 딥 서치의 것을 보내지 않는다
+    int carried = 0, lost = 0;
+    for (const char* s : {"버스랑 지하철 둘 중에 뭐가 더 빨라?", "양파는 껍질째 그대로 얼려도 돼?", "그럼 두루미는 겨울에 어디로 가?", "낙타하고 말 둘 중에 누가 더 빨라?", "신라 때도 그 왕관 썼어?", "세종대왕 때 그때 장영실도 있었어?", "이거 말고 태권도 띠 순서 알려 줘", "그건 그렇고 달까지 거리가 얼마야?", "그건 나중에 보고 기차 예매 방법 알려 줘", "그래서 카페인은 몇 시간 가?", "그러면 전기차 보조금은 얼마야?",
+                          "두 번째로 추운 나라 어디야?", "첫 번째 대통령이 누구야?", "더 큰 행성은 목성이야 토성이야?", "치즈하고 버터 둘 다 우유로 만들어?", "그거 알아? 문어 피는 왜 파래?"})
+        if (deep::follows(s)) { std::printf("앞 것이 딸려 감: %s\n", s); ++carried; }
+    for (const char* s : {"그건 누가 지었어?", "그럼 겨울에는 언제 열어?", "그럼 입장료는 얼마야?", "둘 중 뭐가 더 싸?", "이거 말고 다른 건?", "거기서 자도 돼?", "그럼 비 오는 날에도 열어?", "두 번째 거 자세히 알려 줘", "다른 방법은?", "조금만 더 찾아 줘", "그 이유가 뭐야?", "왜 그런 거야?", "그때 왕은 누구였어?"})
+        if (!deep::follows(s)) { std::printf("이어지지 않음: %s\n", s); ++lost; }
+    CHECK(carried == 0); CHECK(lost == 0);
+    App a; a.say("/search"); a.say("가나산 높이가 얼마야?"); a.m.sent.clear(); a.say("버스랑 지하철 둘 중에 뭐가 더 빨라?"); CHECK(!a.m.sent.empty());
+    for (const Sent& s : a.m.sent) CHECK(!has(s.note + s.input, "가나산 높이가") && !has(s.note + s.input, "1200미터야"));
+}
+
 static void order() {
     App a; a.say("/search"); a.m.check = "같음: 1, 2\n빠짐: 오르는 데 걸리는 시간 | 가나산 등산 시간\n빠짐: 이름의 유래 | 가나산 이름 유래";
     a.m.found["가나산 등산 시간"] = Model::web("사실: 가나산은 오르는 데 4시간 걸린다. | 2025-05 | https://hike.example/gana", {"https://hike.example/gana"});
@@ -285,7 +321,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
+    switches(); routes(); longText(); owners(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }
