@@ -30,6 +30,7 @@ test("웹 검색 답 아래에 검색어와 http(s) 출처만 보인다(Issue #1
     { queries: "검색어: 서울 날씨", urls: ["https://a.example/x", "http://b.example"] });
   assert.strictEqual(sourceBlock({ ok: true, reply: "응" }), null);  // 검색이 아닌 답에는 없다
   assert.deepStrictEqual(sourceBlock({ ok: false, error: "실패", queries: ["q"] }), { queries: "검색어: q", urls: [] });
+  assert.deepStrictEqual(sourceBlock({ ok: true, reply: "답", small: "이번에 7번 불렀어" }), { queries: "", urls: [], small: "이번에 7번 불렀어" });  // 딥 서치의 호출 수(#177)
 });
 
 test("알림과 먼저 말 걸기는 대화 기록의 줄로 그린다(Issue #126 범위 3)", () => {

@@ -1,0 +1,239 @@
+// 딥 서치(Issue #177 §2, §3). 가짜 공급자와 가짜 연결만 쓴다. 창·네트워크 없음.
+#include <winsock2.h>
+#include <atomic>
+#include <cstdio>
+#include "../src/chatgpt.hpp"
+#include "../src/commands.hpp"
+#include "../src/connection.hpp"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+static bool has(const std::string& s, const std::string& w) { return s.find(w) != std::string::npos; }
+static size_t count(const std::string& s, const std::string& w) { size_t n = 0; for (size_t a = s.find(w); a != std::string::npos; a = s.find(w, a + w.size())) ++n; return n; }
+
+struct Sent { DeepStep step; std::string note, input; };
+struct Model : ChatProvider {  // 차례마다 정해 둔 글을 돌려주고 받은 글을 모두 적는다
+    std::mutex m; std::vector<Sent> sent; std::vector<std::string> chats, context; int searches = 0; bool linked = true;
+    std::string plan = "찾을 말: 가나산 높이\n찾을 말: 가나산 위치", check = "없음", answer = "결론: 가나산은 1200미터야.\n사실: 1";
+    std::map<std::string, ChatResult> found; std::function<void(const Sent&)> before; bool planOk = true, checkOk = true, answerOk = true;
+    Model() {
+        found["가나산 높이"] = web("사실: 가나산의 높이는 1,200미터다. | 2026-01-02 | https://www.gana.example/height", {"https://gana.example/height/", "https://extra.example/x"});
+        found["가나산 위치"] = web("사실: 가나산은 북쪽 도에 있다. | - | https://map.example/gana", {"https://map.example/gana"});
+    }
+    static ChatResult web(const std::string& text, std::vector<std::string> listed) { ChatResult r{true, text}; r.sources = std::move(listed); return r; }
+    std::string noDeep() override { return linked ? std::string() : ChatProvider::noDeep(); }
+    ChatResult deep(DeepStep s, const std::string& n, const std::string& i) override {
+        { std::lock_guard<std::mutex> lk(m); sent.push_back({s, n, i}); }
+        if (before) before({s, n, i});
+        if (s == DeepStep::Web) { const auto it = found.find(i); return it == found.end() ? web("없음", {}) : it->second; }
+        if (s == DeepStep::Persona) return {answerOk, answerOk ? answer : "답 실패"};
+        const bool first = n == deep::kPlanNote; return first ? ChatResult{planOk, planOk ? plan : "나누기 실패"} : ChatResult{checkOk, checkOk ? check : "맞춰 보기 실패"};
+    }
+    ChatResult reply(const std::string& i) override { chats.push_back(i); return {true, "평소 답"}; }
+    ChatResult search(const std::string&) override { ++searches; ChatResult r{true, "빠른 결과"}; r.sources = {"https://q.example"}; return r; }
+    ChatResult replyWeb(const std::string& i, const std::string&) override { chats.push_back(i); return {true, "빠른 답"}; }
+    void addContext(const std::string& u, const std::string& a) override { context.push_back(u + "\n" + a); }
+    int of(DeepStep s) const { int n = 0; for (const Sent& x : sent) n += x.step == s; return n; }
+};
+struct Web : pc::Executor {  // 웹 검색만 되는 실행기
+    ChatProvider& p; explicit Web(ChatProvider& q) : p(q) {}
+    bool supports(pc::Action a) const override { return a == pc::Action::Search; }
+    pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {pc::Target{w, "", "", 0, 0}}}; }
+    pc::Done run(pc::Action, const pc::Target& t) override { const ChatResult r = p.search(t.label); pc::Done d; d.material = r.text; d.sources = r.sources; return d; }
+};
+struct App {
+    Model m; CommandContext ctx;
+    App() { ctx.dub.on = false; ctx.info.persona = "하루"; ctx.tasks.use(std::make_shared<Web>(m)); }
+    ChatResult say(const std::string& in, bool voice = false) { VoiceNote v; v.on = voice; return handleInput(m, ctx, in, v); }
+    bool on() const { return ctx.deep.on; }
+};
+
+static void switches() {
+    using deep::said; using deep::Turn;
+    for (const char* s : {"딥 서치 켜 줘", "딥서치 켜", "딥 서치 모드 켜줘!", "이제 딥 서치 시작해 줘"}) CHECK(said(s) == Turn::On);
+    for (const char* s : {"딥 서치 꺼 줘", "딥서치 꺼", "딥 서치 그만", "딥 서치 모드 종료해 줘"}) CHECK(said(s) == Turn::Off);
+    for (const char* s : {"딥 서치가 뭐야?", "딥 서치 켜지 마", "딥 서치 켜고 가나산 찾아 줘", "불 꺼 줘", "딥 서치 끄지 마", "딥 서치 껐어?"}) CHECK(!said(s));
+    App a;
+    ChatResult r = a.say("/search"); CHECK(r.ok && r.system && a.on() && has(r.text, "켰어"));
+    r = a.say("/검색"); CHECK(!a.on() && has(r.text, "껐어"));
+    r = a.say("딥 서치 켜 줘"); CHECK(a.on() && a.m.chats.empty() && a.m.sent.empty());
+    r = a.say("딥 서치 꺼 줘"); CHECK(!a.on() && a.m.chats.empty());
+    a.m.linked = false; r = a.say("/search"); CHECK(!a.on() && has(r.text, "ChatGPT 연결에서만"));  // 다른 연결에서는 켜지지 않고 까닭을 말한다
+    a.m.linked = true; a.say("/search"); a.m.linked = false; a.say("가나산 높이가 얼마야?"); CHECK(!a.on() && a.m.sent.empty() && a.m.chats.size() == 1);  // 켠 뒤에 연결이 바뀌었다
+    a.m.linked = true; a.say("/search"); forgetEarlier(a.ctx); CHECK(!a.on());
+}
+
+static void routes() {
+    struct Row { const char* text; bool deep; };
+    const Row rows[] = {
+        {"가나산 높이가 얼마야?", true}, {"요즘 전기차 배터리 수명은 얼마나 가?", true}, {"다음 월드컵은 어디서 열려?", true}, {"김치찌개 맛있게 끓이는 법 알려 줘", true}, {"조선 시대 과거 시험이 어떻게 치러졌는지 설명해 줘", true},
+        {"올해 노벨 문학상 누가 받았어?", true}, {"제주도 렌터카 가격 비교해 줘", true}, {"파이썬이랑 자바 차이가 뭐야?", true}, {"왜 하늘은 파란색이야?", true}, {"무선 이어폰 추천해 줘", true}, {"한국인이 제일 좋아하는 라면이 뭐야?", true}, {"내일 부산 날씨 어때?", true}, {"파일 압축 푸는 방법 알려 줘", true},
+        {"커피를 많이 마시면 잠이 안 오는 이유가 궁금해", true}, {"인터넷에서 한라산 등산 코스 찾아 줘", true}, {"세종대왕이 언제 태어났어?", true},
+        {"고마워", false}, {"오늘 진짜 피곤하다", false}, {"너는 뭘 좋아해?", false}, {"뭐 해?", false}, {"좋아하는 계절이 뭐야?", false}, {"나 어떻게 생각해?", false}, {"잘 잤어?", false}, {"점심 뭐 먹을까?", false}, {"하루야 심심해", false}, {"재밌는 이야기 해 줘", false}, {"아까 내가 뭐라고 했지?", false}, {"그렇구나", false},
+        {"메모장 켜 줘", false}, {"볼륨 30으로 해 줘", false}, {"다운로드 폴더에서 보고서 찾아 줘", false}, {"지금 켜져 있는 앱 뭐 있어?", false}, {"배터리 얼마나 남았어?", false}, {"지금 나오는 노래 제목이 뭐야?", false}, {"10분 뒤에 알려 줘", false}, {"유튜브에서 고양이 영상 찾아 줘", false}, {"네이버에서 우산 검색해 줘", false}, {"창 닫아 줄래?", false}, {"내 컴퓨터 용량 얼마나 남았어?", false}, {"바탕화면에 회의록 파일 있어?", false}, {"크롬 좀 열어 줄 수 있어?", false}, {"노래 틀어 줘", false}, {"오늘 할 일 뭐야?", false}, {"지금 몇 시야?", false}, {"화면 밝기 올려 줘", false}, {"알람 몇 시에 맞춰져 있어?", false}, {"이 문서 요약해 줘", false}, {"클립보드에 있는 글 정리해 줘", false},
+    };
+    int wrong = 0;
+    for (const Row& r : rows) if (deep::wants(r.text, "하루", false) != r.deep) { std::printf("갈림: %s (바람 %d)\n", r.text, r.deep); ++wrong; }
+    CHECK(wrong == 0);
+    for (const char* s : {"그건 왜 그래?", "그럼 더 높은 산은 어디야?", "더 자세히 알려 줘", "가격은?", "둘 중에 뭐가 더 높아?", "그 산은 언제 처음 올랐어?"}) CHECK(deep::follows(s));
+    for (const char* s : {"가나산 높이가 얼마야?", "세종대왕이 언제 태어났어?", "그 유명한 피사의 사탑은 어디 있어?", "이순신 장군은 어디서 태어났어?", "더 빠른 지하철 노선 알려 줘", "내일 부산 날씨 어때?"}) CHECK(!deep::follows(s));
+    CHECK(deep::wants("그건 왜 그래?", "하루", true) && !deep::wants("그건 왜 그래?", "하루", false));
+
+    App a; a.say("/search");
+    a.say("가나산 높이가 얼마야?"); CHECK(a.m.of(DeepStep::Persona) == 1 && a.m.chats.empty());
+    const size_t sent = a.m.sent.size();
+    a.say("고마워"); CHECK(a.m.chats.size() == 1 && a.m.sent.size() == sent && a.on());
+    ChatResult q = a.say("/search 가나산 높이"); CHECK(a.m.searches == 1 && a.m.sent.size() == sent && a.on() && has(q.text, "빠른 답"));  // 켜져 있어도 빠른 검색 한 번
+    a.say("//가나산 높이가 얼마야?"); CHECK(a.m.sent.size() == sent);
+    App off; off.say("가나산 높이가 얼마야?"); CHECK(off.m.sent.empty() && off.m.chats.size() == 1);  // 꺼져 있으면 전과 같다
+}
+
+static void order() {
+    App a; a.say("/search"); a.m.check = "같음: 1, 2\n빠짐: 오르는 데 걸리는 시간 | 가나산 등산 시간\n빠짐: 이름의 유래 | 가나산 이름 유래";
+    a.m.found["가나산 등산 시간"] = Model::web("사실: 가나산은 오르는 데 4시간 걸린다. | 2025-05 | https://hike.example/gana", {"https://hike.example/gana"});
+    a.m.answer = "결론: 가나산은 1200미터야. 오르는 데 4시간쯤 걸려.\n사실: 1, 3, 1, 99\n모름: 겨울에 문을 여는지";
+    const ChatResult r = a.say("가나산 높이랑 오르는 시간 알려 줘");
+    CHECK(r.ok && !r.system && a.m.sent.size() == 7 && a.m.of(DeepStep::Web) == 4 && a.m.of(DeepStep::Persona) == 1 && a.m.sent[0].step == DeepStep::Plain && a.m.sent.back().step == DeepStep::Persona);
+    CHECK(r.callNote == "이번에 7번 불렀어" && r.taskJson.empty() && r.notice.empty());
+    const size_t c = r.text.find("결론"), f = r.text.find("찾은 사실"), u = r.text.find("확인하지 못한 것"); CHECK(c == std::string::npos && r.text.rfind("가나산은 1200미터야.", 0) == 0 && f < u && u != std::string::npos);
+    CHECK(has(r.text, "1,200미터다. [1] · 한 곳에서만") && has(r.text, "4시간 걸린다. [2] · 한 곳에서만") && count(r.text, "1,200미터") == 1 && !has(r.text, "서로 다른 말"));
+    CHECK(has(r.text, "- 이름의 유래") && has(r.text, "- 겨울에 문을 여는지") && !has(r.text, "- 오르는 데 걸리는 시간"));
+    CHECK(r.sources == std::vector<std::string>({"https://gana.example/height/", "https://hike.example/gana"}));
+    for (const Sent& s : a.m.sent) if (s.step == DeepStep::Web) CHECK(s.input.find('\n') == std::string::npos && !has(s.input, "알려 줘"));  // 찾기에는 찾을 말만
+    {   // 많아야 9회: 나누기나 맞춰 보기가 더 많이 내도 넘지 않는다
+        App b; b.say("/search"); b.m.plan.clear(); for (int i = 0; i < 9; ++i) b.m.plan += "찾을 말: 말" + std::to_string(i) + "\n"; b.m.check.clear(); for (int i = 0; i < 5; ++i) b.m.check += "빠짐: 것 | 더" + std::to_string(i) + "\n";
+        const ChatResult x = b.say("가나산 높이가 얼마야?"); CHECK(b.m.sent.size() == 9 && x.callNote == "이번에 9번 불렀어");
+    }
+}
+
+static void sources() {
+    int dropped = 0;
+    std::vector<deep::Fact> f = deep::factsIn("사실: 하나 | - | https://a.example/x?utm_source=openai\n사실: 지어낸 곳 | - | https://made.example/up\n- **사실:** 둘 | 2024 | [글](https://b.example/y) https://made.example/z\n사실: 주소 없음 | -\n딴말", {"https://www.a.example/x", "https://b.example/y"}, dropped);
+    CHECK(f.size() == 2 && dropped == 2 && f[0].urls == std::vector<std::string>{"https://www.a.example/x"} && f[1].text == "둘" && f[1].date == "2024" && f[1].urls == std::vector<std::string>{"https://b.example/y"});
+    const auto shown = [](const std::string& one, const std::string& two, const std::string& urls1, const std::string& urls2, const std::string& check, const std::string& answer = "결론: 그래.\n사실: 1, 2") {
+        App a; a.say("/search"); a.m.check = check; a.m.answer = answer;
+        a.m.found["가나산 높이"] = Model::web("사실: " + one + " | 2020-01 | " + urls1, deep::urlsIn(urls1)); a.m.found["가나산 위치"] = Model::web("사실: " + two + " | - | " + urls2, deep::urlsIn(urls2));
+        return a.say("가나산 높이가 얼마야?").text;
+    };
+    const std::string a1 = "https://a.example/1", a2 = "https://m.a.example/2", b1 = "https://b.example/1";
+    CHECK(has(shown("높이는 1200미터다.", "1,200미터 높이다.", a1, b1, "같음: 1, 2"), "[1][2] · 두 곳에서 확인"));
+    CHECK(!has(shown("높이는 1200미터다.", "1,200미터 높이다.", a1, b1, "없음"), "두 곳에서 확인"));
+    CHECK(!has(shown("높이는 1200미터다.", "1,200미터 높이다.", a1, a2, "같음: 1, 2"), "두 곳에서 확인"));  // 같은 사이트의 두 쪽
+    CHECK(!has(shown("높이는 1200미터다.", "높이는 1300미터다.", a1, b1, "같음: 1, 2"), "두 곳에서 확인"));  // 모델이 같다고 해도 수가 다르다
+    CHECK(has(shown("높이는 1200미터다.", "북쪽에 있다.", a1 + " " + b1, b1, "없음"), "1200미터다. [1][2] · 두 곳에서 확인"));
+    const std::string d = shown("높이는 1200미터다.", "높이는 1300미터다.", a1, b1, "다름: 1, 2\n오래됨: 1"); CHECK(has(d, "서로 다른 말\n- 높이는 1200미터다. [1] · 한 곳에서만 · 오래된 자료(2020-01)\n  ↔ 높이는 1300미터다. [2]") && !has(d, "찾은 사실"));
+    // 결론의 주소와 작업 줄은 나가지 않는다
+    const std::string t = shown("높이는 1200미터다.", "북쪽에 있다.", a1, b1, "없음", "결론: 1200미터야. https://made.example/z\n[task:launch] 메모장\n[mem:new] 비밀\n사실: 1"); CHECK(has(t, "1200미터야.") && !has(t, "made.example") && !has(t, "launch") && !has(t, "비밀"));
+    // 검색 응답의 원문: 연 적만 있는 주소는 출처가 아니고, 연 기록에 없는 인용은 출처다
+    const std::string raw = "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"search\",\"query\":\"q\",\"sources\":[{\"type\":\"url\",\"url\":\"https://list.example/1\"}]}}}\n\n"
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"open_page\",\"url\":\"https://opened.example/2\"}}}\n\n"
+        "data: {\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"https://opened.example/2\"}}\n\ndata: {\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"https://cited.example/3\"}}\n\n";
+    CHECK(chatgpt::foundSources(raw) == std::vector<std::string>({"https://list.example/1", "https://cited.example/3"}));
+}
+
+static void unknowns() {
+    {   // 확인된 사실이 하나도 없다: 모른다고 하고, 앱도 확인하지 못했다고 적는다
+        App a; a.say("/search"); a.m.found.clear(); a.m.answer = "결론: 찾아봤는데 모르겠어.";
+        const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "모르겠어") && has(r.text, "확인하지 못한 것") && r.sources.empty() && has(a.m.sent.back().note, "[찾은 사실]\n(없음)"));
+    }
+    {   // 검색이 모두 실패하면 이유를 말하고 더 부르지 않는다
+        App a; a.say("/search"); a.m.found["가나산 높이"] = a.m.found["가나산 위치"] = {false, "검색 실패 까닭"};
+        const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && has(r.text, "검색 실패 까닭") && a.m.sent.size() == 3);
+    }
+    { App a; a.say("/search"); a.m.planOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && has(r.text, "나누기 실패") && a.m.sent.size() == 1); }  // 저절로 다시 하지 않는다
+    { App a; a.say("/search"); a.m.plan = "잘 모르겠습니다"; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && a.m.sent.size() == 1); }
+    { App a; a.say("/search"); a.m.checkOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "맞춰 보지는 못했어") && a.m.sent.size() == 5); }
+    { App a; a.say("/search"); a.m.answerOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "1,200미터") && has(r.text, "결론을 정리하지 못해서")); }
+}
+
+static void follow() {
+    App a; a.say("/search"); a.say("평소에 한 비밀 이야기야"); a.say("가나산 높이가 얼마야?"); a.m.sent.clear();
+    a.say("그럼 오르는 데 얼마나 걸려?"); CHECK(!a.m.sent.empty());
+    for (const Sent& s : a.m.sent) {
+        const std::string all = s.note + s.input; const bool past = has(all, "가나산은 1200미터야.");
+        CHECK(past == ((s.step == DeepStep::Plain && s.note == deep::kPlanNote) || s.step == DeepStep::Persona));
+        CHECK(!has(all, "비밀 이야기") && !has(all, "평소 답"));
+    }
+    a.m.sent.clear(); a.say("세종대왕이 언제 태어났어?"); CHECK(!a.m.sent.empty()); for (const Sent& s : a.m.sent) CHECK(!has(s.input, "앞 물음") && !has(s.note + s.input, "1200미터야"));  // 새 물음에는 앞의 것이 가지 않는다
+    a.say("/search"); a.say("/search"); a.m.sent.clear(); a.say("그럼 가나산은 어디 있어?"); for (const Sent& s : a.m.sent) CHECK(!has(s.input, "앞 물음"));  // 껐다 켜면 이어지지 않는다
+}
+
+static void asks() {
+    App a; a.say("/search");
+    ChatResult r = a.say("내가 먹는 혈압약이랑 자몽을 같이 먹으면 안 되는 이유가 뭐야?"); CHECK(!r.taskJson.empty() && a.m.sent.empty());
+    const pc::Task t = a.ctx.tasks.list().back(); r = afterApproval(a.m, a.ctx, a.ctx.tasks.approve(t.id, 0)); CHECK(r.ok && a.m.of(DeepStep::Persona) == 1 && has(r.text, "1200미터야"));
+    a.m.sent.clear(); a.say("우리 엄마가 다니는 병원은 몇 시에 열어?"); r = afterApproval(a.m, a.ctx, a.ctx.tasks.cancel(a.ctx.tasks.list().back().id)); CHECK(a.m.sent.empty() && has(r.text, "찾지 않았어"));
+    a.say("우리 엄마가 다니는 병원은 몇 시에 열어?"); const long long old = a.ctx.tasks.list().back().id; a.say("고마워"); afterApproval(a.m, a.ctx, a.ctx.tasks.approve(old, 0)); CHECK(a.m.sent.empty());  // 다음 말이 오면 승인 칸은 닫힌다
+    r = a.say("가나산 높이가 얼마야?", true); CHECK(!r.taskJson.empty() && a.m.sent.empty());  // 받아쓴 말은 지금처럼 먼저 묻는다
+}
+
+static void limits() {
+    {   // 멈춤: 3초 안에 풀리고, 그 뒤에 새 요청이 없고, 늦은 답은 버린다
+        App a; a.say("/search"); std::atomic<bool> hold{true}, in{false};
+        a.m.before = [&](const Sent& s) { if (s.step == DeepStep::Web) { in = true; while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(10)); } };
+        std::thread stop([&] { while (!in) std::this_thread::sleep_for(std::chrono::milliseconds(5)); std::this_thread::sleep_for(std::chrono::milliseconds(60)); std::shared_ptr<frame::Job> j; { std::lock_guard<std::mutex> lk(a.ctx.mu); j = a.ctx.job; } CHECK(has(j->line(), "찾는 중 2/2")); CHECK(j->stop()); });
+        const auto t0 = std::chrono::steady_clock::now(); const ChatResult r = a.say("가나산 높이가 얼마야?"); stop.join();
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3)); CHECK(!r.ok && has(r.text, "멈췄어") && r.sources.empty());
+        size_t n = 0; { std::lock_guard<std::mutex> lk(a.m.m); n = a.m.sent.size(); } CHECK(n == 3);
+        hold = false; std::this_thread::sleep_for(std::chrono::milliseconds(100)); { std::lock_guard<std::mutex> lk(a.m.m); CHECK(a.m.sent.size() == n); } CHECK(a.ctx.deep.last.question.empty());
+    }
+    {   // 시간이 다 되면 거기까지 찾은 것으로 답한다. 시계는 가짜다
+        Model m; m.plan = "찾을 말: 가나산 높이\n찾을 말: 가나산 위치\n찾을 말: 셋\n찾을 말: 넷"; frame::Job job("x"); std::atomic<long long> clock{0}; job.nowMs = [&] { return clock.load(); }; job.run();
+        std::atomic<int> webs{0}; m.before = [&](const Sent& s) { if (s.step == DeepStep::Web && ++webs == 2) clock = deep::kFindMs + 1; };
+        m.before = [&, inner = m.before](const Sent& s) { inner(s); if (s.step == DeepStep::Web) std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+        const deep::Report r = deep::run(m, job, "가나산 높이가 얼마야?", {}); CHECK(r.calls <= 4 && m.of(DeepStep::Web) == 2 && !r.stopped);
+    }
+    {   // 하나가 120초를 넘기면 그것만 버리고 이어 간다
+        Model m; frame::Job job("x"); std::atomic<long long> clock{0}; job.nowMs = [&] { return clock.load(); }; job.run(); std::atomic<bool> hold{true};
+        m.before = [&](const Sent& s) { if (s.input == "가나산 위치") { clock = 121 * 1000; while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(5)); } else if (s.input == "가나산 높이") {} };
+        std::thread free([&] { std::this_thread::sleep_for(std::chrono::milliseconds(700)); hold = false; });
+        const deep::Report r = deep::run(m, job, "가나산 높이가 얼마야?", {}); free.join(); CHECK(m.of(DeepStep::Persona) == 1 && has(r.text, "가나산 위치")); std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
+// 진짜 공급자가 실제로 보내는 요청: 기억, 대화, PC 상태는 어디에도 없고 인격은 답하기에만 있다
+struct Net : chatgpt::Web {
+    std::mutex m; std::vector<std::string> bodies; std::string text = "ok";
+    HttpResponse send(const std::string&, const std::string& url, const std::string&, const std::string& body) override {
+        HttpResponse r; r.status = 200;
+        if (has(url, "token")) { r.body = "{\"access_token\":\"fake-access-token-0123456789\",\"refresh_token\":\"fake-refresh-token-0123456789\",\"expires_in\":3600,\"scope\":\"openid chatgpt.tokens.use.direct\"}"; return r; }
+        std::lock_guard<std::mutex> lk(m); bodies.push_back(body);
+        r.body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + jsonEscape(text) + "\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"; return r;
+    }
+};
+static void wire() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / (L"suzune-deep-" + std::to_wstring(GetCurrentProcessId())); std::filesystem::create_directories(dir);
+    {
+        CHECK(chatgpt::writeSaved(dir / L"fake.dat", {chatgpt::uuid4().rfind("urn:uuid:", 0) == 0 ? chatgpt::uuid4() : "urn:uuid:" + chatgpt::uuid4(), "fake-client", "fake-refresh"}));  // 시험용으로 지어낸 값
+        Net web, slow; chatgpt::Auth auth(web, dir / L"fake.dat", {"i", "http://a.test/authorize", "http://a.test/token", "http://a.test/jwks", "http://a.test/models", "http://a.test/responses"});
+        PersonaState p; p.name = "하루"; p.system = "인격표시"; p.turns = {{"예시물음", "예시대답"}};
+        chatgpt::Provider gpt(auth, web, p, [] { return std::string("m-test"); }); gpt.deepWeb = &slow;
+        gpt.memoryPrompt = [] { return std::string("기억표시"); }; gpt.pcState = [] { return std::string("상태표시"); }; gpt.cannotNote = "못하는일표시"; gpt.setHistory({{"user", "대화표시"}, {"assistant", "대답표시"}});
+        CHECK(gpt.noDeep().empty());
+        slow.text = "찾을 말: 하나\n찾을 말: 둘"; frame::Job job("x"); job.run(); const deep::Report r = deep::run(gpt, job, "물음표시", {"앞물음표시", "앞결론표시"}); if (slow.bodies.empty()) std::printf("%s\n", r.text.c_str());
+        CHECK(web.bodies.empty() && slow.bodies.size() == 5);  // 나누기 1, 찾기 2, 맞춰 보기 1, 답하기 1. 긴 연결로만 간다
+        for (size_t i = 0; i < slow.bodies.size(); ++i) {
+            const std::string& b = slow.bodies[i]; const bool last = i + 1 == slow.bodies.size(), search = i == 1 || i == 2;
+            for (const char* no : {"기억표시", "대화표시", "대답표시", "상태표시", "못하는일표시"}) CHECK(!has(b, no));
+            CHECK(has(b, "인격표시") == last && has(b, "예시대답") == last && has(b, "web_search") == search && has(b, "web_search_call.action.sources") == search && has(b, "앞결론표시") == (i == 0 || last) && has(b, "물음표시") == !search);
+            CHECK(!has(b, "[task:") && !has(b, "[mem:"));
+        }
+        CHECK(gpt.history().size() == 2);
+        slow.bodies.clear(); slow.text = "빠른"; gpt.search("검색표시"); gpt.replyWeb("검색표시", "자료"); CHECK(web.bodies.size() == 2 && slow.bodies.empty() && !has(web.bodies[0], "include") && has(web.bodies[1], "기억표시"));  // 빠른 검색이 보내는 것은 그대로다
+    }
+    std::error_code ec; std::filesystem::remove_all(dir, ec);
+}
+// 더빙은 결론만: 함께 온 일본어를 쓰고 따로 번역하지 않는다
+struct Mouth : Synth { std::string unavailable() override { return {}; } SynthResult synthesize(const std::string&, const std::function<bool()>&) override { return {}; } };
+static void reads() {
+    App a; a.ctx.dub.on = true; a.ctx.dub.synth = std::make_shared<Mouth>(); a.say("/search"); a.m.answer += "\n[ja]\n[normal]ガナ山は1200メートルだよ。";
+    ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.dub && !has(r.text, "ガナ")); const DubParts p = a.ctx.dub.translate(r.dub, a.m, {}); std::string all; for (const std::string& x : a.ctx.dub.pending()) all += x; CHECK(p.ok && has(all, "メートル") && !has(all, "사실"));
+    a.m.answer = "결론: 그래.\n사실: 1"; r = a.say("가나산 높이가 얼마야?"); CHECK(!r.dub && has(r.dubNote, "읽지 않았어") && a.m.sent.size() == 10);  // 일본어가 오지 않으면 호출을 늘리지 않고 읽지 않는다
+}
+
+int main() {
+    SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
+    switches(); routes(); order(); sources(); unknowns(); follow(); asks(); limits(); wire(); reads();
+    if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
+    return failures ? 1 : 0;
+}

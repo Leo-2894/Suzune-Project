@@ -1,0 +1,69 @@
+#pragma once
+// 딥 서치를 앱에 잇는 쪽(Issue #177 §2): 켜고 끄기, 사적인 말은 먼저 묻기, 답을 화면·기록·더빙에 넣기. 찾는 차례는 deepsearch.hpp 다. commands.hpp 의 맨 끝에서만 넣는다.
+#include "commands.hpp"
+
+inline ChatResult deepSwitch(ChatProvider& provider, CommandContext& ctx, bool on) {
+    if (on) if (const std::string why = provider.noDeep(); !why.empty()) return sys(why + " 한 번만 찾으려면 검색어를 같이 써 줘. 예: `/search 오늘 서울 날씨`");
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    const bool was = ctx.deep.on.exchange(on); ctx.deep.last = {};
+    if (!on) return sys(was ? "딥 서치를 껐어." : "딥 서치는 이미 꺼져 있어.");
+    return sys(std::string(was ? "딥 서치는 이미 켜져 있어." : "딥 서치를 켰어.") + " 묻는 말이나 찾아 달라는 말은 여러 번 찾아 맞춰 보고 답할게(한 번에 최대 9회 호출, 5분). 끄려면 `/search`나 \"딥 서치 꺼 줘\". 한 번만 빠르게 찾으려면 `/search` 뒤에 검색어를 같이 써 줘.");
+}
+inline ChatResult deepRun(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool pressed) {
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);
+        ++ctx.waiting;
+    }
+    struct Done { CommandContext& c; ~Done() { std::lock_guard<std::mutex> lk(c.mu); --c.waiting; } } done{ctx};
+    deep::Past past;
+    { std::lock_guard<std::mutex> lk(ctx.mu); if (ctx.deep.since <= 1 && deep::follows(ask)) past = ctx.deep.last; }  // 새 물음이면 앞 딥 서치의 것을 보내지 않는다
+    const std::shared_ptr<frame::Job> job = ctx.work();
+    const deep::Report d = deep::run(provider, *job, ask, past);
+    ChatResult r{d.ok, d.text};
+    r.queries = d.queries; r.sources = d.sources;
+    if (d.calls) r.callNote = "이번에 " + std::to_string(d.calls) + "번 불렀어";
+    r.meta.contentLen = r.text.size(); r.meta.time = ctx.now();
+    if (d.ok) {
+        if (!d.conclusion.empty()) {
+            if (dubtext::hasKana(d.ja) && !dubtext::hasHangul(d.ja)) ctx.dub.offer(ticket, d.conclusion, r.dub, r.dubNote, {}, dubtext::withoutAddresses(d.ja));  // 결론만 읽는다
+            else if (ctx.dub.ready()) r.dubNote = "음성 없음: 결론의 일본어가 함께 오지 않아서 읽지 않았어.";  // 따로 번역하면 호출이 하나 는다
+        }
+        provider.addContext((pressed ? std::string(kPressed) : ask) + materialMark(d.text, true), d.conclusion.empty() ? d.text : d.conclusion);
+    } else provider.addContext(pressed ? std::string(kPressed) : ask, "딥 서치를 끝내지 못해서 답하지 않았어.");
+    if (!pressed) rememberUser(ctx, voice.on ? std::string() : ask);
+    rememberResult(ctx, d.ok ? "웹에서 찾아 답했어." : "딥 서치를 끝내지 못했어.");
+    Turn turn{ask + " [딥 서치: 출처 " + std::to_string(d.sources.size()) + "곳, 호출 " + std::to_string(d.calls) + "회]", d.ok, d.text, r.meta, r.meta.time};
+    turn.voice = voice; turn.dub = r.dub;
+    std::lock_guard<std::mutex> lk(ctx.mu);
+    if (d.ok) { ctx.deep.last = {ask, d.conclusion}; ctx.deep.since = 0; }
+    for (const auto& u : d.sources) if (std::find(ctx.sources.begin(), ctx.sources.end(), u) == ctx.sources.end()) ctx.sources.push_back(u);
+    if (ctx.sources.size() > kMaxKeptSources) ctx.sources.erase(ctx.sources.begin(), ctx.sources.end() - static_cast<std::ptrdiff_t>(kMaxKeptSources));
+    r.turn = logTurn(ctx, std::move(turn));
+    ctx.lastChat = ctx.clock().now;
+    return stopped(r);
+}
+// 켜진 동안의 말 하나. 딥 서치로 갈 말이 아니면 빈 값이고 평소 대화로 간다. begin 은 찾기를 시작하기 직전에 부른다(화면에 진행 줄을 켠다)
+inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void()>& begin) {
+    if (!ctx.deep.on) return std::nullopt;
+    if (!provider.noDeep().empty()) { ctx.deep.on = false; return std::nullopt; }  // 연결이 바뀌었다
+    bool after = false;
+    { std::lock_guard<std::mutex> lk(ctx.mu); after = ctx.deep.since == 0 && !ctx.deep.last.question.empty(); }
+    if (!deep::wants(ask, ctx.info.persona, after)) { std::lock_guard<std::mutex> lk(ctx.mu); ++ctx.deep.since; return std::nullopt; }
+    const bool secret = pc::privateTalk(ask, ctx.info.persona);
+    if (!secret && !voice.on) { begin(); return deepRun(provider, ctx, ask, ticket, voice, false); }
+    const pc::Task g = ctx.tasks.hold("딥 서치", std::string(secret ? "사적인 말이 섞인 것 같아서" : "음성으로 들어온 부탁이라") + " 승인이 필요해.", {pc::Target{"'" + deep::cut(ask, pc::kMaxWordsBytes) + "' 딥 서치", "", "", 0, 0}}, ask);
+    { std::lock_guard<std::mutex> lk(ctx.mu); ctx.deep.gate = g.id; ctx.deep.ask = ask; }
+    return tell(provider, ctx, ticket, voice.on ? std::string("[음성 입력]") : ask, "이 말을 웹에 보내서 찾아볼까? 괜찮으면 아래 단추를 눌러 줘.", pc::resultText(g), pc::resultText(say::redacted(g)), pendingJson(g));
+}
+inline std::optional<ChatResult> deepAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t) {
+    std::string ask;
+    {
+        std::lock_guard<std::mutex> lk(ctx.mu);
+        if (!ctx.deep.gate || ctx.deep.gate != t.id || t.already || t.status == pc::Status::Pending) return std::nullopt;
+        ctx.deep.gate = 0; ask.swap(ctx.deep.ask);
+    }
+    const unsigned ticket = ctx.dub.cancel();
+    if (t.status == pc::Status::Succeeded) return deepRun(provider, ctx, ask, ticket, {}, true);
+    return tell(provider, ctx, ticket, t.status == pc::Status::Cancelled ? kCancelled : kPressed, t.status == pc::Status::Expired ? "승인 시간이 지나서 찾지 않았어." : "알겠어, 찾지 않았어.", {}, {}, {}, true);
+}
