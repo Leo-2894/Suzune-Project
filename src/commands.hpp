@@ -532,6 +532,13 @@ inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandCon
 inline std::string savedUrl(CommandContext& ctx, const std::string& name);
 inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket, const char* mark = ".");
 inline std::string siteUnfit(CommandContext& ctx, pc::Action a, const std::string& words, const std::string& body);
+// 모델이 "앱 안에서 하기"로 적은 폴더 열기와 주소 열기를 제 동작으로 되돌린다(#175, pc::opensOne). 그 동작의 판정과 막는 곳을 모두 지나게, 검색 화면과 사이트를 보기 전에 부른다. 폴더는 그 이름으로 찾아질 때만이다
+inline void openOutside(CommandContext& ctx, std::string& name, std::string& words, const std::string& input) {
+    if (pc::actionOf(name) != pc::Action::AppDo) return;
+    const pc::Opens o = pc::opensOne(words, input, ctx.info.persona); const pc::Action a = pc::actionOf(o.action);
+    if (!ctx.tasks.supports(a) || (a == pc::Action::OpenFolder && ctx.tasks.look(a, o.words).fail != pc::Failure::None)) return;
+    name = o.action; words = o.words;
+}
 inline places::Kind googleKind(const dot::Step& s, const std::string& body);
 inline bool answersWithMaterial(const pc::Task& t);
 inline bool choreReply(ChatProvider& provider, CommandContext& ctx, unsigned ticket, const std::string& asked, const std::string& body, ChatResult& out);
@@ -853,6 +860,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                     if (!c->shown.empty()) r.notice += (r.notice.empty() ? "" : "\n") + c->shown;
                     log += (log.empty() ? "" : "\n") + line; noteResult(provider, ctx, c->json.empty() ? c->said : "알림을 바꿀지 승인 칸으로 물었어. 아직 바꾸지 않았어.");
                 }
+            if (r.ok) openOutside(ctx, r.taskName, r.taskWords, sent);
             if (r.ok && pc::actionOf(r.taskName) == pc::Action::AppDo) if (const std::string sum = sums::plain(r.taskWords, sent); !sum.empty()) {  // 간단한 셈(#175): 앱 안에서 하겠다고 묻지 않고 답을 잇는다
                 const sums::Answer a = sums::solve(sum); r.taskName.clear(); r.taskWords.clear();
                 if (!sums::told(r.text, a)) r.text += (r.text.empty() ? "" : " ") + a.said;
@@ -1065,6 +1073,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
         return end("한 번에 3가지까지만 할 수 있어서 아무것도 안 했어. 나눠서 시켜 줘.", s, s);
     }
     dropPair(plan.steps, body);
+    if (plan.steps.size() == 1) openOutside(ctx, plan.steps[0].action, plan.steps[0].words, body);
     if (plan.steps.size() == 1 && pc::actionOf(plan.steps[0].action) == pc::Action::Read && watching::asksAlerts(body)) plan.steps[0] = {watching::kList, ""};  // 새 알림을 묻는 말에 창을 읽지 않는다
     if (std::any_of(plan.steps.begin(), plan.steps.end(), [](const dot::Step& s) { return watching::kindOf(s.action) != watching::Kind::None; })) {  // 알림 온 앱(#159)
         if (plan.steps.size() > 1) return end("알림 온 앱은 다른 일과 함께 못 해서 아무것도 안 했어. 따로 시켜 줘.");

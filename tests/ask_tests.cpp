@@ -246,8 +246,78 @@ static void whyAsked() {
     CHECK(b.propose("search", "속초 맛집", "오늘 심심하다", false).why.rfind("먼저 제안한 작업이라", 0) == 0, "모델이 꺼낸 것: " + b.list().back().why);
 }
 
+// 폴더로 가기와 새 탭에 사이트 띄우기를 모델이 "앱 안에서 하기"로 적었다(#175). 그 하나뿐인 부탁이면 폴더 열기와 주소 열기로 되돌리고, 모델이 처음부터 그렇게 적은 것과 똑같이 다룬다. 모르는 말이 하나라도 있으면 그대로 둔다
+struct Opener : pc::Executor {
+    std::vector<std::string> did;
+    bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }
+    pc::Found find(pc::Action a, const std::string& w) override {
+        if (a == pc::Action::Launch) return {pc::Failure::NoTarget, "없음", {}};
+        if (a == pc::Action::OpenFolder && w != "악보" && w != "다운로드" && w != "새 폴더") return {pc::Failure::NoTarget, "그 폴더를 찾지 못했어.", {}};
+        return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
+    }
+    pc::Done run(pc::Action a, const pc::Target& t) override { did.push_back(std::string(pc::actionCode(a)) + " " + t.path); return {pc::Failure::None, "했어"}; }
+};
+struct Seen { std::string did, action, words, why; pc::Status status = pc::Status::Pending; size_t tasks = 0; bool operator==(const Seen& o) const { return did == o.did && action == o.action && words == o.words && why == o.why && status == o.status && tasks == o.tasks; } std::string text() const { return did + "|" + action + "|" + words + "|" + why; } };
+static Seen told(const std::string& in, const std::string& action, const std::string& words, bool dot, bool voice = false) {
+    struct Model : ChatProvider { std::string plan, text; ChatResult reply(const std::string&) override { ChatResult r{true, text}; splitMemory(r); return r; } ChatResult decide(const std::string&, const std::string&) override { return {true, plan}; } } m;
+    CommandContext c; c.dub.on = false; c.info.persona = "하루"; auto e = std::make_shared<Opener>(); c.tasks.use(e);
+    c.tasks.unfit = [](const std::string&, const std::string& url) { return url.find("nogo.example") != std::string::npos ? std::string("가지 않는 곳이야.") : std::string(); };
+    m.plan = action + "|" + words; m.text = "해 볼게.\n[task:" + action + "] " + words; handleInput(m, c, (dot ? "." : "") + in, VoiceNote{voice, 0, 0});
+    Seen s; for (const std::string& d : e->did) s.did += d + ";"; const auto all = c.tasks.list(); s.tasks = all.size(); if (!all.empty()) { s.action = pc::actionCode(all.back().action); s.words = all.back().words; s.why = all.back().why; s.status = all.back().status; }
+    return s;
+}
+static void openInside() {
+    struct Same { const char *in, *inside, *action, *words; };
+    for (const Same& x : std::vector<Same>{
+             {"탐색기에서 악보 폴더로 들어가 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기", "open.folder", "악보"}, {"파일 탐색기로 악보 폴더 열어 줘", "파일 탐색기 > File Explorer > 악보 폴더 열기", "open.folder", "악보"}, {"지금 열린 탐색기 창에서 악보로 이동해 줄래?", "탐색기 > 악보로 이동", "open.folder", "악보"},
+             {"탐색기 켜서 다운로드 폴더로 가 줘", "탐색기 > File Explorer > 다운로드로 가기", "open.folder", "다운로드"}, {"하루야 악보 폴더 좀 열어 줘", "파일 탐색기 > File Explorer > 악보 폴더로 이동하기", "open.folder", "악보"},
+             {"크롬 새 탭에 깃허브 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기", "open.url", "chrome > https://github.com/"}, {"새 탭 하나 열어서 나무위키 들어가 줘", "브라우저 > 새 탭 열고 https://namu.wiki/ 들어가기", "open.url", "https://namu.wiki/"}, {"새 탭으로 유튜브 뮤직 켜 줘", "크롬 > Google Chrome > 새 탭에서 유튜브 뮤직 열기", "open.url", "https://music.youtube.com/"},
+             {"엣지에 새 탭 열고 https://haru.example/a 띄워 줘", "엣지 > Microsoft Edge > 새 탭에 https://haru.example/a 띄우기", "open.url", "edge > https://haru.example/a"}, {"브라우저 새 창에 haru.example.com 열어 줘", "브라우저 > Browser > 새 창에 haru.example.com 열기", "open.url", "https://haru.example.com"},
+             {"새 탭에 https://nogo.example/ 열어 줘", "브라우저 > 새 탭에 https://nogo.example/ 열기", "open.url", "https://nogo.example/"}})  // 가지 않는 곳은 되돌려도 똑같이 막힌다
+        for (const int how : {0, 1, 2}) {
+            const Seen a = told(x.in, "app.do", x.inside, how == 1, how == 2), b = told(x.in, x.action, x.words, how == 1, how == 2);
+            CHECK(a.action == x.action && a == b, std::string(x.in) + " " + std::to_string(how) + " -> " + a.text() + " / " + b.text());
+        }
+    CHECK(told("탐색기로 악보 폴더 열어 줘", "app.do", "탐색기 > File Explorer > 악보 폴더 열기", false).did == "open.folder 악보;", "대화"); CHECK(told("탐색기에서 악보 폴더로 가 줘", "app.do", "탐색기 > File Explorer > 악보 폴더로 가기", true).did == "open.folder 악보;", "명령");
+    CHECK(told("크롬 새 탭에 깃허브 열어 줘", "app.do", "크롬 > Chrome > 새 탭에 깃허브 열기", false).did == "open.url chrome > https://github.com/;", "사이트"); CHECK(told("새 탭에 https://nogo.example/ 열어 줘", "app.do", "브라우저 > 새 탭에 https://nogo.example/ 열기", true).did.empty(), "막는 곳");
+    // 앱 안에서 하는 일, 다른 일이 딸린 말, 거둔 말, 남의 일, 가리키는 말, 말하지 않은 것은 되돌리지 않는다: 전처럼 앱 안에서 하기로 묻는다
+    struct Keep { const char *in, *inside; };
+    for (const Keep& x : std::vector<Keep>{
+             {"크롬 새 탭 열어 줘", "크롬 > Chrome > 새 탭 열기"}, {"크롬 탭 닫아 줘", "크롬 > Chrome > 탭 닫기"}, {"깃허브 탭 닫아 줘", "크롬 > Chrome > 깃허브 탭 닫기"}, {"크롬에서 깃허브 단추 눌러 줘", "크롬 > Chrome > 깃허브 단추 누르기"}, {"탐색기에서 새 폴더 단추 눌러 줘", "탐색기 > File Explorer > 새 폴더 누르기"},
+             {"메모장에 악보 폴더 열기라고 써 줘", "메모장 > Notepad > 악보 폴더 열기 쓰기"}, {"그림판에서 악보 열어 줘", "그림판 > Paint > 악보 열기"},
+             {"탐색기에서 악보 폴더로 가서 새로 고침 해 줘", "탐색기 > File Explorer > 악보 폴더로 가서 새로 고침"}, {"탐색기에서 악보 폴더로 가서 맨 위 파일 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭에 깃허브 열고 알림 단추 눌러 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브랑 나무위키 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 열고 볼륨 줄여 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"},
+             {"탐색기에서 악보 폴더로 가 줘 아니다 됐어", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"새 탭에 깃허브 열지 마", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 말고 나무위키 열어 줘", "크롬 > Chrome > 새 탭에 나무위키 열기"}, {"민호가 새 탭에 깃허브 열어 놨어", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"나는 매일 탐색기에서 악보 폴더로 가", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"탐색기에서 악보 폴더 어떻게 열어", "탐색기 > File Explorer > 악보 폴더 열기"},
+             {"탐색기에서 위 폴더로 가 줘", "탐색기 > File Explorer > 위 폴더로 가기"}, {"탐색기에서 새 폴더로 들어가 줘", "탐색기 > File Explorer > 새 폴더로 들어가기"}, {"탐색기에서 악보 안에 여름 폴더로 들어가 줘", "탐색기 > File Explorer > 악보 안에 여름 폴더로 들어가기"}, {"탐색기에서 여름 폴더로 들어가 줘", "탐색기 > File Explorer > 여름 폴더로 들어가기"},
+             {"탐색기에서 거기로 들어가 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"탐색기 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"깃허브 탭으로 가 줘", "크롬 > Chrome > 깃허브 탭으로 가기"}, {"새 탭에 깃허브 저장소 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"탐색기에서 악보 폴더로 옮겨 줘", "탐색기 > File Explorer > 악보 폴더로 옮기기"}, {"새 탭에 그 사이트 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 내 블로그 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"지금 탭에서 깃허브로 가 줘", "크롬 > Chrome > 깃허브로 가기"}, {"새 탭에 report.pdf 열어 줘", "크롬 > Chrome > 새 탭에 report.pdf 열기"}})
+        for (const bool dot : {false, true}) {
+            const Seen a = told(x.in, "app.do", x.inside, dot); if (dot && a.tasks == 0) { CHECK(a.did.empty() && pc::endNegated(x.in), std::string(x.in) + " 작업 없음"); continue; }  // 하지 말라는 명령은 모델도 부르지 않는다
+            CHECK(a.did.empty() && a.action == "app.do" && a.status == pc::Status::Pending, std::string(x.in) + (dot ? " [.] " : " ") + a.text());
+        }
+    // 읽은 자료로 답하는 대화가 낸 것은 되돌리지 않고 전처럼 거절한다
+    for (const char* inside : {"탐색기 > File Explorer > 악보 폴더로 들어가기", "크롬 > Chrome > 새 탭에 깃허브 열기"}) { pc::TaskBook b; auto e = std::make_shared<Opener>(); b.use(e); const pc::Task t = b.propose("app.do", inside, "탐색기에서 악보 폴더로 들어가 줘", true); CHECK(e->did.empty() && t.status == pc::Status::Rejected, t.why); }
+    // 여러 단계 계획은 그대로 둔다
+    { const Seen a = told("탐색기에서 악보 폴더로 가고 음소거해 줘", "mute", "\napp.do|탐색기 > File Explorer > 악보 폴더로 가기", true); CHECK(a.did.find("open.folder") == std::string::npos, a.text()); }
+}
+
+// 창 닫기의 대상을 모델이 "말한 이름 > 원래 이름"으로 적어도 말한 이름으로 본다(#175). 묻는 기준은 이름만 적은 것과 같다
+static void closeNamed() {
+    struct Close { const char *said, *real, *in; bool now; };
+    for (const Close& x : std::vector<Close>{
+             {"메모장", "Notepad", "메모장 창 닫아 줘", true}, {"계산기", "Calculator", "계산기 이제 안 쓰니까 그 창 닫아 주세요", true}, {"그림판", "Paint", "메모장 말고 그림판 닫아 줘", true},
+             {"메모장", "Notepad", "그 창 닫아 줘", false}, {"메모장", "Notepad", "계산기 닫아 줘", false}, {"노트", "Notepad", "Notepad 닫아 줘", false}, {"", "Notepad", "Notepad 닫아 줘", true}, {"메모장", "Notepad", "메모장 말고 계산기 닫아 줘", false}, {"메모장", "Notepad", "메모장 닫아 줘 아니다 됐어", false}, {"메모장", "Notepad", "메모장 닫지 마", false},
+             {"메모장", "Notepad", "아빠가 메모장 닫아 놔", false}, {"메모장", "Notepad", "메모장 창 닫는 거 깜빡했네", false}, {"메모장", "Notepad", "메모장 안 닫아 줘도 돼", false}})
+        for (const bool dot : {false, true}) for (const bool both : {false, true}) {
+            if (!both && !*x.said) continue;
+            pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose("window.close", both ? std::string(x.said) + " > " + x.real : x.said, x.in, false, false, dot);
+            CHECK(e->runs == (x.now ? 1 : 0) && t.status == (x.now ? pc::Status::Succeeded : pc::Status::Pending), std::string(x.in) + (dot ? " [.] " : " ") + t.words + " -> " + t.why);
+        }
+    { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, true).status == pc::Status::Pending, "음성"); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", true).status == pc::Status::Pending && !e->runs, "자료"); }
+    struct Guess : Any { size_t n = 1; bool unsure = false; pc::Found find(pc::Action, const std::string& w) override { pc::Found f{pc::Failure::None, "", {}}; for (size_t i = 0; i < n; ++i) { f.items.push_back({w, w + std::to_string(i), "", 0, 0}); f.items.back().window = i + 1; f.items.back().unsure = unsure; } return f; } };
+    for (const bool many : {false, true}) for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Guess>(); e->n = many ? 2 : 1; e->unsure = !many; b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, false, dot).status == pc::Status::Pending && !e->runs, many ? "창이 여럿" : "원래 이름으로만 찾은 창"); }
+}
+
 int main() {
-    ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    openInside(); closeNamed(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
