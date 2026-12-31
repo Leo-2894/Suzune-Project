@@ -131,6 +131,20 @@ static void owners() {  // 이 PC와 내 자료를 묻는 말은 딥 서치로 �
     for (const char* s : {"나 오늘 회사 쉬어도 괜찮아?", "너무 늦게 자도 괜찮아?", "나 이 옷 입어도 괜찮아?", "너 괜찮아?"}) CHECK(!deep::wants(s, "하루", false));  // 캐릭터에게 한 말은 그대로다
 }
 
+static void ownedShapes() {  // 말이 아니라 꼴로 가른다: 내가 든 것의 끝, 지금 쓰고 있는 것, 해 둔 것, 어디에 넣어 둔 것, 돌려 묻는 끝말. 꼴이 비슷한 세상 일은 그대로 간다
+    int leaked = 0, missed = 0;
+    for (const char* s : {"인터넷 약정 언제 끝나?", "정수기 렌탈 언제 만료돼?", "헬스장 회원권 언제까지야?", "휴대폰 할부 언제 끝나는지 알려 줘", "운전자 보험 며칠에 갱신돼?",
+                          "지금 인터넷 제일 많이 쓰고 있는 앱 뭐야?", "지금 디스크 가장 많이 차지하고 있는 폴더가 어디예요?", "현재 소리 내고 있는 브라우저 탭이 뭐야?",
+                          "방금 복사해 둔 주소 뭐였어?", "어제 녹화해 둔 강의 어디 있어?", "아까 캡처해 놓은 장면 찾아 줘", "저번에 백업해 둔 시점이 언제야?",
+                          "북마크에 넣어 둔 여행 글 찾아 줘", "메모에 적어 놓은 준비물 뭐였지?", "바탕화면에 모아 둔 자료 목록 알려 줘", "캘린더에 올려 둔 행사 뭐뭐 있어?",
+                          "지난달 도서관 몇 번 갔는지 알 수 있을까?", "작년에 치과 몇 번 갔는지 알아?", "이번 주에 물 몇 잔 마셨는지 알 수 있어요?"})
+        if (deep::wants(s, "하루", false)) { std::printf("웹으로 나감: %s\n", s); ++leaked; }
+    for (const char* s : {"장마 언제 끝나?", "자동차 보험은 안 들면 벌금이 얼마야?", "약정 끝나기 전에 해지하면 위약금 얼마나 나와?", "지금 세계에서 제일 많이 쓰고 있는 브라우저가 뭐야?", "지금 사람들이 가장 많이 쓰고 있는 앱 뭐야?",
+                          "삶아 둔 달걀은 냉장고에서 며칠 가?", "냉장고에 넣어 둔 밥은 며칠까지 먹어도 돼?", "조선이 언제 망했는지 알 수 있을까?", "피라미드를 누가 지었는지 알아?",
+                          "두통약 먹고 우유 마셔도 되나", "세 살 아이가 열이 나면 바로 응급실에 가야 하나요", "요즘 쌀값은 오르는 중이야 내리는 중이야"})
+        if (!deep::wants(s, "하루", false)) { std::printf("웹으로 안 감: %s\n", s); ++missed; }
+    CHECK(leaked == 0); CHECK(missed == 0);
+}
 static void pointing() {  // 가리킬 것이 그 말 안에 있거나 새 주제가 오면 앞 딥 서치의 것을 보내지 않는다
     int carried = 0, lost = 0;
     for (const char* s : {"버스랑 지하철 둘 중에 뭐가 더 빨라?", "양파는 껍질째 그대로 얼려도 돼?", "그럼 두루미는 겨울에 어디로 가?", "낙타하고 말 둘 중에 누가 더 빨라?", "신라 때도 그 왕관 썼어?", "세종대왕 때 그때 장영실도 있었어?", "이거 말고 태권도 띠 순서 알려 줘", "그건 그렇고 달까지 거리가 얼마야?", "그건 나중에 보고 기차 예매 방법 알려 줘", "그래서 카페인은 몇 시간 가?", "그러면 전기차 보조금은 얼마야?",
@@ -355,7 +369,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); grimyAnswers(); owners(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }
