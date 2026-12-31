@@ -314,6 +314,12 @@ int main() {
     {   // 켠 앱의 창 알아보기(Issue #142 순서 2 R1-2). 시작기가 다른 실행 파일을 띄우는 앱도 알아보되, 켜기 전부터 있던 다른 앱 창은 잡지 않는다
         const pc::Target stub{"Chat", "C:\\U\\Chat\\Chat.exe", "", 0, 0};
         auto win = [](unsigned long pid, const wchar_t* path) { WinInfo i; i.w.pid = pid; i.path = path; i.w.exe = "x"; return i; };
+        {   // 닫을 창: 제목에 이름만 든 다른 앱의 창은 그 앱의 창이 아니다(#175)
+            const std::vector<App> installed = {{"메모장", L"M!App", L"", true}, {"그림판", L"", L"C:\\P\\paint.exe"}};
+            WinInfo memo = win(1, L"C:\\W\\Notepad.exe"), paint = win(2, L"C:\\P\\paint.exe"), page = win(3, L"C:\\P\\web.exe"); memo.family = L"M"; memo.w.title = "할 일"; page.w.title = "메모장 단축키 정리";
+            CHECK(ownWindow(memo, "메모장", "Notepad", installed) && ownWindow(paint, "그림판", "Paint", installed) && ownWindow(paint, "Paint", "그림판", installed));
+            CHECK(!ownWindow(page, "메모장", "Notepad", installed) && !ownWindow(paint, "메모장", "그림판", installed) && !ownWindow(memo, "메모", "Notepad", installed) && !ownWindow(paint, "창", "Paint", installed));
+        }
         const WinInfo child = win(30, L"C:\\U\\Chat\\app-2\\Chat.exe"), same = win(31, L"C:\\U\\Chat\\Chat.exe"), other = win(40, L"C:\\P\\other.exe");
         // 부모 표: 30 은 켠 시작기 10 의 자식(시작기는 이미 끝남), 32 는 30 의 자식, 40 은 사용자가 그사이 연 다른 앱(부모 5)
         const std::map<unsigned long, unsigned long> parent{{30, 10}, {32, 30}, {40, 5}, {50, 10}};

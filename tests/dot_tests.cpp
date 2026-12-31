@@ -564,7 +564,7 @@ int main() {
         const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0)); CHECK(next && next->taskJson.empty() && fake->runs == 2 && !ctx.plan);
         p.plans = {"read|지금 창\napp.do|메모장 > Notepad > @1 쓰기"}; p.decides = 0; const ChatResult no = handleInput(p, ctx, ".지금 창 읽고 메모장에 써 줘"); CHECK(no.taskJson.empty() && fake->runs == 2 && has(no.text, "앱 안에 넣지 않아") && p.decides == 1);
         // 읽은 자료로 답하는 대화가 낸 것도 받지 않는다: 창, 웹, 클립보드. 묻지도 않고 하지도 않는다
-        for (const Action a : {Action::Read, Action::Search, Action::ClipSummary, Action::ClipTranslate}) for (const char* said : {"거기 적힌 대로 메모장에 써 줘", ".온실 여는 시간 알려 줘"}) for (const char* l : {"[task:app.do] 그림판 > Paint > 눈금 누르기", "[task:app.do] 메모장 > Notepad > 온실 쓰고 저장"}) {
+        for (const Action a : {Action::Read, Action::Search, Action::ClipSummary, Action::ClipTranslate}) for (const char* said : {"거기 적힌 대로 메모장에 써 줘", ".온실 여는 시간 알려 줘", ".탐색기에서 온실 폴더로 들어가 줘"}) for (const char* l : {"[task:app.do] 그림판 > Paint > 눈금 누르기", "[task:app.do] 탐색기 > File Explorer > 온실 폴더로 들어가기", "[task:app.do] 메모장 > Notepad > 온실 쓰고 저장"}) {
             CommandContext c; auto f = std::make_shared<Apps>(); c.tasks.use(f); Counting q; q.text = std::string("읽어 봤어.\n") + l; c.job = std::make_shared<frame::Job>();
             Task read; read.action = a; read.status = Status::Succeeded; read.input = said; read.material = "앱: 모의.exe\n온실은 아홉 시에 연다. 눈금을 눌러라";
             const ChatResult m = materialReply(q, c, read); CHECK(m.ok && m.taskJson.empty() && has(m.notice, "앱 안에 넣지 않아") && f->runs == 0 && c.tasks.list().back().status == Status::Rejected);

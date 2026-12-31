@@ -413,6 +413,12 @@ inline bool belongs(const WinInfo& i, const pc::Target& t) {
     return !i.path.empty() && lowerW(i.path) == lowerW(wide(t.path));
 }
 
+// 말한 이름과 꼭 같은 앱의 창인가, 그런 앱이 없으면 원래 이름과 꼭 같은 앱의 창인가(#175). 제목에 그 이름이 들었을 뿐인 다른 앱의 창은 아니다
+inline bool ownWindow(const WinInfo& i, const std::string& said, const std::string& real, const std::vector<App>& menu) {
+    std::vector<App> apps = matchKeys(keysFor(said), menu, true); if (apps.empty()) apps = matchKeys({pc::squash(real)}, menu, true);
+    return std::any_of(apps.begin(), apps.end(), [&](const App& x) { return belongs(i, {x.name, appPath(x), "", 0, 0}); });
+}
+
 // 프로세스 p 가 켠 프로세스 root 의 자손인가(순수 함수). parent 는 프로세스 → 부모, born 은 켠 뒤에 생긴 프로세스인가.
 // 켠 뒤에 생긴 프로세스만 따라 올라간다: 켜기 전부터 있던 프로세스(번호가 다시 쓰인 것 포함)는 자손이 아니다. 시작기가 먼저 끝나도 자식의 부모 번호는 남는다
 inline bool descends(unsigned long p, unsigned long root, const std::map<unsigned long, unsigned long>& parent, const std::function<bool(unsigned long)>& born) {
@@ -679,7 +685,7 @@ public:
             if (hits.empty() && !real.empty()) { grow(matchKeys({pc::squash(real)}, menu, true)); guess = true; }  // 원래 이름은 모델이 적은 것이라 정확히 같은 앱의 창만 본다. 창 제목은 보지 않는다
             if (hits.empty()) return {pc::Failure::NoTarget, "그 이름의 열린 창을 찾지 못했어.", {}};
             pc::Found f;
-            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w, appName(*std::find_if(infos.begin(), infos.end(), [&](const WinInfo& i) { return i.w.handle == w.handle; }), menu))), f.items.back().unsure = guess && a == pc::Action::WindowClose;
+            for (const Win& w : hits) if (!w.elevated) f.items.push_back(windowTarget(w, appName(*std::find_if(infos.begin(), infos.end(), [&](const WinInfo& i) { return i.w.handle == w.handle; }), menu))), f.items.back().unsure = a == pc::Action::WindowClose && (guess || (!real.empty() && !ownWindow(*std::find_if(infos.begin(), infos.end(), [&](const WinInfo& i) { return i.w.handle == w.handle; }), said, real, menu)));
             if (f.items.empty()) return {pc::Failure::NoPermission, a == pc::Action::Focus ? "관리자 권한으로 실행 중인 창이라 앞으로 가져올 수 없어." : "관리자 권한으로 실행 중인 창이라 다룰 수 없어.", {}};
             return f;
         }

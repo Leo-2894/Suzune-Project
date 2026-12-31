@@ -763,7 +763,22 @@ inline bool fixedRead(Action a, const std::string& input) {
 }
 
 // 새 텍스트 파일: 모델이 붙인 확장자 .txt 는 빼고 입력과 견준다("메모 파일" ↔ "메모.txt")
-inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch || (a == Action::WindowClose && w.find('>')) ? w.substr(0, w.find('>')) : w; }  // 앱과 닫을 창의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
+inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch ? w.substr(0, w.find('>')) : w; }  // 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
+// 닫을 창의 "말한 이름 > 원래 이름"(#175). 그 이름을 온전한 낱말로 말했을 때만 말한 이름으로 본다. 아니면 그대로 두어 묻는다: 가리킨 말("그 창"), 더 긴 이름의 조각("노트북"의 "노트"), 창이 아니라 탭이나 페이지를 닫으라는 말
+inline std::string closing(Action a, const std::string& words, const std::string& input) {
+    const std::string w = asTyped(a, squash(words)), said = w.substr(0, w.find('>')), in = squash(input); if (a != Action::WindowClose || said.empty() || said == w) return w;
+    for (const char* k : {"창", "앱", "프로그램", "윈도우", "화면", "그창", "이창", "저창", "그앱", "이앱", "저앱", "그거", "이거", "저거", "그것", "이것"}) if (said == k) return w;
+    for (const char* k : {"탭", "페이지", "사이트", "팝업", "tab"}) if (in.find(k) != std::string::npos) return w;
+    std::vector<std::string> parts; std::istringstream is(input); for (std::string t; is >> t;) parts.push_back(squash(t));
+    for (size_t i = 0; i < parts.size(); ++i) {
+        std::string s; size_t k = i; while (k < parts.size() && s.size() < said.size()) s += parts[k++];
+        if (s.compare(0, said.size(), said) != 0) continue;
+        const std::string rest = s.substr(said.size()), next = rest.empty() && k < parts.size() ? parts[k] : rest; if (!rest.empty() && std::strchr(".,!?~", rest[0])) return said;
+        for (const char* t : {"창", "앱", "프로그램", "윈도우", "닫", "꺼", "끄", "종료", "좀", "이제", "그만", "지금", "빨리", "얼른", "바로"}) if (next.rfind(t, 0) == 0) return said;  // "비주얼 스튜디오 코드"의 "비주얼 스튜디오"는 다른 앱이다
+        if (!rest.empty()) for (const char* t : {"을", "를", "은", "는", "만", "이", "가", "도", "랑", "하고"}) if (rest.rfind(t, 0) == 0) return said;
+    }
+    return w;
+}
 
 inline bool takenBack(Action a, const std::string& words, const std::string& input);
 inline bool lightAction(Action a);
@@ -957,7 +972,7 @@ inline bool soundAction(Action a);
 struct Heard;
 inline bool dropped(Action a, const std::string& input, const std::string& target, const std::string& who, Heard* heard, const std::function<bool(const std::string&)>& known);
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input, const std::string& earlier = {}) {
-    const std::string w = asTyped(a, squash(words)), in = squash(withoutUrls(input, {}, true));  // 주소 속의 글자는 대상이 아니다
+    const std::string w = closing(a, words, input), in = squash(withoutUrls(input, {}, true));  // 주소 속의 글자는 대상이 아니다
     if (takenBack(a, words, withoutBody(a, words, input)) || notOrdered(a, words, input)) return Origin::Model;
     if ((lightAction(a) || a == Action::Launch || a == Action::Focus || a == Action::OpenFile || a == Action::OpenFolder) && endNegated(std::regex_replace(input.substr(0, 3000), std::regex("주(?:시)?면 ?안 ?(?:돼|되|될)"), "줘"))) return Origin::Model;  // ".메모장 안 켜 줘". "켜 주시면 안 될까요"는 부탁이다
     if (soundAction(a)) {  // 시킨 뒤 같은 말 안에서 거뒀다. 타자와 같은 판정이다(#155 §3-1). "낮춰 주시면 안 될까요"는 부탁이고 "약속이 취소됐거든"은 거둔 말이 아니다
@@ -1881,7 +1896,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     if (a == Action::OpenUrl) return urlIn(words, typed) && asksToOpen(typed, urlOf(words), who) && !dropped(a, withoutUrls(typed, {}, true), urlOf(words), who, nullptr, known) ? Origin::User : Origin::Model;
     if (docAction(a)) return Origin::User;  // dotOrigin 과 같다
     const std::string input = a == Action::Search || a == Action::Read || a == Action::RemindAdd ? typed : withoutUrls(typed, {}, true);  // 주소 속의 글자는 대상도 시키는 말도 아니다
-    const std::string w = asTyped(a, squash(words)), in = squash(input);
+    const std::string w = closing(a, words, input), in = squash(input);
     if (!w.empty() && in.find(w) != std::string::npos && a == Action::Read) return Origin::User;  // 검색은 찾을 말이 이번 말에 있어도, 물은 말인지를 propose 가 searchText 로 본다
     if (a == Action::Search) {
         for (const char* k : {"검색", "찾아봐", "찾아 봐", "찾아줘", "찾아 줘", "알아봐", "알아 봐", "search"}) if (in.find(squash(k)) != std::string::npos) return Origin::User;
@@ -2533,33 +2548,48 @@ inline bool openOrMake(const std::string& input) {
 // shortcut: 사이트는 kSites 와 말에 적은 주소만 안다. 그 밖의 이름("새 탭에 ○○ 카페")은 모델이 처음부터 주소를 적어야 열린다. 그런 말이 잦으면 주소 목록(places)도 본다
 struct Opens { std::string action, words; };
 inline Opens opensOne(const std::string& words, const std::string& input, const std::string& who = {}) {
-    const AppTask w = appTask(words); if (w.task.empty() || w.task.size() > 300 || input.size() > 600) return {};
+    const AppTask w = appTask(words); const std::string in = squash(input); if (w.task.empty() || w.task.size() > 300 || input.size() > 600) return {};
+    const auto has = [](const std::string& s, std::initializer_list<const char*> v) { return std::any_of(v.begin(), v.end(), [&](const char* k) { return s.find(k) != std::string::npos; }); };
+    if (in.find('?') != std::string::npos && !has(in, {"줄래", "주실래", "줄수있", "볼래"})) return {};  // "열어?"는 시킨 말인지 모른다
+    std::string tail = in; while (!tail.empty() && std::strchr(".,!?~", tail.back())) tail.pop_back();
+    for (const char* k : {"을", "를", "로", "에", "에서", "에다가", "은", "는", "고", "서", "열린", "켜진"}) if (endsWith(tail, k)) return {};  // 덜 끝난 말
     const auto names = [&](const std::vector<std::string>& v) { return std::any_of(v.begin(), v.end(), [&](const std::string& n) { return n == squash(w.said) || n == squash(w.real); }); };
-    std::vector<std::string> known = {"을", "를", "로", "으로", "에", "에서", "에다", "에다가", "은", "는", "좀", "한번", "하나", "그냥", "빨리", "얼른", "바로", "지금", "다시", "이제", "그럼", "제발", "부탁", "부탁해", "부탁해요", "열어", "열고", "열어서", "켜", "켜고", "켜서", "띄워", "띄우고", "띄워서", "보여", "실행해", "들어가", "가", "넘어가", "옮겨가", "이동", "이동해", "접속", "접속해",
-                                      "줘", "줘요", "주세요", "주라", "줄래", "줄래요", "주실래요", "줄수있어", "줄수있어요", "줄수있니", "줄수있을까", "줄수있을까요", "줄수있나요", "봐", "볼래", "자", "라", "열기", "켜기", "띄우기", "보기", "들어가기", "가기", "넘어가기", "옮겨가기", "이동하기", "접속하기"};
+    std::vector<std::string> known = {"을", "를", "로", "으로", "에", "에서", "에다", "에다가", "은", "는", "좀", "한번", "하나", "그냥", "빨리", "얼른", "바로", "지금", "다시", "이제", "그럼", "제발", "부탁", "부탁해", "부탁해요", "열어", "열고", "열어서", "켜", "켜고", "켜서", "띄워", "띄우고", "띄워서", "보여", "들어가", "가", "넘어가", "옮겨가", "이동", "이동해", "접속", "접속해",
+                                      "줘", "줘요", "주세요", "줄래", "줄래요", "주실래요", "줄수있어", "줄수있어요", "줄수있니", "줄수있을까", "줄수있을까요", "줄수있나요", "봐", "볼래", "라", "열기", "켜기", "띄우기", "보기", "들어가기", "가기", "넘어가기", "옮겨가기", "이동하기", "접속하기"};
     const auto add = [&](std::initializer_list<const char*> v) { known.insert(known.end(), v.begin(), v.end()); };
     std::istringstream called(who); for (std::string n; called >> n;) if (n.size() > 3) for (const char* t : {"야", "아", "님", "씨", ""}) known.push_back(squash(n) + t);
     const auto only = [&](const std::string& text) { std::string s; for (const char c : squash(text)) if (!std::strchr(".,!?~\"'`", c)) s += c; return madeOf(s, known); };
     if (names({"탐색기", "파일탐색기", "윈도우탐색기", "explorer", "fileexplorer", "windowsexplorer"})) {
-        add({"파일", "윈도우", "탐색기", "탐색기창", "열린", "열려있는", "켜진", "켜져있는"});
-        static const std::regex go("^(.+?)(?: ?(?:폴더|디렉터리))?(?:으로|로|에|을|를)? ?(?:(?:들어 ?|옮겨 ?|넘어 ?)?가(?:기| ?줘)?|이동(?:하기|해 ?줘|해)?|열(?:기|어 ?줘|어)|띄우기|보기)$"), nested("(?:에|의|에서|속|안|위|밑|아래) |번째|[\\\\/>:]");
+        add({"탐색기", "파일탐색기", "윈도우탐색기", "탐색기창", "파일탐색기창", "윈도우탐색기창", "열린", "열려있는", "켜진", "켜져있는", "폴더", "디렉터리"});
+        static const std::regex go("^(.+?)(?:( ?(?:폴더|디렉터리)(?:으로|로|에|을|를)?)|(으로|로|에)|(을|를))? ?((?:들어 ?|옮겨 ?|넘어 ?)?가(?:기| ?줘)?|이동(?:하기|해 ?줘|해)?|열(?:기|어 ?줘|어)|띄우기|보기)$"), nested("(?:에|의|에서|속|안|위|밑|아래) |번째|[\\\\/>:]");
+        if (!has(in, {"탐색기", "폴더", "디렉터리"})) return {};  // "음악 켜 줘"는 폴더를 열라는 말이 아니다
         std::string task = w.task; for (size_t gap; (gap = task.find(' ')) != std::string::npos && only(task.substr(0, gap));) task.erase(0, gap + 1);  // "탐색기에서 악보 폴더로"의 앞말
         std::smatch m; if (!std::regex_match(task, m, go)) return {};
-        const std::string name = m[1]; if (std::regex_search(name + " ", nested) || oneOf(squash(name), {"그", "이", "저", "새", "위", "아래", "앞", "뒤", "전", "상위", "하위", "이전", "다음", "다른", "딴", "방금", "아까", "처음", "마지막", "최근", "현재", "같은"})) return {};  // 이름이 아니라 가리킨 말이거나, 폴더 안의 폴더다
-        known.push_back(squash(name)); add({"폴더", "디렉터리"});
-        return squash(input).find(squash(name)) != std::string::npos && only(input) ? Opens{"open.folder", name} : Opens{};
+        std::string name = m[1]; const std::string to = m[3], what = m[4], verb = m[5];
+        if (!to.empty() && (verb.rfind("열", 0) == 0 || verb.rfind("띄", 0) == 0 || verb.rfind("보", 0) == 0) && to != "에") name += to;  // "진로 열기"의 "로"는 이름이다
+        if (!what.empty()) { unsigned code = 0; for (size_t i = 0; i < name.size();) code = answercheck::impl::nextCode(name, i); if (code < 0xAC00 || code > 0xD7A3 || ((code - 0xAC00) % 28 != 0) != (what == "을")) name += what; }  // 받침과 맞지 않으면 이름이다("마을 열기")
+        const std::string key = squash(name); if (std::regex_search(name + " ", nested) || oneOf(key, {"그", "이", "저", "새", "위", "아래", "앞", "뒤", "전", "상위", "하위", "이전", "다음", "다른", "딴", "방금", "아까", "처음", "마지막", "최근", "현재", "같은", "파일"})) return {};  // 이름이 아니라 가리킨 말이거나, 폴더 안의 폴더다
+        const size_t at = in.find(key); if (at == std::string::npos || in.find(key, at + key.size()) != std::string::npos || only(input)) return {};  // 이름은 꼭 한 번 말해야 한다. 두 번이면 다른 일이 딸렸을 수 있다("음악 폴더 열고 음악 켜 줘")
+        known.push_back(key); return only(input) ? Opens{"open.folder", name} : Opens{};
     }
     std::string with; bool web = anyBrowser(squash(w.said));
-    for (const auto& b : kBrowsers()) { const std::vector<std::string> row = rowOfName(b[0]); if (names(row) || names(b)) { web = true; if (browserIn(b[0], squash(input))) with = b[0] + " > "; } known.insert(known.end(), row.begin(), row.end()); known.insert(known.end(), b.begin(), b.end()); }
-    if (!web) return {};
-    add({"브라우저", "기본브라우저", "웹브라우저", "인터넷", "창에", "새탭", "새창", "새로운탭", "새로운창", "탭하나", "더", "새로", "사이트", "홈페이지", "페이지", "주소", "링크", "첫화면"});
-    std::string url; static const std::regex address("(?:https?://|www\\.)[^ ]*[a-z0-9/]|[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:com|net|org|kr|jp|io|dev|app|tv|me|wiki)(?:/[^ ]*[a-z0-9/])?", std::regex::icase);
-    if (std::smatch m; std::regex_search(w.task, m, address)) url = m.str();
-    else { size_t longest = 0; for (const Site& s : kSites()) for (const char* n : s.words) if (std::strlen(n) > longest && squash(w.task).find(n) != std::string::npos) { longest = std::strlen(n); url = s.url; } }  // "유튜브 뮤직"은 유튜브가 아니다
+    for (const auto& b : kBrowsers()) if (const std::vector<std::string> row = rowOfName(b[0]); names(row) || names(b)) {  // 다른 브라우저를 말했으면 모르는 말로 남아 되돌리지 않는다
+        web = true; if (browserIn(b[0], in)) with = b[0] + " > "; known.insert(known.end(), row.begin(), row.end()); known.insert(known.end(), b.begin(), b.end());
+    }
+    if (!web || std::regex_search(in, std::regex("새(?:로운)?(?:탭|창).*(?:새(?:로운)?|하나더|또)(?:탭|창|하나)"))) return {};  // 탭을 둘 열라는 말
+    add({"브라우저", "기본브라우저", "웹브라우저", "인터넷", "창에", "새탭", "새창", "새로운탭", "새로운창", "탭하나", "더", "새로", "사이트", "홈페이지", "페이지", "주소", "첫화면"});
+    static const std::regex address("(?:https?://|www\\.)[^ ]*[a-z0-9/]|[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:com|net|org|kr|jp|io|dev|app|tv|me|wiki)(?:/[^ ]*[a-z0-9/])?", std::regex::icase);
+    std::string url; std::smatch m; const bool written = std::regex_search(w.task, m, address); const Site* site = nullptr;
+    if (written) url = m.str();
+    else { size_t longest = 0; for (const Site& s : kSites()) for (const char* n : s.words) if (std::strlen(n) > longest && squash(w.task).find(n) != std::string::npos) { longest = std::strlen(n); site = &s; url = s.url; } }  // "유튜브 뮤직"은 유튜브가 아니다
     if (url.empty()) return {};
     if (lowerAscii(url).rfind("http", 0) != 0) url = "https://" + url;
-    for (const Site& s : kSites()) if (siteIn(url, s.name)) for (const char* n : s.words) known.push_back(n);
-    return urlIn(with + url, input) && only(withoutUrls(w.task, url)) && only(withoutUrls(input, url)) ? Opens{"open.url", with + url} : Opens{};
+    // 그 주소만 한 번 지운다. 다른 주소나 주소에 붙은 말이 남으면 모르는 말이다
+    std::string bare = url.substr(url.find("//") + 2); while (!bare.empty() && bare.back() == '/') bare.pop_back();
+    const auto rest = [&](std::string text) { size_t at = lowerAscii(text).find(lowerAscii(bare)), end = at + bare.size(); if (at == std::string::npos) return text; if (end < text.size() && text[end] == '/') ++end; for (const char* k : {"https://", "http://"}) if (const size_t n = std::strlen(k); at >= n && lowerAscii(text.substr(at - n, n)) == k) { at -= n; break; } return text.erase(at, end - at); };
+    if (rest(input) == input && only(input)) return {};  // 사이트를 말하지 않았다
+    for (const Site& s : kSites()) if (&s == site || (written && siteIn(url, s.name))) for (const char* n : s.words) { if (in.find(std::string(n) + "브라우저") != std::string::npos) return {}; known.push_back(n); }
+    return urlIn(with + url, input) && only(rest(w.task)) && only(rest(input)) ? Opens{"open.url", with + url} : Opens{};
 }
 
 // 이 동작이 사이트를 여는가: 주소 열기이거나, 앱 실행인데 대상이 정해 둔 사이트다(pcwin 의 "site:주소")

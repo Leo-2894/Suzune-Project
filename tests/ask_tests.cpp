@@ -252,7 +252,7 @@ struct Opener : pc::Executor {
     bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }
     pc::Found find(pc::Action a, const std::string& w) override {
         if (a == pc::Action::Launch) return {pc::Failure::NoTarget, "없음", {}};
-        if (a == pc::Action::OpenFolder && w != "악보" && w != "다운로드" && w != "새 폴더") return {pc::Failure::NoTarget, "그 폴더를 찾지 못했어.", {}};
+        if (a == pc::Action::OpenFolder && w != "악보" && w != "음악" && w != "파일" && w != "진로" && w != "진" && w != "마을" && w != "마" && w != "다운로드" && w != "새 폴더") return {pc::Failure::NoTarget, "그 폴더를 찾지 못했어.", {}};
         return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
     }
     pc::Done run(pc::Action a, const pc::Target& t) override { did.push_back(std::string(pc::actionCode(a)) + " " + t.path); return {pc::Failure::None, "했어"}; }
@@ -273,6 +273,7 @@ static void openInside() {
              {"탐색기 켜서 다운로드 폴더로 가 줘", "탐색기 > File Explorer > 다운로드로 가기", "open.folder", "다운로드"}, {"하루야 악보 폴더 좀 열어 줘", "파일 탐색기 > File Explorer > 악보 폴더로 이동하기", "open.folder", "악보"},
              {"크롬 새 탭에 깃허브 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기", "open.url", "chrome > https://github.com/"}, {"새 탭 하나 열어서 나무위키 들어가 줘", "브라우저 > 새 탭 열고 https://namu.wiki/ 들어가기", "open.url", "https://namu.wiki/"}, {"새 탭으로 유튜브 뮤직 켜 줘", "크롬 > Google Chrome > 새 탭에서 유튜브 뮤직 열기", "open.url", "https://music.youtube.com/"},
              {"엣지에 새 탭 열고 https://haru.example/a 띄워 줘", "엣지 > Microsoft Edge > 새 탭에 https://haru.example/a 띄우기", "open.url", "edge > https://haru.example/a"}, {"브라우저 새 창에 haru.example.com 열어 줘", "브라우저 > Browser > 새 창에 haru.example.com 열기", "open.url", "https://haru.example.com"},
+             {"탐색기에서 진로 열어 줘", "탐색기 > File Explorer > 진로 열기", "open.folder", "진로"}, {"탐색기에서 마을 열어 줘", "탐색기 > File Explorer > 마을 열기", "open.folder", "마을"}, {"엣지 새 탭에 깃허브 열어 줄래?", "엣지 > Edge > 새 탭에 깃허브 열기", "open.url", "edge > https://github.com/"},
              {"새 탭에 https://nogo.example/ 열어 줘", "브라우저 > 새 탭에 https://nogo.example/ 열기", "open.url", "https://nogo.example/"}})  // 가지 않는 곳은 되돌려도 똑같이 막힌다
         for (const int how : {0, 1, 2}) {
             const Seen a = told(x.in, "app.do", x.inside, how == 1, how == 2), b = told(x.in, x.action, x.words, how == 1, how == 2);
@@ -288,7 +289,12 @@ static void openInside() {
              {"탐색기에서 악보 폴더로 가서 새로 고침 해 줘", "탐색기 > File Explorer > 악보 폴더로 가서 새로 고침"}, {"탐색기에서 악보 폴더로 가서 맨 위 파일 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭에 깃허브 열고 알림 단추 눌러 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브랑 나무위키 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 열고 볼륨 줄여 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"},
              {"탐색기에서 악보 폴더로 가 줘 아니다 됐어", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"새 탭에 깃허브 열지 마", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 말고 나무위키 열어 줘", "크롬 > Chrome > 새 탭에 나무위키 열기"}, {"민호가 새 탭에 깃허브 열어 놨어", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"나는 매일 탐색기에서 악보 폴더로 가", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"탐색기에서 악보 폴더 어떻게 열어", "탐색기 > File Explorer > 악보 폴더 열기"},
              {"탐색기에서 위 폴더로 가 줘", "탐색기 > File Explorer > 위 폴더로 가기"}, {"탐색기에서 새 폴더로 들어가 줘", "탐색기 > File Explorer > 새 폴더로 들어가기"}, {"탐색기에서 악보 안에 여름 폴더로 들어가 줘", "탐색기 > File Explorer > 악보 안에 여름 폴더로 들어가기"}, {"탐색기에서 여름 폴더로 들어가 줘", "탐색기 > File Explorer > 여름 폴더로 들어가기"},
-             {"탐색기에서 거기로 들어가 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"탐색기 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"깃허브 탭으로 가 줘", "크롬 > Chrome > 깃허브 탭으로 가기"}, {"새 탭에 깃허브 저장소 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"탐색기에서 악보 폴더로 옮겨 줘", "탐색기 > File Explorer > 악보 폴더로 옮기기"}, {"새 탭에 그 사이트 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 내 블로그 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"지금 탭에서 깃허브로 가 줘", "크롬 > Chrome > 깃허브로 가기"}, {"새 탭에 report.pdf 열어 줘", "크롬 > Chrome > 새 탭에 report.pdf 열기"}})
+             {"탐색기에서 거기로 들어가 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"탐색기 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"깃허브 탭으로 가 줘", "크롬 > Chrome > 깃허브 탭으로 가기"}, {"새 탭에 깃허브 저장소 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"탐색기에서 악보 폴더로 옮겨 줘", "탐색기 > File Explorer > 악보 폴더로 옮기기"}, {"새 탭에 그 사이트 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 내 블로그 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"지금 탭에서 깃허브로 가 줘", "크롬 > Chrome > 깃허브로 가기"}, {"새 탭에 report.pdf 열어 줘", "크롬 > Chrome > 새 탭에 report.pdf 열기"},
+             // 둘째 일까지 아는 말로만 되어 있는 것, 다른 브라우저, 다른 주소, 파일, 화면 안의 링크, 묻는 말, 덜 끝난 말
+             {"탐색기에서 악보 파일 열어 줘", "탐색기 > File Explorer > 악보 열기"}, {"탐색기로 악보 폴더 열고 파일 하나 열어 줘", "탐색기 > File Explorer > 악보 폴더 열기"}, {"탐색기에서 악보 실행해 줘", "탐색기 > File Explorer > 악보 열기"}, {"악보 폴더 열고 악보 켜 줘", "탐색기 > File Explorer > 악보 폴더 열기"},
+             {"엣지 새 탭에 깃허브 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"엣지 새 탭에 깃허브 열어 줘", "브라우저 > Browser > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 열고 엣지 켜 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"네이버 브라우저 새 탭 열어 줘", "웨일 > Whale > 네이버 새 탭 열기"},
+             {"새 탭에 https://haru.example/ 열고 https://garam.example/ 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"새 탭에 https://haru.example/ 열고 https://garam.example/ 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열고 https://garam.example/ 열기"}, {"새 탭에 깃허브 https://haru.example/ 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 https://haru.example/은안돼 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"새 탭에 https://github.com/haru/a 열어 줘", "크롬 > Chrome > 새 탭에 https://github.com/ 열기"},
+             {"음악 켜 줘", "탐색기 > File Explorer > 음악 폴더 열기"}, {"탐색기에서 파일 열어 줘", "탐색기 > File Explorer > 파일 열기"}, {"깃허브 새 탭 하나 열고 새 탭 하나 더 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"크롬에서 깃허브 링크 열어 줘", "크롬 > Chrome > 깃허브 링크 열기"}, {"탐색기에서 악보 폴더 열어?", "탐색기 > File Explorer > 악보 폴더 열기"}, {"새 탭에 깃허브 열어?", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"탐색기에서 악보 폴더로 가자는", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"탐색기에 악보 폴더 열려있는", "탐색기 > File Explorer > 악보 폴더 열기"}})
         for (const bool dot : {false, true}) {
             const Seen a = told(x.in, "app.do", x.inside, dot); if (dot && a.tasks == 0) { CHECK(a.did.empty() && pc::endNegated(x.in), std::string(x.in) + " 작업 없음"); continue; }  // 하지 말라는 명령은 모델도 부르지 않는다
             CHECK(a.did.empty() && a.action == "app.do" && a.status == pc::Status::Pending, std::string(x.in) + (dot ? " [.] " : " ") + a.text());
@@ -305,12 +311,15 @@ static void closeNamed() {
     for (const Close& x : std::vector<Close>{
              {"메모장", "Notepad", "메모장 창 닫아 줘", true}, {"계산기", "Calculator", "계산기 이제 안 쓰니까 그 창 닫아 주세요", true}, {"그림판", "Paint", "메모장 말고 그림판 닫아 줘", true},
              {"메모장", "Notepad", "그 창 닫아 줘", false}, {"메모장", "Notepad", "계산기 닫아 줘", false}, {"노트", "Notepad", "Notepad 닫아 줘", false}, {"", "Notepad", "Notepad 닫아 줘", true}, {"메모장", "Notepad", "메모장 말고 계산기 닫아 줘", false}, {"메모장", "Notepad", "메모장 닫아 줘 아니다 됐어", false}, {"메모장", "Notepad", "메모장 닫지 마", false},
-             {"메모장", "Notepad", "아빠가 메모장 닫아 놔", false}, {"메모장", "Notepad", "메모장 창 닫는 거 깜빡했네", false}, {"메모장", "Notepad", "메모장 안 닫아 줘도 돼", false}})
+             {"크롬", "Chrome", "크롬 창 닫아 줘", true}, {"크롬", "Chrome", "크롬만 닫아 줘", true}, {"메모장", "Notepad", "아빠가 메모장 닫아 놔", false}, {"메모장", "Notepad", "메모장 창 닫는 거 깜빡했네", false}, {"메모장", "Notepad", "메모장 안 닫아 줘도 돼", false}})
         for (const bool dot : {false, true}) for (const bool both : {false, true}) {
             if (!both && !*x.said) continue;
             pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose("window.close", both ? std::string(x.said) + " > " + x.real : x.said, x.in, false, false, dot);
             CHECK(e->runs == (x.now ? 1 : 0) && t.status == (x.now ? pc::Status::Succeeded : pc::Status::Pending), std::string(x.in) + (dot ? " [.] " : " ") + t.words + " -> " + t.why);
         }
+    // 탭이나 페이지만 닫으라는 말, 가리킨 말, 더 긴 이름의 조각은 전처럼 묻는다
+    for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"크롬 > Chrome", "크롬 탭 닫아 줘"}, {"크롬 > Chrome", "크롬에서 깃허브 탭만 닫아 줘"}, {"크롬 > Chrome", "크롬 이 페이지 닫아 줘"}, {"창 > Notepad", "그 창 닫아 줘"}, {"그 창 > Notepad", "그 창 닫아 줘"}, {"노트 > Notepad", "노트북 창 닫아 줘"}, {"크롬 > Chrome", "크롬 다운로드 창 닫아 줘"}, {"하루 노트 > Haru Note", "하루 노트 플러스 닫아 줘"}, {"메모 > Notepad", "메모장 창 닫아 줘"}})
+        for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", words, in, false, false, dot).status == pc::Status::Pending && !e->runs, std::string(in) + (dot ? " [.]" : "")); }
     { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, true).status == pc::Status::Pending, "음성"); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", true).status == pc::Status::Pending && !e->runs, "자료"); }
     struct Guess : Any { size_t n = 1; bool unsure = false; pc::Found find(pc::Action, const std::string& w) override { pc::Found f{pc::Failure::None, "", {}}; for (size_t i = 0; i < n; ++i) { f.items.push_back({w, w + std::to_string(i), "", 0, 0}); f.items.back().window = i + 1; f.items.back().unsure = unsure; } return f; } };
     for (const bool many : {false, true}) for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Guess>(); e->n = many ? 2 : 1; e->unsure = !many; b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, false, dot).status == pc::Status::Pending && !e->runs, many ? "창이 여럿" : "원래 이름으로만 찾은 창"); }
