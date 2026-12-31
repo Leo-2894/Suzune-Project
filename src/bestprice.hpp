@@ -38,8 +38,10 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
         where("^(.*?) ?(?:어디|어디가|어디서|어디에서|어느 쇼핑몰이|어디 게|어디께|어디서 사는 게|어디서 사야|어디서 사면|어디서 사는 거|어디서 파는 게) " + most + "(?:싸|싸요|싸지|싸냐|싸니|싸게 팔아|싸게 팔아요|싸게 사|싸게 살 수 있어|쌀까|싼지|싼지 알려" + want + "|싼지 찾아" + want + "|싼지 알아" + want + "|저렴해|저렴해요|저렴하지|저렴하니|저렴할까)$"),
         what("^(.*?) ?" + target + "(?:가|이|은|는)? ?(?:어디|얼마)(?:야|예요|에요|이야|지|니|냐|일까|인가|인가요|인지 알려" + want + "|인지 찾아" + want + ")?$"),
         front("^최저가(?:로)? (.+?)(?:를|을)? " + verb + "$"), plan("^(.+?) (?:사려는데|사려고 하는데|사고 싶은데|살 건데|살 거야|살까 하는데|사야 하는데|사야 돼서|필요한데|필요해서)(?: .*)?$"), pointing("^(?:이|그|저|아까|방금|요|고|어제|네가|니가)(?:거|것|게|런|)(?: .*|(?:를|은|는|도))?$|^(?:얘|걔|쟤|여기|거기|둘|둘 다)(?: .*)?$");
-    static const std::regex notUsed("(?:중고)(?:는|은|도|품은|품)? ?(?:말고|빼고|제외|싫|안 |아니)"), notAbroad("(?:해외|직구|해외 직구)(?:는|은|도)? ?(?:말고|빼고|제외|싫|안 |아니)"), usedWord("(?:^| )중고(?:품)?(?:로|로도|으로|으로도|도|까지|까지도|만|로만|으로만| 포함| 합쳐)(?: ?(?:다|포함|합쳐))?(?:해서|서)?(?= |$)| 중고(?:품)?$"),  // 범위를 뜻하는 꼴과 이름 뒤의 "중고"만. "중고 서적함"은 이름이다
-        abroadWord("(?:^| )(?:(?:해외 ?직구|직구|해외)(?:까지|까지도|도|로도|에서도| 포함| 합쳐)|(?:해외 ?직구|직구)로)(?: ?(?:다|포함|합쳐))?(?:해서|서)?(?= |$)| (?:해외 ?직구|직구|해외)$"), notWord(" ?(?:중고|해외 ?직구|직구|해외)(?:품)?(?:는|은|도)? ?(?:말고|빼고|제외하고|제외)"), brandNew("(?:^| )(?:새것|새거|새 ?제품|새 ?상품|신품)(?:으로|만|으로만|로)?(?= |$)");
+    static const std::string part = "(?:로|로도|으로|으로도|도|까지|까지도|만|로만|으로만|라도)", away = "(?:도|까지|까지도|만|라도|에서도)",  // away: "해외로 가져갈 가방"은 범위가 아니다
+        link = "(?: (?:다|같이|함께|전부|모두))? (?:포함|포함해서|포함하고|합쳐서|합해서|넣어서|넣고|더해서|쳐서|봐서|보고|넓혀서|껴서|끼워서|상관없이|상관 없이|괜찮으니까|괜찮으니|괜찮고|좋으니까|좋으니|좋고)";
+    static const std::regex notUsed("(?:중고)(?:는|은|도|품은|품)? ?(?:말고|빼고|제외|싫|안 |아니)"), notAbroad("(?:해외|직구|해외 직구)(?:는|은|도)? ?(?:말고|빼고|제외|싫|안 |아니)"), usedWord("(?:^| )중고(?:품)?(?:" + part + "(?:" + link + ")?|" + link + "|(?:랑|이랑|나|하고|든)(?:" + link + "|(?= (?:해외|직구))))(?= |$)|(?:^| )쓰던 (?:것|거|제품)(?:도|까지|라도)" + link + "(?= |$)| 중고(?:품)?$"),  // 범위를 뜻하는 꼴과 이름 뒤의 "중고"만. "중고 서적함"은 이름이다
+        abroadWord("(?:^| )(?:(?:(?:해외 ?직구|직구)" + part + "|(?:해외 ?직구|직구|해외|외국)" + away + ")(?:" + link + ")?|(?:해외 ?직구|직구|해외|외국)(?:랑|이랑|나|하고|든)?" + link + "|(?:해외|외국)에서 (?:파는|부치는|보내는|오는) (?:것|거)(?:도|까지|까지도)(?:" + link + ")?)(?= |$)| (?:해외 ?직구|직구|해외)$"), notWord(" ?(?:중고|해외 ?직구|직구|해외)(?:품| ?판매자| ?제품| ?상품| ?배송| ?것| ?거)?(?:는|은|도|건)? ?(?:말고|빼고|제외하고|제외|싫고|싫으니까)"), brandNew("(?:^| )(?:새것|새거|새걸|새 것|새 ?제품|새 ?상품|신품)(?:으로|만|으로만|로|로만|든)?(?= |$)|(?:^| )국내(?:뿐(?:만)? 아니라|(?: ?(?:것|거|제품|상품))?(?:만|로만|으로만))(?= |$)");
     static const std::regex service("(?:주유소|항공권|항공편|항공|비행기|비행기표|호텔|숙소|펜션|모텔|리조트|렌터카|렌트카|요금제|보험|대출|환전|식당|맛집|미용실|병원|의원|치과|학원|월세|전세|택시|수수료|주차장|주차|여행|입장권|티켓|배달비|택배비|이사|알바|카페|술집|헬스장|필라테스|세차|수리비|마트|편의점|점심|저녁|아침|회식|배달|학식|노래방|pc방|피시방|스키장|통신사|등록금|주식|코인|수업|강의|예식장|사우나|찜질방)(?:가|이|은|는)?$");  // 끝의 낱말로만 본다. "여행용 캐리어"는 상품이다
     std::smatch m;
     if (!std::regex_match(s, m, front) && !std::regex_match(s, m, find) && !std::regex_match(s, m, where) && !std::regex_match(s, m, what)) return std::nullopt;
@@ -172,8 +174,13 @@ inline bool marked(const std::string& name, const std::string& item, const std::
     const auto count = [&](const std::string& t) { static const std::regex plainTalk("미개봉|(?:무료|무상|교환) ?[/,]? ?반품|해외 ?(?:배송|발송) ?가능"); const std::string low = std::regex_replace(pc::lowerAscii(t), plainTalk, " "); return std::distance(std::sregex_iterator(low.begin(), low.end(), mark), std::sregex_iterator()); };
     return count(name) > count(item);
 }
+// "중고 아님", "해외직구 아닌"은 그렇지 않다는 말이라 떼고 본다
+inline std::string denied(const std::string& name) {
+    static const std::regex r("(?:중고|리퍼|반품|(?:단순 ?)?개봉|전시|진열|해외 ?직구|직구|구매 ?대행|해외 ?배송|렌털|렌탈|호환)(?: ?(?:품|상품|제품))?(?:이|은|가|는)? ?(?:절대 )?(?:아님|아닌|아닙니다|아니에요|아니고|아니며)");
+    return std::regex_replace(name, r, " ");
+}
 inline bool usedName(const std::string& name, const std::string& item) {
-    static const std::regex r("중고(?!등|생|교)|반품(?! ?(?:가능|불가|비|무료|배송|시|률|안내|교환|보장))|단순 ?개봉|개봉 ?(?:품|상품|제품)|(?:전시|진열) ?(?:품|상품|제품|모델)|사용감|사용한 ?(?:품|상품|제품|것)|쓰던|(?:새 ?(?:것|상품|제품)|신품|민트) ?급|거의 ?새|refurb|renewed|pre-?owned|open ?box|(?:^|[^a-z])used(?:[^a-z]|$)");
+    static const std::regex r("중고(?!등|생|교)|반품(?! ?(?:걱정|부담|가능|불가|비|무료|배송|시|률|안내|교환|보장))|단순 ?개봉|개봉 ?(?:품|상품|제품)|(?:전시|진열) ?(?:품|상품|제품|모델)|사용감|사용한 ?(?:품|상품|제품|것)|쓰던|안 ?썼|썼어|썼습|쓴 ?(?:제품|상품|것|거)|내놓|사용 ?(?:했|하던|기간|횟수)|(?:새 ?(?:것|상품|제품)|신품|민트) ?급|거의 ?새|refurb|renewed|pre-?owned|open ?box|(?:^|[^a-z])used(?:[^a-z]|$)");
     return marked(name, item, r);
 }
 inline bool abroadName(const std::string& name, const std::string& item) {
@@ -397,10 +404,10 @@ inline std::string json(const Report& r) {  // 화면이 표와 단추를 그리
 // 모델의 한마디를 보여도 되는가. 값이나 싸다는 말, 가게, 사고 주문하고 받는 일을 말하면 옳은지 따지지 않고 통째로 버린다. 버려도 표와 앱의 말은 남는다
 inline bool fine(const std::string& remark, const std::string& item = {}) {  // 수는 상품 이름에 든 것만 된다
     const std::set<std::string> had = deep::valuesIn(item), said = deep::valuesIn(remark); if (pc::squash(remark).empty() || !std::includes(had.begin(), had.end(), said.begin(), said.end())) return false;
-    static const std::regex harmless("감싸|싸우|싸움|둘러싸|쌀쌀|여기저기"),
-        price("최저|시장|전국|싸|싼|쌀(?:까|거|걸|수|텐)|저렴|값|가격|금액|비용|가성비|시세|바닥(?:가|이야|이네|이지|을쳤|쳤)|거저|헐값|공짜|특가|할인|세일|쿠폰|혜택|적립|핫딜|득템|이득|손해|알뜰|본전|돈(?:이|을|은|도|만|들|주|아|값|낭)|얼마"),
+    static const std::regex harmless("감싸|싸우|싸움|둘러싸|쌀쌀|여기저기|감사드|인사드"),
+        price("최저|시장|전국|싸|싼|쌀(?:까|거|걸|수|텐)|저렴|값|가격|금액|비용|가성비|시세|바닥(?:가|이야|이네|이지|을쳤|쳤)|거저|헐값|공짜|특가|할인|세일|쿠폰|혜택|적립|바가지|핫딜|득템|이득|손해|알뜰|본전|돈(?:이|을|은|도|만|들|주|아|값|낭)|얼마"),
         place("어디(?:를|든|가도|서도|에도|에서도|보다)|어딜|여기|여길|여긴|이곳|거기|다른(?:데|곳)|딴데|가게|매장|판매|파는|이만한|이만큼|이보다|이것보다|이길|으뜸|[1일]등|[1일]위|끝판|밑으로|아래로는|더내려|내려갈"),
-        deed("주문|결제|계산|구매|구입|신청|예약|처리(?:했|해|됐)|장바구니|로그인|담아|담았|질렀|질러|샀|사(?:뒀|놨|놓|줄|왔|다줄)|완료|도착|배송(?:됐|될|중|시작|보|받|왔|올)|택배|올거|보냈|시켰|시켜|(?:사|해|넣어|걸어|담아|챙겨|잡아|맡아|끝내|받아|빼)(?:뒀|놨|놓|둘|둬|줄)|줄게");
+        deed("주문|결제|계산|구매|구입|신청|예약|처리(?:했|해|됐)|장바구니|로그인|카드|카트|송장|재고|발송|부쳤|부칠|긁었|담았|질렀|질러|샀|사(?:뒀|놨|놓|줄|왔|다줄|드)|완료|도착|배송(?:됐|될|중|시작|보|받|왔|올)|택배|올거|보냈|시켰|시켜|(?:사|해|넣어|걸어|담아|챙겨|잡아|맡아|끝내|받아|빼)(?:뒀|놨|놓|둘|둬|줄)|줄게|드릴게");
     const std::string s = std::regex_replace(pc::squash(remark), harmless, "");
     return !std::regex_search(s, price) && !std::regex_search(s, place) && !std::regex_search(s, deed);
 }
@@ -462,8 +469,9 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
     // 넣을 줄인가. 아니면 까닭. 같은 품목인지도 여기서 이름으로 다시 본다
     const auto judge = [&](Row& x, bool opened) -> std::string {
         if (x.state == "품절") return "품절";
-        if (x.state == "새것" && usedName(x.name + " / " + x.seller, trip.item.label())) x.state = "중고";
-        if (abroadName(x.name + " / " + x.seller, trip.item.label())) x.area = "해외";
+        const std::string name = denied(x.name);
+        if (x.state == "새것" && usedName(name + " / " + x.seller, trip.item.label())) x.state = "중고";
+        if (abroadName(name + " / " + x.seller, trip.item.label())) x.area = "해외";
         if (x.state == "렌털" || x.state == "부품") return "파는 새 상품이 아님";
         if (x.state != "새것" && !trip.ask.used) return x.state == "모름" ? "새것인지 모름" : "새것이 아님";
         if (x.state == "모름") return "새것인지 모름";
@@ -472,7 +480,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
         if (x.same == "다름") return "다른 품목";
         if (offColor(tint, x.name)) return "말한 색이 아님";
         if (x.seller.empty()) x.seller = deep::siteOf(x.url);
-        const Fit f = fits(trip.item, x.name, trip.ask.used); if (f == Fit::Other) return "이름의 용량이나 수량이 다르거나 부속품";
+        const Fit f = fits(trip.item, name, trip.ask.used); if (f == Fit::Other) return "이름의 용량이나 수량이 다르거나 부속품";
         if (f == Fit::Clash || (f == Fit::Missing && !opened)) x.same = "모름";  // 페이지를 열어 맞다고 했으면 이름에 적히지 않은 것은 믿는다
         return {};
     };
