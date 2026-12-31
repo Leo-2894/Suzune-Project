@@ -42,7 +42,7 @@ const full = ['품목 정하기', '값 찾기', '값 찾기', '값 찾기', '다
 assert.deepStrictEqual([0, 3, 4, 5, 7].map(i => pi[i].picks[0].how), ['보기', '직접 적기', '취소', '두기', '멈춤']); assert(pi[0].picks[0].options.length === 2 && pi[0].picks[0].answer.includes('1.7L') && pi[0].waitMs >= 50 && pi[0].workMs === pi[0].ms - pi[0].waitMs && pi[0].picks[0].answeredAt >= pi[0].picks[0].shownAt);
 for (const i of [4, 5, 7]) assert.deepStrictEqual(ps(i), ['품목 정하기']);  // 고르지 않으면 값을 찾지 않는다
 // 표: 보인 차례, 곳, 버린 까닭
-const d = pi[0].price; assert.deepStrictEqual(d.rows.map(r => [r.place, r.seller, r.total, r.check]), [['1위', '가게하나', 32000, '확인함'], ['표', '공식가게', 35000, '확인함'], ['표', '가게셋', null, '검색에 나온 값']]);
+const d = pi[0].price; assert.deepStrictEqual(d.rows.map(r => [r.place, r.seller, r.total, r.check]), [['1위', '가게하나', 32000, '확인함'], ['표', '공식가게', 35000, '확인함'], ['따로 보인 더 싼 줄', '가게셋', null, '검색에 나온 값']]);
 assert(d.gone.some(r => r.seller === '지어낸가게' && r.why.includes('없는 주소')) && d.gone.some(r => r.seller === '부속가게') && d.gone.some(r => r.seller === '가게둘')); assert(d.screen.includes('내가 찾은 것 가운데') && !d.screen.includes('시장 최저가') && !d.screen.includes('지어낸가게'));
 // 단추: 누를 때만 열려고 하고, 보이지 않은 주소는 열지 않는다
 assert.deepStrictEqual(pi.filter((r, i) => i !== 1 && i !== 9).map(r => r.opened), Array(8).fill([])); assert(pi[1].ok && pi[1].opened[0] === pi[1].url && pi[1].url.includes('danawa')); assert(!pi[2].ok);

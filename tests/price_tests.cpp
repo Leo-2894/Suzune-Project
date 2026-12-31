@@ -48,11 +48,11 @@ static const std::string A = "https://a.example/p/1", B = "https://b.example/p/2
 static void words() {  // 최저가를 묻는 말만 알아듣고, 모르면 전과 같은 길로 간다
     struct Row { const char *text, *item; };
     const Row yes[] = {{"가나 K55 키보드 최저가 찾아 줘", "가나 K55 키보드"}, {"가나 K55 어디가 제일 싸?", "가나 K55"}, {"가나 K55의 최저가 알려줘", "가나 K55"}, {"가나 K55는 어디서 제일 싸게 팔아?", "가나 K55"}, {"가나 커피 40포 최저가 얼마야?", "가나 커피 40포"}, {"혹시 가나 K55 제일 싼 데 찾아줄래?", "가나 K55"},
-                       {"최저가로 가나 K55 찾아 줘", "가나 K55"}, {"나 오늘 새 키보드 살 거야. 가나 K55 최저가 찾아줘!", "가나 K55"}, {"가나 K55 사려는데 최저가 찾아 줘", "가나 K55"}, {"가나 K55 가장 싸게 파는 곳 찾아봐 줘", "가나 K55"}, {"가나 K55를 어디서 사야 제일 싸?", "가나 K55"}, {"노을 스피커 어디가 제일 싸요?", "노을 스피커"}, {"가나 K55 제일 싼 곳이 어디야?", "가나 K55"}, {"가나 K55 최저가 좀 찾아 줘", "가나 K55"}, {"가나 K55 최저가 찾아 주세요", "가나 K55"}, {"다라 물통 1L 최저가 찾아 줄 수 있어?", "다라 물통 1L"}};
+                       {"최저가로 가나 K55 찾아 줘", "가나 K55"}, {"나 오늘 새 키보드 살 거야. 가나 K55 최저가 찾아줘!", "가나 K55"}, {"가나 K55 사려는데 최저가 찾아 줘", "가나 K55"}, {"가나 K55 가장 싸게 파는 곳 찾아봐 줘", "가나 K55"}, {"가나 K55를 어디서 사야 제일 싸?", "가나 K55"}, {"노을 스피커 어디가 제일 싸요?", "노을 스피커"}, {"가나 K55 제일 싼 곳이 어디야?", "가나 K55"}, {"가나 K55 최저가 좀 찾아 줘", "가나 K55"}, {"가나 K55 최저가 찾아 주세요", "가나 K55"}, {"내열 유리컵 최저가 찾아 줘", "내열 유리컵"}, {"일본 차 도구 어디가 제일 싸?", "일본 차 도구"}, {"다라 물통 1L 최저가 찾아 줄 수 있어?", "다라 물통 1L"}};
     for (const Row& r : yes) { const auto a = best::asks(r.text); if (!a || a->item != r.item || a->used || a->abroad) { std::printf("알아듣지 못함: %s -> %s\n", r.text, a ? a->item.c_str() : "(없음)"); ++failures; } }
     int wrong = 0;
     for (const char* s : {"네이버 쇼핑에서 싼 순으로 보여 줘", "네이버 쇼핑에서 가나 K55 싼 순으로 보여 줘", "다나와에서 가나 K55 최저가 찾아 줘", "쿠팡에서 제일 싼 우산 골라 줘", "가나 K55 최저가 보여 줘", "최저가 찾아 줘", "이거 최저가 찾아 줘", "그 키보드 최저가 찾아 줘", "아까 그거 어디가 제일 싸?", "어디가 제일 싸?", "요즘 어디가 제일 싸?", "우리 동네 주유소 어디가 제일 싸?", "제주도 항공권 최저가 찾아 줘", "부산 호텔 최저가 알려 줘",
-                          "가나 K55 최저가 찾지 마", "어제 최저가 찾아 준 거 고마워", "친구가 가나 K55 최저가 찾아 줬어", "최저가가 무슨 뜻이야?", "\"가나 K55 최저가 찾아 줘\"를 영어로 번역해 줘", "가나마트랑 다라마트 중에 어디가 제일 싸?", "근처 마트 어디가 제일 싸?", "가나 K55 얼마야?", "가나 K55 추천해 줘", "제일 싼 거 골라 줘", "가나 K55 최저가 검색해 줘", "서울에서 어디가 제일 싸?", "싸우지 마", "둘 중 어디가 제일 싸?"})
+                          "가나 K55 최저가 찾지 마", "어제 최저가 찾아 준 거 고마워", "친구가 가나 K55 최저가 찾아 줬어", "최저가가 무슨 뜻이야?", "\"가나 K55 최저가 찾아 줘\"를 영어로 번역해 줘", "가나마트랑 다라마트 중에 어디가 제일 싸?", "근처 마트 어디가 제일 싸?", "가나 K55 얼마야?", "가나 K55 추천해 줘", "제일 싼 거 골라 줘", "가나 K55 최저가 검색해 줘", "서울에서 어디가 제일 싸?", "싸우지 마", "둘 중 어디가 제일 싸?", "내가 지난주에 산 우산 어디가 제일 싸?", "저번에 말한 우산 최저가 찾아 줘", "우리 집 거 어디가 제일 싸?", "휘발유값 어디가 제일 싸?", "부산 어디가 제일 싸?"})
         if (const auto a = best::asks(s)) { std::printf("괜히 알아들음: %s -> %s\n", s, a->item.c_str()); ++wrong; }
     CHECK(wrong == 0);
     auto a = best::asks("가나 K55 중고로 최저가 찾아 줘"); CHECK(a && a->used && !a->abroad && a->item == "가나 K55");
@@ -132,6 +132,41 @@ static void filters() {  // 넣지 않을 줄
     App none; r = none.say(Q); CHECK(r.ok && has(r.text, "찾지 못했어") && none.m.of("답") == 0 && none.m.of("다시") == 0 && none.last().buttons.size() == 2 && !has(r.text, "제일 싼 건"));
 }
 
+static void alike() {  // 상품 이름만 보고 가르기: 다르면 빼고, 모르면 아래에 두고, 흔한 표기 차이는 같다고 본다
+    using best::Fit; using best::Item; struct T { Item item; const char* name; Fit want; };
+    const Item sheet{"나라 물티슈", "", "", "100매", ""}, packs{"나라 물티슈", "", "", "100매 10팩", ""}, water{"나라 생수", "", "", "2L 6개", ""}, note{"라마 노트북 L7", "라마", "L7", "16GB 512GB", ""}, key{"가나 키보드 K55", "가나", "K55", "", ""}, phone{"마루폰 16", "마루", "", "256GB", ""}, plus{"마루폰 S24+", "마루", "", "", ""}, buds{"사아팟 프로 2세대", "사아", "", "", ""}, rice{"다솔 현미", "다솔", "", "1kg", ""}, egg{"다솔 달걀", "", "", "30구", ""}, box{"다솔 장갑", "", "", "100개입 2박스", ""}, tablet{"사아패드 미니", "사아", "", "", ""};
+    const T all[] = {{sheet, "나라 물티슈 10매", Fit::Other}, {sheet, "나라 물티슈 100매", Fit::Same}, {sheet, "나라 물티슈 10매 10팩", Fit::Missing}, {packs, "나라 물티슈 100매 10팩", Fit::Same}, {packs, "나라 물티슈 100매 x 10개", Fit::Same}, {packs, "나라 물티슈 100매 1팩", Fit::Other}, {{"나라 정수 필터 3입", "", "", "3개", ""}, "나라 정수 필터 3입 (필터 3개)", Fit::Same}, {{"나라 정수 필터 3입", "", "", "3개", ""}, "나라 정수 필터 6입(3입 2개)", Fit::Other}, {packs, "나라 물티슈 100매", Fit::Other}, {packs, "나라 물티슈 100매 10팩 (총 1000매)", Fit::Same},
+                     {water, "나라 생수 2L 36개", Fit::Other}, {water, "나라 생수 2L x 6병", Fit::Same}, {water, "나라 생수 500ml 24개", Fit::Other}, {water, "나라 생수 2L 6개 총 12L", Fit::Same}, {water, "나라 생수 2L 6개 1+1", Fit::Missing}, {egg, "다솔 달걀 10구", Fit::Other}, {egg, "다솔 달걀 30구", Fit::Same}, {box, "다솔 장갑 100개입 1박스", Fit::Other}, {box, "다솔 장갑 100개입 2박스", Fit::Same},
+                     {rice, "다솔 현미 500g x 2개", Fit::Missing}, {rice, "다솔 현미 500g", Fit::Other}, {rice, "다솔 현미 1000g", Fit::Same}, {note, "라마 L7 16GB 256GB", Fit::Other}, {note, "라마 L7 8GB 512GB", Fit::Other}, {note, "라마 L7 512GB", Fit::Missing}, {note, "라마 L7 16GB 512GB", Fit::Same}, {phone, "마루폰 16 12GB 256GB", Fit::Same},
+                     {key, "가나 K56 키보드", Fit::Other}, {key, "가나 K550 키보드", Fit::Other}, {key, "가나 K55S 키보드", Fit::Clash}, {key, "가나 K-55 키보드", Fit::Same}, {key, "가나 K55 맥 윈도우 호환 키보드", Fit::Missing}, {key, "가나K55키보드", Fit::Same}, {phone, "마루폰 15 256GB", Fit::Other}, {phone, "마루폰16 256GB", Fit::Same}, {phone, "마루폰 16e 256GB", Fit::Clash}, {phone, "마루폰 15 16 256GB 고르기", Fit::Missing},
+                     {plus, "마루폰 S24", Fit::Clash}, {plus, "마루폰 S24 플러스", Fit::Same}, {plus, "마루폰 S24+ 자급제", Fit::Same}, {buds, "사아팟프로 2세대", Fit::Same}, {buds, "사아팟 프로 3세대", Fit::Other}, {buds, "사아팟 프로2 5G", Fit::Same}, {tablet, "사아패드미니 와이파이", Fit::Same}, {{"나라 올레드 화면", "", "", "", ""}, "나라 OLED 화면", Fit::Same},
+                     {{"다솔 크림", "", "", "", ""}, "다솔 스킨케어 크림", Fit::Same}, {{"다솔 거실화", "", "", "", ""}, "다솔 거실화 슬리퍼", Fit::Same}, {{"라마 노트 14", "", "", "", ""}, "2025 라마 노트 14 1.2kg", Fit::Same}, {{"2025 그램 노트북 14", "", "", "", ""}, "2025 그램 노트북 14 1.2kg", Fit::Same}, {key, "가나 K55 리퍼비시", Fit::Other}, {{"다솔 소파 커버", "", "", "", ""}, "다솔 소파 커버 3인용", Fit::Same}};
+    for (const T& t : all) if (const Fit f = best::fits(t.item, t.name); f != t.want) { std::printf("같은 품목 보기: %s / %s -> %d (바란 것 %d)\n", t.item.label().c_str(), t.name, static_cast<int>(f), static_cast<int>(t.want)); ++failures; }
+    CHECK(best::fits(key, "가나 K55 리퍼", true) == Fit::Same);
+
+    App a; a.m.item = "품목: 나라 물티슈 | - | - | 100매 | -"; a.find(line("가게A", "나라 물티슈 10매", "2,000", "0", A) + line("가게B", "나라 물티슈 100매", "3,000", "0", B)); for (const auto& u : {A, B}) a.look(u, line("가게", u == A ? "나라 물티슈 10매" : "나라 물티슈 100매", u == A ? "2,000" : "3,000", "0", u));
+    a.say("나라 물티슈 100매 최저가 찾아 줘"); CHECK(a.last().sections[0].first && *a.last().sections[0].rows[0].total() == 3000);
+    App b; b.find(line("가게A", N, "20,000", "0", A) + line("가게B", N, "30,000", "0", B)); b.look(A, line("가게A", N, "모름", "모름", A, "품절")); b.look(B, line("가게B", N, "30,000", "0", B)); b.say(Q);  // 값이 사라진 품절 페이지
+    CHECK(b.last().sections[0].rows.size() == 1 && b.last().sections[0].cheaper.empty() && b.last().gone.size() == 1 && b.last().gone[0].why == "품절");
+}
+
+static void hardened() {  // 이상한 응답에도 꺼지지 않고, 지난 칸과 겹친 말이 꼬이지 않는다
+    const std::string wide(30000, ' '), many = [] { std::string t; while (t.size() < 30000) t += "[ "; return t; }();
+    for (const std::string& gap : {wide, many}) {
+        App a; a.m.item = "품목: 가나 무선 키보드" + gap + "K55 | 가나 | K55 | - | -"; a.find(line("가게A" + gap, "가나 키보드 K55" + gap + "무선", "30,000", "0", A)); a.look(A, line("가게A", N + gap + "x", "30,000", "0", A)); a.m.say = "결론: 좋네." + gap + "\n[ja]\n" + gap + "いいね。"; a.say(Q); CHECK(!a.m.sent.empty());
+    }
+    const std::string two = "품목: 다라 디스크 D9 | 다라 | D9 | 1TB | -\n품목: 다라 디스크 D9 | 다라 | D9 | 2TB | -", ask = "다라 디스크 D9 최저가 찾아 줘";
+    { App a; a.m.item = two; a.m.before = [&](const Sent&) { std::lock_guard<std::mutex> lk(a.ctx.mu); a.ctx.job = std::make_shared<frame::Job>(); }; const ChatResult r = a.say(ask); a.m.before = nullptr; CHECK(r.taskJson.empty() && has(r.text, "그사이 다른 말")); a.say("2TB"); CHECK(a.m.sent.size() == 1); }  // 정하는 사이 다른 말이 왔다
+    { App a; a.m.item = two; a.say(ask); forgetEarlier(a.ctx); const ChatResult r = a.press(0); CHECK(has(r.text, "지나간 칸") && a.m.sent.size() == 1); }  // 연결을 바꾼 뒤의 칸
+    { App a; std::string t; std::vector<std::string> u; for (int i = 0; i < 12; ++i) { u.push_back("https://s" + std::to_string(i) + ".example/p"); t += line("가게" + std::to_string(i), N, std::to_string(30000 + i * 100), "0", u.back()); } a.find(t); a.look(u[0], line("가게0", N, "30,000", "0", u[0])); a.say(Q);  // 보인 줄만 열 수 있다
+      int opened = 0; const auto go = [&](const std::string&) { ++opened; }; CHECK(a.last().sections[0].rows.size() == 12 && openSource(a.ctx, u[9], go) && !openSource(a.ctx, u[11], go) && opened == 1); }
+    const std::vector<best::Item> o{{"가나 키보드 K55", "가나", "K55", "", ""}, {"가나 키보드 K55 프로", "가나", "K55 프로", "", ""}}; using best::answers;
+    CHECK(answers("프로 말고", o, "가나 키보드").pick == 0 && answers("프로", o, "가나 키보드").pick == 1 && answers("프로로 해 줘", o, "가나 키보드").pick == 1 && answers("K77 2.4L 유리", o, "가나 키보드").mine);
+    for (const char* s : {"키보드 소리가 너무 시끄러워", "프로 야구 봤어", "그만 찾고 키보드 청소법이나 말해 줘", "키보드 새로 샀어", "K55 예쁘더라", "30분 뒤에 알려 줘", "프로 선수 같네"}) if (answers(s, o, "가나 키보드").mine) { std::printf("답으로 잘못 봄: %s\n", s); ++failures; }
+    for (const char* s : {"점심 어디가 제일 싸?", "노래방 어디가 제일 싸?", "PC방 어디가 제일 싸?", "통신사 어디가 제일 싸?", "이거랑 저거랑 어디가 제일 싸?"}) if (best::asks(s)) { std::printf("상품이 아님: %s\n", s); ++failures; }
+    for (const auto& [s, w] : std::vector<std::pair<const char*, const char*>>{{"여행용 가방 최저가 찾아 줘", "여행용 가방"}, {"세차 수건 최저가 찾아 줘", "세차 수건"}, {"운동복 하의 최저가 찾아 줘", "운동복 하의"}, {"가나 K55 파랑 최저가 찾아 줘", "가나 K55 파랑"}, {"카페라떼 잔 어디가 제일 싸?", "카페라떼 잔"}}) { const auto a = best::asks(s); if (!a || a->item != w) { std::printf("상품을 놓침: %s -> %s\n", s, a ? a->item.c_str() : "(없음)"); ++failures; } }
+}
+
 static void choosing() {  // 맞는 상품이 여럿이면 한 번 묻는다
     const std::string two = "품목: 다라 디스크 D9 | 다라 | D9 | 1TB | -\n품목: 다라 디스크 D9 | 다라 | D9 | 2TB | -", ask = "다라 디스크 D9 최저가 찾아 줘", n = "다라 디스크 D9 2TB";
     const auto fill = [&](App& a) { a.m.item = two; a.find(line("가게A", n, "200,000", "0", A) + line("가게B", "다라 디스크 D9 1TB", "110,000", "0", B)); a.look(A, line("가게A", n, "200,000", "0", A)); a.look(B, line("가게B", "다라 디스크 D9 1TB", "110,000", "0", B)); };
@@ -196,7 +231,7 @@ static void wire() {  // 진짜 공급자의 요청 본문
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); reads(); ranks(); filters(); choosing(); sends(); remarks(); opens(); wire();
+    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }

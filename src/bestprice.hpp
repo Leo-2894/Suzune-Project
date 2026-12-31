@@ -1,6 +1,9 @@
 #pragma once
 // 최저가 찾기(Issue #177 §4): 품목 정하기 → 값 찾기 → 다시 보기 → 답하기. 차례, 호출 수, 시간, 값 비교, 순위, 출처 검사, 결과를 말하는 글은 이 파일의 코드가 하고 모델은 정해진 꼴의 줄만 낸다.
 // 앱은 쇼핑몰의 화면을 받지도 열지도 않는다. 웹에는 상품 이름만 나가고, 인격과 오늘 날짜는 검색하지 않는 답하기에만 간다. 주문, 결제, 로그인은 없다.
+#include <algorithm>
+#include <cstring>
+#include <iterator>
 #include <regex>
 #include <set>
 #include <string>
@@ -36,7 +39,7 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
         what("^(.*?) ?" + target + "(?:가|이|은|는)? ?(?:어디|얼마)(?:야|예요|에요|이야|지|니|냐|일까|인가|인가요|인지 알려" + want + "|인지 찾아" + want + ")?$"),
         front("^최저가(?:로)? (.+?)(?:를|을)? " + verb + "$"), plan("^(.+?) (?:사려는데|사려고 하는데|사고 싶은데|살 건데|살 거야|살까 하는데|사야 하는데|사야 돼서|필요한데|필요해서)(?: .*)?$"), pointing("^(?:이|그|저|아까|방금|요|고|어제|네가|니가)(?:거|것|게|런|)(?: .*|(?:를|은|는|도))?$|^(?:얘|걔|쟤|여기|거기|둘|둘 다)(?: .*)?$");
     static const std::regex notUsed("(?:중고)(?:는|은|도|품은|품)? ?(?:말고|빼고|제외|싫|안 |아니)"), notAbroad("(?:해외|직구|해외 직구)(?:는|은|도)? ?(?:말고|빼고|제외|싫|안 |아니)"), usedWord("(?:^| )중고(?:품)?(?:로|로도|으로|으로도|도|까지|만|로만|으로만)?(?= |$)"), abroadWord("(?:^| )(?:해외 ?직구|직구|해외)(?:까지|도|로|로도|에서도|까지도)?(?: (?:다|포함해서|포함|합쳐서))?(?= |$)"), notWord(" ?(?:중고|해외 ?직구|직구|해외)(?:품)?(?:는|은|도)? ?(?:말고|빼고|제외하고|제외)"), brandNew("(?:^| )(?:새것|새거|새 ?제품|새 ?상품|신품)(?:으로|만|으로만|로)?(?= |$)");
-    static const std::regex service("주유소|항공|비행기|호텔|숙소|펜션|모텔|리조트|렌터카|렌트카|요금제|보험|대출|환전|식당|맛집|미용실|병원|의원|치과|학원|월세|전세|택시|수수료|주차장|여행|입장권|티켓|배달비|택배비|이사|알바|카페|술집|헬스장|필라테스|세차|수리비|마트가|편의점이");
+    static const std::regex service("(?:주유소|항공권|항공편|항공|비행기|비행기표|호텔|숙소|펜션|모텔|리조트|렌터카|렌트카|요금제|보험|대출|환전|식당|맛집|미용실|병원|의원|치과|학원|월세|전세|택시|수수료|주차장|주차|여행|입장권|티켓|배달비|택배비|이사|알바|카페|술집|헬스장|필라테스|세차|수리비|마트|편의점|점심|저녁|아침|회식|배달|학식|노래방|pc방|피시방|스키장|통신사|등록금|주식|코인|수업|강의|예식장|사우나|찜질방)(?:가|이|은|는)?$");  // 끝의 낱말로만 본다. "여행용 캐리어"는 상품이다
     std::smatch m;
     if (!std::regex_match(s, m, front) && !std::regex_match(s, m, find) && !std::regex_match(s, m, where) && !std::regex_match(s, m, what)) return std::nullopt;
     Ask a; std::string item = m[1].str(); const bool noUsed = std::regex_search(item, notUsed), noAbroad = std::regex_search(item, notAbroad);
@@ -49,14 +52,17 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
     for (size_t sp; (sp = item.find(' ')) != std::string::npos && filler.count(item.substr(0, sp));) item = dot::trim(item.substr(sp + 1));
     if (filler.count(item)) item.clear();
     item = places::cutEnds(item, {" 좀", ",", " 거", " 걸", " 것"});
-    for (const char* j : {"의", "는", "를", "은", "을", "이", "가"}) if (places::ends(item, j) && item.size() > 6) {  // "K380은", "화장지를". 받침이 맞지 않으면 이름의 일부로 둔다("노을")
+    for (const char* j : {"의", "는", "를", "은", "을", "이", "가"}) if (places::ends(item, j) && item.size() > 6 && !(std::string(j) == "의" && (places::ends(item, "상의") || places::ends(item, "하의") || places::ends(item, "내의") || places::ends(item, "우의")))) {  // "K380은", "화장지를". 받침이 맞지 않으면 이름의 일부로 둔다("노을")
         const std::string stem = item.substr(0, item.size() - 3), k = j; const bool closed = say::finalSound(stem) != 0;
         if (k == "의" || closed == (k == "은" || k == "을" || k == "이")) { if (k != "이" && k != "가") item = dot::trim(stem); else if (std::regex_match(s, where)) item = dot::trim(stem); }
         break;
     }
-    if (item.size() < 4 || item.size() > pc::kMaxWordsBytes || std::regex_match(item, pointing) || std::regex_search(item, service)) return std::nullopt;
-    for (const char* t : {"에서", "중", "중에", "중에서", "가운데", "근처", "동네", "하고", "랑", "보다", "왜", "말고", "이나"}) if (item == t || places::ends(item, std::string(" ") + t) || (std::string(t) != "중" && std::string(t) != "왜" && places::ends(item, t))) return std::nullopt;
+    if (item.size() < 4 || item.size() > pc::kMaxWordsBytes || std::regex_match(item, pointing) || std::regex_search(pc::lowerAscii(item), service)) return std::nullopt;
+    if (!places::ends(item, "파랑") && !places::ends(item, "노랑")) for (const char* t : {"에서", "중", "중에", "중에서", "가운데", "근처", "동네", "하고", "랑", "보다", "왜", "말고", "이나"}) if (item == t || places::ends(item, std::string(" ") + t) || (std::string(t) != "중" && std::string(t) != "왜" && places::ends(item, t))) return std::nullopt;
     if (places::hasAny(item, {"근처", "동네", "우리 집", "중에"})) return std::nullopt;
+    static const std::regex mine("^(?:내가|제가|우리가|네가|니가|나|너) (?:.* )?(?:산|샀던|사 둔|쓰는|쓰던|가진|본|봤던|말한|찾던|보낸|받은)(?: .*)?$|^(?:내|제|우리|저희|네) (?:집 )?(?:거|것|게)$|(?:^| )(?:어제|아까|지난번에|저번에|전에) (?:.* )?(?:산|샀던|본|봤던|말한|보낸|받은)(?: .*)?$"),  // 무엇인지 앱도 모델도 알 수 없고, 웹에 보낼 말도 아니다
+        notGoods("(?:값|물가|요금|시세|환율)$|^(?:기름|휘발유|경유|서울|부산|대구|인천|광주|대전|울산|세종|제주|제주도|한국|일본|미국|중국)$");
+    if (std::regex_match(item, mine) || std::regex_search(item, notGoods)) return std::nullopt;
     if (const auto c = places::siteIn(item)) if (const auto site = places::siteNamed(c->alias); c->at || (site && places::rowOf(*site, places::kCheap)) || dot::trim(item.substr(0, c->from) + item.substr((std::min)(c->to, item.size()))).empty()) return std::nullopt;  // "네이버 쇼핑에서 …"은 그 화면을 여는 길이다
     a.item = item;
     return a;
@@ -141,18 +147,18 @@ inline std::optional<long long> won(std::string s) {  // "12,340원", "₩12,340
     return std::stoll(n);
 }
 inline std::string money(long long n) { std::string s = std::to_string(n); for (size_t i = s.size(); i > 3; i -= 3) s.insert(i - 3, ","); return s + "원"; }
-inline std::vector<Row> rowsIn(const std::string& text) {  // 뒤의 여섯 칸은 자리가 정해져 있고, 상품 이름에는 |가 들 수 있다
+inline std::vector<Row> rowsIn(const std::string& text, bool again = false) {  // 뒤의 여섯 칸은 자리가 정해져 있고, 상품 이름에는 |가 들 수 있다
     std::vector<Row> v;
     for (const std::string& l : deep::lines(text)) {
         const auto x = deep::after(l, "값"); if (!x || v.size() >= kMaxLines) continue;
         const std::vector<std::string> c = cells(*x), u = deep::urlsIn(c.back()); if (c.size() < 8 || u.empty()) continue;
         const size_t n = c.size(); Row r; std::string name; for (size_t i = 1; i + 6 < n; ++i) name += (i > 1 ? " " : "") + c[i];
-        const std::optional<long long> price = won(c[n - 6]); if (!price || *price < 10) continue;
-        r.seller = cell(c[0], kMaxSeller); r.name = cell(name, kMaxName); r.price = *price; r.ship = won(c[n - 5]);
+        const std::optional<long long> price = won(c[n - 6]); const bool priced = price && *price >= 10; if (!priced && !again) continue;
+        r.seller = cell(c[0], kMaxSeller); r.name = cell(name, kMaxName); r.price = priced ? *price : 0; r.ship = won(c[n - 5]);
         const std::string state = pc::squash(c[n - 4]); for (const char* k : {"새것", "중고", "리퍼", "전시", "렌털", "부품", "품절"}) if (state.find(k) != std::string::npos) { r.state = k; break; }
         if (r.state.empty()) r.state = "모름";
         r.area = pc::squash(c[n - 3]).find("해외") != std::string::npos ? "해외" : "국내"; const std::string same = pc::squash(c[n - 2]); r.same = same == "맞음" || same == "다름" ? same : "모름"; r.url = u[0];
-        v.push_back(r);
+        if (priced || r.state == "품절" || r.same == "다름") v.push_back(r);  // 다시 보니 팔리지 않거나 다른 것이면 값이 없어도 안다
     }
     return v;
 }
@@ -160,52 +166,123 @@ inline std::vector<Row> rowsIn(const std::string& text) {  // 뒤의 여섯 칸�
 // ---- 같은 품목인가 ----
 // 모델의 말만 믿지 않고 이름의 글자로 한 번 더 본다. Same: 어긋난 것이 없고 모델 번호나 용량이 보인다, Missing: 이름에 적혀 있지 않다, Clash: 다른 갈래로 보인다, Other: 용량이나 수량이 다르거나 상품이 아니다
 enum class Fit { Same, Missing, Clash, Other };
-struct Sizes { std::set<long long> gb, ml, g, inch, count; };
-inline Sizes sizesIn(const std::string& text) {
+struct Sizes { std::set<long long> gb, ml, g, inch; std::vector<long long> counts; long long said = 0; std::set<size_t> at; };  // said: "총 24개"의 24. at: 크기나 수량으로 읽은 숫자의 자리
+// 견주기 전에 고르는 꼴: 작은 글자로, 이름 끝에 붙은 +는 "플러스"로("S24+"). "본체+케이스"와 "1+1"의 +는 그대로 둔다
+inline std::string plain(const std::string& text) {
+    const std::string low = pc::lowerAscii(text); std::string o;
+    for (size_t i = 0; i < low.size(); ++i) if (low[i] == '+' && i && std::isalnum(static_cast<unsigned char>(low[i - 1])) && (i + 1 == low.size() || std::strchr(" )],/", low[i + 1]))) o += " 플러스"; else o += low[i];
+    return o;
+}
+inline Sizes sizesIn(const std::string& low) {
     static const std::vector<const char*> kAfterUnit = {"입", "들이", "세트", "묶음", "짜리", "박스", "×", "이", "로", "씩"};
-    static const std::regex unit("([0-9]+(?:\\.[0-9]+)?) ?(tb|gb|테라|기가|ml|미리|리터|l|kg|g|그램|인치|inch|개입|입|개|팩|캔|병|롤|매|포|정|켤레|봉|세트)"); Sizes s; const std::string low = pc::lowerAscii(text); std::smatch m;
+    static const std::regex unit("([0-9]+(?:\\.[0-9]+)?) ?(tb|gb|테라|기가|ml|미리|리터|l|kg|g|그램|인치|inch|개입|입|개|팩|캔|병|롤|매|포기|포|정|켤레|봉|세트|박스|인분|자루|구|알|장|통|족|벌|갑|곽)"); Sizes s; std::smatch m; std::set<std::pair<long long, std::string>> once;
     for (std::string::const_iterator at = low.begin(); std::regex_search(at, low.end(), m, unit); at = m.suffix().first) {
         const std::string u = m[2], rest(m.suffix().first, m.suffix().first + (std::min)(m.suffix().second - m.suffix().first, std::ptrdiff_t(12))); const unsigned char next = rest.empty() ? ' ' : static_cast<unsigned char>(rest[0]);
         if (static_cast<unsigned char>(u[0]) < 0x80 ? std::isalpha(next) && !(next == 'x' && (rest.size() < 2 || !std::isalpha(static_cast<unsigned char>(rest[1])))) : next >= 0x80 && u != "기가" && u != "테라" && u != "리터" && u != "인치" && !std::any_of(kAfterUnit.begin(), kAfterUnit.end(), [&](const char* w) { return rest.rfind(w, 0) == 0; })) continue;  // "5gen"의 g, "9 정품"의 정, "12개월"의 개
         const long long k = static_cast<long long>(std::stod(m[1].str().substr(0, 9)) * 1000 + 0.5);
+        if (((u == "l" || u == "g") && next >= '0' && next <= '9') || (u == "g" && k <= 6000 && k % 1000 == 0) || (u == "그램" && (m[1].second != m[2].first || (k >= 2000000 && k < 2100000)))) continue;  // "K7 L7"의 l, "5G" 통신, "2025 그램"은 무게가 아니다
+        s.at.insert(static_cast<size_t>(m[1].first - low.begin()));
         if (u == "tb" || u == "테라") s.gb.insert(k * 1000); else if (u == "gb" || u == "기가") s.gb.insert(k == 1024000 ? 1000000 : k == 2048000 ? 2000000 : k);
         else if (u == "ml" || u == "미리") s.ml.insert(k); else if (u == "l" || u == "리터") s.ml.insert(k * 1000);
-        else if (u == "g" || u == "그램") s.g.insert(k); else if (u == "kg") s.g.insert(k * 1000); else if (u == "인치" || u == "inch") s.inch.insert(k); else s.count.insert(k / 1000);
+        else if (u == "g" || u == "그램") s.g.insert(k); else if (u == "kg") s.g.insert(k * 1000); else if (u == "인치" || u == "inch") s.inch.insert(k);
+        else { size_t b = static_cast<size_t>(m[1].first - low.begin()); while (b && low[b - 1] == ' ') --b; if (b >= 3 && low.compare(b - 3, 3, "총") == 0) s.said = k / 1000; else if (once.insert({k, u == "입" || u == "개입" ? "개" : u}).second) s.counts.push_back(k / 1000); }  // "3입 … (3개)"는 같은 말을 되풀이한 것이다
     }
-    static const std::regex times("(?:x|×|\\*) ?([0-9]{1,4})(?![0-9.]|gb|tb|ml|g)"); for (std::string::const_iterator at = low.begin(); std::regex_search(at, low.end(), m, times); at = m.suffix().first) s.count.insert(std::stoll(m[1].str()));
+    static const std::regex times("(?:x|×|\\*) ?([0-9]{1,4})(?![0-9.]|gb|tb|ml|g)");
+    for (std::string::const_iterator at = low.begin(); std::regex_search(at, low.end(), m, times); at = m.suffix().first) if (s.at.insert(static_cast<size_t>(m[1].first - low.begin())).second) s.counts.push_back(std::stoll(m[1].str()));
     return s;
 }
-inline Fit fits(const Item& item, const std::string& name) {
-    const std::string mine = item.name + " " + item.model + " " + item.size, low = pc::lowerAscii(name), own = pc::lowerAscii(mine); bool missing = false;
-    for (const char* w : {"케이스", "커버", "필름", "부품", "렌털", "렌탈", "대여", "빈 상자", "빈상자", "공박스", "빈박스", "빈 박스", "스킨", "거치대", "스티커", "리퍼", "호환", "교체용", "보호필름", "스트랩", "파우치"}) if (const size_t p = low.find(w); p != std::string::npos && own.find(w) == std::string::npos) {
-        const size_t plus = low.rfind('+', p); if (!(plus != std::string::npos && plus && p - plus < 40) && !places::hasAny(low, {"포함", "증정", "사은품"})) return Fit::Other;
-        missing = true;  // "본체 + 케이스"는 끼워 파는 것이다. 페이지에서 맞다고 해야 넣는다
+// 모두 몇 개인가. "10매 10팩"처럼 되풀이한 말인지 곱해야 하는지 모르면 둘 다 넣는다. 수량이 없으면 비어 있다
+inline std::set<long long> wholes(const std::vector<long long>& counts, long long said) {
+    if (said) return {said}; if (counts.empty()) return {};
+    long long all = 1, most = 1; for (long long n : counts) { all = (std::min)(all * (std::max)(n, 1LL), 1000000000LL); most = (std::max)(most, n); }
+    std::set<long long> seen; bool twice = false; for (long long n : counts) twice = (n > 1 && !seen.insert(n).second) || twice;
+    if (counts.size() > 2 && all == most * most) return {most};  // "12캔 2개 (24캔)"
+    return twice ? std::set<long long>{most, all} : std::set<long long>{all};
+}
+// 이름에 든 수: "아이폰 16e"는 {아이폰, 16, e}. 크기와 수량, 긴 상품 번호는 넣지 않는다
+struct Num { std::string before, num, tail; };
+inline std::vector<Num> numsIn(const std::string& low, const std::set<size_t>& skip) {
+    std::vector<Num> v; const auto digit = [&](size_t i) { return i < low.size() && low[i] >= '0' && low[i] <= '9'; }; const auto letter = [&](size_t i) { return i < low.size() && std::isalpha(static_cast<unsigned char>(low[i])); };
+    for (size_t i = 0; i < low.size(); ++i) if (digit(i) && !(i && digit(i - 1))) {
+        size_t e = i; while (digit(e)) ++e; if (e < low.size() && low[e] == '.' && digit(e + 1)) { ++e; while (digit(e)) ++e; }
+        Num n; n.num = low.substr(i, e - i); for (size_t k = e; letter(k); ++k) n.tail += low[k];
+        size_t b = i; while (b && (static_cast<unsigned char>(low[b - 1]) >= 0x80 || letter(b - 1) || low[b - 1] == '-')) --b;
+        if (b == i && b && low[b - 1] == ' ') { size_t t = b - 1; b = t; while (b && static_cast<unsigned char>(low[b - 1]) >= 0x80) --b; if (b == t) while (b && letter(b - 1)) --b; n.before = places::norm(low.substr(b, t - b)); } else n.before = places::norm(low.substr(b, i - b));
+        if (!skip.count(i) && n.num.size() < 6 && !(n.tail == "g" && n.num.size() == 1)) v.push_back(n);
+        i = e - 1;
     }
-    const Sizes a = sizesIn(mine), b = sizesIn(name);
+    return v;
+}
+// 이름에 그 모델 번호가 있는가. 0 없음, 1 뒤에 글자가 더 붙음("K55S"), 2 그대로. 빈칸과 줄표는 있어도 된다
+inline int holdsCode(const std::string& low, const std::string& code) {
+    const auto kind = [](unsigned char c) { return c >= '0' && c <= '9' ? 1 : c < 0x80 && std::isalpha(c) ? 2 : 0; }; int best = 0;
+    for (size_t i = 0; i < low.size() && !code.empty(); ++i) {
+        if (low[i] != code[0] || (i && kind(low[i - 1]) && kind(low[i - 1]) == kind(code[0]))) continue;
+        size_t a = i, b = 0; while (a < low.size() && b < code.size()) { if (low[a] == code[b]) { ++a; ++b; } else if (b && std::strchr(" -_/.", low[a])) ++a; else break; }
+        if (b < code.size()) continue; const int next = a < low.size() ? kind(low[a]) : 0;
+        if (!next) return 2; if (next != kind(code.back())) best = 1;
+    }
+    return best;
+}
+// 이름만 보고 같은 품목인지 가른다. 분명히 다르면 Other, 갈래(프로, 플러스)가 다르면 Clash, 적혀 있지 않아 모르면 Missing
+inline Fit fits(const Item& item, const std::string& name, bool used = false) {
+    const std::string own = plain(item.name + " " + item.model), low = plain(name), all = own + " " + plain(item.size); bool missing = false, clash = false;
+    const auto edge = [&](size_t i) { return i >= low.size() || static_cast<unsigned char>(low[i]) < 0x80; };
+    struct Bad { const char* word; bool left, right; };  // left, right: 그쪽에 다른 한글이 붙으면 다른 말이다("슬리퍼", "스킨케어")
+    for (const Bad& w : {Bad{"케이스", false, true}, {"커버", false, true}, {"필름", false, true}, {"거치대", false, true}, {"스티커", false, true}, {"스트랩", false, true}, {"파우치", false, true}, {"스킨", true, true}, {"리퍼", true, false}, {"부품", false, false}, {"렌털", false, false}, {"렌탈", false, false}, {"대여", false, false}, {"빈 상자", false, false}, {"빈상자", false, false}, {"공박스", false, false}, {"빈박스", false, false}, {"빈 박스", false, false}}) {
+        if ((used && std::string(w.word) == "리퍼") || all.find(w.word) != std::string::npos) continue;
+        for (size_t p = low.find(w.word), n = std::char_traits<char>::length(w.word); p != std::string::npos; p = low.find(w.word, p + n)) {
+            if ((w.left && p && !edge(p - 1)) || (w.right && !edge(p + n))) continue;
+            const size_t plus = low.rfind('+', p); if (!(plus != std::string::npos && plus && p - plus < 40) && !places::hasAny(low, {"포함", "증정", "사은품"})) return Fit::Other;
+            missing = true;  // "본체 + 케이스"는 끼워 파는 것이다. 페이지에서 맞다고 해야 넣는다
+        }
+    }
+    if (low.find("호환") != std::string::npos && all.find("호환") == std::string::npos) missing = true;  // 다른 회사의 호환품일 수도, "맥 호환"일 수도 있다
+    static const std::regex deal("[1-9] ?\\+ ?[1-9]"); if (std::regex_search(low, deal) && !std::regex_search(all, deal)) missing = true;
+
+    const Sizes a = sizesIn(own), more = sizesIn(plain(item.size)), b = sizesIn(low); const std::set<long long> mb = wholes(b.counts, b.said); bool byWeight = false;
+    std::vector<long long> mine = a.counts, left = a.counts; std::vector<long long> extra; for (long long n : more.counts) { const auto f = std::find(left.begin(), left.end(), n); if (f != left.end()) left.erase(f); else extra.push_back(n); } mine.insert(mine.end(), extra.begin(), extra.end());  // 이름과 수량 칸에 같은 수를 두 번 적는다
     for (const auto part : {&Sizes::gb, &Sizes::ml, &Sizes::g, &Sizes::inch}) {
-        const std::set<long long>&x = a.*part, &y = b.*part; if (x.empty()) continue; if (y.empty()) { missing = true; continue; }
-        if (std::none_of(x.begin(), x.end(), [&](long long n) { return y.count(n) > 0; })) return Fit::Other;
-        if (y.size() > x.size() + 1) missing = true;  // "1TB/2TB/4TB 고르기"는 어느 것의 값인지 모른다
+        std::set<long long> x = a.*part; x.insert((more.*part).begin(), (more.*part).end()); const std::set<long long>& y = b.*part; if (x.empty()) continue; if (y.empty()) { missing = true; continue; }
+        const bool whole = std::includes(y.begin(), y.end(), x.begin(), x.end()); std::vector<long long> other; std::set_difference(y.begin(), y.end(), x.begin(), x.end(), std::back_inserter(other));
+        if (!whole) {
+            if (other.empty()) { missing = true; continue; }
+            const bool sum = (part == &Sizes::ml || part == &Sizes::g) && mine.empty() && x.size() == 1 && mb.size() == 1 && y.size() == 1 && *y.begin() * *mb.begin() == *x.begin();  // "1kg"과 "500g 2개"
+            if (!sum) return Fit::Other;
+            missing = byWeight = true; continue;
+        }
+        for (long long n : other) if (!(part == &Sizes::gb && n < 64000 && *x.rbegin() >= 64000) && !(mb.size() == 1 && n == *x.begin() * *mb.begin())) missing = true;  // 메모리와 "총 10L"이 아니면 "1TB/2TB 고르기"일 수 있다
     }
-    const auto whole = [](const std::set<long long>& v) { std::set<long long> o = v; for (long long x : v) for (long long y : v) if (x < 10000 && y < 10000) o.insert(x * y); return o; };  // "5개입 8봉"은 40개다
-    const std::set<long long> x = whole(a.count), y = whole(b.count);
-    if (!a.count.empty()) {
-        const long long most = *a.count.rbegin();
-        if (b.count.empty()) missing = missing || most > 1; else if (std::none_of(x.begin(), x.end(), [&](long long n) { return n >= most && y.count(n) > 0; })) return Fit::Other;
-    } else if (!b.count.empty() && *b.count.rbegin() > 1) missing = true;  // 묶음일 수 있다
-    bool clash = false;
-    static const std::vector<std::vector<const char*>> kinds = {{"프로", "pro"}, {"플러스", "plus"}, {"맥스", "max"}, {"울트라", "ultra"}, {"미니", "mini"}, {"에어", "air"}, {"라이트", "lite"}, {"slim", "슬림"}, {"se"}, {"fe"}, {"oled"}};
-    const auto holds = [](const std::string& s, const std::vector<const char*>& names) {
-        for (const std::string w : names) for (size_t p = s.find(w); p != std::string::npos; p = s.find(w, p + 1)) {  // 낱말로 있을 때만: "프로모션", "seagate"는 아니다
-            const unsigned char before = p ? static_cast<unsigned char>(s[p - 1]) : ' ', after = p + w.size() < s.size() ? static_cast<unsigned char>(s[p + w.size()]) : ' ';
-            const bool latin = static_cast<unsigned char>(w[0]) < 0x80; if (latin ? !std::isalpha(before) && !std::isalpha(after) : before < 0x80 && after < 0x80) return true;
+    if (const std::set<long long> ma = wholes(mine, a.said ? a.said : more.said); !byWeight) {
+        if (ma.empty()) missing = missing || (!mb.empty() && *mb.rbegin() > 1);  // 묶음일 수 있다
+        else if (mb.empty()) missing = missing || *ma.rbegin() > 1;
+        else if (std::none_of(ma.begin(), ma.end(), [&](long long n) { return mb.count(n) > 0; })) return Fit::Other;
+        else if (ma.size() > 1 || mb.size() > 1) missing = missing || ma != mb;
+    }
+    // 세대와 모델의 수: "아이폰 16"과 "아이폰 15", "K55"와 "K56"
+    const std::vector<Num> x = numsIn(own, a.at), y = numsIn(low, b.at);
+    for (const Num& n : x) {
+        bool here = false, tail = false, other = false;
+        for (const Num& k : y) {
+            if (k.num == n.num) { here = true; tail = tail || k.tail == n.tail || k.tail.size() > 1 || n.tail.size() > 1; continue; }
+            const bool latin = !n.before.empty() && static_cast<unsigned char>(n.before.back()) < 0x80;
+            if (!n.before.empty() && !k.before.empty() && (latin ? k.before == n.before : places::ends(k.before, n.before) || places::ends(n.before, k.before)) && std::none_of(x.begin(), x.end(), [&](const Num& o) { return o.num == k.num; })) other = true;
+        }
+        if (!here && other) return Fit::Other;
+        if (here && !tail) clash = true;  // "16"과 "16e"
+        if (!here || other) missing = true;
+    }
+    static const std::vector<std::vector<const char*>> kinds = {{"프로", "pro"}, {"플러스", "plus"}, {"맥스", "max"}, {"울트라", "ultra"}, {"미니", "mini"}, {"에어", "air"}, {"라이트", "lite"}, {"slim", "슬림"}, {"se"}, {"fe"}, {"oled", "올레드"}};
+    const auto holds = [](const std::string& t, const std::vector<const char*>& names) {
+        for (const std::string w : names) for (size_t p = t.find(w); p != std::string::npos; p = t.find(w, p + 1)) {  // "에어팟프로"는 맞고 "프로모션", "seagate"는 아니다
+            const unsigned char before = p ? static_cast<unsigned char>(t[p - 1]) : ' ', after = p + w.size() < t.size() ? static_cast<unsigned char>(t[p + w.size()]) : ' ';
+            const bool latin = static_cast<unsigned char>(w[0]) < 0x80; if (latin ? !std::isalpha(before) && !std::isalpha(after) : after < 0x80) return true;
         }
         return false;
     };
     for (const auto& k : kinds) if (holds(own, k) != holds(low, k)) clash = true;
     if (clash) return Fit::Clash;
-    static const std::regex codes("[a-z0-9]+(?:-[a-z0-9]+)*"); const std::string flat = places::norm(low);
-    if (const std::string code = places::norm(pc::lowerAscii(item.model)); !code.empty() && flat.find(code) == std::string::npos) missing = true;
+    if (const std::string code = places::norm(pc::lowerAscii(item.model)); !code.empty() && holdsCode(low, code) < 2) missing = true;
     return missing ? Fit::Missing : Fit::Same;
 }
 
@@ -286,6 +363,10 @@ inline std::string sayResult(const Report& r) {
 // ---- 차례 ----
 // 묻고 이어 가도 이어지는 것. 묻는 동안의 시간은 넣지 않는다
 struct Trip { Ask ask; Item item; std::string typed; bool asked = false; int calls = 0; long long ms = 0; };
+inline std::string calm(const std::string& text) {  // 빈칸이 길게 이어진 글에서 정규식이 터지지 않게 줄이고, 지나치게 긴 줄은 자른다
+    std::string o; size_t line = 0; for (char c : text.substr(0, 60000)) { if (c == '\t' || c == '\r') c = ' '; if (c == '\n') line = 0; else if ((c == ' ' && (o.empty() || o.back() == ' ')) || line > 2000) continue; else ++line; o += c; }
+    return o;
+}
 struct Kind { const char* name; const char* where; std::vector<std::string> sites; };
 inline const std::vector<Kind>& kinds() {  // 앞의 둘은 검색을 그 사이트들로 좁힌다. 공식은 상품마다 달라 말로만 적는다
     static const std::vector<Kind> v = {{"비교", "여러 판매처의 값을 비교해 주는 곳", {"danawa.com", "enuri.com", "shopping.naver.com"}},
@@ -298,7 +379,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
     job.more(kTotalMs - trip.ms); job.allow(had + kMaxCalls);
     const auto wait = [&](const std::function<ChatResult()>& fn, long long until) -> ChatResult {  // 빈 글과 거짓: 멈췄거나 시간이 다 됐다
         if (job.calls() - had >= kMaxCalls) return {false, frame::kCallLimit};
-        try { const auto got = job.call(fn, (std::min)(from + until, job.nowMs() + kRequestMs)); return got ? *got : ChatResult{false, ""}; } catch (const std::exception&) { return {false, "찾는 중 오류가 났어."}; }
+        try { const auto got = job.call(fn, (std::min)(from + until, job.nowMs() + kRequestMs)); if (!got) return {false, ""}; ChatResult x = *got; x.text = calm(x.text); return x; } catch (const std::exception&) { return {false, "찾는 중 오류가 났어."}; }
     };
     const auto web = [&](const char* note, const std::string& input, const std::vector<std::string>& sites, long long until) { return wait([&provider, note, input, sites] { return provider.shop(note, input, sites); }, until); };
     const auto finish = [&](bool ok, const std::string& text) { r.ok = ok; r.stopped = job.stopped(); trip.calls = r.calls = job.calls() - had; trip.ms = job.nowMs() - from; if (!text.empty()) r.text = text; return r; };
@@ -328,7 +409,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
         if (x.area == "해외" && (!trip.ask.abroad || x.state != "새것")) return "해외에서 파는 것";
         if (x.same == "다름") return "다른 품목";
         if (x.seller.empty()) x.seller = deep::siteOf(x.url);
-        const Fit f = fits(trip.item, x.name); if (f == Fit::Other) return "이름의 용량이나 수량이 다르거나 부속품";
+        const Fit f = fits(trip.item, x.name, trip.ask.used); if (f == Fit::Other) return "이름의 용량이나 수량이 다르거나 부속품";
         if (f == Fit::Clash || (f == Fit::Missing && !opened)) x.same = "모름";  // 페이지를 열어 맞다고 했으면 이름에 적히지 않은 것은 믿는다
         return {};
     };
@@ -376,7 +457,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
             const auto same = [&](const std::string& u) { return deep::sameUrl(u) == deep::sameUrl(was.url); };
             if (std::none_of(a[k].opened.begin(), a[k].opened.end(), same)) continue;  // 그 페이지를 열지 않은 답은 확인이 아니다
             std::optional<Row> now; std::string why; Row off;
-            for (Row& x : rowsIn(a[k].text)) if (same(x.url)) {
+            for (Row& x : rowsIn(a[k].text, true)) if (same(x.url)) {
                 if (x.state == "모름") { x.state = was.state; x.area = was.area; }  // 페이지에 새것이라고 적혀 있지 않은 곳이 많다. 찾을 때 본 것을 둔다
                 x.url = was.url; x.kind = was.kind; x.seen = at[k]; x.checked = true;
                 if (const std::string no = judge(x, true); !no.empty()) { if (why.empty()) { why = no; off = x; } continue; }
@@ -410,19 +491,29 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
 
 // ---- 고르기 칸 대신 적은 말 ----
 struct Typed { bool mine = false; int pick = -1; };  // pick: 보기 가운데 하나로 정해졌다
-inline Typed answers(const std::string& text, const std::vector<Item>& options, const std::string& item) {
-    std::string s = places::cutEnds(text, {".", "!", "~", " 줘", " 해줘", " 찾아줘", " 찾아", " 해", "(으)로", "걸로", "거로", " 거", " 것", "이요", "요"}); if (s.empty() || text.size() > 160 || text.find('\n') != std::string::npos || text.find('?') != std::string::npos) return {};
+inline Typed answers(const std::string& text, const std::vector<Item>& options, const std::string& item) {  // 모르는 낱말이 섞이면 답이 아니라 평소의 말로 본다
+    std::string s = places::cutEnds(text, {".", "!", "~", " 줘", " 해줘", " 찾아줘", " 찾아", " 해", "걸로", "거로", " 거", " 것", "이요", "요"}); if (s.empty() || text.size() > 160 || text.find('\n') != std::string::npos || text.find('?') != std::string::npos) return {};
     static const std::vector<std::vector<const char*>> nth = {{"첫번째", "1번", "1번째"}, {"두번째", "2번", "2번째"}, {"세번째", "3번", "3번째"}, {"네번째", "4번", "4번째"}, {"다섯번째", "5번", "5번째"}};
     const std::string flat = pc::squash(s); for (size_t i = 0; i < nth.size() && i < options.size(); ++i) for (const std::string w : nth[i]) if (flat == w || flat == w + "으로" || flat == w + "로") return {true, static_cast<int>(i)};
-    static const std::set<std::string> plain = {"그냥", "좀", "거", "것", "걸로", "새것", "제품", "모델", "용량", "이거", "그거", "아니", "말고", "찾아"};
-    std::vector<std::string> words; for (std::string w : bundles::words(s)) { for (const char* j : {"으로", "로", "이야", "야", "은", "는", "을", "를"}) if (places::ends(w, j) && w.size() > std::char_traits<char>::length(j) + 1) { w.resize(w.size() - std::char_traits<char>::length(j)); break; } if (!plain.count(w)) words.push_back(places::norm(w)); }
-    if (words.empty() || words.size() > 10) return {};
+    static const std::set<std::string> filler = {"그냥", "좀", "거", "것", "걸로", "새것", "제품", "모델", "용량", "이거", "그거"}, no = {"말고", "빼고", "아니고", "제외하고"};
+    std::vector<std::string> words, out;  // out: "프로 말고"의 프로
+    for (std::string w : bundles::words(s)) {
+        if (no.count(w)) { if (words.empty()) return {}; out.insert(out.end(), words.begin(), words.end()); words.clear(); continue; }
+        for (const char* j : {"으로", "로", "이야", "야", "은", "는", "을", "를"}) if (places::ends(w, j) && w != "프로" && w.size() > std::char_traits<char>::length(j) + 1) { w.resize(w.size() - std::char_traits<char>::length(j)); break; }
+        if (!filler.count(w)) words.push_back(places::norm(w));
+    }
+    if ((words.empty() && out.empty()) || words.size() + out.size() > 10) return {};
     std::string all = places::norm(item); for (const Item& o : options) all += "\n" + places::norm(o.label());
-    static const std::regex code("[a-z]+[0-9][a-z0-9]*|[0-9]+(?:\\.[0-9]+)?(?:gb|tb|ml|l|kg|g)"); bool known = false;
-    for (const std::string& w : words) known = known || (w.size() > 1 && all.find(w) != std::string::npos) || std::regex_match(w, code);
-    if (!known) return {};
+    static const std::regex code("[a-z]+[0-9][a-z0-9]*|[0-9]+(?:[0-9]*)(?:gb|tb|ml|l|kg|g|기가|테라|리터|인치|개|입|롤|캔|병|팩|매|세대)|[0-9]{1,4}");
+    static const std::set<std::string> kind = {"프로", "플러스", "맥스", "울트라", "미니", "에어", "라이트", "슬림", "일반", "기본", "화이트", "블랙", "그레이", "실버", "블루", "레드", "핑크", "골드", "흰색", "검정", "검은색", "pro", "max", "plus", "ultra", "mini", "air", "lite"};
+    size_t strange = 0; bool number = false;
+    for (const auto* v : {&words, &out}) for (const std::string& w : *v) { const bool c = std::regex_match(w, code); number = number || (c && w.find_first_not_of("0123456789") != std::string::npos); if (!c && !kind.count(w) && !(w.size() > 1 && all.find(w) != std::string::npos)) ++strange; }
+    if (strange) {  // 번호나 용량을 적은 짧은 말에 낱말 하나를 더 붙인 것까지만("KT-10 1.7리터 유리")
+        if (strange > 1 || !number) return {};
+        for (const char* v : {"어", "아", "해", "다", "네", "지", "까", "줘", "야", "음", "커", "워", "려", "와", "봐", "라", "자"}) if (places::ends(flat, v)) return {};
+    }
     for (const char* v : {"켜", "꺼", "열어", "닫아", "틀어", "알려", "고마워", "됐어", "그만", "취소", "아니야", "안 해", "필요 없"}) if (places::ends(flat, pc::squash(v))) return {};
-    int hit = -1, n = 0; for (size_t i = 0; i < options.size(); ++i) { const std::string l = places::norm(options[i].label()); if (std::all_of(words.begin(), words.end(), [&](const std::string& w) { return l.find(w) != std::string::npos; })) { hit = static_cast<int>(i); ++n; } }
+    int hit = -1, n = 0; for (size_t i = 0; i < options.size(); ++i) { const std::string l = places::norm(options[i].label()); const auto in = [&](const std::string& w) { return l.find(w) != std::string::npos; }; if (std::all_of(words.begin(), words.end(), in) && std::none_of(out.begin(), out.end(), in)) { hit = static_cast<int>(i); ++n; } }
     return {true, n == 1 ? hit : -1};
 }
 
