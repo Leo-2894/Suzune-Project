@@ -314,9 +314,25 @@ static void asking() {  // 한마디는 사용자가 이 상품을 어떻게 쓸
     CHECK(shown("결론: 이런 기회 드물다\n거실에 둘 거야?\n[ja]\nリビングに置くの？") == P("", ""));  // 두 줄은 한 문장이 아니다
 }
 
+static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 새것, 반품 재포장, "전색상"
+    int bad = 0; const std::string base = "가나 무선 키보드 K55 ";
+    const auto top = [&](const std::string& tail, const std::string& ask, const std::string& color, const std::string& other, App& a) {  // 가게A가 더 싸다
+        const std::string x = line("가게A", base + tail, "20,000", "0", A), y = line("가게B", base + other, "25,000", "0", B); a.m.item = "품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | " + color; a.find(x + y); a.look(A, x); a.look(B, y); a.say(ask + " 최저가 찾아 줘");
+        const auto& v = a.last().sections; return !v.empty() && v[0].first ? v[0].rows[0].seller : std::string();
+    };
+    for (const char* s : {"무료반품 특가", "무료반품 상품", "무료교환 무료반품 할인", "무상반품 제품", "무료 반품 세일", "교환/반품 상품 안내", "무상 반품 특가"}) { App a; if (top(s, "가나 K55 키보드", "-", "블루투스", a) != "가게A") bad += miss("빠지면 안 되는 새것", s); }
+    for (const char* s : {"반품 특가", "반품 상품", "반품 재포장", "반품재포장 상품", "반품 후 재포장", "무료반품 (반품 상품)"}) { App a; if (top(s, "가나 K55 키보드", "-", "블루투스", a) != "가게B") bad += miss("국내 새것이 아닌 1위", s); }
+    for (const char* s : {"전색상", "모든색상", "다양한색상", "각종색상", "인기색상", "신규색상", "전색상 무료배송"}) for (const char* other : {"블루투스", "초록"}) {
+        App a; top(s, "초록색 가나 K55 키보드", "초록", other, a); const auto& v = a.last().sections; bool seen = false; if (!v.empty()) for (const auto* rows : {&v[0].rows, &v[0].unsure}) for (const auto& r : *rows) seen = seen || r.seller == "가게A"; if (!seen) bad += miss("버리면 안 되는 색상 말", s);
+    }
+    { App a; if (top("페리도트색상", "페리도트색 가나 K55 키보드", "페리도트색", "블루투스", a) != "가게A") bad += miss("말한 색이 든 줄", "페리도트색상"); }
+    { App a; if (top("페리도트색", "초록색 가나 K55 키보드", "초록", "그린", a) != "가게B") bad += miss("다른 색이 1위", "페리도트색"); }
+    CHECK(bad == 0);
+}
+
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); opens(); wire();
+    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }

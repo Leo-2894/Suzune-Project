@@ -182,7 +182,7 @@ inline std::vector<Row> rowsIn(const std::string& text, bool again = false) {  /
 
 // 이름에 적힌 상태. 칸에 "새것", "국내"라고 적혀 있어도 이름이 다르게 말하면 이름을 믿는다. 품목의 이름에도 있는 말("중고책 보관함")은 치지 않는다
 inline bool marked(const std::string& name, const std::string& item, const std::regex& mark) {
-    const auto count = [&](const std::string& t) { static const std::regex plainTalk("미개봉|해외 ?(?:배송|발송|주문|구매) ?(?:도 ?)?(?:가능|ok|문의|지원|됩니다|돼요)"); const std::string low = std::regex_replace(pc::lowerAscii(t), plainTalk, " "); return std::distance(std::sregex_iterator(low.begin(), low.end(), mark), std::sregex_iterator()); };
+    const auto count = [&](const std::string& t) { static const std::regex plainTalk("미개봉|(?:무료|무상|교환) ?[/,]? ?반품|해외 ?(?:배송|발송|주문|구매) ?(?:도 ?)?(?:가능|ok|문의|지원|됩니다|돼요)"); const std::string low = std::regex_replace(pc::lowerAscii(t), plainTalk, " "); return std::distance(std::sregex_iterator(low.begin(), low.end(), mark), std::sregex_iterator()); };
     return count(name) > count(item);
 }
 // "중고 아님", "해외직구 아닌"은 그렇지 않다는 말이라 떼고 본다
@@ -192,7 +192,7 @@ inline std::string denied(const std::string& name) {
 }
 inline bool usedName(const std::string& name, const std::string& item) {
     // 뜻이 갈리는 말(사용감, 사용기간, 반품, 써 봤다는 말)은 쓰던 것이라는 말이 붙을 때만 본다. "부드러운 사용감", "반품 환영"은 새것에도 적는다
-    static const std::regex r("중고(?!등|생|교)|반품(?:으로| ?돼서| ?되어)? ?(?:돌아온|들어온|회수)|세컨(?:드)? ?핸드|second ?-?hand|반품 ?(?:품|상품|제품|건|된|특가|할인|세일)|(?:\\(|\\[) ?반품 ?(?:\\)|\\])|단순 ?개봉|개봉 ?(?:품|상품|제품|한 |된 |했)|(?:박스|상자|포장|비닐|봉인)(?:만|를|을|은)? ?(?:뜯|개봉)|(?:전시|진열) ?(?:품|상품|제품|모델|했|하던|된 |됐|용 ?(?:상품|제품))|사용감 ?(?:이|은)? ?(?:거의 |조금 |약간 |살짝 |많이 )?(?:적|있|없|많)|(?:쓰던|사용하던|사용했던) ?(?:것|거|제품|상품|물건|중고|$|/|\\)|\\])|(?:번|회|달|일|주|간|잠깐|잠시|조금) ?(?:만 |밖에 )?(?:안 ?)?(?:쓴|썼|사용한|사용했)|(?:거의|얼마) ?안 ?(?:쓴|썼)|(?:받아|정리로|정리하며) ?내놓|(?:새 ?(?:것|상품|제품)|신품|민트) ?급|거의 ?새|refurb|renewed|pre-?owned|open ?box|(?:^|[^a-z])used(?:[^a-z]|$)");
+    static const std::regex r("중고(?!등|생|교)|반품(?:으로| ?돼서| ?되어)? ?(?:돌아온|들어온|회수)|세컨(?:드)? ?핸드|second ?-?hand|반품 ?(?:후 ?)?(?:품|상품|제품|건|된|특가|할인|세일|재포장)|(?:\\(|\\[) ?반품 ?(?:\\)|\\])|단순 ?개봉|개봉 ?(?:품|상품|제품|한 |된 |했)|(?:박스|상자|포장|비닐|봉인)(?:만|를|을|은)? ?(?:뜯|개봉)|(?:전시|진열) ?(?:품|상품|제품|모델|했|하던|된 |됐|용 ?(?:상품|제품))|사용감 ?(?:이|은)? ?(?:거의 |조금 |약간 |살짝 |많이 )?(?:적|있|없|많)|(?:쓰던|사용하던|사용했던) ?(?:것|거|제품|상품|물건|중고|$|/|\\)|\\])|(?:번|회|달|일|주|간|잠깐|잠시|조금) ?(?:만 |밖에 )?(?:안 ?)?(?:쓴|썼|사용한|사용했)|(?:거의|얼마) ?안 ?(?:쓴|썼)|(?:받아|정리로|정리하며) ?내놓|(?:새 ?(?:것|상품|제품)|신품|민트) ?급|거의 ?새|refurb|renewed|pre-?owned|open ?box|(?:^|[^a-z])used(?:[^a-z]|$)");
     return marked(name, item, r);
 }
 inline bool abroadName(const std::string& name, const std::string& item) {
@@ -235,7 +235,7 @@ inline Tints tintsIn(const std::string& text, const std::string& item = {}, bool
         z = from + 1; if (!hangul(from)) continue; while (hangul(z)) ++z;
         if (from && low[from - 1] >= '0' && low[from - 1] <= '9') continue;  // "12색"
         std::string w = low.substr(from, z - from); size_t next = z;
-        for (const std::string k : {"으로", "이랑", "은", "이", "을", "의", "도", "만", "상", ""}) if (places::ends(w, "색" + k)) { w.resize(w.size() - k.size()); break; }
+        for (const std::string k : {"으로", "이랑", "은", "이", "을", "의", "도", "만", "상", ""}) if (places::ends(w, "색" + k)) { if (!shop || k != "상") w.resize(w.size() - k.size()); break; }  // 가게의 "전색상", "인기색상"은 색의 이름이 아니다
         if (!places::ends(w, "색") || w.size() < 6 || std::regex_search(w, other) || std::any_of(all.begin(), all.end(), [&](const Tint& x) { return w.find(x.word) != std::string::npos; })) continue;
         while (next < low.size() && low[next] == ' ') ++next; const bool off = at(next, "말고") || at(next, "빼고") || at(next, "제외") || at(next, "아닌") || at(next, "아니고");
         (off ? t.less : t.more).insert(w.substr(0, w.size() - 3)); if (!off && t.word.empty()) t.word = text.substr(from, w.size());
