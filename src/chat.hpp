@@ -78,6 +78,7 @@ struct LiveSink {
     std::function<void(const std::string& text, const std::string& scene, const std::string& emotion, bool voiced)> show;  // 화면에 이을 글. voiced: 일본어도 이어서 온다
 };
 
+enum class DeepStep { Plain, Web, Persona };  // 딥 서치의 요청 하나(#177 §3): 도구 없음, 웹 검색, 인격만 실은 답
 struct ChatProvider {
     virtual ~ChatProvider() = default;
     virtual ChatResult reply(const std::string& input) = 0;
@@ -89,6 +90,9 @@ struct ChatProvider {
     virtual ChatResult search(const std::string&) { return {false, kNoWebSearch}; }
     // 웹 검색으로 화면 주소 찾기 한 번(Issue #144 §3-1). note 는 places::kFindNote, input 은 사이트 이름과 찾을 말뿐이다. 성공이면 text 는 모델이 낸 그대로, sources 는 검색 결과의 주소다.
     virtual ChatResult find(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
+    // 딥 서치의 요청 한 번(Issue #177). note 와 input 만 보내고, Persona 에만 인격을 더한다. 기억, 대화 맥락, PC 상태, 작업 형식은 넣지 않고 답을 맥락에 남기지 않는다. Web 의 sources 는 그 검색이 돌려준 주소뿐이다
+    virtual ChatResult deep(DeepStep, const std::string&, const std::string&) { return {false, noDeep()}; }
+    virtual std::string noDeep() { return "딥 서치는 ChatGPT 연결에서만 쓸 수 있어."; }  // 딥 서치를 켤 수 없는 까닭. 켤 수 있으면 빈 글
     // 웹 결과가 든 대화 호출 한 번. replyScreen 과 같고 표시만 웹 자료다.
     virtual ChatResult replyWeb(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
     // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 없이 note(개발자 지시)만 붙인 대화 호출 한 번. 화면·웹 자료와 도구는 붙이지 않는다.
