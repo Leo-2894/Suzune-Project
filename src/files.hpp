@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "tasks.hpp"
+#include "recycle.hpp"
 #include "zip.hpp"
 #include <set>
 
@@ -226,12 +227,13 @@ struct FileExecutor : pc::Executor {
     std::shared_ptr<pc::Executor> base;
     std::function<bool(const std::wstring& target, const std::wstring& exe)> open = shellOpen;
     std::function<std::wstring(const std::wstring& exeName)> browser = installedBrowser;
+    std::function<Binned(const std::wstring& path)> recycle = recycleBin;
     std::function<DWORD(const std::wstring& path, DWORD attrs)> attrsOf = [](const std::wstring&, DWORD a) { return a; };  // 시험용: 온라인 전용 흉내
     size_t walkLimit = 50000;
 
     static bool mine(Action a) {
         return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
-               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileAppend || a == Action::FileZip || a == Action::FileUnzip;
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileAppend || a == Action::FileZip || a == Action::FileUnzip || a == Action::FileTrash;
     }
     bool supports(Action a) const override { return mine(a) || base->supports(a); }
     const std::vector<Root>& roots() const { return roots_; }
@@ -273,8 +275,10 @@ struct FileExecutor : pc::Executor {
     // sure 를 주면 파일은 꼭 같지 않은 이름으로도 찾는다(loose). 그렇게 찾은 것이 말한 그 파일인지 모르면 false 를 적는다
     std::vector<std::wstring> paths(const std::wstring& raw, bool dirs, bool files, bool* sure = nullptr) const {
         std::vector<std::wstring> out = named(raw, dirs, files);
-        if (!out.empty()) return out;
-        const auto [folder, name] = inFolder(raw);
+        const size_t sep = raw.find_last_of(L"\\/"); const bool part = sep != std::wstring::npos && raw.find(L':') == std::wstring::npos && !network(trimW(raw)) && (out.empty() || (files && GetFileAttributesW(out[0].c_str()) == INVALID_FILE_ATTRIBUTES));  // "여행\a.txt": 그 자리에 없으면 그 폴더 안에서 이름으로 찾는다
+        if (!out.empty() && !part) return out;
+        const auto [folder, name] = part ? std::pair<std::wstring, std::wstring>{trimW(raw.substr(0, sep)), trimW(raw.substr(sep + 1))} : inFolder(raw);
+        out.clear();
         if (folder.empty()) return files && sure ? loose(raw, {}, *sure) : out;
         const std::vector<std::wstring> bases = paths(folder, true, false);  // 앞말도 "문서 폴더의 여행"일 수 있다. 부를 때마다 글이 짧아진다
         if (name.empty()) return dirs ? bases : out;
@@ -330,6 +334,7 @@ struct FileExecutor : pc::Executor {
         if (w.find_first_of(L"\\/:") != std::wstring::npos) return {};
         const auto rest = [](std::wstring s, bool must) -> std::wstring {  // 이음말을 뗀 뒤의 이름
             s = trimW(s);
+            for (const wchar_t* v : {L"온 ", L"받은 ", L"받아 둔 ", L"받아둔 ", L"둔 ", L"저장한 ", L"저장된 ", L"저장해 둔 ", L"넣은 ", L"넣어 둔 ", L"만든 ", L"만들어 둔 ", L"들어 있는 ", L"들어온 "}) for (const wchar_t* j : {L"에 ", L"안에 ", L"로 "}) if (const std::wstring k = std::wstring(j) + v; s.rfind(k, 0) == 0) return trimW(s.substr(k.size()));  // "다운로드에 온 a.zip"
             for (const wchar_t* j : {L"안에 있는 ", L"속에 있는 ", L"에 있는 ", L"안에서 ", L"안에 ", L"속에 ", L"에서 ", L"안의 ", L"속의 ", L"의 ", L"에 ", L"안 "}) if (s.rfind(j, 0) == 0) return trimW(s.substr(wcslen(j)));
             return must ? std::wstring() : s;
         };
@@ -408,6 +413,7 @@ struct FileExecutor : pc::Executor {
             case Action::FileWrite: return findWrite(words);
             case Action::FileAppend: return findAppend(words);
             case Action::FileZip: case Action::FileUnzip: return findZip(w, a == Action::FileUnzip);
+            case Action::FileTrash: return findTrash(w);
             default: return findMove(a, w);
         }
     }
@@ -463,8 +469,9 @@ struct FileExecutor : pc::Executor {
         return f;
     }
 
+    static std::wstring inside(std::wstring w) { for (size_t p; (p = w.find(L'>')) != std::wstring::npos;) w = trimW(w.substr(0, p)) + L" 안에 " + trimW(w.substr(p + 1)); return w; }  // "여행 > 2026"
     pc::Found findOpen(bool folder, std::wstring w) const {
-        for (size_t p; (p = w.find(L'>')) != std::wstring::npos;) w = trimW(w.substr(0, p)) + L" 안에 " + trimW(w.substr(p + 1));  // "여행 > 2026"
+        w = inside(w);
         pc::Found f; bool sure = true;
         Where worst = Where::Missing;
         bool wrongExt = false;
@@ -479,6 +486,40 @@ struct FileExecutor : pc::Executor {
         if (worst != Where::Missing) return refuse(worst);
         if (wrongExt) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖).", {}};
         return refuse(Where::Missing, folder ? "그 폴더" : "그 파일");
+    }
+
+    // 휴지통으로 버리기(#175, 늘 승인). 파일과 빈 폴더만이다. 든 것이 있는 폴더는 무엇이 함께 가는지 승인 칸에 다 보일 수 없다
+    static bool emptyDir(const std::wstring& p) {
+        WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((p + L"\\*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return false;
+        bool none = true; do none = !wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L".."); while (none && FindNextFileW(h, &d));
+        FindClose(h); return none;
+    }
+    pc::Done unfitForBin(const Spot& s) const {
+        if (onlineOnly(s.attrs)) return {Failure::Unsupported, "온라인 전용 파일이라 휴지통에 넣지 않아."};
+        if ((s.attrs & FILE_ATTRIBUTE_DIRECTORY) && !emptyDir(s.path)) return {Failure::Unsupported, "안에 든 것이 있는 폴더는 버리지 않아. 파일과 빈 폴더만 버릴 수 있어."};
+        return {};
+    }
+    pc::Found findTrash(const std::wstring& w) const {
+        pc::Found f; bool sure = true; Where worst = Where::Missing; pc::Done no;
+        for (const std::wstring& p : paths(inside(w), true, true, &sure)) {
+            const Spot s = spot(p);
+            if (s.where != Where::Inside) { if (s.where != Where::Missing) worst = s.where; continue; }
+            if (const pc::Done d = unfitForBin(s); d.fail != Failure::None) { no = d; continue; }
+            f.items.push_back(target(shown(s) + ((s.attrs & FILE_ATTRIBUTE_DIRECTORY) ? L" (빈 폴더)" : L""), s.path)); f.items.back().unsure = !sure;
+        }
+        if (!f.items.empty()) return few(f);
+        if (no.fail != Failure::None) return {no.fail, no.detail, {}};
+        return refuse(worst);
+    }
+    pc::Done trash(const std::wstring& p) {
+        const Spot s = spot(p);
+        if (!sameW(s.path, p) || s.where != Where::Inside) return changed(s);
+        if (const pc::Done d = unfitForBin(s); d.fail != Failure::None) return d;
+        const Binned b = recycle(p);
+        if (b == Binned::Refused) return {Failure::Unsupported, "휴지통에 넣을 수 없는 자리나 크기라 그대로 뒀어."};
+        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return {Failure::ExecFailed, "휴지통으로 보내지 못했어. 다른 앱이 쓰는 중일 수 있어."};
+        if (b != Binned::Yes) return {Failure::VerifyFailed, "휴지통에 들어간 것을 확인하지 못했어. 휴지통을 열어 봐 줘."};
+        return {Failure::None, "휴지통으로 보냈어: " + utf8(p) + "\n휴지통에서 되돌릴 수 있어."};
     }
 
     // 새 폴더와 새 텍스트 파일(#131 결정 7734443826 §6): "넣을 폴더 > 이름". 파일은 빈 .txt 만이고, 확장자가 없으면 붙인다
@@ -646,6 +687,7 @@ struct FileExecutor : pc::Executor {
         if (a == Action::FileAppend) return append(p, t);
         if (a == Action::FileWrite) { pc::Done d = putNew(wide(t.to), windowsLines(t.title)); if (d.fail == Failure::None) d.detail += "\n적은 글: " + pc::briefBody(t.title); return d; }
         if (a == Action::FileZip || a == Action::FileUnzip) return pack(p, wide(t.to), a == Action::FileUnzip);
+        if (a == Action::FileTrash) return trash(p);
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
         if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
         const Spot s = spot(p);

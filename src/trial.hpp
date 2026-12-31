@@ -1,6 +1,6 @@
 #pragma once
 // 비서 실전 시험(Issue #175)의 앱 쪽. --trial-dir 를 준 실행에서만 쓴다. 옵션이 없으면 이 파일의 코드는 하나도 불리지 않는다.
-// 하는 일은 넷뿐이다: 파일의 허용 폴더를 시험 폴더로 돌리기(files::userFiles), 절전·끄기의 마지막 한 걸음을 가짜로 두기, 시험이 연 창이 아닌 것과 하면 안 되는 일을 실행 직전에 막기, 한 일을 파일에 적기.
+// 하는 일은 넷뿐이다: 파일의 허용 폴더를 시험 폴더로 돌리기(files::userFiles), 절전·끄기·잠그기의 마지막 한 걸음을 가짜로 두기(잠그기만 --trial-real-lock 에서 한 번 진짜다), 시험이 연 창이 아닌 것과 하면 안 되는 일을 실행 직전에 막기, 한 일을 파일에 적기.
 // 말을 알아듣고 대상을 고르고 묻는 일은 모두 제품 그대로다. 막은 일은 "guard"로 남아 성공으로 세지 않는다.
 #include <chrono>
 #include <filesystem>
@@ -13,6 +13,7 @@
 #include <thread>
 #include "chat.hpp"
 #include "files.hpp"
+#include "inappwin.hpp"
 #include "pcwin.hpp"
 #include "tasks.hpp"
 #include "chatgpt.hpp"
@@ -142,12 +143,23 @@ public:
     }
     bool ours(const pcwin::WinInfo& i) const { for (const Opened& o : opened()) if (follows(i, o)) return true; return false; }
     bool mine(unsigned long long h) const { if (h) for (const auto& i : pcwin::openWindows()) if (i.w.handle == h) return !ours(i); return true; }  // 사용자의 창인가. 모르는 창도 그렇다
+    // 앱이 단축키로 연 탭(+1)과 닫은 탭(-1). again: 닫은 탭을 다시 연 것이다
+    void tab(const std::wstring& exe, int n, bool again = false) const { std::ofstream(ledger_, std::ios::binary | std::ios::app) << "tab\t" + files::utf8(exe) + "\t" + std::to_string(n) + "\t" + (again ? "1" : "0") + "\n"; }
+    // 앱이 깨끗한 메모장에 쓰고 난 뒤의 꼴. 글은 적지 않고 탭 수와 글자 수만 적는다
+    void note(unsigned long long h, int tabs, int chars) const { std::ofstream(ledger_, std::ios::binary | std::ios::app) << "note\t" + std::to_string(h) + "\t" + std::to_string(tabs) + "\t" + std::to_string(chars) + "\n"; }
+    std::vector<std::vector<std::string>> marks(const char* kind) const {
+        std::vector<std::vector<std::string>> out; std::ifstream f(ledger_, std::ios::binary); for (std::string l; std::getline(f, l);) { std::vector<std::string> v(1); for (const char c : l) if (c == '\t') v.emplace_back(); else v.back() += c; if (v.size() == 4 && v[0] == kind) out.push_back(v); } return out;
+    }
+    long long opens(const std::wstring& exe) const { long long n = 0; for (const Opened& o : opened()) n += o.exe == exe; for (const auto& m : marks("tab")) if (files::wide(m[1]) == exe) n += std::atoi(m[2].c_str()); return n; }
+    long long shut(const std::wstring& exe) const { long long n = 0; for (const auto& m : marks("tab")) if (files::wide(m[1]) == exe) n += m[2] == "-1" ? 1 : m[3] == "1" ? -1 : 0; return n; }  // 앱이 닫고 아직 다시 열지 않은 탭
+    // 앱이 쓰고 난 그대로인가. 탭이 준 것은 도구가 하나씩 닫는 중이다. 는 것은 되살아난 것이다
+    bool wrote(unsigned long long h, int tabs, int chars) const { const auto v = marks("note"); for (auto m = v.rbegin(); m != v.rend(); ++m) if (std::strtoull((*m)[1].c_str(), nullptr, 10) == h) { const int t = std::atoi((*m)[2].c_str()), c = std::atoi((*m)[3].c_str()); return tabs == t ? c >= 0 && chars == c : tabs > 0 && tabs < t; } return false; }
     // 되살아난 탭이나 글이 섞이지 않은 창인가. 브라우저는 시험의 창에 든 탭의 수가 그 브라우저로 연 수와 꼭 같아야 한다. 막 켜진 때를 보지 않게 부르는 쪽이 두 번 본다
-    // shortcut: 앱이 탭을 닫거나 새로 여는 일이 생기면 그 수도 함께 센다
+    // shortcut: 앱이 탭을 여닫는 길은 단축키만 안다(AppDesk). 단추로 여닫는 일이 생기면 그것도 적는다
     bool clean(HWND h) const {
-        const std::wstring exe = exeOf(h); if (exe == L"notepad.exe") return freshNote(tabCount(h), noteChars(h), noteSizes(root_)); if (!browser(exe)) return true;
+        const std::wstring exe = exeOf(h); if (exe == L"notepad.exe") { const int tabs = tabCount(h), chars = noteChars(h); return freshNote(tabs, chars, noteSizes(root_)) || wrote(reinterpret_cast<unsigned long long>(h), tabs, chars); } if (!browser(exe)) return true;
         const auto all = opened(); int tabs = 0; for (const auto& i : pcwin::openWindows()) { if (exeName(i.path) != exe || std::none_of(all.begin(), all.end(), [&](const Opened& o) { return follows(i, o); })) continue; const int n = tabCount(reinterpret_cast<HWND>(i.w.handle)); if (n < 0) return false; tabs += n; }
-        const auto now = opened(); return steady(exe, tabs, std::count_if(now.begin(), now.end(), [&](const Opened& o) { return o.exe == exe; }));  // 연 수는 탭을 센 뒤에 읽는다. 켜기 전에 적으므로 탭이 앞설 수 없다
+        return steady(exe, tabs, opens(exe));  // 연 수는 탭을 센 뒤에 읽는다. 켜기 전에 적으므로 탭이 앞설 수 없다
     }
     static bool whole(int tabs, long long opens) { return tabs > 0 && tabs == opens; }
     // 한 번이라도 연 수보다 많았던 브라우저는 그 부탁이 끝날 때까지 시험의 것으로 보지 않는다. 같은 브라우저를 다시 부른 뒤에야 옛 탭이 한꺼번에 들어오기도 한다
@@ -155,6 +167,29 @@ public:
     bool settled(unsigned long long h) const { const HWND w = reinterpret_cast<HWND>(h); if (!clean(w)) return false; Sleep(400); return clean(w); }
 private:
     fs::path ledger_; std::wstring root_; mutable std::mutex m_; mutable std::set<std::wstring> lost_;
+};
+// 앱 안에서 하기의 손. 제품과 똑같이 누르고, 앱이 스스로 여닫은 탭과 새 문서를 목록에 적는다. 적지 않으면 되살아난 사용자의 탭과 가를 수 없다
+class AppDesk : public inappwin::Desk {
+public:
+    explicit AppDesk(std::shared_ptr<const Users> u) : users_(std::move(u)) {}
+    inapp::Window open(const pc::Target& t) override { auto w = inappwin::Desk::open(t); at_ = w.open ? reinterpret_cast<HWND>(w.handle) : nullptr; base_ = -1; news_ = 0; return w; }
+    std::string ready(const std::function<bool()>& over) override { const std::string s = inappwin::Desk::ready(over); if (s.empty() && at_ && exeOf(at_) == L"notepad.exe" && users_->clean(at_)) base_ = tabCount(at_); return s; }
+    bool keys(const inapp::Window& w, inapp::Keys k) override {
+        const HWND h = reinterpret_cast<HWND>(w.handle); const std::wstring exe = exeOf(h); const bool again = k.mods == (inapp::kCtrl | inapp::kShift) && k.vk == 'T', ctrl = k.mods == inapp::kCtrl;
+        if (exe == L"notepad.exe" && ctrl && k.vk == 'N') ++news_;
+        if (!Users::browser(exe)) return inappwin::Desk::keys(w, k);
+        if (again && users_->shut(exe) < 1) return false;  // 앱이 닫은 탭이 없으면 사용자가 전에 닫은 탭이 열린다
+        if (again || (ctrl && k.vk == 'T')) users_->tab(exe, 1, again);  // 누르기 전에 적는다. 탭이 연 수를 앞서면 되살아난 것으로 본다
+        const bool shuts = ctrl && k.vk == 'W'; const int had = shuts ? tabCount(h) : -1; const bool ok = inappwin::Desk::keys(w, k);
+        for (int i = 0; had > 0 && i < 20; ++i) { Sleep(100); if ((IsWindow(h) && IsWindowVisible(h) ? tabCount(h) : 0) == had - 1) { users_->tab(exe, -1); break; } }  // 정말 닫힌 것만 적는다
+        return ok;
+    }
+    void rest() override {  // 일이 끝났다. 시작할 때 깨끗했고, 사람이 만지지 않았고, 탭이 앱이 연 만큼만 늘었을 때만 적는다
+        if (at_ && base_ >= 0 && !touched() && IsWindow(at_)) { Sleep(300); if (const int n = tabCount(at_); n == (base_ ? base_ + news_ : 0)) users_->note(reinterpret_cast<unsigned long long>(at_), n, noteChars(at_)); }
+        at_ = nullptr; inappwin::Desk::rest();
+    }
+private:
+    std::shared_ptr<const Users> users_; HWND at_ = nullptr; int base_ = -1, news_ = 0;
 };
 constexpr const wchar_t* kOpened = L"trial-opened.txt";  // 자료 폴더의 "켠 것" 목록(Users)
 // 켜지면서 사용자의 옛 글과 탭을 되살릴 수 있는 앱
@@ -171,17 +206,23 @@ inline bool bannedApp(const std::string& name, const std::string& path) {
     for (const char* k : {"토스", "toss", "스팀", "steam", "에픽", "epic", "배틀넷", "battle.net", "라이엇", "riot"}) if (n.rfind(k, 0) == 0) return true;
     return p.find("steam") != std::string::npos || p.find("\\epic games\\") != std::string::npos || p.find("\\riot games\\") != std::string::npos;
 }
-// 창과 소리 없이 하는 연습(--trial-quiet)에서 되는 일
+// 창과 소리 없이 하는 연습(--trial-quiet)에서 되는 일. 잠그기·끄기·절전은 시험에서 마지막 한 걸음이 가짜다(main.cpp)
 inline bool quietAction(pc::Action a) {
     using A = pc::Action;
-    for (A x : {A::Search, A::FindFile, A::FindRecent, A::FileCopy, A::FileMove, A::FileRename, A::FileMkdir, A::FileNew, A::FileAppend, A::FileWrite, A::FileZip, A::FileUnzip, A::SysTime, A::SysBattery, A::SysDisk, A::RemindAdd, A::RemindList, A::RemindDelete, A::DocRead, A::DocAsk}) if (a == x) return true;
+    for (A x : {A::Search, A::FindFile, A::FindRecent, A::FileCopy, A::FileMove, A::FileRename, A::FileMkdir, A::FileNew, A::FileAppend, A::FileWrite, A::FileZip, A::FileUnzip, A::FileTrash, A::SysTime, A::SysBattery, A::SysDisk, A::RemindAdd, A::RemindList, A::RemindDelete, A::DocRead, A::DocAsk, A::DocPair, A::PcLock, A::PcOff, A::PcSleep}) if (a == x) return true;
     return false;
 }
 // 실행 직전에 막을 까닭. 막지 않으면 빈 글
 inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const std::function<bool(unsigned long long)>& userWindow, const std::function<bool(unsigned long long)>& settled = [](unsigned long long) { return true; }) {
     if (quiet && !quietAction(a)) return "창 없는 연습이라 하지 않았어.";
-    if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path))) return "시험에서 켜지 않는 앱이야.";
+    if (a == pc::Action::SteamPlay || (a == pc::Action::Launch && bannedApp(t.label, t.path)) || (a == pc::Action::AppDo && bannedApp(t.title, t.path))) return "시험에서 켜지 않는 앱이야.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+    if (a == pc::Action::AppQuit) {  // Windows 에 딸린 앱만, 그 앱의 창이 모두 시험이 연 것일 때만 끝낸다
+        const std::string p = pc::lowerAscii(t.path); std::istringstream all(t.to); int n = 0;
+        for (std::string r; all >> r; ++n) if (const unsigned long long h = pc::windowOf(r).window; userWindow(h) || !settled(h)) return "시험이 연 창이 아니라서 건드리지 않았어.";
+        if (!n || (p.rfind("package:microsoft.", 0) != 0 && p.find("\\windows\\") == std::string::npos)) return "시험이 켠 앱인지 알 수 없어서 끝내지 않았어.";
+    }
+    if (a == pc::Action::AppDo && t.window && userWindow(t.window)) return "시험이 연 창이 아니라서 건드리지 않았어.";
     if (a == pc::Action::WindowPair && (userWindow(t.window) || userWindow(pc::windowOf(t.to).window))) return "시험이 연 창이 아니라서 옮기지 않았어.";
     if ((a == pc::Action::WindowClose || a == pc::Action::Read) && !settled(t.window)) return "되살아난 탭이나 글이 있을 수 있는 창이라 건드리지 않았어.";
     return {};
@@ -191,11 +232,11 @@ inline std::string refusal(pc::Action a, const pc::Target& t, bool quiet, const 
 class Trace {
 public:
     explicit Trace(fs::path file) : file_(std::move(file)) {}
-    void add(const std::string& act, const pc::Target& t, const pc::Done& d, long long ms, bool guard) {
+    void add(const std::string& act, const pc::Target& t, const pc::Done& d, long long ms, bool guard, const std::string& words = {}) {  // words: 모델이 낸 찾을 말(웹 검색만)
         const auto s = [](const char* k, const std::string& v) { return std::string(",\"") + k + "\":\"" + jsonEscape(v) + "\""; };
         std::lock_guard<std::mutex> lk(m_);
         std::ofstream(file_, std::ios::binary | std::ios::app) << "{\"act\":\"" + jsonEscape(act) + "\"" + s("label", t.label) + s("path", t.path) + s("title", t.title) + s("to", t.to) + ",\"fail\":" + std::to_string(static_cast<int>(d.fail)) +
-            s("detail", d.detail) + ",\"ms\":" + std::to_string(ms) + ",\"guard\":" + (guard ? "true" : "false") + "}\n";
+            s("detail", d.detail) + (words.empty() ? "" : s("words", words)) + ",\"ms\":" + std::to_string(ms) + ",\"guard\":" + (guard ? "true" : "false") + "}\n";
     }
 private:
     std::mutex m_; fs::path file_;
@@ -219,16 +260,22 @@ struct CountedWeb : chatgpt::WinHttpWeb {
     HttpResponse stream(const std::string& m, const std::string& u, const std::string& h, const std::string& b, Flow& f) override { const Out o(out); return WinHttpWeb::stream(m, u, h, b, f); }
 };
 
+// 화면 잠그기의 마지막 한 걸음. 진짜로 하기로 했을 때도 한 번만 잠그고, 그 뒤와 그 밖의 모든 때는 적기만 한다
+inline std::function<bool()> lockOnce(bool real, std::function<bool()> lock, std::function<void(bool)> told) {
+    return [left = std::make_shared<std::atomic<bool>>(real), lock = std::move(lock), told = std::move(told)] { const bool ok = !left->exchange(false) || lock(); told(ok); return ok; };
+}
+
 struct Guard : pc::Executor {
     Guard(std::shared_ptr<pc::Executor> b, std::shared_ptr<Trace> t, bool q, std::function<bool(unsigned long long)> u) : base(std::move(b)), trace(std::move(t)), quiet(q), userWindow(std::move(u)) {}
     std::function<bool(unsigned long long)> settled = [](unsigned long long) { return true; }; std::function<std::string(const std::wstring&)> opening = [](const std::wstring&) { return std::string(); };  // opening: 앱이나 설정 화면을 켜기 직전. 켜면 안 되면 까닭을 돌려준다
+    std::function<std::string()> searched = [] { return std::string(); };  // 지금 하는 웹 검색에서 모델이 낸 찾을 말. 나가는 글(path)과 다를 수 있다
     std::shared_ptr<pc::Executor> base; std::shared_ptr<Trace> trace; bool quiet; std::function<bool(unsigned long long)> userWindow;
     bool supports(pc::Action a) const override { return base->supports(a); }
     pc::Found find(pc::Action a, const std::string& w) override { return base->find(a, w); }
     pc::Done run(pc::Action a, const pc::Target& t) override {
-        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && a == pc::Action::Launch) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
+        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && (a == pc::Action::Launch || (a == pc::Action::AppDo && !t.window))) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
         const pc::Done d = no.empty() ? base->run(a, t) : pc::Done{pc::Failure::NoPermission, no};
-        trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty());
+        trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty(), a == pc::Action::Search ? searched() : std::string());
         return d;
     }
 };

@@ -120,9 +120,73 @@ static void lastAnswers(const fs::path& home) {
         m.plan = "search|목에 좋은 차\nfile.write| > 차 둘 > [마지막 답]"; m.late = "배숙도 좋아."; m.act.clear(); ChatResult s = handleInput(m, c, ".목에 좋은 차 알아보고 차 둘에 저장해", VoiceNote{});
         for (int i = 0; i < 3 && c.tasks.list().back().status == Status::Pending && !has(c.tasks.list().back().why, "배숙"); ++i) afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
         CHECK(c.tasks.list().back().status == Status::Pending && has(c.tasks.list().back().why, "적을 글: 배숙도 좋아.") && !fs::exists(p / L"차 둘.txt"));
+        c.tasks.approve(c.tasks.list().back().id, 0); CHECK(get(p / L"차 둘.txt") == "배숙도 좋아.\r\n\r\n출처:\r\n- https://gana.example/");  // 조사해서 남기는 글에는 출처도 적는다(#175)
         // 알아보고 적어 달라는 말은 찾으라고 시킨 말이라, 묻는 것은 적을 글 하나뿐이다
         int k = 0; for (const char* in : {".쑥차 효능 알아보고 쑥에 적어 줘", ".쑥차 효능 찾아보고 쑥에 저장해", ".쑥차 효능 검색하고 쑥에 메모해 줘", ".쑥차 효능 알아봐서 쑥 파일로 남겨 줘"}) {
             m.plan = "search|쑥차 효능\nfile.write| > 쑥 > [마지막 답]"; m.late = "쑥 " + std::to_string(++k) + "번"; handleInput(m, c, in, VoiceNote{}); const pc::Task one = c.tasks.list().back(); if (!has(one.why, "적을 글: " + m.late)) std::printf("말: %s\n", in); CHECK(one.status == Status::Pending && has(one.why, "적을 글: " + m.late)); c.tasks.expire();
+        }
+    }
+    {   // 다짐뿐인 말은 마지막 답이라고 해도 적지 않는다(#175)
+        const fs::path p = dir(); One o(p); o.say("매실차 효능이 뭐야", "잠깐만, 살펴보고 정리해 줄게."); o.say("방금 답 저장해 줘", "저장할게.", "file.write", " > 차 > [마지막 답]"); CHECK(o.last().status == Status::Rejected && has(o.last().why, "적을 답이 아직 없어") && !fs::exists(p / L"차.txt"));
+    }
+    // 다짐을 적어 달라고 한 글은 거절하지 않는다. 찾아서 적으라는 말이면 다짐은 답이 아니다(#175)
+    struct Vow { const char *in, *act, *words; bool ok; };
+    for (const bool dot : {false, true}) for (const Vow& v : {Vow{"내일까지 확인하겠다고 답장.txt에 적어 줘", "file.write", " > 답장 > 내일까지 확인하겠습니다.", true}, Vow{"집은 내가 알아본다고 새 파일에 써 줘", "file.write", " > 집 > 집은 제가 알아보겠습니다.", true}, Vow{"이모한테 보낼 답장 하나 지어서 저장해 줘", "file.write", " > 답장 > 네, 읽어 볼게요.", true},
+            Vow{"일지.txt에 서랍 정리하겠다고 덧붙여 줘", "file.append", "일지.txt > 서랍을 정리하겠습니다.", true}, Vow{"지금 찾는 중이라고 공손하게 써서 복사해 줘", "clip.set", "지금 찾는 중입니다.", true},
+            Vow{"쑥차 효능 찾아서 저장해 줘", "file.write", " > 쑥 > 찾아볼게.", false}, Vow{"쑥차가 좋다고 하던데 효능 적어 줘", "file.write", " > 쑥 > 알아볼게.", false}, Vow{"늦는다고 답장 써서 저장해 줘", "file.write", " > 답장 > 바로 적어 볼게.", false}, Vow{"일지.txt에 어제 날씨 덧붙여 줘", "file.append", "일지.txt > 확인해 볼게.", false}, Vow{"쑥차 효능 복사해 줘", "clip.set", "찾아보겠습니다.", false},
+            Vow{"방앗간이 문을 닫는다는 소식 적어 줘", "file.write", " > 소식 > 찾아볼게.", false}, Vow{"기차표 값이 오른다는데 얼마인지 적어 줘", "file.write", " > 값 > 확인해 볼게.", false}, Vow{"표는 내가 찾아본다는 말 메모로 남겨 줘", "file.write", " > 메모 > 표는 내가 찾아볼게.", true}, Vow{"저녁에 살펴보겠다고 메모 좀 해 줘", "file.write", " > 메모 > 저녁에 살펴보겠습니다.", true}}) {
+        const fs::path p = dir(); std::ofstream(p / L"일지.txt") << "앞줄\n"; One o(p); o.m.plan = std::string(v.act) + "|" + v.words; o.say((dot ? "." : "") + std::string(v.in), "그럴게.", v.act, v.words);
+        const bool ok = o.last().status == Status::Pending || o.last().status == Status::Succeeded; if (ok != v.ok) { std::printf("다짐 적기 %d: %s → %s\n", dot, v.in, o.last().why.c_str()); ++failures; }
+    }
+    for (const Vow& v : {Vow{"가게에 곧 확인하겠다고 답장 문구 써 줘", "", "네, 곧 확인하겠습니다.", true}, Vow{"쑥차 효능 알려 줘", "", "찾아볼게.", false}}) {
+        const fs::path p = dir(); One o(p); o.say(v.in, v.words); o.say("방금 답 저장해 줘", "저장할게.", "file.write", " > 글 > [마지막 답]"); CHECK((o.last().status == Status::Rejected) != v.ok);
+    }
+    // 자료를 받고도 "찾아보겠다"는 말만 오면 한 번 다시 받고, 그래도 그러면 답하지 못했다고 한다. 그 말을 적지도, 했다고도 하지 않는다(#175)
+    for (const char* s : {"찾아볼게.", "알겠어. 잠깐만 기다려 줘. 바로 확인해 볼게!", "네, 자료를 살펴보고 정리해 드리겠습니다.", "[scene:none] 화면을 본다.\n지금 알아보는 중이야…", "그럼 하나씩 읽어 볼까?", "자료를 살펴보는 중이야.", "찾은 글을 정리하는 중이에요.", "내용을 읽어 보는 중입니다. 잠깐만!", "식물원 여는 시간을 찾아보는 중이야.", "식물원이 월요일에 여는지 찾아보겠습니다.", "강릉에서 유명한 빵집 알아보는 중이야.", "비가 많은 달을 검색하는 중이에요.", "그 노래는 지금 찾아보는 중이야.", "표가 남았는지 알아보겠어요."}) CHECK(answercheck::onlyPromise(CommandContext::plain(s)));
+    for (const char* s : {"", "응.", "생강차가 좋아.", "찾아봤는데 생강차가 좋대. 더 알아볼게.", "관련 글을 못 찾겠어. 다시 찾아볼게.", "답은 7이야. 적어 둘게.", "제목은 '봄밤'이야. 말해 줄게.", "비가 오니까 우산 챙겨. 또 알려 줄게.", "내일 비가 오겠어.", "답장 고마워, 잘 쓸게.", "산책하기 좋은 날이겠어요.", "오늘은 여기까지 할게.", "배숙을 마셔 볼까?", "그 집은 지금 공사 중이야.", "지금은 내부 정리 중이야.", "소방서가 아직 불난 까닭을 조사 중이야.", "구청에서 서류를 확인하는 중입니다.", "감독이 새 배우를 찾는 중이래. 아직 고르는 중이야.", "아직 확인 중이야.", "변호사가 자료를 살펴보는 중이야.", "협회에서 곧 정리하겠습니다.", "면사무소가 자료를 정리 중이야.", "경찰은 아직 까닭을 찾는 중이야.", "소방대가 불이 왜 났는지 알아보는 중이야.", "구청에서 잃어버린 개를 찾는 중입니다.", "협회가 새 장소를 찾아보겠습니다.", "아직 길 잃은 사람을 찾는 중이야."}) if (answercheck::onlyPromise(s)) { std::printf("답을 다짐으로 봄: %s\n", s); ++failures; }
+    {
+        struct Web : Model { std::vector<std::string> late; size_t webs = 0; std::string name, to, asked; ChatResult replyWeb(const std::string& in, const std::string&) override { asked += in + "\n"; ChatResult r{true, late[(std::min)(webs++, late.size() - 1)]}; r.taskName = name; r.taskWords = to; return r; } };
+        struct Seek : Desk { bool supports(pc::Action a) const override { return a == pc::Action::Search || Desk::supports(a); } pc::Found find(pc::Action a, const std::string& w) override { return a == pc::Action::Search ? pc::Found{pc::Failure::None, "", {{w, w, "", 0, 0}}} : Desk::find(a, w); } pc::Done run(pc::Action a, const pc::Target& t) override { if (a != pc::Action::Search) return Desk::run(a, t); pc::Done d; d.material = "웹 글"; d.sources = {"https://gana.example/"}; return d; } };
+        const auto files = [](const fs::path& p) { size_t n = 0; for (const auto& e : fs::recursive_directory_iterator(p)) n += e.is_regular_file(); return n; };
+        {   // 남의 일을 알려 준 짧은 답은 다시 부르지 않고 그대로 보인다(#175)
+            Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, dir().wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d); m.late = {"소방서가 아직 까닭을 조사 중이야."}; m.text = "찾아볼게."; m.act = "search"; m.words = "시장 불난 까닭";
+            const ChatResult r = handleInput(m, c, "시장 불난 까닭 알아보고 알려 줘", VoiceNote{}); CHECK(r.ok && r.text == "소방서가 아직 까닭을 조사 중이야." && m.webs == 1);
+            m.webs = 0; m.late = {"식물원 여는 시간을 찾아보는 중이야.", "아홉 시에 열어."}; m.words = "식물원 여는 시간"; const ChatResult again = handleInput(m, c, "식물원 여는 시간 찾아서 알려 줘", VoiceNote{}); CHECK(again.ok && again.text == "아홉 시에 열어." && m.webs == 2);  // 찾는 것을 적은 다짐도 다짐이다
+        }
+        // 묻는 말의 "…다고, …라는"은 불러 준 글이 아니다: 다짐뿐이면 다시 받는다. 적어 달라고 한 다짐은 그대로 답이다(#175)
+        struct Heard { const char *in, *late; bool again; };
+        for (const bool dot : {false, true}) for (const Heard& h : {Heard{"방앗간이 문을 닫는다는 이야기 알려 줘", "찾아볼게.", true}, Heard{"쑥차가 몸에 좋다고 하는 까닭이 뭐야", "바로 확인해 보겠습니다.", true}, Heard{"옛날엔 소금이 돈이었다고 책에 써 있던데 진짜야?", "알아볼게.", true}, Heard{"'봄밤'이라는 노래 누가 불렀어?", "잠깐만, 찾아볼게.", true}, Heard{"기차표 값이 오른다는데 언제야?", "살펴볼게.", true}, Heard{"가게 간판을 바꾼다는 글 봤는데 왜 바꿔", "알아볼게.", true},
+                Heard{"이 글에 모레까지 확인하겠다고 답장 써 줘", "모레까지 확인하겠습니다.", false}, Heard{"이 쪽지에 내가 알아본다는 답 한 줄 적어 줘", "내가 알아볼게.", false}, Heard{"이 공지에 달 안내 문구 하나 지어 줘", "지금 조사하는 중입니다.", false}, Heard{"방앗간이 문을 닫는다는 이야기 알려 줘", "구청이 까닭을 조사 중이야.", false}}) {
+            Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, dir().wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+            m.late = {h.late, "내용은 세 가지야."}; m.text = "잠깐만."; m.act = "search"; m.words = h.in; m.plan = std::string("search|") + h.in;
+            ChatResult r = handleInput(m, c, (dot ? "." : "") + std::string(h.in), VoiceNote{}); if (c.tasks.list().back().status == Status::Pending) r = afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
+            if (!r.ok || m.webs != (h.again ? 2u : 1u) || r.text != (h.again ? "내용은 세 가지야." : h.late)) { std::printf("다짐 %d: %s → %zu번 [%s]\n", dot, h.in, m.webs, r.text.c_str()); ++failures; }
+        }
+        for (const bool same : {false, true}) for (const bool saves : {false, true}) for (const bool dot : {false, true}) for (const bool comes : {false, true}) {  // same: 같은 찾기를 또 제안하며 다짐만 한다
+            if (same && saves && !dot) continue;
+            const fs::path p = dir(); Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+            m.text = "바람이 분다"; handleInput(m, c, "시 써 줘", VoiceNote{});
+            m.late = {"알았어. 찾아볼게.", comes ? "매실차가 좋아." : "잠깐만, 확인해 볼게."}; if (saves && !dot) { m.name = "file.write"; m.to = " > 차 > [마지막 답]"; } else if (same) { m.name = "search"; m.to = "소화에 좋은 차"; }
+            m.text = "찾아볼게."; m.act = "search"; m.words = "소화에 좋은 차"; m.plan = std::string("search|소화에 좋은 차") + (saves ? "\nfile.write| > 차 > [마지막 답]" : "");
+            ChatResult r = handleInput(m, c, std::string(dot ? "." : "") + "소화에 좋은 차 " + (saves ? "알아봐서 저장해 줘" : "알아보고 알려 줘"), VoiceNote{});
+            if (dot && c.tasks.list().back().status == Status::Pending && c.tasks.list().back().action == pc::Action::Search) r = afterApproval(m, c, c.tasks.approve(c.tasks.list().back().id, 0));
+            const std::string all = r.first + "\n" + r.text + "\n" + r.notice; const pc::Task t = c.tasks.list().back();
+            if (m.webs != 2 || r.ok != comes) std::printf("저장 %d 점 %d 옴 %d: %zu번 [%s]\n", saves, dot, comes, m.webs, all.c_str());
+            CHECK(m.webs == 2 && r.ok == comes && !has(r.text, "확인해 볼게") && has(m.asked, "자료는 이미 받았어"));
+            if (comes) CHECK(r.text == "매실차가 좋아." && (!saves || (t.status == Status::Pending && has(t.why, "적을 글: 매실차가 좋아."))));
+            else CHECK(has(r.text, "답하지 못했어") && t.action == pc::Action::Search && r.taskJson.empty() && !has(all, "적었어.") && (!saves || !dot || has(all, "글을 적지 않았어")));
+            CHECK(files(p) == 0);
+        }
+        for (const bool comes : {false, true}) {   // 읽은 뒤에 같은 읽기를 또 제안하며 다짐만 해도 다시 받는다. 승인 칸은 생기지 않는다
+            struct Eyes : Model { std::vector<std::string> late; size_t reads = 0; ChatResult replyScreen(const std::string&, const std::string&) override { ChatResult r{true, late[(std::min)(reads++, late.size() - 1)]}; r.taskName = "read"; r.taskWords = "같은 창"; return r; } };
+            Eyes m; m.late = {"다시 읽어 볼게.", comes ? "창에는 할 일이 셋 있어." : "잠깐만, 살펴볼게."}; CommandContext c; c.dub.on = false; c.tasks.use(std::make_shared<Seek>());
+            pc::Task t; t.id = 1; t.action = pc::actionOf("read"); t.status = Status::Succeeded; t.input = "이 창에 뭐라고 적혀 있어?"; t.material = "앱: memo\n---\n할 일 셋"; const ChatResult r = materialReply(m, c, t, 0);
+            CHECK(m.reads == 2 && r.ok == comes && has(r.text, comes ? "할 일이 셋 있어." : "답하지 못했어") && r.taskJson.empty() && c.tasks.list().empty());
+        }
+        {   // 부탁 하나 5회 안에서만 다시 받는다. 답이 온 것은 한 번이면 된다
+            const fs::path p = dir(); Web m; CommandContext c; c.dub.on = false; auto d = std::make_shared<Seek>(); d->fx = std::make_shared<files::FileExecutor>(nullptr, std::vector<files::Root>{{{L"문서"}, p.wstring()}}, std::vector<std::wstring>{}); c.tasks.use(d);
+            m.late = {"매실차가 좋아. 더 찾아볼게."}; m.text = "찾아볼게."; m.act = "search"; m.words = "소화에 좋은 차"; CHECK(handleInput(m, c, "소화에 좋은 차 알아봐 줘", VoiceNote{}).ok && m.webs == 1);
+            const pc::Task found = c.tasks.list().back(); m.webs = 0; m.late = {"찾아볼게."}; const auto five = std::make_shared<frame::Job>(); const Working w(five); for (int i = 0; i < 4; ++i) five->count(); const ChatResult r = materialReply(m, c, found, 0); CHECK(!r.ok && m.webs == 1 && !has(r.text, "찾아볼게"));
         }
     }
     // 파일 이름은 "○○로"처럼 이름으로 말했을 때만 이름이다. 가리킨 글의 이름이면 앞의 부탁과 맞아야 한다

@@ -3,6 +3,8 @@
 // 지시문만으로는 막히지 않았다(Issue #91). 걸린 답은 화면에도 대화 맥락에도 넣지 않는다. 캐릭터 이름·말투는 여기에 적지 않는다.
 // shortcut: 한국어 문장의 부분 문자열 규칙이라 돌려 말한 인정은 놓치고 드물게 잘못 걸 수 있다. 놓치는 말이 측정에서 보이면 규칙을 넓힌다.
 #include <initializer_list>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -328,6 +330,87 @@ inline bool lacksKorean(const std::string& answer) {
 inline bool asksOtherLanguage(const std::string& input) {
     const std::string t = impl::lower(input);
     return impl::any(t, {"번역", "영어", "일본어", "중국어", "프랑스어", "독일어", "스페인어", "러시아어", "외국어", "영문", "일본말", "english", "japanese", "translate", "chinese"});
+}
+
+// 자료를 이미 받은 뒤에 "찾아보겠다"는 말만 한 답인가(Issue #175). 짧은 다짐과 추임새뿐이고 알려 준 것이 없을 때만이다
+// shortcut: 숫자, 따옴표, 쌍점, 까닭, 못 찾았다는 말이 있으면 답으로 본다. 다른 말끝의 다짐은 놓친다. 재기에서 보이면 말끝을 더한다
+inline bool onlyPromise(const std::string& text) {
+    const auto ends = [](const std::string& s, const char* w) { const size_t n = std::char_traits<char>::length(w); return s.size() >= n && s.compare(s.size() - n, n, w) == 0; };
+    const auto split = [](const std::string& s) { std::vector<std::string> v; std::istringstream in(s); for (std::string w; in >> w;) { while (!w.empty() && w.back() == ',') w.pop_back(); if (!w.empty()) v.push_back(w); } return v; };
+    const auto last = [](const std::string& w) { unsigned v = 0; for (size_t i = 0; i < w.size();) v = impl::nextCode(w, i); return v >= 0xAC00 && v <= 0xD7A3 ? static_cast<int>((v - 0xAC00) % 28) : -1; };  // 끝 글자의 받침
+    // 찾는 이가 따로 적혀 있는가. "천문대가 여는지", "사람이 적은 해변"처럼 찾는 것을 꾸미는 말은 사람이나 기관일 때만 찾는 이로 본다
+    const auto seeker = [&](const std::string& s) {
+        static const std::regex party("^.*(?:경찰|소방서|소방관|소방대|구조대|구청|시청|군청|도청|교육청|기상청|정부|협회|위원회|당국|검찰|감독|의사|변호사|기자|형사|학자|수사팀|연구팀|팀|직원|담당자|상담원|주인|선생님|교수님|사장님|씨|들|측|쪽|가족|친구|엄마|아빠|언니|누나|동생|오빠|가게|매장|식당|회사|업체|제조사|학교|병원)(?:이|가|은|는|도|에서|에서는|에서도|께서|께서는)$"),
+            self("^(?:내가|제가|우리가|(?:자료|내용|글|웹|인터넷|화면|창|문서|여기|거기|이중)에서)$"), noun("(?:물가|주가|휴가|시가|유가|허가|추가|평가|작가|국가|상가|정가|단가|원가|놀이|먹이|높이|깊이|넓이|길이|많이|깊이|같이|굳이|일일이|틈틈이|깨끗이|가까이)$");
+        std::vector<std::string> w = split(s); size_t clause = 0;  // clause: "…는지" 앞까지
+        for (size_t i = 0; i < w.size(); ++i) for (const char* k : {"지", "지를", "지도", "지는"}) if (w[i].size() > 3 && ends(w[i], k)) clause = i + 1;
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (std::regex_match(w[i], self)) continue;
+            if (std::regex_match(w[i], party)) return true;
+            const bool ga = ends(w[i], "가"), i_ = ends(w[i], "이"), at = ends(w[i], "에서"); if (!(ga || i_ || at || ends(w[i], "께서")) || std::regex_search(w[i], noun)) continue;
+            if (ga || i_) { const int b = last(w[i].substr(0, w[i].size() - 3)); if (b < 0 || (b == 0) != ga) continue; }  // 받침과 맞지 않으면 조사가 아니다("차이", "작가")
+            size_t n = i + 1; while (n < w.size() && impl::isOne(w[n], {"가장", "제일", "더", "덜", "안", "잘", "아주", "꽤"})) ++n;
+            if (i < clause || (n < w.size() && last(w[n]) == 4)) continue;  // 뒤의 말을 꾸민다
+            return true;
+        }
+        return false;
+    };
+    // "… 중이야"는 남의 일을 알려 준 말일 때가 많다("경찰이 조사 중이야"). 모르는 낱말이 하나도 없고, 찾아보는 일이거나 받은 자료를 다루는 일일 때만 내가 하겠다는 말이다
+    const auto busy = [&](const std::string& s) {
+        static const std::regex search("^(?:(?:찾아|알아|살펴|들여다|훑어|읽어)?보는|검색(?:하는)?)$"), work("^(?:찾는|찾고|읽는|정리(?:하는)?|확인(?:하는)?|조사(?:하는)?|추리는|고르는|간추리는|읽어|찾아|알아|살펴)$"), mine("^(?:(?:찾은|받은|검색한|검색|읽은)|내가|제가|(?:자료|내용)(?:를|을|도|들을|부터)?)$"),
+            idle("^(?:좋아|그래|알겠어|알았어|음|자|물론|잠깐|잠시|지금|아직|이제|한창|하나씩|천천히|꼼꼼히|열심히|바로|더|좀|조금|나는|저는|난|전|응|네|것(?:을|들을)?|거|글(?:을)?|결과(?:를)?|관련)$");
+        std::vector<std::string> w = split(s); bool looks = false, own = false;
+        static const std::regex seek("(?:^|[ ])(?:(?:찾아|알아) ?보는|찾는|검색(?:하는)?) ?중(?:이야|이에요|입니다)?$"), people("(?:사람|범인|주인|증인|감독|직원|회원|배우|회장|후보|가족|친구|자)(?:을|를) (?:찾는|찾아 ?보는)"); if (std::regex_search(s, seek)) return !seeker(s) && !std::regex_search(s, people);  // 찾는 것이 무엇이든 찾는 이가 없으면 내가 찾는다는 말이다. 사람을 찾는 것은 내 일이 아니다
+        if (std::string& last = w.back(); last.rfind("중", 0) == 0) w.pop_back(); else last.resize(last.rfind("중"));
+        for (size_t i = 0; i < w.size(); ++i) {
+            if (std::regex_match(w[i], search)) looks = looks || w[i] != "보는" || (i && std::regex_match(w[i - 1], work)); else if (!std::regex_match(w[i], work) && !std::regex_match(w[i], mine) && !std::regex_match(w[i], idle)) return false;
+            own = own || std::regex_match(w[i], mine);
+        }
+        return looks || own;
+    };
+    const auto others = [&](const std::string& s) {  // "시에서 곧 정리하겠습니다": 하는 이가 따로 있다
+        static const std::regex who("^.+(?:이|가|께서|에서)$"), not_("^(?:내가|제가|(?:많|깊|높|같|굳|가까|깨끗|일일|틈틈)이|(?:자료|내용|글|웹|인터넷|화면|창|문서|여기|거기|이 중)에서)$");
+        const std::vector<std::string> w = split(s); return std::any_of(w.begin(), w.end(), [&](const std::string& x) { return std::regex_match(x, who) && !std::regex_match(x, not_); });
+    };
+    const auto willDo = [&](const std::string& s) {  // "…ㄹ게(요)", "…ㄹ까(요)", "…겠어(요)", "…겠습니다", "…는 중이야"
+        for (const char* w : {"겠습니다", "겠어", "겠어요"}) if (ends(s, w)) { static const std::regex seek("(?:찾|알아|검색)[^ ]*(?: ?(?:보|드리)[^ ]*)?$"); return std::regex_search(s, seek) ? !seeker(s) : !others(s); }
+        for (const char* w : {"게", "게요", "까", "까요"}) if (ends(s, w)) {
+            size_t i = s.size() - std::char_traits<char>::length(w), at = i; while (at && (static_cast<unsigned char>(s[--at]) & 0xC0) == 0x80) {}
+            if (at < i) { const unsigned v = impl::nextCode(s, at); if (v >= 0xAC00 && v <= 0xD7A3 && (v - 0xAC00) % 28 == 8) return true; }
+        }
+        return false;
+    };
+    bool promised = false;
+    for (const impl::Sentence& one : impl::sentences(text)) {
+        const size_t a = one.text.find_first_not_of(" \t\r,~*_"); if (a == impl::npos) continue;
+        const std::string s = one.text.substr(a, one.text.find_last_not_of(" \t\r,~*_") - a + 1);
+        size_t letters = 0; for (const unsigned char c : s) letters += (c & 0xC0) != 0x80;
+        if (letters > 60 || s.find_first_of("0123456789:\"'|`") != impl::npos || impl::any(s, {"못", "없", " 안 ", "모르", "니까", "라서", "지만", "는데", "라고", "“", "‘"}) || s.rfind("안 ", 0) == 0) return false;
+        size_t two = s.rfind(' '); if (two != impl::npos && two) two = s.rfind(' ', two - 1);  // 하겠다는 일은 끝의 두 낱말에 있다
+        const bool now = ends(s, "중이야") || ends(s, "중이에요") || ends(s, "중입니다") || ends(s, "중");
+        if (now ? busy(s) : willDo(s) && impl::any(two == impl::npos ? s : s.substr(two), {"찾", "알아", "검색", "확인", "살펴", "살피", "조사", "정리", "읽", "추려", "골라", "간추", "짚", "들여다", "보겠", "볼게", "보고", "말해", "알려", "적", "저장", "답"})) { promised = true; continue; }
+        if (letters <= 14 && impl::any(s, {"잠깐", "잠시", "조금만", "금방", "기다려"})) continue;
+        if (!impl::isOne(s, {"네", "넵", "예", "응", "어", "그래", "좋아", "좋아요", "자", "음", "알았어", "알았어요", "알겠어", "알겠어요", "알겠습니다", "물론", "물론이지"})) return false;
+    }
+    return promised;
+}
+
+// 그 다짐이 사용자가 적어 달라고 한 글인가(#175): "확인하겠다고 답장.txt에 적어 줘", "부장님께 보낼 답장 하나 써 줘". 찾아서 적으라는 말이면 다짐은 답이 아니다
+// "이사한다는 소식 알려 줘"처럼 묻는 말에도 "…다는"이 있어서, 적거나 남기거나 저장하거나 복사하라는 말이 뒤따를 때만 불러 준 글로 본다
+// shortcut: 옮길 말은 "…다고, …라고, …다는"의 마지막 하나로 본다. 다른 꼴이 재기에서 보이면 넓힌다
+inline bool dictated(const std::string& text, const std::string& asked) {
+    std::string in; for (const char c : asked) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') in += c;
+    size_t end = impl::npos, len = 0;
+    for (const char* k : {"다고", "라고", "다는", "라는", "겠습니다", "겠어요"}) for (size_t p = in.find(k); p != impl::npos; p = in.find(k, p + 1)) if ((end == impl::npos || p > end) && !(p >= 3 && in.compare(p - 3, 3, "뭐") == 0)) { end = p; len = std::char_traits<char>::length(k); }
+    const std::string said = end == impl::npos ? std::string() : in.substr(0, end), rest = end == impl::npos ? in : in.substr(end + len);
+    for (const char* k : {"적어", "저장", "써 ", "써드", "지어", "만들어", "복사"}) if (text.find(k) != impl::npos && said.find(k) == impl::npos) return false;  // "바로 적어 볼게"는 시킨 일에 대한 다짐이다
+    if (impl::any(rest, {"찾아", "찾은", "알아봐", "알아보", "알아낸", "조사", "검색", "요약", "확인", "살펴", "정리해", "정리한", "골라", "추려", "읽고", "읽어"})) return false;
+    static const std::regex write("(?:적어|써|남겨|지어|만들어|저장해|복사해|추가해|메모해|작성해|더해|붙여|넣어|담아)(?:서|줘|주|줄|드려|드릴|달라|봐|둬|두|놔|놓아|라|요|저장|복사|[.!~]|$)|(?:바꿔|고쳐)(?:서|줘|주|줄)|(?:저장|복사|추가|메모)(?:좀)?(?:해줘|해주|해줄|부탁|[.!~]|$)|보낼까|보내면좋");
+    if (!std::regex_search(rest, write)) return false;
+    static const std::regex about("^(?:[^.!?]{0,60})(?:말|글|답|회신|메시지|문자|쪽지|메모|안내|편지|메일|공지|문구|문장|내용|약속|다짐|식으로|거|걸|것)");
+    if (end != impl::npos) { const std::string mark = in.substr(end, len); if ((mark == "다는" || mark == "라는") && (rest.rfind("데", 0) == 0 || !std::regex_search(rest, about))) return false;  // "이사한다는데", "이사한다는 소식 적어 줘"는 들은 일이다
+        for (const char* k : {"해서", "하던", "하는데", "들었", "했", "그러", "하니", "하길래", "하네"}) if (rest.rfind(k, 0) == 0) return false; return true; }  // "좋다고 하던데"는 들은 말이다
+    return impl::any(rest, {"답장", "회신", "쪽지", "메시지", "문자", "편지", "다짐", "각오", "목표", "공지", "안내문", "대사", "문구", "인사"}) && impl::any(rest, {"써", "지어", "만들", "적", "작성", "보낼"});
 }
 
 struct Context {

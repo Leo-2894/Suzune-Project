@@ -399,10 +399,15 @@ inline size_t memoWords(const std::vector<std::string>& have) {  // 메모에 �
     return n;
 }
 
-// 읽으면 안 되는 조각인가: 한글이 남았거나, 앱이 쓰는 줄이나 `[ja]`가 섞였거나, 영어 메모다. 이 줄들은 버릴 뿐 하지도 저장하지도 않는다. first 는 답의 첫 조각인가
+inline bool otherScript(const std::string& text) {  // 라틴, 한글, 한자, 가나, 그리스 문자가 아닌 글자가 셋 이상 이어진다
+    int run = 0;
+    for (size_t i = 0; i < text.size();) { const unsigned c = answercheck::impl::nextCode(text, i); run = (c >= 0x400 && c <= 0x10FF) || (c >= 0x1200 && c <= 0x1DFF) ? run + 1 : 0; if (run >= 3) return true; }
+    return false;
+}
+// 읽으면 안 되는 조각인가: 한글이나 다른 문자가 남았거나, 앱이 쓰는 줄이나 `[ja]`가 섞였거나, 영어 메모다. 이 줄들은 버릴 뿐 하지도 저장하지도 않는다. first 는 답의 첫 조각인가
 // shortcut: 일본어로 쓴 설명은 알아보지 못한다
 inline bool wrong(const std::string& piece, bool first) {
-    if (hasHangul(piece)) return true;
+    if (hasHangul(piece) || otherScript(piece)) return true;
     const std::string low = lower(piece);
     for (const char* w : {"[ja]", "[task", "[mem", "[remind", "[scene:"}) if (low.find(w) != std::string::npos) return true;
     if (memoWords(latinWords(piece)) >= 3) return true;

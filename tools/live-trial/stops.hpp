@@ -29,6 +29,8 @@ private:
     bool work_; long long limit_, since_ = -1, ok_ = -1;
 };
 
+// 화면을 진짜로 잠그나. lock 부탁 하나만 든 시험지를 처음 할 때만이다. 창 없는 연습, 준비만 보기, 이미 한 번 한 시험지에서는 가짜다
+inline bool realLock(size_t items, bool lock, bool quiet, bool setupOnly, size_t past) { return items == 1 && lock && !quiet && !setupOnly && !past; }
 inline bool noOthers(bool read, size_t players) { return read && !players; }  // 다른 재생 앱이 없다고 말할 수 있나. 읽지 못했으면 아니다
 
 // 준비에서 파일이나 주소를 연다. done: 아직이면 -1, 못 열었으면 0, 열었으면 1. asked: 어떤 앱으로 열지 묻는 창이 새로 떠서 닫았나. nap: 잠깐 쉬고 지금(밀리초)을 준다

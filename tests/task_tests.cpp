@@ -12,9 +12,9 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
 struct FakeHttp : HttpTransport {  // 받은 요청을 모두 기록하고 정한 답을 돌려준다
-    std::vector<std::string> bodies; std::string content;
+    std::vector<std::string> bodies; std::string content, later;  // later: 자료가 든 요청에 하는 답(비면 content)
     HttpResponse post(const std::string&, const std::string& b) override {
-        bodies.push_back(b); HttpResponse r; r.status = 200; r.body = "{\"message\":{\"content\":\"" + jsonEscape(content) + "\"}}"; return r;
+        bodies.push_back(b); HttpResponse r; r.status = 200; r.body = "{\"message\":{\"content\":\"" + jsonEscape(!later.empty() && b.find("웹비밀77") != std::string::npos ? later : content) + "\"}}"; return r;
     }
 };
 static bool has(const std::string& s, const char* w) { return s.find(w) != std::string::npos; }
@@ -258,7 +258,7 @@ int main() {
         CHECK(!has(debug, "화면비밀42") && has(debug, "[화면 자료: 앱: 모의.exe"));  // /debug 에는 앱과 글자 수만
         // R1-1: 읽기 뒤 답에 같은 읽기 제안이 붙어 와도 승인 칸이 생기지 않는다(읽기 뒤 읽기)
         const size_t before = c.tasks.list().size();
-        http.content = "다시 볼게.\n[task:read] 같은 창";
+        http.content = "창에는 표가 하나 있어.\n[task:read] 같은 창";
         ChatResult again = materialReply(live, c, done);
         CHECK(again.ok && again.taskJson.empty() && again.notice.empty() && c.tasks.list().size() == before && fake->runs == 1);
         // #126 범위 0-4: 화면 자료가 든 호출의 작업 줄만 온 답은 동작 이름만 남긴다(대상 글이 화면 글에서 왔을 수 있어 원문을 남기지 않는다)
@@ -328,7 +328,7 @@ int main() {
         Split sp(live); CommandContext c; c.tasks.use(searchWith(sp));
         live.memoryPrompt = [&c] { return c.tasks.prompt() + c.memory.prompt(); };
         h.content = "예전 얘기야."; handleInput(sp, c, "이전대화비밀 얘기 기억해");
-        h.content = "찾아볼게.\n[task:search] 서울 날씨 이전대화비밀";
+        h.content = "찾아볼게.\n[task:search] 서울 날씨 이전대화비밀"; h.later = "흐리고 비가 온대.\n[task:search] 서울 날씨 이전대화비밀";
         ChatResult asked = handleInput(sp, c, "서울 날씨 알아봐 줘");
         CHECK(sp.asked.size() == 1 && sp.asked[0] == "서울 날씨 알아봐 줘");  // 검색 요청은 이번 요청 글뿐(모델이 다듬은 글·맥락·기억 없음)
         CHECK(asked.ok && asked.sources.size() == 2 && h.bodies.size() == 3 && has(h.bodies[2], "웹비밀77") && !has(h.bodies[2], "\"tools\""));

@@ -411,6 +411,65 @@ int main() {
                                ".사진 폴더에 새 파일 저장되면 그 폴더 열어 줘", ".다시 다운 끝나면 알려 줘"})
             CHECK(waits::asks(in));
     }
+    // ---- 끄기, 절전, 잠그기와 "10분 뒤에"(#175 바퀴 2). 모델 호출 0 ----
+    {   // 말 전체를 알아들었을 때만 답한다
+        const auto got = [](const char* in, int now = 9 * 3600) { const later::Order o = later::read(in, "미도리", now); std::string s = o.ok ? std::to_string(o.afterMs / 1000) + (o.tooLong ? "!" : "") : "-"; for (const auto& x : o.steps) s += " " + x.action + (x.words.empty() ? "" : "=" + x.words); return s; };
+        CHECK(got("컴퓨터 좀 꺼 줘") == "0 pc.off" && got("미도리야, 노트북 종료해 주실 수 있나요?") == "0 pc.off" && got("PC 절전 모드로 바꿔 줘") == "0 pc.sleep" && got("금방 올 테니까 화면 잠가 줘") == "0 pc.lock");
+        CHECK(got("열두 분 뒤에 컴퓨터 꺼 줘") == "-" && got("십이 분 뒤에 컴퓨터 꺼 줘") == "720 pc.off" && got("소리 두 시간 반 뒤에 45로 낮춰 줘") == "9000 volume.set=45" && got("20분 있다가 음악 끄고 컴퓨터 재워 줘") == "1200 media.pause pc.sleep");
+        CHECK(got("1분 30초 뒤에 음소거해 줘") == "90 mute" && got("13시간 뒤에 컴퓨터 꺼 줘") == "46800! pc.off" && got("5분 뒤에 컴퓨터 끄고 소리 줄여 줘") == "-");
+        CHECK(got("오후 3시에 컴퓨터 꺼 줘") == "21600 pc.off" && got("11시 반에 화면 잠가 줘") == "9000 pc.lock" && got("8시에 컴퓨터 꺼 줘") == "39600 pc.off" && got("밤 11시에 컴퓨터 꺼 줘", 22 * 3600) == "3600 pc.off" && got("새벽 1시에 컴퓨터 꺼 줘", 23 * 3600) == "7200 pc.off" && got("3시에 컴퓨터 꺼 줘", -1) == "-");
+        CHECK(later::read("밤 11시 20분에 PC 꺼 줘", "", 22 * 3600).when == "오후 11시 20분에" && later::read("12시에 PC 꺼 줘", "", 9 * 3600).when == "오후 12시에" && later::read("한 시간 반 뒤에 PC 꺼 줘").when == "1시간 30분 뒤에");
+        for (const char* no : {"컴퓨터 끄지 말아 줘", "화면 잠가 줘 아 됐어", "형이 컴퓨터 끄래", "형이 한 시간 뒤에 꺼 달라고 했어", "나 어제 컴퓨터 꺼 줬는데", "컴퓨터 꺼?", "컴퓨터 꺼도 될까", "화면 잠그는 법", "보일러 10분 뒤에 꺼 줘", "거실 컴퓨터 꺼 줘",
+                               "10분 뒤에 컴퓨터 끄라고 알려 줘", "15분 뒤에 볼륨 20?", "'화면 잠가 줘'가 일본어로 뭐야", "모레 3시에 컴퓨터 꺼 줘", "5분마다 소리 줄여 줘", "5분 뒤에 아니 10분 뒤에 컴퓨터 꺼 줘", "10분 뒤에 볼륨 130으로 해 줘", "소리 줄여 줘", ""}) CHECK(got(no) == "-");
+        // 묻는 말, 버릇, 남이 한다는 말은 시킨 말이 아니다. "몇 분 뒤에"도 같다(#175)
+        for (const char* lead : {"어떻게 ", "이렇게 ", "왜 ", "뭐 하려고 ", "어디 가는데 ", "누가 보는데 ", "뭐 하게 ", "나는 늘 남이 못 보게 ", "나는 남이 볼 거니까 ", "저는 졸려 ", "시숙은 애들이 만지니까 ", "누구는 못 보게 ", "우리 이모는 피곤해 ", "정우 애들이 못 보게 ", "처제가 남이 못 보게 ", "막내가 자려고 ", "요즘은 애들이 보니까 ", "항상 남이 못 보게 ", "회사 규칙이라서 ", "점심에는 사람이 많은데 ", "보통 자리 비울 거니까 ", "친구가 아무도 못 보게 ", "습관이라서 "})
+            for (const char* e : {"화면 잠가", "화면 잠가요", "10분 뒤에 볼륨 줄여", "10분 뒤에 음악 꺼", "한 시간 뒤에 화면 잠가"}) if (got((std::string(lead) + e).c_str()) != "-") { std::printf("FAIL 시킨 말 아님 %s%s\n", lead, e); ++failures; }
+        for (const char* lead : {"어떻게 ", "왜 ", "나는 늘 남이 못 보게 ", "시숙은 애들이 만지니까 ", "처제가 남이 못 보게 ", "우리 이모는 피곤해 "}) CHECK(got((std::string(lead) + "화면 잠가 줘").c_str()) == "-");
+        for (const char* lead : {"잠깐 나갔다 올게 ", "남이 못 보게 ", "누가 못 보게 ", "누가 볼지도 모르니까 ", "애들이 만지니까 ", "자리 비우니까 ", "나 이제 자려고 ", "오늘은 그만할 거니까 ", "미도리야 졸려 ", "엄마가 오니까 ", "언제 올지 모르니까 ", "보는 사람이 있으니까 "})
+            for (const char* e : {"화면 잠가 줘", "화면 잠가", "10분 뒤에 볼륨 줄여 줘"}) if (got((std::string(lead) + e).c_str()) == "-") { std::printf("FAIL 시킨 말 %s%s\n", lead, e); ++failures; }
+        CHECK(got("나는 이제 나갈 거니까 화면 잠가 줘") == "0 pc.lock" && got("어디 좀 갔다 올 건데 화면 잠가 줘") == "0 pc.lock");
+        for (const char* t : {"이따가 컴퓨터 꺼 줘", "밥 다 되면 컴퓨터 꺼 줘", "30분쯤 뒤 자동으로 꺼지게", "내일 꺼 줘"}) CHECK(later::timed(t));
+        for (const char* t : {"컴퓨터 꺼 줘", "이 분위기에 컴퓨터 꺼 줘", "화면 잠가 줘"}) CHECK(!later::timed(t));
+    }
+    struct Power {  // 앱과 같은 순서로 실행기를 끼운다. 잠그기도 끄기도 가짜다
+        Pc pc; int locks = 0; bool sticks = true;
+        Power() { pc.ctx.waitPc->lock = [this] { ++locks; return sticks; }; pc.ctx.tasks.use(std::make_shared<PowerExecutor>(pc.desk, pc.ctx)); }
+    };
+    for (const char* dot : {".", ""}) {
+        const std::string d = dot;
+        {   // 잠그기는 바로 한다. 시키지 않은 말, 거둔 말, 남의 말이면 앱이 먼저 하지 않는다
+            Power p; const ChatResult r = p.pc.say(d + "화면 잠가 줘"); CHECK(p.locks == 1 && p.pc.model.calls == 0 && r.taskJson.empty() && has(r.text, "화면을 잠갔어"));
+            p.sticks = false; CHECK(has(p.pc.say(d + "컴퓨터 잠가 줘").text, "못 잠갔어") && p.locks == 2);
+            for (const char* no : {"어떻게 화면 잠가", "나는 늘 남이 못 보게 화면 잠가", "시숙은 애들이 만지니까 화면 잠가", "처제가 자려고 화면 잠가"}) for (const char* plan : {"pc.lock|", "none|x"}) { const size_t waits = p.pc.ctx.waits.list().size(); p.pc.say(d + no, {plan}); if (d.empty()) CHECK(p.locks == 2); p.pc.say(d + "나는 늘 졸려 10분 뒤에 볼륨 줄여", {"none|x"}); CHECK(p.pc.ctx.waits.list().size() == waits); }
+            p.locks = 2;
+            for (const char* no : {"화면 잠그지 마", "화면 잠가 줘 아니다 됐어", "누나가 화면 잠가 달래", "아까 화면 잠갔어"}) p.pc.say(d + no, {"none|x"});
+            CHECK(p.locks == 2);
+        }
+        {   // 끄기는 늘 승인받고, 승인한 뒤에도 60초를 센다. 그사이 취소할 수 있다
+            Power p; ChatResult r = p.pc.say(d + "컴퓨터 꺼 줘"); CHECK(p.pc.model.calls == 0 && !r.taskJson.empty() && !p.pc.ctx.powerCount && has(r.text, "PC를 끌까?"));
+            CHECK(has(p.pc.approve(r, 0).text, "60초 뒤에 PC를 끌게") && p.pc.ctx.powerCount && p.pc.tick(59000).power != "" && p.pc.powered == 0);
+            cancelPower(p.pc.ctx, p.pc.ctx.powerCount->id); p.pc.tick(70000); CHECK(p.pc.powered == 0);
+            r = p.pc.say(d + "PC 절전 모드로 해 줘"); p.pc.approve(r, 0); p.pc.tick(131000); CHECK(p.pc.powered == 1 && !p.pc.off);
+            r = p.pc.say(d + "노트북 꺼 줘"); p.pc.ctx.tasks.expire(); p.pc.tick(900000); CHECK(p.pc.powered == 1);  // 승인하지 않으면 끄지 않는다
+        }
+        {   // 때를 말한 일: 소리는 바로 기다리고, 끄기는 승인한 뒤에 기다린다. 때는 부탁한 때부터 센다
+            Power p; ChatResult r = p.pc.say(d + "3분 뒤에 볼륨 25로 줄여 줘"); CHECK(p.pc.model.calls == 0 && r.taskJson.empty() && has(r.text, "3분 뒤에 볼륨을 25로 할게.") && p.pc.desk->ran.empty());
+            p.pc.tick(179000); CHECK(p.pc.desk->ran.empty()); p.pc.tick(180000); CHECK(p.pc.desk->ran.size() == 1 && has(p.pc.desk->ran[0], "volume.set") && has(p.pc.desk->ran[0], "25")); p.pc.tick(400000); CHECK(p.pc.desk->ran.size() == 1);
+            r = p.pc.say(d + "10분 뒤에 컴퓨터 꺼 줘"); CHECK(!r.taskJson.empty() && p.pc.ctx.waits.list().empty()); p.pc.now += 30000; p.pc.approve(r, 0); CHECK(p.pc.ctx.waits.list().size() == 1);
+            p.pc.tick(999000); CHECK(!p.pc.ctx.powerCount); p.pc.tick(1000000); CHECK(p.pc.ctx.powerCount && p.pc.powered == 0); p.pc.tick(1060000); CHECK(p.pc.powered == 1 && p.pc.off);
+            p.pc.say(d + "2분 뒤에 소리 끄고 화면 잠가 줘"); p.pc.tick(1180000); CHECK(p.locks == 1 && has(p.pc.desk->ran.back(), "mute"));
+            p.pc.say(d + "1분 뒤에 소리 꺼 줘"); CHECK(has(p.pc.say(".기다리는 것 다 취소").text, "1개") ); const size_t was = p.pc.desk->ran.size(); p.pc.tick(9000000); CHECK(p.pc.desk->ran.size() == was);
+            CHECK(has(p.pc.say(d + "20시간 뒤에 컴퓨터 꺼 줘").text, "12시간 안") && p.pc.ctx.waits.list().empty());
+        }
+    }
+    {   // 모델이 낸 끄기와 잠그기: 때를 빠뜨렸으면 하지 않고, 모르는 말이면 묻는다
+        Power p; const ChatResult r = p.pc.say(".밥 다 되면 컴퓨터 꺼", {"pc.off|"}); CHECK(r.taskJson.empty() && has(r.text, "30분 뒤에 컴퓨터 꺼 줘"));
+        CHECK(has(p.pc.say(".이따가 노래 멈추고 화면 잠가", {"media.pause|\npc.lock|"}).text, "30분 뒤에") && p.locks == 0 && p.pc.desk->ran.empty());
+        const pc::Task t = p.pc.ctx.tasks.propose("pc.lock", "", "자리 비우니까 누가 못 보게 해 줘", false); CHECK(t.status == pc::Status::Pending && p.locks == 0);
+        const pc::Task off = p.pc.ctx.tasks.propose("pc.off", "", "컴퓨터 꺼 줘", true); CHECK(off.status == pc::Status::Pending && !p.pc.ctx.powerCount);  // 자료가 시킨 끄기도 묻는다
+        CHECK(p.pc.ctx.tasks.propose("pc.off", "", "컴퓨터 꺼 줘", false, false, true, true).status == pc::Status::Pending);  // 승인한 계획 안에서도 다시 묻는다
+        Pc plain; plain.say("화면 잠가 줘"); CHECK(plain.model.calls == 1);  // 잠글 수 없는 실행이면 전에 가던 길
+    }
     std::printf(failures ? "wait_tests: %d 실패\n" : "wait_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;
 }

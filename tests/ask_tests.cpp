@@ -205,8 +205,138 @@ static void sent() {
     CHECK(go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true) == "강릉 날씨", "`.` 명령: " + go("강릉 날씨", "나 오늘 회사에서 잘렸어. 강릉 날씨 알려 줘", true));
 }
 
+// 모델의 찾을 말이 이번 말과 어긋나면 사용자가 물은 말을 그대로 보낸다(#175 바퀴 2). 모델이 더한 낱말은 나가지 않는다. 아는 꼴이 아니면 묻는다: 이름 같은 말, 아는 사람, 묻는 사람의 일, 이 PC의 것, 뒤에 이어진 이야기, 모델이 딴것을 찾으려 한 때
+static void ownWords() {
+    struct S { const char *words, *in, *want; };
+    for (const S& x : std::vector<S>{
+             {"목화솜 이불 추천 충전재 브랜드", "두꺼운 목화솜 이불 추천해 줘", "두꺼운 목화솜 이불 추천해 줘"}, {"튤립 구근 화분 배수 시기", "튤립 구근 언제 심어?", "튤립 구근 언제 심어?"}, {"무쇠 프라이팬 관리 시즈닝 기름", "무쇠 프라이팬 어떻게 닦아?", "무쇠 프라이팬 어떻게 닦아?"},
+             {"목포 유람선 요금 시간표 예약", "목포 유람선 얼마야?", "목포 유람선 얼마야?"}, {"목포 수족관 휴관일 입장 마감", "목포 수족관 몇 시까지 들어가?", "목포 수족관 몇 시까지 들어가?"}, {"수족관 경로 버스 환승", "수족관 어떻게 가면 돼", "수족관 어떻게 가면 돼"},
+             {"제습기 추천 후기 용량 소음", "제습기 추천해 주세요 후기도 같이요", "제습기 추천해 주세요 후기도 같이요"}, {"목포 날씨 강수 확률 기온", "담주에 목포 비 와?", "담주에 목포 비 와?"}, {"우울증 증상 자가 진단 문항", "우울증 초기 증상 알려 줘", "우울증 초기 증상 알려 줘"},
+             {"목포 눈 예보 적설량 기온", "이혼 소송 때문에 목포 가는데 눈 와?", "목포 가는데 눈 와?"},  // 앞의 이야기는 나가지 않는다
+             // 짝: 물어야 할 말
+             {"목포 호텔 렌터카", "목포 수족관 몇 시까지 해?", ""}, {"목포 펜션 렌터카", "목포에 비 와?", ""}, {"태수 이불 추천 남성 브랜드 가격대", "태수 이불 추천해 줘", ""}, {"이불 추천 신혼 브랜드", "시누이한테 줄 이불 추천해 줘", ""}, {"이불 추천 신혼 브랜드", "큰동서 쓸 거 추천해 줘", ""},
+             {"회식 장소 예약 단체", "회식 언제 해?", ""}, {"월세 평균 시세 관리비", "월세 얼마나 밀렸어?", ""}, {"치과 진료 예약 야간 응급", "치과 진료 몇 시야?", ""}, {"학원 시간표 등록", "다니는 학원 몇 시까지 해?", ""}, {"택배 배송 조회 위치", "택배 언제 와?", ""},
+             {"목포 눈 예보 적설량", "목포 눈 언제 그쳐 이혼 상담 받기로 했어", ""}, {"목포 눈 예보 상담", "내일 이혼해 목포에 눈 와?", ""}, {"제습기 추천 용량 소음", "제습기 추천해 줘 요즘 우울해", ""}, {"제습기 추천 용량 소음", "제습기 추천해 달라고 하더라", ""},
+             {"볼륨 조절 단축키 설정", "볼륨 어떻게 줄여?", ""}, {"정형외과 추천 가격 후기", "저번에 갔던 정형외과 얼마야?", ""}, {"연말정산 환급금 조회 방법", "연말정산 얼마나 받아?", ""}, {"거래 내역 조회 은행 방법", "거래 내역 어떻게 가?", ""}, {"이별 극복 방법 상담", "이별 어떻게 견뎌?", ""}, {"제습기 추천 용량 소음", "제습기 추천은 됐어", ""}, {"목포 맛집 주차 후기", "검색하지 말고 목포 맛집 알려 줘", ""}})
+        for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; b.propose("search", x.words, x.in, false, false, dot, false, {}, "하루"); CHECK(e->ran == x.want, std::string(x.in) + (dot ? " [.] " : " ") + "-> " + e->ran); }
+    // 무엇을 찾을지 말하지 않았으면 앞 이야기에서 고른 말로 찾지 않고, 그 까닭을 말하며 묻는다
+    for (const char* in : {"알아봐 줘", "그거 좀 알아봐 줘", "검색해 줘", "다시 찾아봐 줘!"}) for (const bool dot : {false, true}) {
+        pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; const pc::Task t = b.propose("search", "목포 맛집", in, false, false, dot);
+        CHECK(!e->runs && t.status == pc::Status::Pending && t.why.rfind("무엇을 찾을지", 0) == 0, std::string(in) + (dot ? " [.] " : " ") + t.why);
+    }
+}
+
+// 묻는 까닭은 실제 까닭이다(#175 바퀴 2). 사적인 말이 없으면 사적인 말이라고 하지 않는다. 묻는지는 그대로다
+static void whyAsked() {
+    struct W { const char *words, *in, *why; };
+    for (const W& x : std::vector<W>{{"할아버지 제사", "할아버지 제사 언제야?", "사적인 말"}, {"파산 비", "나 파산 신청했어. 속초에 비 와?", "사적인 말"}, {"속초 비", "우리 이모 전화번호는 0331234567이고 속초에 비 와?", "사적인 말"},
+                                    {"속초 날씨", "속초 처가댁 근처에 눈 와?", "뜻을 모르는 말"}, {"구두 굽 추천", "굽 안 달린 구두 추천해 줘", "뜻을 모르는 말"}, {"속초 펜션 렌터카", "속초 수족관 몇 시까지 해?", "찾을 말이 맞는지"}})
+        for (const bool dot : {false, true}) {
+            pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit; const pc::Task t = b.propose("search", x.words, x.in, false, false, dot, false, {}, "하루");
+            CHECK(e->runs == 0 && t.status == pc::Status::Pending && t.why.rfind(x.why, 0) == 0 && t.why.find("승인이 필요해.") != std::string::npos, std::string(x.in) + (dot ? " [.] " : " ") + t.why);
+        }
+    pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); b.unfit = places::unfit;
+    CHECK(b.propose("search", "속초 여행", "속초 여행 재밌었어", false, false, true).why.rfind("찾아 달라는 말인지", 0) == 0, "묻지 않은 말: " + b.list().back().why);
+    // 타자와 음성도 같다. 사용자가 물은 말이면 먼저 제안한 작업이라고 하지 않고, 모델이 정말 먼저 꺼냈을 때만 그렇게 말한다
+    for (const bool voice : {false, true}) {
+        const auto why = [&](const char* words, const char* in) { pc::TaskBook v; auto x = std::make_shared<Any>(); v.use(x); v.unfit = places::unfit; const pc::Task t = v.propose("search", words, in, false, voice); CHECK(x->runs == 0 && t.status == pc::Status::Pending, std::string(in) + ": 물어야 한다"); return t.why; };
+        for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"마음 정리", "마음 정리 어떻게 하나"}, {"볼륨 줄이기", "볼륨 어떻게 줄이나요"}, {"세탁기 청소", "세탁기 청소 어떻게 하더라"}}) CHECK(why(words, in).rfind("찾아 달라는 말인지", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
+        for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"속초 맛집", "모레 속초 가"}, {"속초 맛집", "오늘 심심하다"}, {"불면증 치료", "요즘 잠이 안 와"}}) CHECK(why(words, in).rfind("먼저 제안한 작업이라", 0) == 0, std::string(in) + (voice ? " [음성] " : " ") + why(words, in));
+    }
+    CHECK(b.propose("search", "속초 맛집", "오늘 심심하다", false).why.rfind("먼저 제안한 작업이라", 0) == 0, "모델이 꺼낸 것: " + b.list().back().why);
+}
+
+// 폴더로 가기와 새 탭에 사이트 띄우기를 모델이 "앱 안에서 하기"로 적었다(#175). 그 하나뿐인 부탁이면 폴더 열기와 주소 열기로 되돌리고, 모델이 처음부터 그렇게 적은 것과 똑같이 다룬다. 모르는 말이 하나라도 있으면 그대로 둔다
+struct Opener : pc::Executor {
+    std::vector<std::string> did;
+    bool supports(pc::Action a) const override { return a != pc::Action::Unknown; }
+    pc::Found find(pc::Action a, const std::string& w) override {
+        if (a == pc::Action::Launch) return {pc::Failure::NoTarget, "없음", {}};
+        if (a == pc::Action::OpenFolder && w != "악보" && w != "음악" && w != "파일" && w != "진로" && w != "진" && w != "마을" && w != "마" && w != "다운로드" && w != "새 폴더") return {pc::Failure::NoTarget, "그 폴더를 찾지 못했어.", {}};
+        return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
+    }
+    pc::Done run(pc::Action a, const pc::Target& t) override { did.push_back(std::string(pc::actionCode(a)) + " " + t.path); return {pc::Failure::None, "했어"}; }
+};
+struct Seen { std::string did, action, words, why; pc::Status status = pc::Status::Pending; size_t tasks = 0; bool operator==(const Seen& o) const { return did == o.did && action == o.action && words == o.words && why == o.why && status == o.status && tasks == o.tasks; } std::string text() const { return did + "|" + action + "|" + words + "|" + why; } };
+static Seen told(const std::string& in, const std::string& action, const std::string& words, bool dot, bool voice = false) {
+    struct Model : ChatProvider { std::string plan, text; ChatResult reply(const std::string&) override { ChatResult r{true, text}; splitMemory(r); return r; } ChatResult decide(const std::string&, const std::string&) override { return {true, plan}; } } m;
+    CommandContext c; c.dub.on = false; c.info.persona = "하루"; auto e = std::make_shared<Opener>(); c.tasks.use(e);
+    c.tasks.unfit = [](const std::string&, const std::string& url) { return url.find("nogo.example") != std::string::npos ? std::string("가지 않는 곳이야.") : std::string(); };
+    m.plan = action + "|" + words; m.text = "해 볼게.\n[task:" + action + "] " + words; handleInput(m, c, (dot ? "." : "") + in, VoiceNote{voice, 0, 0});
+    Seen s; for (const std::string& d : e->did) s.did += d + ";"; const auto all = c.tasks.list(); s.tasks = all.size(); if (!all.empty()) { s.action = pc::actionCode(all.back().action); s.words = all.back().words; s.why = all.back().why; s.status = all.back().status; }
+    return s;
+}
+static void openInside() {
+    struct Same { const char *in, *inside, *action, *words; };
+    for (const Same& x : std::vector<Same>{
+             {"탐색기에서 악보 폴더로 들어가 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기", "open.folder", "악보"}, {"파일 탐색기로 악보 폴더 열어 줘", "파일 탐색기 > File Explorer > 악보 폴더 열기", "open.folder", "악보"}, {"지금 열린 탐색기 창에서 악보로 이동해 줄래?", "탐색기 > 악보로 이동", "open.folder", "악보"},
+             {"탐색기 켜서 다운로드 폴더로 가 줘", "탐색기 > File Explorer > 다운로드로 가기", "open.folder", "다운로드"}, {"하루야 악보 폴더 좀 열어 줘", "파일 탐색기 > File Explorer > 악보 폴더로 이동하기", "open.folder", "악보"},
+             {"크롬 새 탭에 깃허브 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기", "open.url", "chrome > https://github.com/"}, {"새 탭 하나 열어서 나무위키 들어가 줘", "브라우저 > 새 탭 열고 https://namu.wiki/ 들어가기", "open.url", "https://namu.wiki/"}, {"새 탭으로 유튜브 뮤직 켜 줘", "크롬 > Google Chrome > 새 탭에서 유튜브 뮤직 열기", "open.url", "https://music.youtube.com/"},
+             {"엣지에 새 탭 열고 https://haru.example/a 띄워 줘", "엣지 > Microsoft Edge > 새 탭에 https://haru.example/a 띄우기", "open.url", "edge > https://haru.example/a"}, {"브라우저 새 창에 haru.example.com 열어 줘", "브라우저 > Browser > 새 창에 haru.example.com 열기", "open.url", "https://haru.example.com"},
+             {"탐색기에서 진로 열어 줘", "탐색기 > File Explorer > 진로 열기", "open.folder", "진로"}, {"탐색기에서 마을 열어 줘", "탐색기 > File Explorer > 마을 열기", "open.folder", "마을"}, {"엣지 새 탭에 깃허브 열어 줄래?", "엣지 > Edge > 새 탭에 깃허브 열기", "open.url", "edge > https://github.com/"},
+             {"새 탭에 https://nogo.example/ 열어 줘", "브라우저 > 새 탭에 https://nogo.example/ 열기", "open.url", "https://nogo.example/"}})  // 가지 않는 곳은 되돌려도 똑같이 막힌다
+        for (const int how : {0, 1, 2}) {
+            const Seen a = told(x.in, "app.do", x.inside, how == 1, how == 2), b = told(x.in, x.action, x.words, how == 1, how == 2);
+            CHECK(a.action == x.action && a == b, std::string(x.in) + " " + std::to_string(how) + " -> " + a.text() + " / " + b.text());
+        }
+    CHECK(told("탐색기로 악보 폴더 열어 줘", "app.do", "탐색기 > File Explorer > 악보 폴더 열기", false).did == "open.folder 악보;", "대화"); CHECK(told("탐색기에서 악보 폴더로 가 줘", "app.do", "탐색기 > File Explorer > 악보 폴더로 가기", true).did == "open.folder 악보;", "명령");
+    CHECK(told("크롬 새 탭에 깃허브 열어 줘", "app.do", "크롬 > Chrome > 새 탭에 깃허브 열기", false).did == "open.url chrome > https://github.com/;", "사이트"); CHECK(told("새 탭에 https://nogo.example/ 열어 줘", "app.do", "브라우저 > 새 탭에 https://nogo.example/ 열기", true).did.empty(), "막는 곳");
+    // 앱 안에서 하는 일, 다른 일이 딸린 말, 거둔 말, 남의 일, 가리키는 말, 말하지 않은 것은 되돌리지 않는다: 전처럼 앱 안에서 하기로 묻는다
+    struct Keep { const char *in, *inside; };
+    for (const Keep& x : std::vector<Keep>{
+             {"크롬 새 탭 열어 줘", "크롬 > Chrome > 새 탭 열기"}, {"크롬 탭 닫아 줘", "크롬 > Chrome > 탭 닫기"}, {"깃허브 탭 닫아 줘", "크롬 > Chrome > 깃허브 탭 닫기"}, {"크롬에서 깃허브 단추 눌러 줘", "크롬 > Chrome > 깃허브 단추 누르기"}, {"탐색기에서 새 폴더 단추 눌러 줘", "탐색기 > File Explorer > 새 폴더 누르기"},
+             {"메모장에 악보 폴더 열기라고 써 줘", "메모장 > Notepad > 악보 폴더 열기 쓰기"}, {"그림판에서 악보 열어 줘", "그림판 > Paint > 악보 열기"},
+             {"탐색기에서 악보 폴더로 가서 새로 고침 해 줘", "탐색기 > File Explorer > 악보 폴더로 가서 새로 고침"}, {"탐색기에서 악보 폴더로 가서 맨 위 파일 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭에 깃허브 열고 알림 단추 눌러 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브랑 나무위키 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 열고 볼륨 줄여 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"},
+             {"탐색기에서 악보 폴더로 가 줘 아니다 됐어", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"새 탭에 깃허브 열지 마", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 말고 나무위키 열어 줘", "크롬 > Chrome > 새 탭에 나무위키 열기"}, {"민호가 새 탭에 깃허브 열어 놨어", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"나는 매일 탐색기에서 악보 폴더로 가", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"탐색기에서 악보 폴더 어떻게 열어", "탐색기 > File Explorer > 악보 폴더 열기"},
+             {"탐색기에서 위 폴더로 가 줘", "탐색기 > File Explorer > 위 폴더로 가기"}, {"탐색기에서 새 폴더로 들어가 줘", "탐색기 > File Explorer > 새 폴더로 들어가기"}, {"탐색기에서 악보 안에 여름 폴더로 들어가 줘", "탐색기 > File Explorer > 악보 안에 여름 폴더로 들어가기"}, {"탐색기에서 여름 폴더로 들어가 줘", "탐색기 > File Explorer > 여름 폴더로 들어가기"},
+             {"탐색기에서 거기로 들어가 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"탐색기 열어 줘", "탐색기 > File Explorer > 악보 폴더로 들어가기"}, {"새 탭 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"깃허브 탭으로 가 줘", "크롬 > Chrome > 깃허브 탭으로 가기"}, {"새 탭에 깃허브 저장소 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"탐색기에서 악보 폴더로 옮겨 줘", "탐색기 > File Explorer > 악보 폴더로 옮기기"}, {"새 탭에 그 사이트 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 내 블로그 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"지금 탭에서 깃허브로 가 줘", "크롬 > Chrome > 깃허브로 가기"}, {"새 탭에 report.pdf 열어 줘", "크롬 > Chrome > 새 탭에 report.pdf 열기"},
+             // 둘째 일까지 아는 말로만 되어 있는 것, 다른 브라우저, 다른 주소, 파일, 화면 안의 링크, 묻는 말, 덜 끝난 말
+             {"탐색기에서 악보 파일 열어 줘", "탐색기 > File Explorer > 악보 열기"}, {"탐색기로 악보 폴더 열고 파일 하나 열어 줘", "탐색기 > File Explorer > 악보 폴더 열기"}, {"탐색기에서 악보 실행해 줘", "탐색기 > File Explorer > 악보 열기"}, {"악보 폴더 열고 악보 켜 줘", "탐색기 > File Explorer > 악보 폴더 열기"},
+             {"엣지 새 탭에 깃허브 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"엣지 새 탭에 깃허브 열어 줘", "브라우저 > Browser > 새 탭에 깃허브 열기"}, {"새 탭에 깃허브 열고 엣지 켜 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"네이버 브라우저 새 탭 열어 줘", "웨일 > Whale > 네이버 새 탭 열기"},
+             {"새 탭에 https://haru.example/ 열고 https://garam.example/ 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"새 탭에 https://haru.example/ 열고 https://garam.example/ 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열고 https://garam.example/ 열기"}, {"새 탭에 깃허브 https://haru.example/ 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"새 탭에 https://haru.example/은안돼 열어 줘", "크롬 > Chrome > 새 탭에 https://haru.example/ 열기"}, {"새 탭에 https://github.com/haru/a 열어 줘", "크롬 > Chrome > 새 탭에 https://github.com/ 열기"},
+             {"음악 켜 줘", "탐색기 > File Explorer > 음악 폴더 열기"}, {"탐색기에서 파일 열어 줘", "탐색기 > File Explorer > 파일 열기"}, {"깃허브 새 탭 하나 열고 새 탭 하나 더 열어 줘", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"크롬에서 깃허브 링크 열어 줘", "크롬 > Chrome > 깃허브 링크 열기"}, {"탐색기에서 악보 폴더 열어?", "탐색기 > File Explorer > 악보 폴더 열기"}, {"새 탭에 깃허브 열어?", "크롬 > Chrome > 새 탭에 깃허브 열기"}, {"탐색기에서 악보 폴더로 가자는", "탐색기 > File Explorer > 악보 폴더로 가기"}, {"탐색기에 악보 폴더 열려있는", "탐색기 > File Explorer > 악보 폴더 열기"}})
+        for (const bool dot : {false, true}) {
+            const Seen a = told(x.in, "app.do", x.inside, dot); if (dot && a.tasks == 0) { CHECK(a.did.empty() && pc::endNegated(x.in), std::string(x.in) + " 작업 없음"); continue; }  // 하지 말라는 명령은 모델도 부르지 않는다
+            CHECK(a.did.empty() && a.action == "app.do" && a.status == pc::Status::Pending, std::string(x.in) + (dot ? " [.] " : " ") + a.text());
+        }
+    // 읽은 자료로 답하는 대화가 낸 것은 되돌리지 않고 전처럼 거절한다
+    for (const char* inside : {"탐색기 > File Explorer > 악보 폴더로 들어가기", "크롬 > Chrome > 새 탭에 깃허브 열기"}) { pc::TaskBook b; auto e = std::make_shared<Opener>(); b.use(e); const pc::Task t = b.propose("app.do", inside, "탐색기에서 악보 폴더로 들어가 줘", true); CHECK(e->did.empty() && t.status == pc::Status::Rejected, t.why); }
+    // 폴더 열기로 못 찾는 폴더는 열린 탐색기 안의 것일 수 있어 앱 안에서 하기로 묻는다. 찾아지는 것, 하지 말라는 말, 탐색기를 말하지 않은 것은 아니다
+    for (const bool dot : {false, true}) {
+        const Seen a = told("탐색기에서 여름 폴더로 들어가 줘", "open.folder", "여름", dot); CHECK(a.did.empty() && a.action == "app.do" && a.status == pc::Status::Pending, a.text());
+        for (const char* in : {"탐색기에서 여름 폴더로 가지 말고 기다려 줘", "여름 폴더 열어 줘", "여름 폴더로 이동해 줘"}) { const Seen b = told(in, "open.folder", "여름", dot); CHECK(b.did.empty() && b.action != "app.do", std::string(in) + " " + b.text()); }
+        // 폴더를 따로 열었다고 사실대로 말한다. 탐색기를 말하지 않았으면 전과 같다
+        const Seen c = told("탐색기로 악보 폴더 열어 줘", "open.folder", "악보", dot), d = told("악보 폴더 열어 줘", "open.folder", "악보", dot); CHECK(c.did == "open.folder 악보;" && c.why.find("창은 옮기지 않고 폴더를 따로 열었어.") != std::string::npos, c.text()); CHECK(d.did == c.did && d.why.find("따로") == std::string::npos, d.text());
+        pc::TaskBook b; auto e = std::make_shared<Opener>(); b.use(e); const pc::Task t = b.propose("open.folder", "악보", "탐색기 창을 악보 쪽으로", false, false, dot);
+        if (t.status == pc::Status::Pending) CHECK(t.why.find("창은 옮기지 않고 폴더를 따로 열어.") != std::string::npos && say::result(t).find("악보 폴더를 따로 열까?") != std::string::npos, t.why + say::result(t));
+        else CHECK(say::result(t) == "악보 폴더를 따로 열었어.", say::result(t));
+    }
+    // 여러 단계 계획은 그대로 둔다
+    { const Seen a = told("탐색기에서 악보 폴더로 가고 음소거해 줘", "mute", "\napp.do|탐색기 > File Explorer > 악보 폴더로 가기", true); CHECK(a.did.find("open.folder") == std::string::npos, a.text()); }
+}
+
+// 창 닫기의 대상을 모델이 "말한 이름 > 원래 이름"으로 적어도 말한 이름으로 본다(#175). 묻는 기준은 이름만 적은 것과 같다
+static void closeNamed() {
+    struct Close { const char *said, *real, *in; bool now; };
+    for (const Close& x : std::vector<Close>{
+             {"메모장", "Notepad", "메모장 창 닫아 줘", true}, {"계산기", "Calculator", "계산기 이제 안 쓰니까 그 창 닫아 주세요", true}, {"그림판", "Paint", "메모장 말고 그림판 닫아 줘", true},
+             {"메모장", "Notepad", "그 창 닫아 줘", false}, {"메모장", "Notepad", "계산기 닫아 줘", false}, {"노트", "Notepad", "Notepad 닫아 줘", false}, {"", "Notepad", "Notepad 닫아 줘", true}, {"메모장", "Notepad", "메모장 말고 계산기 닫아 줘", false}, {"메모장", "Notepad", "메모장 닫아 줘 아니다 됐어", false}, {"메모장", "Notepad", "메모장 닫지 마", false},
+             {"크롬", "Chrome", "크롬 창 닫아 줘", true}, {"크롬", "Chrome", "크롬만 닫아 줘", true}, {"메모장", "Notepad", "아빠가 메모장 닫아 놔", false}, {"메모장", "Notepad", "메모장 창 닫는 거 깜빡했네", false}, {"메모장", "Notepad", "메모장 안 닫아 줘도 돼", false}})
+        for (const bool dot : {false, true}) for (const bool both : {false, true}) {
+            if (!both && !*x.said) continue;
+            pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose("window.close", both ? std::string(x.said) + " > " + x.real : x.said, x.in, false, false, dot);
+            CHECK(e->runs == (x.now ? 1 : 0) && t.status == (x.now ? pc::Status::Succeeded : pc::Status::Pending), std::string(x.in) + (dot ? " [.] " : " ") + t.words + " -> " + t.why);
+        }
+    // 탭이나 페이지만 닫으라는 말, 가리킨 말, 더 긴 이름의 조각은 전처럼 묻는다
+    for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"크롬 > Chrome", "크롬 탭 닫아 줘"}, {"크롬 > Chrome", "크롬에서 깃허브 탭만 닫아 줘"}, {"크롬 > Chrome", "크롬 이 페이지 닫아 줘"}, {"창 > Notepad", "그 창 닫아 줘"}, {"그 창 > Notepad", "그 창 닫아 줘"}, {"노트 > Notepad", "노트북 창 닫아 줘"}, {"크롬 > Chrome", "크롬 다운로드 창 닫아 줘"}, {"하루 노트 > Haru Note", "하루 노트 플러스 닫아 줘"}, {"메모 > Notepad", "메모장 창 닫아 줘"}})
+        for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", words, in, false, false, dot).status == pc::Status::Pending && !e->runs, std::string(in) + (dot ? " [.]" : "")); }
+    { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, true).status == pc::Status::Pending, "음성"); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", true).status == pc::Status::Pending && !e->runs, "자료"); }
+    struct Guess : Any { size_t n = 1; bool unsure = false; pc::Found find(pc::Action, const std::string& w) override { pc::Found f{pc::Failure::None, "", {}}; for (size_t i = 0; i < n; ++i) { f.items.push_back({w, w + std::to_string(i), "", 0, 0}); f.items.back().window = i + 1; f.items.back().unsure = unsure; } return f; } };
+    for (const bool many : {false, true}) for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Guess>(); e->n = many ? 2 : 1; e->unsure = !many; b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, false, dot).status == pc::Status::Pending && !e->runs, many ? "창이 여럿" : "원래 이름으로만 찾은 창"); }
+}
+
 int main() {
-    everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    openInside(); closeNamed(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }

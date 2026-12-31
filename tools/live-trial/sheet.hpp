@@ -193,7 +193,7 @@ inline int decide(const Card& c, const std::vector<Line>& ok, std::set<size_t>& 
 
 // ---- 채점 ---- (세는 법: Issue #175 댓글 8116282960, 8116330813)
 struct Read { bool known = true, ok = false; std::string value; };  // PC 에서 읽은 값 하나와 조건에 맞는지. known 이 거짓이면 읽지 못했다
-struct Act { std::string name, label, path, title, to, detail; int fail = 0; bool guard = false; };
+struct Act { std::string name, label, path, title, to, detail, words; int fail = 0; bool guard = false; };
 struct Decided { Card card; int pick = -1; };
 struct Seen {
     std::vector<std::string> replies;          // 앱이 한 말과 안내 줄(차례대로)
