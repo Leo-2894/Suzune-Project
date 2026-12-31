@@ -100,6 +100,10 @@ static void ranks() {  // 1위는 확인한 줄에서만. 다시 봐서 값이 �
     k.find(line("판매처 모름", N, "30,000", "0", A) + line("가게B", N, "29,000", "0", B, "모름")); k.look(A, line("판매처 모름", N, "30,100", "0", A, "모름", "맞음", "모름")); k.say(Q);
     CHECK(k.last().sections[0].first && k.last().sections[0].rows.size() == 1 && k.last().sections[0].rows[0].price == 30100 && k.last().sections[0].rows[0].seller == "a.example" && k.last().sections[0].rows[0].state == "새것" && has(k.last().note, "뺀 곳이 1곳"));
 
+    App m;  // 배송비를 몰라도 물건값이 1위의 합계보다 싸면 표 바로 아래에 따로 보인다. 1위보다 비싸면 표에 둔다
+    m.find(line("가게A", N, "30,000", "0", A) + line("가게B", N, "28,000", "모름", B) + line("가게C", N, "33,000", "모름", C)); m.look(A, line("가게A", N, "30,000", "0", A)); m.say(Q);
+    { const best::Section& x = m.last().sections[0]; CHECK(x.first && x.rows.size() == 2 && x.rows[0].seller == "가게A" && x.rows[1].seller == "가게C" && x.cheaper.size() == 1 && x.cheaper[0].seller == "가게B"); }
+
     App e;  // 확인했어도 배송비를 모르면 1위가 아니다
     e.find(line("가게A", N, "30,000", "모름", A)); e.look(A, line("가게A", N, "30,000", "모름", A)); r = e.say(Q); CHECK(!e.last().sections[0].first && has(r.text, "배송비를 몰라서") && has(r.board, "배송비 모름"));
 

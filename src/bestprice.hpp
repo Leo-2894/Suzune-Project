@@ -231,7 +231,7 @@ inline std::vector<Section> arrange(const std::vector<Row>& all, const Ask& ask)
         std::stable_sort(rows.begin(), rows.end(), before); std::stable_sort(s.unsure.begin(), s.unsure.end(), before);
         const auto top = std::find_if(rows.begin(), rows.end(), wins); s.first = top != rows.end();
         const long long least = s.first ? *top->total() : 0;
-        for (const Row& r : rows) (r.weird ? s.weird : s.first && !r.checked && r.ship && *r.total() < least ? s.cheaper : s.rows).push_back(r);
+        for (const Row& r : rows) (r.weird ? s.weird : s.first && !r.checked && r.price + r.ship.value_or(0) < least ? s.cheaper : s.rows).push_back(r);
         out.push_back(s);
     }
     return out;
