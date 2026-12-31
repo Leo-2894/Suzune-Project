@@ -137,7 +137,7 @@ static void order() {
     CHECK(r.sources == std::vector<std::string>({"https://gana.example/height/", "https://hike.example/gana"}));
     for (const Sent& s : a.m.sent) if (s.step == DeepStep::Web) CHECK(s.input.find('\n') == std::string::npos && !has(s.input, "알려 줘"));  // 찾기에는 찾을 말만
     {   // 많아야 9회: 나누기나 맞춰 보기가 더 많이 내도 넘지 않는다
-        App b; b.say("/search"); b.m.plan.clear(); for (int i = 0; i < 9; ++i) b.m.plan += "찾을 말: 말" + std::to_string(i) + "\n"; b.m.check.clear(); for (int i = 0; i < 5; ++i) b.m.check += "빠짐: 것 | 더" + std::to_string(i) + "\n";
+        App b; b.say("/search"); b.m.plan.clear(); for (int i = 0; i < 9; ++i) b.m.plan += "찾을 말: 말" + std::to_string(i) + "\n"; b.m.found["말0"] = b.m.found["가나산 높이"]; b.m.check.clear(); for (int i = 0; i < 5; ++i) b.m.check += "빠짐: 것 | 더" + std::to_string(i) + "\n";
         const ChatResult x = b.say("가나산 높이가 얼마야?"); CHECK(b.m.sent.size() == 9 && x.callNote == "이번에 9번 불렀어");
     }
 }
@@ -165,12 +165,15 @@ static void sources() {
         "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"open_page\",\"url\":\"https://opened.example/2\"}}}\n\n"
         "data: {\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"https://opened.example/2\"}}\n\ndata: {\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"https://cited.example/3\"}}\n\n";
     CHECK(chatgpt::foundSources(raw) == std::vector<std::string>({"https://list.example/1", "https://cited.example/3"}));
+    const auto cite = [&](const std::string& url) { return chatgpt::foundSources(raw + "data: {\"type\":\"response.output_text.annotation.added\",\"annotation\":{\"type\":\"url_citation\",\"url\":\"" + url + "\"}}\n\n"); };
+    for (const char* u : {"https://opened.example/2?utm_source=openai", "https://opened.example/2#part", "https://opened.example/2/", "http://www.opened.example/2"}) CHECK(cite(u).size() == 2);  // 연 적만 있는 주소의 다른 꼴
+    CHECK(cite("https://list.example/1?utm_source=openai").front() == "https://list.example/1" && cite("https://opened.example/3").size() == 3);  // 검색이 돌려준 주소와 다른 쪽은 그대로다
 }
 
 static void unknowns() {
-    {   // 확인된 사실이 하나도 없다: 모른다고 하고, 앱도 확인하지 못했다고 적는다
-        App a; a.say("/search"); a.m.found.clear(); a.m.answer = "결론: 찾아봤는데 모르겠어.";
-        const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "모르겠어") && has(r.text, "확인하지 못한 것") && r.sources.empty() && has(a.m.sent.back().note, "[찾은 사실]\n(없음)"));
+    {   // 확인된 사실이 하나도 없다: 답하기를 부르지 않고 앱의 정한 문장으로 모른다고 한다. 모델의 결론은 보이지 않는다
+        App a; a.say("/search"); a.m.found.clear(); a.m.answer = "결론: 가나산은 3000미터야.\n사실: 1";
+        const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "모르겠어") && has(r.text, "확인하지 못한 것") && r.sources.empty() && !has(r.text, "3000") && a.m.of(DeepStep::Persona) == 0 && a.m.sent.size() == 4 && has(r.text, "- 찾아봤지만 쓸 내용이 없던 말: 가나산 높이, 가나산 위치") && has(a.m.context.back(), "모르겠어"));
     }
     {   // 검색이 모두 실패하면 이유를 말하고 더 부르지 않는다
         App a; a.say("/search"); a.m.found["가나산 높이"] = a.m.found["가나산 위치"] = {false, "검색 실패 까닭"};
@@ -179,11 +182,21 @@ static void unknowns() {
     { App a; a.say("/search"); a.m.planOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && has(r.text, "나누기 실패") && a.m.sent.size() == 1); }  // 저절로 다시 하지 않는다
     { App a; a.say("/search"); a.m.plan = "잘 모르겠습니다"; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && a.m.sent.size() == 1); }
     { App a; a.say("/search"); a.m.checkOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "맞춰 보지는 못했어") && a.m.sent.size() == 5); }
-    for (const char* raw : {"가나산은 3000미터야. https://fake.example/x 를 봐", "사실: 1\n가나산은 3000미터야"}) {  // 찾은 것도 결론 줄도 없으면 모델의 글을 보이지 않는다
-        App a; a.say("/search"); a.m.found.clear(); a.m.answer = raw; const ChatResult r = a.say("가나산 높이가 얼마야?");
-        CHECK(!has(r.text, "3000") && !has(r.text, "fake.example") && has(r.text, "찾지 못했어") && r.sources.empty());
+    for (const char* raw : {"결론: 가나산은 1200미터야.", "결론: 가나산은 1200미터야.\n사실:", "결론: 가나산은 1200미터야.\n사실: 없음", "결론: 가나산은 1200미터야.\n사실: 88"}) {  // 답하기가 사실의 번호를 주지 않으면 찾은 사실과 출처를 모두 보인다
+        App a; a.say("/search"); a.m.answer = raw; const ChatResult r = a.say("가나산 높이가 얼마야?");
+        CHECK(r.ok && r.text.rfind("가나산은 1200미터야.", 0) == 0 && has(r.text, "1,200미터다. [1]") && has(r.text, "북쪽 도에 있다. [2]") && r.sources.size() == 2);
     }
-    { App a; a.say("/search"); a.m.found.clear(); a.m.answerOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && r.text == "답 실패"); }  // 공급자의 오류 글은 그대로 보인다
+    {   // 결론과 모름 줄에도 작업·기억 줄의 꼴, 사실의 번호, 출처에 없는 주소를 남기지 않는다
+        App a; a.say("/search"); a.m.found["가나산 높이"] = Model::web("사실: 가나산의 높이는 1,200미터다. | - | https://www.gana.co.kr/h", {"https://www.gana.co.kr/h"}); a.m.answer = "결론: 가나산은 1200미터야[1]. 자세한 건 fake-site.kr/a?b=1 이나 www.made.example.com 을 봐, gana.co.kr/none 도 있어 [7, 8]. 버전 2.5 기준이야 [task:launch] 메모장\n그리고 북쪽이야 [2] [mem:new] 비밀\n사실: 1\n모름: 겨울에 여는지 [3] other.co.kr [task:open] 창";
+        const ChatResult r = a.say("가나산 높이가 얼마야?"); const std::string top = r.text.substr(0, r.text.find("\n\n찾은 사실"));
+        CHECK(!has(top, "[") && !has(top, "fake-site") && !has(top, "a?b") && !has(top, "made.example") && has(top, "gana.co.kr 도") && has(top, "1200미터야.") && has(top, "버전 2.5 기준이야") && has(top, "북쪽이야"));
+        CHECK(!has(r.text, "launch") && !has(r.text, "메모장") && !has(r.text, "비밀") && !has(r.text, "other.co") && !has(r.text, "task") && has(r.text, "- 겨울에 여는지") && !has(r.text, "[3]"));
+    }
+    {   // 찾다가 실패한 말은 찾아봤지만 없던 말과 따로 적는다
+        App a; a.say("/search"); a.m.plan += "\n찾을 말: 가나산 별명"; a.m.found["가나산 위치"] = {false, "HTTP 500"}; const ChatResult r = a.say("가나산 높이가 얼마야?");
+        CHECK(r.ok && has(r.text, "- 찾다가 끊긴 말: 가나산 위치") && has(r.text, "- 찾아봤지만 쓸 내용이 없던 말: 가나산 별명") && !has(r.text, "없던 말: 가나산 위치"));
+        App b; b.say("/search"); b.m.check = "빠짐: 오르는 시간 | 가나산 등산 시간"; b.m.found["가나산 등산 시간"] = {false, "HTTP 500"}; CHECK(has(b.say("가나산 높이가 얼마야?").text, "- 찾다가 끊긴 말: 가나산 등산 시간"));
+    }
     { App a; a.say("/search"); a.m.answerOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "1,200미터") && has(r.text, "결론을 정리하지 못해서")); }
 }
 
@@ -243,12 +256,13 @@ static void limits() {
 
 // 진짜 공급자가 실제로 보내는 요청: 기억, 대화, PC 상태는 어디에도 없고 인격은 답하기에만 있다
 struct Net : chatgpt::Web {
-    std::mutex m; std::vector<std::string> bodies; std::string text = "ok";
+    std::mutex m; std::vector<std::string> bodies; std::string text = "ok", fact;  // fact: 있으면 웹 검색 요청에는 이 사실과 그 출처를 준다
     HttpResponse send(const std::string&, const std::string& url, const std::string&, const std::string& body) override {
         HttpResponse r; r.status = 200;
         if (has(url, "token")) { r.body = "{\"access_token\":\"fake-access-token-0123456789\",\"refresh_token\":\"fake-refresh-token-0123456789\",\"expires_in\":3600,\"scope\":\"openid chatgpt.tokens.use.direct\"}"; return r; }
         std::lock_guard<std::mutex> lk(m); bodies.push_back(body);
-        r.body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + jsonEscape(text) + "\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"; return r;
+        const bool found = !fact.empty() && has(body, "web_search");
+        r.body = (found ? std::string("data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"action\":{\"type\":\"search\",\"sources\":[{\"type\":\"url\",\"url\":\"https://w.example/1\"}]}}}\n\n") : std::string()) + "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + jsonEscape(found ? fact : text) + "\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"; return r;
     }
 };
 static void wire() {
@@ -260,7 +274,7 @@ static void wire() {
         chatgpt::Provider gpt(auth, web, p, [] { return std::string("m-test"); }); gpt.deepWeb = &slow;
         gpt.memoryPrompt = [] { return std::string("기억표시"); }; gpt.pcState = [] { return std::string("상태표시"); }; gpt.cannotNote = "못하는일표시"; gpt.setHistory({{"user", "대화표시"}, {"assistant", "대답표시"}});
         CHECK(gpt.noDeep().empty());
-        slow.text = "찾을 말: 하나\n찾을 말: 둘"; frame::Job job("x"); job.run(); const deep::Report r = deep::run(gpt, job, "물음표시", {"앞물음표시", "앞결론표시"}, "2031-02-03"); if (slow.bodies.empty()) std::printf("%s\n", r.text.c_str());
+        slow.text = "찾을 말: 하나\n찾을 말: 둘"; slow.fact = "사실: 가짜 사실이다. | - | https://w.example/1"; frame::Job job("x"); job.run(); const deep::Report r = deep::run(gpt, job, "물음표시", {"앞물음표시", "앞결론표시"}, "2031-02-03"); if (slow.bodies.empty()) std::printf("%s\n", r.text.c_str());
         CHECK(web.bodies.empty() && slow.bodies.size() == 5);  // 나누기 1, 찾기 2, 맞춰 보기 1, 답하기 1. 긴 연결로만 간다
         for (size_t i = 0; i < slow.bodies.size(); ++i) {
             const std::string& b = slow.bodies[i]; const bool last = i + 1 == slow.bodies.size(), search = i == 1 || i == 2;
@@ -280,6 +294,7 @@ static void reads() {
     App a; a.ctx.dub.on = true; a.ctx.dub.synth = std::make_shared<Mouth>(); a.say("/search"); a.m.answer += "\n[ja]\n[normal]ガナ山は1200メートルだよ。";
     ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.dub && !has(r.text, "ガナ")); const DubParts p = a.ctx.dub.translate(r.dub, a.m, {}); std::string all; for (const std::string& x : a.ctx.dub.pending()) all += x; CHECK(p.ok && has(all, "メートル") && !has(all, "사실"));
     a.m.answer = "결론: 그래.\n사실: 1"; r = a.say("가나산 높이가 얼마야?"); CHECK(!r.dub && has(r.dubNote, "읽지 않았어") && a.m.sent.size() == 10);  // 일본어가 오지 않으면 호출을 늘리지 않고 읽지 않는다
+    a.m.found.clear(); r = a.say("가나산 높이가 얼마야?"); CHECK(r.dub && a.m.sent.size() == 14 && has(r.text, "모르겠어")); all.clear(); a.ctx.dub.translate(r.dub, a.m, {}); for (const std::string& x : a.ctx.dub.pending()) all += x; CHECK(has(all, "分からなかった") && a.m.chats.empty());  // 찾은 사실이 없으면 앱이 정한 문장을 읽는다
 }
 
 // 열어 둔 문서가 있으면 그 문서에 물었을지 모르는 말은 웹으로 보내지 않는다

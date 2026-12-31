@@ -412,6 +412,28 @@ inline std::string oneFact(const std::string& x) {
     size_t end = s.size(); for (const char* k : {"다. ", "요. ", "음. ", "함. ", "임. ", "됨. ", "야. ", "어. ", "다! ", "요! "}) if (const size_t p = s.find(k); p != std::string::npos) end = (std::min)(end, p + 4);
     return s.substr(0, end);
 }
+// 결론, 모름, 빠짐 줄처럼 화면에 그대로 보일 모델의 글. 작업·기억 줄의 꼴부터는 자르고, 모델이 적은 사실의 번호([1])와 찾은 출처에 없는 `이름.kr` 꼴의 주소를 뺀다
+inline std::string stripped(const std::string& x, const std::vector<Fact>& facts) {
+    static const std::regex mark("\\[[A-Za-z_]+:"), number(" *\\[ *[0-9]+(?: *[,-] *[0-9]+)* *\\]");
+    static const std::set<std::string> top = {"kr", "com", "net", "org", "io", "gov", "edu", "co", "info", "dev", "app", "ai", "me", "tv", "jp", "us", "uk", "cn", "de", "fr", "eu", "biz", "shop", "store", "site", "xyz", "online"};
+    std::smatch m; const std::string s = std::regex_replace(std::regex_search(x, m, mark) ? x.substr(0, static_cast<size_t>(m.position(0))) : x, number, "");
+    const auto host = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_' || c == '@'; };
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        if (!host(s[i])) { o += s[i++]; continue; }
+        size_t e = i; while (e < s.size() && host(s[e])) ++e;
+        size_t h = e; while (h > i && s[h - 1] == '.') --h;
+        const std::string name = pc::lowerAscii(s.substr(i, h - i)); const size_t dotAt = name.rfind('.');
+        if (dotAt == std::string::npos || !dotAt || name.find('@') != std::string::npos || !top.count(name.substr(dotAt + 1))) { o += s.substr(i, e - i); i = e; continue; }
+        const std::string site = siteOf("https://" + name);
+        if (std::any_of(facts.begin(), facts.end(), [&](const Fact& f) { return std::any_of(f.urls.begin(), f.urls.end(), [&](const std::string& u) { return siteOf(u) == site; }); })) o += s.substr(i, h - i);
+        if (h == e && e < s.size() && (s[e] == '/' || s[e] == '?' || s[e] == '#' || s[e] == ':')) while (e < s.size() && static_cast<unsigned char>(s[e]) > 0x20 && static_cast<unsigned char>(s[e]) < 0x80 && s[e] != ')') ++e;  // 쪽 주소는 출처 목록에만 보인다
+        else e = h;
+        i = e;
+    }
+    return o;
+}
+inline std::string shownLine(const std::string& x, const std::vector<Fact>& facts) { return clean(stripped(clean(x), facts)); }
 inline std::vector<Fact> factsIn(const std::string& text, const std::vector<std::string>& listed, int& dropped) {
     std::vector<Fact> out;
     for (const std::string& l : lines(text)) {
@@ -459,16 +481,16 @@ inline std::vector<std::string> planIn(const std::string& text) {
     return v;
 }
 struct Said { std::string conclusion, ja; std::vector<size_t> facts; std::vector<std::vector<size_t>> differ; std::vector<std::string> unknown; };
-inline Said saidIn(const std::string& raw, size_t facts) {
-    Said s; std::string text = raw; bool open = false;
-    if (const size_t j = text.find("[ja]"); j != std::string::npos && (j == 0 || text[j - 1] == '\n')) { s.ja = dot::trim(text.substr(j + 4)); text.resize(j); }
+inline Said saidIn(const std::string& raw, const std::vector<Fact>& found) {
+    const size_t facts = found.size(); Said s; std::string text = raw; bool open = false;
+    if (const size_t j = text.find("[ja]"); j != std::string::npos && (j == 0 || text[j - 1] == '\n')) { s.ja = dot::trim(stripped(text.substr(j + 4), found)); text.resize(j); }
     for (const std::string& l : lines(text)) {
-        if (const auto v = after(l, "결론")) { s.conclusion = clean(*v); open = true; continue; }
+        if (const auto v = after(l, "결론")) { s.conclusion = shownLine(*v, found); open = true; continue; }
         if (const auto f = after(l, "사실")) { s.facts = numbersIn(*f, facts); open = false; continue; }
         if (const auto d = after(l, "다름")) { if (auto n = numbersIn(*d, facts); n.size() > 1) s.differ.push_back(n); open = false; continue; }
-        if (const auto u = after(l, "모름")) { const std::string x = cut(clean(*u), kMaxLine); if (!x.empty() && x != "없음" && x != "-" && s.unknown.size() < 4) s.unknown.push_back(x); open = false; continue; }
+        if (const auto u = after(l, "모름")) { const std::string x = cut(shownLine(*u, found), kMaxLine); if (!x.empty() && x != "없음" && x != "-" && s.unknown.size() < 4) s.unknown.push_back(x); open = false; continue; }
         if (l[0] == '[') { open = false; continue; }  // 작업, 알림, 기억, 지문 줄은 읽지 않는다: 이 답에서는 아무 일도 하지 않는다
-        if (open) s.conclusion += (s.conclusion.empty() ? "" : " ") + clean(l);
+        if (open) s.conclusion += (s.conclusion.empty() ? "" : " ") + shownLine(l, found);
     }
     s.conclusion = cut(s.conclusion, 1500);
     return s;
@@ -502,7 +524,7 @@ inline void compose(Report& r, std::vector<Fact> facts, const Said& said, std::v
         for (size_t n : fresh) split.insert(n);
         lines2.push_back({}); for (size_t n : fresh) lines2.back() += std::to_string(n) + " ";
     }
-    std::vector<size_t> pick = said.facts; if (pick.empty() && said.conclusion.empty()) for (size_t i = 1; i <= facts.size(); ++i) pick.push_back(i);
+    std::vector<size_t> pick = said.facts; if (pick.empty()) for (size_t i = 1; i <= facts.size(); ++i) pick.push_back(i);
     for (size_t n : pick) {
         if (split.count(n) || shown.count(n) || shown.size() >= kMaxShownFacts) continue;
         if (facts[n - 1].group && std::any_of(shown.begin(), shown.end(), [&](size_t k) { return facts[k - 1].group == facts[n - 1].group; })) continue;  // 같은 사실은 한 번만
@@ -514,6 +536,9 @@ inline void compose(Report& r, std::vector<Fact> facts, const Said& said, std::v
     r.conclusion = said.conclusion;
     r.text = r.conclusion + (facts1.empty() ? "" : "\n\n찾은 사실" + facts1) + (differ1.empty() ? "" : "\n\n서로 다른 말" + differ1) + (unknown1.empty() ? "" : "\n\n확인하지 못한 것" + unknown1);
 }
+
+// 확인된 사실이 하나도 없을 때의 결론. 모델에게 묻지 않고 앱이 말한다
+constexpr const char *kNothing = "찾아봤지만 확인된 내용이 없어서 모르겠어.", *kNothingJa = "[normal]調べてみたけど、確認できたことがなくて、分からなかったよ。";
 
 // ---- 차례 ----
 struct Past { std::string question, conclusion; };  // 바로 앞 딥 서치. 이어 묻는 말일 때만 부르는 쪽이 넘긴다
@@ -533,9 +558,10 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     };
     const auto finish = [&](bool ok, const std::string& text) { r.ok = ok; r.stopped = job.stopped(); r.calls = calls(); if (!text.empty()) r.text = text; return r; };
     std::vector<Fact> facts; std::vector<std::string> missing; std::string failed; int answered = 0;
-    // 찾을 말들을 둘씩 함께 찾는다. 시간이 다 되면 남은 것은 시작하지 않는다. 얻은 것이 없는 말은 lost 에 남긴다
+    // 찾을 말들을 둘씩 함께 찾는다. 시간이 다 되면 남은 것은 시작하지 않는다. 말마다 Cut(실패했거나 끊겼거나 시작하지 못함), None(찾았지만 쓸 것이 없음), Got
+    enum : char { Cut, None, Got };
     const auto find = [&](const std::vector<std::string>& queries, const char* line) {
-        std::vector<char> got(queries.size(), 0);
+        std::vector<char> got(queries.size(), Cut);
         for (size_t i = 0; i < queries.size() && !job.stopped() && job.nowMs() < findEnd; i += 2) {
             const size_t n = (std::min)(queries.size() - i, static_cast<size_t>(2));
             job.show(std::string(line) + " " + std::to_string(i + n) + "/" + std::to_string(queries.size()));
@@ -544,8 +570,8 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
             for (std::thread& x : t) x.join();
             for (size_t k = 0; k < n; ++k) {
                 if (!a[k].ok) { if (failed.empty()) failed = a[k].text; continue; }
-                ++answered; int dropped = 0;
-                for (Fact& f : factsIn(a[k].text, a[k].sources, dropped)) if (std::none_of(facts.begin(), facts.end(), [&](const Fact& x) { return x.text == f.text; })) { facts.push_back(std::move(f)); got[i + k] = 1; }
+                ++answered; got[i + k] = None; int dropped = 0;
+                for (Fact& f : factsIn(a[k].text, a[k].sources, dropped)) { got[i + k] = Got; if (std::none_of(facts.begin(), facts.end(), [&](const Fact& x) { return x.text == f.text; })) facts.push_back(std::move(f)); }
             }
         }
         return got;
@@ -560,8 +586,11 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     const std::vector<char> got = find(r.queries, "찾는 중");
     if (job.stopped()) return finish(false, job.over());
     if (!answered) return finish(false, failed.empty() ? "찾다가 시간이 다 돼서 아무것도 찾지 못했어." : failed);
-    std::string none; for (size_t i = 0; i < got.size(); ++i) if (!got[i]) none += (none.empty() ? "" : ", ") + r.queries[i];
-    if (!none.empty()) missing.push_back("찾아봤지만 쓸 내용이 없던 말: " + none);
+    const auto note = [&](const std::vector<std::string>& queries, const std::vector<char>& state, char which, const char* label) {
+        std::string s; for (size_t i = 0; i < queries.size(); ++i) if (state[i] == which) s += (s.empty() ? "" : ", ") + queries[i];
+        if (!s.empty()) missing.push_back(label + s);
+    };
+    note(r.queries, got, None, "찾아봤지만 쓸 내용이 없던 말: "); note(r.queries, got, Cut, "찾다가 끊긴 말: ");
 
     Marks marks; bool checked = false;
     if (job.nowMs() < findEnd) {
@@ -580,20 +609,21 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     }
     if (!marks.missing.empty()) {
         std::vector<std::string> more; std::vector<std::string> what;
-        for (const auto& m : marks.missing) if (std::find(r.queries.begin(), r.queries.end(), m.second) == r.queries.end()) { more.push_back(m.second); what.push_back(m.first); } else missing.push_back(m.first);
+        for (auto& m : marks.missing) if (m.first = shownLine(m.first, facts); m.first.empty()) continue; else if (std::find(r.queries.begin(), r.queries.end(), m.second) == r.queries.end()) { more.push_back(m.second); what.push_back(m.first); } else missing.push_back(m.first);
         const std::vector<char> found = find(more, "더 찾는 중");
         if (job.stopped()) return finish(false, job.over());
-        for (size_t i = 0; i < more.size(); ++i) { r.queries.push_back(more[i]); if (!found[i]) missing.push_back(what[i]); }
+        for (size_t i = 0; i < more.size(); ++i) { r.queries.push_back(more[i]); if (found[i] != Got) missing.push_back(what[i]); }
+        note(more, found, Cut, "찾다가 끊긴 말: ");
     }
+    if (facts.empty()) { Said said; said.conclusion = kNothing; compose(r, facts, said, {}, missing); r.ja = kNothingJa; return finish(true, {}); }
 
     job.show("답을 정리하는 중이야");
     std::string differ; for (const auto& g : marks.differ) { differ += "- "; for (size_t n : g) differ += std::to_string(n) + " "; differ += "\n"; }
     std::string lost; for (const std::string& m : missing) lost += "- " + m + "\n";
     const ChatResult a = ask(DeepStep::Persona, std::string(kAnswerNote) + "\n\n" + day + "[찾은 사실]\n" + factLines(facts, true) + (differ.empty() ? "" : "[서로 다른 말을 하는 사실]\n" + differ) + (lost.empty() ? "" : "[찾지 못한 것]\n" + lost), pastText(past) + (past.question.empty() ? "" : "[이번 물음]\n") + question, end);
     if (job.stopped()) return finish(false, job.over());
-    Said said; if (a.ok) said = saidIn(a.text, facts.size());
-    if (facts.empty() && said.unknown.empty() && missing.empty()) missing.push_back("물은 것에 맞는 내용을 찾지 못했어.");
-    if (said.conclusion.empty()) { if (facts.empty()) return finish(false, a.ok || a.text.empty() ? "답을 정리하지 못했고, 확인된 내용도 찾지 못했어." : a.text); missing.push_back("결론을 정리하지 못해서 찾은 사실만 보여."); said = {}; }
+    Said said; if (a.ok) said = saidIn(a.text, facts);
+    if (said.conclusion.empty()) { missing.push_back("결론을 정리하지 못해서 찾은 사실만 보여."); said = {}; }
     compose(r, facts, said, marks.differ, missing);
     r.ja = said.ja;
     r.text = dot::trim(r.text);

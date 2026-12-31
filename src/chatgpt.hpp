@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 #include "chat.hpp"
+#include "deepsearch.hpp"
 #include "json.hpp"
 #include "winhttp.hpp"
 #pragma comment(lib, "bcrypt")
@@ -693,7 +694,8 @@ inline std::vector<std::string> foundSources(const std::string& body) {
         if (item->str("type") == "message") each(item->get("content"), [&](const json::Value& p) { each(p.get("annotations"), cite); });
         if (const json::Value* act = item->str("type") == "web_search_call" ? item->get("action") : nullptr) { add(opened, act->get("url")); each(act->get("sources"), [&](const json::Value& x) { add(listed, x.get("url")); }); }
     }
-    for (const std::string& u : cited) if (std::find(opened.begin(), opened.end(), u) == opened.end() && std::find(listed.begin(), listed.end(), u) == listed.end()) listed.push_back(u);
+    const auto among = [](const std::vector<std::string>& v, const std::string& u) { return std::any_of(v.begin(), v.end(), [&](const std::string& x) { return deep::sameUrl(x) == deep::sameUrl(u); }); };  // 추적 표시나 끝의 빗금이 붙어도 같은 주소다
+    for (const std::string& u : cited) if (!among(opened, u) && !among(listed, u)) listed.push_back(u);
     return listed;
 }
 
