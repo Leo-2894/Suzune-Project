@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, readLive, foldText, sourceBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
+const { chatLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -31,6 +31,12 @@ test("웹 검색 답 아래에 검색어와 http(s) 출처만 보인다(Issue #1
   assert.strictEqual(sourceBlock({ ok: true, reply: "응" }), null);  // 검색이 아닌 답에는 없다
   assert.deepStrictEqual(sourceBlock({ ok: false, error: "실패", queries: ["q"] }), { queries: "검색어: q", urls: [] });
   assert.deepStrictEqual(sourceBlock({ ok: true, reply: "답", small: "이번에 7번 불렀어" }), { queries: "", urls: [], small: "이번에 7번 불렀어" });  // 딥 서치의 호출 수(#177)
+});
+
+test("출처 목록에는 화면 읽기용 이름표가 있고, 딥 서치만 번호 목록이다(#177 DS-11)", () => {
+  const doc = { createElement: (tag) => ({ tag, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }) };
+  assert.deepStrictEqual([sourceList(doc, { urls: ["https://a.example", "https://b.example"] })].map((l) => [l.tag, l.attrs]), [["ul", { "aria-label": "출처 주소 2개" }]]);
+  assert.deepStrictEqual([sourceList(doc, { urls: ["https://a.example"], small: "이번에 7번 불렀어" })].map((l) => [l.tag, l.attrs]), [["ol", { "aria-label": "출처 주소 1개" }]]);
 });
 
 test("알림과 먼저 말 걸기는 대화 기록의 줄로 그린다(Issue #126 범위 3)", () => {

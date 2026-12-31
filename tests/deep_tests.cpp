@@ -143,6 +143,11 @@ static void unknowns() {
     { App a; a.say("/search"); a.m.planOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && has(r.text, "나누기 실패") && a.m.sent.size() == 1); }  // 저절로 다시 하지 않는다
     { App a; a.say("/search"); a.m.plan = "잘 모르겠습니다"; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && a.m.sent.size() == 1); }
     { App a; a.say("/search"); a.m.checkOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "맞춰 보지는 못했어") && a.m.sent.size() == 5); }
+    for (const char* raw : {"가나산은 3000미터야. https://fake.example/x 를 봐", "사실: 1\n가나산은 3000미터야"}) {  // 찾은 것도 결론 줄도 없으면 모델의 글을 보이지 않는다
+        App a; a.say("/search"); a.m.found.clear(); a.m.answer = raw; const ChatResult r = a.say("가나산 높이가 얼마야?");
+        CHECK(!has(r.text, "3000") && !has(r.text, "fake.example") && has(r.text, "찾지 못했어") && r.sources.empty());
+    }
+    { App a; a.say("/search"); a.m.found.clear(); a.m.answerOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && r.text == "답 실패"); }  // 공급자의 오류 글은 그대로 보인다
     { App a; a.say("/search"); a.m.answerOk = false; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(r.ok && has(r.text, "1,200미터") && has(r.text, "결론을 정리하지 못해서")); }
 }
 
@@ -164,7 +169,9 @@ static void asks() {
     const pc::Task t = a.ctx.tasks.list().back(); r = afterApproval(a.m, a.ctx, a.ctx.tasks.approve(t.id, 0)); CHECK(r.ok && a.m.of(DeepStep::Persona) == 1 && has(r.text, "1200미터야"));
     a.m.sent.clear(); a.say("우리 엄마가 다니는 병원은 몇 시에 열어?"); r = afterApproval(a.m, a.ctx, a.ctx.tasks.cancel(a.ctx.tasks.list().back().id)); CHECK(a.m.sent.empty() && has(r.text, "찾지 않았어"));
     a.say("우리 엄마가 다니는 병원은 몇 시에 열어?"); const long long old = a.ctx.tasks.list().back().id; a.say("고마워"); afterApproval(a.m, a.ctx, a.ctx.tasks.approve(old, 0)); CHECK(a.m.sent.empty());  // 다음 말이 오면 승인 칸은 닫힌다
-    r = a.say("가나산 높이가 얼마야?", true); CHECK(!r.taskJson.empty() && a.m.sent.empty());  // 받아쓴 말은 지금처럼 먼저 묻는다
+    r = a.say("가나산 높이가 얼마야?", true); CHECK(r.taskJson.empty() && r.ok && a.m.of(DeepStep::Persona) == 1 && has(r.text, "1200미터야"));  // 말로 물어도 타자와 같다(지금의 웹 검색처럼)
+    CHECK(!a.ctx.earlier.empty() && std::none_of(a.ctx.earlier.begin(), a.ctx.earlier.end(), [](const auto& e) { return has(e.user, "가나산 높이"); }));  // 받아쓴 글은 기억의 재료로 남기지 않는다
+    a.m.sent.clear(); r = a.say("우리 엄마가 다니는 병원은 몇 시에 열어?", true); CHECK(!r.taskJson.empty() && a.m.sent.empty());  // 사적인 말은 말로 해도 먼저 묻는다
 }
 
 static void limits() {

@@ -162,7 +162,7 @@ struct App {
         gpt->memoryPrompt = [this] { const std::string m = ctx.memory.prompt(), t = ctx.tasks.prompt(); return (m.empty() ? t : t.empty() ? m : m + "\n\n" + t) + "\n\n" + proactive::instruction(alarms::todayText(ctx.clock().now)); };  // main.cpp 의 chatNotes 와 같다
         gpt->cannotNote = kCannotInstruction; const std::string state = paper.str("pcState"); gpt->pcState = [state] { return state; };
         if (const std::string lang = paper.str("language"); !lang.empty()) gpt->language = [lang] { return lang; };
-        std::error_code ec; fs::create_directories(dir / L"work", ec); desk = std::make_shared<evaldesk::Desk>(ctx, *conn, dir / L"work"); 
+        std::error_code ec; fs::create_directories(dir / L"work", ec); desk = std::make_shared<evaldesk::Desk>(ctx, *conn, dir / L"work");
         ctx.tasks.use(std::make_shared<Hands>(desk, flag(paper, "openDoc"), [this](const std::string& w) { return ctx.work()->count() ? webSearch(*conn, w) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }));
         ctx.placePc = std::make_shared<CommandContext::PlacePc>(); ctx.placePc->inner = [](const std::string&) { return false; };
     }

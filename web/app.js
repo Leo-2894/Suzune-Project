@@ -128,7 +128,13 @@ function voicePlayer(make, wakeMs = 250) {
   };
   return { open, hush, close, play };
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
+// 출처 목록의 틀. 딥 서치의 답은 번호로 출처를 가리켜서 번호 목록이다
+function sourceList(doc, b) {
+  const l = doc.createElement(b.small ? "ol" : "ul");
+  l.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
+  return l;
+}
+if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -238,7 +244,7 @@ typeof document !== "undefined" && (() => {
     head.appendChild(w); d.appendChild(head);
     if (b.queries) { const q = document.createElement("p"); q.className = "speech"; q.textContent = b.queries; d.appendChild(q); }
     if (b.urls.length) {
-      const ul = document.createElement(b.small ? "ol" : "ul");  // 딥 서치의 답은 번호로 출처를 가리킨다 ul.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
+      const ul = sourceList(document, b);
       for (const u of b.urls) {
         const li = document.createElement("li"), a = document.createElement("a");
         a.href = u; a.textContent = u; a.title = "기본 브라우저로 열기";

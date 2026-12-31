@@ -436,7 +436,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     if (job.stopped()) return finish(false, job.over());
     Said said; if (a.ok) said = saidIn(a.text, facts.size());
     if (facts.empty() && said.unknown.empty() && missing.empty()) missing.push_back("물은 것에 맞는 내용을 찾지 못했어.");
-    if (said.conclusion.empty()) { if (facts.empty()) return finish(false, a.text.empty() ? "답을 정리하지 못했고, 확인된 내용도 찾지 못했어." : a.text); missing.push_back("결론을 정리하지 못해서 찾은 사실만 보여."); said = {}; }
+    if (said.conclusion.empty()) { if (facts.empty()) return finish(false, a.ok || a.text.empty() ? "답을 정리하지 못했고, 확인된 내용도 찾지 못했어." : a.text); missing.push_back("결론을 정리하지 못해서 찾은 사실만 보여."); said = {}; }
     compose(r, facts, said, marks.differ, missing);
     r.ja = said.ja;
     r.text = dot::trim(r.text);
