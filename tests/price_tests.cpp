@@ -14,7 +14,7 @@ struct Sent { std::string step, input; std::vector<std::string> sites; std::stri
 static std::string line(const std::string& seller, const std::string& name, const std::string& price, const std::string& ship, const std::string& url, const std::string& state = "새것", const std::string& same = "맞음", const std::string& area = "국내") { return "값: " + seller + " | " + name + " | " + price + " | " + ship + " | " + state + " | " + area + " | " + same + " | " + url + "\n"; }
 struct Model : ChatProvider {
     std::mutex m; std::vector<Sent> sent; std::vector<std::string> chats, context; int searches = 0; bool linked = true;
-    std::string item = "품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | -", say = "결론: 배송비까지 봐 뒀으니까 천천히 골라 봐.\n[ja]\n[normal]送料まで見ておいたから、ゆっくり選んでね。";
+    std::string item = "품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | -", say = "결론: 배송비까지 보고 천천히 골라 봐.\n[ja]\n[normal]送料まで見て、ゆっくり選んでね。";
     std::map<std::string, ChatResult> found, again; std::function<void(const Sent&)> before; ChatResult itemResult{true, ""}; bool itemOk = true;
     static ChatResult web(const std::string& text, std::vector<std::string> listed = {}) { ChatResult r{true, text}; if (listed.empty()) listed = deep::urlsIn(text); r.sources = std::move(listed); return r; }
     static ChatResult page(const std::string& text, const std::string& url) { ChatResult r{true, text}; r.opened = {url}; return r; }
@@ -86,7 +86,7 @@ static void ranks() {  // 1위는 확인한 줄에서만. 다시 봐서 값이 �
     CHECK(s.first && s.rows[0].seller == "가게B" && s.rows[0].checked && *s.rows[0].total() == 31000 && s.cheaper.size() == 1 && s.cheaper[0].seller == "가게D" && !s.cheaper[0].checked);
     CHECK(s.rows.size() == 3 && s.rows[1].seller == "가게A" && s.rows[2].seller == "가게C" && !s.rows[2].ship);
     CHECK(has(r.text, "내가 찾은 것 가운데 제일 싼 건 '가게B'") && has(r.text, "합계 31,000원") && !has(r.text, "최저가") && has(d.note, "쿠폰, 카드 할인, 회원가, 재고는 몰라") && has(r.board, "\"cheaper\":[{\"seller\":\"가게D\""));
-    CHECK(has(r.text, "배송비까지 봐 뒀으니까") && r.sources.empty() && r.taskJson.empty());
+    CHECK(has(r.text, "배송비까지 보고") && r.sources.empty() && r.taskJson.empty());
 
     App b;  // 다시 봐서 비싸진 줄은 내려간다
     b.find(line("가게A", N, "30,000", "0", A) + line("가게B", N, "31,000", "0", B)); b.look(A, line("가게A", N, "35,000", "0", A)); b.look(B, line("가게B", N, "31,000", "0", B));
@@ -269,9 +269,42 @@ static void previewed() {  // 미리 보기에서 나온 여섯 가지. 말과 �
     CHECK(bad == 0);
 }
 
+static void previewedAgain() {  // 두 번째 미리 보기에서 "아직"이던 네 가지. 말과 상품은 새로 지었다
+    int bad = 0;
+    // 1. 끝낸 일, 약속, 견주는 말은 낱말이 아니라 꼴로 버린다
+    for (const char* s : {"주소까지 내가 다 써 놨어.", "벨은 누르지 말라고 말해 뒀어.", "이름도 네 걸로 바꿔 놓았어.", "기사님한테 연락했어.", "나머지는 내가 알아서 챙길게.", "지금 포장하는 중이야.", "이미 네 차례가 됐어.", "뒤에 뭐가 더 나와도 이것만 못할 거야.", "이 밑으로는 구경도 못 해.", "온 동네를 돌아도 이런 조건은 없어.", "딴 데는 이것보단 다 더 받아.", "제일 잘 고른 거야.", "아무리 뒤져도 똑같을걸.", "세상에 이런 기회가 또 올까?"}) if (best::fine(s)) bad += miss("보이면 안 되는 말", s);
+    for (const char* s : {"겨울밤에 덮고 있으면 포근하겠다.", "처음 쓰는 거면 설명서부터 봐.", "창가에 세워 두면 예쁘겠다.", "손이 작으면 작은 게 편할 거야.", "소리가 작아서 밤에도 마음 편히 쓰겠네.", "부담 없이 쓰기 좋겠다.", "크게 틀어 놀기 딱 좋지."}) if (!best::fine(s)) bad += miss("버리면 안 되는 말", s);
+    // 2. 목록에 없는 색도 사용자가 말했으면 요청에 남고, 그 색이 적힌 줄이 있으면 다른 색이 1위가 아니다
+    struct Tint { const char *ask, *color, *other, *right; };
+    for (const Tint& t : {Tint{"페리도트색 가나 K55 키보드", "페리도트색", "초록", "페리도트"}, {"가나 K55 키보드 호박색", "호박색", "화이트", "호박색"}, {"가나 K55 키보드 튤립", "튤립", "블랙", "(튤립)"}, {"코랄색 가나 K55 키보드", "코랄", "그린", "산호색"}, {"가나 K55 키보드 와인", "와인", "네이비", "버건디"}, {"초록색 가나 K55 키보드", "초록색", "머스타드", "그린"}, {"초록색 가나 K55 키보드", "초록색", "카멜", "녹색"}, {"초록색 가나 K55 키보드", "초록색", "페리도트", "그린"}, {"회색 가나 K55 키보드", "회색", "(진달래)", "그레이"}, {"회색 가나 K55 키보드", "회색", "진달래색", "그레이"}}) {
+        App a; a.m.item = std::string("품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | ") + t.color; const std::string base = "가나 무선 키보드 K55 ", x = line("가게A", base + t.other, "20,000", "0", A), y = line("가게B", base + t.right, "25,000", "0", B); a.find(x + y); a.look(A, x); a.look(B, y);
+        a.say(std::string(t.ask) + " 최저가 찾아 줘"); const auto& v = a.last().sections; if (v.empty() || !v[0].first || v[0].rows[0].seller != "가게B") bad += miss("다른 색이 1위", std::string(t.ask) + " / " + t.other);
+        if (a.m.sent.size() < 2 || !has(a.m.sent[1].input, std::string("색: ") + t.color)) bad += miss("요청에서 사라진 색", t.ask);
+    }
+    { App a; a.m.item = "품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | 페리도트"; a.find(line("가게A", N, "20,000", "0", A)); a.look(A, line("가게A", N, "20,000", "0", A)); a.say(Q); CHECK(!has(a.m.sent[1].input, "색:") && a.last().sections[0].first); }  // 말하지 않은 색은 지운다
+    { App a; const std::string x = line("가게A", "가나 무선 키보드 K55 정품", "20,000", "0", A), y = line("가게B", "가나 무선 키보드 K55 초록", "25,000", "0", B); a.m.item = "품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | 초록"; a.find(x + y); a.look(A, x); a.look(B, y); a.say("초록색 가나 K55 키보드 최저가 찾아 줘"); CHECK(a.last().sections[0].first && a.last().sections[0].rows[0].seller == "가게A"); }  // 색이 적히지 않은 줄은 전처럼 둔다
+    { App a; const std::string x = line("가게A", "가나 염색 붓 K55 화이트", "20,000", "0", A); a.m.item = "품목: 가나 염색 붓 K55 | 가나전자 | K55 | - | -"; a.find(x); a.look(A, x); a.say("가나 염색 붓 K55 최저가 찾아 줘"); CHECK(a.last().sections[0].first); }  // "염색"은 색의 이름이 아니다
+    { App a; a.m.item = "품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | 튤립\n품목: 가나 무선 키보드 K55 | 가나전자 | K55 | - | 화이트"; const std::string x = line("가게A", "가나 무선 키보드 K55 화이트", "20,000", "0", A), y = line("가게B", "가나 무선 키보드 K55 튤립", "25,000", "0", B); a.find(x + y); a.look(A, x); a.look(B, y); a.say(Q); a.press(0); CHECK(!a.last().sections.empty() && a.last().sections[0].first && a.last().sections[0].rows[0].seller == "가게B"); }  // 고르기 칸에서 고른 색도 말한 색이다
+    // 3. 뜻이 갈리는 말로는 빼지 않고, 칸은 정해 준 낱말과 통째로 같을 때만 믿는다
+    struct Kind { const char *name, *state, *area; bool in; };
+    for (const Kind& t : {Kind{"가나 무선 키보드 K55 쫀득한 사용감", "새것", "국내", true}, {"가나 무선 키보드 K55 사용기간 오래가는", "새것", "국내", true}, {"가나 무선 키보드 K55 사용 횟수 표시창", "새것", "국내", true}, {"가나 무선 키보드 K55 반품 환영", "새것", "국내", true}, {"가나 무선 키보드 K55 묻지마 반품", "새것", "국내", true}, {"가나 무선 키보드 K55 해외 판매 1위", "새것", "국내", true}, {"가나 무선 키보드 K55 해외 주문 쇄도", "새것", "국내", true}, {"가나 무선 키보드 K55 좋은 소재를 사용한 제품", "새것", "국내", true}, {"방부제 안 썼어요 가나 무선 키보드 K55", "새것", "국내", true}, {"새로 내놓은 가나 무선 키보드 K55", "새것", "국내", true},
+                          {"가나 무선 키보드 K55 세컨드핸드", "새것", "국내", false}, {"세컨 핸드 가나 무선 키보드 K55", "새것", "국내", false}, {"가나 무선 키보드 K55 매장에 진열했던 제품", "새것", "국내", false}, {"가나 무선 키보드 K55 상자 뜯은 것", "새것", "국내", false}, {"가나 무선 키보드 K55 박스만 뜯어 본 상품", "새것", "국내", false}, {"가나 무선 키보드 K55 (반품)", "새것", "국내", false}, {"가나 무선 키보드 K55 반품된 상품", "새것", "국내", false}, {"가나 무선 키보드 K55 사용감 있음", "새것", "국내", false}, {"가나 무선 키보드 K55 잠깐 사용한 상품", "새것", "국내", false},
+                          {N.c_str(), "새것이 아님", "국내", false}, {N.c_str(), "새것 아닌 듯", "국내", false}, {N.c_str(), "새것?", "국내", false}, {N.c_str(), "새것", "국내가 아님", false}, {N.c_str(), "새것", "국내 또는 해외", false}, {N.c_str(), "새것", "국내인지 모름", false}}) {
+        App a; const std::string x = line("가게A", t.name, "20,000", "0", A, t.state, "맞음", t.area), y = line("가게B", N, "25,000", "0", B); a.find(x + y); a.look(A, x); a.look(B, y);
+        a.say(Q); const auto& v = a.last().sections; const bool in = !v.empty() && v[0].first && v[0].rows[0].seller == "가게A"; if (in != t.in || v.empty() || !v[0].first) bad += miss(t.in ? "빠지면 안 되는 새것" : "국내 새것이 아닌 1위", std::string(t.name) + " / " + t.state + " / " + t.area);
+    }
+    { App a; const std::string x = line("가게A", N, "20,000", "0", A, "중고(새것 같음)"); a.find(x); a.look(A, x); a.say("가나 K55 키보드 중고로 최저가 찾아 줘"); CHECK(a.last().sections.size() == 1 && a.last().sections[0].title == best::kUsed); }  // 괄호로 덧붙인 중고는 중고다
+    // 4. 점이 있는 수와 없는 수는 다른 보기다. 단위의 다른 이름은 같은 보기다
+    { using best::itemsIn; const std::string h = "품목: 마바 고양이 모래 | 마바 | - | "; CHECK(itemsIn(h + "2.5kg | -\n" + h + "25kg | -").size() == 2 && itemsIn(h + "0.5L | -\n" + h + "5L | -\n" + h + "05L | -").size() == 3 && itemsIn(h + "25kg | -\n" + h + "25 KG | -").size() == 1 && itemsIn("품목: 마바 F-30 | 마바 | F-30 | - | -\n품목: 마바 F30 | 마바 | F30 | - | -").size() == 1);
+      App a; a.m.item = h + "2.5kg | -\n" + h + "25kg | -"; const ChatResult r = a.say("마바 고양이 모래 최저가 찾아 줘"); CHECK(!r.taskJson.empty() && has(r.taskJson, "25kg") && has(r.taskJson, "2.5kg") && a.m.sent.size() == 1); a.say("25킬로"); CHECK(a.last().item.size == "25kg"); }
+    { using best::answers; const std::vector<best::Item> o{{"마바 텀블러", "마바", "", "0.5L", ""}, {"마바 텀블러", "마바", "", "1.2L", ""}}, m{{"마바 메모리", "마바", "", "128GB", ""}, {"마바 메모리", "마바", "", "1TB", ""}}, k{{"마바 물티슈", "마바", "", "12팩", ""}, {"마바 물티슈", "마바", "", "20팩", ""}};
+      CHECK(answers("1.2리터", o, "마바 텀블러").pick == 1 && answers("2리터", o, "마바 텀블러").pick == -1 && answers("128기가로 해 줘", m, "마바 메모리").pick == 0 && answers("1테라", m, "마바 메모리").pick == 1 && answers("28기가", m, "마바 메모리").pick == -1 && answers("20팩들이", k, "마바 물티슈").pick == 1); }
+    CHECK(bad == 0);
+}
+
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); opens(); wire();
+    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }

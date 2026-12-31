@@ -60,7 +60,7 @@ inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContex
         { std::lock_guard<std::mutex> lk(ctx.mu); trip = ctx.best.trip; options = ctx.best.options; }
         const best::Typed t = best::answers(ask, options, trip.ask.item);
         if (t.mine && !bestPrivate(ask, ctx.info.persona) && provider.noDeep().empty()) {
-            if (t.pick >= 0) trip.item = options[static_cast<size_t>(t.pick)]; else trip.typed = deep::cut(deep::clean(ask), pc::kMaxWordsBytes);
+            if (t.pick >= 0) best::choose(trip, options, static_cast<size_t>(t.pick)); else trip.typed = deep::cut(deep::clean(ask), pc::kMaxWordsBytes);
             begin(); return bestRun(provider, ctx, trip, ask, ticket, voice, false);
         }
     }
@@ -84,6 +84,6 @@ inline std::optional<ChatResult> bestAfter(ChatProvider& provider, CommandContex
     const unsigned ticket = ctx.dub.cancel();
     if (t.status != pc::Status::Succeeded) return tell(provider, ctx, ticket, t.status == pc::Status::Cancelled ? kCancelled : kPressed, t.status == pc::Status::Expired ? "고르는 시간이 지나서 찾지 않았어." : "알겠어, 찾지 않았어.", {}, {}, {}, true);
     if (gone) return tell(provider, ctx, ticket, kPressed, "지나간 칸이라 찾지 않았어. 최저가를 다시 물어봐 줘.", {}, {}, {}, true);
-    if (!options.empty()) { const auto i = std::find_if(options.begin(), options.end(), [&](const best::Item& x) { return x.label() == t.target.label; }); if (i == options.end()) return tell(provider, ctx, ticket, kPressed, "고른 상품을 알 수 없어서 찾지 않았어.", {}, {}, {}, true); trip.item = *i; }
+    if (!options.empty()) { const auto i = std::find_if(options.begin(), options.end(), [&](const best::Item& x) { return x.label() == t.target.label; }); if (i == options.end()) return tell(provider, ctx, ticket, kPressed, "고른 상품을 알 수 없어서 찾지 않았어.", {}, {}, {}, true); best::choose(trip, options, static_cast<size_t>(i - options.begin())); }
     return bestRun(provider, ctx, trip, trip.ask.item, ticket, {}, true);
 }
