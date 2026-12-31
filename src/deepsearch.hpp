@@ -351,6 +351,8 @@ constexpr const char* kAnswerNote =
 
 // ---- 글 다듬기 ----
 inline std::string cut(std::string s, size_t max) { if (s.size() > max) { size_t n = max; while (n && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n; s.resize(n); } return s; }
+// 모델의 응답을 읽기 전에: 이어지는 빈칸은 하나로 줄이고(길게 이어지면 std::regex 가 예외를 던진다) 지나치게 긴 글은 자른다
+inline std::string calm(const std::string& text) { std::string o; for (char c : text) { if (c == '\t' || c == '\r') c = ' '; if (c != ' ' || (!o.empty() && o.back() != ' ')) o += c; } return cut(std::move(o), 60000); }
 inline size_t urlAt(const std::string& s, size_t from) { const size_t a = s.find("https://", from), b = s.find("http://", from); return (std::min)(a, b); }
 inline size_t urlEnd(const std::string& s, size_t at) { size_t e = at; int open = 0; for (; e < s.size(); ++e) { const unsigned char c = static_cast<unsigned char>(s[e]); if (c <= 0x20 || c == '"' || c == '<' || c == '>' || c == '|' || c == ']' || c == '`' || c == '\\' || (c == ')' && open <= 0)) break; open += c == '(' ? 1 : c == ')' ? -1 : 0; } while (e > at && (s[e - 1] == ',' || s[e - 1] == '.' || s[e - 1] == ';')) --e; return e; }
 inline std::vector<std::string> urlsIn(const std::string& s) { std::vector<std::string> v; for (size_t a = urlAt(s, 0); a != std::string::npos;) { const size_t e = urlEnd(s, a); v.push_back(s.substr(a, e - a)); a = urlAt(s, (std::max)(e, a + 7)); } return v; }
@@ -553,7 +555,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, const std::string& qu
     job.more(kTotalMs); job.allow(before + kMaxCalls);
     const auto calls = [&] { return job.calls() - before; };
     const auto ask = [&](DeepStep step, const std::string& note, const std::string& input, long long until) -> ChatResult {  // 빈 글과 거짓: 멈췄거나 시간이 다 됐다
-        try { const auto got = job.call([&provider, step, note, input] { return provider.deep(step, note, input); }, (std::min)(until, job.nowMs() + kRequestMs)); return got ? *got : ChatResult{false, ""}; }
+        try { const auto got = job.call([&provider, step, note, input] { return provider.deep(step, note, input); }, (std::min)(until, job.nowMs() + kRequestMs)); if (!got) return {false, ""}; ChatResult x = *got; x.text = calm(x.text); return x; }
         catch (const std::exception&) { return {false, "찾는 중 오류가 났어."}; }
     };
     const auto finish = [&](bool ok, const std::string& text) { r.ok = ok; r.stopped = job.stopped(); r.calls = calls(); if (!text.empty()) r.text = text; return r; };

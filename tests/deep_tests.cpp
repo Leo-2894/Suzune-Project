@@ -100,6 +100,25 @@ static void longText() {  // 같은 말이 되풀이되는 긴 글을 붙여 넣
     CHECK(deep::reminds("3시에알려줘") && deep::reminds("내일병원가라고말해줘") && deep::reminds("이따꼭깨워줘") && !deep::reminds("3시경기결과가뭐야?다른것도알려줘") && deep::sharedPlay("문열고음악틀어줘") && deep::atSite("구글 말고 네이버에서 찾아 줘", "구글말고네이버에서찾아줘"));
 }
 
+static void grimyAnswers() {  // 응답에 빈칸이나 주소가 끝없이 이어져도 꺼지거나 오래 멈추지 않고, 그 앞뒤의 글은 그대로 읽는다
+    int wrong = 0; const auto began = std::chrono::steady_clock::now();
+    for (const char* piece : {" ", "\t", "\r", "[ ", "( ", "[1, ", "https://gana.example/height "}) for (const size_t size : {size_t(1500), size_t(400000)}) for (int where = 0; where < 6; ++where) {
+        std::string w; while (w.size() < size) w += piece;
+        App a; a.say("/search");
+        if (where == 0) a.m.plan = (*piece == ' ' || *piece == '\t' || *piece == '\r') ? w + a.m.plan : a.m.plan + "\n찾을 말:" + w;  // 빈칸은 아무리 길어도 뒤의 줄을 읽고, 다른 글은 6만 자까지만 읽는다
+        if (where == 1) a.m.found["가나산 높이"].text += "\n사실: 가" + w + "나 |" + w + "| https://gana.example/height";
+        if (where == 2) a.m.check = "같음: 1," + w + "2\n빠짐: 높이" + w + "|" + w + "가나산 높이";
+        if (where == 3) a.m.answer = "결론: 가나산은 1200미터야.\n사실: 1" + w + "\n모름: 날씨" + w + "몰라";
+        if (where == 4) a.m.answer = "결론: 가나산은 1200미터야." + w + "\n" + w + "\n사실: 1";
+        if (where == 5) a.m.answer = "결론: 가나산은 1200미터야.\n사실: 1\n[ja]" + w + "ガナ山" + w + "だよ。";
+        std::string text; bool ok = false; try { const ChatResult r = a.say("가나산 높이가 얼마야?"); ok = r.ok; text = r.text; } catch (const std::exception&) {}
+        if (!ok || text.rfind("가나산은 1200미터야.", 0) != 0) { std::printf("이상한 응답: 자리 %d, %s x%zu\n", where, *piece == '\t' ? "탭" : *piece == '\r' ? "CR" : piece, size); ++wrong; }
+    }
+    CHECK(wrong == 0); CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(40));
+    App b; b.say("/search"); b.ctx.memory.today = []() -> std::string { throw std::runtime_error("x"); }; ChatResult r; try { r = b.say("가나산 높이가 얼마야?"); } catch (const std::exception&) { r.text = "꺼짐"; }
+    CHECK(!r.ok && has(r.text, "오류가 나서 멈췄어") && b.on());  // 뜻밖의 오류에도 앱은 꺼지지 않고 까닭을 말한다
+}
+
 static void owners() {  // 이 PC와 내 자료를 묻는 말은 딥 서치로 가지 않고, 세상 일을 묻는 말은 간다. 두 방향을 따로 센다
     int leaked = 0, missed = 0;
     for (const char* s : {"지난달에 만든 영상 찾아 줘", "노트북 온도 지금 몇 도야?", "메모해 둔 거 뭐였지?", "치과 가는 날이 언제야?", "어제 끄고 잤나?", "화면 두 개로 나눠져 있어?", "친구한테 빌려준 책이 뭐였지?", "읽다 만 소설 뭐였지?", "지금 쓰는 요금제 뭐야?", "드라이버 최신이야?", "글자 크기 몇으로 해 뒀어?", "헬스장 몇 번 갔지?", "키보드 언어 뭐로 돼 있어?",
@@ -336,7 +355,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); owners(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }
