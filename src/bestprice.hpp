@@ -188,16 +188,16 @@ inline bool marked(const std::string& name, const std::string& item, const std::
 }
 // "중고 아님", "해외직구 아닌"은 그렇지 않다는 말이라 떼고 본다
 inline std::string denied(const std::string& name) {
-    static const std::regex r("(?:중고|리퍼|반품|(?:단순 ?)?개봉|전시|진열|해외 ?직구|직구|구매 ?대행|해외 ?배송|렌털|렌탈|호환)(?: ?(?:품|상품|제품))?(?:이|은|가|는)? ?(?:절대 )?(?:아님|아닌|아닙니다|아니에요|아니고|아니며)");
+    static const std::regex r("(?:중고|리퍼|반품|(?:단순 ?)?개봉|전시|진열|해외 ?직구|직구|구매 ?대행|해외 ?배송|렌털|렌탈|호환)(?: ?(?:품|상품|제품))?(?:(?:이|은|가|는)? ?(?:절대 )?(?:아님|아닌|아닙니다|아니에요|아니고|아니며)|보다| ?(?:말고|대신|걱정|고민|필요 ?없|기다리지))");
     return std::regex_replace(name, r, " ");
 }
 inline bool usedName(const std::string& name, const std::string& item) {
     // 뜻이 갈리는 말(사용감, 사용기간, 반품, 써 봤다는 말)은 쓰던 것이라는 말이 붙을 때만 본다. "부드러운 사용감", "반품 환영"은 새것에도 적는다
-    static const std::regex r("중고(?!등|생|교)|세컨(?:드)? ?핸드|second ?-?hand|반품 ?(?:품|상품|제품|건|된|특가|할인|세일)|(?:\\(|\\[) ?반품 ?(?:\\)|\\])|단순 ?개봉|개봉 ?(?:품|상품|제품|한 |된 |했)|(?:박스|상자|포장|비닐|봉인)(?:만|를|을|은)? ?(?:뜯|개봉)|(?:전시|진열) ?(?:품|상품|제품|모델|했|하던|된 |됐|용 ?(?:상품|제품))|사용감 ?(?:이|은)? ?(?:거의 |조금 |약간 |살짝 |많이 )?(?:적|있|없|많)|쓰던|사용하던|사용했던|(?:번|회|달|일|주|간|잠깐|잠시|조금) ?(?:만 |밖에 )?(?:안 ?)?(?:쓴|썼|사용한|사용했)|(?:거의|얼마) ?안 ?(?:쓴|썼)|(?:받아|정리로|정리하며) ?내놓|(?:새 ?(?:것|상품|제품)|신품|민트) ?급|거의 ?새|refurb|renewed|pre-?owned|open ?box|(?:^|[^a-z])used(?:[^a-z]|$)");
+    static const std::regex r("중고(?!등|생|교)|반품(?:으로| ?돼서| ?되어)? ?(?:돌아온|들어온|회수)|세컨(?:드)? ?핸드|second ?-?hand|반품 ?(?:품|상품|제품|건|된|특가|할인|세일)|(?:\\(|\\[) ?반품 ?(?:\\)|\\])|단순 ?개봉|개봉 ?(?:품|상품|제품|한 |된 |했)|(?:박스|상자|포장|비닐|봉인)(?:만|를|을|은)? ?(?:뜯|개봉)|(?:전시|진열) ?(?:품|상품|제품|모델|했|하던|된 |됐|용 ?(?:상품|제품))|사용감 ?(?:이|은)? ?(?:거의 |조금 |약간 |살짝 |많이 )?(?:적|있|없|많)|(?:쓰던|사용하던|사용했던) ?(?:것|거|제품|상품|물건|중고|$|/|\\)|\\])|(?:번|회|달|일|주|간|잠깐|잠시|조금) ?(?:만 |밖에 )?(?:안 ?)?(?:쓴|썼|사용한|사용했)|(?:거의|얼마) ?안 ?(?:쓴|썼)|(?:받아|정리로|정리하며) ?내놓|(?:새 ?(?:것|상품|제품)|신품|민트) ?급|거의 ?새|refurb|renewed|pre-?owned|open ?box|(?:^|[^a-z])used(?:[^a-z]|$)");
     return marked(name, item, r);
 }
 inline bool abroadName(const std::string& name, const std::string& item) {
-    static const std::regex r("구매 ?대행|직구|해외 ?(?:배송|발송|직배송|직송|출고|셀러|(?:구매|주문|판매) ?(?:상품|제품|품|건|자|처)|구매(?= |$|/|\\)|\\]))|(?:독일|미국|일본|중국|영국|유럽|프랑스|이탈리아|스페인|호주|캐나다|홍콩|대만|싱가포르|베트남|태국|현지|국제) ?(?:직배송|직발송|직송|배송|발송|출고)|관부가세|관세 ?(?:포함|별도)|통관|(?:\\[|\\(|【|<) ?해외 ?(?:\\]|\\)|】|>)");
+    static const std::regex r("구매 ?대행|직구|해외 ?(?:배송|발송|직배송|직송|출고|셀러|(?:구매|주문|판매) ?(?:상품|제품|품|건|자|처)|구매(?= |$|/|\\)|\\]))|(?:독일|미국|일본|중국|영국|유럽|프랑스|이탈리아|스페인|호주|캐나다|홍콩|대만|싱가포르|베트남|태국|현지|국제) ?(?:직배송|직발송|직송|배송|발송|출고)|(?:독일|미국|일본|중국|영국|유럽|프랑스|이탈리아|스페인|호주|캐나다|홍콩|대만|싱가포르|베트남|태국|해외|외국|현지)(?: ?(?:현지|창고|본사|공장|매장))*에서 ?(?:바로 |직접 )?(?:발송|배송|출고|부쳐|부치|부친|보내|직송)|관부가세|관세 ?(?:포함|별도)|통관|(?:\\[|\\(|【|<) ?해외 ?(?:\\]|\\)|】|>)");
     return marked(name, item, r);
 }
 
@@ -252,19 +252,19 @@ inline Tints saidTints(const std::string& words, const std::string& color) {
     if (t.said() && t.word.empty()) t.word = color;
     return t;
 }
-inline bool showsColor(const Tints& said, const std::string& name, const std::string& item) {
-    const std::set<int> has = tintsIn(name, item, true).yes; if (std::any_of(has.begin(), has.end(), [&](int g) { return said.yes.count(g) > 0; })) return true;
+inline bool showsColor(const Tints& said, const std::string& name) {
+    const std::set<int> has = tintsIn(name, {}, true).yes; if (std::any_of(has.begin(), has.end(), [&](int g) { return said.yes.count(g) > 0; })) return true;
     return std::any_of(said.more.begin(), said.more.end(), [&](const std::string& w) { return holds(name, w.size() < 6 ? w + "색" : w); });
 }
 // 사용자가 말한 색이 아닌가. 이름에 색이 없으면 모르는 것이라 그대로 둔다
 inline bool offColor(const Tints& said, const std::string& name, const std::string& item) {
     const Tints has = tintsIn(name, item, true); if (!has.said()) return false;
-    if (said.said()) return !showsColor(said, name, item);
+    if (said.said()) return !showsColor(said, name);
     return (!said.no.empty() || !said.less.empty()) && std::includes(said.no.begin(), said.no.end(), has.yes.begin(), has.yes.end()) && std::includes(said.less.begin(), said.less.end(), has.more.begin(), has.more.end());
 }
 // 색의 자리(맨 끝이나 괄호 안)에 품목에 없는 모르는 낱말이 있는가. 색의 이름을 모두 알 수는 없어서, 말한 색이 적힌 줄이 따로 있을 때 이런 줄을 1위로 두지 않는 데만 쓴다
 inline bool strayWord(const std::string& name, const std::string& item) {
-    static const std::regex spot("(?:^|[ /,\\-\\(\\[])([^ /,\\-\\(\\)\\[\\]]+) ?(?:$|\\)|\\])"), usual("(?:용|형|품|배송|발송|출발|포함|증정|정발|발매|정식|세트|박스|판매|보증|환영|추천|인기|특가|할인|무선|유선|블루투스|본체|공식|한정|반품|국내)$");
+    static const std::regex spot("(?:^|[ /,\\-\\(\\[])([^ /,\\-\\(\\)\\[\\]]+) ?(?:$|\\)|\\])"), usual("(?:용|형|품|배송|발송|출발|포함|증정|정발|발매|정식|세트|박스|판매|보증|환영|추천|인기|특가|할인|무선|유선|블루투스|본체|공식|한정|반품|국내|가능|교환|출고|보장|상담|제공|증명|인증|as|a/s)$");
     const std::string low = pc::lowerAscii(name);
     for (std::sregex_iterator m(low.begin(), low.end(), spot), end; m != end; ++m) { const std::string w = (*m)[1]; if (w.size() >= 4 && w.find_first_of("0123456789") == std::string::npos && !holds(item, w) && !std::regex_search(w, usual)) return true; }
     return false;
@@ -527,7 +527,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
         trip.item = items[0];
     }
     const Tints tint = saidTints(trip.ask.item + " " + trip.typed, trip.item.color);  // 색은 사용자가 말했을 때만 가린다
-    if (!tint.said()) trip.item.color.clear(); else if (!showsColor(tint, trip.item.label(), {})) trip.item.color = tint.word;
+    if (!tint.said()) trip.item.color.clear(); else if (!showsColor(tint, trip.item.label())) trip.item.color = tint.word;
     r.item = trip.item;
 
     std::vector<Row> rows; std::string failed; int answered = 0; bool cut = false;
@@ -608,7 +608,7 @@ inline Report run(ChatProvider& provider, frame::Job& job, Trip& trip, const std
     if (cut && !rows.empty() && notes.empty()) notes.push_back("다시 보다가 끊긴 곳이 있어.");
 
     if (tint.said()) for (const char* title : {kNew, kUsed, kAbroad}) {  // 말한 색이 적힌 곳이 있으면, 모르는 낱말이 색의 자리에 있는 곳은 1위로 두지 않는다
-        const auto shown = [&](const Row& x) { return showsColor(tint, x.name, trip.item.name); };
+        const auto shown = [&](const Row& x) { return showsColor(tint, x.name); };
         if (std::any_of(rows.begin(), rows.end(), [&](const Row& x) { return x.section() == title && wins(x) && shown(x); })) for (Row& x : rows) if (x.section() == title && !shown(x) && strayWord(x.name, trip.item.label())) x.same = "모름";
     }
     r.sections = arrange(rows, trip.ask);
@@ -650,7 +650,7 @@ inline std::string units(std::string t) {  // "1.5리터"와 "1.5L"은 같은 �
 }
 struct Typed { bool mine = false; int pick = -1; };  // pick: 보기 가운데 하나로 정해졌다
 inline Typed answers(const std::string& text, const std::vector<Item>& options, const std::string& item) {  // 모르는 낱말이 섞이면 답이 아니라 평소의 말로 본다
-    std::string s = places::cutEnds(text, {".", "!", "~", " 줘", " 해줘", " 찾아줘", " 찾아", " 해", "걸로", "거로", " 거", " 것", "이요", "요"}); if (s.empty() || text.size() > 160 || text.find('\n') != std::string::npos || text.find('?') != std::string::npos) return {};
+    std::string s = places::cutEnds(text, {".", "!", "~", " 줘", " 해줘", " 찾아줘", " 찾아", " 해", " 할게", " 할래", "걸로", "거로", " 거", " 것", "이요", "요"}); if (s.empty() || text.size() > 160 || text.find('\n') != std::string::npos || text.find('?') != std::string::npos) return {};
     static const std::vector<std::vector<const char*>> nth = {{"첫번째", "1번", "1번째"}, {"두번째", "2번", "2번째"}, {"세번째", "3번", "3번째"}, {"네번째", "4번", "4번째"}, {"다섯번째", "5번", "5번째"}};
     const std::string flat = pc::squash(s); for (size_t i = 0; i < nth.size() && i < options.size(); ++i) for (const std::string w : nth[i]) if (flat == w || flat == w + "으로" || flat == w + "로") return {true, static_cast<int>(i)};
     static const std::set<std::string> filler = {"그냥", "좀", "거", "것", "걸로", "새것", "제품", "모델", "용량", "이거", "그거"}, no = {"말고", "빼고", "아니고", "제외하고"};
