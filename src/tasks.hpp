@@ -1835,7 +1835,7 @@ inline bool refusedTarget(Action a, const std::string& words, const std::string&
     static const std::regex no("\x01(?: ?(?:폴더|파일|쪽|창|앱))?(?:에서|에다|에|으로|로|은|는|이|가|을|를)?(?: ?(?:있는|있던))? ?(?:거|것|건|파일)?(?:은|는|로)? ?" + kNotThis + "|\x01(?:이랑|랑|하고|와|과) ?[^ ]+ ?(?:말고|말구|빼고|제외하고)(?!도)|\x01(?: ?(?:폴더|파일|창|앱))?(?:은|는|이|가|을|를)? ?(?:그냥 ?|그대로 ?)?(?:두고|냅두고|놔두고|내버려 ?두고)");
     if (a == Action::RemindDelete) return false;  // 물리친 알림은 전부터 pointsAt 이 묻는다
     if (a == Action::RemindAdd) {  // 때와 알릴 말은 꼴이 달라서, 물리친 말을 뺀 글에도 그 때와 알릴 말이 있는지 본다
-        static const std::regex cut("(?:^| )(?:[0-9]+시 )?[^ ]+(?: (?:알림|알람|타이머|거|것|건))? ?" + kNotThis), no_(kNotThis);  // 낱말의 처음에서만 찾는다. 긴 주소의 글자마다 찾으면 정규식이 예외를 낸다
+        static const std::regex cut("(?:^| |(?=[0-9]+시 ))(?:[0-9]+시 )?[^ ]+(?: (?:알림|알람|타이머|거|것|건))? ?" + kNotThis), no_(kNotThis);  // 낱말의 처음과 붙여 쓴 때("오후3시 ")에서만 찾는다. 긴 주소의 글자마다 찾으면 정규식이 예외를 낸다
         if (std::regex_search(alarms::splitSpec(words).text, no_)) return false;  // "커피 말고 물 마시기"는 알릴 말이다
         const std::string t = spaced(input).substr(0, 3000), rest = std::regex_replace(t, cut, " "); return rest != t && alarms::said(words, input) && !alarms::said(words, rest);
     }
