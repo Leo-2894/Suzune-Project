@@ -109,6 +109,7 @@ inline Form form(Action a, const std::string& given, const std::string& input, c
         case Action::ClipEdit: return {"복사해 둔 글을 ", "고쳐서 넣었어", "못 고쳤어", "고쳐서 다시 넣을까? 그 글을 연결된 AI에 보내고, 지금 복사해 둔 글은 고친 글로 바뀌어.", "고쳐 넣는"};
         case Action::ClipSummary: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "요약할까?", "요약하는"};
         case Action::ClipTranslate: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "번역할까?", "번역하는"};
+        case Action::CalendarAdd: return {"구글 달력에 넣는 화면을 ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::RemindAdd: return {"알림을 ", "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
         case Action::RemindList: return {"알림 목록을 ", "확인했어", "못 봤어", "볼까?", "보는"};
         case Action::RemindDelete: return {"알림을 ", "지웠어", "못 지웠어", "지울까?", "지우는"};
@@ -179,6 +180,7 @@ inline std::string detail(const Task& t) {
         case Action::WindowList: case Action::SysMemory: return t.material;  // 앱과 프로그램의 이름
         case Action::DocRead: case Action::DocAsk: case Action::DocPair: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
+        case Action::CalendarAdd: return t.why;  // 채운 때와 제목
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
         default: return {};
     }
@@ -493,6 +495,9 @@ inline constexpr Spoken kSpoken[] = {
     {"복사해 둔 글을 읽었어.", "[normal]コピーしてある文章を読んだよ。"},
     {"복사해 둔 글을 요약할까?", "[normal]コピーしてある文章をまとめようか？"},
     {"복사해 둔 글을 번역할까?", "[normal]コピーしてある文章を訳そうか？"},
+    {"구글 달력에 넣는 화면을 열었어. 맞는지 보고 저장을 눌러 줘.", "[normal]グーグルカレンダーに入れる画面を開いたよ。合っているか見て、保存を押してね。"},
+    {"언제인지 날짜와 시각을 말해 줘. 그러면 달력에 넣는 화면을 열게.", "[normal]いつなのか、日付と時間を教えて。そうしたらカレンダーに入れる画面を開くよ。"},
+    {"무슨 일정인지 말해 줘. 그러면 달력에 넣는 화면을 열게.", "[normal]何の予定なのか教えて。そうしたらカレンダーに入れる画面を開くよ。"},
     {"알림을 맞췄어.", "[normal]お知らせをセットしたよ。"},
     {"알림을 맞출까?", "[normal]お知らせをセットしようか？"},
     {"알림 목록을 확인했어.", "[normal]お知らせの一覧を確かめたよ。"},
@@ -978,6 +983,7 @@ inline constexpr Spoken kSpoken[] = {
     {"배터리를 못 읽었어.", "[normal]バッテリーが読めなかったよ。"},
     {"남은 공간을 못 읽었어.", "[normal]空き容量が読めなかったよ。"},
     {"복사해 둔 글을 못 읽었어.", "[normal]コピーしてある文章が読めなかったよ。"},
+    {"구글 달력에 넣는 화면을 못 열었어.", "[normal]グーグルカレンダーに入れる画面が開けなかったよ。"},
     {"알림을 못 맞췄어.", "[normal]お知らせをセットできなかったよ。"},
     {"알림 목록을 못 봤어.", "[normal]お知らせの一覧が見られなかったよ。"},
     {"알림을 못 지웠어.", "[normal]お知らせを消せなかったよ。"},
@@ -1026,6 +1032,13 @@ inline constexpr Spoken kSpoken[] = {
     {"그런데 배터리를 못 읽었어.", "[normal]でも、バッテリーが読めなかったよ。"},
     {"그런데 남은 공간을 못 읽었어.", "[normal]でも、空き容量が読めなかったよ。"},
     {"그런데 복사해 둔 글을 못 읽었어.", "[normal]でも、コピーしてある文章が読めなかったよ。"},
+    {"그런데 구글 달력에 넣는 화면을 못 열었어.", "[normal]でも、グーグルカレンダーに入れる画面が開けなかったよ。"},
+    {"구글 달력에 넣는 화면을 열었어.", "[normal]グーグルカレンダーに入れる画面を開いたよ。"},
+    {"구글 달력에 넣는 화면을 열까?", "[normal]グーグルカレンダーに入れる画面を開こうか？"},
+    {"이어서 구글 달력에 넣는 화면을 열까?", "[normal]続けて、グーグルカレンダーに入れる画面を開こうか？"},
+    {"구글 달력에 넣는 화면을 여는 건 할 수 있어.", "[normal]グーグルカレンダーに入れる画面を開くのはできるよ。"},
+    {"달력 일정 화면 열기는 하지 않았어.", "[normal]カレンダーの予定の画面は開かなかったよ。"},
+    {"승인 시간이 지나서 달력 일정 화면 열기는 하지 않았어.", "[normal]返事の時間が過ぎたから、カレンダーの予定の画面は開かなかったよ。"},
     {"그런데 알림을 못 맞췄어.", "[normal]でも、お知らせをセットできなかったよ。"},
     {"그런데 알림 목록을 못 봤어.", "[normal]でも、お知らせの一覧が見られなかったよ。"},
     {"그런데 알림을 못 지웠어.", "[normal]でも、お知らせを消せなかったよ。"},

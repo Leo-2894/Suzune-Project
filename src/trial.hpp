@@ -273,7 +273,7 @@ struct Guard : pc::Executor {
     bool supports(pc::Action a) const override { return base->supports(a); }
     pc::Found find(pc::Action a, const std::string& w) override { return base->find(a, w); }
     pc::Done run(pc::Action a, const pc::Target& t) override {
-        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && (a == pc::Action::Launch || (a == pc::Action::AppDo && !t.window))) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
+        std::string no = refusal(a, t, quiet, userWindow, settled); if (no.empty() && (a == pc::Action::Launch || a == pc::Action::CalendarAdd || (a == pc::Action::AppDo && !t.window))) no = opening(files::wide(t.path)); if (no.empty() && a == pc::Action::SettingsOpen) no = opening(L"ms-settings:"); const auto t0 = std::chrono::steady_clock::now();
         const pc::Done d = no.empty() ? base->run(a, t) : pc::Done{pc::Failure::NoPermission, no};
         trace->add(pc::actionCode(a), t, d, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), !no.empty(), a == pc::Action::Search ? searched() : std::string());
         return d;

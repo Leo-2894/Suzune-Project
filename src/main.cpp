@@ -31,6 +31,7 @@
 #include "placeeval.hpp"
 #include "appeval.hpp"
 #include "clipboard.hpp"
+#include "calendar.hpp"
 #include "keyfile.hpp"
 #include "persona.hpp"
 #include "quiet.hpp"
@@ -2012,6 +2013,8 @@ static int run(int argc, char** argv) {
         if (trialUsers) in->allowed = [trialUsers](const inapp::Window& w) { return trialUsers->mine(w.handle) || !trialUsers->settled(w.handle) ? std::string("시험이 연 창이 아니라서 건드리지 않았어.") : std::string(); };
         pcBase = in;
     }
+    if (pcBase) pcBase = std::make_shared<calendar::Executor>(pcBase, [c = cmd.get()] { return c->clock().now; },  // 구글 달력 화면(#175 바퀴 3). 승인한 적이 있다는 사실만 남긴다
+        [h = host.get()] { return !h->settings.empty() && characters::readSetting(h->settings, "calendarOk") == "yes"; }, [h = host.get()] { if (!h->settings.empty()) characters::writeSetting(h->settings, "calendarOk", "yes"); });
     std::shared_ptr<pc::Executor> doer = std::make_shared<PowerExecutor>(alarmExecutor(*cmd, std::make_shared<pc::SearchExecutor>(pcBase, [provider, c = cmd.get()](const std::string& q) { return c->work()->count() ? webSearch(*provider, q) : pc::Done{pc::Failure::ExecFailed, frame::kCallLimit}; }), *provider), *cmd);  // 알림(#131 §6)은 모의 모드에서도 같은 실행기가 한다
     if (trialTrace) {
         auto g = std::make_shared<trial::Guard>(doer, trialTrace, trialQuiet, [trialUsers](unsigned long long h) { return trialUsers->mine(h); });
