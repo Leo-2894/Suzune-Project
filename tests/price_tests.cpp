@@ -314,6 +314,17 @@ static void asking() {  // 한마디는 사용자가 이 상품을 어떻게 쓸
     CHECK(shown("결론: 이런 기회 드물다\n거실에 둘 거야?\n[ja]\nリビングに置くの？") == P("", ""));  // 두 줄은 한 문장이 아니다
 }
 
+static void withPc() {  // PC에 시킨 말(#175)에 최저가가 섞여 있어도, 고르기 칸이 떠 있어도 최저가 찾기가 가로채지 않는다
+    int wrong = 0;
+    for (const char* s : {"크롬 새 탭에서 최저가 사이트 열어 줘", "가나 K55 최저가 조사해서 문서로 정리해 줘", "가나 K55 최저가 찾아서 메모장에 적어 줘", "가나 K55 최저가 찾아 주고 볼륨 20으로 줄여 줘"}) for (const bool deep : {false, true}) {
+        App a; if (deep) a.say("/search"); a.say(s); if (!a.m.sent.empty() || a.m.chats.size() != 1) { std::printf("가로챔: %s (딥 서치 %d)\n", s, deep); ++wrong; }
+    }
+    for (const char* s : {"화면 잠가 줘", "메모장 켜고 볼륨 20으로 해 줘", "새 탭에 가나 쇼핑 사이트 띄워 줘", "다운로드 폴더로 가 줘", "메모장 완전히 꺼 줘", "보고서 두 개 비교해 줘"}) {
+        App a; a.m.item = "품목: 다라 디스크 D9 | 다라 | D9 | 1TB | -\n품목: 다라 디스크 D9 | 다라 | D9 | 2TB | -"; CHECK(!a.say("다라 디스크 D9 최저가 찾아 줘").taskJson.empty());
+        const size_t sent = a.m.sent.size(); a.say(s); if (a.m.sent.size() != sent || a.m.chats.size() != 1) { std::printf("고른 답으로 봄: %s\n", s); ++wrong; }
+    }
+    CHECK(wrong == 0);
+}
 static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 새것, 반품 재포장, "전색상"
     int bad = 0; const std::string base = "가나 무선 키보드 K55 ";
     const auto top = [&](const std::string& tail, const std::string& ask, const std::string& color, const std::string& other, App& a) {  // 가게A가 더 싸다
@@ -332,7 +343,7 @@ static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 �
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
+    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); withPc(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }
