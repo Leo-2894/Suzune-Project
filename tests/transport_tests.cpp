@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "../src/serve.hpp"
 #include "../src/winhttp.hpp"
 
 static int failures = 0;
@@ -50,7 +51,28 @@ struct LocalServer {
     ~LocalServer() { stop = true; th.join(); for (auto& w : workers) w.join(); closesocket(l); WSACleanup(); }
 };
 
+// 일부러 예외를 낸 요청 뒤에도 서버가 다음 요청에 답한다(#175). 앱의 연결 스레드와 같은 serveOne 을 진짜 소켓으로 부른다
+static void brokenRequests() {
+    WSADATA w{}; WSAStartup(MAKEWORD(2, 2), &w); const SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); bind(l, reinterpret_cast<sockaddr*>(&a), sizeof a); listen(l, 8); int n = sizeof a; getsockname(l, reinterpret_cast<sockaddr*>(&a), &n);
+    std::atomic<int> after{0};
+    const auto ask = [&](const std::string& kind) {
+        const SOCKET c = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); connect(c, reinterpret_cast<sockaddr*>(&a), sizeof a); send(c, kind.data(), static_cast<int>(kind.size()), 0);
+        const SOCKET s = accept(l, nullptr, nullptr);
+        std::thread([&, s] { serveOne(s, [&] { char b[32]; const int g = recv(s, b, sizeof b, 0); const std::string k(b, g > 0 ? g : 0);
+                if (k == "std") throw std::runtime_error("x"); if (k == "int") throw 7;
+                sendAll(s, "답"); if (k == "late") throw std::runtime_error("x"); return k == "quit" || k == "quit-bad"; },
+            [&] { sendAll(s, "오류"); }, [&] { ++after; if (kind == "quit-bad") throw std::runtime_error("x"); }); }).join();
+        std::string got; char b[64]; for (int g; (g = recv(c, b, sizeof b, 0)) > 0;) got.append(b, static_cast<size_t>(g)); closesocket(c); return got;
+    };
+    for (const auto& [kind, want] : std::vector<std::pair<std::string, std::string>>{{"ok", "답"}, {"std", "오류"}, {"ok", "답"}, {"int", "오류"}, {"ok", "답"}, {"late", "답"}, {"quit", "답"}, {"quit-bad", "답"}, {"ok", "답"}}) {
+        const std::string got = ask(kind); if (got != want) std::printf("  %s: %s\n", kind.c_str(), got.c_str()); CHECK(got == want);  // 답은 한 번만 온다
+    }
+    CHECK(after == 2); closesocket(l); WSACleanup();
+}
+
 int main() {
+    brokenRequests();
     LocalServer srv;
     using clock = std::chrono::steady_clock;
     auto ms = [](clock::time_point a, clock::time_point b) { return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count(); };

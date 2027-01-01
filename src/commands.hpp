@@ -885,6 +885,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (c && std::string(c->name) == "/search") return searchCommand(provider, ctx, input);
     return handleCommand(ctx, input);
 }
+// 연결이 부르는 자리. 요청 하나에서 난 예외가 앱을 끄지 않게 잡는다. 어디까지 했는지 모르니 했다고 말하지 않는다
+inline ChatResult answerInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
+    try { return handleInput(provider, ctx, heard, voice, live); }
+    catch (...) { return sys("처리하다가 오류가 나서 멈췄어. 어디까지 됐는지 확인하고 다시 말해 줘.", false); }
+}
 
 // /search 검색어(Issue #121 ④): 사용자가 직접 부탁한 검색이라 승인 없이 한다. 검색(호출 1회) 뒤 그 결과로 답한다(호출 1회).
 // 검색 요청에는 검색어와 짧은 지시만 들어간다. 명령 줄 자체는 대화 맥락에 넣지 않는다.
@@ -1271,9 +1276,10 @@ inline bool answersWithMaterial(const pc::Task& t) {
 // 클립보드 번역의 방향(#131 §5): 사용자가 언어를 대면 그 언어, 아니면 한국어. 원문이 한국어면 영어. 부탁 글에 붙여 보낸다
 inline std::string translateAsk(const std::string& input, const std::string& material) {
     const std::string in = pc::squash(input);
-    for (const auto& [lang, keys] : std::initializer_list<std::pair<const char*, std::initializer_list<const char*>>>{
+    static const std::vector<std::pair<const char*, std::vector<const char*>>> kLangs = {  // 안쪽 목록까지 오래 살아야 한다. initializer_list 를 겹치면 안쪽이 먼저 사라진다
              {"영어", {"영어", "영문", "english"}}, {"일본어", {"일본어", "일어", "japanese"}}, {"중국어", {"중국어", "chinese"}}, {"한국어", {"한국어", "한글로", "korean"}},
-             {"스페인어", {"스페인어", "spanish"}}, {"프랑스어", {"프랑스어", "french"}}, {"독일어", {"독일어", "german"}}, {"베트남어", {"베트남어", "vietnamese"}}})
+             {"스페인어", {"스페인어", "spanish"}}, {"프랑스어", {"프랑스어", "french"}}, {"독일어", {"독일어", "german"}}, {"베트남어", {"베트남어", "vietnamese"}}};
+    for (const auto& [lang, keys] : kLangs)
         for (const char* k : keys) if (in.find(k) != std::string::npos) return std::string("\n(앱 안내: 복사해 둔 글을 ") + lang + "로 번역해 줘.)";
     size_t hangul = 0, letters = 0;  // 원문(자료 본문)의 한글 글자 비율
     const size_t body = material.find("\n---\n");
