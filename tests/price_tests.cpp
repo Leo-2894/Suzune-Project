@@ -62,6 +62,22 @@ static void words() {  // 최저가를 묻는 말만 알아듣고, 모르면 전
     for (const char* piece : {"가나 ", "어디가 ", "제일 싼 ", "최저가 ", "중고 ", "1TB ", "|"}) { std::string s; while (s.size() < kMaxInputBytes - 40) s += piece; best::asks(s + "최저가 찾아 줘"); best::fits({"가나", "", "", "", ""}, s); best::rowsIn(s); best::itemsIn("품목: " + s); }  // 되풀이되는 긴 글에도 꺼지지 않는다
 }
 
+static void elsewhere() {  // 끝이 "최저가 찾아 줘"여도 앱이나 파일, 내 것을 보라는 말은 값 찾기로 보내지 않는다(#177 순서 2)
+    for (const bool on : {false, true}) {  // 딥 서치를 끈 때와 켠 때
+        for (const char* t : {"엑셀 켜서 가나 키보드 최저가 찾아 줘", "다운로드 폴더에 있는 단가표.csv 열어서 복사용지 제일 싼 곳 알려 줘", "띄워 둔 탭들 비교해서 의자 어디가 제일 싸?", "두 번째 시트에서 볼트 최저가 얼마야?", "받아 둔 견적들 다시 보면 어디가 제일 싸?", "장부 좀 펼쳐 봐 줘, 토너 최저가 얼마야?", "단가표 파일 열어 줘. 복사용지 최저가 찾아 줘", "자료 폴더 뒤져서 나사 제일 싼 곳 알려 줘", "주유 영수증 좀 비교해 봐. 경유차 요소수는 어디가 제일 싸?"}) {
+            App a; a.ctx.deep.on = on; a.say(t); const bool held = std::any_of(a.ctx.tasks.list().begin(), a.ctx.tasks.list().end(), [](const pc::Task& k) { return k.name == kBestName; });
+            if (a.m.of("품목") || a.m.of("딥") || held || a.m.chats.size() != 1) { std::printf("값 찾기가 가져감(%d): %s\n", on, t); ++failures; }
+        }
+        for (const char* t : {"메모지 수납함 최저가 찾아 줘", "파일 정리대 4단 어디가 제일 싸?", "사진 인화지 A4 최저가 알려 줘", "집에서 쓰는 철봉 최저가 찾아 줘", "차에서 쓸 가습기 어디가 제일 싸?", "문서 보관함 최저가 찾아 줘", "마트 말고 온라인에서 세제 3리터 제일 싼 곳 알려 줘", "가나 헤드폰 사려고 하는데, WX-77 어디가 제일 싸?"}) {
+            App a; a.ctx.deep.on = on; a.say(t); if (a.m.of("품목") != 1) { std::printf("값을 찾지 않음(%d): %s\n", on, t); ++failures; }
+        }
+        for (const char* t : {"통장이 비어서 아껴야 해, 쌀 10kg 최저가 찾아 줘", "이가 시려서 못 씹겠어, 전동 칫솔 어디가 제일 싸?"}) {  // 이야기가 앞에 붙었으면 무슨 이야기인지 몰라도 먼저 묻는다
+            App a; a.ctx.deep.on = on; a.say(t); CHECK(a.m.sent.empty() && a.m.chats.empty()); a.press(0); CHECK(a.m.of("품목") == 1);
+        }
+    }
+    CHECK(deep::coda("K", static_cast<size_t>(-2)) == -1 && !best::asks("가게에서 K 최저가 찾아 줘"));  // 한 글자 낱말
+}
+
 static void reads() {  // 받은 줄 읽기와 같은 품목인지 보기
     CHECK(best::won("12,340원") == 12340 && best::won("₩1,000") == 1000 && best::won("무료") == 0 && best::won("0") == 0 && !best::won("모름") && !best::won("$12") && !best::won("1만 2천원") && !best::won("12,340원부터") && !best::won("99999999999"));
     CHECK(best::money(1234567) == "1,234,567원" && best::money(500) == "500원");
@@ -332,7 +348,7 @@ static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 �
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
+    words(); elsewhere(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }

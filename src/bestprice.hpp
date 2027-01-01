@@ -21,14 +21,39 @@ constexpr const char *kNew = "국내 새것", *kUsed = "중고", *kAbroad = "해
 
 // ---- 부르는 말 ----
 // used, abroad: "중고로", "해외까지"라고 했는가. 말하지 않았으면 국내에서 파는 새것만 본다
-struct Ask { std::string item; bool used = false, abroad = false; };
+struct Ask { std::string item; bool used = false, abroad = false, story = false, away = false; };  // away: 웹이 아니라 앱이나 파일, 내 것을 보라는 말이다. story: 상품 이름 앞에 다른 이야기가 붙어 있다. 사적인 사정일 수 있으니 보내기 전에 묻는다
 
+// 끝이 "최저가 찾아 줘"여도 어디를 보라는 말이 앞에 있으면 웹에서 찾을 말이 아니다. 앱이나 파일, 내 것을 보라는 말인지는 딥 서치가 쓰는 것으로 같이 가린다.
+// 이름의 맨 끝 낱말은 살 물건이라 보지 않는다("클리어파일")
+inline bool elsewhere(const std::string& earlier, const std::string& item) {
+    const size_t sp = item.rfind(' '); const std::string head = sp == std::string::npos ? std::string() : item.substr(0, sp), all = earlier + head;
+    if (dot::trim(all).empty()) return false;
+    const std::string text = all + " 최저가 찾아 줘", q = pc::squash(text); const std::vector<std::string> w = pc::wordsOf(pc::spaced(text)), in = pc::wordsOf(pc::spaced(item));
+    const bool points = std::any_of(w.begin(), w.end() - 3, [](const std::string& x) { return deep::ends(x, {"에", "고", "면", "봐", "줘", "의", "안", "속", "중", "는", "은", "둔", "던"}) || (pc::endsWith(x, "서") && deep::coda(x, x.size() - 6) == 0 && !deep::ends(x, {"도서", "고서", "부서", "비서", "과서"})); });  // "뒤져서", "탭에서"는 앞 글자에 받침이 없고 "문서"는 있다. 이름씨만 이어지면 물건의 이름이다("메모리폼 베개", "파일 꽂이 3단")
+    if (points && (deep::opened(w) == deep::Opened::App || deep::atSite(text, q) || deep::fileWork(text, q) || deep::comparesMine(q) || deep::sharedPlay(q))) return true;
+    if (points && deep::mine(q, w, true) && !pc::privateTalk(text, {})) return true;  // 사람의 사정이 든 말은 여기서 빼지 않고 묻는 칸으로 보낸다
+    if (const auto said = pc::wordsOf(pc::spaced(earlier)); !said.empty() && said.back() == "봐") return true;  // "영수증 비교해 봐. 우유는 어디가 제일 싸?"
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (places::ends(in[i], "에서") && !deep::oneOf(in[i], {"인터넷에서", "국내에서", "온라인에서", "웹에서"}) && (i + 2 >= in.size() || !(places::ends(in[i + 1], "는") || deep::coda(in[i + 1], in[i + 1].size() - 3) == 8))) return true;  // "두 번째 탭에서 저항". "집에서 쓰는 의자"는 물건을 꾸미는 말이다
+        for (const char* t : {"보고", "보면", "봐서", "보니까", "봐", "줘", "줄래"}) if (in[i] == t || (std::string(t) != "봐" && std::string(t) != "줘" && places::ends(in[i], std::string("해") + t))) return true;  // 무엇을 보고 고르라거나 먼저 다른 일을 시킨 말
+    }
+    return false;
+}
+// 상품 이름 앞에 붙은 다른 이야기("카드값이 밀려서 아껴야 돼, 휴지"). 무슨 이야기인지는 가리지 않는다
+inline bool tells(const std::string& item) {
+    static const std::regex buying("(?:사려는데|사려고 하는데|사고 싶은데|살 건데|살 거야|살까 하는데|사야 하는데|필요한데)$");  // 사려는 것뿐이면 사정이 아니다
+    const std::vector<std::string> parts = places::split(item, ",");
+    for (size_t i = 0; i + 1 < parts.size(); ++i) { const std::string x = dot::trim(parts[i]); if (x.find(' ') != std::string::npos && !std::regex_search(x, buying)) for (const char* t : {"어", "아", "해", "돼", "워", "와", "려", "져", "여", "요", "야", "네", "지", "다", "데", "서", "고", "까", "든", "쪄"}) if (places::ends(x, t)) return true; }
+    const std::vector<std::string> w = pc::wordsOf(pc::spaced(item));
+    return w.size() > 1 && std::any_of(w.begin(), w.end() - 1, [](const std::string& x) { return deep::tellsStory(x) && x != "사려는데" && x != "싶은데" && x != "건데" && x != "하는데" && x != "필요한데"; });
+}
 // 모르면 아니라고 한다: 화면을 열어 달라는 말, 가게를 견주는 말, 상품이 아닌 것(요금, 숙소)은 전처럼 다른 길로 간다
 inline std::optional<Ask> asksRaw(const std::string& input) {
     std::string s; for (char c : input) if (static_cast<unsigned char>(c) > 0x20) s += c; else if (!s.empty() && s.back() != ' ' && s.back() != '\n') s += c == '\n' ? '\n' : ' ';
     const auto tail = [&] { while (!s.empty()) { bool cut = false; for (const char* t : {" ", "\n", ".", "!", "?", "~", "ㅋ", "ㅎ", "ㅠ", "ㅜ"}) if (places::ends(s, t)) { s.resize(s.size() - std::char_traits<char>::length(t)); cut = true; } if (!cut) break; } };
     tail();
-    for (const char* t : {"\n", ". ", "! ", "? ", "~ "}) if (const size_t p = s.rfind(t); p != std::string::npos) s.erase(0, p + std::char_traits<char>::length(t));  // 마지막 문장만 본다
+    std::string earlier;  // 앞 문장들
+    for (const char* t : {"\n", ". ", "! ", "? ", "~ "}) if (const size_t p = s.rfind(t); p != std::string::npos) { const size_t n = p + std::char_traits<char>::length(t); earlier += s.substr(0, n); s.erase(0, n); }  // 마지막 문장만 본다
     s = dot::trim(s);
     if (s.empty() || s.size() > 300 || s[0] == '"' || s[0] == '\'' || s.rfind("“", 0) == 0 || s.rfind("‘", 0) == 0) return std::nullopt;
     static const std::string most = "(?:제일|가장|젤) ?", want = " ?(?:줘|줘요|줘라|줄래|줄래요|주라|주세요|줄 수 있어|줄 수 있어요|봐|봐요|봐 ?줘|봐 ?줘요|봐 ?주세요|봐 ?줄래)",
@@ -54,6 +79,7 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
     static const std::set<std::string> filler = {"혹시", "그럼", "근데", "지금", "요즘", "요새", "이제", "저기", "있잖아", "아", "음", "야", "나", "좀", "오늘", "그리고", "참", "아니", "인터넷에서", "국내에서", "온라인에서", "웹에서", "국내", "그러면"};
     for (size_t sp; (sp = item.find(' ')) != std::string::npos && filler.count(item.substr(0, sp));) item = dot::trim(item.substr(sp + 1));
     if (filler.count(item)) item.clear();
+    a.story = tells(item);
     item = places::cutEnds(item, {" 좀", ",", " 거", " 걸", " 것"});
     for (const char* j : {"의", "는", "를", "은", "을", "이", "가"}) if (places::ends(item, j) && item.size() > 6 && !(std::string(j) == "의" && (places::ends(item, "상의") || places::ends(item, "하의") || places::ends(item, "내의") || places::ends(item, "우의")))) {  // "K380은", "화장지를". 받침이 맞지 않으면 이름의 일부로 둔다("노을")
         const std::string stem = item.substr(0, item.size() - 3), k = j; const bool closed = say::finalSound(stem) != 0;
@@ -67,10 +93,12 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
         notGoods("(?:값|물가|요금|시세|환율)$|^(?:기름|휘발유|경유|서울|부산|대구|인천|광주|대전|울산|세종|제주|제주도|한국|일본|미국|중국)$");
     if (std::regex_match(item, mine) || std::regex_search(item, notGoods)) return std::nullopt;
     if (const auto c = places::siteIn(item)) if (const auto site = places::siteNamed(c->alias); c->at || (site && places::rowOf(*site, places::kCheap)) || dot::trim(item.substr(0, c->from) + item.substr((std::min)(c->to, item.size()))).empty()) return std::nullopt;  // "네이버 쇼핑에서 …"은 그 화면을 여는 길이다
+    a.away = elsewhere(earlier, item);
     a.item = item;
     return a;
 }
-inline std::optional<Ask> asks(const std::string& input) { try { return asksRaw(input); } catch (const std::exception&) { return std::nullopt; } }
+inline std::optional<Ask> asks(const std::string& input) { try { auto a = asksRaw(input); if (a && a->away) a.reset(); return a; } catch (const std::exception&) { return std::nullopt; } }
+inline bool sendsAway(const std::string& input) { try { const auto a = asksRaw(input); return a && a->away; } catch (const std::exception&) { return false; } }  // 값을 묻는 꼴이지만 웹에서 찾을 말이 아니다. 딥 서치도 찾지 않는다
 
 // ---- 모델에게 주는 지시와 받는 꼴 ----
 constexpr const char* kItemNote =

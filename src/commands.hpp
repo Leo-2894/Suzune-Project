@@ -781,7 +781,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (!on) job->renew();
         };
         if (!escaped && !declined) if (auto b = bestReply(provider, ctx, sent, ticket, voice, choosing, busy)) return *b;
-        if (!escaped && !declined) if (auto d = deepReply(provider, ctx, sent, ticket, voice, busy)) return *d;
+        if (!escaped && !declined && !best::sendsAway(sent)) if (auto d = deepReply(provider, ctx, sent, ticket, voice, busy)) return *d;
         job->count();
         unsigned dub = 0; std::shared_ptr<onecall::Voice> flowing;
         const LiveSink sink{[&](const std::shared_ptr<onecall::Voice>& v) { flowing = v; ctx.dub.follow(ticket, v); },

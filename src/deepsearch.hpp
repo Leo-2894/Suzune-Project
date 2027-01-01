@@ -103,7 +103,7 @@ inline bool asksQuestion(const std::string& raw, const std::vector<std::string>&
     return false;
 }
 inline int coda(const std::string& w, size_t at) {  // 그 자리 글자의 받침 번호. 없으면 0, 한글이 아니면 -1
-    if (at + 2 >= w.size()) return -1;
+    if (at >= w.size() || at + 2 >= w.size()) return -1;  // 짧은 낱말에서 뺀 자리가 0 아래로 넘어간 것도 막는다
     const unsigned u = (static_cast<unsigned char>(w[at]) & 0x0Fu) << 12 | (static_cast<unsigned char>(w[at + 1]) & 0x3Fu) << 6 | (static_cast<unsigned char>(w[at + 2]) & 0x3Fu);
     return (static_cast<unsigned char>(w[at]) & 0xF0) == 0xE0 && u >= 0xAC00 && u <= 0xD7A3 ? static_cast<int>((u - 0xAC00) % 28) : -1;
 }

@@ -69,7 +69,7 @@ inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContex
     if (!provider.noDeep().empty()) return tell(provider, ctx, ticket, heard, "최저가 찾기는 ChatGPT 연결에서만 할 수 있어. 설정에서 연결을 확인해 줘.");
     if (!places::neverKind(ask).empty()) return tell(provider, ctx, ticket, heard, "그런 물건은 찾지 않아.");
     best::Trip trip; trip.ask = *a;
-    if (!bestPrivate(ask, ctx.info.persona)) { busy(true); return bestRun(provider, ctx, trip, ask, ticket, voice, false); }
+    if (!a->story && !bestPrivate(ask, ctx.info.persona)) { busy(true); return bestRun(provider, ctx, trip, ask, ticket, voice, false); }
     const pc::Task g = ctx.tasks.hold(kBestName, "사적인 말이 섞인 것 같아서 승인이 필요해.", {pc::Target{"'" + a->item + "' 최저가 찾기", "", "", 0, 0}}, ask);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.best.trip = trip; ctx.best.options.clear(); ctx.best.gate = g.id; }
     return tell(provider, ctx, ticket, heard, "이 말을 웹에 보내서 찾아볼까? 괜찮으면 아래 단추를 눌러 줘.", pc::resultText(g), pc::resultText(say::redacted(g)), pendingJson(g));
