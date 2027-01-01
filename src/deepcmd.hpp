@@ -51,8 +51,9 @@ inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContex
     { std::lock_guard<std::mutex> lk(ctx.mu); after = ctx.deep.since == 0 && !ctx.deep.last.question.empty(); }
     // 열어 둔 문서(#139)가 있으면 그 문서에 묻는 말일 수 있다. 찾아 달라거나 세상의 지식을 묻는 말일 때만 웹으로 보낸다
     const bool doc = ctx.tasks.supports(pc::Action::DocAsk) && ctx.tasks.look(pc::Action::DocAsk, ask).fail == pc::Failure::None;
-    if (!deep::wants(ask, ctx.info.persona, after) || (doc && !deep::worldly(ask))) { std::lock_guard<std::mutex> lk(ctx.mu); ++ctx.deep.since; return std::nullopt; }
-    if (!pc::privateTalk(ask, ctx.info.persona)) { begin(); return deepRun(provider, ctx, ask, ticket, voice, false); }
+    const deep::Way way = deep::way(ask, ctx.info.persona, after);
+    if (way == deep::Way::No || (doc && !deep::worldly(ask))) { std::lock_guard<std::mutex> lk(ctx.mu); ++ctx.deep.since; return std::nullopt; }
+    if (way == deep::Way::Go) { begin(); return deepRun(provider, ctx, ask, ticket, voice, false); }
     const pc::Task g = ctx.tasks.hold("딥 서치", "사적인 말이 섞인 것 같아서 승인이 필요해.", {pc::Target{"'" + deep::cut(ask, pc::kMaxWordsBytes) + "' 딥 서치", "", "", 0, 0}}, ask);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.deep.gate = g.id; ctx.deep.ask = ask; }
     return tell(provider, ctx, ticket, voice.on ? std::string("[음성 입력]") : ask, "이 말을 웹에 보내서 찾아볼까? 괜찮으면 아래 단추를 눌러 줘.", pc::resultText(g), pc::resultText(say::redacted(g)), pendingJson(g));
