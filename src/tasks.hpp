@@ -886,6 +886,7 @@ inline std::string closing(Action a, const std::string& words, const std::string
 inline bool takenBack(Action a, const std::string& words, const std::string& input);
 inline bool lightAction(Action a);
 inline bool hardToUndo(Action a);
+inline bool othersWords(Action a, const std::string& words, const std::string& input);
 inline bool orderNow(Action a, const std::string& words, const std::string& input);
 inline bool typedTarget(const std::string& words, const std::string& input) { return words.find('>') != std::string::npos && squash(words) == squash(input); }  // 대상을 "무엇 > 어디"로 직접 적은 `.` 명령
 inline bool onCondition(Action a, const std::string& words, const std::string& input);
@@ -1080,7 +1081,7 @@ inline bool dropped(Action a, const std::string& input, const std::string& targe
 inline Origin dotOrigin(Action a, const std::string& words, const std::string& input, const std::string& earlier = {}) {
     const std::string w = closing(a, words, input), in = squash(withoutUrls(input, {}, true));  // 주소 속의 글자는 대상이 아니다
     if (takenBack(a, words, withoutBody(a, words, input)) || notOrdered(a, words, input)) return Origin::Model;
-    if (const std::string told = withoutBody(a, words, input); hardToUndo(a) && (!orderNow(a, words, told) || onCondition(a, words, told))) return Origin::Model;  // 되돌리기 어려운 일은 이름이 나온 것만으로 하지 않는다(#175 바퀴 3)
+    if (const std::string told = withoutBody(a, words, input); hardToUndo(a) && (!orderNow(a, words, told) || onCondition(a, words, told) || othersWords(a, words, told))) return Origin::Model;  // 되돌리기 어려운 일은 이름이 나온 것만으로 하지 않는다(#175 바퀴 3)
     if ((lightAction(a) || a == Action::Launch || a == Action::Focus || a == Action::OpenFile || a == Action::OpenFolder) && endNegated(std::regex_replace(input.substr(0, 3000), std::regex("주(?:시)?면 ?안 ?(?:돼|되|될)"), "줘"))) return Origin::Model;  // ".메모장 안 켜 줘". "켜 주시면 안 될까요"는 부탁이다
     if (soundAction(a)) {  // 시킨 뒤 같은 말 안에서 거뒀다. 타자와 같은 판정이다(#155 §3-1). "낮춰 주시면 안 될까요"는 부탁이고 "약속이 취소됐거든"은 거둔 말이 아니다
         static const std::regex please("주(?:시)?면 ?안 ?(?:돼|되|될)"), gone("취소 ?(?:됐|돼|된|되)");
@@ -1990,6 +1991,7 @@ inline bool onCondition(Action a, const std::string& words, const std::string& i
         for (size_t i = 0; at < w.size() && i < at; ++i) {
             if (!name.empty() && name.find(squash(w[i])) != std::string::npos) continue;
             if ((a == Action::FileMkdir || a == Action::FileNew) && oneOf(w[i], {"있으면", "없으면"})) continue;  // "없으면 만들어 줘"는 지금 하라는 말이다
+            if (endsOne(w[i], {"있으면", "두면"}) && std::any_of(w.begin() + i + 1, w.begin() + at, [](const std::string& x) { return endsWith(x, "니까"); })) continue;  // "여기 있으면 헷갈리니까 옮겨 줘"는 까닭이다
             if (oneOf(w[i], {"그때", "그때가서", "끝나고", "끝내고", "마치고", "끝나는대로"}) || (endsOne(w[i], {"면", "자마자", "거든"}) && !(endsWith(w[i], "거든") && storyWord(w[i])) && w[i].size() >= 6 && !std::regex_search(w[i + 1].substr(0, 60), std::regex("^(?:곤란|안|돼|되|됩|좋|싫|큰일)")) && !endsOne(w[i], {"화면", "장면", "도면", "측면", "가능하면", "괜찮으면", "괜찮으시면", "이만하면", "이쯤이면", "그러면", "이러면", "웬만하면", "되도록이면"}))) return true;
             const std::string then = squash(w[i + 1]); const int mod = !name.empty() && (name.find(then) != std::string::npos || then.find(name) != std::string::npos) ? 0 : lastSyllable(w[i + 1]) % 28;  // "내일 볼 회의록"의 내일은 회의록을 꾸민다
             if (std::any_of(w.begin() + i, w.begin() + at, [](const std::string& x) { return clauseEnd(x); })) continue;  // "내일 볼 거라 닫아 줘"의 내일은 까닭의 것이다
@@ -1999,16 +2001,60 @@ inline bool onCondition(Action a, const std::string& words, const std::string& i
     }
     return false;
 }
+// 시킨 말의 앞이나 다른 문장에서 남의 말이라고 밝혔는가: "쪽지에 이렇게 적혀 있어. 그림판 닫아 줘", "언니: 그림판 닫아 줘". 말했다는 동사와 말·글의 이름이 있는지 본다. 시킨 말 바로 뒤는 orderNow 가 모르는 말이면 묻는다
+// shortcut: 앞의 까닭은 무엇이든 올 수 있어 모르는 말이라고 묻지 못한다. 여기 없는 말로 밝히면 놓친다
+inline bool relayed(const Words& w) {
+    static const Words self = {"내가", "제가", "나는", "난", "저는", "전", "우리가"}, joins = {"그러니까", "그러면", "그러나", "그러다", "그러다가", "그러지", "그러게", "그러니", "이러다", "이러다가", "이러면", "이러니까", "이러고", "이러지"};
+    static const std::regex talk("^(?:그러|그런대|그런다|그랬|이러|이런대|이런다|이랬|말하|말했|말씀|말한|얘기하|얘기했|이야기하|이야기했|외치|외쳤|소리치|소리쳤|조르|졸랐|떠들|시키더|시켰|부탁하더|부탁했|뭐랬|뭐래|뭐라|이거였|이거래|왈$)"), wrote("^(?:적혀|쓰여|써있|써져)"),
+        seen("(?:더라|더라고|더라구|더라고요|더라구요|던데|던데요|더군|더군요|네|네요|대|대요|댔어|길래|더니)$"), note("^(?:말씀|말투|목소리|잠꼬대|대사|댓글|자막|포스트잇|캡처|캡쳐|문구|글귀|공지|안내문|게시판|일지|톡|카톡|단톡|단톡방|문자|메시지|쪽지|메일|이메일|대화|메모지)(?:이|가|은|는|을|를|에|엔|에서|으로|로|에는|보니|보니까)?$"),
+        kind("^(?:식|줄|말|문장|예문|구절|대목|글|얘기|문구|부탁|소리)"), said("^(?:말|말이|말은|말을)$");
+    const bool who = std::any_of(w.begin(), w.end(), [&](const std::string& x) { return !oneOf(x, self) && endsOne(x, {"가", "이", "께서", "한테", "한테서", "에게", "에게서", "님", "쌤"}) && !oneOf(x, {"많이", "같이", "굳이", "높이", "없이"}); });
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string &x = w[i], before = i ? w[i - 1] : std::string(), after = i + 1 < w.size() ? w[i + 1].substr(0, 60) : std::string(); if (x.size() > 90 || oneOf(x, joins) || (oneOf(x, {"그러는데", "그런데"}) && endsOne(before, {"서", "봐"}))) continue;  // "느려서 그러는데"
+        if (std::regex_search(x, wrote) || (oneOf(x, {"이런", "그런", "저런"}) && std::regex_search(after, kind)) || (oneOf(before, {"이렇게", "그렇게", "저렇게"}) && std::regex_search(x, std::regex("^(?:적|쓰|써|말|보내|보냈|왔|하더|했|남)")))) return true;
+        if ((oneOf(x, {"써", "적어"}) && (after.rfind("놨", 0) == 0 || after.rfind("놓", 0) == 0 || after.rfind("뒀", 0) == 0) && who) || (x.rfind("소리", 0) == 0 && oneOf(before, {"통화", "말", "잠꼬대"}))) return true;
+        if (x == "이래" && i && after.empty() && !oneOf(before, {"왜", "자꾸", "요즘", "또"})) return true;  // "사람만 보면 이래"
+        if (std::regex_search(x, said) && oneOf(before, {"하는", "하시는", "한", "하신", "했던", "하던", "올라온", "남긴", "적힌"})) return true;
+        if (!oneOf(before, self) && std::regex_search(x, talk) && (who || std::regex_search(x, seen))) return true;
+        if (x.rfind("들었", 0) == 0 && !endsOne(before, {"을", "를", "다", "음악", "노래", "강의", "수업", "마음에", "맘에", "잠이", "잠", "정이", "손에"})) return true;
+        if (std::regex_search(x, note) && (after.empty() || after.rfind("그것", 0) == 0 || std::any_of(w.begin() + i + 1, w.end(), [](const std::string& v) { return v.size() <= 90 && std::regex_search(v, std::regex("^(?:보니|보면|올라왔|올라온|떴|뜨|나오|나왔|있더|남아|왔)")); }))) return true;  // "단톡방 캡처 보니까", "톡 왔어". "메일에 붙여야 되는데"는 까닭이다
+    }
+    return false;
+}
+inline bool inQuote(const std::string& input, const std::vector<const char*>& verbs) {  // 시킨 말이 따옴표 안에 있거나, 누구의 말인지 적고 쌍점 뒤에 옮겼는가
+    const auto verb = [&](const std::string& t) { const Words v = wordsOf(spaced(t)); return std::any_of(v.begin(), v.end(), [&](const std::string& x) { return std::any_of(verbs.begin(), verbs.end(), [&](const char* k) { return x.rfind(k, 0) == 0; }); }); };
+    const auto letters = [](const std::string& t) { return std::any_of(t.begin(), t.end(), [](unsigned char c) { return c >= 0x80 || std::isalnum(c); }); };
+    for (const auto& [open, close] : std::initializer_list<std::pair<const char*, const char*>>{{"\"", "\""}, {"'", "'"}, {"“", "”"}, {"‘", "’"}, {"「", "」"}})
+        for (size_t at = input.find(open); at != std::string::npos;) { const size_t from = at + std::strlen(open), to = input.find(close, from); if (to == std::string::npos) break; if (verb(input.substr(from, to - from)) && letters(input.substr(0, at) + input.substr(to + std::strlen(close)))) return true; at = input.find(open, to + std::strlen(close)); }
+    const size_t colon = input.find(':'); if (colon == std::string::npos || colon + 1 >= input.size() || (colon && std::isdigit(static_cast<unsigned char>(input[colon - 1])))) return false;
+    std::string lead = input.substr(0, colon); if (const size_t z = lead.find_last_of(".!?\n"); z != std::string::npos) lead.erase(0, z + 1);
+    const Words l = wordsOf(spaced(lead)); return !l.empty() && !verb(lead) && verb(input.substr(colon + 1)) && !oneOf(l.back(), {"부탁", "요청", "명령", "추가", "이름", "이름은", "제목", "제목은", "내용", "내용은", "대상", "파일", "폴더", "할일", "일"});
+}
+inline bool othersWords(Action a, const std::string& words, const std::string& input) {
+    if (actionRow(a).body != Body::None) return false;  // 적을 글은 남의 말일 수도 있다("누나가 부탁했어 … 이거 적어 줘", "우리 대화 저장해 줘")
+    std::vector<const char*> verbs = stemsOf(a); if (a == Action::FileRename) verbs.insert(verbs.end(), {"개명", "고쳐", "수정"}); if (a == Action::WindowClose) verbs.insert(verbs.end(), {"끝내", "치워", "치우"});
+    std::string text = input.substr(0, 3000), part; for (const char c : words + ">") if (c != '>' && c != '\\' && c != '/') part += c; else { const size_t f = part.find_first_not_of(' '); if (f != std::string::npos) { part = part.substr(f, part.find_last_not_of(' ') - f + 1); if (part.size() >= 3) for (size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 6)) text.replace(at, part.size(), "그것"); } part.clear(); }
+    if (inQuote(text, verbs)) return true;
+    const std::vector<std::string> all = sentences(text);
+    for (size_t k = all.size(); k-- > 0;) {  // 마지막으로 시킨 문장과 그 앞의 문장들
+        const Words w = wordsOf(spaced(unquoted(all[k]))); size_t at = w.size(); for (size_t i = 0; i < w.size(); ++i) if (std::any_of(verbs.begin(), verbs.end(), [&](const char* v) { return w[i].rfind(v, 0) == 0; })) at = i;
+        if (at == w.size()) continue;
+        size_t from = 0; for (size_t i = 0; i + 1 < at; ++i) if (w[i + 1].rfind("그것", 0) == 0 && lastSyllable(w[i]) % 28 == 4) from = i + 1;  // "할머니가 말씀하신 메모장"은 어느 것인지 꾸민 말이다
+        if (relayed(Words(w.begin() + from, w.begin() + at))) return true;
+        for (size_t n = 0; n < k; ++n) if (relayed(wordsOf(spaced(all[n])))) return true;
+        return false;
+    }
+    return false;
+}
 // 지금 하라고 시킨 말임이 분명한가(#175 바퀴 3). 지난 이야기, 거둔 말, 옮긴 말의 꼴을 하나씩 막는 대신 시키는 말끝만 안다. 모르는 꼴이면 묻는다
 // 마지막으로 그 일을 말한 자리가 시키는 말끝("닫아 줘", "꺼", "종료", "옮기자")이고, 그 뒤에는 까닭이나 인사만 있어야 한다
 inline bool orderNow(Action a, const std::string& words, const std::string& input) {
     static const std::string kind("(?:줘|줘요|줘라|줘어|줘용|줘잉|줭|죠|조|주라|주세요|주세용|주셈|주렴|주시죠|주시오|주십시오|주실래(?:요)?|줄래(?:요)?|(?:줄|주실)수있(?:어|니|나|냐|을까|으세|으실까|으신가|습니까|는지|겠니|겠어)(?:요)?|주시겠(?:어요|습니까|나요|는지요)|주시지요|주겠(?:어|니)(?:요)?|주(?:시)?면(?:좋겠|돼|되|됩|고맙|감사|안돼|안될까|안되).*|줬으면(?:좋겠|해|하).*|주길바(?:라|래).*|줘도돼(?:요)?|달라니까(?:요)?|달라구(?:요)?|다오)");
     static const std::regex polite(".*" + kind + "$"), ask(".*(?:부탁(?:해|해요|할게|할게요|드려요|드립니다|드릴게요|합니다)?|바랍니다|바래(?:요)?)$"),
-        plain(".*(?:아|어|여|해|겨|꿔|켜|꺼|려|궈|가|워|내|둬|놔|버려|치워|줘|라|라구|라니까|자|장|봐|봐라|보자|요|셈|렴|시오|(?:끌|닫을|옮길|할)래|(?:았|었|했|겠|졌)?으면(?:좋겠|해|돼).*|면(?:좋겠|돼).*)$"), noun(".*(?:기|기요|하기|기록|입력|복제|메모|개명|수정|종료|복사|이동|변경|생성|삭제|잠금|추가|저장|압축|해제|정리|음소거|재생|일시정지|최소화|최대화|검색)$");
-    static const std::regex aux("^(?:버려|버리|줘|줬|줄|주|놔|놓|둬|봐|보|좀|한번|수|있|없|좋|돼|되|됩|고맙|감사|안|길|바라|바래|바랍|달라|다오|두세|둘|둔|놓으|넣|담|상태로|화면으로|모드로|걸어|넘겨|부탁|하|해|시켜|거|걸|것)");  // 시키는 말에 이어 붙는 낱말
+        plain(".*(?:아|어|여|해|겨|꿔|켜|꺼|쳐|려|궈|가|워|내|둬|놔|버려|치워|줘|라|라구|라니까|자|장|봐|봐라|보자|요|셈|렴|시오|(?:끌|닫을|옮길|할)래|(?:았|었|했|겠|졌)?으면(?:좋겠|해|돼).*|면(?:좋겠|돼).*)$"), noun(".*(?:기|기요|하기|기록|입력|복제|메모|개명|rename|수정|종료|복사|이동|변경|생성|삭제|잠금|추가|저장|압축|해제|정리|음소거|재생|일시정지|최소화|최대화|검색)$");
+    static const std::regex aux("^(?:버려|버리|줘|줬|줄|주|놔|놓|둬|봐|보|좀|한번|수|있|없|좋|돼|되|됩|고맙|감사|안|길|바라|바래|바랍|달라|다오|만들|떠|두세|둘|둔|놓으|넣|담|상태로|화면으로|모드로|걸어|넘겨|부탁|하|해|시켜|거|걸|것)");  // 시키는 말에 이어 붙는 낱말
     static const std::regex stop("(?:^| )(?:근데|그런데|하지만|아니|아냐|아뇨|아니지|잠깐|잠시|잠만|말고|이따|이따가|있다가|나중|나중에|다음에|취소|됐어|됐고|스톱|기다려|놔|놔둬|두자|그냥|필요|하지|못 들은|그대로|냅둬|내버려|최소화|최대화|음|흠|라고|라는|했더니|했는데|했어|했지만|했다|하니까|그랬|말했|말은|아직)");
-    static const std::regex thanks("^(?:고마워|고맙|감사|땡큐|부탁|제발|빨리|얼른|어서|지금|바로|당장|응|네|ㅎ|ㅋ|ㅠ|ok|오케이|수고)");
-    const std::string head = words.substr(0, words.find('>')), name = lowerAscii(squash(head.substr(head.find_last_of("\\/") + 1))); std::vector<const char*> verbs = stemsOf(a); if (a == Action::FileRename) verbs.insert(verbs.end(), {"개명", "고쳐", "수정"}); if (a == Action::WindowClose) verbs.insert(verbs.end(), {"끝내", "치워", "치우", "껐", "끈", "끌"});
+    const std::string head = words.substr(0, words.find('>')), name = lowerAscii(squash(head.substr(head.find_last_of("\\/") + 1))); std::vector<const char*> verbs = stemsOf(a); if (a == Action::FileRename) verbs.insert(verbs.end(), {"개명", "고쳐", "수정"}); if (a == Action::FileMkdir || a == Action::FileNew) verbs.push_back("만드");  /* "만드는 방법 알려 줘" */ if (a == Action::WindowClose) verbs.insert(verbs.end(), {"끝내", "치워", "치우", "껐", "끈", "끌"});
     const std::vector<std::string> all = sentences(input.substr(0, 3000)); size_t n = all.size(), at = 0; std::vector<std::string> w;
     if (typedTarget(words, input)) return true;
     const auto known = [&](std::string t) {  // 적을 글("글")과 대상의 이름을 뺀 글. 이름에 든 "취소"는 거두는 말이 아니다
@@ -2018,7 +2064,7 @@ inline bool orderNow(Action a, const std::string& words, const std::string& inpu
     };
     const auto told = [&](const std::string& x) { return storyWord(x) && !std::regex_search(x.substr(0, 90), std::regex("(?:았|었|했|졌|줬)으면")); };
     for (const bool named : {true, false}) { if (!named && a == Action::WindowClose) break; for (n = all.size(); n-- > 0;) {  // 그 일을 마지막으로 말한 문장. 없으면 모르는 말로 시킨 문장("문서 폴더에 넣어 줘")
-        std::string t = all[n]; std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(",!?~\"'", c) && c; }, ' '); for (size_t i = 0; i < t.size(); ++i) if (t[i] == ':' && (i + 1 == t.size() || t[i + 1] == ' ')) t[i] = ' ';  // "이렇게 적어 놔: (글)"
+        std::string t = unquoted(all[n]); std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(",!?~", c) && c; }, ' '); for (size_t i = 0; i < t.size(); ++i) if (t[i] == ':' && (i + 1 == t.size() || t[i + 1] == ' ')) t[i] = ' ';  // "이렇게 적어 놔: (글)"
         w = wordsOf(spaced(t)); at = w.size();
         for (size_t i = 0; i < w.size(); ++i) for (const char* k : verbs) if (named && (name.empty() || name.find(w[i]) == std::string::npos) && (w[i].rfind(k, 0) == 0 || ((a == Action::WindowClose || std::strlen(k) > 3) && w[i].find(k) != std::string::npos))) at = i;
         if (!named) for (size_t i = w.size(); i-- > 0 && at == w.size();) if (std::regex_match(w[i].substr(0, 90), polite) || w[i].rfind("부탁", 0) == 0 || oneOf(w[i], {"줄", "주실", "주시면", "주면", "줬으면", "주셨으면"})) at = i;
@@ -2056,13 +2102,22 @@ inline bool orderNow(Action a, const std::string& words, const std::string& inpu
     if (!end) return false;
     std::string rest; for (size_t j = end; j < w.size(); ++j) rest += (rest.empty() ? "" : " ") + w[j];
     static const std::regex keep("(?:딴|다른|나머지) ?(?:건|거|것)(?:은|는)? ?말고|(?:내용|내용물|속|안에 있는 건)(?:은|는)? ?그대로(?: ?두고| ?둬)?"), why("(?:거든|거든요|려고|려고요|더라|더라고|더라고요|니까|니까요|서|서요)$"), undone("저장(?:을|도)? ?(?:안|못)|덜 |남았|남아|할게|볼게|볼거|볼 거|볼래|있거든");  // why: 시킨 뒤에 붙인 까닭. undone: 까닭처럼 보이지만 거두는 말
-    const bool again = !name.empty() && squash(rest).find(name) != std::string::npos;
     rest = known(std::regex_replace(rest.substr(0, 1000), keep, ""));
-    if (std::regex_search(rest.substr(0, 1000), stop) || (!soft && !rest.empty() && !std::regex_search(rest, thanks) && !again && !std::all_of(w.begin() + end, w.end(), [](const std::string& x) { return adverb(x); }))) return false;
+    // 시킨 뒤에 남은 말은 모두 아는 것이어야 한다: 인사와 재촉, 대상을 다시 부른 말, 다른 일을 시키는 말, 지금 모습을 탓하는 까닭("너무 느리거든"). 모르는 말이 하나라도 남으면 묻는다("닫아 줘 농이야", "닫아 줘 그러더라")
+    static const std::regex plea("^(?:고마워|고마워요|고마우이|고맙|감사|땡큐|부탁|제발|빨리|얼른|어서|지금|바로|당장|응|네|넵|ok|오케이|수고|하루|요$|해$|해요$|할게|할게요|드려요|드립니다|ㅎ|ㅋ|ㅠ|ㅜ)");
+    static const std::regex again("^(?:(?:파일|폴더|창|앱|프로그램|컴퓨터|노트북|화면|피씨|pc|이거|그거|저거)(?:을|를|은|는|만|에|요)?|(?:파일|폴더)?(?:이름|제목|내용|본문|안)(?:은|는|에|에는|이|으로|로)?|말이야|말이에요|말이야요|말야|새로|하고|글(?:이고|이야|로|이라고|라고만|라고|만)?)$");  // 대상을 다시 부르거나 이름과 적을 글을 댄 말
+    const auto fine = [&](std::string t, bool asked, bool next) {  // next: 이어서 시킨 일도 되는가
+        std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(".,!?~", c) && c; }, ' '); const Words v = wordsOf(t); if (v.empty()) return true;
+        if (std::regex_search(t, stop)) return false;
+        if (std::all_of(v.begin(), v.end(), [&](const std::string& x) { return std::regex_search(x.substr(0, 60), plea) || std::regex_match(x.substr(0, 60), again) || adverb(x) || x.rfind("그것", 0) == 0 || (!name.empty() && x.find(name) != std::string::npos); })) return true;
+        static const std::regex done("^(?:봤|썼|했|그렸|끝났|끝냈|마쳤|읽었|냈|보냈|정리했|확인했)(?:어|어요|네|네요|거든|거든요|다|습니다|으니까)$");
+        if (v.size() > 1 && v.size() < 5 && v[v.size() - 2] == "다" && std::regex_match(v.back().substr(0, 60), done)) return true;  // "다 봤어", "보고서 다 냈어"
+        return (next && orders(v, 0, asked)) || (oneOf(v[0], {"너무", "자꾸", "계속", "하도", "워낙", "엄청"}) && v.size() < 5 && !std::regex_search(t, undone) && std::regex_search(t, why));
+    };
+    if (!fine(rest, q, soft)) return false;  // "닫기 전에 답부터 읽어 줘"는 닫으라는 말이 아니다
     for (size_t k = n + 1; k < all.size(); ++k) {  // 뒤의 문장은 인사이거나 다른 일을 시키는 말이어야 한다
         std::string t = spaced(all[k]).substr(0, 1000); const bool asked = t.find('?') != std::string::npos; std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(".,!?~\"'", c) && c; }, ' ');
-        while (!t.empty() && t.back() == ' ') t.pop_back();
-        t = known(std::regex_replace(t, keep, "")); if (std::regex_search(t, stop) || (!t.empty() && !std::regex_search(all[k], thanks) && !orders(wordsOf(t), 0, asked) && (asked || std::regex_search(t, undone) || !std::regex_search(t, why)))) return false;
+        t = known(std::regex_replace(t, keep, "")); if (!fine(t, asked, true)) return false;
     }
     for (size_t j = 0; bare && j < at; ++j) if (squash(words).find(squash(w[j])) == std::string::npos && (name.empty() || squash(w[j]).rfind(name, 0) != 0) && ((!endsWith(w[j], "라고") && endsOne(w[j], {"은", "는", "고", "음"})) || oneOf(w[j], {"어제", "아까", "방금", "그제", "이미", "벌써"}))) return false;  // "다 옮겨 적고 계산기 종료", "어제 한 일은 … 닫기"
     return true;
@@ -2138,7 +2193,7 @@ inline bool takenBack(Action a, const std::string& words, const std::string& inp
 }
 
 inline Origin originOf(Action a, const std::string& words, const std::string& raw, const std::string& who = {}, const std::function<bool(const std::string&)>& known = {}, bool* wider = nullptr, const std::function<bool(const std::string&)>& exact = {}) {  // known: 설치된 앱이나 목록 사이트의 이름인가. wider: 라운드 7에서 새로 부탁으로 본 말이다
-    if (takenBack(a, words, withoutBody(a, words, raw)) || notOrdered(a, words, raw)) return Origin::Model;
+    if (takenBack(a, words, withoutBody(a, words, raw)) || notOrdered(a, words, raw) || (hardToUndo(a) && othersWords(a, words, withoutBody(a, words, raw)))) return Origin::Model;
     if (actionRow(a).body != Body::None) {  // 글을 적는 동작(#175)
         const std::string rest = withoutBody(a, words, raw), in = squash(rest);
         return writtenIn(a, words, raw) && !asksAbout(rest) && !negated(in) && !endNegated(rest) && hasActionWord(a, in) && asksToWrite(a, words, rest) ? Origin::User : Origin::Model;
@@ -2154,7 +2209,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     if (a == Action::OpenUrl) return urlIn(words, typed) && asksToOpen(typed, urlOf(words), who) && !dropped(a, withoutUrls(typed, {}, true), urlOf(words), who, nullptr, known) ? Origin::User : Origin::Model;
     if (docAction(a)) return Origin::User;  // dotOrigin 과 같다
     const std::string input = a == Action::Search || a == Action::Read || a == Action::RemindAdd ? typed : withoutUrls(typed, {}, true);  // 주소 속의 글자는 대상도 시키는 말도 아니다
-    if (a == Action::WindowClose && !orderNow(a, words, input)) return Origin::Model;  // "꺼. 아니 못 들은 걸로 해"
+    if ((a == Action::WindowClose || a == Action::FileCopy || a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew) && !orderNow(a, words, input)) return Origin::Model;  // "꺼. 아니 못 들은 걸로 해"
     const std::string w = closing(a, words, input), in = squash(input);
     if (!w.empty() && in.find(w) != std::string::npos && a == Action::Read) return Origin::User;  // 검색은 찾을 말이 이번 말에 있어도, 물은 말인지를 propose 가 searchText 로 본다
     if (a == Action::Search) {

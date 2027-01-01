@@ -337,11 +337,18 @@ static void orderedNow() {
              {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx를 회원.xlsx로 바꿔 놨더니 못 찾겠대"}, {"file.rename", "가족 여행 > 제주", "가족 여행 폴더 첫 사진만 제주로 이름 바꿔 줘"},
              {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들어 놓고 안 썼어"}, {"file.mkdir", "영수증 모음", "총무가 영수증 모음 폴더 만들라고 시켰대"}, {"file.write", " > 장보기 > 두부", "장보기 파일에 두부 적어 놓고 그냥 왔어"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더는 다음 달에 만들자"}, {"clip.set", "택배는 경비실", "택배는 경비실 이라고 클립보드에 넣어 놓고 딴짓했어"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
-    for (const Row& x : std::vector<Row>{{"pc.lock", "", "베란다 창문 잠가 줘"}, {"pc.lock", "", "화면 잠금 풀어 줘"}})  // 화면이 아닌 것(#175 P-4a)
+    // 시킨 말 뒤에 모르는 말이 남거나(#175 P-4b), 화면이 아닌 것을 잠그라고 하거나(P-4a), 만드는 방법과 이름을 물은 것. 타자도 같다
+    for (const Row& x : std::vector<Row>{
+             {"window.close", "그림판", "그림판 닫아 줘 뻥이야"}, {"window.close", "그림판", "그림판 닫아 줘. 헛말 나왔다"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx 문서에 복사해 줘 는 연습이고"}, {"file.move", "명단.xlsx > 문서", "명단.xlsx 문서로 옮겨 줘 라고 쓰는 거 맞지"}, {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx를 회원.xlsx로 바꿔 줘 엄마한테 한 말"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들어 줘 헤헤 떠봤어"}, {"pc.lock", "", "화면 잠가 줘 시늉만"},
+             {"window.close", "그림판", "언니가 그림판 닫아 줘 그러더라"}, {"window.close", "그림판", "그림판 닫아 줘 하던데"}, {"window.close", "그림판", "그림판 닫아 줘. 언니가 한 말이야"}, {"window.close", "그림판", "언니가 쪽지에 이렇게 적어 놨어. 그림판 닫아 줘"}, {"window.close", "그림판", "언니 쪽지: 그림판 닫아 줘"}, {"window.close", "그림판", "언니가 보낸 \"그림판 닫아 줘\""}, {"file.move", "명단.xlsx > 문서", "총무가 막내한테 그랬어 명단.xlsx 문서로 옮겨 줘"},
+             {"pc.lock", "", "베란다 창문 잠가 줘"}, {"pc.lock", "", "명단.xlsx 파일 잠가 줘"}, {"pc.lock", "", "금고 잠가"}, {"pc.lock", "", "옆자리 노트북 잠가 줘"}, {"pc.lock", "", "화면 잠금 풀어 줘"}, {"pc.lock", "", "차 문 열렸네, 얼른 잠가 줘"},
+             {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만드는 방법 알려 줘"}, {"file.mkdir", "영수증", "영수증 폴더 만들 때 붙일 이름 추천해 줘"}, {"file.new", "일지.txt", "일지 텍스트 파일 만드는 법 가르쳐 줘"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
     // 이름을 따옴표로 적어도 시킨 말이다(#175 P-7)
     for (const Row& x : std::vector<Row>{{"window.close", "그림판", "'그림판' 닫아 줘"}, {"window.close", "그림판", "“그림판” 창 닫아 줘"}, {"file.copy", "명단.xlsx > 문서", "\"명단.xlsx\"를 '문서'에 복사해 줘"}, {"file.move", "명단.xlsx > 문서", "‘명단.xlsx’ 문서로 옮겨 줘"}, {"file.rename", "가족 여행 > 제주", "가족 여행 폴더 이름 '제주'로 바꿔 줘"}, {"file.rename", "명단.xlsx > 회원.xlsx", "“명단.xlsx”를 “회원.xlsx”로 이름 바꿔 줘"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
+    for (const Row& x : std::vector<Row>{{"window.close", "그림판", "언니가 말한 그림판 닫아 줘"}, {"window.close", "그림판", "자꾸 느려서 그러는데 그림판 닫아 줘"}, {"window.close", "그림판", "메일은 다 보냈으니까 그림판 닫아 줘"}, {"window.close", "그림판", "그림판 닫아 줘 다 그렸어"}, {"window.close", "그림판", "그림판 닫아 줘 얼른 고마워"}, {"pc.lock", "", "얼른 잠가"}, {"pc.lock", "", "손님 오셔서 나가 봐야 돼 컴퓨터 잠가 줘"}, {"pc.lock", "", "이 피씨 잠금 걸어 줘"}})
+        { const auto [ran, why] = run(x, true); CHECK(ran, std::string(x.in) + " [.] " + why); }
     for (const bool dot : {false, true}) { const auto [ran, why] = run({"open.url", "시크릿 > https://www.naver.com/", "언니랑 비밀 이야기 하게 네이버 열어 줘"}, dot); CHECK(!ran, why); }
     for (const Row& x : std::vector<Row>{  // 까닭이나 꾸미는 말이 끼어도, 뒤에 일을 이어도 시킨 말이다
              {"window.close", "그림판", "그림판 눈금 다 맞췄으니까 닫아 줘"}, {"window.close", "그림판", "그림판 어서 닫아 줘"}, {"window.close", "그림판", "그림판 내일 마저 그릴 거라 닫아 줘"}, {"window.close", "그림판", "그림판 눈이 아파서 잠시 닫아 줘"}, {"window.close", "그림판", "그림판 닫고 달력 열어 줘"}})
