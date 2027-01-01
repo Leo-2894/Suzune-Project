@@ -167,6 +167,20 @@ static void roundTwo() {
     a.m.sent.clear(); a.m.chats.clear(); r = a.say("엄마 생신이 언제야?"); CHECK(r.taskJson.empty() && a.m.sent.empty() && a.m.chats.size() == 1);
     App off; r = off.say("엄마 생신 선물 찾아 줘"); CHECK(r.taskJson.empty() && off.m.chats.size() == 1);  // 꺼져 있으면 전과 같다
 }
+// 세상의 지난 일을 둘 이상 한꺼번에 묻거나 그때의 값까지 물어도 나누기로 간다(R2-1). 내 것이라는 표시가 있는 말과 캐릭터의 나이를 묻는 말은 전과 같다
+static void bygone() {
+    const auto check = [](const char* part, std::initializer_list<const char*> go, std::initializer_list<const char*> stay) {
+        for (const char* t : go) if (deep::way(t, "하루", false) != deep::Way::Go) { std::printf("나누기로 가지 않음(%s): %s\n", part, t); ++failures; }
+        for (const char* t : stay) if (deep::way(t, "하루", false) != deep::Way::No) { std::printf("평소 대화가 아님(%s): %s\n", part, t); ++failures; }
+    };
+    check("때", {"남대문 불탄 날이랑 다시 연 날이 언제야?", "증기 기관차 처음 달린 해하고 마지막으로 달린 해가 언제였어?", "첫 우표 나온 때랑 마지막으로 찍은 때가 언제지?", "보이저호 발사일이랑 목성 도착일이 다 언제였어?"},
+        {"치과 간 날이랑 약 받은 날이 언제야?", "내가 자전거 산 날이랑 고친 날이 언제야?", "지난번에 화분 물 준 날이 언제였지?", "우리 처음 여행 간 날이랑 돌아온 날이 언제야?", "면접 본 날이 며칠이었지?"});
+    check("지난 일", {"첫 라디오 방송 언제 했고 몇 분 동안 했어?", "잠실 운동장 언제 지었고 그때 좌석은 몇 석 만들었어?", "만리장성 언제 쌓기 시작했고 몇 년 걸렸어?", "대전 폭설 내린 날 언제고 몇 센티 쌓였대?", "고흐 죽은 게 몇 년이고 그림은 몇 점 남겼어?"},
+        {"어제 몇 시에 들어왔고 몇 시간 잤어?", "지난번에 세차 언제 했고 얼마 냈어?", "내가 언제 등록했고 얼마 냈어?", "면접 언제 봤고 몇 명 왔어?"});
+    check("나이", {"세종대왕이 왕이 됐을 때 몇 살이었어?", "에디슨 전구 만들었을 때 몇 살이었지?", "장영실은 언제 벼슬을 받았고 그때 몇 살이었어?", "퀴리 부인이 노벨상을 처음 받은 해랑 그때 몇 살이었는지 궁금해"},
+        {"몇 살이야?", "너는 처음 노래했을 때 몇 살이었어?", "하루야 여기 처음 왔을 때 몇 살이었어?", "그래서 몇 살이라고?", "제일 즐거웠을 때가 몇 살이었어?"});
+}
+
 static void pointing() {  // 가리킬 것이 그 말 안에 있거나 새 주제가 오면 앞 딥 서치의 것을 보내지 않는다
     int carried = 0, lost = 0;
     for (const char* s : {"버스랑 지하철 둘 중에 뭐가 더 빨라?", "양파는 껍질째 그대로 얼려도 돼?", "그럼 두루미는 겨울에 어디로 가?", "낙타하고 말 둘 중에 누가 더 빨라?", "신라 때도 그 왕관 썼어?", "세종대왕 때 그때 장영실도 있었어?", "이거 말고 태권도 띠 순서 알려 줘", "그건 그렇고 달까지 거리가 얼마야?", "그건 나중에 보고 기차 예매 방법 알려 줘", "그래서 카페인은 몇 시간 가?", "그러면 전기차 보조금은 얼마야?",
@@ -465,7 +479,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); roundTwo(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); declined(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); roundTwo(); bygone(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); declined(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }

@@ -188,6 +188,19 @@ inline Opened opened(const std::vector<std::string>& w) {
 inline bool been(const std::vector<std::string>& w) { return (pastWord(w.back()) && !ends(w.back(), {"대", "래", "다며"})) || (w.size() > 1 && pastWord(w[w.size() - 2])); }  // 지난 일로 끝나는 말
 // 세상 일을 묻는 말인가, 이 PC나 내 일을 묻는 말인가. 찾아 달라는 말이 아닌 물음은 세상 일이라는 표시가 있을 때만 그렇다고 본다:
 // 무엇에 대한 일반론인지("두부는", "공룡이 왜"), 조건이나 허락("먹으면", "얼려도 돼"), 방법, 세상에 일어난 일("망했어", "나왔어").
+// 말하는 사람 자신을 가리키는 말
+inline bool ownWord(const std::string& x) { static const std::set<std::string> v = {"나", "난", "나는", "나도", "나만", "내", "내가", "나의", "저", "전", "저는", "저도", "제", "제가", "저의", "우리", "우린", "우리는", "우리가", "우리도"}; return oneOf(x, v); }
+// 때를 둘 이상 묻거나("쌓은 날이랑 허문 날이 언제야?") 때와 그때의 값을 함께 묻는가("언제 열었고 몇 명 왔어?", "지었을 때 몇 층이었어?"). "발사일", "도착일"도 때다
+inline bool asksTwo(const std::vector<std::string>& w) {
+    int asked = 0, then = 0; bool joined = false, value = false, year = false;
+    for (size_t i = 0; i < w.size(); ++i) {
+        asked += starts(w[i], {"언제", "몇", "며칠", "얼마"}) && !(i && starts(w[i - 1], {"언제", "몇", "며칠", "얼마"}));
+        value = value || starts(w[i], {"몇", "얼마"});
+        const bool era = starts(w[i], {"그때", "당시"}) || (stem(w[i]).size() > 6 && pc::endsWith(stem(w[i]), "일")) || (i && (pastModifier(w[i - 1]) || ends(w[i - 1], {"을", "할", "될", "던"}) || coda(w[i - 1], w[i - 1].size() - 3) == 4) && (oneOf(stem(w[i]), {"날", "해", "때", "시기", "연도", "년도", "날짜", "시점", "게", "건"}) || oneOf(w[i], {"해랑", "해하고", "해와", "해가", "때가", "때랑", "날이랑", "날하고", "날과"})));
+        then += era; year = year || (era && starts(w[i], {"해", "연도", "년도"})); joined = joined || (era && ends(w[i], {"랑", "하고", "와", "과"}));
+    }
+    return asked > 1 || then > 1 || joined || (then && asked && (value || year));
+}
 // 누가 했는지 말하지 않고 지난 일을 물으면("어디까지 봤더라?") 내 일이다. 낱말 목록만으로는 처음 보는 말을 가르지 못해서 꼴을 먼저 본다
 inline bool mine(const std::string& text, std::vector<std::string> w, bool find) {
     // "몇으로 돼 있는지 알려 줘"는 "몇으로 돼 있어?"와 같은 물음이다. 끝의 알려 달라는 말을 떼고 본다
@@ -229,6 +242,9 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
     }
     static const std::regex began("(?:열린|끝난|시작된|시작한|일어난|터진|생긴|사라진|태어난|지어진|나온|바뀐|이긴|놓인|뚫린|들어온|없어진|폐지된|금지된|발견된)(?:게|건|것이|날이|때가|해가)(?:언제|몇년|며칠)");
     law = law || (other && std::none_of(w.begin(), w.end(), [](const std::string& x) { return named(x, ownEvents()); }) && std::regex_search(t, began)) || madeBy(w, t) || (foreign && !before && !now && s.find("받을수있") != std::string::npos) || ((may || cond) && (foreign || marked || (cond && !things))) || (defines(w) && !known(w[w.size() - 2]));
+    const bool dated = std::any_of(w.begin(), w.end(), [](const std::string& x) { return named(x, ownEvents()); });
+    // 지난 일을 둘 이상 한꺼번에 묻고, 무엇의 이야기인지 말했고, 내 것이라는 표시(자기 말, 아는 사람, 내 일정이나 기록의 낱말, "지난번")가 없으면 여기서 내 것으로 정하지 않는다. 내 일정이면 나누기가 되돌린다
+    const bool unclaimed = foreign && asksTwo(w) && !things && !dated && !before && std::none_of(w.begin(), w.end(), [](const std::string& x) { return ownWord(x) || oneOf(stem(x), family); });
     // 1. 내 것이라고 말한 것
     for (size_t i = 0; i < w.size(); ++i) {
         const std::string& x = w[i]; const std::string prev = i ? w[i - 1] : std::string(), next = i + 1 < w.size() ? w[i + 1] : std::string();
@@ -237,21 +253,20 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
         if (!law && !told && ends(x, {"한테", "에게"}) && next.size() > 3 && (pastModifier(next) || pastWord(next) || pastWord(w.back()))) return true;  // "친구한테 빌려준 책"
         if (!other && !told && !next.empty() && ((x == "만" && pc::endsWith(prev, "다")) || (doing(x) && !law && (prev == "지금" || prev == "요즘")))) return true;  // "읽다 만 소설", "지금 쓰는 요금제"
         if (!law && !told && oneOf(stem(x), family) && !next.empty() && next != "사이" && !ends(x, {"한테", "에게", "랑"})) return true;  // "아빠 핸드폰 번호 뭐야?"
-        if (!law && !told && x == "다" && i + 2 == w.size() && pastWord(next)) return true;  // "프린트 다 나왔어?"
+        if (!law && !told && !unclaimed && x == "다" && i + 2 == w.size() && pastWord(next)) return true;  // "프린트 다 나왔어?"
         if (starts(x, {"놨", "뒀", "해놨", "해뒀"}) && !starts(x, {"놨도", "뒀도"})) return true;  // "어디 뒀더라?", "몇 분으로 해 놨지?"
         const bool kept = ends(x, {"둔", "놓은", "뒀던", "놨던"});
         if (kept && (oneOf(next, thing) || known(next) || oneOf(x == "둔" || x == "놓은" ? prev : x.substr(0, x.size() - (pc::endsWith(x, "둔") ? 3 : 6)), {"해", "적어", "써", "저장해", "메모해", "정해", "정리해", "기록해", "예약해", "받아", "모아", "열어", "찍어", "만들어"}))) return true;  // "적어 둔 아이디어"
         const size_t verb = x == "둔" || x == "놓은" ? i - 1 : i;  // "넣어 둔"의 넣어, "모아둔"
         if (kept && i && !law && !told && verb < w.size() && (before || starts(w[verb], {"복사", "녹화", "녹음", "캡처", "백업", "압축", "설치", "다운"}) || (verb && ends(w[verb - 1], {"에", "에다", "에다가"}) && (named(w[verb - 1], device) || named(w[verb - 1], record))))) return true;  // "아까 해 둔 …", "즐겨찾기에 넣어 둔 …"
         const bool did = (pastModifier(x) && !(x == "적은" && !before && !(i && ends(prev, {"에", "에다", "에다가"})))) || pc::endsWith(x, "던");  // "유지비 적은 건"은 적어 둔 것이 아니다
-        if (did && !other && !told && !law && (oneOf(next, thing) || known(next)) && !(i && !oneOf(prev, {"새로", "마지막으로", "따로", "바로"}) && pc::endsWith(prev, "로"))) return true;  // "예매한 거", "듣던 노래"
+        if (did && !other && !told && !law && !unclaimed && (oneOf(next, thing) || known(next)) && !(i && !oneOf(prev, {"새로", "마지막으로", "따로", "바로"}) && pc::endsWith(prev, "로"))) return true;  // "예매한 거", "듣던 노래"
         if (before && !other && !told && ((did && !next.empty() && !starts(next, {"거"}) && i && named(prev, past)) || named(x, record))) return true;  // "지난주에 쓴 돈", "지난번 회의록"
     }
     if (find && !law && !about.empty() && oneOf(stem(w[about.back()]), {"단어장", "메모", "노트", "필기", "일기", "회의록", "기록", "문자", "메일", "녹음", "일정"}) && std::any_of(w.begin(), w.end(), [](const std::string& x) { return x.size() > 9 && pc::endsWith(x, "에서"); })) return true;  // "○○에서 단어장 찾아 줘". 마지막 말이 내 기록이면 그 앱에서 찾으라는 말이다
     if (find) return false;
     if (!law && (before || !told) && things && std::any_of(w.begin(), w.end(), pastModifier) && std::regex_search(t, std::regex("어디(?:에|로)?(?:있|갔|뒀|놨|놓)"))) return true;  // "작년에 찍은 졸업식 영상 어디 갔지?"
     if (!law && std::regex_search(t, std::regex("아직(?:도)?(?:있|남아있)(?:나|어|어요|니|지|을까)$")) && (before || std::any_of(w.begin(), w.end(), pastModifier))) return true;  // "전에 만든 가사, 아직 있나"
-    const bool dated = std::any_of(w.begin(), w.end(), [](const std::string& x) { return named(x, ownEvents()); });
     if (seek && foreign && !inside && !dated && !(been(w) && !other && !std::regex_search(t, happened)) && !std::regex_search(t, state)) return false;  // "전기 요금이 얼마나 올랐는지 알아봐 줘". 무엇의 이야기인지 말했다
     if (inside && !told && !foreign && questionWord(w)) return true;  // "하드디스크에 뭐가 제일 많아?"
     if (nouns < 2 && !law && !told && !other && !marked && std::regex_search(t, std::regex("어디(?:에)?(?:있|갔|뒀|놨|놓)"))) return true;  // "열쇠 어디 있어?". 이름 하나만으로는 세상 일인지 알 수 없다
@@ -264,6 +279,7 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
     if (!told && !law && std::any_of(w.begin(), w.end(), [&](const std::string& x) { return named(x, held); }) && std::regex_search(t, std::regex("(?:언제|며칠)(?:까지|에|쯤)?(?:끝나|만료|갱신|빠져나가|돌아와)"))) return true;  // "인터넷 약정 언제 끝나?"
     if (law || told) return false;
     if (now && foreign && s.find("몇시") != std::string::npos) return false;  // "뉴욕 지금 몇 시야?"
+    if (unclaimed && (been || std::regex_search(t, when))) return false;
     if (std::regex_search(t, when)) return !std::regex_search(t, std::regex("(?:의|오신)날(?:이|은)?(?:언제|며칠)")) && std::none_of(w.begin(), w.end(), [](const std::string& x) { return named(x, holiday) || std::any_of(kOpen.begin(), kOpen.end(), [&](const std::string& k) { return x.find(k) != std::string::npos; }); });
     if (marked && !std::regex_search(t, state) && !now && questionWord(w)) return false;  // "와이파이는 누가 만들었어?"
     if (been && !copula) return !(foreign && (other || std::regex_search(t, happened)));
@@ -278,8 +294,15 @@ inline bool toCharacter(const std::string& raw, const std::string& s, const std:
     const std::string full = pc::squash(who); const bool word = oneOf(full, common); const std::string name = word ? std::string() : full;
     if (word && (raw.rfind(full + ",", 0) == 0 || oneOf(full + "야", {w.front(), w.back()}) || oneOf(full + "아", {w.front(), w.back()}))) return true;
     for (const std::string& x : w) if (oneOf(x, you) || stem(x) == "스즈네" || x == "스즈네야" || (!name.empty() && (stem(x) == name || x == name || x == name + "야" || x == name + "아"))) return true;
-    static const std::regex talk("뭐해|뭐하(?:고|니|는|냐|지)|뭐했|잘잤|잘자|잤어|밥(?:은|을)?먹었|배고(?:파|프)|심심|졸려|졸리|피곤|힘들|우울|외로|속상|기분|취미|보고싶|사랑해|고마|미안|안녕|반가|화났|삐졌|울었|어떻게생각|생각해\\??$|어떨것같|어떨거같|기억(?:나|해|하)|뭐라고(?:했|말)|무슨말(?:했|을했|이야)|(?:아까|방금)(?:내가|우리|한|했)|같이(?:놀|할래|갈래|볼래|먹을래|하자|가자|보자|먹자|해줘)|놀(?:자|래|까)|할래|갈래|오늘따라|(?:말투|목소리|대답)(?:가|는|이|은)?왜|(?:뭐|뭘)(?:먹|입|하|할|볼|보)(?:을까|를까|지|까)\\??$|들어줄래|응원해|위로해|칭찬해|대답(?:이|을|은|안|해|좀)|^(?:너|넌|네|니)?이름이뭐|몇살(?:이|\\??$)|(?:오늘|어제|주말|하루|요즘)(?:은|는)?(?:어땠|어때|어떻게지)|(?:내가|나는|난).{0,90}(?:했지|했더라|했었지|말했지|그랬지|뭐였지)|우리(?:가|는|둘이)?(?:언제|어디서|어떻게|처음).{0,60}(?:만났|만난|알게|친해)|^(?:나|나는|난|내가|저|저는|제가).{0,200}(?:같아|보여|어울려|이상해|예뻐|멋져|멋있어|귀여워|맞지|잘했지|잘하지|괜찮지)\\??$|^(?:나|난|나는|내가)(?:이제|지금|오늘|내일)?(?:뭐|뭘|무엇|어떻게|어디).{0,30}(?:할까|좋을까|될까|하지)\\??$|^(?:나|난|나만|내가).{0,40}(?:거야|건가|걸까|거지)\\??$|생일(?:이|은)?언제|꿈이뭐|노래불러|농담|이야기해줘|얘기해줘|재밌는(?:얘기|이야기)|나(?:한테|를|랑)");
+    static const std::regex talk("뭐해|뭐하(?:고|니|는|냐|지)|뭐했|잘잤|잘자|잤어|밥(?:은|을)?먹었|배고(?:파|프)|심심|졸려|졸리|피곤|힘들|우울|외로|속상|기분|취미|보고싶|사랑해|고마(?!지막)|미안|안녕|반가|화났|삐졌|울었|어떻게생각|생각해\\??$|어떨것같|어떨거같|기억(?:나|해|하)|뭐라고(?:했|말)|무슨말(?:했|을했|이야)|(?:아까|방금)(?:내가|우리|한|했)|같이(?:놀|할래|갈래|볼래|먹을래|하자|가자|보자|먹자|해줘)|놀(?:자|래|까)|할래|갈래|오늘따라|(?:말투|목소리|대답)(?:가|는|이|은)?왜|(?:뭐|뭘)(?:먹|입|하|할|볼|보)(?:을까|를까|지|까)\\??$|들어줄래|응원해|위로해|칭찬해|대답(?:이|을|은|안|해|좀)|^(?:너|넌|네|니)?이름이뭐|(?:오늘|어제|주말|하루|요즘)(?:은|는)?(?:어땠|어때|어떻게지)|(?:내가|나는|난).{0,90}(?:했지|했더라|했었지|말했지|그랬지|뭐였지)|우리(?:가|는|둘이)?(?:언제|어디서|어떻게|처음).{0,60}(?:만났|만난|알게|친해)|^(?:나|나는|난|내가|저|저는|제가).{0,200}(?:같아|보여|어울려|이상해|예뻐|멋져|멋있어|귀여워|맞지|잘했지|잘하지|괜찮지)\\??$|^(?:나|난|나는|내가)(?:이제|지금|오늘|내일)?(?:뭐|뭘|무엇|어떻게|어디).{0,30}(?:할까|좋을까|될까|하지)\\??$|^(?:나|난|나만|내가).{0,40}(?:거야|건가|걸까|거지)\\??$|생일(?:이|은)?언제|꿈이뭐|노래불러|농담|이야기해줘|얘기해줘|재밌는(?:얘기|이야기)|나(?:한테|를|랑)");
     if (std::regex_search(s.substr(0, 1500), talk)) return true;
+    // "몇 살이야?"는 캐릭터에게, "에디슨이 …했을 때 몇 살이었어?"는 세상에 묻는 말이다: 누구의 나이인지가 말 안에 있다. 이름에 토씨가 없으면 맨 앞에 있을 때만 임자로 본다
+    static const std::regex age("몇살(?:이|\\??$)");
+    if (std::regex_search(s.substr(0, 1500), age)) {
+        const std::vector<size_t> about = topicsOf(w); bool owner = false;
+        for (size_t i : about) owner = owner || (w[i].size() > 6 && (!pastModifier(w[i]) || pc::endsWith(w[i], "은")) && !doing(w[i]) && (ends(w[i], {"이", "가", "은", "는"}) || (i == 0 && w.size() > 3 && w[i].size() > 6 && stem(w[i]) == w[i])));
+        if (!owner || std::any_of(w.begin(), w.end(), ownWord)) return true;
+    }
     // "너무 늦게 가도 괜찮아?"는 캐릭터에게, "두부는 얼려도 괜찮아?"는 세상에 묻는 말이다: 무엇이 괜찮은지가 말 안에 있다
     if (pc::endsWith(w.back(), "괜찮아") && !(w.size() > 1 && (allows(w[w.size() - 2], w.back()) || ends(w[w.size() - 2], {"까지", "마다"})) && !topicsOf(w).empty() && std::none_of(w.begin(), w.end(), [](const std::string& x) { return oneOf(x, {"나", "내가", "나도", "나만", "제가", "우리"}); }))) return true;
     // "좋아하는 계절이 뭐야?"는 캐릭터에게, "한국인이 좋아하는 라면이 뭐야?"는 세상에 묻는 말이다
