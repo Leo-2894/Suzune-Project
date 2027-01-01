@@ -22,6 +22,7 @@
 #include "say.hpp"
 #include "alarmedit.hpp"
 #include "sums.hpp"
+#include "rates.hpp"
 #include "youtube.hpp"
 #include "docs.hpp"
 #include "chain.hpp"
@@ -522,7 +523,8 @@ inline DubAudio dubAudio(CommandContext& ctx, unsigned id, size_t index) {
 }
 
 inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
-inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done, unsigned own = 0);
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done, unsigned own = 0, const char* hint = "");
+inline std::optional<ChatResult> rateReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, bool dot, const VoiceNote& voice, const std::function<bool()>& found);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline std::optional<ChatResult> laterCommand(ChatProvider& provider, CommandContext& ctx, const std::string& asked, const std::string& body, unsigned ticket, bool dot, bool voice);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
@@ -840,6 +842,10 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         };
         if (!escaped && !declined) if (auto b = bestReply(provider, ctx, sent, ticket, voice, choosing, busy)) return *b;
         if (!escaped && !declined && !best::sendsAway(sent)) if (auto d = deepReply(provider, ctx, sent, ticket, voice, busy)) return *d;
+        if (!escaped && !declined) {
+            if (live && !rates::asks(sent).empty()) { job->show("웹 검색 하는 중이야"); live({{}, {}, {}, 0, true}); }  // 화면이 진행 줄과 "멈춤"을 보인다
+            if (auto v = rateReply(provider, ctx, sent, ticket, false, voice, [&] { if (live) talking.unlock(); return ctx.dub.holds(ticket); })) return *v;
+        }
         job->count();
         unsigned dub = 0; std::shared_ptr<onecall::Voice> flowing;
         const LiveSink sink{[&](const std::shared_ptr<onecall::Voice>& v) { flowing = v; ctx.dub.follow(ticket, v); },
@@ -961,6 +967,24 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     return handleCommand(ctx, input);
 }
 
+// 지금 값을 알아야 셈할 수 있는 물음(#175 바퀴 3, rates.hpp): 대화 모델이 외운 값으로 답하기 전에 먼저 찾고, 찾은 것으로만 답한다. 보내는 말은 rates::asks 가 표의 이름으로 지은 것뿐이다. 못 찾으면 셈하지 않는다
+constexpr const char* kRateNote = "\n(지금 값이 있어야 답할 수 있는 물음이야. 자료에 있는 값으로만 셈하고, 쓴 값과 그 값이 언제 것인지 짧게 같이 말해 줘. 자료에 그 값이 없으면 외운 값을 쓰지 말고 지금 값을 모른다고 해.)";
+constexpr const char* kNoRate = "지금 값을 찾지 못해서 셈하지 않았어.";
+inline std::optional<ChatResult> rateReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, bool dot, const VoiceNote& voice, const std::function<bool()>& found) {  // found: 찾고 나서 답하기 직전에 부른다. 거짓이면 그사이 멈췄다
+    const std::string q = rates::asks(ask); if (q.empty()) return std::nullopt;
+    const std::string heard = voice.on ? std::string("[음성 입력]") : (dot ? "." : "") + ask;
+    pc::Task t = ctx.tasks.propose("search", q, q, false, false, true, false, {}, {}, true);  // 앱이 지은 말이라 묻지 않는다
+    const bool on = found();
+    if (on && t.status != pc::Status::Succeeded) return tell(provider, ctx, ticket, heard, kNoRate, pc::resultText(t));
+    rememberUser(ctx, voice.on ? std::string() : (dot ? "." : "") + ask);
+    if (!on) { noteResult(provider, ctx, "사용자가 멈춰서 찾은 것으로 답하지 않았어."); return stopped(sys(kStoppedAnswer, false)); }
+    t.input = ask;
+    ChatResult w = materialReply(provider, ctx, t, ticket, kRateNote);
+    if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }
+    w.notice = pc::resultText(t) + (w.notice.empty() ? "" : "\n" + w.notice);
+    return w;
+}
+
 // /search 검색어(Issue #121 ④): 사용자가 직접 부탁한 검색이라 승인 없이 한다. 검색(호출 1회) 뒤 그 결과로 답한다(호출 1회).
 // 검색 요청에는 검색어와 짧은 지시만 들어간다. 명령 줄 자체는 대화 맥락에 넣지 않는다.
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input) {
@@ -1058,6 +1082,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     if (waits::asks(body)) return waitCommand(provider, ctx, body, ticket);  // 기다렸다가 이어서 하기(#142 §4-1)
     if (const tidy::Route t = tidy::route(body); t != tidy::Route::None) return tidyCommand(provider, ctx, body, t, ticket);  // 폴더 정리·되돌리기(#142 §4-3)
     if (route.kind == bundles::Route::Named) if (std::optional<ChatResult> b = bundleNamed(provider, ctx, body, route, ticket)) return *b;  // 저장한 이름이나 "~ 모드"만. 아니면 전처럼
+    if (std::optional<ChatResult> v = rateReply(provider, ctx, body, ticket, true, {}, [&] { return ctx.dub.holds(ticket); })) return *v;
     if (std::optional<ChatResult> p = openKnown(provider, ctx, body, ticket, ".")) return *p;  // "네이버랑 지메일 열어 줘", "크롬 시크릿 창으로 네이버 열어 줘"(#175)
     int spent = 0;  // 화면 열어 주기(#144)가 아닌 것으로 밝혀질 때까지 쓴 호출
     if (ctx.placePc) if (std::optional<ChatResult> p = placeCommand(provider, ctx, body, ticket, spent)) return *p;
@@ -1441,10 +1466,10 @@ inline std::string translateAsk(const std::string& input, const std::string& mat
 
 constexpr const char* kAnswerNow = "\n(앱 안내: 자료는 이미 받았어. 찾아보겠다는 말 말고 그 자료로 지금 답해 줘.)";  // 하겠다는 말만 온 답을 한 번 다시 받을 때만 붙인다(#175)
 // own: 부른 쪽이 받아 둔 더빙 번호(문장마다 보이던 답에 이어 하는 답). 기다리는 동안 그 번호가 취소되면(중단, 새 입력) 온 답을 버린다
-inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read, unsigned own) {
+inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& read, unsigned own, const char* hint) {  // hint: 모델에만 덧붙이는 말
     const bool web = read.action == pc::Action::Search, clipped = pc::clipAction(read.action);
     const std::string material = web ? read.material : maskNumbers(read.material);  // §5: 화면·클립보드 자료의 카드·계좌 번호 모양 숫자는 보내기 전에 가린다
-    const std::string ask = read.input + (read.action == pc::Action::ClipTranslate ? translateAsk(read.input, read.material) : std::string());
+    const std::string ask = read.input + (read.action == pc::Action::ClipTranslate ? translateAsk(read.input, read.material) : std::string()) + hint;
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
         if (ctx.restarting) return sys("다시 시작하는 중이라 보내지 않았어.", false);

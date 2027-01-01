@@ -92,6 +92,8 @@ add_executable(namecall_tests tests/namecall_tests.cpp)  # 이름 호출 판정(
 add_test(NAME namecall_tests COMMAND namecall_tests)
 add_executable(dot_tests tests/dot_tests.cpp)  # `.` 명령·1차 동작 표·승인 규칙(Issue #131 ①). 가짜 실행기와 세는 공급자만 쓴다
 add_test(NAME dot_tests COMMAND dot_tests)
+add_executable(rates_tests tests/rates_tests.cpp)  # 환율처럼 지금 값을 알아야 하는 물음(Issue #175 바퀴 3). 가짜 모델·실행기만 쓴다
+add_test(NAME rates_tests COMMAND rates_tests)
 add_executable(tell_tests tests/tell_tests.cpp)  # `.` 명령의 캐릭터 답과 기록·맥락(Issue #131 결정 7726925383). 가짜 전송·실행기만 쓴다
 add_test(NAME tell_tests COMMAND tell_tests)
 add_executable(apply_tests tests/apply_tests.cpp)  # 응용 명령 보강(Issue #131 결정 7734443826). 실제 검사 함수 + 임시 폴더 + 메모리 속 장치
