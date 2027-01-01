@@ -998,8 +998,8 @@ inline std::optional<Opening> openingOf(const std::string& body) {
     s = std::regex_replace(std::regex_replace(s, lead, ""), lead, "");
     const Way way = wayIn(s, true); Opening o; o.secret = way.secret; s = way.rest;
     const auto add = [&](const std::string& name, const std::string& site, const std::string& url, Choice::Way from) { Choice c; c.site = site; c.url = files::normalUrl(url); c.way = from; c.browser = way.name(); o.list.push_back(c); o.names.push_back(name); };
-    static const std::string bit = "(?: ?좀| ?한번| ?그냥)? ?";
-    static const std::string tube = "^(?:유튜브|유튭|유툽|유투브|youtube)", end = "(?:을|를|만|로|으로)?" + bit + "(?:보여|띄워|열어|뽑아|펼쳐|검색해)" + chain::pleases();
+    static const std::string bit("(?: ?좀| ?한번| ?그냥)? ?");
+    static const std::string tube("^(?:유튜브|유튭|유툽|유투브|youtube)"), end("(?:을|를|만|로|으로)?" + bit + "(?:보여|띄워|열어|뽑아|펼쳐|검색해)" + chain::pleases());
     static const std::vector<std::regex> finds = {std::regex(tube + "(?:에서|에|로)?,? (.{1,200}?)(?:을|를|으로|로)?,? ?(?:(?:쳐서|찾아서|검색해서) ?|(?:검색|찾은)(?:한)? ?)(?:결과|목록|리스트|화면)" + end), std::regex(tube + "(?:에서|에|로),? (.{1,200}?) ?(?:결과|목록|리스트)" + end),
         std::regex(tube + "(?:에서|에|로)?,? (.{1,200}?)(?:을|를|으로|로)?,? ?검색(?:만|을)?(?:" + bit + "해" + chain::pleases() + "| ?좀$| ?(?:좀 ?)?부탁[^ ]*$)")};
     static const std::regex turned("^(.{1,200}?) (유튜브|유튭|유툽|유투브|youtube)(에서|에|로)? ?(?:좀 )?((?:검색|결과|목록|리스트).*)$");  // "캠핑 의자 유튜브에서 검색해 줘"

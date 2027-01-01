@@ -306,13 +306,13 @@ struct Executor : pc::Executor {
         const long long t = now();
         if (a == pc::Action::RemindList) {
             std::vector<Alarm> items = book.list();
-            if (target.path == "다음" || target.path == "오늘") {  // 물은 것만 셈해서 말한다(#175 바퀴 3)
+            if (target.path == "다음" || target.path == "오늘") {  // 물은 것만 셈해서 말한다(#175 바퀴 3). 모델이 제 글을 쓰면 말할 문장 대신 detail 만 보이니 남은 시간은 둘 다에 둔다
                 items.erase(std::remove_if(items.begin(), items.end(), [&](const Alarm& x) { return x.soonest() == LLONG_MAX || x.soonest() <= t || (target.path == "오늘" && x.soonest() / kDay != t / kDay); }), items.end());
                 if (items.empty()) return pc::told("없음", target.path == "오늘" ? "오늘 남은 알림은 없어." : "다음에 울릴 알림은 없어.");
                 if (target.path == "오늘") return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "오늘 남은 알림은 " + std::to_string(items.size()) + "개야.");
                 const Alarm next = *std::min_element(items.begin(), items.end(), [](const Alarm& x, const Alarm& y) { return x.soonest() < y.soonest(); }); const long long m = (next.soonest() - t + 59) / 60;
                 const std::string left = m < 60 ? std::to_string(m) + "분" : m < 1440 ? std::to_string(m / 60) + "시간" + (m % 60 ? " " + std::to_string(m % 60) + "분" : "") : std::to_string(m / 1440) + "일" + (m % 1440 / 60 ? " " + std::to_string(m % 1440 / 60) + "시간" : "");
-                return pc::told("다음 알림\n" + listText({next}, t, 1), "다음 알림은 " + dueText(next.soonest(), t) + "에 울려. " + left + " 남았어.");
+                return pc::told("다음 알림까지 " + left + "\n" + listText({next}, t, 1), "다음 알림은 " + dueText(next.soonest(), t) + "에 울려. " + left + " 남았어.");
             }
             return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "맞춘 알림은 " + std::to_string(items.size()) + "개야.");
         }

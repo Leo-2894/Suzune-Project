@@ -451,6 +451,7 @@ int main() {
         CHECK(has(run("다음 알림 언제야?"), "맞춘 알림이 없어"));
         CHECK(a.ctx.reminders.add(now + 90 * 60, 0, "빨래", "", bad) && a.ctx.reminders.add(now + 3 * kDay, 0, "병원", "", bad));
         CHECK(has(run("다음 알림 언제야?"), "빨래") && has(run("다음 알림 언제야?"), "에 울려. 1시간 30분 남았어.") && !has(run("다음 알림 언제야?"), "병원") && has(run("알림 다 보여 줘"), "병원"));
+        CHECK(has(a.ctx.tasks.propose("remind.list", "", "다음 알림까지 얼마 남았어?", false, false).why, "다음 알림까지 1시간 30분"));  // 모델이 제 글을 쓰면 이것만 보인다
     }
     fs::remove_all(dir.parent_path(), ec);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
