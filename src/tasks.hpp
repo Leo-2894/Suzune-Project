@@ -1080,8 +1080,10 @@ constexpr const char *kNoCalendarTime = "언제인지 날짜와 시각을 말해
 inline bool calendarNamed(const std::string& input) { static const std::regex r("일정(?!하|한)|달력|캘린더|스케줄|스케쥴|calendar"); return std::regex_search(lowerAscii(input.substr(0, 3000)), r); }
 // 달력이나 일정에 넣으라는 말인가. 알려 달라거나 깨워 달라는 말은 알림이다
 inline bool calendarMeant(const std::string& input) {
-    static const std::regex put("(?:일정|달력|캘린더|스케줄|스케쥴|calendar)[^.!?\n]{0,120}(?:넣|추가|등록|잡아|잡자|적어|써|올려|기록|저장|만들|생성|입력|표시|찍어|박아|꽂아|남겨)"), bell("알림|알람|알려|깨워|리마인|타이머|챙겨|말해|물어봐");
-    const std::string s = lowerAscii(input.substr(0, 3000)); return std::regex_search(s, put) && !std::regex_search(s, bell);
+    static const std::regex put("(?:넣|추가|등록|잡아|잡자|적어|써|올려|기록|저장|만들|생성|입력|표시|찍어|박아|꽂아|남겨)"), bell("알림|알람|알려|깨워|리마인|타이머|챙겨|말해|물어봐");
+    const std::string s = lowerAscii(input.substr(0, 3000)); if (std::regex_search(s, bell)) return false;
+    for (const char* name : {"일정", "달력", "캘린더", "스케줄", "스케쥴", "calendar"}) for (size_t p = s.find(name); p != std::string::npos; p = s.find(name, p + 1)) { std::string near_ = s.substr(p, 140); near_.resize((std::min)(near_.size(), near_.find_first_of(".!?\n"))); if (std::regex_search(near_, put)) return true; }  // 한 정규식으로 이으면 되풀이된 글에서 예외가 난다
+    return false;
 }
 inline bool bellNamed(const std::string& input) { static const std::regex r("알림|알람|알려|깨워|리마인|타이머"); return std::regex_search(input.substr(0, 3000), r); }
 inline bool clockGiven(const std::string& input) { static const std::regex r("[0-9] ?시|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두) ?시(?!작|험|절|장|청|간표)|[0-9]:[0-9]{2}|정오|자정|(?:분|시간) ?(?:뒤|후|있다)"); return std::regex_search(input.substr(0, 3000), r); }
@@ -1089,20 +1091,86 @@ inline Words titleWords(const std::string& title) { Words v; for (const std::str
 // 제목의 낱말이 모두 이번 말에 있고, 때도 말했고, 지금 시킨 꼴일 때만 사용자가 시킨 것이다. 하나라도 아니면 채울 것을 보이고 묻는다
 inline bool orderNow(Action a, const std::string& words, const std::string& input);
 inline bool onCondition(Action a, const std::string& words, const std::string& input);
+// 때를 적는 낱말과 "제목은", "시간은"
+inline bool calendarBit(const std::string& x) {
+    static const std::regex bits("^(?:[0-9:]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두|(?:[0-9]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두|월요|화요|수요|목요|금요|토요|일요)? ?(?:년|월|일|시|분|시간|시반)(?:에|이야|이고|이에요|야|고|로)?|(?:오늘|하루|이틀|사흘|나흘|닷새|엿새|일주일|열흘|내일|모레|글피|오전|오후|아침|점심|저녁|밤|새벽|낮|정오|자정|반|뒤|후)(?:에|이야|야|이고|로)?|(?:제목|이름|시간|날짜|때|언제냐면|뭐냐면|내용)(?:은|는)?|(?:거|것)(?:야|이야|예요|이에요)?|언제냐면|뭐냐면)$");
+    return x.size() <= 60 && std::regex_match(x, bits);
+}
+// 사정을 말하는 낱말인가: "싸워서", "아파", "싫어", "울었어". 제목에 들면 묻는다
+inline const std::vector<std::string>& kKnown();
+inline bool calendarTalk(const std::string& x) {
+    if (endsWith(x, "네") && (x == "동네" || oneOf(x.substr(0, x.size() - 3), kKnown()))) return false;  // "이모네"
+    if (oneOf(x, {"빨래", "오해", "이해", "피해", "새해", "올해", "동해", "서해", "항해", "화해", "견해", "도서", "부서", "조서", "보고서"}) || endsOne(x, {"에서", "냉장고", "창고", "금고", "보고", "신고", "광고", "사고", "재고", "중고", "원고", "예고"})) return false;
+    const int before = x.size() >= 6 ? lastSyllable(x.substr(0, x.size() - 3)) % 28 : 0;  // 끝의 앞 글자 받침. "문서, 경찰서"는 이름이고 "싸워서, 가면서"는 사정이다
+    if (endsWith(x, "서")) return !before || endsWith(x, "면서");
+    if (clauseEnd(x) || endsOne(x, {"해", "는데", "니까", "지만"}) || before == 20) return true;
+    if (endsOne(x, {"아", "어"})) return before && !endsOne(x, {"국어", "영어", "본어", "언어", "육아", "상어", "문어", "연어", "장어", "광어"});  // "많아, 싫어"는 받침 뒤에 붙고 "인테리어, 치아"는 아니다
+    return x.size() >= 6 && endsOne(x, {"아파", "미워", "무서워", "추워", "더워", "어려워", "바빠", "나빠", "슬퍼"});
+}
+// 제목이 한 문장 안에서 한데 이어진 말인가(#175 P-12). 사이의 조사, 때, "일정"은 건너뛴다. 그 문장에 때나 시킨 말이 있어야 한다
+inline bool calendarTitled(const std::string& title, const std::string& input) {
+    const Words t = wordsOf(spaced(title)); if (t.empty() || std::any_of(t.begin(), t.end(), calendarTalk)) return false;
+    static const std::regex josa("^(?:을|를|은|는|이|가|에|에서|의|로|으로|도|이랑|랑|하고|와|과|이야|야|이고|이에요|예요|인데|라고|이라고|(?:하|해).*)?$"), put("^(?:넣|추가|등록|잡|적어|써|올려|기록|저장|만들|생성|입력|표시|찍어|박아|꽂아|남겨)"); const std::string whole = squash(title);
+    for (const std::string& one : sentences(input)) {
+        const Words w = wordsOf(spaced(one)); if (!clockGiven(one) && std::none_of(w.begin(), w.end(), [](const std::string& x) { return std::regex_search(x.substr(0, 60), put); })) continue;
+        for (size_t i = 0; i < w.size(); ++i) {
+            size_t k = 0, at = i; for (; at < w.size() && k < t.size(); ++at) { const std::string& x = w[at]; if (x.rfind(t[k], 0) == 0 && std::regex_match(x.substr(t[k].size(), 30), josa)) ++k; else if (!k || !(calendarBit(x) || oneOf(x, {"일정", "일정을", "일정에", "달력에", "캘린더에"}))) break; }
+            if (k == t.size()) return true;
+            std::string run; for (size_t n = i; n < w.size() && run.size() < whole.size(); ++n) { run += w[n]; if (run.rfind(lowerAscii(whole), 0) == 0 && std::regex_match(run.substr(whole.size(), 30), josa)) return true; }  // 띄어쓰기만 다르다
+        }
+    }
+    return false;
+}
+// 말한 날을 채울 때가 모두 담았는가(#175 P-11). 날을 가리키는 말이 하나라도 남으면 묻는다. 날을 말하지 않았으면 오늘이라고 했을 때만 바로 연다
+// shortcut: "이번 주 토요일"은 이번 주의 그날인지 여기서 모르고, "추석"은 며칠인지 모른다. 둘 다 묻는다
+inline bool calendarDay(const alarms::When& w, const std::string& input, const std::string& title) {
+    if (w.repeat) return false;
+    static const std::regex day("(?:^| )(?:(오늘|금일)|(내일모레|낼모레|모레)|(내일|낼|명일)|(글피)|([0-9]{1,2}) ?월(?! ?요)|([0-9]{1,2}) ?일(?!정)|((?:월|화|수|목|금|토|일)요일)|((?:이십|삼십|십)?(?:일|이|삼|사|오|육|칠|팔|구|십)일(?=$| |에|날))|[^ ]*마다|(?:첫|둘|셋|넷|다섯)째|마지막|반복|되풀이|번씩|(?:월화수?목?금?|월수금?|월목|월금|화목토?|화금|화토|수목|수토|목금|목토|금토일?|토일)(?=$| |에)|(?:어제|엊그제|그제|그저께|그글피|지난|저번|이번 ?(?:주|달)|다음 ?(?:주|달|날|해)|담주|담달|다다음|내달|이달|격주|격월|격일|매주|매일|매달|매월|매년|날마다|맨날|평일|주말|주중|월말|월초|연말|연초|말일|보름|내년|작년|올해|이튿날|[0-9]+ ?(?:주|달|개월|년)|하루|이틀|사흘|나흘|닷새|엿새|이레|여드레|아흐레|열흘|일주일|한 ?달))"),
+        midnight("(?:밤|새벽|저녁)(?:에)? ?(?:12|열두) ?시|자정|24 ?시"), today("(?:오늘|금일)(?:은|도|에)? ?(?:오전|오후|아침|점심|낮|저녁|밤|새벽)?(?:에)? ?(?:[0-9]{1,2} ?(?:시|:)|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두) ?시|정오)|오늘 ?(?:거|것)?(?:이야|야|이에요|예요)?$");
+    std::string s = spaced(input.substr(0, 3000)); if (std::regex_search(s, midnight)) return false;  // 어느 날의 밤 열두 시인지 갈린다
+    const bool dated = w.month || w.weekday >= 0 || w.ahead > 0;
+    for (std::sregex_iterator m(s.begin(), s.end(), day), end; m != end; ++m) {
+        const std::smatch& x = *m; const std::string it = x.str(), next = x.suffix().str().substr(0, 12); const size_t at = it.find_first_not_of(' ');
+        const bool after = next.rfind("뒤", 0) == 0 || next.rfind(" 뒤", 0) == 0 || next.rfind("후", 0) == 0 || next.rfind(" 후", 0) == 0;
+        bool ok = false; if (next.rfind("마다", 0) == 0) return false;  // "수요일마다"
+        if (x[1].matched) ok = !dated; else if (x[2].matched) ok = w.ahead == 2; else if (x[3].matched) ok = w.ahead == 1; else if (x[4].matched) ok = w.ahead == 3;
+        else if (x[5].matched) ok = w.month == std::stoi(x[5].str()); else if (x[6].matched) ok = (w.month && w.day == std::stoi(x[6].str())) || (after && w.ahead == std::stoi(x[6].str()));
+        else if (x[7].matched) ok = w.weekday >= 0 && x[7].str() == std::string(alarms::weekdayName(w.weekday)) + "요일"; else if (x[8].matched) ok = w.month && x[8].str() == alarms::sinoNumber(w.day) + "일";
+        else if (after) for (const auto& [name, n] : std::initializer_list<std::pair<const char*, int>>{{"하루", 1}, {"이틀", 2}, {"사흘", 3}, {"나흘", 4}, {"닷새", 5}, {"엿새", 6}, {"일주일", 7}, {"열흘", 10}}) ok = ok || (it.substr(at) == name && w.ahead == n);
+        if (!ok) return false;
+    }
+    if (dated || w.plus) return true;
+    if (const size_t p = s.find(spaced(title)); !title.empty() && p != std::string::npos) s.erase(p, spaced(title).size() + 1 > s.size() - p ? std::string::npos : spaced(title).size() + 1);
+    return std::regex_search(s, today);
+}
 // 뒤에 때와 제목만 덧붙인 말을 뺀 글: "일정 등록해 줘. 내일 세 시 치과", "일정 만들어 줘. 제목은 치과, 시간은 내일 세 시". 모르는 낱말이 남으면 거기서 멈춘다
+// 제목은 때나 "제목은"과 함께 온 것만 한 번 뺀다. "일정 넣어 줘 장난이야"의 "장난이야"는 제목인지 모른다
 inline std::string calendarOrder(const std::string& title, const std::string& input) {
-    static const std::regex bits("^(?:[0-9:]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두|(?:[0-9]+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두|월요|화요|수요|목요|금요|토요|일요)? ?(?:년|월|일|시|분|시간|시반)(?:에|이야|이고|이에요|야|고|로)?|(?:오늘|내일|모레|글피|오전|오후|아침|점심|저녁|밤|새벽|낮|정오|자정|반|뒤|후)(?:에|이야|야|이고|로)?|(?:제목|이름|시간|날짜|때|언제냐면|뭐냐면|내용)(?:은|는)?|(?:거|것)(?:야|이야|예요|이에요)?|언제냐면|뭐냐면)$");
-    const std::string name = lowerAscii(squash(title)); std::string text = input; std::replace_if(text.begin(), text.end(), [](char c) { return std::strchr(",.!?\n/", c) && c; }, ' ');
-    const auto extra = [&](const std::string& x) { if (x.size() > 60) return false; for (const char* t : {"", "이야", "야", "이고", "이에요", "예요"}) if (endsWith(x, t) && name.find(lowerAscii(x.substr(0, x.size() - std::strlen(t)))) != std::string::npos) return true; return std::regex_match(x, bits); };
-    size_t end = text.find_last_not_of(' ') + 1;
-    while (end) { const size_t b = text.rfind(' ', end - 1) + 1; if (!extra(text.substr(b, end - b))) break; end = b ? text.find_last_not_of(' ', b - 1) + 1 : 0; }
-    return input.substr(0, end);
+    std::string text = input; std::replace_if(text.begin(), text.end(), [](char c) { return std::strchr(",.!?\n/", c) && c; }, ' ');
+    const std::string name = lowerAscii(squash(title)); size_t end = text.find_last_not_of(' ') + 1, kept = end; bool bit = false, named = false; std::string run;
+    while (end) {
+        const size_t b = text.rfind(' ', end - 1) + 1; const std::string x = lowerAscii(text.substr(b, end - b));
+        if (run.empty() && calendarBit(x)) { bit = true; kept = b; }
+        else if (!named && run.size() < name.size() + 12) {
+            run = x + run; std::string r = run; for (const char* k : {"이에요", "예요", "이야", "이고", "야"}) if (endsWith(r, k) && !endsWith(name, r)) { r.resize(r.size() - std::strlen(k)); break; }
+            if (r == name) { named = true; run.clear(); kept = b; } else if (!endsWith(name, r)) break;
+        } else break;
+        end = b ? text.find_last_not_of(' ', b - 1) + 1 : 0;
+    }
+    return named && !bit ? input : input.substr(0, kept);
 }
 inline bool calendarAsked(const std::string& words, const std::string& raw) {
-    const Action a = Action::CalendarAdd; const alarms::Spec s = alarms::splitSpec(words); const Words title = titleWords(s.text); const std::string in = lowerAscii(squash(raw));
-    const std::string input = std::regex_replace(raw.substr(0, 3000), std::regex("(월|화|수|목|금|토|일)욜"), "$1요일");
-    if (!calendarMeant(input) || title.empty() || !std::all_of(title.begin(), title.end(), [&](const std::string& x) { return in.find(x) != std::string::npos; }) || !alarms::whenSaid(alarms::parseWhen(s.when), alarms::flat(input))) return false;
-    for (const std::string& t : {input, calendarOrder(s.text, input)}) if (!othersWords(a, s.text, t) && !takenBack(a, words, t) && !endNegated(t) && orderNow(a, words, t) && !onCondition(a, words, t)) return true;
+    const Action a = Action::CalendarAdd; const alarms::Spec s = alarms::splitSpec(words); const alarms::When when = alarms::parseWhen(s.when);
+    const std::string input = unquoted(std::regex_replace(raw.substr(0, 3000), std::regex("(월|화|수|목|금|토|일)욜"), "$1요일"));
+    if (!calendarMeant(input) || titleWords(s.text).empty() || !calendarTitled(s.text, input) || !alarms::whenSaid(when, alarms::flat(input)) || !calendarDay(when, input, s.text)) return false;
+    static const std::regex asks("(?:^| )(?:왜|누가|누구|언제(?!나|든|냐면)|어떻|어떡|어째|어디|무슨|무엇|뭘|뭐(?!냐면)|몇|어떤|어느|얼마|어찌|어케|어따)"); if (std::regex_search(spaced(input), asks)) return false;  // 묻는 말이다(#175 P-10)
+    for (size_t q = input.find('?'); q != std::string::npos; q = input.find('?', q + 1)) {  // 부탁하는 말 없이 물음표로 끝난 말("… 일정 넣어?")도 묻는 말이다
+        const size_t b = q ? input.find_last_of(".!?\n", q - 1) : std::string::npos; const std::string one = input.substr(b == std::string::npos ? 0 : b + 1, q - (b == std::string::npos ? 0 : b + 1));
+        size_t verb = std::string::npos; for (const char* v : {"넣", "추가", "등록", "잡", "적", "써", "올려", "기록", "저장", "만들", "입력", "표시"}) if (const size_t f = one.rfind(v); f != std::string::npos && (verb == std::string::npos || f > verb)) verb = f;
+        if (verb != std::string::npos && !alarms::hasAny(one.substr(verb), {"줘", "줄", "주", "부탁", "달라"})) return false;
+    }
+    const std::string bare = s.when + " > ";  // 시킨 말 뒤에 남은 제목은 calendarOrder 가 뺀다. 여기서 아는 말로 치지 않는다("일정 넣어 줘 장난이야")
+    for (const std::string& t : {input, calendarOrder(s.text, input)}) if (!othersWords(a, s.text, t) && !takenBack(a, bare, t) && !endNegated(t) && orderNow(a, bare, t) && !onCondition(a, words, t)) return true;
     return false;
 }
 // #131 사용자 결정 N5: `.` 명령은 결정 모델이 고른 대상이 입력에 있어야 직접 시킴이다. 대상 없는 동작은 동작 낱말이 입력에 있어야 한다.

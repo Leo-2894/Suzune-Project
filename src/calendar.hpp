@@ -8,6 +8,7 @@
 namespace calendar {
 constexpr size_t kMaxTitleBytes = 300;
 constexpr const char* kOpened = "구글 달력에 넣는 화면을 열었어. 맞는지 보고 저장을 눌러 줘.";
+constexpr const char* kSaveYourself = "화면만 열었어. 저장은 직접 눌러야 달력에 들어가.";  // 점 없는 대화에서는 모델의 말이 나가므로 알림줄이 알린다(#175 P-13)
 
 inline std::string escaped(const std::string& s) {
     static const char* const hex = "0123456789ABCDEF"; std::string o;
@@ -35,15 +36,17 @@ struct Executor : pc::Executor {
         const long long t = now(), due = alarms::resolve(when, t);
         if (!due) return {Failure::NoTarget, "이미 지났거나 없는 날짜야.", {}};
         if (s.text.size() > kMaxTitleBytes) return {Failure::NoTarget, "일정 제목이 너무 길어.", {}};
-        pc::Target x{alarms::dueText(due, t) + "부터 한 시간 · " + s.text, address(s.text, due), "", 0, 0}; x.unsure = !agreed();
-        return {Failure::None, x.unsure ? "누르면 위에 적힌 제목과 때가 구글(calendar.google.com)로 가고, 저장은 네가 직접 눌러. 한 번 승인하면 다음부터는 묻지 않고 열어." : "", {x}};
+        pc::Target x{alarms::dueText(due, t) + "부터 한 시간 · " + s.text, address(s.text, due), "", 0, 0}; const bool first = !agreed();
+        const long long days = due / alarms::kDay - t / alarms::kDay; const bool moved = !when.plus && ((!when.month && when.weekday < 0 && days != (std::max)(0, when.ahead)) || (when.month && !when.year && days > 180));  // 말한 때가 이미 지나 다른 날로 밀렸다(#175 P-11)
+        x.unsure = first || moved || due % alarms::kDay == 0;  // 밤 12시는 어느 날인지 갈린다
+        return {Failure::None, !first && x.unsure ? "말한 때가 이미 지났거나 어느 날인지 갈려서, 위의 때가 맞는지 봐 줘." : first ? "누르면 위에 적힌 제목과 때가 구글(calendar.google.com)로 가고, 저장은 네가 직접 눌러. 한 번 승인하면 다음부터는 묻지 않고 열어." : "", {x}};
     }
     pc::Done run(pc::Action a, const pc::Target& t) override {
         if (a != pc::Action::CalendarAdd) return base->run(a, t);
         pc::Target page; page.label = t.label; page.path = t.path;
         const pc::Done d = base->run(pc::Action::OpenUrl, page); if (d.fail != pc::Failure::None) return {d.fail, "구글 달력 화면을 열지 못했어."};
         if (!agreed()) agree();
-        return pc::told(t.label, kOpened);
+        return pc::told(kSaveYourself, kOpened);
     }
 };
 }  // namespace calendar

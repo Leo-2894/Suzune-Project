@@ -180,7 +180,7 @@ inline std::string detail(const Task& t) {
         case Action::WindowList: case Action::SysMemory: return t.material;  // 앱과 프로그램의 이름
         case Action::DocRead: case Action::DocAsk: case Action::DocPair: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
-        case Action::CalendarAdd: return t.why;  // 채운 때와 제목
+        case Action::CalendarAdd: return t.target.label;  // 채운 때와 제목. 저장을 누르라는 말은 답에 있다
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
         default: return {};
     }
