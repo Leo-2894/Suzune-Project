@@ -1023,7 +1023,7 @@ inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandCon
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket) {
     auto end = [&](const std::string& said, const std::string& shown = {}, const std::string& log = {}, const std::string& json = {}) { return tell(provider, ctx, ticket, "." + body, said, shown, log, json); };
     // §3 보완(7702718701) 1·보완 2(7719823883) 1: 끝의 시키는 말이 "안·못", "~지 마·말아·말고"로 부정이면 실행하지 않는다(승인 칸 없음, 모델 호출 0). `.검색`보다 먼저 본다
-    if (pc::endNegated(body)) return end("하지 말라는 말이라서 아무것도 안 했어.");
+    if (pc::endNegated(soundsay::plain(body))) return end("하지 말라는 말이라서 아무것도 안 했어.");  // "소리 안 나게"는 하지 말라는 말이 아니다(#175)
     int waitId = 0;
     if (const waits::Ask w = waits::listAsk(body, waitId); w != waits::Ask::None) return waitList(provider, ctx, body, w, waitId, ticket);  // 모델 호출 0
     const bundles::Route route = bundles::route(body);  // 작업 환경 묶음(#142 §4-2). 만들기·지금 화면·목록·지우기는 모델 없이 가른다

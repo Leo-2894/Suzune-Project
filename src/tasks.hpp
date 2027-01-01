@@ -770,15 +770,22 @@ inline std::string closing(Action a, const std::string& words, const std::string
     const std::string ask = said == w ? w + ">\x01" : w;
     for (const char* k : {"탭", "페이지", "사이트", "팝업", "tab"}) if (said.find(k) == std::string::npos && in.find(k) != std::string::npos) return ask;
     for (const char* k : {"창", "앱", "프로그램", "윈도우", "화면", "그창", "이창", "저창", "그앱", "이앱", "저앱", "그거", "이거", "저거", "그것", "이것", "지금창", "현재창"}) if (said == k) return w;
-    static const std::regex other("(?:두고|놔두|냅두|놔둬|말고|그대로|계속)|(?:^| )(?:그 ?)?(?:뒤|밑|옆|위|앞|안|속|아래)(?:에|쪽|의)|(?:^| )(?!(?:그|이|저)(?:거|것|건)|창|앱|프로그램|그만|이만|잠깐만|조금만|이제)[^ ]+(?:만|들|을|를)(?= )");
+    static const std::regex other("(?:두고|놔두|냅두|놔둬|말고|빼고|남기|남겨|제외|그대로|계속)|(?:^| )(?:그 ?)?(?:뒤|밑|옆|위|앞|안|속|아래)(?:에|쪽|의)|(?:^| )(?!(?:그|이|저)(?:거|것|건)|창|앱|프로그램|그만|이만|잠깐만|조금만|이제)[^ ]+(?:만|들|을|를)(?= )");
     std::vector<std::string> parts; std::istringstream is(input.substr(0, 3000)); for (std::string t; is >> t;) parts.push_back(squash(t));
     for (size_t i = 0; i < parts.size(); ++i) {
         std::string s; size_t k = i; while (k < parts.size() && s.size() < said.size()) s += parts[k++];
         if (s.compare(0, said.size(), said) != 0) continue;
         const std::string rest = s.substr(said.size()), next = rest.empty() && k < parts.size() ? parts[k] : rest; bool whole = next == "다" || (!rest.empty() && std::strchr(".,!?~", rest[0]));
-        for (const char* t : {"창", "앱", "프로그램", "윈도우", "닫", "꺼", "끄", "종료", "좀", "이제", "그만", "지금", "빨리", "얼른", "바로", "켜져", "열려", "떠"}) whole = whole || next.rfind(t, 0) == 0;  // "비주얼 스튜디오 코드"의 "비주얼 스튜디오"는 다른 앱이다
+        for (const char* t : {"창", "앱", "프로그램", "윈도우", "닫", "꺼", "끄", "종료", "좀", "이제", "그만", "지금", "빨리", "얼른", "바로", "완전히", "아예", "싹", "전부", "모두", "통째로", "마저", "켜져", "열려", "떠"}) whole = whole || next.rfind(t, 0) == 0;  // "비주얼 스튜디오 코드"의 "비주얼 스튜디오"는 다른 앱이다
         if (!rest.empty()) for (const char* t : {"을", "를", "은", "는", "만", "이", "가", "도", "랑", "하고", "부터"}) whole = whole || rest.rfind(t, 0) == 0;
-        std::string between; for (; k < parts.size(); ++k) { if (parts[k].rfind("닫", 0) == 0 || parts[k].rfind("꺼", 0) == 0 || parts[k].rfind("끄", 0) == 0 || parts[k].rfind("종료", 0) == 0) break; between += parts[k] + " "; }
+        const auto starts = [](const std::string& x, std::initializer_list<const char*> ks) { return std::any_of(ks.begin(), ks.end(), [&](const char* t) { return x.rfind(t, 0) == 0; }); };
+        std::string between; bool gone = false;  // gone: "메모장이 저절로 닫혀서". 시킨 말이 아니다
+        for (; k < parts.size(); ++k) {
+            const bool self = starts(parts[k], {"닫혀", "닫혔", "닫히", "닫힌", "닫힘", "꺼져", "꺼졌", "꺼지", "꺼진"}); gone = gone || self;
+            if (!self && starts(parts[k], {"닫", "꺼", "끄", "종료"})) break;
+            between += parts[k] + " ";
+        }
+        if (gone && k == parts.size()) return ask;
         if (whole && !std::regex_search(between, other)) return said;
     }
     return ask;
@@ -1603,7 +1610,7 @@ inline bool sizing(Action a) { return a == Action::WindowMin || a == Action::Win
 // 창 크기를 부르는 여러 말을 아는 한 낱말로 바꿔 읽는다: "원래 크기로 만들어 줘" → "복원해 줘", "전체 화면으로 볼래" → "최대화 해 줘". 토가 붙은 말("원래 크기가", "전체 화면이라")과 "원래 크기 좀 봐 봐", "원래대로 놔둬", "볼래 말래"는 시킨 말이 아니라서 그대로 둔다
 inline std::string sizeWords(Action a, std::string s) {
     static const std::string end = "(?= |$|[.!?~,])", make = " ?(?:좀 ?)?(?:만들어|바꿔|맞춰|변경해|전환해)(?!졌|져)";
-    static const std::regex back("(?:원래|본래|이전|처음) ?(?:창 ?)?(?:크기|사이즈|상태|모습)(?:(?:로|으로)" + end + "|(?= ?(?:좀|빨리|얼른|지금|바로)? ?(?:$|[.!?~,]|부탁|해(?:$|[ .!?~,]|줘|주))))|(?:원래|본래|이전|처음)대로(?! ?(?:놔|둬|두|내버려))" + end), hide("안 ?보이게" + end), full("(?:전체 ?화면|최대 ?크기|최대 ?사이즈|최대|풀스크린)(?:으로|로)" + end + "|전체 ?화면" + end + "|꽉 ?차게" + end + "|(?:화면 ?)?가득" + end),
+    static const std::regex back("(?:원래|본래|이전|처음) ?(?:창 ?)?(?:크기|사이즈|상태|모습)(?:(?:로|으로)" + end + "|(?= ?(?:좀|빨리|얼른|지금|바로)? ?(?:$|[.!?~,]|부탁|해(?:$|[ .!?~,]|줘|주))))|(?:원래|본래|이전|처음)대로(?! ?(?:놔|둬|두|내버려))" + end), hide("안 ?보이게" + end + "|작업 ?표시줄(?:로|에) ?(?:좀 ?)?(?:보내|넣어|내려)(?= ?(?:줘|주|줄|놔|둬|봐|다오|$|[.!?~]))"), full("(?:(?:화면 ?)?(?:전체|끝까지|전부)(?:로|에)?|화면에 ?(?:꽉|가득)) ?(?:좀 ?)?(?:넓혀|늘려|채워)(?= ?(?:줘|주|줄|놔|둬|봐|다오|$|[.!?~]))|(?:전체 ?화면|최대 ?크기|최대 ?사이즈|최대|풀스크린)(?:으로|로)" + end + "|전체 ?화면" + end + "|꽉 ?차게" + end + "|(?:화면 ?)?가득" + end),
         made("(복원|최대화|최소화|크게|작게)" + make), look("(최대화|크게|넓게) ?(?:좀 ?)?(?:볼래|보자|볼게|가자)(?:요)?(?! ?말래)" + end), open("(최대화|크게|넓게) ?(?:좀 ?)?(?:띄워|펼쳐|보여|열어|켜|늘려)(?= |$|[.!?~,]|줘|주|라)"),
         press("(복원|최대화|최소화) ?(?:버튼|단추|아이콘)(?:을|만)? ?(?:좀 ?|한번 ?)?눌러"), keep("(내려|숨겨|치워|키워|줄여) ?두자" + end), wish("주셨으면"), soon("(복원|최대화|최소화|내려|숨겨|치워|키워|줄여|줘) (?:빨리|얼른|어서|당장|바로|지금)(?=$|[.!~])");
     s = a == Action::WindowRestore ? std::regex_replace(s, back, "복원") : a == Action::WindowMax ? std::regex_replace(s, full, "최대화") : std::regex_replace(s, hide, "최소화");
@@ -1926,7 +1933,7 @@ inline Origin originOf(Action a, const std::string& words, const std::string& ra
     Heard heard; heard.rest = input;
     if (negated(in) || endNegated(input) || dropped(a, input, w, who, &heard, known)) return Origin::Model;
     if (lightAction(a) && hasActionWord(a, in) && !refuses(heard.rest)) return Origin::User;
-    return hasActionWord(a, in) && (requestForm(a, input) || asksFirmly(a, words, input)) ? Origin::User : Origin::Model;
+    return (hasActionWord(a, in) || sizing(a) || (a == Action::WindowClose && orderIn(a, words, input).ordered)) && (requestForm(a, input) || asksFirmly(a, words, input)) ? Origin::User : Origin::Model;  // 창 크기와 닫기는 동작 표에 없는 말("숨겨", "꽉 채워", "꺼")로도 시킨다. 시킨 꼴인지는 orderIn 이 본다
 }
 
 // ---- 앱 하나의 소리(#131 결정 7734443826 §7) ----
@@ -1955,7 +1962,7 @@ inline bool verbGo(const std::string& w) {
 inline bool verbEnd(const std::string& s) { for (const char* t : {"서", "면", "니까", "해", "줘", "고", "어", "게", "요", "데", "워", "이라", "중", "니"}) if (endsWith(s, t)) return true; return false; }
 // 앱의 이름으로 보지 않는 흔한 말
 inline const std::set<std::string>& kFillWords() { static const std::set<std::string> s = {"좀", "더", "다", "그", "이", "저", "내", "줘", "봐", "지금", "빨리", "얼른", "다시", "그냥", "너무", "그리고"}; return s; }
-inline const std::set<std::string>& kPlainWords() { static const std::set<std::string> s = {"내", "컴퓨터", "pc", "피시", "피씨", "노트북", "데스크톱", "데스크탑", "랩톱", "랩탑", "전체", "시스템", "스피커", "기본", "윈도우", "이거", "이것", "조금", "잠깐", "잠시", "한번", "살짝", "약간", "아까보다", "지금보다", "전보다", "평소보다"}; return s; }
+inline const std::set<std::string>& kPlainWords() { static const std::set<std::string> s = {"내", "컴퓨터", "pc", "피시", "피씨", "노트북", "데스크톱", "데스크탑", "랩톱", "랩탑", "전체", "전부", "모두", "아무", "시스템", "스피커", "기본", "윈도우", "이거", "이것", "조금", "잠깐", "잠시", "한번", "살짝", "약간", "아까보다", "지금보다", "전보다", "평소보다"}; return s; }
 inline const std::set<std::string>& kCommonWords() { static const std::set<std::string> s = {"요즘", "오늘", "음악", "노래", "영상", "동영상", "게임", "방송", "화면", "알림", "너무", "더", "다", "아", "야", "제발", "빨리", "다시", "스즈네", "이", "그", "저", "미디어"}; return s; }
 constexpr std::array<const char*, 5> kSoundWords = {"음소거", "볼륨", "음량", "무음", "소리"};
 // v[i]에서 끝나는 한 낱말부터 세 낱말까지의 앱 이름. 긴 것부터 보고, 이름이 꼭 같을 때만이다. 끝 글자가 말끝("고·서·요·해")이나 조사("도·로")와 같은 이름도 여기서 찾는다
@@ -1997,7 +2004,7 @@ inline std::vector<SoundPart> soundParts(const std::string& input, const IsApp& 
         for (const char* k : {"음소거", "볼륨", "음량", "무음", "소리"}) if (s.find(k) != std::string::npos) return false;
         if (only) return is(s);
         if (common.count(s)) return false;
-        if (verbEnd(s) || endsOne(s, {"럽다", "납다", "겁다", "프다", "없다", "크다", "겠다"})) {  // "어지럽다 볼륨 줄여 줘"의 앞말은 이름이 아니라 푸념이다. 깔린 앱의 이름이면 그 앱이다
+        if (verbEnd(s) || endsOne(s, {"럽다", "납다", "겁다", "프다", "없다", "크다", "겠다", "거라"}) || (s.size() >= 6 && endsWith(s, "네") && lastSyllable(s.substr(0, s.size() - 3)) % 28 == 20)) {  // "어지럽다 볼륨 줄여 줘"의 앞말은 이름이 아니라 푸념이다. 깔린 앱의 이름이면 그 앱이다
             if (s.size() >= 6 && isApp(s, false)) return is(s);
             if (just || (endsWith(s, "고") && !verbGo(s))) part.odd = s;
             return false;
@@ -2012,10 +2019,11 @@ inline std::vector<SoundPart> soundParts(const std::string& input, const IsApp& 
         cur.clear(); if (!end) return;
         for (size_t i = 0; i < line.size(); ++i) {
             const std::string& x = line[i]; clauses.back().push_back(x);
-            if (i + 1 == line.size() || x.size() <= 3 || !endsWith(x, "고")) continue;
+            const bool link = endsOne(x, {"자마자", "면서", "다가", "느라", "김에"}) || (i > 0 && in(x, {"전", "전에"}) && endsWith(line[i - 1], "기")) || (i > 0 && lastSyllable(line[i - 1]) % 28 == 4 && in(x, {"다음", "다음에", "뒤", "뒤에", "후", "후에"}));  // "크롬 켠 다음에", "창 닫았다가": 뒤의 일과 따로 본다(#175)
+            if (i + 1 == line.size() || x.size() <= 3 || (!link && !endsWith(x, "고"))) continue;
             bool name = false;  // "라마고", "가나 라마고", "라마고 바사"가 앱 이름이면 거기서 나누지 않는다
             for (size_t e = i; !name && e < line.size() && e < i + 3; ++e) { bool only = false; const std::string n = spanName(line, e, cut(line[e], only), isApp); name = !n.empty() && static_cast<size_t>(std::count(n.begin(), n.end(), ' ')) >= e - i; }
-            if (!name) { clauses.emplace_back(); lead.push_back(verbGo(x) ? std::string() : x); }
+            if (!name) { clauses.emplace_back(); lead.push_back(link || verbGo(x) ? std::string() : x); }
         }
         if (!clauses.back().empty()) { clauses.emplace_back(); lead.emplace_back(); }
         line.clear();
@@ -2921,6 +2929,13 @@ inline std::string nameExt(const std::string& name) {
     static const std::regex ext("\\.((?!(?:v|ver|rev|final)[0-9]*$)[a-z][a-z0-9]{0,9}|7z|3gp)$"); const std::string low = lowerAscii(name), end = low.substr(low.size() - (std::min)(low.size(), size_t(12))); std::smatch m;
     return std::regex_search(end, m, ext) && m.length() < static_cast<std::ptrdiff_t>(name.size()) ? m[1].str() : std::string();
 }
+// 찾거나 열 파일에 모델이 붙인 확장자를 사용자가 말하지 않았으면 뗀다(#175): "여행 일정 열어 줘"의 "여행 일정.xlsx". 이름이 같은 파일이 여럿이면 찾은 것을 보이고 묻는다
+inline std::string bareFile(Action a, const std::string& words, const std::string& input) {
+    const std::string ext = a == Action::OpenFile || a == Action::FindFile ? nameExt(words) : std::string(); if (ext.empty()) return words;
+    const std::string bare = words.substr(0, words.size() - ext.size() - 1), in = squash(input);
+    static const std::regex kinds("(?:^|[^a-z])(?:txt|md|csv|pdf|docx?|xlsx?|pptx?|hwpx?|jpe?g|png|gif|webp|mp[34]|wav|zip)(?![a-z0-9])");  // 종류를 말했으면("보고서 pdf") 뗄 수 없다
+    return in.find(ext) == std::string::npos && !std::regex_search(in.substr(0, 3000), kinds) && !asksAbout(input) && originOf(a, bare, input) == Origin::User ? bare : words;  // 시킨 말이 아니면 그대로 두어 묻는다
+}
 // 확장자 없이 부른 파일 이름의 바로 앞에 모델이 빠뜨린 말이나 폴더가 있으면 그 말까지 넣은 대상을 돌려준다(#175): "별관 약도 열어 줘"의 "약도" → "별관 약도". 앞말을 모델이 뗐든 앱이 뗐든 같게 하려는 것이다
 // 부르는 말, 끝맺은 말("미안한데", "창 닫고"), 옮길 곳("음악 폴더로")은 앞말이 아니다. known: 넣은 말이 모두 leadWords 인가. many: 이름을 여러 번 말했고 앞말이 달라 어느 것인지 모른다
 // shortcut: 이름 뒤에 붙은 말("약도 사본")을 모델이 빠뜨린 것은 모른다. 그런 일이 나오면 뒤쪽도 본다
@@ -2997,6 +3012,7 @@ public:
         input = soundInput(actionOf(name), endFixed(raw));
         std::unique_lock<std::mutex> lk(mu_);
         if (!external) point(actionOf(name), words, input, dot);
+        if (!external) words = bareFile(actionOf(name), words, input);
         Task t; t.at = nowMs(); t.id = next_++; t.name = name; t.action = actionOf(name); t.words = words.substr(0, actionRow(t.action).body != Body::None ? kMaxBodyBytes : t.action == Action::RemindAdd ? kMaxAlarmWordsBytes : t.action == Action::AppDo ? kMaxAppWordsBytes : t.action == Action::OpenUrl ? kMaxUrlWordsBytes : kMaxWordsBytes);
         if (t.action == Action::RemindAdd) t.words = alarms::fixWords(t.words, input);  // 오전·오후는 입력대로(§6 시각 해석)
         if (!dot && (t.action == Action::WindowMin || t.action == Action::WindowMax || t.action == Action::WindowRestore) && squash(t.words).empty() && meant(t.action, "지금창", squash(input))) t.words = "지금 창";  // "이 창 키워 줘"에 모델이 대상을 비웠다
@@ -3193,7 +3209,7 @@ public:
     bool asked(Action a, std::string words, const std::string& raw, const std::string& earlier) {
         std::string input = raw;
         input = soundInput(a, endFixed(raw)); words = arrows(a, words);
-        std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; point(a, words, input, true); }
+        std::shared_ptr<Executor> exec; { std::lock_guard<std::mutex> lk(mu_); exec = exec_; point(a, words, input, true); } words = bareFile(a, words, input);
         std::string doubt;
         if (perApp(*exec) && (!fitApp(*exec, a, words, input, doubt).empty() || !doubt.empty())) return true;
         const auto judge = [&](const std::string& w) { return dotOrigin(a, rawBody(a, w, input), input, earlier); };

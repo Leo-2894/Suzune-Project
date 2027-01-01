@@ -315,6 +315,16 @@ static void openInside() {
     { const Seen a = told("탐색기에서 악보 폴더로 가고 음소거해 줘", "mute", "\napp.do|탐색기 > File Explorer > 악보 폴더로 가기", true); CHECK(a.did.find("open.folder") == std::string::npos, a.text()); }
 }
 
+// 말은 분명한데 묻던 것(#175 바퀴 3): 모델이 붙인 확장자, 창 크기를 부르는 여러 말
+static void plainAsks() {
+    struct Row { const char *act, *words, *in; bool now; };
+    for (const Row& x : std::vector<Row>{
+             {"open.file", "독서 기록.xlsx", "독서 기록 좀 열어 줘", true}, {"find.file", "독서 기록.xlsx", "독서 기록 파일 찾아 줘", true}, {"open.file", "독서 기록.xlsx", "독서 기록 pdf 열어 줘", false}, {"open.file", "독서 기록.xlsx", "가계부 열어 줘", false},
+             {"open.file", "독서 기록.xlsx", "독서 기록 열지 마", false}, {"open.file", "독서 기록.xlsx", "동생이 독서 기록 열어 봤대", false}, {"find.file", "독서 기록.xlsx", "독서 기록은 어떻게 찾아?", false}, {"find.file", "독서 기록.xlsx", "독서 기록 어제 겨우 찾았어", false},
+             {"window.min", "메모장", "메모장 숨겨 줘", true}, {"window.min", "메모장", "메모장 작업 표시줄로 보내 줘", true}, {"window.max", "메모장", "메모장 화면 끝까지 늘려 줘", true}, {"window.max", "메모장", "메모장 꽉 채워 줘", true}, {"window.restore", "메모장", "메모장 최대화한 거 풀어 줘", true},
+             {"window.min", "메모장", "메모장을 작업 표시줄로 보내 봤어", false}, {"window.min", "메모장", "메모장 숨기지 마", false}, {"window.max", "메모장", "동생이 메모장 화면 끝까지 늘려 놨어", false}, {"window.max", "메모장", "메모장 꽉 채우면 보기 편해", false}})
+        for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose(x.act, x.words, x.in, false, false, dot); CHECK(e->runs == (x.now ? 1 : 0) && t.status == (x.now ? pc::Status::Succeeded : pc::Status::Pending), std::string(x.in) + (dot ? " [.] " : " ") + t.words + " -> " + t.why); }
+}
 // 창 닫기의 대상을 모델이 "말한 이름 > 원래 이름"으로 적어도 말한 이름으로 본다(#175). 묻는 기준은 이름만 적은 것과 같다
 static void closeNamed() {
     struct Close { const char *said, *real, *in; bool now; };
@@ -331,7 +341,7 @@ static void closeNamed() {
     for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"크롬 > Chrome", "크롬 탭 닫아 줘"}, {"크롬 > Chrome", "크롬에서 깃허브 탭만 닫아 줘"}, {"크롬 > Chrome", "크롬 이 페이지 닫아 줘"}, {"창 > Notepad", "그 창 닫아 줘"}, {"그 창 > Notepad", "그 창 닫아 줘"}, {"노트 > Notepad", "노트북 창 닫아 줘"}, {"크롬 > Chrome", "크롬 다운로드 창 닫아 줘"}, {"하루 노트 > Haru Note", "하루 노트 플러스 닫아 줘"}, {"메모 > Notepad", "메모장 창 닫아 줘"}})
         for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", words, in, false, false, dot).status == pc::Status::Pending && !e->runs, std::string(in) + (dot ? " [.]" : "")); }
     // 이름만 적은 대상도 같다(#175 바퀴 3): 앱을 말했어도 닫으라는 것이 그 창 전체가 아니면 묻는다
-    for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"크롬", "크롬 탭 닫아 줘"}, {"크롬", "크롬 두 번째 페이지 닫아 줘"}, {"메모장", "메모장 밑에 있는 창 닫아 줘"}, {"메모장", "메모장에서 일기만 닫아 줘"}, {"메모장", "메모장은 놔두고 그 창 닫아 줘"}, {"메모장", "메모장은 말고 그 옆에 있는 거 닫아 줘"}, {"메모장 > Notepad", "메모장은 놔두고 그 창 닫아 줘"}, {"그림판", "그림판 켤 때 뜬 그거 닫아 줘"}, {"그림판", "그림판은 풍경 그림만 닫아 줘"}})
+    for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"크롬", "크롬 탭 닫아 줘"}, {"크롬", "크롬 두 번째 페이지 닫아 줘"}, {"메모장", "메모장 밑에 있는 창 닫아 줘"}, {"메모장", "메모장에서 일기만 닫아 줘"}, {"메모장", "메모장은 놔두고 그 창 닫아 줘"}, {"메모장", "메모장은 말고 그 옆에 있는 거 닫아 줘"}, {"메모장 > Notepad", "메모장은 놔두고 그 창 닫아 줘"}, {"그림판", "그림판 켤 때 뜬 그거 닫아 줘"}, {"그림판", "그림판은 풍경 그림만 닫아 줘"}, {"그림판", "그림판이 저절로 닫혀서 속상해"}})
         for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", words, in, false, false, dot).status == pc::Status::Pending && !e->runs, std::string(in) + (dot ? " [.]" : "")); }
     for (const auto& [words, in] : std::vector<std::pair<const char*, const char*>>{{"메모장", "메모장 창 좀 닫아 줘"}, {"메모장", "메모장은 이제 닫아 줘"}, {"메모장", "메모장부터 닫아 줘"}, {"비주얼 스튜디오", "비주얼 스튜디오 닫아 줘"}, {"메모장", "계산기는 놔두고 메모장 닫아 줘"}})
         for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); CHECK(b.propose("window.close", words, in, false, false, dot).status == pc::Status::Succeeded && e->runs == 1, std::string(in) + (dot ? " [.]" : "")); }
@@ -341,7 +351,7 @@ static void closeNamed() {
 }
 
 int main() {
-    openInside(); closeNamed(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    openInside(); closeNamed(); plainAsks(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }

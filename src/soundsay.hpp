@@ -15,6 +15,7 @@ inline const std::string kEnd = "(?: ?(?:$|[.!?~,])| ?(?:줘|줘요|주세요|�
 inline std::string plain(const std::string& raw) {
     if (raw.size() > kMax) return raw;
     static const std::regex quiet("(?:소리|볼륨|음량)(?:가|이|는|은|도|만)? ?(?:(?:하나도|아예|전혀) )?(?:안 ?(?:나|나오|들리)|(?:나|나오|들리)지 ?(?:않|못하))(?:게|도록)(?= ?(?:좀 ?)?(?:(?:해|만들어)" + kEnd + "|부탁|$|[.!?~]))"),
+        mute("뮤트(?= ?(?:좀 ?)?(?:해|시켜|풀|켜|$|[.!?~]))"), hush("(아무것도|만) ?(?:(?:하나도|아예|전혀) )?(?:안 ?들리|들리지 ?않)(?:게|도록)(?= ?(?:좀 ?)?(?:(?:해|만들어)" + kEnd + "|부탁|$|[.!?~]))"),  // "크롬만 안 들리게 해 줘". "옆방에 안 들리게"는 줄이라는 말일 수도 있어 그대로 둔다
         rest("일시 (?:정지|중지|멈춤)"),
         stand("((?:노래|음악|영상|동영상|곡|방송|(?:(?:틀어|켜) ?(?:둔|논|놓은|놨던|뒀던)|듣던|보던|나오는|재생 ?중인) ?(?:거|것|건|노래|음악|영상|동영상|곡|방송))(?:을|를|은|는|도|만)?(?: (?:좀|잠깐|잠깐만|잠시|잠시만|일단|지금|빨리|얼른|당장|다))*) ?세워(?=" + kEnd + ")");
     static const std::string soon = "(?:(?:좀|조금|조금만|살짝|약간|더|빨리|얼른|바로|지금|다시) )*";
@@ -23,7 +24,7 @@ inline std::string plain(const std::string& raw) {
         // "다음 거 틀어 줘", "다음으로 넘어가 줘" → "다음 곡 …", "이 노래 말고 다음 걸로" → "… 다음 곡 틀어 줘"
         next("(다음|이전|앞에|앞) ?(?:(?:거|것|걸|꺼)(?:으로|로|을|를)?|으로) ?(?=" + soon + "(?:틀어|재생해|넘겨|넘어가|들려)" + kEnd + ")"),
         skip("((?:이|저|지금|나오는) ?(?:거|곡|노래|음악)(?:은|을|를)? ?(?:그만 ?듣고|넘기고|건너뛰고|말고)) (다음|이전) ?(?:거|것|걸|꺼|곡|노래)(?:으로|로)?(?= ?(?:$|[.!~]))");
-    std::string t = std::regex_replace(std::regex_replace(std::regex_replace(raw, quiet, "음소거"), rest, "일시정지"), stand, "$1 멈춰");
+    std::string t = std::regex_replace(std::regex_replace(std::regex_replace(std::regex_replace(std::regex_replace(raw, mute, "음소거"), quiet, "음소거"), hush, "$1 음소거"), rest, "일시정지"), stand, "$1 멈춰");
     t = std::regex_replace(std::regex_replace(std::regex_replace(t, loud, "시끄러워 소리 "), next, "$1 곡 "), skip, "$1 $2 곡 틀어 줘");
     for (const std::string front : {"앞에 곡", "앞 곡"}) if (const size_t at = t.find(front); at != std::string::npos && raw.find(front) == std::string::npos) t.replace(at, front.size(), "이전 곡");
     return t;
