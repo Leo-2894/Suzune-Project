@@ -205,7 +205,7 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
     if (filler.count(item)) item.clear();
     item = unconditioned(item); a.story = tells(item) || (onlyTask(item) && unsureGoods(item));
     item = places::cutEnds(item, {" 좀", ",", " 거", " 걸", " 것"});
-    static const std::regex thing("(?:꽂|걸|깎|닦|받|떨|잡|먹|볶|붙|닫|맞|쟁|챙|렁|괭|멩|팽|팡|둥|숭|송|냉|종|어린|고양|호랑|거북|다육|방망|분갈|(?:람|칸)막|(?:란|김|루)말|뽁뽁|돌돌|찍찍|멍멍|삑삑)이$");  // "이"까지가 이름인 물건("우산꽂이"). "가방이", "책장이", "양말이"의 "이"는 토씨다
+    static const std::regex thing("(?:꽂|걸|깎|닦|받|떨|잡|먹|볶|붙|닫|맞|쟁|올챙|렁|괭|멩|팽|팡|둥|숭|송|냉|(?:^|[^0-9])종|어린|고양|호랑|거북|다육|방망|분갈|(?:람|칸)막|(?:란|김|루)말|뽁뽁|돌돌|찍찍|멍멍|삑삑)이$");  // "이"까지가 이름인 물건("우산꽂이"). "가방이", "책장이", "양말이"의 "이"는 토씨다
     for (const char* j : {"의", "는", "를", "은", "을", "이", "가"}) if (places::ends(item, j) && !places::ends(item, "다가") && !(std::string(j) == "이" && std::regex_search(item.substr(item.size() > 15 ? item.size() - 15 : 0), thing)) && item.size() > 6 && !(std::string(j) == "의" && (places::ends(item, "상의") || places::ends(item, "하의") || places::ends(item, "내의") || places::ends(item, "우의")))) {  // "K380은", "화장지를". 받침이 맞지 않으면 이름의 일부로 둔다("노을")
         const std::string stem = item.substr(0, item.size() - 3), k = j; const bool closed = say::finalSound(stem) != 0;
         if (k == "의" || closed == (k == "은" || k == "을" || k == "이")) { if (k != "이" && k != "가") item = dot::trim(stem); else if (std::regex_match(s, where)) item = dot::trim(stem); }
