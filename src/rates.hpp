@@ -29,10 +29,10 @@ inline std::string asks(const std::string& input) {
     const auto has = [&](const std::regex& r) { return std::regex_search(s, r); };
     static const std::string digits("(?:[0-9][0-9,.]*|일|이|삼|사|오|육|칠|팔|구|십|백|천|만|억)+");
     static const std::regex other("계산기|열어|띄워|띄우|화면|사이트|브라우저|켜|파일|문서|메모|저장|적어|써줘|알림|검색|번역|영어로|일본어로|중국어로|뭐라고|뭐라|분뒤|시간뒤|분있다가"),
-        then("작년|재작년|어제|그저께|지난|예전|옛날|그때|당시|내년|(?:다음달|다음주)[^.?!]*까$|전망|오를|내릴|떨어질|올랐|내렸|떨어졌|변동|추이|그래프|[0-9]년|왜|무슨뜻|뜻이|뭐야|뭔데|뭐지|관계|영향|의미|이유|원리"),
+        then("작년|재작년|어제|그저께|지난|예전|옛날|그때|당시|내년|(?:다음달|다음주)[^.?!]*까$|전망|오를|내릴|떨어질|[0-9]년|왜|무슨뜻|뜻이|뭐야|뭔데|뭐지|관계|영향|의미|이유|원리"),
         given("\x01(?:[^.!?]{0,24})" + digits + "(?:원|krw)(?:이라|이래|이면|이었|였|적용|일때|인데|에|잡|치|쳐|기준|부르|부른|받|씩|으로치|으로잡|으로계산|으로하|으로해|되|친|래)|\x01당(?:[^.!?]{0,8})[0-9]|\x01(?:을|를|이|가|은|는)?" + digits + "에(?:준|판|파|사|산|바꿔)"), cross("\x01(?:=|은|는|에|이|가)+" + digits + "\x01(?:라|이라|이면|면|로치|로잡|일때|인데)"),
         ask("얼마|얼만|몇|환산|바꾸면|바꿔|환전하면|어때|어떻게|어케|어느정도|알려|궁금|가르쳐|계산"), number("(?:[0-9]|(?:십|백|천|만|억)(?:일|이|삼|사|오|육|칠|팔|구)?)$"), one("(?:한|두|일)$"), road("(?:경|자|이|사|여|공|소|주)$"), ends("^(?:$|[?.,!~=]|은|는|이|을|를|으로|로|면|에|얼마|얼만|몇원|몇달러|원|환율|시세|짜리|정도|어치|하고|우리|한국|한화|대략|대충|지금|오늘|현재|환전|바꾸|좀)"), after("^(?:[0-9]|백|천|(?:일|이|삼|사|오|육|칠|팔|구)(?:십|백|천|만))"), rate("환율|시세|기준율|레이트"), buy("살수|받을수|사려면|바꾸면|환전"), bare("(?:환율|시세|가치|값)(?:좀|요|은|는)?$|(?:원|원화|한화|한국돈|우리돈|우리나라돈|krw)(?:으로|로)(?:는|좀|요|해줘|해주세요|해줄래|부탁해|부탁해요)*[.~!]*$|krw$|(?:to|→|=)(?:원|krw|한화|원화)"), within("나누|나눠|팁|할인|세일|퍼센트|프로|%|더하|빼|합치|합하|합해|곱하|배로|거스름|남아|남지|남은|남을|명이|명이서|씩"), now("오늘|지금|현재|요즘|요새|시세|환율"),
-        won("원화|한국돈|우리돈|우리나라돈|한화|krw|몇원|원으로|(?:[0-9]|백|천|만|억)원"), buck("([0-9]|백|천|만|십)불");
+        moved("올랐|내렸|떨어졌|변동|추이|그래프"), won("원화|한국돈|우리돈|우리나라돈|한화|krw|몇원|원으로|(?:[0-9]|백|천|만|억)원"), buck("([0-9]|백|천|만|십)불");
     if (has(other) || has(then) || pc::pastTalk(input)) return {};
     const bool asked = has(ask) || has(bare) || input.find('?') != std::string::npos;
     static const std::vector<std::pair<std::regex, const char*>> money = [] {
@@ -59,6 +59,7 @@ inline std::string asks(const std::string& input) {
         if (std::find(names.begin(), names.end(), m.second) == names.end()) names.push_back(m.second);
     }
     if (std::regex_search(left, buck)) { amount = true; if (std::none_of(names.begin(), names.end(), [](const std::string& n) { return pc::endsWith(n, "달러"); })) names.push_back("미국 달러"); left = std::regex_replace(left, buck, "$1\x01"); }  // "30불"
+    if (!amount && has(moved)) return {};  // 얼마나 바뀌었는지는 지금 값만으로 답할 수 없다
     if (names.empty() && s.find("환율") != std::string::npos) return std::regex_search(s, std::regex("얼마|얼만|오늘|지금|현재|알려|어때|궁금")) ? "미국 달러 일본 엔 유로 원 환율" : "";
     if (names.empty() || std::regex_search(s, std::regex(kCoins))) return asked ? goods(text, s) : std::string();
     static const std::regex weight("킬로|kg|그램|온스|톤|무게|체중|근|볼링|덤벨|아령");
