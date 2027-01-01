@@ -2124,13 +2124,13 @@ inline bool orderNow(Action a, const std::string& words, const std::string& inpu
 }
 // 점을 찍은 잠그기: 무엇을 잠그라는지가 화면이나 PC이거나 아무것도 말하지 않았을 때만이다. 다른 것("문 잠가 줘")이나 푸는 말("잠금 풀어 줘")이면 묻는다(#175 P-4a). 시킨 꼴인지는 orderNow 가 본다
 inline bool locks(const std::string& input) {
-    static const std::regex screen("^(?:이|그|내|제)?(?:화면|스크린|모니터|컴퓨터|컴|피씨|피시|pc|노트북|랩탑|데스크톱|데스크탑|본체|윈도우|윈도|windows)(?:을|를|은|는|도|만|에|부터)?$|^(?:이|그|내|제)$"), set("^(?:걸|해|하|상태|화면|모드|처리|설정|넘|바꿔|전환|돌려|줘|주|줄|좀|부탁)");
+    static const std::regex screen("^(?:이|그|내|제)?(?:화면|스크린|모니터|컴퓨터|컴|피씨|피시|pc|노트북|랩탑|데스크톱|데스크탑|본체|윈도우|윈도|windows)(?:을|를|은|는|도|만|에|부터)?$|^(?:이|그|내|제)$"), set("^잠금(?:을|도|만|은)?(?: (?:좀|얼른|빨리|바로|지금))*(?:$| ?(?:(?:처리|설정) ?)?(?:걸|해(?!제|지)|하|줘|주|줄|부탁)| ?(?:상태|화면|모드)?(?:으)?로 )");  // 모르는 말이 이으면("잠금 해제", "잠금 화면 사진") 잠그라는 말이 아니다
     const std::vector<std::string> all = sentences(input.substr(0, 3000));
     for (size_t n = all.size(); n-- > 0;) {
         const Words raw = wordsOf(all[n]), w = wordsOf(spaced(all[n])); size_t at = w.size();
         for (size_t i = 0; i < w.size(); ++i) for (const char* k : stemsOf(Action::PcLock)) if (w[i].rfind(k, 0) == 0) at = i;
         if (at == w.size()) continue;
-        if (w[at].rfind("잠금", 0) == 0 && at + 1 < w.size() && !std::regex_search(w[at + 1].substr(0, 60), set)) return false;
+        if (w[at].rfind("잠금", 0) == 0) { std::string rest; for (size_t i = at; i < w.size(); ++i) rest += (i > at ? " " : "") + w[i]; if (!std::regex_search(rest.substr(0, 200), set)) return false; }
         bool named = false;  // 화면이나 PC를 말했는가. 말하지 않았으면 "금고", "가게"를 까닭의 끝으로 읽지 않는다
         for (size_t i = at; i-- > 0;) {
             if (std::regex_match(w[i].substr(0, 60), screen)) { named = true; continue; }

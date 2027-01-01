@@ -341,7 +341,7 @@ static void orderedNow() {
     for (const Row& x : std::vector<Row>{
              {"window.close", "그림판", "그림판 닫아 줘 뻥이야"}, {"window.close", "그림판", "그림판 닫아 줘. 헛말 나왔다"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx 문서에 복사해 줘 는 연습이고"}, {"file.move", "명단.xlsx > 문서", "명단.xlsx 문서로 옮겨 줘 라고 쓰는 거 맞지"}, {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx를 회원.xlsx로 바꿔 줘 엄마한테 한 말"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들어 줘 헤헤 떠봤어"}, {"pc.lock", "", "화면 잠가 줘 시늉만"},
              {"window.close", "그림판", "언니가 그림판 닫아 줘 그러더라"}, {"window.close", "그림판", "그림판 닫아 줘 하던데"}, {"window.close", "그림판", "그림판 닫아 줘. 언니가 한 말이야"}, {"window.close", "그림판", "언니가 쪽지에 이렇게 적어 놨어. 그림판 닫아 줘"}, {"window.close", "그림판", "언니 쪽지: 그림판 닫아 줘"}, {"window.close", "그림판", "언니가 보낸 \"그림판 닫아 줘\""}, {"file.move", "명단.xlsx > 문서", "총무가 막내한테 그랬어 명단.xlsx 문서로 옮겨 줘"},
-             {"pc.lock", "", "베란다 창문 잠가 줘"}, {"pc.lock", "", "명단.xlsx 파일 잠가 줘"}, {"pc.lock", "", "금고 잠가"}, {"pc.lock", "", "옆자리 노트북 잠가 줘"}, {"pc.lock", "", "화면 잠금 풀어 줘"}, {"pc.lock", "", "차 문 열렸네, 얼른 잠가 줘"},
+             {"pc.lock", "", "베란다 창문 잠가 줘"}, {"pc.lock", "", "명단.xlsx 파일 잠가 줘"}, {"pc.lock", "", "금고 잠가"}, {"pc.lock", "", "옆자리 노트북 잠가 줘"}, {"pc.lock", "", "화면 잠금 풀어 줘"}, {"pc.lock", "", "화면 잠금 해제해 줘"}, {"pc.lock", "", "피씨 잠금해제 해 줘"}, {"pc.lock", "", "노트북 잠금 해지해 줘"}, {"pc.lock", "", "잠금 화면 그림 바꿔 줘"}, {"pc.lock", "", "차 문 열렸네, 얼른 잠가 줘"},
              {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만드는 방법 알려 줘"}, {"file.mkdir", "영수증", "영수증 폴더 만들 때 붙일 이름 추천해 줘"}, {"file.new", "일지.txt", "일지 텍스트 파일 만드는 법 가르쳐 줘"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
     // 이름을 따옴표로 적어도 시킨 말이다(#175 P-7)
