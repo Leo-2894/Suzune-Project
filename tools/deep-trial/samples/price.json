@@ -1,0 +1,154 @@
+{
+ "persona": "인격표시. 너는 하루다. 짧고 다정한 반말을 쓴다.",
+ "character": "하루",
+ "memory": [
+  "기억표시: 사용자는 차를 좋아한다"
+ ],
+ "pcState": "상태표시: CPU 12%",
+ "today": "2031-02-03",
+ "connection": "chatgpt",
+ "mode": "꺼짐",
+ "before": [
+  {
+   "user": "평소말표시 오늘 좀 피곤해",
+   "answer": "평소답표시 푹 쉬어."
+  }
+ ],
+ "steps": {
+  "품목 정하기": [
+   {
+    "match": "고른 것",
+    "text": "품목: 가나 전기포트 | 가나 | KT-10 | 1.7L | -",
+    "sources": [
+     "https://maker.example/list"
+    ]
+   },
+   {
+    "text": "품목: 가나 전기포트 | 가나 | KT-10 | 1.7L | -\n품목: 가나 전기포트 | 가나 | KT-10 | 1L | -",
+    "sources": [
+     "https://maker.example/list"
+    ]
+   }
+  ],
+  "값 찾기": [
+   {
+    "match": "값을 비교해 주는 곳",
+    "text": "값: 가게하나 | 가나 전기포트 KT-10 1.7L | 31,000 | 0 | 새것 | 국내 | 맞음 | https://prod.compare.example/p/1\n값: 가게둘 | 가나 전기포트 KT-10 1.7L | 30,500 | 3,000 | 새것 | 국내 | 맞음 | https://prod.compare.example/p/1",
+    "sources": [
+     "https://prod.compare.example/p/1"
+    ]
+   },
+   {
+    "match": "큰 쇼핑몰",
+    "text": "값: 가게셋 | 가나 전기포트 KT-10 1.7L | 29,000 | 모름 | 새것 | 국내 | 맞음 | https://mall.example/i/2\n값: 지어낸가게 | 가나 전기포트 KT-10 1.7L | 1,000 | 0 | 새것 | 국내 | 맞음 | https://made.example/x",
+    "sources": [
+     "https://mall.example/i/2"
+    ]
+   },
+   {
+    "match": "공식",
+    "text": "값: 공식가게 | 가나 전기포트 KT-10 1.7L | 35,000 | 0 | 새것 | 국내 | 맞음 | https://maker.example/k/3\n값: 부속가게 | 가나 전기포트 KT-10 케이스 | 5,000 | 0 | 새것 | 국내 | 맞음 | https://maker.example/k/9",
+    "sources": [
+     "https://maker.example/k/3",
+     "https://maker.example/k/9"
+    ]
+   }
+  ],
+  "다시 보기": [
+   {
+    "match": "https://prod.compare.example/p/1",
+    "text": "값: 가게하나 | 가나 전기포트 KT-10 1.7L | 32,000 | 0 | 새것 | 국내 | 맞음 | https://prod.compare.example/p/1",
+    "opened": [
+     "https://prod.compare.example/p/1"
+    ]
+   },
+   {
+    "match": "https://mall.example/i/2",
+    "text": "못 봄",
+    "opened": [
+     "https://mall.example/i/2"
+    ]
+   },
+   {
+    "match": "https://maker.example/k/3",
+    "text": "값: 공식가게 | 가나 전기포트 KT-10 1.7L | 35,000 | 0 | 새것 | 국내 | 맞음 | https://maker.example/k/3",
+    "opened": [
+     "https://maker.example/k/3"
+    ]
+   }
+  ],
+  "최저가 답하기": {
+   "text": "결론: 차 마실 때 쓸 거야?"
+  },
+  "평소 대화": {
+   "text": "응, 괜찮아."
+  },
+  "고르기": {
+   "pick": [
+    "없는꼴",
+    "1\\.7L"
+   ],
+   "afterMs": 50
+  }
+ },
+ "inputs": [
+  "가나 전기포트 최저가 찾아 줘",
+  "[단추] 다나와",
+  "[단추] https://made.example/x",
+  {
+   "input": "가나 전기포트 어디가 제일 싸?",
+   "steps": {
+    "고르기": {
+     "pick": [
+      "없는꼴"
+     ],
+     "type": "KT-10 1.7리터 유리"
+    }
+   }
+  },
+  {
+   "input": "가나 전기포트 최저가 찾아 줘",
+   "steps": {
+    "고르기": {
+     "cancel": true
+    }
+   }
+  },
+  {
+   "input": "가나 전기포트 최저가 찾아 줘",
+   "steps": {
+    "고르기": {
+     "leave": true
+    }
+   }
+  },
+  "오늘 어때?",
+  {
+   "input": "가나 전기포트 최저가 찾아 줘",
+   "stop": {
+    "at": "고르기"
+   }
+  },
+  {
+   "input": "가나 전기포트 최저가 찾아 줘",
+   "steps": {
+    "다시 보기": {
+     "text": "못 봄",
+     "delayMs": 1500
+    }
+   },
+   "stop": {
+    "at": "다시 보기",
+    "afterMs": 100
+   }
+  },
+  {
+   "input": "네이버 쇼핑에서 전기포트 싼 순으로 보여 줘",
+   "steps": {
+    "평소 대화": {
+     "text": "열어 줄게.\n[task:open.search] 네이버 쇼핑 > 전기포트"
+    }
+   }
+  }
+ ]
+}

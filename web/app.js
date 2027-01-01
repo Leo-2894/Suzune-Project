@@ -47,6 +47,19 @@ function sourceBlock(j) {
   if (!urls.length && !queries.length && !j.small) return null;
   return { queries: queries.length ? "검색어: " + queries.join(" · ") : "", urls, ...(j.small ? { small: j.small } : {}) };  // small: 딥 서치의 호출 수(#177)
 }
+// 최저가 찾기의 표와 단추(Issue #177 §4). 앱이 정한 값과 차례를 그대로 그리고 여기서 고르거나 세우지 않는다. 표가 없는 답이면 null.
+const BOARD_HEAD = ["판매처", "물건값", "배송비", "합계", "상태", "본 시각", "확인", "링크"];
+function boardBlock(j) {
+  const b = j && j.board, link = (u) => typeof u === "string" && /^https?:\/\/\S+$/.test(u);
+  if (!b || !Array.isArray(b.sections)) return null;
+  const rows = (v) => (v || []).filter((r) => link(r.url)).map((r) => ({ name: r.name, url: r.url, cells: [r.seller, r.price, r.ship, r.total, r.state, r.seen, r.check] }));
+  const parts = [];
+  for (const s of b.sections) for (const [title, list, first] of [[s.title, s.rows, s.first], ["더 싸게 나온 곳이 있는데 확인은 못 했어", s.cheaper], ["너무 싸서 의심됨", s.weird], ["같은 모델인지 모름", s.unsure]]) {
+    const r = rows(list); if (r.length) parts.push({ title, first: !!first, rows: r });
+  }
+  const buttons = (b.buttons || []).filter((x) => x.name && link(x.url));
+  return parts.length || buttons.length ? { item: b.item || "", parts, note: b.note || "", buttons } : null;
+}
 // 먼저 말 걸기·알림(Issue #126 범위 3)의 poll 응답 한 건을 화면 줄로 바꾼다. 때가 된 알림과 말 걸기 답만 그린다.
 function proactiveLines(j, who) {
   if (!j || !j.ok) return [];
@@ -169,7 +182,7 @@ function sourceList(doc, b) {
   l.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
   return l;
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, mouthTimes, blinker, chatLines, lateLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { voicePlayer, mouthTimes, blinker, chatLines, lateLines, readLive, foldText, sourceBlock, sourceList, boardBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -269,7 +282,44 @@ typeof document !== "undefined" && (() => {
   }
 
   // 출처 목록(Issue #121 ④). 주소를 누르면 서버가 기본 브라우저로 연다(이 창은 앱 밖으로 이동하지 않는다). 서버는 검색 결과로 받은 주소만 연다.
+  async function openLink(u) {
+    let r; try { r = await post("/api/open", u); } catch (_) { r = { ok: false, error: "서버에 연결하지 못했어." }; }
+    if (!r.ok) showError(r.error || "주소를 열지 못했어.");
+  }
+  function linkTo(u, text) {
+    const a = document.createElement("a"); a.href = u; a.textContent = text; a.title = "기본 브라우저로 열기";
+    a.addEventListener("click", (e) => { e.preventDefault(); openLink(u); });
+    return a;
+  }
+  // 최저가 찾기의 표(Issue #177 §4). 링크와 단추는 누를 때만 연다
+  function addBoard(j) {
+    const b = boardBlock(j); if (!b) return;
+    const make = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+    const follow = atBottom(), d = make("div", "", "entry result board"), head = make("div", "", "entry-head");
+    head.appendChild(make("span", "찾은 값: " + b.item, "speaker")); d.appendChild(head);
+    for (const p of b.parts) {
+      const wrap = make("div", "", "board-scroll"), t = make("table"), h = make("tr"); wrap.tabIndex = 0; wrap.setAttribute("role", "region"); wrap.setAttribute("aria-label", p.title);
+      t.appendChild(make("caption", p.title));
+      for (const c of BOARD_HEAD) { const th = make("th", c); th.scope = "col"; h.appendChild(th); }
+      t.appendChild(h);
+      p.rows.forEach((r, i) => {
+        const tr = make("tr", "", p.first && i === 0 ? "first" : "");
+        r.cells.forEach((c, n) => { const td = make("td", (p.first && i === 0 && n === 0 ? "1위 " : "") + c); if (n === 0) td.appendChild(make("small", r.name)); tr.appendChild(td); });
+        const td = make("td"), a = linkTo(r.url, "열기"); a.setAttribute("aria-label", r.cells[0] + " 열기"); td.appendChild(a); tr.appendChild(td); t.appendChild(tr);
+      });
+      wrap.appendChild(t); d.appendChild(wrap);
+    }
+    if (b.note) d.appendChild(make("p", b.note, "board-note"));
+    if (b.buttons.length) {
+      const row = make("div", "", "board-buttons");
+      for (const x of b.buttons) { const e = make("button", x.name); e.type = "button"; e.title = "기본 브라우저로 열기"; e.addEventListener("click", () => openLink(x.url)); row.appendChild(e); }
+      d.appendChild(row);
+    }
+    log.appendChild(d);
+    if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
+  }
   function addSources(j) {
+    addBoard(j);
     const b = sourceBlock(j);
     if (!b) return;
     const follow = atBottom();
@@ -281,14 +331,7 @@ typeof document !== "undefined" && (() => {
     if (b.urls.length) {
       const ul = sourceList(document, b);
       for (const u of b.urls) {
-        const li = document.createElement("li"), a = document.createElement("a");
-        a.href = u; a.textContent = u; a.title = "기본 브라우저로 열기";
-        a.addEventListener("click", async (e) => {
-          e.preventDefault();
-          let r; try { r = await post("/api/open", u); } catch (_) { r = { ok: false, error: "서버에 연결하지 못했어." }; }
-          if (!r.ok) showError(r.error || "주소를 열지 못했어.");
-        });
-        li.appendChild(a); ul.appendChild(li);
+        const li = document.createElement("li"); li.appendChild(linkTo(u, u)); ul.appendChild(li);
       }
       d.appendChild(ul);
     }

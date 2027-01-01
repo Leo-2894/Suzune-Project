@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer, mouthTimes, blinker } = require("../../web/app.js");
+const { chatLines, readLive, foldText, sourceBlock, sourceList, boardBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer, mouthTimes, blinker } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -29,6 +29,13 @@ test("웹 검색 답 아래에 검색어와 http(s) 출처만 보인다(Issue #1
   assert.deepStrictEqual(sourceBlock({ ok: true, reply: "맑아", sources: ["https://a.example/x", "javascript:alert(1)", "file:///C:/x", "http://b.example"], queries: ["서울 날씨", ""] }),
     { queries: "검색어: 서울 날씨", urls: ["https://a.example/x", "http://b.example"] });
   assert.strictEqual(sourceBlock({ ok: true, reply: "응" }), null);  // 검색이 아닌 답에는 없다
+  {  // 최저가 찾기의 표(#177 §4): 앱이 준 차례 그대로, 링크가 http(s)가 아닌 줄과 단추는 뺀다
+    const row = (seller, url) => ({ seller, name: "가나 K55", price: "30,000원", ship: "무료", total: "30,000원", state: "새것", seen: "02-03 10:00", check: "확인함", url });
+    const b = boardBlock({ board: { item: "가나 K55", note: "쿠폰은 몰라.", sections: [{ title: "국내 새것", first: true, rows: [row("나", "https://b.example"), row("가", "https://a.example"), row("다", "javascript:alert(1)")], cheaper: [row("라", "https://c.example")], weird: [], unsure: [] }], buttons: [{ name: "보러 가기", url: "https://b.example" }, { name: "나쁨", url: "file:///C:/x" }] } });
+    assert.deepStrictEqual(b.parts.map((p) => [p.title, p.first, p.rows.map((r) => r.cells[0])]), [["국내 새것", true, ["나", "가"]], ["더 싸게 나온 곳이 있는데 확인은 못 했어", false, ["라"]]]);
+    assert.deepStrictEqual(b.parts[0].rows[0].cells, ["나", "30,000원", "무료", "30,000원", "새것", "02-03 10:00", "확인함"]); assert.deepStrictEqual(b.buttons.map((x) => x.name), ["보러 가기"]);
+    assert.strictEqual(boardBlock({ ok: true, reply: "응" }), null);
+  }
   assert.deepStrictEqual(sourceBlock({ ok: false, error: "실패", queries: ["q"] }), { queries: "검색어: q", urls: [] });
   assert.deepStrictEqual(sourceBlock({ ok: true, reply: "답", small: "이번에 7번 불렀어" }), { queries: "", urls: [], small: "이번에 7번 불렀어" });  // 딥 서치의 호출 수(#177)
 });
@@ -494,4 +501,19 @@ test("최소화하거나 패널을 닫으면 그리지 않고, 되돌리면 지�
   }
   const p = make({ still: true }); await rest(40); p.send("안녕"); await rest(1400); assert.deepStrictEqual([...new Set(p.faces())], ["face-shy"]); assert.ok(!p.drawn.some((d) => d[0] === "fillRect"));  // 입 그림이 있으면 막대도 없다
   p.media.matches = false; p.media.on.forEach((f) => f()); p.send("안녕"); await rest(900); assert.ok(p.faces().includes("mouth"));
+});
+
+test("최저가 표가 나오는 답에서도 얼굴과 입이 표 없는 답과 똑같이 움직이고, 눈을 깜빡인다(#161, #177)", async () => {
+  const row = { seller: "가", name: "가나 K55", price: "30,000원", ship: "무료", total: "30,000원", state: "새것", seen: "02-03 10:00", check: "확인함", url: "https://a.example" };
+  const board = { item: "가나 K55", note: "", sections: [{ title: "국내 새것", first: true, rows: [row] }], buttons: [{ name: "보러 가기", url: "https://a.example" }] };
+  const run = async (more) => {
+    const p = avatarPage({ parts: partsOf(...ALL), reply: () => ({ emotion: "pleased", dub: 1, ...more }), sound: tone([0.2, 0.5], [0.2, 0], [0.2, 0.5]) }); await rest(40);
+    const seen = [], watch = setInterval(() => { const v = (p.part("avatar-fx").dataset.parts || "") + "|" + p.cues(); if (seen.at(-1) !== v) seen.push(v); }, 5);
+    p.send("최저가"); await rest(1200); clearInterval(watch); return { p, seen };
+  };
+  const [plain, table] = await Promise.all([run({}), run({ board })]);
+  assert.ok(!plain.p.texts().includes("찾은 값: 가나 K55")); for (const text of ["찾은 값: 가나 K55", "국내 새것", "1위 가", "보러 가기"]) assert.ok(table.p.texts().includes(text), text);
+  assert.deepStrictEqual(table.seen, plain.seen); assert.deepStrictEqual(table.seen.slice(-4), ["face-pleased mouth|pleased", "face-pleased|pleased", "face-pleased mouth|pleased", "face-pleased|pleased"]);
+  assert.match(table.p.order(), /sound end close$/);
+  const n = table.p.drawn.length; await rest(6500); assert.ok(table.p.drawn.slice(n).some((d) => d[1] === "eyes")); assert.strictEqual(table.p.part("avatar-fx").dataset.cues, "pleased");  // 표가 남아 있는 동안에도 깜빡인다
 });

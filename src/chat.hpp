@@ -92,6 +92,8 @@ struct ChatProvider {
     virtual ChatResult find(const std::string&, const std::string&) { return {false, kNoWebSearch}; }
     // 딥 서치의 요청 한 번(Issue #177). note 와 input 만 보내고, Persona 에만 인격을 더한다. 기억, 대화 맥락, PC 상태, 작업 형식은 넣지 않고 답을 맥락에 남기지 않는다. Web 의 sources 는 그 검색이 돌려준 주소뿐이다
     virtual ChatResult deep(DeepStep, const std::string&, const std::string&) { return {false, noDeep()}; }
+    // 최저가 찾기의 웹 요청 한 번(#177 §4). deep 의 Web 과 같고, sites 가 있으면 검색을 그 사이트들로 좁힌다. opened 는 검색 도구가 연 주소다
+    virtual ChatResult shop(const std::string&, const std::string&, const std::vector<std::string>&) { return {false, noDeep()}; }
     virtual std::string noDeep() { return "딥 서치는 ChatGPT 연결에서만 쓸 수 있어."; }  // 딥 서치를 켤 수 없는 까닭. 켤 수 있으면 빈 글
     // 웹 결과가 든 대화 호출 한 번. replyScreen 과 같고 표시만 웹 자료다.
     virtual ChatResult replyWeb(const std::string&, const std::string&) { return {false, kNoWebSearch}; }

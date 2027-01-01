@@ -525,9 +525,9 @@ const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app
 
 // 웹 검색 답에 붙는 출처·검색어(Issue #121 ④). ",\"sources\":[...],\"queries\":[...]" 꼴이고 둘 다 비면 빈 문자열이다.
 std::string sourcesJson(const ChatResult& r) {
-    if (r.sources.empty() && r.queries.empty() && r.callNote.empty()) return {};
+    if (r.sources.empty() && r.queries.empty() && r.callNote.empty() && r.board.empty()) return {};
     auto list = [](const std::vector<std::string>& v) { std::string s = "["; for (size_t i = 0; i < v.size(); ++i) s += (i ? ",\"" : "\"") + jsonEscape(v[i]) + "\""; return s + "]"; };
-    return ",\"sources\":" + list(r.sources) + ",\"queries\":" + list(r.queries) + (r.callNote.empty() ? "" : ",\"small\":\"" + jsonEscape(r.callNote) + "\"");  // small: 딥 서치의 호출 수(#177)
+    return ",\"sources\":" + list(r.sources) + ",\"queries\":" + list(r.queries) + (r.callNote.empty() ? "" : ",\"small\":\"" + jsonEscape(r.callNote) + "\"") + (r.board.empty() ? "" : ",\"board\":" + r.board);  // small: 딥 서치의 호출 수(#177)
 }
 
 // "<번호>", "<번호> <조각>", "<번호> <ms> <ms>" 만 받는다(숫자 9자리 이하).
