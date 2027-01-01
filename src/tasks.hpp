@@ -1557,12 +1557,12 @@ inline bool strictAsk(Action a) { return hardToUndo(a) || sizing(a) || a == Acti
 inline const std::string kNotThis = "(?:[^ ]{1,18}지 ?)?(?:말고|말구|빼고|빼놓고|대신|아니고|아니라|아니야|아니|제외하고|됐고|싫고)(?!도)";
 // 모델이 고른 대상이 사용자가 물리친 것인가(#175): "A 말고 B로"의 A, "A가 아니라 B", "A랑 C 말고 B". 말한 자리가 모두 물리친 자리일 때만 그렇다. "A 말고도"는 아니다
 // shortcut: 물리친 말이 이름에서 멀면("A로 하려다가 마음이 바뀌어서 B로") 모른다. 그런 말에 틀리면 넓힌다
-inline bool refusedTarget(Action a, const std::string& words, const std::string& input) {
+inline bool refusedTarget(Action a, const std::string& words, const std::string& input) try {
     static const std::regex no("\x01(?: ?(?:폴더|파일|쪽|창|앱))?(?:에서|에다|에|으로|로|은|는|이|가|을|를)?(?: ?(?:있는|있던))? ?(?:거|것|건|파일)?(?:은|는|로)? ?" + kNotThis + "|\x01(?:이랑|랑|하고|와|과) ?[^ ]+ ?(?:말고|말구|빼고|제외하고)(?!도)|\x01(?: ?(?:폴더|파일|창|앱))?(?:은|는|이|가|을|를)? ?(?:그냥 ?|그대로 ?)?(?:두고|냅두고|놔두고|내버려 ?두고)");
     if (a == Action::RemindDelete) return false;  // 물리친 알림은 전부터 pointsAt 이 묻는다
     if (a == Action::RemindAdd) {  // 때와 알릴 말은 꼴이 달라서, 물리친 말을 뺀 글에도 그 때와 알릴 말이 있는지 본다
-        static const std::regex cut("(?:[0-9]+시 )?[^ ]+(?: (?:알림|알람|타이머|거|것|건))? ?" + kNotThis);
-        if (std::regex_search(alarms::splitSpec(words).text, std::regex(kNotThis))) return false;  // "커피 말고 물 마시기"는 알릴 말이다
+        static const std::regex cut("(?:^| |(?=[0-9]+시 ))(?:[0-9]+시 )?[^ ]+(?: (?:알림|알람|타이머|거|것|건))? ?" + kNotThis), no_(kNotThis);  // 낱말의 처음과 붙여 쓴 때("오후3시 ")에서만 찾는다. 긴 주소의 글자마다 찾으면 정규식이 예외를 낸다
+        if (std::regex_search(alarms::splitSpec(words).text, no_)) return false;  // "커피 말고 물 마시기"는 알릴 말이다
         const std::string t = spaced(input).substr(0, 3000), rest = std::regex_replace(t, cut, " "); return rest != t && alarms::said(words, input) && !alarms::said(words, rest);
     }
     std::vector<std::string> parts;
@@ -1576,7 +1576,7 @@ inline bool refusedTarget(Action a, const std::string& words, const std::string&
         if (all > 0 && all == gone) return true;
     }
     return false;
-}
+} catch (const std::regex_error&) { return true; }  // 글이 길거나 되풀이돼 판정하지 못하면 묻는다
 // 아는 사람을 부르는 말. 남의 일(orderIn)과 밖으로 보내지 않을 말(privateTalk)이 함께 쓴다
 inline const std::vector<std::string>& kKnown() { static const std::vector<std::string> v = {"친구", "엄마", "아빠", "어머니", "아버지", "부모님", "할머니", "할아버지", "동생", "언니", "오빠", "누나", "남편", "아내", "와이프", "남친", "여친", "애인", "이모", "고모", "삼촌", "사촌", "조카", "룸메", "룸메이트", "아들", "딸", "가족", "장모", "장인", "시어머니", "시아버지", "며느리", "사위", "처남", "처제", "형부", "매형", "형수", "여보"}; return v; }
 // 부르는 말로 쓴 직함("팀장님, 교수님"). "교수 연봉"처럼 님이 없으면 아는 사람이 아니다

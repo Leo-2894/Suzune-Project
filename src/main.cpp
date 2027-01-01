@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 #include "chat.hpp"
+#include "serve.hpp"
 #include "connection.hpp"
 #include "commands.hpp"
 #include "evaldesk.hpp"
@@ -102,13 +103,6 @@ bool readRequest(SOCKET s, Request& r) {
     return true;
 }
 
-bool sendAll(SOCKET s, const std::string& all) {
-    for (size_t sent = 0; sent < all.size();) {
-        int n = send(s, all.data() + sent, static_cast<int>(all.size() - sent), 0); if (n <= 0) return false;
-        sent += static_cast<size_t>(n);
-    }
-    return true;
-}
 std::string responseHead(int code, const char* type, const std::string& length) {
     const char* reason = code == 200 ? "OK" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Bad Request";
     return "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\nContent-Type: " + type + length +
@@ -538,7 +532,8 @@ bool dubNumbers(const std::string& body, unsigned& id, unsigned* part, unsigned*
     return part ? num(b, *part) : b.empty();
 }
 
-void handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::filesystem::path& webDir, const std::function<std::string()>& status, const AvatarInfo& avatar, CommandContext& cmd, const CharacterHost& host) {
+// 답만 보낸다. 닫는 것과 예외는 serveOne 이 맡는다. 참이면 닫은 뒤 다시 시작한다
+bool handle(SOCKET s, ChatProvider& provider, const std::string& authority, const std::string& token, const std::filesystem::path& webDir, const std::function<std::string()>& status, const AvatarInfo& avatar, CommandContext& cmd, const CharacterHost& host) {
     DWORD timeout = 3000;  // 데이터를 안 보내는 예비 연결이 서버를 붙잡지 않게 한다
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&timeout), sizeof timeout);
     Request r;
@@ -722,7 +717,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                     if (!opened) { const BOOL now = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&now), sizeof now); sendAll(s, responseHead(200, "application/x-ndjson; charset=utf-8", "")); opened = true; }
                     sendAll(s, "{\"say\":\"" + jsonEscape(p.text) + "\"" + (p.scene.empty() ? "" : ",\"scene\":\"" + jsonEscape(p.scene) + "\"") + (p.emotion.empty() ? "" : ",\"emotion\":\"" + p.emotion + "\"") + (p.dub ? ",\"dub\":" + std::to_string(p.dub) : "") + "}\n");
                 };
-                auto res = handleInput(provider, cmd, r.body, voice, r.headers.count("x-suzune-live") ? live : LiveOut());  // "/" 명령은 모델을 부르지 않는다
+                auto res = answerInput(provider, cmd, r.body, voice, r.headers.count("x-suzune-live") ? live : LiveOut());  // "/" 명령은 모델을 부르지 않는다
                 std::string dub = res.dubStop ? "\"dubStop\":true," : "";  // 더빙 번역·합성은 화면이 답을 보인 뒤 따로 요청한다
                 if (res.dub) dub += "\"dub\":" + std::to_string(res.dub) + ",";
                 if (!res.dubNote.empty()) dub += "\"dubNote\":\"" + jsonEscape(res.dubNote) + "\",";
@@ -768,8 +763,7 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             }
         } else respond(s, 404, json, R"({"ok":false,"error":"없는 경로야."})");
     }
-    closesocket(s);
-    if (restarting) host.quit();
+    return restarting;
 }
 
 // Edge 우선, 없으면 Chrome 을 --app 창으로 연다. 토큰이 명령줄에 실리는 점은 문서에 적었다.
@@ -2224,7 +2218,10 @@ static int run(int argc, char** argv) {
         for (;;) {
             SOCKET c = accept(l, nullptr, nullptr);
             if (c == INVALID_SOCKET) { Sleep(50); continue; }  // 계속 실패해도 CPU 를 점유하지 않는다
-            try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd, host] { handle(c, *provider, authority, token, webDir, status, *avatar, *cmd, *host); }).detach(); }
+            try { std::thread([c, provider, authority, token, webDir, status, avatar, cmd, host] {
+                serveOne(c, [&] { return handle(c, *provider, authority, token, webDir, status, *avatar, *cmd, *host); },
+                         [&] { respond(c, 500, "application/json; charset=utf-8", R"({"ok":false,"error":"처리하다가 오류가 났어."})"); }, [&] { host->quit(); });
+            }).detach(); }
             catch (const std::exception&) { closesocket(c); }  // 스레드를 못 만들면 이 연결만 버린다
         }
     };
