@@ -331,6 +331,15 @@ static void reads() {
 }
 
 // 열어 둔 문서가 있으면 그 문서에 물었을지 모르는 말은 웹으로 보내지 않는다
+static void withPc() {  // 켜져 있어도 PC에 시킨 말(#175)은 평소와 같은 길로 간다. 내 문서 둘을 견주라는 말과 지금 페이지에서 찾으라는 말도 웹에 보내지 않는다
+    int wrong = 0;
+    for (const char* s : {"보고서랑 초안 두 문서 비교해 줘", "다운로드 폴더에 있는 계약서 두 개 차이 알려 줘", "메모 두 개 비교해 줘", "보고서 초안이랑 최종본 차이점 정리해 줘", "계약서 옛날 거랑 새 거 뭐가 달라졌는지 알려 줘", "복사한 글이랑 이 문서 비교해 줘", "이 페이지에서 가격 부분 찾아 줘",
+                          "새 탭에 가나 쇼핑 사이트 띄워 줘", "탐색기에서 사진 폴더로 이동해 줘", "메모장에서 회의라는 글자 찾아 줘", "메모장 완전히 꺼 줘", "화면 잠가 줘", "절전 모드로 해 줘", "그 파일 휴지통으로 버려 줘", "복사한 글 존댓말로 고쳐서 다시 넣어 줘", "전기차 배터리 조사해서 문서로 정리해 줘"})
+        { App a; a.say("/search"); a.say(s); if (!a.m.sent.empty() || a.m.chats.size() != 1) { std::printf("평소와 다름: %s\n", s); ++wrong; } }
+    for (const char* s : {"보고서랑 논문 차이가 뭐야?", "계약서랑 각서 차이 알려 줘", "PDF 파일이랑 워드 파일 차이가 뭐야?", "두 파일 형식 차이가 뭐야?", "두 나라 헌법 비교해 줘", "전기차랑 하이브리드 비교해 줘", "휴지통 비우는 방법 알려 줘", "절전 모드가 뭐야?"})
+        if (!deep::wants(s, "하루", false)) { std::printf("웹으로 안 감: %s\n", s); ++wrong; }
+    CHECK(wrong == 0);
+}
 static void openDoc() {
     struct Doc : pc::Executor {
         bool supports(pc::Action a) const override { return a == pc::Action::DocAsk; }
@@ -369,7 +378,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }
