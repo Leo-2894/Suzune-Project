@@ -344,6 +344,9 @@ static void orderedNow() {
              {"window.close", "그림판", "그림판 종료"}, {"window.close", "그림판", "그림판 망설이지 말고 닫아 줘"}, {"window.close", "그림판", "그림판 꺼 줘. 너무 느리거든"}, {"pc.lock", "", "화면 잠가"}, {"pc.lock", "", "손님 오니까 컴퓨터 잠가 줘"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx 복사해서 문서에 넣어 줘"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx만 문서에 복사해 줘"}, {"file.move", "가족 여행 > 문서", "바탕화면에 있는 가족 여행 폴더 통째로 문서로 옮겨 줘"}, {"file.move", "명단.xlsx > 문서", "명단.xlsx 문서로 이동"},
              {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx 이름만 회원.xlsx로 바꿔 줘"}, {"file.rename", "a.jpg > 돌잔치.jpg", "a.jpg는 돌잔치.jpg로 이름 변경"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들고 달력 켜 줘"}, {"file.write", " > 장보기 > 두부", "장보기 파일에 두부라고 적어 줘"}, {"clip.set", "택배는 경비실", "클립보드에 택배는 경비실"}})
         { const auto [ran, why] = run(x, true); CHECK(ran, std::string(x.in) + " [.] " + why); }
+    // 시크릿 창은 사용자가 말했을 때만 묻지 않고 연다
+    for (const bool dot : {false, true}) for (const char* w : {"시크릿 > https://www.naver.com/", "크롬 시크릿 > https://www.naver.com/"}) { const auto [ran, why] = run({"open.url", w, "크롬으로 네이버 열어 줘"}, dot); CHECK(!ran, std::string(w) + why); }
+    { const auto [ran, why] = run({"open.url", "시크릿 > https://www.naver.com/", "시크릿 창으로 네이버 열어 줘"}, true); CHECK(ran, why); }
 }
 // 창 닫기의 대상을 모델이 "말한 이름 > 원래 이름"으로 적어도 말한 이름으로 본다(#175). 묻는 기준은 이름만 적은 것과 같다
 static void closeNamed() {
