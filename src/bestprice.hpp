@@ -47,6 +47,18 @@ inline bool tells(const std::string& item) {
     const std::vector<std::string> w = pc::wordsOf(pc::spaced(item));
     return w.size() > 1 && std::any_of(w.begin(), w.end() - 1, [](const std::string& x) { return deep::tellsStory(x) && x != "사려는데" && x != "싶은데" && x != "건데" && x != "하는데" && x != "필요한데"; });
 }
+// 상품 이름의 앞이나 뒤에 붙은 시간 말("10분 뒤에", "내일 3시쯤", "이따")을 뺀다. 찾기는 바로 한다(사용자 결정). 뒷말을 꾸미면("10분 뒤에 꺼지는 플러그") 물건의 이름이라 둔다
+inline std::string untimed(const std::string& item) {
+    static const std::string count = "(?:[0-9]{1,3}|한|두|세|네|다섯|여섯|열|몇|반) ?(?:초|분|시간|일|주일|주|달)(?: 반)?", clock = "(?:(?:오전|오후|아침|점심|저녁|밤|새벽) ?)?(?:[0-9]{1,2}:[0-9]{2}|[0-9]{1,2}시(?: ?[0-9]{1,2}분| ?반)?)", at = "(?:에|쯤|쯤에)",
+        when = "(?:(?:한|약|딱) )?" + count + " ?(?:뒤|후|이따|이따가|있다|있다가)" + at + "?|(?:좀 |조금 )?(?:이따|이따가|있다가|나중에)|(?:오늘|내일|모레) " + clock + at + "?|" + clock + at + "|내일|모레";
+    static const std::regex front("^(?:" + when + "),? (.+)$"), back("^(.+?) (?:" + when + "),?$");
+    std::smatch m;
+    if (std::regex_match(item, m, front)) {
+        const std::string rest = m[1].str(), next = rest.substr(0, rest.find(' '));
+        return places::ends(next, "는") || (next.size() > 2 && next.size() < rest.size() && deep::coda(next, next.size() - 3) == 8) ? item : rest;
+    }
+    return std::regex_match(item, m, back) ? m[1].str() : item;
+}
 // 모르면 아니라고 한다: 화면을 열어 달라는 말, 가게를 견주는 말, 상품이 아닌 것(요금, 숙소)은 전처럼 다른 길로 간다
 inline std::optional<Ask> asksRaw(const std::string& input) {
     std::string s; for (char c : input) if (static_cast<unsigned char>(c) > 0x20) s += c; else if (!s.empty() && s.back() != ' ' && s.back() != '\n') s += c == '\n' ? '\n' : ' ';
@@ -77,7 +89,7 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
     item = std::regex_replace(dot::trim(item), std::regex(" {2,}"), " ");
     if (std::smatch p; std::regex_match(item, p, plan)) { const std::string only = p[1].str(); item = only; }
     static const std::set<std::string> filler = {"혹시", "그럼", "근데", "지금", "요즘", "요새", "이제", "저기", "있잖아", "아", "음", "야", "나", "좀", "오늘", "그리고", "참", "아니", "인터넷에서", "국내에서", "온라인에서", "웹에서", "국내", "그러면"};
-    for (size_t sp; (sp = item.find(' ')) != std::string::npos && filler.count(item.substr(0, sp));) item = dot::trim(item.substr(sp + 1));
+    for (size_t sp, was = 0; was != item.size();) { was = item.size(); item = untimed(item); if ((sp = item.find(' ')) != std::string::npos && filler.count(item.substr(0, sp))) item = dot::trim(item.substr(sp + 1)); }
     if (filler.count(item)) item.clear();
     a.story = tells(item);
     item = places::cutEnds(item, {" 좀", ",", " 거", " 걸", " 것"});
