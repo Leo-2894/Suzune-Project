@@ -595,7 +595,8 @@ inline const std::vector<std::vector<std::string>>& kBrowsers() {
 }
 // 브라우저를 고르지 않은 말("브라우저 > 주소"): 기본 브라우저로 연다
 inline bool anyBrowser(const std::string& who) { for (const char* k : {"브라우저", "기본브라우저", "인터넷", "인터넷브라우저", "browser", "default", "defaultbrowser"}) if (who == k) return true; return false; }
-inline bool browserIn(const std::string& who, const std::string& in) {  // squash 한 브라우저 이름을 사용자가 말했는가(한국어·영어 이름 어느 쪽이든)
+inline bool browserIn(const std::string& named, const std::string& in) {  // squash 한 브라우저 이름을 사용자가 말했는가(한국어·영어 이름 어느 쪽이든)
+    const std::string mark = "시크릿", who = named.size() >= mark.size() && named.compare(named.size() - mark.size(), mark.size(), mark) == 0 ? named.substr(0, named.size() - mark.size()) : named;  // "크롬 시크릿": 시크릿은 앱이 사용자의 말에서만 붙인다
     if (who.empty() || anyBrowser(who)) return true;
     for (const auto& names : kBrowsers()) if (std::find(names.begin(), names.end(), who) != names.end()) return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return in.find(n) != std::string::npos; });
     return in.find(who) != std::string::npos;

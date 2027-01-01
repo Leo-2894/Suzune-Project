@@ -528,6 +528,7 @@ inline std::optional<ChatResult> laterCommand(ChatProvider& provider, CommandCon
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline std::optional<ChatResult> featureCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline std::optional<ChatResult> openKnown(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, const char* mark);
 inline ChatResult deepSwitch(ChatProvider& provider, CommandContext& ctx, bool on);  // 딥 서치(#177)는 deepcmd.hpp
 inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void(bool)>& busy);
 inline std::optional<ChatResult> deepAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
@@ -1040,7 +1041,7 @@ inline std::optional<ChatResult> featureCommand(ChatProvider& provider, CommandC
         for (const char* k : {"그림", "png", "jpg", "북마크", "즐겨찾기"}) if (pc::squash(r.name).find(k) != std::string::npos) any = false;  // 이름이 아니라 저장하는 방법이다
         int calls = 0; if (any) return placeCommand(provider, ctx, body, ticket, calls, "");
     }
-    return std::nullopt;
+    return openKnown(provider, ctx, body, ticket, "");
 }
 // `.` 명령(Issue #131 §1). 앱이 실제 결과를 확인한 뒤 캐릭터가 답한다(tell). 입력은 자동 기억에 넣지 않는다.
 // 모델 호출: 모델 없이 알아들은 짧은 명령 0, 그 밖은 결정 1(형식 오류면 한 번 더), `.검색`은 /search 와 같다. 창 읽기 결과는 자료 답 경로로 캐릭터가 답한다.
@@ -1057,6 +1058,7 @@ inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const 
     if (waits::asks(body)) return waitCommand(provider, ctx, body, ticket);  // 기다렸다가 이어서 하기(#142 §4-1)
     if (const tidy::Route t = tidy::route(body); t != tidy::Route::None) return tidyCommand(provider, ctx, body, t, ticket);  // 폴더 정리·되돌리기(#142 §4-3)
     if (route.kind == bundles::Route::Named) if (std::optional<ChatResult> b = bundleNamed(provider, ctx, body, route, ticket)) return *b;  // 저장한 이름이나 "~ 모드"만. 아니면 전처럼
+    if (std::optional<ChatResult> p = openKnown(provider, ctx, body, ticket, ".")) return *p;  // "네이버랑 지메일 열어 줘", "크롬 시크릿 창으로 네이버 열어 줘"(#175)
     int spent = 0;  // 화면 열어 주기(#144)가 아닌 것으로 밝혀질 때까지 쓴 호출
     if (ctx.placePc) if (std::optional<ChatResult> p = placeCommand(provider, ctx, body, ticket, spent)) return *p;
     const std::string earlier = earlierLines(ctx);
@@ -2686,6 +2688,12 @@ inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContex
     const std::string asked = mark + body;
     for (const dot::Step& s : steps) if (const std::string no = siteUnfit(ctx, pc::actionOf(s.action), s.words, body); !no.empty()) return tell(provider, ctx, ticket, asked, no + " 그래서 열지 않았어.");
     if (!ctx.placePc) return std::nullopt;
+    const places::Way w = places::wayIn(body, false);
+    if (!w.name().empty()) for (dot::Step& s : steps) if (pc::actionOf(s.action) == pc::Action::OpenUrl) {  // 모델이 빠뜨린 브라우저와 시크릿 창을 말한 대로 넣는다. 여러 곳이면 브라우저는 모델이 나눈 대로 둔다
+        const size_t gt = s.words.find('>'); const std::string who = gt == std::string::npos ? std::string() : dot::trim(s.words.substr(0, gt)), url = pc::urlOf(s.words);
+        if (w.secret && who.find("시크릿") == std::string::npos) s.words = (who.empty() || pc::anyBrowser(pc::squash(who)) ? (steps.size() == 1 ? w.name() : "시크릿") : who + " 시크릿") + " > " + url;
+        else if (who.empty() && steps.size() == 1) s.words = w.name() + " > " + url;
+    }
     const auto typed = [&](const std::string& url) { return pc::addressIn(url, body) || pc::addressIn(url, earlier); };
     std::vector<std::string> urls; std::vector<dot::Step*> at; std::string rest;  // rest: 사이트를 여는 것이 아닌 단계의 대상
     for (dot::Step& s : steps) {
@@ -2710,13 +2718,33 @@ inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContex
             return tell(provider, ctx, ticket, asked, no + " 그래서 아무것도 하지 않았어.");
         }
         const std::string name = places::goal(body);
-        if (steps.size() > 1 || calls > 1 || s.words.find('>') != std::string::npos || !places::urlIn(body).empty() || name.empty() || name.size() > places::kMaxWord)
+        if (steps.size() > 1 || calls > 1 || (w.name().empty() && s.words.find('>') != std::string::npos) || !places::urlIn(body).empty() || name.empty() || name.size() > places::kMaxWord)
             return tell(provider, ctx, ticket, asked, std::string("처음 보는 곳이라 주소를 확인하지 못해서 열지 않았어.") + (steps.size() > 1 ? " 같이 부탁한 것도 하지 않았어." : "") + " 그곳만 따로 `.○○ 열어 줘`라고 하거나 주소를 적어 줘.");
         if (const std::string broken = ctx.places.problem(); !broken.empty()) return tell(provider, ctx, ticket, asked, broken);
-        places::Choice c; c.q.name = name;
+        places::Choice c; c.q.name = name; c.browser = w.name();
         return placeDo(provider, ctx, ticket, asked, placeFor(provider, *ctx.work(), ctx.places, places::siteNamed(name), c, env), false);
     }
     return std::nullopt;
+}
+// 모델 없이 읽은 여는 말(places::openingOf, #175 바퀴 3). 모두 열어도 되는지 먼저 보고 하나씩 연다. 같은 이름의 앱이나 저장한 화면이 있으면 있던 길로 넘긴다
+inline std::optional<ChatResult> openKnown(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, const char* mark) {
+    if (!ctx.placePc || !ctx.tasks.supports(pc::Action::OpenUrl) || pc::endNegated(body)) return std::nullopt;
+    const std::optional<places::Opening> o = places::openingOf(body); if (!o) return std::nullopt;
+    const bool tube = o->list[0].way == places::Choice::Listed;
+    if (*mark ? !tube && o->list[0].browser.empty() : tube && !std::regex_search(body, std::regex("결과|목록|리스트"))) return std::nullopt;  // `.`으로 여러 곳을 그냥 여는 말은 있던 계획이 안다. 점 없는 "유튜브에서 ○○ 검색해 줘"도 전과 같다
+    const std::string asked = mark + body; const PlaceEnv env = placeEnv(ctx);
+    for (size_t i = 0; i < o->list.size(); ++i) if (o->list[i].way == places::Choice::Home && (ctx.places.find(o->names[i]) || (o->list[i].browser.empty() && env.local(o->names[i])))) return std::nullopt;
+    for (const places::Choice& c : o->list) {
+        std::string no = places::unfit(body, c.url); if (no.empty()) no = places::refusal(c.url, ctx.placePc->inner);
+        if (!no.empty()) return tell(provider, ctx, ticket, asked, no + " 그래서 열지 않았어.");
+    }
+    std::string did, left, shown, why;
+    for (const places::Choice& c : o->list) {
+        const std::string bad = openPlace(ctx, c); std::string& to = bad.empty() ? did : left; to += (to.empty() ? "" : ", ") + c.site;
+        if (bad.empty()) shown += (shown.empty() ? "주소: " : "\n주소: ") + c.url; else why = bad;
+    }
+    const std::string how = o->secret ? "시크릿 창으로 " : "", said = did.empty() ? why : how + (tube ? "유튜브에서 찾은 목록을 열었어." : did + (say::finalSound(did) ? "을" : "를") + " 열었어.") + (left.empty() ? "" : " " + say::eun(left) + " 열지 못했어. " + why);
+    return tell(provider, ctx, ticket, asked, said, shown);
 }
 // `.` 명령에서 이 기능의 말이면 답하고, 아니면 빈 값(전처럼 넘긴다). calls 는 그사이 쓴 모델 호출이다
 inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls, const char* mark) {
@@ -2792,7 +2820,8 @@ inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandCon
         });
         return end(!why.empty() ? why : on ? site->name + "의 꺼 둔 주소를 다시 켰어." : site->name + "에는 꺼 둔 주소가 없어.");
     }
-    const places::Choice c = decidePlace(provider, *ctx.work(), ctx.places, body, placeEnv(ctx));
+    places::Choice c = decidePlace(provider, *ctx.work(), ctx.places, body, placeEnv(ctx));
+    if (const places::Way w = places::wayIn(body, false); c.browser.empty() || w.secret) if (!w.name().empty()) c.browser = w.name();  // 말한 브라우저와 시크릿 창을 빠뜨리지 않는다
     calls = c.calls;
     if (c.way == places::Choice::Pass) return std::nullopt;
     if (!broken.empty()) return end(broken);  // 끈 줄과 대답을 읽지 못하면 열지 않는다

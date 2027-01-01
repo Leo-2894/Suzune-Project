@@ -17,17 +17,17 @@ static bool has(const std::string& s, const std::string& w) { return s.find(w) !
 
 // 실행기 흉내. 연 주소를 적기만 한다. apps 에 있는 이름만 이 PC에 있다. 앱 이름은 지어낸 것이다
 struct Desk : pc::Executor {
-    std::vector<std::string> opened, ran; std::set<std::string> apps; bool broken = false;
+    std::vector<std::string> opened, ran, by; std::set<std::string> apps; bool broken = false;  // by: 연 것마다 고른 브라우저와 창
     bool supports(pc::Action a) const override { using pc::Action; return a == Action::Focus || a == Action::Launch || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::VolumeSet; }
     pc::Found find(pc::Action a, const std::string& w) override {
-        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{pc::Failure::Unsupported, files::badUrl(w), {}} : pc::Found{pc::Failure::None, "", {{u, u, "", 0, 0}}}; }
+        if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{pc::Failure::Unsupported, files::badUrl(w), {}} : pc::Found{pc::Failure::None, "", {{u, u, w.find('>') == std::string::npos ? "" : dot::trim(w.substr(0, w.find('>'))), 0, 0}}}; }
         if (a == pc::Action::VolumeSet) return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
         if (a == pc::Action::Launch) for (const auto& x : apps) if (w == x) return {pc::Failure::None, "", {{x, "D:\\" + x, "", 0, 0}}};
         return {pc::Failure::NoTarget, "그런 대상을 찾지 못했어.", {}};
     }
     pc::Done run(pc::Action a, const pc::Target& t) override {
         if (broken) return {pc::Failure::ExecFailed, "기본 브라우저가 없어."};
-        if (a == pc::Action::OpenUrl) opened.push_back(t.path); else ran.push_back(t.label);
+        if (a == pc::Action::OpenUrl) { opened.push_back(t.path); by.push_back(t.title); } else ran.push_back(t.label);
         return {pc::Failure::None, "열었어"};
     }
 };
@@ -888,8 +888,32 @@ static void plain() {
     }
 }
 
+// 모델 없이 읽는 여는 말(#175 바퀴 3): 여러 사이트, 말한 브라우저, 시크릿 창, 유튜브 목록
+static void openings() {
+    const auto read = [](const std::string& s) { std::string out; if (const auto o = openingOf(s)) for (const Choice& c : o->list) out += (out.empty() ? "" : ", ") + (c.browser.empty() ? "" : c.browser + ">") + (c.way == Choice::Listed ? "찾기:" + o->names[0] : c.site); return out; };
+    struct Row2 { const char *in, *want; };
+    for (const Row2& r : std::initializer_list<Row2>{{"네이버랑 깃허브 열어 줘", "네이버, 깃허브"}, {"지메일하고 나무위키 둘 다 띄워 주세요", "지메일, 나무위키"}, {"구글, 네이버, 깃허브 세 개 열어 줄래?", "구글, 네이버, 깃허브"}, {"유튜브 뮤직이랑 구글 켜 줘", "유튜브 뮤직, 구글"},
+             {"웨일로 구글 열어 줘", "웨일>구글"}, {"나무위키는 파이어폭스에서 띄워 줘", "파이어폭스>나무위키"}, {"시크릿 창으로 구글 열어 줘", "시크릿>구글"}, {"엣지 시크릿 모드로 네이버랑 깃허브 열어 줘", "엣지 시크릿>네이버, 엣지 시크릿>깃허브"},
+             {"유튜브에서 종이접기 검색해 줘", "찾기:종이접기"}, {"종이접기 유튜브에서 검색 결과 보여 줘", "찾기:종이접기"}, {"크롬으로 유튜브에서 종이접기 목록 보여 줘", "크롬>찾기:종이접기"}, {"유튜브에서 시크릿 가든 노래 검색해 줘", "찾기:시크릿 가든 노래"},
+             // 시킨 말이 아니거나, 모르는 낱말이 있거나, 한 곳뿐이거나, 사이트 안의 다른 화면이다
+             {"네이버 열어 줘", ""}, {"네이버랑 가나몰 열어 줘", ""}, {"네이버랑 깃허브 중에 뭐가 나아?", ""}, {"네이버랑 깃허브 열어?", ""}, {"이따가 네이버랑 깃허브 열어 줘", ""}, {"네이버랑 메모장 켜 줘", ""}, {"구글 말고 네이버랑 깃허브 열어 줘", ""}, {"형이 네이버랑 깃허브 열어 달래", ""},
+             {"시크릿 창으로 가나몰 열어 줘", ""}, {"시크릿 창이 뭐야", ""}, {"유튜브 설정 화면 열어 줘", ""}, {"유튜브에서 구독 목록 보여 줘", ""}, {"유튜브에서 종이접기 영상 틀어 줘", ""}, {"유튜브에서 이따가 종이접기 검색해 줘", ""}, {"유튜브에서 크롬에 대한 영상 검색해 줘", ""}}) {
+        const std::string got = read(r.in); if (got != r.want) std::printf("  여는 말: %s → %s\n", r.in, got.c_str()); CHECK(got == r.want);
+    }
+    const std::string naver = "https://www.naver.com/", github = "https://github.com/", google = "https://www.google.com/";
+    using Urls = std::vector<std::string>;
+    const auto calls = [](const Pc& p) { return p.model.decides + p.model.finds + p.model.others; };
+    { Pc p; const ChatResult r = p.say("네이버랑 깃허브 열어 줘"); CHECK((p.desk->opened == Urls{naver, github}) && r.taskJson.empty() && calls(p) == 0 && has(r.text, "네이버, 깃허브를 열었어")); }
+    { Pc p; p.say("네이버랑 깃허브 열지 마"); p.say("네이버랑 가나몰 열어 줘"); CHECK(p.desk->opened.empty()); }
+    { Pc p; const ChatResult r = p.say(".시크릿 창으로 네이버 열어 줘", std::vector<std::string>{}); CHECK((p.desk->opened == Urls{naver}) && (p.desk->by == Urls{"시크릿"}) && calls(p) == 0 && has(r.text, "시크릿 창으로 네이버를 열었어")); }
+    { Pc p; p.say(".유튜브에서 종이접기 검색 결과 보여 줘", std::vector<std::string>{}); CHECK(p.desk->opened.size() == 1 && has(p.last(), "youtube.com/results?search_query=") && calls(p) == 0); }
+    // 모델이 빠뜨린 브라우저와 시크릿 창은 말한 대로 넣는다. 보통 창으로 열지 않는다
+    { Pc p; p.say(".친구가 볼 거라서 시크릿 창으로 네이버 좀 열어 줘", {cells("-", "-"), "open.url|" + naver}); CHECK((p.desk->opened == Urls{naver}) && (p.desk->by == Urls{"시크릿"})); }
+    { Pc p; p.say(".아까 말한 거 크롬으로 구글 화면 열어 줘", {cells("-", "-"), "open.url|" + google}); CHECK((p.desk->opened == Urls{google}) && (p.desk->by == Urls{"크롬"})); }
+}
+
 int main() {
-    table(); safety();  // safety 는 판정에 걸린 시간을 재므로 다른 묶음과 CPU를 나눠 쓰지 않게 먼저 혼자 돌린다
+    table(); safety(); openings();  // safety 는 판정에 걸린 시간을 재므로 다른 묶음과 CPU를 나눠 쓰지 않게 먼저 혼자 돌린다
     std::vector<std::thread> jobs;  // 서로 기대지 않아서 함께 돌린다(CI 의 디버그 빌드에서 한 줄로 세우면 7분 가까이 걸린다)
     for (void (*f)() : {plain, oldAddress, inside}) jobs.emplace_back(f);
     routes(); words(); opening(); picking(); together(); anyVerb(); everyWay(); unasked(); unlisted(); neverOrLost(); evalTool(); saving();

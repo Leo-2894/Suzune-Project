@@ -198,6 +198,23 @@ inline bool shellOpen(const std::wstring& target, const std::wstring& exe) {
     else { s.lpFile = exe.c_str(); s.lpParameters = args.c_str(); }
     return ShellExecuteExW(&s) != FALSE;
 }
+// 시크릿 창(개인 정보 보호 창)으로 열기(#175 바퀴 3). exe 는 findUrl 이 고른 아는 브라우저다
+inline std::wstring secretArgs(const std::wstring& exe, const std::wstring& url) {
+    const std::wstring name = lower(exe.substr(exe.find_last_of(L"\\/") + 1));
+    return name == L"firefox.exe" ? L"-private-window \"" + url + L"\"" : (name == L"msedge.exe" ? L"--inprivate" : L"--incognito") + std::wstring(L" -- \"") + url + L"\"";
+}
+inline bool secretOpen(const std::wstring& url, const std::wstring& exe) {
+    const std::wstring args = secretArgs(exe, url); SHELLEXECUTEINFOW s{sizeof s};
+    s.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI; s.lpVerb = L"open"; s.nShow = SW_SHOWNORMAL; s.lpFile = exe.c_str(); s.lpParameters = args.c_str();
+    return ShellExecuteExW(&s) != FALSE;
+}
+inline std::wstring usualBrowser() {  // 기본 브라우저가 아는 넷 가운데 하나면 그 실행 파일 이름
+    wchar_t b[256]; DWORD n = sizeof b;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", L"ProgId", RRF_RT_REG_SZ, nullptr, b, &n) != ERROR_SUCCESS) return {};
+    const std::wstring id = lower(b);
+    for (const auto& x : {std::pair<const wchar_t*, const wchar_t*>{L"chromehtml", L"chrome.exe"}, {L"msedgehtm", L"msedge.exe"}, {L"firefoxurl", L"firefox.exe"}, {L"whale", L"whale.exe"}}) if (id.rfind(x.first, 0) == 0) return x.second;
+    return {};
+}
 // 설치된 브라우저(App Paths 등록). 없으면 빈 값
 inline std::wstring installedBrowser(const std::wstring& exeName) {
     for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
@@ -226,6 +243,8 @@ struct FileExecutor : pc::Executor {
     }
     std::shared_ptr<pc::Executor> base;
     std::function<bool(const std::wstring& target, const std::wstring& exe)> open = shellOpen;
+    std::function<bool(const std::wstring& url, const std::wstring& exe)> openSecret = secretOpen;
+    std::function<std::wstring()> usual = usualBrowser;
     std::function<std::wstring(const std::wstring& exeName)> browser = installedBrowser;
     std::function<Binned(const std::wstring& path)> recycle = recycleBin;
     std::function<DWORD(const std::wstring& path, DWORD attrs)> attrsOf = [](const std::wstring&, DWORD a) { return a; };  // 시험용: 온라인 전용 흉내
@@ -420,12 +439,16 @@ struct FileExecutor : pc::Executor {
     }
 
     pc::Found findUrl(const std::wstring& w) const {
-        std::wstring exe, label, url = w;
+        std::wstring exe, label, url = w, plain; bool secret = false;
         if (const size_t gt = w.find(L'>'); gt != std::wstring::npos) {
-            const std::wstring who = key(trimW(w.substr(0, gt)));
+            std::wstring who = key(trimW(w.substr(0, gt)));
             url = w.substr(gt + 1);
-            if (pc::anyBrowser(pc::squash(utf8(who)))) return findUrl(url);
-            const wchar_t* file = nullptr;
+            if (const std::wstring mark = L"시크릿"; who.size() >= mark.size() && who.compare(who.size() - mark.size(), mark.size(), mark) == 0) {  // "크롬 시크릿 > 주소", "시크릿 > 주소"(#175 바퀴 3). 앱만 적는다
+                secret = true; who = trimW(who.substr(0, who.size() - mark.size()));
+                if (who.empty() && (plain = usual()).empty()) return {Failure::Unsupported, "기본 브라우저의 시크릿 창을 여는 방법을 몰라. 크롬, 엣지, 파이어폭스, 웨일 가운데 하나를 같이 말해 줘.", {}};
+            }
+            if (!secret && pc::anyBrowser(pc::squash(utf8(who)))) return findUrl(url);
+            const wchar_t* file = plain.empty() ? nullptr : plain.c_str();
             for (const auto& b : {std::pair<const wchar_t*, const wchar_t*>{L"크롬|chrome|구글크롬", L"chrome.exe"}, {L"엣지|edge|msedge|마이크로소프트엣지", L"msedge.exe"},
                                   {L"파이어폭스|firefox", L"firefox.exe"}, {L"웨일|whale|네이버웨일", L"whale.exe"}}) {
                 std::wstring names = std::wstring(L"|") + b.first + L"|", w2 = who;
@@ -439,7 +462,7 @@ struct FileExecutor : pc::Executor {
         }
         const std::string u = normalUrl(utf8(trimW(url)));
         if (u.empty()) return {Failure::Unsupported, badUrl(utf8(url)), {}};
-        pc::Target t{u + utf8(label), u, utf8(exe), 0, 0};
+        pc::Target t{u + utf8(label), u, utf8(exe), 0, 0}; if (secret) t.to = "secret";
         return {Failure::None, "", {t}};
     }
 
@@ -679,7 +702,7 @@ struct FileExecutor : pc::Executor {
         if (a == Action::OpenUrl) {
             const std::string u = normalUrl(t.path);
             if (u.empty() || u != t.path) return {Failure::NoTarget, "주소를 다시 확인하지 못해 열지 않았어."};
-            if (!open(wide(u), wide(t.title))) return {Failure::ExecFailed, "주소를 열지 못했어."};
+            if (!(t.to == "secret" ? openSecret(wide(u), wide(t.title)) : open(wide(u), wide(t.title)))) return {Failure::ExecFailed, "주소를 열지 못했어."};
             return {Failure::None, "열었어: " + u};
         }
         const std::wstring p = wide(t.path);

@@ -20,6 +20,8 @@
 #include "waits.hpp"
 #include "bundles.hpp"
 #include "tidy.hpp"
+#include "chain.hpp"
+#include "youtube.hpp"
 
 namespace places {
 
@@ -973,6 +975,60 @@ struct Choice {
     std::string site, url, row, said, browser; std::vector<std::string> suggest; Split q; int calls = 0; bool ask = false;  // ask: 뜻이 갈려서 열기 전에 한 번 묻는다
     std::string look;  // 웹 검색 답의 요약(판정, 답한 주소 수, 검색 결과 주소 수). 시험 도구가 적는다
 };
+// 모델 없이 읽는 여는 말(#175 바퀴 3): 아는 사이트 여럿의 첫 화면, 브라우저나 시크릿 창을 말한 첫 화면, 유튜브에서 찾은 목록. 말 전체가 그 꼴일 때만이고, 모르는 낱말이 하나라도 있으면 빈 값(전과 같은 길)이다
+struct Way { std::string browser, rest; bool secret = false, first = false; std::string name() const { return secret ? (browser.empty() ? "시크릿" : browser + " 시크릿") : browser; } };  // rest: 여는 방법을 뺀 말. first: 브라우저를 맨 앞에 말했다
+inline Way wayIn(const std::string& body, bool loose) {  // 어느 브라우저의 어떤 창으로 열라고 했는가. loose: 말 전체를 다시 보는 자리에서만 "크롬에"도 받는다
+    static const std::regex secret("(?:^| )(?:새 ?)?(?:시크릿|비밀|인프라이빗|inprivate|incognito|(?:개인 ?정보 ?보호|사생활 ?보호)) ?(?:(?:새 ?)?(?:모드|창|탭)(?: ?(?:새 ?)?(?:창|탭))?(?: ?하나)?(?:으로|로|에서|에|을|를)?|으로|로)(?: ?하나)?(?: ?(?:열어서|켜서|띄워서|열고|켜고|띄우고))?(?= |$)");
+    static const std::regex in("(?:^| )(구글 ?크롬|크롬|chrome|마이크로소프트 ?엣지|엣지|edge|파이어폭스|firefox|네이버 ?웨일|웨일|whale)(?: ?브라우저)?(?: ?창)?(?:(으로|로|에서|에)|(?= ?(?:\x01|켜서|열어서|써서)))(?: ?(?:열어서|켜서|써서))?(?= |$|\x01)");
+    Way w; std::string s = pc::lowerAscii(body);
+    if (std::regex_search(s, secret)) { w.secret = true; s = std::regex_replace(s, secret, " \x01", std::regex_constants::format_first_only); }
+    if (std::smatch m; std::regex_search(s, m, in) && (loose || m[2].str() != "에")) {
+        const std::string n = pc::squash(m[1].str()); const auto has = [&](const char* x) { return n.find(x) != std::string::npos; };
+        w.browser = has("크롬") || has("chrome") ? "크롬" : has("엣지") || has("edge") ? "엣지" : has("웨일") || has("whale") ? "웨일" : "파이어폭스"; w.first = !m.position();
+        s = m.prefix().str() + " " + m.suffix().str();
+    }
+    for (char& c : s) if (c == '\x01') c = ' ';
+    w.rest = dot::trim(std::regex_replace(s, std::regex(" +"), " ")); return w;
+}
+struct Opening { std::vector<Choice> list; std::vector<std::string> names; bool secret = false; };  // names: 사용자가 부른 이름
+inline std::optional<Opening> openingOf(const std::string& body) {
+    std::string s = chain::tidied(body); if (s.empty() || s.size() > 300 || s.find_first_of("\n\"'`/") != std::string::npos) return std::nullopt;
+    if (body.find('?') != std::string::npos && !std::regex_search(s, std::regex("(?:줄|주실|주시)[^ ]*(?: ?수 ?있[^ ]*)?$"))) return std::nullopt;  // "네이버랑 다음 열어?"
+    static const std::regex lead("^(?:(?:음|어|저기|자|야|그|이제|그럼),? )+|^[^,]{1,60}니까,? ");  // 군말과 까닭("출근했으니까")
+    s = std::regex_replace(std::regex_replace(s, lead, ""), lead, "");
+    const Way way = wayIn(s, true); Opening o; o.secret = way.secret; s = way.rest;
+    const auto add = [&](const std::string& name, const std::string& site, const std::string& url, Choice::Way from) { Choice c; c.site = site; c.url = files::normalUrl(url); c.way = from; c.browser = way.name(); o.list.push_back(c); o.names.push_back(name); };
+    static const std::string bit = "(?: ?좀| ?한번| ?그냥)? ?";
+    static const std::string tube = "^(?:유튜브|유튭|유툽|유투브|youtube)", end = "(?:을|를|만|로|으로)?" + bit + "(?:보여|띄워|열어|뽑아|펼쳐|검색해)" + chain::pleases();
+    static const std::vector<std::regex> finds = {std::regex(tube + "(?:에서|에|로)?,? (.{1,200}?)(?:을|를|으로|로)?,? ?(?:(?:쳐서|찾아서|검색해서) ?|(?:검색|찾은)(?:한)? ?)(?:결과|목록|리스트|화면)" + end), std::regex(tube + "(?:에서|에|로),? (.{1,200}?) ?(?:결과|목록|리스트)" + end),
+        std::regex(tube + "(?:에서|에|로)?,? (.{1,200}?)(?:을|를|으로|로)?,? ?검색(?:만|을)?(?:" + bit + "해" + chain::pleases() + "| ?좀$| ?(?:좀 ?)?부탁[^ ]*$)")};
+    static const std::regex turned("^(.{1,200}?) (유튜브|유튭|유툽|유투브|youtube)(에서|에|로)? ?(?:좀 )?((?:검색|결과|목록|리스트).*)$");  // "캠핑 의자 유튜브에서 검색해 줘"
+    static const std::regex notFind("틀어|재생|들려|구독|시청|기록|설정|알림|좋아요|나중에|댓글|보관함|(?:^| )내 |급상승|인기 ?(?:동영상|급)|쇼츠|프리미엄|스튜디오|계정|로그인");  // 틀라는 말이거나 유튜브 안의 다른 화면이다
+    const std::string t = std::regex_replace(s, turned, "$2$3 $1 $4"); std::smatch m;
+    for (const std::regex& find : finds) if (std::regex_search(t, m, find)) {
+        const std::string q = dot::trim(m[1].str()); if (q.empty() || chain::mixed(q) || std::regex_search(t, notFind) || (!way.browser.empty() && !way.first)) return std::nullopt;
+        add(q, "유튜브", yt::searchUrl(q), Choice::Listed); return o;
+    }
+    s = std::regex_replace(s, std::regex("첫 ?(?:화면|페이지)(?:을|를)? ?((?:[^ ]+ )*)보여"), "$1열어");
+    static const std::regex open("^(.+?)(?:(?:을|를)? (?:둘 ?다|셋 ?다|모두|전부|다|(?:두|세) ?(?:개|군데|곳)(?:만|를|을)?|첫 ?(?:화면|페이지)(?:을|를)?|한 ?방에|같이|함께|한꺼번에|한 ?번에|동시에|각각|나란히|새 ?탭(?:으로|에)?|탭(?:으로)?|좀|한번))*" + bit + "(?:열어|켜|띄워|접속(?:해)?|오픈(?:해)?|들어가|가|부탁(?:해|해요|할게|할게요|드려요|드립니다)?|ㄱㄱ?)" + chain::pleases());
+    if (!std::regex_match(s, m, open)) return std::nullopt;
+    const std::string said = m[1].str(); std::string cur; bool want = true;
+    const auto known = [&](const std::string& n) { const auto x = siteNamed(n); if (!x || x->home.empty()) return false; add(dot::trim(n), x->name, x->home, Choice::Home); return true; };
+    std::istringstream words(said); std::vector<std::string> w; for (std::string x; words >> x;) w.push_back(x);
+    for (size_t i = 0; i < w.size(); ++i) {
+        const bool last = i + 1 == w.size(); std::string x = w[i];
+        if (!want && cur.empty() && (x == "그리고" || x == "하고" || x == "및" || x == "또")) { want = true; continue; }
+        if (!x.empty() && x.back() == ',') x.pop_back();
+        const std::string whole = cur.empty() ? x : cur + " " + x; bool done = false;
+        if ((last || x != w[i] || (i + 1 < w.size() && (w[i + 1] == "그리고" || w[i + 1] == "하고" || w[i + 1] == "및"))) && known(whole)) done = true;  // 이름이 "와"로 끝나는 사이트는 그대로 본다
+        for (const char* j : {"이랑", "랑", "하고", "과", "와"}) if (!done && !last && ends(whole, j) && known(whole.substr(0, whole.size() - std::char_traits<char>::length(j)))) done = true;
+        if (last) for (const char* j : {"을", "를", "은", "는", "에", "으로", "로"}) if (!done && ends(whole, j) && known(whole.substr(0, whole.size() - std::char_traits<char>::length(j)))) done = true;
+        if (done) { cur.clear(); want = false; } else cur = whole;
+    }
+    std::set<std::string> once; for (const Choice& c : o.list) once.insert(c.url);
+    if (!cur.empty() || want || o.list.empty() || o.list.size() > 3 || once.size() != o.list.size() || (o.list.size() == 1 && way.name().empty())) return std::nullopt;  // 한 곳만 여는 말은 있던 길이 안다
+    return o;
+}
 inline const char* wayName(Choice::Way w) { static const char* n[] = {"넘김", "저장한 이름", "주소 목록", "첫 화면", "웹 검색", "웹 검색(처음 묻기)", "권하기", "막음", "못 찾음", "다시 묻기", "연결 실패"}; return n[w]; }
 inline bool opens(Choice::Way w) { return w == Choice::Saved || w == Choice::Listed || w == Choice::Home || w == Choice::Web; }
 

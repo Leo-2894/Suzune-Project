@@ -107,6 +107,16 @@ int main(int argc, char** argv) {
         CHECK(findRun("open.file", "없는파일.txt").fail == Failure::NoTarget && findRun("open.folder", "없는폴더").fail == Failure::NoTarget && opened.size() == 4);
         d = findRun("open.url", "https://example.com/a?b=1");
         CHECK(d.fail == Failure::None && opened.size() == 5 && opened[4].first == L"https://example.com/a?b=1" && opened[4].second.empty());
+        {   // 시크릿 창: 아는 브라우저일 때만. 보통 창으로 바꿔 열지 않는다(#175 바퀴 3)
+            std::vector<std::pair<std::wstring, std::wstring>> secret; const size_t had = opened.size();
+            fx->openSecret = [&](const std::wstring& t, const std::wstring& exe) { secret.push_back({t, exe}); return true; };
+            fx->usual = [] { return std::wstring(); };
+            CHECK(findRun("open.url", "크롬 시크릿 > https://example.com").fail == Failure::None && secret.size() == 1 && secret[0].second == L"C:\\fake\\chrome.exe");
+            CHECK(findRun("open.url", "시크릿 > https://example.com").fail == Failure::Unsupported && findRun("open.url", "엣지 시크릿 > https://example.com").fail == Failure::NoTarget && secret.size() == 1);
+            fx->usual = [] { return std::wstring(L"chrome.exe"); };
+            CHECK(findRun("open.url", "시크릿 > https://example.com").fail == Failure::None && secret.size() == 2 && opened.size() == had);
+            CHECK(files::secretArgs(L"C:\\a\\chrome.exe", L"https://a.example/") == L"--incognito -- \"https://a.example/\"" && files::secretArgs(L"C:\\a\\MSEdge.exe", L"u") == L"--inprivate -- \"u\"" && files::secretArgs(L"firefox.exe", L"u") == L"-private-window \"u\"");
+        }
         d = findRun("open.url", "크롬 > https://example.com");
         CHECK(d.fail == Failure::None && opened.size() == 6 && opened[5].second == L"C:\\fake\\chrome.exe");
         CHECK(findRun("open.url", "엣지 > https://example.com").fail == Failure::NoTarget);       // 설치되지 않은 브라우저
