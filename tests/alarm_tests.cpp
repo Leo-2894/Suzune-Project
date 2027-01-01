@@ -447,6 +447,7 @@ int main() {
         for (const char* q : {"다음 알림 언제야", "제일 먼저 울리는 게 뭐야", "알람 울리려면 얼마나 남았어", "다음엔 뭘 알려 줘?"}) CHECK(listKind(q) == "다음");
         for (const char* q : {"오늘 남은 알림 있어?", "자정까지 알림 뭐 있어"}) CHECK(listKind(q) == "오늘");
         for (const char* q : {"알림 다 보여 줘", "맞춘 알람 목록", "다음 주 알림 보여 줘"}) CHECK(listKind(q).empty());
+        for (const char* q : {"치과 예약 알림 언제 울려?", "화분 물 주기 알람은 몇 시에 울려", "우유 사기 알림까지 얼마나 남았어", "오늘 것만 빼고 알림 보여 줘", "오늘 말고 다른 날 알림 있어?", "오늘하고 모레 알림 알려 줘", "오늘부터 토요일까지 알림 뭐 있어", "오늘 건 됐고 그 뒤에 있는 알림 알려 줘", "오늘 세탁소 알림 있었나?"}) CHECK(listKind(q).empty());  // 이름을 말한 물음, 오늘을 뺀 말, 다른 날을 함께 말한 말은 전부 보인다
         std::string bad; App a({}, now); const auto run = [&](const char* q) { const pc::Task t = a.ctx.tasks.propose("remind.list", "", q, false, false); return t.why + "\n" + t.say; };
         CHECK(has(run("다음 알림 언제야?"), "맞춘 알림이 없어"));
         CHECK(a.ctx.reminders.add(now + 90 * 60, 0, "빨래", "", bad) && a.ctx.reminders.add(now + 3 * kDay, 0, "병원", "", bad));
