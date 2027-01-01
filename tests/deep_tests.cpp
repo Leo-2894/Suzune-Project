@@ -145,6 +145,26 @@ static void ownedShapes() {  // 말이 아니라 꼴로 가른다: 내가 든 �
         if (!deep::wants(s, "하루", false)) { std::printf("웹으로 안 감: %s\n", s); ++missed; }
     CHECK(leaked == 0); CHECK(missed == 0);
 }
+// B의 라운드 1 지적(R1-1의 세 갈래, R1-2). 갈래마다 지적의 예문과 새로 지은 말을 함께 둔다
+static void roundTwo() {
+    int missed = 0, unasked = 0, leaked = 0;
+    const auto way = [](const char* s) { return deep::way(s, "하루", false); };
+    for (const char* s : {"휴지통 아이콘은 누가 그렸어?", "알람 시계는 언제 발명됐어?", "전자 키보드 자판 배열은 누가 정했어?", "타이머로 달걀 삶는 법은 어느 나라에서 나왔어?", "폴더폰은 언제부터 안 만들어?", "탭 댄스는 어디서 시작됐어?", "창덕궁 창은 왜 종이로 만들었어?", "클립보드라는 말은 어디서 온 거야?", "음소거 버튼은 누가 생각해 냈어?", "내비 앱이 없던 때는 길을 어떻게 찾았어?", "메모장 프로그램은 누가 만들었는지 궁금해",  // ① 기기의 낱말이 든 세상 물음
+                          "인터넷 요금이 얼마나 올랐는지 알아봐 줘", "북극곰이 얼마나 남았는지 조사해 줘", "올해 단오가 언제야?", "서울 지하철이 처음 다닌 게 언제야?", "내년 부처님 오신 날이 언제야?", "올해 입추가 언제지?", "수에즈 운하가 열린 게 언제야?", "탑 하나 쌓는 데 얼마나 걸렸는지 알아봐 줘",  // ② 세상에 일어난 일과 때
+                          "문을 열어서 환기하는 법 찾아 줘", "에어컨 틀어서 빨래 말리는 방법 찾아 줘", "창문을 열어 놓고 자면 감기 걸리는지 찾아봐 줘", "가게를 열어서 돈 버는 법 찾아 줘", "불 켜고 자면 살찌는지 찾아 줘",  // 앱이 아닌 것을 켜거나 여는 세상 일
+                          "홍길동 교수 논문 찾아 줘"})
+        if (way(s) != deep::Way::Go) { std::printf("찾지 않음: %s\n", s); ++missed; }
+    for (const char* s : {"내 계좌번호 110-000-000000 안전한지 검색해 줘", "엄마 생신 선물 찾아 줘", "나 허리가 자꾸 아픈데 까닭 찾아 줘", "할머니가 허리 수술하면 얼마나 쉬어야 해?", "내 월급이 이백인데 적금 얼마나 넣는 게 좋아?", "친구가 이혼한다는데 절차 좀 알아봐 줘", "우리 집 강아지가 초콜릿 먹었는데 괜찮은지 찾아봐 줘", "눈이 자꾸 뻑뻑한데 좋은 방법 있어?", "친구가 사기를 당한 것 같은데 어디에 신고해야 해?", "짝꿍이 코를 심하게 고는데 줄이는 법 알려 줘", "현관 비밀번호를 0000으로 해 놨는데 바꾸는 게 좋을까?"})
+        if (way(s) != deep::Way::Ask) { std::printf("묻지 않음(%d): %s\n", static_cast<int>(way(s)), s); ++unasked; }
+    for (const char* s : {"팟캐스트 앱 틀어서 과학 이야기 찾아 줘", "날씨 앱 켜서 이번 주 비 오는지 찾아봐", "노션 열어서 회의록 찾아 줘", "가나다라 켜서 재즈 찾아 줘", "크롬 열고 비행기표 찾아 줘", "트위치 들어가 그림 방송 찾아 줘", "사전 앱 실행해서 낱말 뜻 찾아 줘", "노션에서 여행 계획 찾아 줘", "휴지통에 얼마나 쌓였는지 알아봐 줘", "배터리 얼마나 남았는지 알아봐 줘", "클립보드에 뭐 들어 있어?", "소풍 언제야?", "소풍은 언제야?", "이사한 게 몇 년도였지?", "차 수리 맡긴 게 언제야?",
+                          "내 이력서 어디 있어?", "엄마 생신이 언제야?", "친구한테 빌려준 책이 뭐였지?", "동생 학교 몇 시에 끝나?", "내 사진 찾아 줘", "엄마가 보낸 문자 찾아 줘", "나 금요일에 뭐 있더라", "작년에 찍은 졸업식 영상 어디 갔지?", "오늘따라 말투가 왜 이렇게 상냥해?"})
+        if (way(s) != deep::Way::No) { std::printf("평소 대화가 아님(%d): %s\n", static_cast<int>(way(s)), s); ++leaked; }
+    CHECK(missed == 0); CHECK(unasked == 0); CHECK(leaked == 0);
+    App a; a.say("/search"); ChatResult r = a.say("엄마 생신 선물 찾아 줘"); CHECK(!r.taskJson.empty() && a.m.sent.empty() && a.m.chats.empty());  // 묻는 칸이 뜨고 아무것도 나가지 않았다
+    r = afterApproval(a.m, a.ctx, a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0)); CHECK(r.ok && !a.m.sent.empty());
+    a.m.sent.clear(); a.m.chats.clear(); r = a.say("엄마 생신이 언제야?"); CHECK(r.taskJson.empty() && a.m.sent.empty() && a.m.chats.size() == 1);
+    App off; r = off.say("엄마 생신 선물 찾아 줘"); CHECK(r.taskJson.empty() && off.m.chats.size() == 1);  // 꺼져 있으면 전과 같다
+}
 static void pointing() {  // 가리킬 것이 그 말 안에 있거나 새 주제가 오면 앞 딥 서치의 것을 보내지 않는다
     int carried = 0, lost = 0;
     for (const char* s : {"버스랑 지하철 둘 중에 뭐가 더 빨라?", "양파는 껍질째 그대로 얼려도 돼?", "그럼 두루미는 겨울에 어디로 가?", "낙타하고 말 둘 중에 누가 더 빨라?", "신라 때도 그 왕관 썼어?", "세종대왕 때 그때 장영실도 있었어?", "이거 말고 태권도 띠 순서 알려 줘", "그건 그렇고 달까지 거리가 얼마야?", "그건 나중에 보고 기차 예매 방법 알려 줘", "그래서 카페인은 몇 시간 가?", "그러면 전기차 보조금은 얼마야?",
@@ -378,7 +398,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); roundTwo(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }

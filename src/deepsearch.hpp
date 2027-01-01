@@ -94,7 +94,7 @@ inline bool asksQuestion(const std::string& raw, const std::vector<std::string>&
     if (w.size() > 2 && (ends(w.back(), {"나요", "까요", "인가요", "건가요"}) || (oneOf(w.back(), {"되나", "될까"}) && pc::endsWith(w[w.size() - 2], "도")) || (pc::endsWith(w.back(), "야") && std::find(w.begin(), w.end() - 1, w.back()) != w.end() - 1))) return true;  // "마셔도 되나", "오르는 중이야 내리는 중이야"
     if (w.size() > 2 && ends(w.back(), {"나", "까", "니", "냐"}) && std::any_of(w.begin(), w.end() - 1, supposes)) return true;  // "와트가 높으면 무리가 가나"
     if (!questionWord(w)) return false;
-    for (const char* k : {"혀", "켜", "춰", "쳐", "워", "러", "겨", "셔", "야", "지", "니", "냐", "까", "나", "나요", "가요", "요", "죠", "예요", "에요", "대", "래", "해", "돼", "어", "아", "달라", "달라요", "더라", "더라고", "던가", "인가", "은가", "는가", "습니까", "여", "려", "져", "와", "가"}) if (pc::endsWith(w.back(), k)) return true;
+    for (const char* k : {"혀", "써", "커", "꺼", "켜", "춰", "쳐", "워", "러", "겨", "셔", "야", "지", "니", "냐", "까", "나", "나요", "가요", "요", "죠", "예요", "에요", "대", "래", "해", "돼", "어", "아", "달라", "달라요", "더라", "더라고", "던가", "인가", "은가", "는가", "습니까", "여", "려", "져", "와", "가"}) if (pc::endsWith(w.back(), k)) return true;
     return false;
 }
 inline int coda(const std::string& w, size_t at) {  // 그 자리 글자의 받침 번호. 없으면 0, 한글이 아니면 -1
@@ -174,7 +174,7 @@ inline Opened opened(const std::vector<std::string>& w) {
         std::string upto; for (size_t n = 0; n < k; ++n) upto += (n ? " " : "") + w[n];
         if (std::regex_search(x, app) || oneOf(stem(x), tool) || places::siteIn(upto).has_value() || namedApp(stem(x))) return Opened::App;
         if (std::regex_search(x, thing)) return Opened::Thing;
-        if (w[i] == "가서" || w[i] == "켜" || w[i] == "열어" || w[i] == "들어가") continue;  // "제주도 가서"는 켜는 말이 아니다
+        if (w[i] == "가서" || starts(w[i + 1], {"두", "둘", "놓", "있"})) continue;  // "제주도 가서"는 켜는 말이 아니다
         return tellsHow(rest) && rest.find("추천") == std::string::npos && rest.find("가격") == std::string::npos ? Opened::Thing : Opened::App;
     }
     return Opened::None;
@@ -237,11 +237,12 @@ inline bool mine(const std::string& text, std::vector<std::string> w, bool find)
         if (kept && (oneOf(next, thing) || known(next) || oneOf(x == "둔" || x == "놓은" ? prev : x.substr(0, x.size() - (pc::endsWith(x, "둔") ? 3 : 6)), {"해", "적어", "써", "저장해", "메모해", "정해", "정리해", "기록해", "예약해", "받아", "모아", "열어", "찍어", "만들어"}))) return true;  // "적어 둔 아이디어"
         const size_t verb = x == "둔" || x == "놓은" ? i - 1 : i;  // "넣어 둔"의 넣어, "모아둔"
         if (kept && i && !law && !told && verb < w.size() && (before || starts(w[verb], {"복사", "녹화", "녹음", "캡처", "백업", "압축", "설치", "다운"}) || (verb && ends(w[verb - 1], {"에", "에다", "에다가"}) && (named(w[verb - 1], device) || named(w[verb - 1], record))))) return true;  // "아까 해 둔 …", "즐겨찾기에 넣어 둔 …"
-        const bool did = pastModifier(x) || pc::endsWith(x, "던");
+        const bool did = (pastModifier(x) && !(x == "적은" && !before && !(i && ends(prev, {"에", "에다", "에다가"})))) || pc::endsWith(x, "던");  // "유지비 적은 건"은 적어 둔 것이 아니다
         if (did && !other && !told && !law && (oneOf(next, thing) || known(next)) && !(i && !oneOf(prev, {"새로", "마지막으로", "따로", "바로"}) && pc::endsWith(prev, "로"))) return true;  // "예매한 거", "듣던 노래"
         if (before && !other && !told && ((did && !next.empty() && !starts(next, {"거"}) && i && named(prev, past)) || named(x, record))) return true;  // "지난주에 쓴 돈", "지난번 회의록"
     }
     if (find) return false;
+    if (!law && (before || !told) && things && std::any_of(w.begin(), w.end(), pastModifier) && std::regex_search(t, std::regex("어디(?:에|로)?(?:있|갔|뒀|놨|놓)"))) return true;  // "작년에 찍은 졸업식 영상 어디 갔지?"
     const bool dated = std::any_of(w.begin(), w.end(), [](const std::string& x) { return named(x, ownEvents()); });
     if (seek && foreign && !inside && !dated && !(been(w) && !other && !std::regex_search(t, happened)) && !std::regex_search(t, state)) return false;  // "전기 요금이 얼마나 올랐는지 알아봐 줘". 무엇의 이야기인지 말했다
     if (inside && !told && !foreign && questionWord(w)) return true;  // "하드디스크에 뭐가 제일 많아?"
@@ -407,7 +408,7 @@ inline bool ownHabit(const std::vector<std::string>& head) {
 }
 // 어떻게 하면 좋은지를 묻는 말. 이것이 없이 내 것이나 아는 사람의 것을 물으면 그 일을 묻는 말이다("동생 학교 몇 시에 끝나?")
 inline bool seeksAdvice(const std::string& s, const std::vector<std::string>& w) {
-    static const std::regex r("야(?:하|해|돼|되|할|될)|는게(?:좋|나아|낫|맞)|(?:뭐가|어떤게|뭘)(?:더|제일|가장)?(?:좋|있|나아|도움)|괜찮|위험|정상|안전|수치|심각|문제|어떻게(?:해|하)|왜|얼마나(?:해|쉬|걸려|드|먹)|있을까|수있");
+    static const std::regex r("야(?:하|해|돼|되|할|될)|는게(?:좋|나아|낫|맞)|(?:뭐가|어떤게|뭘)(?:더|제일|가장)?(?:좋|있|나아|도움)|괜찮|위험|정상|안전|수치|심각|원인|까닭|얼마쯤|얼마정도|뭘까|평균|문제|어떻게(?:해|하)|왜|얼마나(?:해|쉬|걸려|드|먹)|있을까|수있");
     if (tellsHow(s) || std::regex_search(s.substr(0, 1500), r)) return true;
     for (size_t i = 0; i < w.size(); ++i) if (supposes(w[i]) || allows(w[i], i + 1 < w.size() ? w[i + 1] : std::string())) return true;
     return false;
