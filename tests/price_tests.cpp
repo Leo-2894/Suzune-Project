@@ -62,7 +62,7 @@ static void words() {  // 최저가를 묻는 말만 알아듣고, 모르면 전
     for (const char* piece : {"가나 ", "어디가 ", "제일 싼 ", "최저가 ", "중고 ", "1TB ", "|"}) { std::string s; while (s.size() < kMaxInputBytes - 40) s += piece; best::asks(s + "최저가 찾아 줘"); best::fits({"가나", "", "", "", ""}, s); best::rowsIn(s); best::itemsIn("품목: " + s); }  // 되풀이되는 긴 글에도 꺼지지 않는다
 }
 
-static void later() {  // 시간을 말한 찾기는 바로 찾고, 상품 이름에서 시간 말을 뺀다(사용자 결정 8279439570). 이름의 일부인 시간은 둔다
+static void timed() {  // 시간을 말한 찾기는 바로 찾고, 상품 이름에서 시간 말을 뺀다(사용자 결정 8279439570). 이름의 일부인 시간은 둔다
     struct Row { const char *text, *item; };
     for (const Row& r : {Row{"10분 뒤에 가나 키보드 최저가 찾아 줘", "가나 키보드"}, {"이따 가나 키보드 어디가 제일 싸?", "가나 키보드"}, {"두 시간 후에 다라 세제 최저가 알려 줘", "다라 세제"}, {"내일 오후 3시쯤 다라 세제 최저가 찾아 줘", "다라 세제"}, {"가나 키보드 30분 있다가 최저가 찾아 줘", "가나 키보드"}, {"좀 이따가, 마바 우산 최저가 찾아 줘", "마바 우산"}, {"오늘 저녁 7시 반에 마바 우산 최저가 찾아 줘", "마바 우산"},
                          {"30분 타이머 최저가 찾아 줘", "30분 타이머"}, {"3분 카레 20개 어디가 제일 싸?", "3분 카레 20개"}, {"한 시간 모래시계 최저가 찾아 줘", "한 시간 모래시계"}, {"10분 뒤에 꺼지는 전기 플러그 최저가 찾아 줘", "10분 뒤에 꺼지는 전기 플러그"}, {"내일 도착하는 우산 최저가 찾아 줘", "내일 도착하는 우산"}, {"아침 식사용 시리얼 최저가 찾아 줘", "아침 식사용 시리얼"}}) {
@@ -85,6 +85,46 @@ static void elsewhere() {  // 끝이 "최저가 찾아 줘"여도 앱이나 파�
         }
     }
     CHECK(deep::coda("K", static_cast<size_t>(-2)) == -1 && !best::asks("가게에서 K 최저가 찾아 줘"));  // 한 글자 낱말
+}
+
+static void reasons() {  // 까닭이 붙은 사정은 어떤 꼴이든 보내기 전에 묻는다. 물건을 꾸미기만 하는 말은 묻지 않는다(#177 순서 2의 고치기)
+    for (const char* s : {"손목이 시큰거려서", "손목 시큰거려서", "아이 비염이라서", "야근하느라", "비가 새는 바람에", "층간 소음 때문에", "눈이 침침하길래", "새벽에 자꾸 깨는 탓에", "혼자 살다 보니", "면접을 보게 돼서", "손목을 다쳐서 쓰는", "허리가 굽어서 쓰는", "추워서 덮는", "윗집이 뛰는 통에", "아이가 예민한 터라", "혼자 사는 처지라서", "감기가 옮을까 봐", "먼지가 많아"}) {
+        App a; a.say(std::string(s) + " 가나 담요 최저가 찾아 줘"); if (!a.m.sent.empty() || a.ctx.tasks.list().empty() || a.ctx.tasks.list().back().status != pc::Status::Pending) { std::printf("묻지 않음: %s\n", s); ++failures; }
+    }
+    for (const char* s : {"돌돌 감아서 쓰는 가나 담요", "물에 적셔서 쓰는 가나 수건", "뜨거운 물에 우려서 마시는 가나 차", "벽에 기대어 세워서 쓰는 가나 거울", "충전해서 쓰는 가나 손전등", "가나 푸드 프로세서", "가나 영어 참고서"}) {
+        App a; a.say(std::string(s) + " 최저가 찾아 줘"); if (a.m.of("품목") != 1) { std::printf("괜히 묻거나 안 찾음: %s\n", s); ++failures; }
+    }
+}
+
+static void tasks() {  // 상품 없이 시킨 일만 있으면 값을 찾지 않고 평소 대화로 간다
+    for (const char* s : {"일정표 켜서", "가계부 열고", "그림 저장하고서", "음악 끈 다음", "다운로드 끝나면", "설치 끝나는 대로", "계산기 켜면서", "화면 밝아지면 바로", "메모 적어 두고", "파일 내려받는 동안"}) {
+        App a; a.say(std::string(s) + " 최저가 찾아 줘"); if (!a.m.sent.empty() || a.m.chats.size() != 1) { std::printf("상품으로 봄: %s\n", s); ++failures; }
+    }
+    for (const char* s : {"가나 미니 냉장고", "가나 소형 금고", "가나 반찬 저온고", "가나 차량용 컴프레서", "가나 컵라면", "가나 비빔냉면", "가나 안내서"}) { App a; a.say(std::string(s) + " 최저가 찾아 줘"); if (a.m.of("품목") != 1) { std::printf("상품으로 보지 않음: %s\n", s); ++failures; } }
+}
+
+static void codes() {  // 숫자는 같고 글자가 다른 번호는 페이지를 봤어도 1위가 아니다
+    struct T { const char *model, *name; bool first; };
+    for (const T& t : {T{"BR-30A", "보람 온풍기 BX-30A", false}, {"BR-30A", "보람 온풍기 BR-30AX", false}, {"BR-30A", "보람 온풍기 BR30B 화이트", false}, {"BR-30A", "보람 BX 30A 온풍기 30m2", false}, {"BR-30A", "보람 온풍기 BR-30", false}, {"720GZ", "보람 온풍기 R720GZ", false}, {"LM50", "보람 온풍기 LV50L 50L", false}, {"", "보람 온풍기 BX-30A", false}, {"H4-250", "보람 온풍기 J4-250 가정용", false}, {"H4-250", "보람 온풍기 H4-250RS 가정용", false}, {"H4-250", "보람 온풍기 H4250 가정용", true},
+                       {"BR-30A", "보람 온풍기 BR-30A-W", true}, {"BR-30A", "보람 온풍기 br 30 a", true}, {"BR-30A", "[보람] BR30A온풍기 220V 정품", true}, {"BR-30A", "보람 온풍기 가정용 220V 30mm 배관", true}, {"BR-30A", "보람 온풍기 가정용", true}, {"BR-3-A5", "보람 온풍기 BR3A5", true}}) {
+        App a; const std::string model = t.model, row = line("가게A", t.name, "30,000", "0", A); a.m.item = std::string("품목: 보람 온풍기") + (model.empty() ? " BR-30A" : "") + " | 보람 | " + (model.empty() ? "-" : model) + " | - | -"; a.find(row); a.look(A, row); a.say("보람 온풍기 최저가 찾아 줘");
+        const auto& v = a.last().sections; const bool first = !v.empty() && v[0].first; if (first != t.first || (!first && (v.empty() || v[0].unsure.size() != 1))) { std::printf("번호: %s / %s -> %s\n", t.model, t.name, first ? "1위" : "1위 아님"); ++failures; }
+    }
+}
+
+static void loose() {  // 모델이 칸을 조금 다르게 적어도 뜻이 하나면 읽고, 갈리면 모름으로 둔다. 읽지 못한 줄은 세서 알린다
+    const std::string url = std::string(" | ") + A, base = "가게 | 이름 | 50,000원 | 3,000원 | 새것 | 국내 | 맞음" + url;
+    for (const std::string& s : {"1. 값: " + base, "• 값: " + base, "값: " + base + " |", "| 값: " + base + " |", "값： " + base, base, "값: 가게 ｜ 이름 ｜ 50,000원 ｜ 3,000원 ｜ 새것 ｜ 국내 ｜ 맞음 ｜ " + A, "값: 가게 | 이름 | 50,000원 | 3,000원 | 53,000원 | 새것 | 국내 | 맞음" + url, "값: " + base + " | 재고 있음", "값: 가게 | 이름 | 50,000원 | 합계 53,000원 | 3,000원 | 새것 | 국내 | 맞음" + url}) {
+        const auto r = best::rowsIn(s + "\n"); if (r.size() != 1 || r[0].price != 50000 || r[0].ship != 3000 || r[0].state != "새것" || r[0].area != "국내" || r[0].same != "맞음" || r[0].name != "이름") { std::printf("줄 읽기: %s\n", s.c_str()); ++failures; }
+    }
+    int unread = 0; CHECK(best::rowsIn("값: 가게 | 이름 | 3,000원 | 50,000원 | 70,000원 | 새것 | 국내 | 맞음" + url + "\n값: 없음\n못 봄\n값: 가게 | 이름 | 쿠폰가 | 0 | 새것 | 국내 | 맞음" + url, false, &unread).empty() && unread == 2);
+    struct P { const char* text; long long price; bool rough; }; for (const P& p : {P{"약 12,000원", 12000, true}, {"~12,000원", 12000, true}, {"12,000 KRW", 12000, false}, {"12,000원(판매가)", 12000, false}, {"12,000원(행사)", 12000, true}, {"12,000원(쿠폰 적용)", 0, false}, {"12,000원(정가 15,000원)", 0, false}, {"12,000원~", 0, false}, {"10,000~12,000원", 0, false}}) { bool rough = false; const auto n = best::priceIn(p.text, rough); if (n.value_or(0) != p.price || (n && rough != p.rough)) { std::printf("물건값: %s\n", p.text); ++failures; } }
+    struct S { const char* text; long long price, ship; }; for (const S& x : {S{"무료(오늘출발)", 60000, 0}, {"무료(0원)", 60000, 0}, {"배송비 3,000원", 60000, 3000}, {"무료(제주 3,000원 추가)", 60000, 0}, {"3,000원(5만원 이상 무료)", 20000, 3000}, {"3,000원(5만원 이상 무료)", 60000, -1}, {"무료(5만원 이상)", 60000, -1}, {"5만원 이상 무료", 60000, -1}, {"무료(회원)", 60000, -1}, {"조건부 무료", 60000, -1}, {"3,000원(묶음 배송 무료)", 20000, -1}}) if (best::shipIn(x.text, x.price).value_or(-1) != x.ship) { std::printf("배송비: %s\n", x.text); ++failures; }
+    for (const char* s : {"새 상품", "새 제품", "신품", "새것(미개봉)", "정품 새것"}) CHECK(best::stateIn(s) == "새것"); for (const char* s : {"새것(개봉)", "새것 아님", "새것급", "새 상품 같은 중고", "새것 또는 중고", "미개봉 아님"}) CHECK(best::stateIn(s) != "새것");
+    for (const char* s : {"국내배송", "국내 판매", "한국"}) CHECK(best::areaIn(s) == "국내"); for (const char* s : {"국내가 아님", "국내(해외 직구)", "해외배송", "한국어 지원"}) CHECK(best::areaIn(s) != "국내");
+    for (const char* s : {"일치", "같음", "맞음."}) CHECK(best::sameIn(s) == "맞음"); for (const char* s : {"불일치", "맞음(색은 다름)", "거의 같음"}) CHECK(best::sameIn(s) != "맞음");
+    App a; const std::string rough = line("가게A", N, "약 20,000원", "0", A), well = line("가게B", N, "30,000", "0", B); a.find(rough + well + "값: 가게 | " + N + " | 가격 문의 | 0 | 새것 | 국내 | 맞음" + url); a.look(A, rough); a.look(B, well); const ChatResult r = a.say(Q);
+    CHECK(a.last().sections[0].first && a.last().sections[0].rows[0].seller == "가게B" && a.last().sections[0].cheaper.size() == 1 && a.last().unread == 1 && has(a.last().note, "읽지 못한 줄이 1줄"));  // "약"은 확인한 값이 아니다
 }
 
 static void reads() {  // 받은 줄 읽기와 같은 품목인지 보기
@@ -357,7 +397,7 @@ static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 �
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); elsewhere(); later(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
+    words(); elsewhere(); timed(); reasons(); tasks(); codes(); loose(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }
