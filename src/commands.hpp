@@ -277,7 +277,7 @@ struct CommandContext {
     struct PlaceAsk { long long gate = 0; places::Choice c; std::string name, url; };  // name 이 있으면 저장 승인이다
     places::Choice::Way placeWay = places::Choice::Pass;  // 마지막 부탁에서 고른 길. 시험 도구(placeeval.hpp)가 읽는다
     std::string placeLook;
-    struct Deep { std::atomic<bool> on{false}; deep::Past last; int since = 0; long long gate = 0; std::string ask; };  // 딥 서치(#177): 켜짐, 바로 앞 딥 서치와 그 뒤의 대화 수, 승인을 기다리는 물음. 모두 메모리에만(on 밖은 mu 로 보호)
+    struct Deep { std::atomic<bool> on{false}; deep::Past last; int since = 0; long long gate = 0; std::string ask; VoiceNote voice; };  // 딥 서치(#177): 켜짐, 바로 앞 딥 서치와 그 뒤의 대화 수, 승인을 기다리는 물음. 모두 메모리에만(on 밖은 mu 로 보호)
     Deep deep;
     struct Best { best::Trip trip; std::vector<best::Item> options; long long gate = 0; bool fresh = false; best::Report last; };  // 최저가 찾기(#177 §4): 묻는 동안 기다리는 것과 마지막 결과. 메모리에만(mu 로 보호). fresh: 칸을 보인 뒤의 첫 입력이다
     Best best;
@@ -528,9 +528,9 @@ inline std::optional<ChatResult> laterCommand(ChatProvider& provider, CommandCon
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult deepSwitch(ChatProvider& provider, CommandContext& ctx, bool on);  // 딥 서치(#177)는 deepcmd.hpp
-inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void()>& begin);
+inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void(bool)>& busy);
 inline std::optional<ChatResult> deepAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
-inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool waiting, const std::function<void()>& begin);  // 최저가 찾기(#177 §4)는 bestcmd.hpp
+inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool waiting, const std::function<void(bool)>& busy);  // 최저가 찾기(#177 §4)는 bestcmd.hpp
 inline std::optional<ChatResult> bestAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
@@ -766,7 +766,8 @@ inline std::optional<ChatResult> alarmAfter(ChatProvider& provider, CommandConte
 // live 를 주면 대화의 답을 문장마다 넘긴다(Issue #168). `.` 명령과 자료가 든 답은 지금까지처럼 돌려주는 값에만 있다. 돌려준 답의 live 가 참이면 text 앞부분은 이미 넘긴 글이다.
 struct LivePiece { std::string text, scene, emotion; unsigned dub = 0; bool wait = false; };  // text: 화면에 이을 글, dub: 그 답의 더빙 번호, wait: 글은 끝났고 앱이 일을 더 한다
 using LiveOut = std::function<void(const LivePiece&)>;
-inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
+// declined: 딥 서치의 나누기가 웹에서 찾을 말이 아니라고 돌려준 말이다. 딥 서치로 다시 보내지 않는다
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}, bool declined = false) {
     const std::string input = voice.on ? dot::stripVoiceDot(heard) : heard;
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
@@ -830,9 +831,12 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
             return r;
         }
-        const auto begin = [&] { if (live) { live({{}, {}, {}, 0, true}); talking.unlock(); } };
-        if (!escaped) if (auto b = bestReply(provider, ctx, sent, ticket, voice, choosing, begin)) return *b;
-        if (!escaped) if (auto d = deepReply(provider, ctx, sent, ticket, voice, begin)) return *d;
+        const auto busy = [&](bool on) {  // 딥 서치나 최저가 찾기를 하는 동안은 다른 말을 할 수 있다. 평소 대화로 넘어오면 처음처럼 되돌린다
+            if (live && on) { live({{}, {}, {}, 0, true}); talking.unlock(); } else if (live) talking.lock();
+            if (!on) job->renew();
+        };
+        if (!escaped && !declined) if (auto b = bestReply(provider, ctx, sent, ticket, voice, choosing, busy)) return *b;
+        if (!escaped && !declined && !best::sendsAway(sent)) if (auto d = deepReply(provider, ctx, sent, ticket, voice, busy)) return *d;
         job->count();
         unsigned dub = 0; std::shared_ptr<onecall::Voice> flowing;
         const LiveSink sink{[&](const std::shared_ptr<onecall::Voice>& v) { flowing = v; ctx.dub.follow(ticket, v); },

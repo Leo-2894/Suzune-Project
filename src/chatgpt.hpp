@@ -818,6 +818,14 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         if (history_.size() >= 2) history_[history_.size() - 2].second += appNote(note);
     }
+    void dropContext(const std::string& user) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (size_t i = history_.size(); i >= 2; i -= 2) {
+            const std::string& said = history_[i - 2].second; if (said != user && said.rfind(user + "\n(앱 기록: ", 0) != 0) continue;
+            if (i >= 4) history_[i - 4].second += said.substr(user.size());
+            history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(i - 2), history_.begin() + static_cast<std::ptrdiff_t>(i)); return;
+        }
+    }
 
     // 모델 목록(API 요청 1회). visibility 가 list 이고 식별자 모양인 slug 만 돌려준다.
     bool listModels(std::vector<std::string>& out, Fail& fail) {
