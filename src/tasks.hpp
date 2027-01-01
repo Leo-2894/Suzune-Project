@@ -764,20 +764,24 @@ inline bool fixedRead(Action a, const std::string& input) {
 
 // 새 텍스트 파일: 모델이 붙인 확장자 .txt 는 빼고 입력과 견준다("메모 파일" ↔ "메모.txt")
 inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch ? w.substr(0, w.find('>')) : w; }  // 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
-// 닫을 창의 "말한 이름 > 원래 이름"(#175). 그 이름을 온전한 낱말로 말했을 때만 말한 이름으로 본다. 아니면 그대로 두어 묻는다: 가리킨 말("그 창"), 더 긴 이름의 조각("노트북"의 "노트"), 창이 아니라 탭이나 페이지를 닫으라는 말
+// 닫을 창의 이름(#175). 그 이름을 온전한 낱말로 말했고 닫으라는 것이 그 창 전체일 때만 말한 이름으로 본다. 아니면 입력에 없는 글을 돌려주어 묻는다: 가리킨 말("그 창"), 더 긴 이름의 조각("노트북"의 "노트"), 탭이나 페이지, 그 앱의 안이나 옆에 있는 것("메모장 뒤에 있는 거", "메모장은 놔두고 그 창")
 inline std::string closing(Action a, const std::string& words, const std::string& input) {
-    const std::string w = asTyped(a, squash(words)), said = w.substr(0, w.find('>')), in = squash(input); if (a != Action::WindowClose || said.empty() || said == w) return w;
-    for (const char* k : {"창", "앱", "프로그램", "윈도우", "화면", "그창", "이창", "저창", "그앱", "이앱", "저앱", "그거", "이거", "저거", "그것", "이것"}) if (said == k) return w;
-    for (const char* k : {"탭", "페이지", "사이트", "팝업", "tab"}) if (in.find(k) != std::string::npos) return w;
-    std::vector<std::string> parts; std::istringstream is(input); for (std::string t; is >> t;) parts.push_back(squash(t));
+    const std::string w = asTyped(a, squash(words)), said = w.substr(0, w.find('>')), in = squash(input); if (a != Action::WindowClose || said.empty()) return w;
+    const std::string ask = said == w ? w + ">\x01" : w;
+    for (const char* k : {"탭", "페이지", "사이트", "팝업", "tab"}) if (said.find(k) == std::string::npos && in.find(k) != std::string::npos) return ask;
+    for (const char* k : {"창", "앱", "프로그램", "윈도우", "화면", "그창", "이창", "저창", "그앱", "이앱", "저앱", "그거", "이거", "저거", "그것", "이것", "지금창", "현재창"}) if (said == k) return w;
+    static const std::regex other("(?:두고|놔두|냅두|놔둬|말고|그대로|계속)|(?:^| )(?:그 ?)?(?:뒤|밑|옆|위|앞|안|속|아래)(?:에|쪽|의)|(?:^| )(?!(?:그|이|저)(?:거|것|건)|창|앱|프로그램|그만|이만|잠깐만|조금만|이제)[^ ]+(?:만|들|을|를)(?= )");
+    std::vector<std::string> parts; std::istringstream is(input.substr(0, 3000)); for (std::string t; is >> t;) parts.push_back(squash(t));
     for (size_t i = 0; i < parts.size(); ++i) {
         std::string s; size_t k = i; while (k < parts.size() && s.size() < said.size()) s += parts[k++];
         if (s.compare(0, said.size(), said) != 0) continue;
-        const std::string rest = s.substr(said.size()), next = rest.empty() && k < parts.size() ? parts[k] : rest; if (!rest.empty() && std::strchr(".,!?~", rest[0])) return said;
-        for (const char* t : {"창", "앱", "프로그램", "윈도우", "닫", "꺼", "끄", "종료", "좀", "이제", "그만", "지금", "빨리", "얼른", "바로"}) if (next.rfind(t, 0) == 0) return said;  // "비주얼 스튜디오 코드"의 "비주얼 스튜디오"는 다른 앱이다
-        if (!rest.empty()) for (const char* t : {"을", "를", "은", "는", "만", "이", "가", "도", "랑", "하고"}) if (rest.rfind(t, 0) == 0) return said;
+        const std::string rest = s.substr(said.size()), next = rest.empty() && k < parts.size() ? parts[k] : rest; bool whole = next == "다" || (!rest.empty() && std::strchr(".,!?~", rest[0]));
+        for (const char* t : {"창", "앱", "프로그램", "윈도우", "닫", "꺼", "끄", "종료", "좀", "이제", "그만", "지금", "빨리", "얼른", "바로", "켜져", "열려", "떠"}) whole = whole || next.rfind(t, 0) == 0;  // "비주얼 스튜디오 코드"의 "비주얼 스튜디오"는 다른 앱이다
+        if (!rest.empty()) for (const char* t : {"을", "를", "은", "는", "만", "이", "가", "도", "랑", "하고", "부터"}) whole = whole || rest.rfind(t, 0) == 0;
+        std::string between; for (; k < parts.size(); ++k) { if (parts[k].rfind("닫", 0) == 0 || parts[k].rfind("꺼", 0) == 0 || parts[k].rfind("끄", 0) == 0 || parts[k].rfind("종료", 0) == 0) break; between += parts[k] + " "; }
+        if (whole && !std::regex_search(between, other)) return said;
     }
-    return w;
+    return ask;
 }
 
 inline bool takenBack(Action a, const std::string& words, const std::string& input);
