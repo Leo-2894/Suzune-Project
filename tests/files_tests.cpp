@@ -505,6 +505,16 @@ int main(int argc, char** argv) {
         CHECK(g.fail == Failure::NoPermission);
     }
 
+    {   // 폴더 안 파일 수(#175 바퀴 3): 바로 든 것만, 숨긴 것은 빼고 센다. 바꾸지 않는다
+        const std::wstring d = home + L"\\셀것"; CreateDirectoryW(d.c_str(), nullptr);
+        const auto ask = [&] { const Found f = fx->find(Action::FileCount, "홈\\셀것"); return f.items.size() == 1 ? fx->run(Action::FileCount, f.items[0]) : Done{f.fail, f.why}; };
+        CHECK(ask().say == "그 폴더는 비어 있어.");
+        put(d + L"\\a.txt", "1"); put(d + L"\\b.txt", "2"); put(d + L"\\h.txt", "3"); SetFileAttributesW((d + L"\\h.txt").c_str(), FILE_ATTRIBUTE_HIDDEN);
+        CreateDirectoryW((d + L"\\안").c_str(), nullptr); put(d + L"\\안\\c.txt", "4");
+        const Done r = ask(); CHECK(r.fail == Failure::None && r.say.find("파일이 2개") != std::string::npos && r.say.find("폴더도 1개") != std::string::npos);
+        CHECK(fx->find(Action::FileCount, "없는폴더이름").fail != Failure::None);
+    }
+
     wipe(base);
     std::printf(failures ? "files_tests: %d failures\n" : "files_tests ok\n", failures);
     return failures ? 1 : 0;

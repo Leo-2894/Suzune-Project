@@ -670,8 +670,15 @@ inline bool requestForm(Action a, const std::string& input) {
     if (!infoAction(a)) return false;
     bool question = asked;
     for (const char* k : {"야", "냐", "니", "나요", "까", "지", "요", "어"}) if (endsWith(in, k)) question = true;
+    if (onlyTells(a)) {  // 읽어 알려 주기만 하는 일은 말로 물을 때의 다른 끝말도 묻는 말이다(#175 바퀴 3)
+        for (const char* k : {"나", "써", "돼", "가", "더라", "려나", "는데", "던가"}) if (endsWith(in, k)) question = true;
+        for (const char* k : {"좀", "좀요"}) if (endsWith(in, k)) return true;  // "파일 개수 좀"
+        static const std::regex either("(?:이야|야|이냐|냐|이에요|예요|인가|니) [^ ]+(?: [^ ]+)?(?:이야|야|이냐|냐|이에요|예요|인가|니)[ .!~?]*$");  // "홈이야 프로야"
+        if (input.size() <= 1000 && std::regex_search(input, either)) return true;
+    }
     if (!question) return false;
     if (asked && onlyTells(a)) return true;
+    if (onlyTells(a) && in.find("어느") != std::string::npos) return true;
     for (const char* k : {"몇", "얼마", "언제", "무슨", "뭐", "뭔", "누구", "누가", "어떤", "어떻게", "어때", "남았", "있어", "있나"}) if (in.find(k) != std::string::npos) return true;  // 묻는 낱말이 있어야 질문이다
     return false;
 }

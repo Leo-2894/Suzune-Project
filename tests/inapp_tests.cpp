@@ -106,6 +106,11 @@ static void rules() {
     CHECK(n(Room::Note, "키 1\n쓰기 우유") == 2 && n(Room::Note, "```\n키 2\n```") == 1 && n(Room::Other, "누르기 보기") == 1);
     for (const char* a : {"", "없음", "없음 (못 해)", "키 0", "키 99", "키 -1", "키 하나", "키 1 2", "좋아, 할게", "키 1\n그리고 저장할게", "쓰기", "누르기", "키1", "키 1\n키 1\n키 1\n키 1\n키 1\n키 1"}) { const auto p = inapp::planOf(Room::Note, a); SAY(p.steps.empty() && !p.why.empty(), a); }
     CHECK(inapp::planOf(Room::Note, "쓰기 하나\\n둘").steps.at(0).text == "하나\n둘");
+    {   // `키`를 빠뜨린 번호(#175 바퀴 3): 번호가 아니고는 읽을 수 없을 때만 받는다
+        const auto with = [](Room r, const char* a, const char* said) { return inapp::planOf(r, a, said).steps.size(); };
+        CHECK(with(Room::Web, "1\n1", "새 탭 둘 열어 줘") == 2 && with(Room::Web, "3", "닫은 탭 살려 줘") == 1 && with(Room::Calc, "쓰기 12*3\n1", "12 곱하기 3") == 2 && with(Room::Note, "6", "글자 좀 키워 줘") == 1);
+        CHECK(with(Room::Note, "쓰기 하나\n2\n3", "하나, 둘, 셋을 줄마다 써 줘") == 0 && with(Room::Calc, "3", "삼 눌러 줘") == 0 && with(Room::Calc, "쓰기 12\n2", "십이") == 0 && with(Room::Web, "3", "3번 탭으로 가 줘") == 0 && with(Room::Other, "1", "설정 첫째 눌러 줘") == 0 && with(Room::Web, "99", "새 탭") == 0);
+    }
     // 식
     CHECK(inapp::sumOf("12 × 7") == "12*7" && inapp::sumOf("1,200 ÷ 4 =") == "1200/4" && inapp::sumOf("(3+4)*2") == "(3+4)*2" && inapp::sumOf("2**3") == "2^3");
     for (const char* s : {"", "12 kg", "3 더하기 4", "++", "1;2", "=cmd", "sin(3)", "5*-3", "2//3", "7, 18, 250", "7 18 250", "7,18,250", "1,2+3", "7.18.250"}) SAY(inapp::sumOf(s).empty(), s);

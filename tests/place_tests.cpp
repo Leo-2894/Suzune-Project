@@ -312,6 +312,12 @@ static void saving() {
         Pc pc(file);
         CHECK(has(pc.say(".이 화면을 아침 뉴스로 저장해 줘").text, "주소를 같이 알려 줘") && pc.model.decides == 0);                                 // 연 것이 없으면 주소를 달라고 한다
         pc.say(".카카오페이지 요일 웹툰 열어 줘", {cells("카카오페이지", "-", "요일 웹툰")});
+        {   // 점 없이 쓴 말(#175 바퀴 3): 방금 연 화면을 가리키고 이름을 붙이라는 말일 때만, `.` 명령처럼 이름과 주소를 보이고 묻는다
+            Pc none; for (const char* q : {"이 화면을 아침 뉴스로 저장해 줘", "이 사이트 아침 뉴스라고 기억해 줘"}) CHECK(none.say(q).taskJson.empty() && none.model.chats == 1 && !(none.model.chats = 0));  // 연 화면이 없으면 전처럼 대화다
+            for (const char* q : {"방금 연 화면을 요일 만화로 저장해 줘", "이 사이트 요일 만화라고 기억해 줄래?", "이 페이지를 요일 만화란 이름으로 등록해 주세요"}) { const ChatResult n = pc.say(q); CHECK(has(n.taskJson, "'요일 만화'") && has(n.taskJson, "https://page.kakao.com/") && pc.model.decides == 0 && pc.model.chats == 0 && pc.ctx.places.all().saved.empty()); }
+            for (const char* q : {"화면 밝기 설정 이대로 저장해", "이 화면을 그림으로 저장해 줘", "이 페이지 즐겨찾기로 저장해 줘", "이 화면을 요일 만화로 저장해 달래", "이 화면 요일 만화로 저장하지 마", "내일 이 화면을 요일 만화로 저장해 줘"}) CHECK(pc.say(q).taskJson.empty());
+            pc.model.chats = 0;
+        }
         ChatResult r = pc.say(".매일 보는 웹툰으로 저장해 줘");
         CHECK(has(r.taskJson, "매일 보는 웹툰") && has(r.taskJson, "https://page.kakao.com/menu/10010/screen/52/") && pc.ctx.places.all().saved.empty());
         CHECK(has(pc.approve(r).text, "저장했어") && pc.model.decides == 0);

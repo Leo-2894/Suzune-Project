@@ -143,6 +143,12 @@ int main(int argc, char** argv) {
         CHECK(deletes("다운로드 폴더 정리하고 오래된 건 지워 줘") && !deletes("다운로드 폴더 정리해 줘"));
         const auto d = dropped("정리 3번이랑 120 빼고 7"); CHECK(d.size() == 2 && d[0] == 3 && d[1] == 120);
     }
+    {  // 점 없이 쓴 말(#175 바퀴 3): 폴더를 가리키는 말과 시키는 말만 있을 때만이다
+        using chain::Feature;
+        for (const char* q : {"다운로드 폴더 정리해 줘", "바탕화면 종류별로 싹 나눠 줄래?", "사진들 달마다 따로 모아 주세요", "과제 폴더 확장자별로 분류해 줘", "문서 폴더 너무 지저분해, 유형별로 치워 줘"}) CHECK(chain::orders(Feature::Tidy, q));
+        for (const char* q : {"문서 정리해 줘", "사진 찍는 법 종류별로 정리해 줘", "다운로드 속도 느린 까닭 정리해 줘", "이따가 다운로드 폴더 정리해 줘", "엄마가 다운로드 폴더 정리해 달래", "다운로드 폴더 정리했어", "바탕화면 꾸미는 법 유형별로 정리해 줘", "다운로드 폴더 만드는 법 정리해 줘", "다운로드 폴더 정리할까", "회의 내용 종류별로 나눠 줘"}) CHECK(!chain::orders(Feature::Tidy, q));
+        CHECK(chain::orders(Feature::TidyBack, "아까 정리한 거 되돌려 줘") && !chain::orders(Feature::TidyBack, "되돌려 줘") && !chain::orders(Feature::TidyBack, "정리한 글 되돌려 줘"));
+    }
     {  // 기록은 쓴 그대로 읽고, 어긋난 기록은 읽지 않는다
         Log l; l.at = 77; l.folder = L"C:\\x"; l.dirs = {L"C:\\x\\문서"}; l.moves = {{L"C:\\x\\a.pdf", L"C:\\x\\문서\\a (2).pdf", 5, 123456789012ULL, 42, 99}};
         Log r; CHECK(readLog(writeLog(l), r) && r.at == 77 && r.dirs.size() == 1 && r.moves.size() == 1 && r.moves[0].to == L"C:\\x\\문서\\a (2).pdf" && r.moves[0].id == 123456789012ULL);
@@ -165,6 +171,14 @@ int main(int argc, char** argv) {
     };
     std::wstring home; std::filesystem::path journal;
 
+    {  // 점 없이 시켜도 `.` 명령과 같은 길이다: 옮기기 전에 묻고, 승인해야 옮기고, 말로 되돌린다
+        fresh(home, journal); put(home + L"\\a.pdf", "A"); App app(home, journal);
+        const ChatResult r = app.say("다운로드 폴더 정리해 줘", {"folder|다운로드\nby|type"});
+        CHECK(!r.taskJson.empty() && exists(home + L"\\a.pdf"));
+        app.approve(r); CHECK(!exists(home + L"\\a.pdf") && exists(home + L"\\문서\\a.pdf"));
+        app.say("정리한 거 되돌려 줘"); CHECK(exists(home + L"\\a.pdf") && app.model.calls == 0);
+        app.say("다운로드 폴더 정리하지 마"); app.say("다운로드 폴더 정리하고 오래된 건 지워 줘"); CHECK(exists(home + L"\\a.pdf"));
+    }
     {  // 폴더 바로 안의 파일만 다루고, 건너뛸 것은 까닭별로 센다
         fresh(home, journal);
         put(home + L"\\a.pdf", "A"); put(home + L"\\b.jpg", "B"); put(home + L"\\c.lnk", "L"); put(home + L"\\d.crdownload", "D"); put(home + L"\\cloud.pdf", "C");

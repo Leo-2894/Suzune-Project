@@ -188,6 +188,28 @@ int main(int argc, char** argv) {
         std::thread([&] { hr = CoGetApartmentType(&type, &how); }).join();
         CHECK(SUCCEEDED(hr) && type == APTTYPE_MTA);
     }
+    {   // 읽어서 알려 주기(#175 바퀴 3): 정한 것만 읽고, 바꾸지 않고, 프로그램 이름은 화면에만 둔다
+        struct Pc : FakeDev {
+            std::vector<sysctl::Program> list{{"가나", 2ull << 30}, {"다라", 5ull << 30}, {"마바", 1ull << 30}, {"사아", 3ull << 30}}; unsigned long long size = (16ull << 30) - (200ull << 20); std::string win = "Windows 11 Home 24H2"; long long up = 93900;
+            std::vector<sysctl::Program> programs() override { return list; } unsigned long long ram() override { return size; } std::string windows() override { return win; } long long upSeconds() override { return up; }
+        };
+        auto dev = std::make_shared<Pc>(); sysctl::SysExecutor x(nullptr, dev);
+        auto read = [&](const char* what) { const pc::Found f = x.find(Action::SysRead, what); return f.items.empty() ? pc::Done{f.fail, f.why} : x.run(Action::SysRead, f.items[0]); };
+        CHECK(has(read("volume").say, "지금 볼륨은 50이야.") && !has(read("volume").say, "음소거")); dev->mute = 1; CHECK(has(read("볼륨").say, "음소거라 소리는 안 나.") && dev->vol == 50);
+        CHECK(has(read("brightness").say, "40") && has(read("pc").say, "램은 16GB야.") && has(read("pc").say, "Windows 11 Home 24H2") && has(read("uptime").say, "1일 2시간 됐어."));
+        CHECK(read("temperature").fail == Failure::Unsupported && read("").fail == Failure::Unsupported);
+        const pc::Done top = x.run(Action::SysMemory, {});
+        CHECK(top.fail == Failure::None && !has(top.say, "가나") && !has(top.detail, "가나") && top.material.find("다라") < top.material.find("사아") && top.material.find("사아") < top.material.find("가나") && !has(top.material, "마바"));
+        CHECK(pc::shownOnly(Action::SysMemory));
+        dev->list.clear(); dev->size = 0; dev->win.clear(); dev->up = -1; dev->light = -1; dev->vol = -1;
+        CHECK(x.run(Action::SysMemory, {}).fail == Failure::VerifyFailed && read("pc").fail == Failure::VerifyFailed && read("uptime").fail == Failure::VerifyFailed && read("brightness").fail == Failure::Unsupported && read("volume").fail == Failure::NoTarget);
+        CHECK(sysctl::span(59) == "1분이 안 된 시간" && sysctl::span(3600) == "1시간" && sysctl::span(5 * 86400) == "5일");
+    }
+    {   // 말로 물으면 승인 없이 읽는다. 묻거나 시킨 말이 아니면 전처럼 승인 칸이다(바꾸는 일의 기준은 그대로)
+        for (const char* s : {"볼륨이 지금 어느 정도야", "이 노트북 윈도우가 홈이야 프로야", "메모리 뭐가 이렇게 많이 써", "켜 둔 지 얼마나 됐더라", "밝기 숫자 좀"}) CHECK(pc::requestForm(Action::SysRead, s));
+        for (const char* s : {"램을 새로 샀어", "윈도우 배경이 예쁘다"}) CHECK(!pc::requestForm(Action::SysRead, s));
+        CHECK(!pc::requestForm(Action::VolumeSet, "볼륨이 지금 어느 정도야") && !pc::requestForm(Action::VolumeSet, "볼륨 숫자 좀"));
+    }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("sysctl_tests ok\n");
     return 0;

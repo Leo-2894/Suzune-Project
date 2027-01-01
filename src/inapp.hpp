@@ -62,7 +62,7 @@ inline const char* kCannot = "이 앱 안에서 그 일을 하는 방법을 찾�
 
 inline std::string planNote(Room r) {
     std::string s = "너는 Windows 앱 하나 안에서 할 걸음을 정한다. 답은 걸음만 한 줄에 하나씩, 많아야 " + std::to_string(kMaxSteps) + "줄이다. 다른 말은 쓰지 않는다.\n걸음의 꼴:\n";
-    if (!rowsOf(r).empty()) s += "키 번호 (아래 표의 단축키)\n";
+    if (!rowsOf(r).empty()) s += "키 번호 (아래 표의 단축키. 번호 앞에 늘 `키`를 쓴다. 표의 첫째면 `키 1`)\n";
     if (r != Room::Web) s += "쓰기 글 (지금 글을 쓰는 칸에 그대로 넣을 글. 줄을 바꿀 곳에는 \\n)\n누르기 이름 (표에 없는 일일 때만. 화면의 단추, 메뉴, 탭, 목록 항목 하나의 이름을 사용자가 말한 대로)\n";
     s += "없음 (이 꼴로는 할 수 없을 때. 이것 하나만 쓴다)\n";
     if (!rowsOf(r).empty()) { s += "단축키 표:\n"; for (size_t i = 0; i < rowsOf(r).size(); ++i) s += std::to_string(i + 1) + ". " + rowsOf(r)[i].name + "\n"; }
@@ -98,9 +98,11 @@ constexpr const char* kAskTab = "?";  // tabTold: 모델에 한 번 묻는다
 inline size_t letters(const std::string& s) { size_t n = 0; for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80; return n; }
 inline int numberOf(const std::string& s) { const std::string t = pc::trimmed(s); if (t.empty() || t.size() > 3 || t.find_first_not_of("0123456789") != std::string::npos) return -1; return std::stoi(t); }
 
+inline size_t rowAt(Room r, const char* name) { const auto& v = rowsOf(r); for (size_t i = 0; i < v.size(); ++i) if (std::string(v[i].name) == name) return i; return v.size(); }
+inline bool isRow(Room r, const Step& s, const char* name) { return s.what == Step::Key && s.row == rowAt(r, name); }
 // 모델의 답을 걸음으로. 모르는 줄이 하나라도 있으면 아무것도 하지 않는다
 inline Plan planOf(Room r, const std::string& answer, const std::string& said = {}) {
-    Plan p; std::vector<std::string> lines; const auto no = [&](const std::string& why) { p.steps.clear(); p.why = why; return p; };
+    Plan p; bool wrote = false; std::vector<std::string> lines; const auto no = [&](const std::string& why) { p.steps.clear(); p.why = why; return p; };
     for (size_t at = 0; at <= answer.size();) { const size_t end = (std::min)(answer.find('\n', at), answer.size()); const std::string l = pc::trimmed(answer.substr(at, end - at)); at = end + 1; if (!l.empty() && l.rfind("```", 0) != 0) lines.push_back(l); }
     if (lines.empty() || (lines.size() == 1 && lines[0].rfind("없음", 0) == 0)) return no(kCannot);
     for (const std::string& l : lines) {
@@ -108,14 +110,13 @@ inline Plan planOf(Room r, const std::string& answer, const std::string& said = 
         if (const std::string k = rest("키"); !k.empty()) { const int n = numberOf(k); if (n < 1 || static_cast<size_t>(n) > rowsOf(r).size()) return no(kCannot); s.row = static_cast<size_t>(n - 1); }
         else if (std::string w = rest("쓰기"); !w.empty()) { if (said.find("\\n") == std::string::npos) for (size_t q = 0; (q = w.find("\\n", q)) != std::string::npos; ++q) w.replace(q, 2, "\n"); s.what = Step::Write; s.text = w; }
         else if (const std::string n = rest("누르기"); !n.empty()) { s.what = Step::Press; s.text = n; }
+        else if (const int bare = numberOf(l); bare >= 1 && static_cast<size_t>(bare) <= rowsOf(r).size() && (r == Room::Calc ? wrote && isRow(r, {Step::Key, static_cast<size_t>(bare - 1), {}}, kSum) : !wrote && said.find(l) == std::string::npos)) s.row = static_cast<size_t>(bare - 1);  // `키`를 빠뜨린 번호(#175 바퀴 3). 쓸 글의 다음 줄이나 사용자가 말한 수("3번 탭", "7 눌러 줘")일 수 있으면 받지 않는다
         else return no(kCannot);
-        p.steps.push_back(s);
+        wrote = wrote || s.what == Step::Write; p.steps.push_back(s);
     }
     if (p.steps.size() > kMaxSteps) return no("다섯 걸음 안에 끝나지 않는 일이라 시작하지 않았어. 나눠서 시켜 줘.");
     return p;
 }
-inline size_t rowAt(Room r, const char* name) { const auto& v = rowsOf(r); for (size_t i = 0; i < v.size(); ++i) if (std::string(v[i].name) == name) return i; return v.size(); }
-inline bool isRow(Room r, const Step& s, const char* name) { return s.what == Step::Key && s.row == rowAt(r, name); }
 // 열려 있는 글에 이어 쓰라는 말인가. 쓸 글에 든 말은 보지 않는다. 새 문서라고 했거나, 이어 쓰지 말라고 했거나, 글감이 있는 자리를 말한 것이면 아니다. 헷갈리면 새 문서다(쓰던 글을 바꾸지 않는다)
 inline bool goesOn(const std::string& said, const Plan& p) {
     static const std::regex on("(이어(?:서)?(?:계속)?(?:써|쓰|적|붙|입력|넣)|덧붙(?:여|이))|((?:맨|글|문서|메모|메모장)(?:의|맨)*끝에|끝에(?:다|다가|라고)*(?:이어|덧|써|쓰|적|붙|더|넣)|맨뒤에|(?:여기|거기|밑|아래)에(?:다|다가|라고)*(?:써|쓰|적|더|넣|이어))|더(?:써|쓰|적어)|(?:메모장|메모|문서|글|파일|여기|거기)에.{0,90}추가해(?:줘|줄래|주라|주세|라|봐|$)|(?:열린|열려있는|열어둔|켜둔|켜놓은|쓰던|적던|있는)(?:메모장|메모|글|문서|창|파일|거)에"),

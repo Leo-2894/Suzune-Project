@@ -527,19 +527,20 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
 inline std::optional<ChatResult> laterCommand(ChatProvider& provider, CommandContext& ctx, const std::string& asked, const std::string& body, unsigned ticket, bool dot, bool voice);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline std::optional<ChatResult> featureCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult deepSwitch(ChatProvider& provider, CommandContext& ctx, bool on);  // 딥 서치(#177)는 deepcmd.hpp
 inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void(bool)>& busy);
 inline std::optional<ChatResult> deepAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool waiting, const std::function<void(bool)>& busy);  // 최저가 찾기(#177 §4)는 bestcmd.hpp
 inline std::optional<ChatResult> bestAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
-inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
-inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
+inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket, const char* mark = ".");
+inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket, const char* mark = ".");
 inline std::string bundleEnd(CommandContext& ctx, const std::string& name, bool byTimer);
-inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket);
+inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket, const char* mark = ".");
 inline ChatResult waitList(ChatProvider& provider, CommandContext& ctx, const std::string& body, waits::Ask ask, int id, unsigned ticket);
 inline std::optional<ChatResult> screenDo(CommandContext& ctx, std::string& name, std::string& words, const std::string& input);
-inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls);
+inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls, const char* mark = ".");
 inline std::string savedUrl(CommandContext& ctx, const std::string& name);
 inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContext& ctx, const std::string& body, std::vector<dot::Step>& steps, const std::string& earlier, int calls, unsigned ticket, const char* mark = ".");
 inline std::string siteUnfit(CommandContext& ctx, pc::Action a, const std::string& words, const std::string& body);
@@ -824,6 +825,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
             return *l;
         }
+        if (!escaped && !voice.on) if (std::optional<ChatResult> f = featureCommand(provider, ctx, sent, ticket)) return *f;  // "다운로드 폴더 정리해 줘", "공부 모드 켜 줘"(#175)
         if (!escaped && !voice.on) if (std::optional<ChatResult> c = chainCommand(provider, ctx, sent, ticket)) return *c;  // "메모장 켜고 볼륨 20으로 해 줘"(#175)
         if (!escaped && docs::follows(sent) && ctx.tasks.look(pc::Action::DocAsk, sent).fail == pc::Failure::None) {  // 열어 둔 문서를 가리켜 묻는 분명한 말: 대화 모델이 내용을 짐작해 답하지 않게 바로 문서에서 찾는다
             const pc::Task t = ctx.tasks.propose("doc.ask", sent, sent, false, voice.on);
@@ -1016,6 +1018,29 @@ inline std::optional<ChatResult> chainCommand(ChatProvider& provider, CommandCon
     if (telling::stranger(body, targets, ctx.info.persona) || telling::surplus(body, plan.steps)) return std::nullopt;  // 누가, 언제인지 모르는 말이 앞에 있거나, 계획에 없는 부탁이 남아 있다
     if (std::optional<ChatResult> p = placePlan(provider, ctx, body, plan.steps, {}, 1, ticket, "")) return p;
     return startPlan(provider, ctx, body, plan.steps, ticket, {}, "");
+}
+// 점 없이 시킨 폴더 정리, 묶음, 이름 붙이기(#175 바퀴 3): 말 전체가 아는 시키는 꼴일 때만 `.` 명령과 같은 길로 간다. 파일을 옮기거나 저장하기 전에는 그 길이 늘 승인 칸으로 묻는다. 빈 값이면 전처럼 대화다
+inline std::optional<ChatResult> featureCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket) {
+    using chain::Feature;
+    if (pc::endNegated(body)) return std::nullopt;
+    if (ctx.tidyPc && ctx.tidyPc->files) {
+        if (chain::orders(Feature::TidyBack, body)) return tidyCommand(provider, ctx, body, tidy::Route::Undo, ticket, "");
+        if (!tidy::deletes(body) && chain::orders(Feature::Tidy, body)) return tidyCommand(provider, ctx, body, tidy::Route::Make, ticket, "");
+    }
+    if (ctx.bundlePc) {
+        std::vector<std::string> names; for (const auto& b : ctx.bundles.list()) names.push_back(b.name);
+        if (const std::string turn = chain::turns(body, names); !turn.empty()) if (const bundles::Route r = bundles::route(turn); r.kind == bundles::Route::Named) return bundleNamed(provider, ctx, body, r, ticket, "");
+        if (body.find("모드") != std::string::npos || body.find("묶음") != std::string::npos) {
+            bundles::Route r; r.name = bundles::nameIn(body); r.kind = !r.name.empty() && chain::orders(Feature::Capture, body, r.name) ? bundles::Route::Capture : chain::orders(Feature::Make, body) ? bundles::Route::Make : bundles::Route::None;
+            if (r.kind != bundles::Route::None) return bundleCommand(provider, ctx, body, r, ticket, "");
+        }
+    }
+    if (ctx.placePc) if (const places::Route r = places::route(body); r.kind == places::Route::Save && r.sure && !r.name.empty() && chain::orders(Feature::Save, body, r.name)) {
+        bool any = !places::urlIn(body).empty(); { std::lock_guard<std::mutex> lk(ctx.mu); any = any || !ctx.placeLast.url.empty(); }
+        for (const char* k : {"그림", "png", "jpg", "북마크", "즐겨찾기"}) if (pc::squash(r.name).find(k) != std::string::npos) any = false;  // 이름이 아니라 저장하는 방법이다
+        int calls = 0; if (any) return placeCommand(provider, ctx, body, ticket, calls, "");
+    }
+    return std::nullopt;
 }
 // `.` 명령(Issue #131 §1). 앱이 실제 결과를 확인한 뒤 캐릭터가 답한다(tell). 입력은 자동 기억에 넣지 않는다.
 // 모델 호출: 모델 없이 알아들은 짧은 명령 0, 그 밖은 결정 1(형식 오류면 한 번 더), `.검색`은 /search 와 같다. 창 읽기 결과는 자료 답 경로로 캐릭터가 답한다.
@@ -2096,8 +2121,8 @@ inline ChatResult captureBundle(ChatProvider& provider, CommandContext& ctx, uns
     note += std::string(note.empty() ? "" : "\n") + "뺄 게 있으면 `.지금 이대로 " + name + " 모드로 저장, 2 3 빼고`처럼 번호로 말해 줘.";
     return askSave(provider, ctx, ticket, asked, b, true, note, after);
 }
-inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket) {
-    const std::string asked = "." + body;
+inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket, const char* mark) {
+    const std::string asked = mark + body;
     auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, asked, said, shown, shown); };
     if (!ctx.bundlePc) return end("이 실행에서는 묶음을 쓸 수 없어.");
     if (const std::string why = ctx.bundles.problem(); !why.empty()) return end(why);
@@ -2234,9 +2259,9 @@ inline ChatResult bundleStart(ChatProvider& provider, CommandContext& ctx, unsig
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.bundleAsk = CommandContext::BundleAsk{g.id, CommandContext::BundleAsk::Skip, b, bad, false}; }
     return tell(provider, ctx, ticket, asked, std::to_string(b.items.size()) + "개 중 " + std::to_string(bad.size()) + "개는 지금 할 수 없어. 빼고 할까? 아직 아무것도 하지 않았어.", list + "\n" + pc::resultText(g), list, pendingJson(g));
 }
-inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket) {
+inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket, const char* mark) {
     if (!ctx.bundlePc) return std::nullopt;
-    const std::string asked = "." + body;
+    const std::string asked = mark + body;
     if (const std::optional<bundles::Bundle> b = ctx.bundles.find(route.name)) {
         if (route.end) { const std::string s = bundleEnd(ctx, b->name, false); return tell(provider, ctx, ticket, asked, s.substr(0, s.find('\n')), s, s); }
         return bundleStart(provider, ctx, ticket, asked, *b);
@@ -2374,8 +2399,8 @@ inline ChatResult tidyUndo(ChatProvider& provider, CommandContext& ctx, unsigned
     const std::string sum = "되돌림 " + std::to_string(b.restored) + "개, 그대로 둠 " + std::to_string(b.problems.size()) + "개";
     return tell(provider, ctx, ticket, asked, said, sum + tidyList(b.problems, "그대로 둔 파일"), sum);
 }
-inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket) {
-    const std::string asked = "." + body;
+inline ChatResult tidyCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, tidy::Route route, unsigned ticket, const char* mark) {
+    const std::string asked = mark + body;
     auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, asked, said, shown, shown); };
     if (!ctx.tidyPc || !ctx.tidyPc->files) return end("이 실행에서는 폴더 정리를 할 수 없어.");
     if (route == tidy::Route::Undo) return tidyUndo(provider, ctx, ticket, asked);
@@ -2694,9 +2719,9 @@ inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContex
     return std::nullopt;
 }
 // `.` 명령에서 이 기능의 말이면 답하고, 아니면 빈 값(전처럼 넘긴다). calls 는 그사이 쓴 모델 호출이다
-inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls) {
+inline std::optional<ChatResult> placeCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket, int& calls, const char* mark) {
     using places::Route;
-    const std::string asked = "." + body;
+    const std::string asked = mark + body;
     auto end = [&](const std::string& said, const std::string& shown = {}) { return tell(provider, ctx, ticket, asked, said, shown); };
     const Route r = places::route(body);
     const std::string broken = ctx.places.problem();

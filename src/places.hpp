@@ -816,12 +816,13 @@ inline std::string urlIn(const std::string& body) {  // 부탁에 적힌 주소 
     return {};
 }
 inline std::string saveName(const std::string& body) {  // "이 화면을 매일 보는 웹툰으로 저장해 줘" → "매일 보는 웹툰"
-    const size_t at = body.rfind("저장"); if (at == std::string::npos) return {};
+    size_t at = body.rfind("저장"); for (const char* k : {"기억해", "등록해", "남겨"}) if (at == std::string::npos) at = body.rfind(k);
+    if (at == std::string::npos) return {};
     std::string s = dot::trim(body.substr(0, at)), out;
     bool named = false;
-    for (const char* j : {"이라는 이름으로", "라는 이름으로", "이라고", "라고", "으로", "로"}) if (ends(s, j)) { s = dot::trim(s.substr(0, s.size() - std::char_traits<char>::length(j))); named = true; break; }
+    for (const char* j : {"이라는 이름으로", "라는 이름으로", "이란 이름으로", "란 이름으로", "이라는 이름 붙여서", "라는 이름 붙여서", "이라는 이름을 붙여서", "라는 이름을 붙여서", "이라고", "라고", "으로", "로"}) if (ends(s, j)) { s = dot::trim(s.substr(0, s.size() - std::char_traits<char>::length(j))); named = true; break; }
     if (!named) return {};
-    static const std::set<std::string> skip = {"이", "그", "을", "를", "방금", "지금", "연", "네가", "이거", "이걸", "그거", "화면", "화면을", "주소", "주소를", "사이트", "사이트를", "페이지", "페이지를", "거", "걸", "것을", "건", "좀"};
+    static const std::set<std::string> skip = {"이", "그", "을", "를", "방금", "지금", "연", "네가", "이거", "이걸", "그거", "화면", "화면을", "주소", "주소를", "사이트", "사이트를", "페이지", "페이지를", "거", "걸", "것을", "건", "좀", "아까", "막", "띄운", "보는", "웹", "요", "저", "여기", "열어", "준", "둔"};
     bool head = true;
     for (const std::string& w : bundles::words(s)) {
         if ((head && skip.count(w)) || !urlIn(w).empty()) continue;
@@ -839,10 +840,11 @@ inline Route route(const std::string& body) {
     if (s.size() < 60 && has({"주소틀렸", "주소가틀렸", "주소틀린", "틀린주소", "잘못된주소", "주소잘못", "주소가잘못", "주소가아니", "주소다시꺼"})) { r.kind = Route::Wrong; return r; }
     if (has({"주소"}) && has({"다시켜", "도로켜"})) { r.kind = Route::On; if (const auto c = siteIn(body)) r.name = c->alias; return r; }
     const std::string address = urlIn(body);
-    if (has({"저장"}) && !has({"모드", "묶음", "저장된", "저장한", "저장공간"})) {
+    const bool mine = has({"화면", "사이트", "페이지", "주소"}) || ((has({"방금", "아까"})) && has({"연거", "연것", "띄운거", "띄운것"}));  // 이 기능이 연 화면을 가리키는 말
+    if ((has({"저장"}) || (mine && has({"기억해", "등록해", "남겨"}) && !saveName(body).empty())) && !has({"모드", "묶음", "저장된", "저장한", "저장공간"})) {
         if (address.empty() && has({"파일", "폴더", "클립보드", "복사", "문서", "메모", "캡처", "스크린샷", "바탕화면", "다운로드", "pdf", "사진", "이미지", "창"})) return r;
         r.name = saveName(body);
-        r.sure = !address.empty() || has({"화면", "주소", "사이트", "페이지"});
+        r.sure = !address.empty() || mine;
         if (!r.name.empty() || r.sure) r.kind = Route::Save;
         return r;
     }

@@ -443,6 +443,15 @@ int main() {
         App e({}, now); e.ctx.reminders.disable(); CHECK(has(e.say("/alarm").text, "저장 위치"));
         CHECK(!parseAlarms("suzune-alarms 1\nnext 2\n1\t5\t0\tx\n", *std::make_unique<std::vector<Alarm>>(), *std::make_unique<unsigned>()));  // 칸이 모자란 줄
     }
+    {   // 물은 것만 답한다(#175 바퀴 3): 다음 것, 오늘 남은 것, 나머지는 전부
+        for (const char* q : {"다음 알림 언제야", "제일 먼저 울리는 게 뭐야", "알람 울리려면 얼마나 남았어", "다음엔 뭘 알려 줘?"}) CHECK(listKind(q) == "다음");
+        for (const char* q : {"오늘 남은 알림 있어?", "자정까지 알림 뭐 있어"}) CHECK(listKind(q) == "오늘");
+        for (const char* q : {"알림 다 보여 줘", "맞춘 알람 목록", "다음 주 알림 보여 줘"}) CHECK(listKind(q).empty());
+        std::string bad; App a({}, now); const auto run = [&](const char* q) { const pc::Task t = a.ctx.tasks.propose("remind.list", "", q, false, false); return t.why + "\n" + t.say; };
+        CHECK(has(run("다음 알림 언제야?"), "맞춘 알림이 없어"));
+        CHECK(a.ctx.reminders.add(now + 90 * 60, 0, "빨래", "", bad) && a.ctx.reminders.add(now + 3 * kDay, 0, "병원", "", bad));
+        CHECK(has(run("다음 알림 언제야?"), "빨래") && has(run("다음 알림 언제야?"), "에 울려. 1시간 30분 남았어.") && !has(run("다음 알림 언제야?"), "병원") && has(run("알림 다 보여 줘"), "병원"));
+    }
     fs::remove_all(dir.parent_path(), ec);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("alarm_tests ok\n");
