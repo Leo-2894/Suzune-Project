@@ -968,7 +968,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
 }
 
 // 지금 값을 알아야 셈할 수 있는 물음(#175 바퀴 3, rates.hpp): 대화 모델이 외운 값으로 답하기 전에 먼저 찾고, 찾은 것으로만 답한다. 보내는 말은 rates::asks 가 표의 이름으로 지은 것뿐이다. 못 찾으면 셈하지 않는다
-constexpr const char* kRateNote = "\n(지금 값이 있어야 답할 수 있는 물음이야. 자료에 있는 값으로만 셈하고, 쓴 값과 그 값이 언제 것인지 짧게 같이 말해 줘. 자료에 그 값이 없으면 외운 값을 쓰지 말고 지금 값을 모른다고 해.)";
+constexpr const char* kRateNote = "\n(지금 값이 있어야 답할 수 있는 물음이야. 자료에 있는 값으로만 셈하고, 쓴 값과 그 값이 언제 것인지 짧게 같이 말해 줘. 값이 여럿이면 날짜가 오늘에 가장 가까운 것을 써. 그 값의 날짜가 오늘이나 어제가 아니면 지금 값은 찾지 못했다고 먼저 말하고, 언제의 값으로 셈한 것인지 밝혀. 자료에 그 값이 없으면 외운 값을 쓰지 말고 지금 값을 모른다고 해.)";
 constexpr const char* kNoRate = "지금 값을 찾지 못해서 셈하지 않았어.";
 inline std::optional<ChatResult> rateReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, bool dot, const VoiceNote& voice, const std::function<bool()>& found) {  // found: 찾고 나서 답하기 직전에 부른다. 거짓이면 그사이 멈췄다
     const std::string q = rates::asks(ask); if (q.empty()) return std::nullopt;
