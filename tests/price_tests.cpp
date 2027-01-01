@@ -62,7 +62,7 @@ static void words() {  // 최저가를 묻는 말만 알아듣고, 모르면 전
     for (const char* piece : {"가나 ", "어디가 ", "제일 싼 ", "최저가 ", "중고 ", "1TB ", "|"}) { std::string s; while (s.size() < kMaxInputBytes - 40) s += piece; best::asks(s + "최저가 찾아 줘"); best::fits({"가나", "", "", "", ""}, s); best::rowsIn(s); best::itemsIn("품목: " + s); }  // 되풀이되는 긴 글에도 꺼지지 않는다
 }
 
-static void later() {  // 시간을 말한 찾기는 바로 찾고, 상품 이름에서 시간 말을 뺀다(사용자 결정 8279439570). 이름의 일부인 시간은 둔다
+static void timed() {  // 시간을 말한 찾기는 바로 찾고, 상품 이름에서 시간 말을 뺀다(사용자 결정 8279439570). 이름의 일부인 시간은 둔다
     struct Row { const char *text, *item; };
     for (const Row& r : {Row{"10분 뒤에 가나 키보드 최저가 찾아 줘", "가나 키보드"}, {"이따 가나 키보드 어디가 제일 싸?", "가나 키보드"}, {"두 시간 후에 다라 세제 최저가 알려 줘", "다라 세제"}, {"내일 오후 3시쯤 다라 세제 최저가 찾아 줘", "다라 세제"}, {"가나 키보드 30분 있다가 최저가 찾아 줘", "가나 키보드"}, {"좀 이따가, 마바 우산 최저가 찾아 줘", "마바 우산"}, {"오늘 저녁 7시 반에 마바 우산 최저가 찾아 줘", "마바 우산"},
                          {"30분 타이머 최저가 찾아 줘", "30분 타이머"}, {"3분 카레 20개 어디가 제일 싸?", "3분 카레 20개"}, {"한 시간 모래시계 최저가 찾아 줘", "한 시간 모래시계"}, {"10분 뒤에 꺼지는 전기 플러그 최저가 찾아 줘", "10분 뒤에 꺼지는 전기 플러그"}, {"내일 도착하는 우산 최저가 찾아 줘", "내일 도착하는 우산"}, {"아침 식사용 시리얼 최저가 찾아 줘", "아침 식사용 시리얼"}}) {
@@ -368,7 +368,7 @@ static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 �
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); elsewhere(); later(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); withPc(); opens(); wire();
+    words(); elsewhere(); timed(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); withPc(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }
