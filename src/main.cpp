@@ -525,9 +525,9 @@ const Asset kAssets[] = {{"/", "index.html", "text/html; charset=utf-8"}, {"/app
 
 // 웹 검색 답에 붙는 출처·검색어(Issue #121 ④). ",\"sources\":[...],\"queries\":[...]" 꼴이고 둘 다 비면 빈 문자열이다.
 std::string sourcesJson(const ChatResult& r) {
-    if (r.sources.empty() && r.queries.empty()) return {};
+    if (r.sources.empty() && r.queries.empty() && r.callNote.empty()) return {};
     auto list = [](const std::vector<std::string>& v) { std::string s = "["; for (size_t i = 0; i < v.size(); ++i) s += (i ? ",\"" : "\"") + jsonEscape(v[i]) + "\""; return s + "]"; };
-    return ",\"sources\":" + list(r.sources) + ",\"queries\":" + list(r.queries);
+    return ",\"sources\":" + list(r.sources) + ",\"queries\":" + list(r.queries) + (r.callNote.empty() ? "" : ",\"small\":\"" + jsonEscape(r.callNote) + "\"");  // small: 딥 서치의 호출 수(#177)
 }
 
 // "<번호>", "<번호> <조각>", "<번호> <ms> <ms>" 만 받는다(숫자 9자리 이하).
@@ -729,12 +729,12 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
                 if (res.live) dub += "\"live\":true,";  // 첫 답(first 가 있으면 그것, 없으면 reply)의 앞부분을 이미 보냈다
                 if (!res.first.empty()) dub += "\"first\":\"" + jsonEscape(res.first) + "\",";  // 대화 검색에서 검색 전의 첫 답(#126 범위 0-2)
                 if (!res.taskJson.empty()) dub += "\"task\":" + res.taskJson + ",";  // 승인 대기 작업: 화면이 승인 칸을 띄운다(Issue #121)
-                if (!res.sources.empty() || !res.queries.empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
+                if (!sourcesJson(res).empty()) dub += sourcesJson(res).substr(1) + ",";  // 웹 검색의 출처·검색어(Issue #121 ④)
                 if (!res.chores.empty()) dub += "\"chores\":" + res.chores + ",";  // 할 일과 답 단추(Issue #139 §4-3)
                 if (res.alarm) dub += "\"alarm\":true,";  // /alarm: 화면이 알림 목록을 연다
                 if (res.mic) dub += "\"mic\":true,";  // /mic: 화면이 듣기를 시작한다
                 if (res.calibrate) dub += "\"calibrate\":true,";  // /cal: 화면이 보정 대화 창을 연다  // 답과 따로 보이는 기억 안내. 실패 응답에도 싣는다
-                const std::string answer = res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + (cmd.dub.ready() ? "\"dubbing\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
+                const std::string answer = res.ok ? std::string("{\"ok\":true,") + (res.system ? "\"system\":true," : "") + dub + (cmd.dub.ready() ? "\"dubbing\":true," : "") + "\"avatarOn\":" + (cmd.avatarOn ? "true," : "false,") + (cmd.deep.on ? "\"deep\":true," : "") + "\"reply\":\"" + jsonEscape(res.text) + "\"}"
                                                   : "{\"ok\":false," + dub + "\"error\":\"" + jsonEscape(res.text) + "\"}";
                 if (opened) sendAll(s, answer + "\n"); else respond(s, 200, json, answer);
             }
@@ -1921,6 +1921,7 @@ static int run(int argc, char** argv) {
         if (auth) {
             gpt = std::make_shared<chatgpt::Provider>(*auth, *web, persona, [c = host->conn.get()] { return c->model(); });
             host->conn->gpt = gpt.get();
+            static chatgpt::WinHttpWeb deepWeb; deepWeb.timeoutMs = static_cast<unsigned>(deep::kRequestMs); gpt->deepWeb = &deepWeb;  // 딥 서치의 요청 하나는 120초까지(#177)
         }
         // 캐릭터 추가(Issue #79): 웹 검색과 긴 생성이라 요청 시간 상한을 따로 둔다. 인격 없는 공급자 객체를 쓴다(기억·대화 맥락을 넣지 않는다).
         host->gen = std::make_shared<generator::Generator>();
@@ -2163,6 +2164,7 @@ static int run(int argc, char** argv) {
         for (const std::string& n : {fmwin::note(*fmLink), micNote}) if (!n.empty()) keyNotes += (keyNotes.empty() ? "" : " · ") + n;
         std::string s = statusJson(modeName, shownPersona, *avatar, cmd->avatarOn, keyNotes, cmd->memory.view().state, who,
                           conn ? conn->provider() : std::string("ollama"), conn ? conn->modelLabel() : std::string(kOllamaModel), conn ? conn->ready() : true, static_cast<long>(chatgpt::requestCounter().load()));
+        if (cmd->deep.on) s.insert(1, "\"deep\":true,");  // 입력 칸 옆의 딥 서치 표시(#177)
         return cmd->dub.ready() ? s.insert(1, "\"dubbing\":true,") : s;  // 화면이 보낼 때 소리 출력을 미리 연다(Issue #158)
     };
     // 캐릭터 전환: 새 실행을 먼저 만들고(이 프로세스가 끝날 때까지 기다린다) 응답을 보낸 뒤 이 실행을 끝낸다.

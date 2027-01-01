@@ -28,6 +28,7 @@
 #include "tidy.hpp"
 #include "places.hpp"
 #include "watch.hpp"
+#include "deepsearch.hpp"
 
 // ---- 명령 등록표: /help 와 /cm 이 같은 표에서 만들어진다 ----
 struct Command {
@@ -51,7 +52,7 @@ inline const std::vector<Command>& commandTable() {
         {"/mic", {"/말하기"}, "말로 입력해(누르고 말하기). MIC 단추나 음성 입력 단축키(기본 Ctrl+Alt+J)와 같아. 받아쓰기는 이 PC 에서만 하고 소리는 저장하지 않아. 처음 한 번 받아쓰기 모델 설치가 필요해.", true, ""},
         {"/listen", {"/호출"}, "이름 불러 호출하기(호출 대기)를 켜고 꺼: `/listen on`·`/listen off`(`/호출 켜기`·`/호출 끄기`), 상태는 `/listen`. 켜 둔 동안 마이크를 듣지만 소리와 받아쓴 글은 이 PC 안에서 이름 비교에만 쓰고 바로 버려. 단축키 기본 Ctrl+Alt+L.", true, ""},
         {"/alarm", {"/알림", "/remind"}, "맞춘 알림 목록을 열어(지우기 단추가 있어). 알림은 대화나 `.` 명령으로 부탁해(예: \"10분 뒤에 알려줘\", `.평일 아침 8시에 약 알려줘`). 이 PC에 저장돼서 앱을 껐다 켜도 남아. 먼저 말 걸기(기본 꺼짐) 설정도 같은 화면이야.", true, ""},
-        {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼.", true, ""},
+        {"/search", {"/검색"}, "`/search 검색어`로 웹을 검색해 출처와 함께 답해(ChatGPT 연결만, 호출 2회). 대화로 \"~ 검색해 줘\"라고 해도 돼. 검색어 없이 `/search`만 쓰면 딥 서치를 켜고 꺼(켜진 동안 묻는 말은 여러 번 찾아 맞춰 보고 답해. 한 번에 최대 9회).", true, ""},
         {"/2dOn", {}, "2D 아바타 패널을 열어(기본값). 정지 그림 위에 감정 기호가 보여.", true, ""},
         {"/2dOff", {}, "2D 아바타 패널을 닫아.", true, ""},
         {"/3dOn", {}, "3D 아바타 켜기.", false, "아바타 기능이 아직 없어서 지원하지 않아. 3D는 초기 범위 밖이라 일정이 정해지지 않았어."},
@@ -271,6 +272,8 @@ struct CommandContext {
     struct PlaceAsk { long long gate = 0; places::Choice c; std::string name, url; };  // name 이 있으면 저장 승인이다
     places::Choice::Way placeWay = places::Choice::Pass;  // 마지막 부탁에서 고른 길. 시험 도구(placeeval.hpp)가 읽는다
     std::string placeLook;
+    struct Deep { std::atomic<bool> on{false}; deep::Past last; int since = 0; long long gate = 0; std::string ask; VoiceNote voice; };  // 딥 서치(#177): 켜짐, 바로 앞 딥 서치와 그 뒤의 대화 수, 승인을 기다리는 물음. 모두 메모리에만(on 밖은 mu 로 보호)
+    Deep deep;
     std::optional<PlaceAsk> placeAsk;  // 저장·처음 가는 곳·사이트 고르기 승인을 기다리는 것(mu 로 보호)
     // 지켜보기(Issue #159). watchPc 가 비면 이 실행에서는 못 한다(서버 시작 전에 한 번 넣는다). 본 앱은 watch 의 메모리에만 있다
     struct WatchPc {
@@ -324,7 +327,7 @@ inline void rememberResult(CommandContext& ctx, const std::string& said) {  // �
     std::string& r = ctx.earlier.back().result;
     r = earlierText(r + (r.empty() ? "" : " ") + said);
 }
-inline void forgetEarlier(CommandContext& ctx) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.earlier.clear(); }
+inline void forgetEarlier(CommandContext& ctx) { std::lock_guard<std::mutex> lk(ctx.mu); ctx.earlier.clear(); ctx.deep.on = false; ctx.deep.last = {}; }
 inline std::string earlierLines(CommandContext& ctx) {
     std::lock_guard<std::mutex> lk(ctx.mu);
     std::string out;
@@ -513,6 +516,9 @@ inline ChatResult handleCommand(CommandContext& ctx, const std::string& input);
 inline ChatResult materialReply(ChatProvider& provider, CommandContext& ctx, const pc::Task& done, unsigned own = 0);
 inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, const std::string& input);
 inline ChatResult dotCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
+inline ChatResult deepSwitch(ChatProvider& provider, CommandContext& ctx, bool on);  // 딥 서치(#177)는 deepcmd.hpp
+inline std::optional<ChatResult> deepReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, const std::function<void(bool)>& busy);
+inline std::optional<ChatResult> deepAfter(ChatProvider& provider, CommandContext& ctx, const pc::Task& t);
 inline ChatResult waitCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, unsigned ticket);
 inline ChatResult bundleCommand(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
 inline std::optional<ChatResult> bundleNamed(ChatProvider& provider, CommandContext& ctx, const std::string& body, const bundles::Route& route, unsigned ticket);
@@ -705,7 +711,8 @@ inline std::optional<watching::Line> watchTick(CommandContext& ctx, const proact
 // live 를 주면 대화의 답을 문장마다 넘긴다(Issue #168). `.` 명령과 자료가 든 답은 지금까지처럼 돌려주는 값에만 있다. 돌려준 답의 live 가 참이면 text 앞부분은 이미 넘긴 글이다.
 struct LivePiece { std::string text, scene, emotion; unsigned dub = 0; bool wait = false; };  // text: 화면에 이을 글, dub: 그 답의 더빙 번호, wait: 글은 끝났고 앱이 일을 더 한다
 using LiveOut = std::function<void(const LivePiece&)>;
-inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
+// declined: 딥 서치의 나누기가 웹에서 찾을 말이 아니라고 돌려준 말이다. 딥 서치로 다시 보내지 않는다
+inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}, bool declined = false) {
     const std::string input = voice.on ? dot::stripVoiceDot(heard) : heard;
     {
         std::lock_guard<std::mutex> lk(ctx.mu);
@@ -737,7 +744,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
                 if (input == "확인") {
                     ctx.resets.push_back(ctx.now()); ctx.talkFrom = ctx.droppedTurns + ctx.turns.size();
                     provider.clearContext();
-                    ctx.earlier.clear();
+                    ctx.earlier.clear(); ctx.deep.last = {};
                     return stopped(sys("최근 대화 맥락을 지웠어. (메모리의 맥락만 지웠고, 저장한 기억은 그대로야. /mem으로 보고 지워. /debug 기록에는 남아 있어.)"));
                 }
                 return stopped(sys("초기화를 취소했어. 방금 입력은 보내지 않았으니 다시 보내."));
@@ -749,6 +756,7 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
         const dot::Classified cmd = voice.on ? dot::Classified{} : dot::classify(input);  // #131 §1-1 판별 표. 받아쓴 글은 명령이 되지 않는다(§1-3)
         if (const auto ask = fm::said(cmd.kind == dot::Kind::Command ? cmd.body : input)) return stopped(fmSaid(ctx, *ask));
         if (const auto ask = watching::said(cmd.kind == dot::Kind::Command ? cmd.body : input)) return stopped(sys(watchSet(ctx, *ask)));
+        if (const auto turn = deep::said(cmd.kind == dot::Kind::Command ? cmd.body : input)) return stopped(deepSwitch(provider, ctx, *turn == deep::Turn::On));
         if (cmd.kind == dot::Kind::Empty) return tell(provider, ctx, ticket, input, "할 일이 비어 있어서 아무것도 안 했어. 점 뒤에 할 일을 같이 써 줘.", "예: `.볼륨 30`", "예: `.볼륨 30`");
         if (ChatResult r{false, ""}; !escaped && choreReply(provider, ctx, ticket, input, cmd.kind == dot::Kind::Command ? cmd.body : input, r)) {
             if (voice.on && !r.system) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
@@ -762,6 +770,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
             if (voice.on) { std::lock_guard<std::mutex> lk(ctx.mu); if (!ctx.earlier.empty()) ctx.earlier.back().user.clear(); if (!ctx.turns.empty()) ctx.turns.back().voice = voice; }  // 받아쓴 글은 앞 대화에 넣지 않는다
             return r;
         }
+        const auto busy = [&](bool on) {  // 딥 서치를 하는 동안은 다른 말을 할 수 있다. 평소 대화로 넘어오면 처음처럼 되돌린다
+            if (live && on) { live({{}, {}, {}, 0, true}); talking.unlock(); } else if (live) talking.lock();
+            if (!on) job->renew();
+        };
+        if (!escaped && !declined) if (auto d = deepReply(provider, ctx, sent, ticket, voice, busy)) return *d;
         job->count();
         unsigned dub = 0; std::shared_ptr<onecall::Voice> flowing;
         const LiveSink sink{[&](const std::shared_ptr<onecall::Voice>& v) { flowing = v; ctx.dub.follow(ticket, v); },
@@ -874,7 +887,7 @@ inline ChatResult searchCommand(ChatProvider& provider, CommandContext& ctx, con
     std::string q = at == std::string::npos ? std::string() : input.substr(at);
     const size_t a = q.find_first_not_of(" \t\r\n"), b = q.find_last_not_of(" \t\r\n");
     q = a == std::string::npos ? std::string() : q.substr(a, b - a + 1);
-    if (q.empty()) return sys("검색어를 같이 써 줘. 예: `/search 오늘 서울 날씨`");
+    if (q.empty()) return deepSwitch(provider, ctx, !ctx.deep.on);  // 검색어가 없으면 딥 서치를 켜고 끈다(#177 §2)
     ctx.dub.cancel();
     const pc::Task t = ctx.tasks.propose("search", q, q, false, false, true, false, {}, {}, true);  // 직접 적은 명령이다
     if (t.status != pc::Status::Succeeded) { ChatResult r = sys(pc::resultText(t)); r.taskJson = pendingJson(t); return stopped(r); }
@@ -1177,6 +1190,7 @@ inline ChatResult afterApproval(ChatProvider& provider, CommandContext& ctx, con
     if (std::optional<ChatResult> d = tidyAfter(provider, ctx, t)) return *d;
     if (std::optional<ChatResult> o = placeAfter(provider, ctx, t)) return *o;
     if (std::optional<ChatResult> w = watchAfter(provider, ctx, t)) return *w;
+    if (std::optional<ChatResult> d = deepAfter(provider, ctx, t)) return *d;
     if (std::optional<ChatResult> plan = planAfter(provider, ctx, t)) return *plan;
     ChatResult r = sys(pc::resultText(t));
     r.taskJson = pendingJson(t);
@@ -2569,3 +2583,5 @@ inline std::optional<ChatResult> placeAfter(ChatProvider& provider, CommandConte
     a->c.ask = false;  // 방금 물었다
     return placeDo(provider, ctx, ticket, pressed, a->c, true);
 }
+
+#include "deepcmd.hpp"

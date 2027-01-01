@@ -4,6 +4,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -37,7 +38,9 @@ public:
 
     std::string over() { std::lock_guard<std::mutex> lk(mu_); return overLocked(); }  // 더 하면 안 되는 이유(캐릭터가 말할 글). 없으면 빈 글
     bool stopped() { std::lock_guard<std::mutex> lk(mu_); return stop_; }
-    bool count() { std::lock_guard<std::mutex> lk(mu_); if (calls_ >= kMaxCalls) return false; ++calls_; return true; }  // 모델 호출 하나를 적는다. 상한이면 false
+    bool count() { std::lock_guard<std::mutex> lk(mu_); if (calls_ >= max_) return false; ++calls_; return true; }  // 모델 호출 하나를 적는다. 상한이면 false
+    void allow(int calls) { std::lock_guard<std::mutex> lk(mu_); max_ = (std::max)(max_, calls); }  // 이 일의 모델 호출 상한을 올린다(딥 서치는 9회, #177). 줄이지는 않는다
+    void renew() { std::lock_guard<std::mutex> lk(mu_); used_ = 0; from_ = nowMs(); limit_ = kLimitMs; limitText_ = "1분"; calls_ = 0; max_ = kMaxCalls; line_.clear(); }  // 시간과 호출 수를 처음부터 센다(딥 서치가 평소 대화로 넘긴 말, #177). 멈춤은 그대로다
     int calls() { std::lock_guard<std::mutex> lk(mu_); return calls_; }
     bool may(const std::string& action, const std::string& state) { std::lock_guard<std::mutex> lk(mu_); return ++did_[action + "\n" + state] <= kMaxSame; }  // 상태를 바꾸는 행동을 하기 전에 적는다
     // 지금부터 ms 를 더 쓸 수 있게 한다(§3-6: 폴더 정리의 파일 이동은 5분). 한도를 줄이지는 않는다
@@ -59,10 +62,10 @@ public:
     }
 
     // 모델 요청을 다른 스레드에서 하고 기다린다. 멈추거나 시간이 다 되면 기다리지 않고, 늦게 온 답은 버린다. 빈 값이면 over() 나 호출 상한이 이유다.
-    // fn 은 값으로 잡은 것과 앱이 끝날 때까지 남는 공급자만 써야 한다
-    template <class F> auto call(F fn) -> std::optional<decltype(fn())> {
+    // fn 은 값으로 잡은 것과 앱이 끝날 때까지 남는 공급자만 써야 한다. until(nowMs 기준)을 주면 일의 한도가 남아도 그때까지만 기다린다
+    template <class F> auto call(F fn, long long until = (std::numeric_limits<long long>::max)()) -> std::optional<decltype(fn())> {
         using R = decltype(fn());
-        if (!over().empty() || !count()) return std::nullopt;
+        if (!over().empty() || nowMs() >= until || !count()) return std::nullopt;
         struct Box { std::mutex m; std::condition_variable cv; std::optional<R> got; std::exception_ptr bad; bool done = false; };
         auto box = std::make_shared<Box>();
         std::thread([box, fn]() mutable {
@@ -72,7 +75,7 @@ public:
             box->got = std::move(r); box->bad = bad; box->done = true; box->cv.notify_all();
         }).detach();
         std::unique_lock<std::mutex> lk(box->m);
-        while (!box->cv.wait_for(lk, std::chrono::milliseconds(50), [&] { return box->done; })) if (!over().empty()) return std::nullopt;
+        while (!box->cv.wait_for(lk, std::chrono::milliseconds(50), [&] { return box->done; })) if (!over().empty() || nowMs() >= until) return std::nullopt;
         if (box->bad) std::rethrow_exception(box->bad);
         if (!over().empty()) return std::nullopt;
         return std::move(box->got);
@@ -85,7 +88,7 @@ private:
         return {};
     }
     std::mutex mu_;
-    bool on_ = false, stop_ = false; long long from_ = 0, used_ = 0, held_ = 0, limit_ = kLimitMs; int calls_ = 0;
+    bool on_ = false, stop_ = false; long long from_ = 0, used_ = 0, held_ = 0, limit_ = kLimitMs; int calls_ = 0, max_ = kMaxCalls;
     std::string limitText_ = "1분";
     std::string line_; std::map<std::string, int> did_;
 };

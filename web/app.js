@@ -44,8 +44,8 @@ function foldText(text) {
 function sourceBlock(j) {
   const urls = (j.sources || []).filter((u) => typeof u === "string" && /^https?:\/\/\S+$/.test(u));
   const queries = (j.queries || []).filter((q) => typeof q === "string" && q);
-  if (!urls.length && !queries.length) return null;
-  return { queries: queries.length ? "검색어: " + queries.join(" · ") : "", urls };
+  if (!urls.length && !queries.length && !j.small) return null;
+  return { queries: queries.length ? "검색어: " + queries.join(" · ") : "", urls, ...(j.small ? { small: j.small } : {}) };  // small: 딥 서치의 호출 수(#177)
 }
 // 먼저 말 걸기·알림(Issue #126 범위 3)의 poll 응답 한 건을 화면 줄로 바꾼다. 때가 된 알림과 말 걸기 답만 그린다.
 function proactiveLines(j, who) {
@@ -128,7 +128,13 @@ function voicePlayer(make, wakeMs = 250) {
   };
   return { open, hush, close, play };
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
+// 출처 목록의 틀. 딥 서치의 답은 번호로 출처를 가리켜서 번호 목록이다
+function sourceList(doc, b) {
+  const l = doc.createElement(b.small ? "ol" : "ul");
+  l.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
+  return l;
+}
+if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -238,7 +244,7 @@ typeof document !== "undefined" && (() => {
     head.appendChild(w); d.appendChild(head);
     if (b.queries) { const q = document.createElement("p"); q.className = "speech"; q.textContent = b.queries; d.appendChild(q); }
     if (b.urls.length) {
-      const ul = document.createElement("ul"); ul.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
+      const ul = sourceList(document, b);
       for (const u of b.urls) {
         const li = document.createElement("li"), a = document.createElement("a");
         a.href = u; a.textContent = u; a.title = "기본 브라우저로 열기";
@@ -251,6 +257,7 @@ typeof document !== "undefined" && (() => {
       }
       d.appendChild(ul);
     }
+    if (b.small) { const p = document.createElement("p"); p.className = "call-count"; p.textContent = b.small; d.appendChild(p); }
     log.appendChild(d);
     if (follow) { log.scrollTop = log.scrollHeight; toBottom.hidden = true; } else toBottom.hidden = false;
   }
@@ -910,7 +917,7 @@ typeof document !== "undefined" && (() => {
       const who = s.character || {};
       choosing = !!who.choose; setName(who.name || ""); currentId = who.id || "";
       showError([s.personaError, who.note, s.overlayNote, s.memoryNote].filter(Boolean).join(" · "));
-      buildQuick(s.commands); setPanel(s.avatarOn !== false); if (s.avatar) loadAvatar(s.avatar);
+      buildQuick(s.commands); setPanel(s.avatarOn !== false); $("deep-badge").hidden = !s.deep; if (s.avatar) loadAvatar(s.avatar);
       if (choosing) openCharacters();
       else if (live && (!s.provider || (!linked && !startChecked))) openConnection();  // 공급자를 고르지 않았거나 연결이 없으면 시작할 때 연결 화면을 연다(Issue #79)
       startChecked = true;
@@ -1217,6 +1224,7 @@ typeof document !== "undefined" && (() => {
       if (j.ok) dubbing = !!j.dubbing;  // 실패한 답에는 이 값이 없다
       if (j.dubStop && !(dub && j.dub === dub)) stopDub();  // 기다리던 출력은 둔다. 이 답을 그 위에서 읽는다
       awaiting = false;
+      if (j.ok) $("deep-badge").hidden = !j.deep;
       if (typeof j.avatarOn === "boolean") setPanel(j.avatarOn);  // /2dOn·/2dOff 결과를 패널에 반영
       if (j.live && line) rewrite(line, j.first || j.reply);  // 앱이 뒤에 이은 문장까지
       for (const l of chatLines(j, name || "응답")) add(...l);

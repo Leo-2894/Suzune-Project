@@ -88,6 +88,11 @@ public:
         if (!p) return {false, failure()};
         return p->find(note, input);
     }
+    ChatResult deep(DeepStep step, const std::string& note, const std::string& input) override {  // 다른 공급자로 넘기지 않는다
+        ChatProvider* p = current();
+        return p ? p->deep(step, note, input) : ChatResult{false, failure()};
+    }
+    std::string noDeep() override { ChatProvider* p = current(); return !p ? failure() : !p->noDeep().empty() ? p->noDeep() : ready() ? std::string() : std::string("ChatGPT가 아직 연결되지 않아서 딥 서치를 켤 수 없어."); }
     ChatResult replyWeb(const std::string& input, const std::string& web) override {
         ChatProvider* p = current();
         if (!p) return {false, failure()};
@@ -110,6 +115,7 @@ public:
     }
     void addContext(const std::string& user, const std::string& reply) override { if (ChatProvider* p = current()) p->addContext(user, reply); }
     void noteContext(const std::string& note) override { if (ChatProvider* p = current()) p->noteContext(note); }
+    void dropContext(const std::string& user) override { if (ChatProvider* p = current()) p->dropContext(user); }
     void clearContext() override { if (ollama_) ollama_->clearContext(); if (gpt) gpt->clearContext(); }
 
     // 화면 요청 하나를 처리한다. 응답은 JSON 이다.
