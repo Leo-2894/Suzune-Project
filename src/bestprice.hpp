@@ -205,7 +205,8 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
     if (filler.count(item)) item.clear();
     item = unconditioned(item); a.story = tells(item) || (onlyTask(item) && unsureGoods(item));
     item = places::cutEnds(item, {" 좀", ",", " 거", " 걸", " 것"});
-    for (const char* j : {"의", "는", "를", "은", "을", "이", "가"}) if (places::ends(item, j) && !places::ends(item, "다가") && item.size() > 6 && !(std::string(j) == "의" && (places::ends(item, "상의") || places::ends(item, "하의") || places::ends(item, "내의") || places::ends(item, "우의")))) {  // "K380은", "화장지를". 받침이 맞지 않으면 이름의 일부로 둔다("노을")
+    static const std::regex thing("(?:꽂|걸|깎|닦|받|떨|잡|먹|볶|붙|닫|맞|쟁|챙|렁|괭|멩|팽|팡|둥|숭|송|냉|종|어린|고양|호랑|거북|다육|방망|분갈|(?:람|칸)막|(?:란|김|루)말|뽁뽁|돌돌|찍찍|멍멍|삑삑)이$");  // "이"까지가 이름인 물건("우산꽂이"). "가방이", "책장이", "양말이"의 "이"는 토씨다
+    for (const char* j : {"의", "는", "를", "은", "을", "이", "가"}) if (places::ends(item, j) && !places::ends(item, "다가") && !(std::string(j) == "이" && std::regex_search(item.substr(item.size() > 15 ? item.size() - 15 : 0), thing)) && item.size() > 6 && !(std::string(j) == "의" && (places::ends(item, "상의") || places::ends(item, "하의") || places::ends(item, "내의") || places::ends(item, "우의")))) {  // "K380은", "화장지를". 받침이 맞지 않으면 이름의 일부로 둔다("노을")
         const std::string stem = item.substr(0, item.size() - 3), k = j; const bool closed = say::finalSound(stem) != 0;
         if (k == "의" || closed == (k == "은" || k == "을" || k == "이")) { if (k != "이" && k != "가") item = dot::trim(stem); else if (std::regex_match(s, where)) item = dot::trim(stem); }
         break;
@@ -562,6 +563,8 @@ inline bool otherCode(const std::string& low, const std::string& code, const std
     size_t a = 0; while (a < code.size() && !digit(code[a])) ++a; if (a == code.size()) return false;
     size_t e = a; while (e < code.size() && digit(code[e])) ++e; size_t f = a; while (f && latin(code[f - 1])) --f;
     const std::string front = code.substr(f, a - f), num = code.substr(a, e - a), tail = code.substr(e); bool other = false; if (front.empty() && tail.empty() && num.size() < 3) return false;  // 세대의 수는 따로 본다
+    size_t brand = own.find(num); while (brand && brand != std::string::npos && latin(own[brand - 1])) --brand;  // 사려는 번호가 "세 글자가 넘는 낱말, 빈칸, 글자숫자"로 적혀 있는가
+    bool spelled = false; if (brand != std::string::npos && brand > 4 && own[brand - 1] == ' ') { size_t w = brand - 1; while (w && latin(own[w - 1])) --w; spelled = brand - 1 - w > 3 && front.size() > brand - 1 - w && front.compare(0, brand - 1 - w, own, w, brand - 1 - w) == 0; }
     for (size_t i = 0; i < low.size(); ++i) {
         if (!digit(low[i]) || (i && digit(low[i - 1]))) continue;
         size_t d = i, n = 0; while (d < low.size() && n < num.size()) { if (low[d] == num[n]) { ++d; ++n; } else if (n && gap(low[d])) ++d; else break; }  // "Q7-900"과 "Q7900"은 같은 수다
@@ -569,7 +572,13 @@ inline bool otherCode(const std::string& low, const std::string& code, const std
             if (front.empty() && num.size() > 1 && tail.size() > 1 && std::all_of(tail.begin(), tail.end(), latin) && !deep::oneOf(tail, {"mm", "cm", "kw", "hz", "kg", "mg", "ml", "gb", "tb", "mah", "wh", "in", "db", "rpm"})) { size_t k = i; while (k < low.size() && digit(low[k])) ++k; if (low.compare(k, tail.size(), tail) == 0 && (k + tail.size() >= low.size() || !latin(low[k + tail.size()]))) other = true; }  // "75QN"을 찾는데 "85QN"
             while (i + 1 < low.size() && digit(low[i + 1])) ++i; continue; }
         if ( (i > 1 && low[i - 1] == '.' && digit(low[i - 2])) || (d + 1 < low.size() && low[d] == '.' && digit(low[d + 1]))) continue;
-        size_t b = i; const bool split = b && gap(low[b - 1]), spaced = split && low[b - 1] == ' '; if (split) --b; size_t g = b; while (g && latin(low[g - 1])) --g; const std::string before = low.substr(g, b - g);
+        size_t b = i; const bool split = b && gap(low[b - 1]), spaced = split && low[b - 1] == ' '; if (split) --b; size_t g = b; while (g && latin(low[g - 1])) --g; std::string before = low.substr(g, b - g);
+        // 번호의 앞 글자가 두 덩이면("VN-KE472", "TERRA P83") 이름에서도 줄표와 빈칸 너머까지 맞춰 본다. 하나라도 다르면("VM-KE472") 읽은 덩이만 남아 다른 번호다
+        if (before.size() < front.size() && places::ends(front, before)) {
+            size_t h = g, left = front.size() - before.size(); while (left && h) { if (low[h - 1] == front[left - 1]) { --h; --left; } else if (gap(low[h - 1])) --h; else break; }
+            if (!left && (!h || !latin(low[h - 1]))) before = front;
+            else if (size_t k = g; spelled && left == front.size() - before.size()) { while (k && (gap(low[k - 1]) || low[k - 1] == '[' || low[k - 1] == ']')) --k; if (!k || static_cast<unsigned char>(low[k - 1]) >= 0x80) before = front; }  // 번호에 붙은 상표("TERRA P83")를 가게가 우리말로 적었다
+        }
         size_t z = d; while (z < low.size() && latin(low[z])) ++z; const std::string unit = low.substr(d, z - d);
         size_t p = d, q = 0; while (q < tail.size() && p < low.size()) { if (low[p] == tail[q]) { ++p; ++q; } else if (gap(low[p])) ++p; else break; }
         const bool full = q == tail.size(); bool more = full ? p < low.size() && (latin(low[p]) || (!tail.empty() && digit(low[p]))) : d < low.size() && latin(low[d]); const bool sized = skip.count(i) > 0 || deep::oneOf(unit, {"mm", "cm", "m", "v", "w", "kw", "hz", "khz", "ghz", "kg", "g", "mg", "l", "ml", "gb", "tb", "mah", "wh", "a", "in", "inch", "p", "k", "fps", "db", "bar", "rpm"});
@@ -653,7 +662,7 @@ inline Fit fits(const Item& item, const std::string& name, bool used = false) {
     };
     for (const auto& k : kinds) if (holds(own, k) != holds(low, k)) clash = true;
     std::set<std::string> codes; if (!model.empty()) codes.insert(model);
-    if (model.empty()) { static const std::regex inName("[a-z]+-?[0-9]{2,}[a-z0-9]*"); const std::string t = plain(item.name); for (std::sregex_iterator i(t.begin(), t.end(), inName), end; i != end; ++i) codes.insert(places::norm(i->str())); }  // 번호를 이름에만 적은 품목
+    if (model.empty()) { static const std::regex inName("(?:[a-z]{1,4}-)?[a-z]+-?[0-9]{2,}[a-z0-9]*"); const std::string t = plain(item.name); for (std::sregex_iterator i(t.begin(), t.end(), inName), end; i != end; ++i) codes.insert(places::norm(i->str())); }  // 번호를 이름에만 적은 품목
     for (const std::string& code : codes) { bool exact = false; const bool other = otherCode(low, code, b.at, exact, own); if (other && !exact) clash = true; if (other || (!model.empty() && !exact && holdsCode(low, code) < 2)) missing = true; }
     if (clash) return Fit::Clash;
     return missing ? Fit::Missing : Fit::Same;
