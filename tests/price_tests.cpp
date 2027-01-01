@@ -74,7 +74,7 @@ static void later() {  // 시간을 말한 찾기는 바로 찾고, 상품 이�
 static void elsewhere() {  // 끝이 "최저가 찾아 줘"여도 앱이나 파일, 내 것을 보라는 말은 값 찾기로 보내지 않는다(#177 순서 2)
     for (const bool on : {false, true}) {  // 딥 서치를 끈 때와 켠 때
         for (const char* t : {"엑셀 켜서 가나 키보드 최저가 찾아 줘", "다운로드 폴더에 있는 단가표.csv 열어서 복사용지 제일 싼 곳 알려 줘", "띄워 둔 탭들 비교해서 의자 어디가 제일 싸?", "두 번째 시트에서 볼트 최저가 얼마야?", "받아 둔 견적들 다시 보면 어디가 제일 싸?", "장부 좀 펼쳐 봐 줘, 토너 최저가 얼마야?", "단가표 파일 열어 줘. 복사용지 최저가 찾아 줘", "자료 폴더 뒤져서 나사 제일 싼 곳 알려 줘", "주유 영수증 좀 비교해 봐. 경유차 요소수는 어디가 제일 싸?"}) {
-            App a; a.ctx.deep.on = on; a.say(t); const bool held = std::any_of(a.ctx.tasks.list().begin(), a.ctx.tasks.list().end(), [](const pc::Task& k) { return k.name == kBestName; });
+            App a; a.ctx.deep.on = on; a.say(t); const auto tasks = a.ctx.tasks.list(); const bool held = std::any_of(tasks.begin(), tasks.end(), [](const pc::Task& k) { return k.name == kBestName; });
             if (a.m.of("품목") || a.m.of("딥") || held || a.m.chats.size() != 1) { std::printf("값 찾기가 가져감(%d): %s\n", on, t); ++failures; }
         }
         for (const char* t : {"메모지 수납함 최저가 찾아 줘", "파일 정리대 4단 어디가 제일 싸?", "사진 인화지 A4 최저가 알려 줘", "집에서 쓰는 철봉 최저가 찾아 줘", "차에서 쓸 가습기 어디가 제일 싸?", "문서 보관함 최저가 찾아 줘", "마트 말고 온라인에서 세제 3리터 제일 싼 곳 알려 줘", "가나 헤드폰 사려고 하는데, WX-77 어디가 제일 싸?"}) {
