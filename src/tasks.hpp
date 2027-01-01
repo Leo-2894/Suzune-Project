@@ -836,7 +836,13 @@ inline bool otherThing(const Words& mid, const std::function<bool(size_t)>& own)
     return false;
 }
 // 닫을 창의 이름(#175). 그 이름을 온전한 낱말로 말했고 닫으라는 것이 그 창 전체일 때만 말한 이름으로 본다. 아니면 입력에 없는 글을 돌려주어 묻는다: 가리킨 말("그 창"), 더 긴 이름의 조각("노트북"의 "노트"), 탭이나 페이지, 그 앱의 안이나 옆에 있는 것("메모장 뒤에 있는 거", "메모장은 놔두고 그 창")
-inline std::string closing(Action a, const std::string& words, const std::string& input) {
+// 따옴표를 뺀 글: "'약도'로"는 "약도로"다. 빈칸으로 바꾸면 조사가 혼자 남는다(#175 P-7)
+inline std::string unquoted(std::string s) {
+    for (const char* q : {"“", "”", "‘", "’"}) for (size_t p = 0; (p = s.find(q, p)) != std::string::npos;) s.erase(p, std::strlen(q));
+    s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return c == '"' || c == '\''; }), s.end()); return s;
+}
+inline std::string closing(Action a, const std::string& words, const std::string& raw) {
+    const std::string input = unquoted(raw);
     const std::string w = asTyped(a, squash(words)), said = w.substr(0, w.find('>')), in = squash(input); if (a != Action::WindowClose || said.empty()) return w;
     const std::string ask = said == w ? w + ">\x01" : w;
     for (const char* k : {"탭", "페이지", "사이트", "팝업", "tab"}) if (said.find(k) == std::string::npos && in.find(k) != std::string::npos) return ask;
@@ -1693,7 +1699,7 @@ inline std::vector<const char*> stemsOf(Action a) {
     if (soundAction(a)) return {"음소거", "올려", "올리", "올렸", "올린", "올릴", "키워", "키우", "키웠", "키운", "키울", "높여", "높이", "높였", "내려", "내리", "내렸", "내린", "내릴", "줄여", "줄이", "줄였", "줄인", "줄일", "낮춰", "낮추", "낮췄", "낮출", "꺼", "끄", "껐", "끈", "끌", "켜", "켰", "켤", "맞춰", "맞추", "맞췄", "맞출"};
     if (playAction(a)) return {"멈춰", "일시정지", "틀어", "재생", "넘겨", "넘어", "들려"};
     if (a == Action::FileTrash) return {"버려", "버리", "지워", "지우", "삭제", "휴지통"};
-    return a == Action::WindowClose ? std::vector<const char*>{"닫", "꺼", "끄", "종료"} : a == Action::FileCopy ? std::vector<const char*>{"복사"} : a == Action::FileMove ? std::vector<const char*>{"옮", "이동"} : a == Action::FileRename ? std::vector<const char*>{"바꿔", "바꾸", "변경"} : a == Action::FileZip ? std::vector<const char*>{"압축", "묶"} : a == Action::FileUnzip ? std::vector<const char*>{"풀", "해제"} : std::vector<const char*>{"만들", "생성"};
+    return a == Action::WindowClose ? std::vector<const char*>{"닫", "꺼", "끄", "종료"} : a == Action::FileCopy ? std::vector<const char*>{"복사"} : a == Action::FileMove ? std::vector<const char*>{"옮", "이동"} : a == Action::FileRename ? std::vector<const char*>{"rename", "바꿔", "바꾸", "변경"} : a == Action::FileZip ? std::vector<const char*>{"압축", "묶"} : a == Action::FileUnzip ? std::vector<const char*>{"풀", "해제"} : std::vector<const char*>{"만들", "생성"};
 }
 // 시킨 말인지(orderIn)와 물리친 대상인지를 엄격히 보는 동작. 켜기·열기와 소리·재생은 dropped 가 따로 정한 기준(#155)을 그대로 쓴다
 inline bool sizing(Action a) { return a == Action::WindowMin || a == Action::WindowMax || a == Action::WindowRestore; }
@@ -1942,10 +1948,9 @@ inline bool onlyPart(Action a, const std::string& words, const std::string& inpu
     name = name.substr(name.find_last_of("\\/") + 1); if (endsWith(name, "폴더") && name.size() > 6) name.resize(name.size() - 6);
     Words names{name}; if (const size_t dot = name.rfind('.'); dot != std::string::npos && dot > 0) names.push_back(name.substr(0, dot));
     Words goal; { std::string x; for (const char c : to + "\\") if (c == '\\' || c == '/' || c == '>') { if (endsWith(x, "폴더") && x.size() > 6) x.resize(x.size() - 6); if (!x.empty()) { goal.push_back(x); if (const size_t dot = x.rfind('.'); dot != std::string::npos && dot > 0) goal.push_back(x.substr(0, dot)); } x.clear(); } else x += c; }
-    std::string text = input.substr(0, 3000); for (const char* q : {"“", "”", "‘", "’"}) for (size_t p; (p = text.find(q)) != std::string::npos;) text.replace(p, std::strlen(q), " ");
-    std::replace_if(text.begin(), text.end(), [](char c) { return c == '"' || c == '\''; }, ' ');
+    const std::string text = unquoted(input.substr(0, 3000));
     Words parts; std::istringstream is(text); for (std::string t; is >> t;) { t = squash(t); while (!t.empty() && std::strchr(".,!?~", t.back())) t.pop_back(); if (!t.empty()) parts.push_back(t); }
-    static const std::regex particle("^(?:을|를|은|는|만|도|이|가|째|째로|이랑|랑|하고|과|와|라고|이라고|라는|이라는|의)?$"), goes("^(?:폴더|파일)?(?:에|에다|에다가|로|으로|에도|쪽으로|쪽에|안에|안으로|밑에|아래에|라고|이라고|란|이란|이라는|라는|로만|에만)?$"),
+    static const std::regex particle("^(?:을|를|은|는|만|도|이|가|까지|째|째로|이랑|랑|하고|과|와|라고|이라고|라는|이라는|의)?$"), goes("^(?:폴더|파일)?(?:에|에다|에다가|로|으로|에도|쪽으로|쪽에|안에|안으로|밑에|아래에|라고|이라고|란|이란|이라는|라는|로만|에만)?$"),
         self("^(?:(?:이|그)?(?:파일|폴더|사본|복사본|백업본|원본|파일명|파일이름|폴더이름|폴더명|이름|제목|명칭|자체|전체|통째|말고도|것|거|건|걸|그거|이거|된))(?:을|를|은|는|만|도|이|가|로|으로|째|째로|의|까지)?$"), into("^(?:폴더|파일|디렉터리|쪽|안|밑|아래|속|이름|드라이브)(?:에|에다|에다가|로|으로|에도|쪽으로|안에|안으로|밑에|라고|이라고|이라는)?$");
     const std::vector<const char*> verbs = stemsOf(a); bool heard = false;
     for (size_t i = 0; i < parts.size(); ++i) for (const std::string& n : names) {
@@ -1970,7 +1975,7 @@ inline bool onlyPart(Action a, const std::string& words, const std::string& inpu
             }
             return false;
         };
-        const auto own = [&](size_t m) { return aim(m) || endsWith(mid[m], "에도") || (m == 0 && mid[m] == "하나만") || std::regex_match(mid[m].substr(0, 60), self) || (m > 0 && std::regex_match(mid[m].substr(0, 60), into) && (aim(m - 1) || std::regex_match(mid[m - 1].substr(0, 60), into))); };
+        const auto own = [&](size_t m) { return aim(m) || endsWith(mid[m], "에도") || (m == 0 && mid[m] == "하나만") || oneOf(mid[m], {"더", "똑같이"}) || (m + 1 < mid.size() && mid[m + 1] == "더" && oneOf(mid[m], {"하나", "하나만", "한부", "한번"})) || std::regex_match(mid[m].substr(0, 60), self) || (m > 0 && std::regex_match(mid[m].substr(0, 60), into) && (aim(m - 1) || std::regex_match(mid[m - 1].substr(0, 60), into))); };
         bool left = false; for (size_t m = 0; m < i; ++m) left = left || oneOf(parts[m], {"빼고", "빼놓고", "제외하고", "남기고"}) || (endsWith(parts[m], "만") && m + 1 < i && std::regex_search(parts[m + 1].substr(0, 60), std::regex("^(?:골라|뽑|추려|추리|떼|잘라)")));
         if (!left && !otherThing(mid, own)) return false;
     }
