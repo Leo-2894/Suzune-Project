@@ -2105,7 +2105,7 @@ inline bool orderNow(Action a, const std::string& words, const std::string& inpu
     rest = known(std::regex_replace(rest.substr(0, 1000), keep, ""));
     // 시킨 뒤에 남은 말은 모두 아는 것이어야 한다: 인사와 재촉, 대상을 다시 부른 말, 다른 일을 시키는 말, 지금 모습을 탓하는 까닭("너무 느리거든"). 모르는 말이 하나라도 남으면 묻는다("닫아 줘 농이야", "닫아 줘 그러더라")
     static const std::regex plea("^(?:고마워|고마워요|고마우이|고맙|감사|땡큐|부탁|제발|빨리|얼른|어서|지금|바로|당장|응|네|넵|ok|오케이|수고|하루|요$|해$|해요$|할게|할게요|드려요|드립니다|ㅎ|ㅋ|ㅠ|ㅜ)");
-    static const std::regex again("^(?:(?:파일|폴더|창|앱|프로그램|컴퓨터|노트북|화면|피씨|pc|이거|그거|저거)(?:을|를|은|는|만|에|요)?|(?:파일|폴더)?(?:이름|제목|내용|본문|안)(?:은|는|에|에는|이|으로|로)?|말이야|말이에요|말이야요|말야|새로|하고|글(?:이고|이야|로|이라고|라고만|라고|만)?)$");  // 대상을 다시 부르거나 이름과 적을 글을 댄 말
+    static const std::regex again("^(?:(?:파일|폴더|창|앱|프로그램|컴퓨터|노트북|화면|피씨|pc|이거|그거|저거)(?:을|를|은|는|만|에|요)?|(?:파일|폴더)?(?:이름|제목|내용|본문|안)(?:은|는|에|에는|이|으로|로)?|말이야|말이에요|말이야요|말야|봐|봐봐|봐라|봐요|봐주라|보렴|알겠지|알았지|알겠지요|알았지요|알았죠|알겠죠|플리즈|please|새로|하고|글(?:이고|이야|로|이라고|라고만|라고|만)?)$");  // 대상을 다시 부르거나 이름과 적을 글을 댄 말
     const auto fine = [&](std::string t, bool asked, bool next) {  // next: 이어서 시킨 일도 되는가
         std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(".,!?~", c) && c; }, ' '); const Words v = wordsOf(t); if (v.empty()) return true;
         if (std::regex_search(t, stop)) return false;
