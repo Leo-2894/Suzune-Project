@@ -247,6 +247,13 @@ inline bool fileWork(const std::string& input, const std::string& s) {
     if (std::regex_search(low, name) || std::regex_search(pc::lowerAscii(t), name)) return true;
     return std::regex_search(t, doc) && !tellsHow(t) && !(std::regex_search(t, topic) && !std::regex_search(t, std::regex("(?:그|이|저|내|방금|아까|지난|어제)(?:의)?(?:문서|안내문|설명서|계약서|보고서|명단|초안|기록|회의록|파일)|(?:문서|안내문|설명서|계약서|보고서|명단|초안|회의록)(?:에서|찾아서|읽고)")));
 }
+inline bool comparesMine(const std::string& s) {  // 내 문서 둘을 견주라는 말(#175)인가. 둘이라고 세었거나, 어느 것인지나 어디에 있는지를 말했을 때만이다. "계약서랑 각서 차이"는 세상의 지식이다
+    static const std::string doc = "(?:문서|파일|보고서|초안|계약서|회의록|명단|메모|이력서|안내문|설명서|자기소개서)";
+    static const std::regex ask("비교|견줘|견주|대조|차이|달라|다른(?:점|데|곳|거|것|지)"), own("(?:두|2)(?:개의)?" + doc + "|" + doc + "(?:을|를)?(?:두개|2개|둘)|(?:^|랑|하고|와|과)(?:이|그|저|내)" + doc), noun(doc),
+        which("최종본|수정본|옛날거|옛날것|예전거|예전것|새거|새것|지난주|이번주|지난달|이번달|어제|바탕화면|폴더"), world("방법|하는법|여는법|형식|양식|종류|확장자|뜻");
+    const std::string t = s.substr(0, 1500);
+    return std::regex_search(t, ask) && !std::regex_search(t, world) && (std::regex_search(t, own) || (std::regex_search(t, noun) && std::regex_search(t, which)));
+}
 inline bool reminds(const std::string& s) {  // "3시에 알려 줘", "10분 뒤에 말해 줘"
     static const std::regex time("(?:[0-9]{1,4}|한|두|세|네|다섯|열)(?:시|분|초)"), clock("[0-9]{1,2}:[0-9]{2}"), later("(?:이따|나중에|있다가|내일|모레)"), wake("(?:알려|말해|깨워|불러)(?:줘|주세요|줄래|주라)"), tell("(?:알려|말해|깨워)"), order("(?:하라고|가라고|먹으라고|챙기라고|한다고)(?:알려|말해)");
     static const std::regex when("(?:으면|되면|하면|나면|지면|오면|넘으면|라고|다고|자고)[\"']*(?:나한테|나에게|꼭|좀|바로)?(?:알려|말해|깨워|불러)(?:줘|주세요|줄래|주라)|(?:월[0-9]{1,2}일|내일|모레)(?:에|아침에|저녁에)?.{0,40}끝나면");
@@ -296,9 +303,9 @@ inline bool wantsRaw(const std::string& input, const std::string& who, bool afte
     if (!find && !ask && !(w.size() >= 2 && w.size() <= 6 && std::regex_search(body.substr(body.size() > 30 ? body.size() - 30 : 0), std::regex("(?:날씨|가격|높이|방법|법|차이|이유|뜻|순위|환율|인구|일정)$")))) return false;
     if (!find && ((pc::asksToRun(input) && !questionWord(w)) || std::regex_search(body.substr(body.size() > 60 ? body.size() - 60 : 0), std::regex("(?:줘|줘요|주세요|줄래|주라|주실래요|줄래요|줄수있어|줄수있니|줄수있을까|줄까|줄까요|주겠어|주시겠어요|주실수있어요)$")))) return false;  // 찾아 달라는 말이 아닌 부탁
     if (toCharacter(input, s, w, who) && !(find && webMark(s) && s.find("나한테") == std::string::npos && w[0] != "너")) return false;
-    if (reminds(body) || sharedPlay(s) || atSite(input, s) || fileWork(input, body) || mine(s, w, find || (after && follows(input)))) return false;
+    if (reminds(body) || sharedPlay(s) || atSite(input, s) || fileWork(input, body) || comparesMine(s) || mine(s, w, find || (after && follows(input)))) return false;
     // 앞에 끝난 딥 서치가 없는데 가리키는 말로 시작하면 평소 대화나 열어 둔 문서의 이야기다. 그 이야기는 웹에 보내지 않으므로 찾을 수도 없다
-    if (!after && (oneOf(w[0], {"거기서", "거기", "거기에", "그거", "그건", "그게", "그걸", "이거", "이건", "이게", "이걸"}) || (w.size() > 1 && (w[0] == "그" || w[0] == "이") && oneOf(stem(w[1]), {"문서", "파일", "글", "사이트", "화면", "창"})))) return false;
+    if (!after && (oneOf(w[0], {"거기서", "거기", "거기에", "그거", "그건", "그게", "그걸", "이거", "이건", "이게", "이걸"}) || (w.size() > 1 && (w[0] == "그" || w[0] == "이") && oneOf(stem(w[1]), {"문서", "파일", "글", "사이트", "페이지", "화면", "창", "탭"})))) return false;
     size_t topic = 0, weak = 0; bool strong = false, marked = false;
     for (size_t i = 0; i < w.size(); ++i) {
         const std::string x = stem(w[i]);
