@@ -17,8 +17,8 @@ static bool has(const std::string& s, const std::string& w) { return s.find(w) !
 
 // 실행기 흉내. 연 주소를 적기만 한다. apps 에 있는 이름만 이 PC에 있다. 앱 이름은 지어낸 것이다
 struct Desk : pc::Executor {
-    std::vector<std::string> opened, ran, by; std::set<std::string> apps; bool broken = false;  // by: 연 것마다 고른 브라우저와 창
-    bool supports(pc::Action a) const override { using pc::Action; return a == Action::Focus || a == Action::Launch || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::VolumeSet; }
+    std::vector<std::string> opened, ran, by; std::set<std::string> apps; bool broken = false, tube = false;  // by: 연 것마다 고른 브라우저와 창
+    bool supports(pc::Action a) const override { using pc::Action; return a == Action::Focus || a == Action::Launch || a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::VolumeSet || (tube && a == Action::YoutubePlay); }
     pc::Found find(pc::Action a, const std::string& w) override {
         if (a == pc::Action::OpenUrl) { const std::string u = files::normalUrl(pc::urlOf(w)); return u.empty() ? pc::Found{pc::Failure::Unsupported, files::badUrl(w), {}} : pc::Found{pc::Failure::None, "", {{u, u, w.find('>') == std::string::npos ? "" : dot::trim(w.substr(0, w.find('>'))), 0, 0}}}; }
         if (a == pc::Action::VolumeSet) return {pc::Failure::None, "", {{w, w, "", 0, 0}}};
@@ -907,6 +907,7 @@ static void openings() {
     { Pc p; p.say("네이버랑 깃허브 열지 마"); p.say("네이버랑 가나몰 열어 줘"); CHECK(p.desk->opened.empty()); }
     { Pc p; const ChatResult r = p.say(".시크릿 창으로 네이버 열어 줘", std::vector<std::string>{}); CHECK((p.desk->opened == Urls{naver}) && (p.desk->by == Urls{"시크릿"}) && calls(p) == 0 && has(r.text, "시크릿 창으로 네이버를 열었어")); }
     { Pc p; p.say(".유튜브에서 종이접기 검색 결과 보여 줘", std::vector<std::string>{}); CHECK(p.desk->opened.size() == 1 && has(p.last(), "youtube.com/results?search_query=") && calls(p) == 0); }
+    { Pc p; p.desk->tube = true; const ChatResult r = p.say(".유튜브에서 종이접기 재생하지 말고 찾기만 해 줘", {cells("-", "-"), "youtube.play|종이접기"}); CHECK(p.desk->opened.size() == 1 && has(p.last(), "youtube.com/results?search_query=") && p.desk->ran.empty() && has(r.text, "틀지 않고")); }
     // 모델이 빠뜨린 브라우저와 시크릿 창은 말한 대로 넣는다. 보통 창으로 열지 않는다
     { Pc p; p.say(".친구가 볼 거라서 시크릿 창으로 네이버 좀 열어 줘", {cells("-", "-"), "open.url|" + naver}); CHECK((p.desk->opened == Urls{naver}) && (p.desk->by == Urls{"시크릿"})); }
     { Pc p; p.say(".아까 말한 거 크롬으로 구글 화면 열어 줘", {cells("-", "-"), "open.url|" + google}); CHECK((p.desk->opened == Urls{google}) && (p.desk->by == Urls{"크롬"})); }

@@ -2689,6 +2689,11 @@ inline std::optional<ChatResult> placePlan(ChatProvider& provider, CommandContex
     for (const dot::Step& s : steps) if (const std::string no = siteUnfit(ctx, pc::actionOf(s.action), s.words, body); !no.empty()) return tell(provider, ctx, ticket, asked, no + " 그래서 열지 않았어.");
     if (!ctx.placePc) return std::nullopt;
     const places::Way w = places::wayIn(body, false);
+    if (pc::dontPlay(body)) for (dot::Step& s : steps) if (const pc::Tube t = pc::tubeOf(s.words); pc::actionOf(s.action) == pc::Action::YoutubePlay && !t.query.empty()) {  // 틀지 말라고 했으면 찾은 목록만 연다
+        places::Choice c; c.site = "유튜브"; c.url = files::normalUrl(yt::searchUrl(t.query + (t.channel.empty() || pc::anyOf(t) ? "" : " " + t.channel))); c.way = places::Choice::Listed; c.browser = w.name().empty() ? t.browser : w.name(); c.said = "틀지 않고 유튜브에서 찾은 목록만 열었어.";
+        if (steps.size() == 1) return placeDo(provider, ctx, ticket, asked, c, false);
+        s.action = "open.url"; s.words = (c.browser.empty() ? "" : c.browser + " > ") + c.url;
+    }
     if (!w.name().empty()) for (dot::Step& s : steps) if (pc::actionOf(s.action) == pc::Action::OpenUrl) {  // 모델이 빠뜨린 브라우저와 시크릿 창을 말한 대로 넣는다. 여러 곳이면 브라우저는 모델이 나눈 대로 둔다
         const size_t gt = s.words.find('>'); const std::string who = gt == std::string::npos ? std::string() : dot::trim(s.words.substr(0, gt)), url = pc::urlOf(s.words);
         if (w.secret && who.find("시크릿") == std::string::npos) s.words = (who.empty() || pc::anyBrowser(pc::squash(who)) ? (steps.size() == 1 ? w.name() : "시크릿") : who + " 시크릿") + " > " + url;

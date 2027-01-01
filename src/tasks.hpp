@@ -633,11 +633,17 @@ inline Tube tubeOf(const std::string& words) {
     return t;
 }
 inline bool anyOf(const Tube& t) { return !t.channel.empty() && squash(t.query) == squash(t.channel); }  // 그 채널의 아무 영상이나
+// 틀지는 말라고 했는가("틀지는 말고 목록만", "재생하지 말고 찾기만"). 그러면 유튜브에서 찾은 목록만 연다(#175 바퀴 3)
+inline bool dontPlay(const std::string& input) {
+    static const std::regex no("(?:틀|재생(?:은|을|도)? ?하|들려 ?주)지(?:는|도|만)? ?(?:말|마|않)|재생(?:은|을)? ?(?:말고|빼고)|(?:^| )안 (?:틀|재생)|틀 ?(?:필요|필욘)"), yes("틀어|재생해|들려 ?줘");
+    std::smatch m; if (input.size() > 2000 || !std::regex_search(input, m, no)) return false;
+    const std::string rest = m.suffix().str(); return !std::regex_search(rest, yes);  // "그거 틀지 말고 딴 노래 틀어 줘"는 틀라는 말이다
+}
 // 유튜브에서 찾아 틀기를 사용자가 직접 시켰는가: 유튜브라고 했고, 틀어 달라고 했고, 찾을 말과 채널의 낱말이 모두 입력에 있다.
 // 유튜브라고 하지 않은 "○○ 틀어 줘"는 다른 앱 이야기일 수 있어 묻는다
 inline bool tubeIn(const std::string& words, const std::string& input) {
     const std::string in = squash(input); const Tube t = tubeOf(words);
-    if (t.query.empty() || !hasActionWord(Action::YoutubePlay, in) || !browserIn(squash(t.browser), in)) return false;
+    if (t.query.empty() || dontPlay(input) || !hasActionWord(Action::YoutubePlay, in) || !browserIn(squash(t.browser), in)) return false;
     bool play = false;
     for (const char* k : {"틀어", "틀고", "틀자", "재생", "들려", "보여", "켜", "play"}) play = play || in.find(k) != std::string::npos;
     std::string w;
