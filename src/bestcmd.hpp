@@ -52,8 +52,8 @@ inline ChatResult bestRun(ChatProvider& provider, CommandContext& ctx, best::Tri
     ctx.lastChat = ctx.clock().now;
     return stopped(r);
 }
-// 최저가를 묻는 말이거나, 고르기 칸 바로 뒤에 직접 적은 답(waiting)이면 찾는다. 아니면 빈 값이고 전과 같은 길로 간다. begin 은 찾기를 시작하기 직전에 부른다
-inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool waiting, const std::function<void()>& begin) {
+// 최저가를 묻는 말이거나, 고르기 칸 바로 뒤에 직접 적은 답(waiting)이면 찾는다. 아니면 빈 값이고 전과 같은 길로 간다. busy(true)는 찾기를 시작하기 직전에 부른다
+inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContext& ctx, const std::string& ask, unsigned ticket, const VoiceNote& voice, bool waiting, const std::function<void(bool)>& busy) {
     std::optional<best::Ask> a = best::asks(ask);
     if (waiting && !a) {
         best::Trip trip; std::vector<best::Item> options;
@@ -61,7 +61,7 @@ inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContex
         const best::Typed t = best::answers(ask, options, trip.ask.item);
         if (t.mine && !bestPrivate(ask, ctx.info.persona) && provider.noDeep().empty()) {
             if (t.pick >= 0) best::choose(trip, options, static_cast<size_t>(t.pick)); else trip.typed = deep::cut(deep::clean(ask), pc::kMaxWordsBytes);
-            begin(); return bestRun(provider, ctx, trip, ask, ticket, voice, false);
+            busy(true); return bestRun(provider, ctx, trip, ask, ticket, voice, false);
         }
     }
     if (!a) return std::nullopt;
@@ -69,7 +69,7 @@ inline std::optional<ChatResult> bestReply(ChatProvider& provider, CommandContex
     if (!provider.noDeep().empty()) return tell(provider, ctx, ticket, heard, "최저가 찾기는 ChatGPT 연결에서만 할 수 있어. 설정에서 연결을 확인해 줘.");
     if (!places::neverKind(ask).empty()) return tell(provider, ctx, ticket, heard, "그런 물건은 찾지 않아.");
     best::Trip trip; trip.ask = *a;
-    if (!bestPrivate(ask, ctx.info.persona)) { begin(); return bestRun(provider, ctx, trip, ask, ticket, voice, false); }
+    if (!bestPrivate(ask, ctx.info.persona)) { busy(true); return bestRun(provider, ctx, trip, ask, ticket, voice, false); }
     const pc::Task g = ctx.tasks.hold(kBestName, "사적인 말이 섞인 것 같아서 승인이 필요해.", {pc::Target{"'" + a->item + "' 최저가 찾기", "", "", 0, 0}}, ask);
     { std::lock_guard<std::mutex> lk(ctx.mu); ctx.best.trip = trip; ctx.best.options.clear(); ctx.best.gate = g.id; }
     return tell(provider, ctx, ticket, heard, "이 말을 웹에 보내서 찾아볼까? 괜찮으면 아래 단추를 눌러 줘.", pc::resultText(g), pc::resultText(say::redacted(g)), pendingJson(g));
