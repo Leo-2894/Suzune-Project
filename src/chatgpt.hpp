@@ -20,10 +20,12 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 #include "chat.hpp"
+#include "deepsearch.hpp"
 #include "json.hpp"
 #include "winhttp.hpp"
 #pragma comment(lib, "bcrypt")
@@ -677,6 +679,26 @@ inline std::vector<std::string> searchSources(const std::string& body) {
     return out;
 }
 
+// 딥 서치의 출처(Issue #177 §3-5): 검색이 돌려준 주소 목록(action.sources)과, 모델이 연 적만 있는 것이 아닌 인용 주소. searchSources 는 모델이 스스로 연 주소도 함께 모아서 쓰지 않는다
+inline std::vector<std::string> foundSources(const std::string& body) {
+    std::vector<std::string> listed, cited, opened;
+    const auto add = [](std::vector<std::string>& to, const json::Value* v) { if (v && v->type == json::Value::Type::String && webAddress(v->s) && std::find(to.begin(), to.end(), v->s) == to.end()) to.push_back(v->s); };
+    const auto each = [](const json::Value* v, const std::function<void(const json::Value&)>& fn) { if (v && v->type == json::Value::Type::Array) for (const auto& x : v->items) fn(x); };
+    const auto cite = [&](const json::Value& a) { if (a.str("type") == "url_citation") add(cited, a.get("url")); };
+    std::istringstream in(body);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        json::Value ev; if (line.rfind("data:", 0) != 0 || !json::parse(line.substr(line.size() > 5 && line[5] == ' ' ? 6 : 5), ev)) continue;
+        if (ev.str("type") == "response.output_text.annotation.added") { if (const json::Value* a = ev.get("annotation")) cite(*a); continue; }
+        const json::Value* item = ev.str("type") == "response.output_item.done" ? ev.get("item") : nullptr; if (!item) continue;
+        if (item->str("type") == "message") each(item->get("content"), [&](const json::Value& p) { each(p.get("annotations"), cite); });
+        if (const json::Value* act = item->str("type") == "web_search_call" ? item->get("action") : nullptr) { add(opened, act->get("url")); each(act->get("sources"), [&](const json::Value& x) { add(listed, x.get("url")); }); }
+    }
+    const auto among = [](const std::vector<std::string>& v, const std::string& u) { return std::any_of(v.begin(), v.end(), [&](const std::string& x) { return deep::sameUrl(x) == deep::sameUrl(u); }); };  // 추적 표시나 끝의 빗금이 붙어도 같은 주소다
+    for (const std::string& u : cited) if (!among(opened, u) && !among(listed, u)) listed.push_back(u);
+    return listed;
+}
+
 // 화면에 낼 수 없는 제어 문자를 뺀다(줄바꿈·탭은 둔다)
 inline std::string printable(const std::string& s) {
     std::string o;
@@ -733,6 +755,26 @@ public:
         r.sources = searchSources(raw); r.queries = searchQueries(raw);
         SecureZeroMemory(raw.data(), raw.size());
         return r;
+    }
+    // 딥 서치(Issue #177 §3): 기억, 맥락, PC 상태, 작업 형식은 넣지 않는다. 답하기(Persona)에만 인격과 그 예시를 더하고, 더빙 중이면 일본어도 함께 받는다(번역 호출이 늘지 않게)
+    Web* deepWeb = nullptr;  // 시간 상한이 긴 연결(120초). 비어 있으면 web_
+    std::string noDeep() override { return {}; }
+    ChatResult deep(DeepStep step, const std::string& note, const std::string& input) override {
+        const std::string ask = "{\"role\":\"user\",\"content\":\"" + jsonEscape(input) + "\"}";
+        if (step == DeepStep::Plain) return call(note, ask, {}, nullptr, nullptr, nullptr, deepWeb);
+        if (step == DeepStep::Web) {
+            std::string raw;
+            ChatResult r = call(note, ask, "\"tools\":[{\"type\":\"web_search\"}],\"include\":[\"web_search_call.action.sources\"],", &raw, nullptr, nullptr, deepWeb);
+            if (r.ok) { r.sources = foundSources(raw); r.queries = searchQueries(raw); }
+            return r;
+        }
+        PersonaState now = persona();
+        if (!now.ok()) return {false, personaErrorText(now.err)};
+        now.narration.clear();  // 지문은 이 답에 쓰지 않는다
+        const std::string lang = answerLanguage(language ? language() : std::string());
+        std::string items = exampleItems(now, "developer") + "{\"role\":\"developer\",\"content\":\"" + jsonEscape(note) + "\"},";
+        if (dubbing && dubbing() && lang == "ko") items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(onecall::instruction(now, nameNote ? nameNote() : std::string()) + "\n\n이번 답의 대사는 `결론:` 뒤의 글뿐이다. `사실:`, `다름:`, `모름:` 줄은 옮기지 않는다.") + "\"},";
+        return call(assembleSystem(now, std::string(), lang), items + ask, {}, nullptr, nullptr, nullptr, deepWeb);
     }
     // 먼저 말 걸기(Issue #126 범위 3): 사용자 말 자리 없이 note 를 개발자 지시로 넣는다. 맥락에는 (지시, 답) 쌍으로 남아 사용자가 답하면 이어진다
     ChatResult talk(const std::string& note) override {
@@ -819,7 +861,7 @@ private:
     PersonaState persona() { std::lock_guard<std::mutex> lk(mu_); return persona_; }  // 요청 하나는 한 시점의 인격만 쓴다
     ChatResult failed(const Fail& f) { return {false, failText(f)}; }
     // 응답 요청 한 번(대화·번역·생성 공통). input 은 input 배열의 내용, tools 는 비었거나 "tools":[...], 이다.
-    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr, std::shared_ptr<onecall::Voice>* voice = nullptr, LiveCall* live = nullptr) {
+    ChatResult call(const std::string& instructions, const std::string& input, const std::string& tools = std::string(), std::string* raw = nullptr, std::shared_ptr<onecall::Voice>* voice = nullptr, LiveCall* live = nullptr, Web* by = nullptr) {
         const std::string model = model_ ? model_() : std::string();
         if (model.empty()) return failed({"model_missing"});
         Fail f; std::string token;
@@ -836,7 +878,7 @@ private:
             if (a.res.status == 401) auth_.invalidate();
             return failed(a.res.status == 200 ? Fail{"stream_incomplete", "", 200} : httpFail(a.res.status == 401 ? "auth_expired" : "http_error", a.res));
         }
-        const HttpResponse r = web_.send("POST", auth_.endpoints().responses, headers, body);
+        const HttpResponse r = (by ? *by : web_).send("POST", auth_.endpoints().responses, headers, body);
         if (r.err != HttpResponse::Err::None) return failed(transportFail(r));
         if (r.status == 401) { auth_.invalidate(); f = httpFail("auth_expired", r); return failed(f); }  // 다음 요청에서 갱신한다. 이 요청은 다시 보내지 않는다
         if (r.status != 200) return failed(httpFail("http_error", r));

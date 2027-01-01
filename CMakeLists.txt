@@ -178,6 +178,9 @@ add_test(NAME ask_tests COMMAND ask_tests)
 add_executable(talk_tests tests/talk_tests.cpp)  # 나눈 이야기를 파일로(Issue #175). 가짜 모델과 임시 폴더만 쓴다
 target_link_libraries(talk_tests PRIVATE ws2_32 winhttp crypt32 bcrypt user32 gdi32 shell32 ole32 advapi32 normaliz)
 add_test(NAME talk_tests COMMAND talk_tests)
+add_executable(deep_tests tests/deep_tests.cpp)  # 딥 서치(Issue #177). 가짜 공급자와 가짜 연결만 쓴다
+target_link_libraries(deep_tests PRIVATE ws2_32 winhttp crypt32 bcrypt user32 gdi32 shell32 ole32 advapi32 normaliz)
+add_test(NAME deep_tests COMMAND deep_tests)
 add_executable(write_tests tests/write_tests.cpp)  # 글을 적어 새 파일로 저장하기(Issue #175). 임시 폴더만 쓴다
 target_link_libraries(write_tests PRIVATE shell32 ole32 advapi32 normaliz)
 add_test(NAME write_tests COMMAND write_tests)
@@ -300,6 +303,14 @@ set_tests_properties(chatgpt_tests PROPERTIES TIMEOUT 60)
 set(TRIAL_LIBS ws2_32 bcrypt winhttp advapi32 ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv wbemuuid windowsapp crypt32 normaliz wtsapi32 gdi32 version)
 add_executable(live_trial tools/live-trial/main.cpp src/smtc.cpp)
 target_link_libraries(live_trial PRIVATE ${TRIAL_LIBS})
+# 딥 서치 재기(Issue #177). deep_trial 도 개발용이라 설치본에 넣지 않는다(쓰는 법: tools/deep-trial/README.md)
+add_executable(deep_trial tools/deep-trial/main.cpp src/smtc.cpp)
+target_link_libraries(deep_trial PRIVATE ${TRIAL_LIBS})
+find_program(NODE_EXE node)
+if(NODE_EXE)  # 예시 시험지 하나를 가짜 답만으로 돌려 기록을 본다. 진짜 요청은 없다
+  add_test(NAME deep_trial_check COMMAND ${NODE_EXE} ${CMAKE_SOURCE_DIR}/tools/deep-trial/check.test.js $<TARGET_FILE:deep_trial> ${CMAKE_BINARY_DIR}/deep-trial-check)
+  set_tests_properties(deep_trial_check PROPERTIES TIMEOUT 60)
+endif()
 add_executable(trial_tests tests/trial_tests.cpp src/smtc.cpp)
 target_link_libraries(trial_tests PRIVATE ${TRIAL_LIBS})
 add_test(NAME trial_tests COMMAND trial_tests)
@@ -308,7 +319,7 @@ set_tests_properties(trial_tests trial_live_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
 set_tests_properties(inapp_live_tests trial_live_tests flash_live_tests watchwin_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test inapp_tests inapp_live_tests ask_tests clipset_tests talk_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests point_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test inapp_tests inapp_live_tests ask_tests clipset_tests talk_tests deep_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests point_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.
