@@ -2067,6 +2067,27 @@ inline bool orderNow(Action a, const std::string& words, const std::string& inpu
     for (size_t j = 0; bare && j < at; ++j) if (squash(words).find(squash(w[j])) == std::string::npos && (name.empty() || squash(w[j]).rfind(name, 0) != 0) && ((!endsWith(w[j], "라고") && endsOne(w[j], {"은", "는", "고", "음"})) || oneOf(w[j], {"어제", "아까", "방금", "그제", "이미", "벌써"}))) return false;  // "다 옮겨 적고 계산기 종료", "어제 한 일은 … 닫기"
     return true;
 }
+// 점을 찍은 잠그기: 무엇을 잠그라는지가 화면이나 PC이거나 아무것도 말하지 않았을 때만이다. 다른 것("문 잠가 줘")이나 푸는 말("잠금 풀어 줘")이면 묻는다(#175 P-4a). 시킨 꼴인지는 orderNow 가 본다
+inline bool locks(const std::string& input) {
+    static const std::regex screen("^(?:이|그|내|제)?(?:화면|스크린|모니터|컴퓨터|컴|피씨|피시|pc|노트북|랩탑|데스크톱|데스크탑|본체|윈도우|윈도|windows)(?:을|를|은|는|도|만|에|부터)?$|^(?:이|그|내|제)$"), set("^(?:걸|해|하|상태|화면|모드|처리|설정|넘|바꿔|전환|돌려|줘|주|줄|좀|부탁)");
+    const std::vector<std::string> all = sentences(input.substr(0, 3000));
+    for (size_t n = all.size(); n-- > 0;) {
+        const Words raw = wordsOf(all[n]), w = wordsOf(spaced(all[n])); size_t at = w.size();
+        for (size_t i = 0; i < w.size(); ++i) for (const char* k : stemsOf(Action::PcLock)) if (w[i].rfind(k, 0) == 0) at = i;
+        if (at == w.size()) continue;
+        if (w[at].rfind("잠금", 0) == 0 && at + 1 < w.size() && !std::regex_search(w[at + 1].substr(0, 60), set)) return false;
+        bool named = false;  // 화면이나 PC를 말했는가. 말하지 않았으면 "금고", "가게"를 까닭의 끝으로 읽지 않는다
+        for (size_t i = at; i-- > 0;) {
+            if (std::regex_match(w[i].substr(0, 60), screen)) { named = true; continue; }
+            if ((raw.size() == w.size() && raw[i].back() == ',') || (clauseEnd(w[i]) && (named || !endsOne(w[i], {"고", "서", "니", "데"}))) || endsOne(w[i], {"봐", "게요", "거야"}) || (named && endsOne(w[i], {"게", "해", "요", "돼", "전에", "동안", "어", "다"}))) break;  // 남의 것("옆자리 노트북")이면 모르는 말이라 묻는다
+            if (!adverb(w[i])) return false;
+        }
+        static const std::regex other("^(?:현관|대문|문$|문은|문을|문이|창문|금고|차$|차를|자물쇠|서랍|폴더|파일|핸드폰|휴대폰|폰|앱|가방|사물함|자전거|잠갔|잠그|잠긴|잠겨)");  // "차 문 잠갔는지 모르겠네, 좀 잠가 줘"
+        for (const std::string& x : wordsOf(spaced(input.substr(0, 3000)))) if (!named && x != w[at] && std::regex_search(x.substr(0, 60), other)) return false;
+        return true;
+    }
+    return false;
+}
 inline bool notOrdered(Action a, const std::string& words, const std::string& input) {
     if (a == Action::VolumeSet && (endsWith(words, soundsay::kHalf) || endsWith(words, soundsay::kBack))) return !turnAsked(input);
     if (!strictAsk(a)) return false;
@@ -3300,7 +3321,7 @@ public:
         }
         if (t.action == Action::PcLock && !pre) {  // 말 전체를 알아들은 부탁이면 바로, 타자에서 그 밖의 말이면 묻는다(#175)
             const later::Order o = external ? later::Order{} : later::read(input, who);
-            if (o.ok && !o.afterMs && o.steps[0].action == "pc.lock") t.origin = Origin::User; else if (!dot) t.origin = Origin::Model;
+            if (!locks(input)) t.origin = Origin::Model; else if (o.ok && !o.afterMs && o.steps[0].action == "pc.lock") t.origin = Origin::User; else if (!dot) t.origin = Origin::Model;  // 점을 찍어도 화면이나 PC를 잠그라는 말로 알아들어야 한다
         }
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
         if (t.action == Action::AppDo && external) { Task d = deny(t, Status::Rejected, Failure::Unsupported, kNotFromMaterial); d.say = kNotFromMaterial; return keep(d); }  // 읽은 자료(창, 웹, 클립보드)가 앱 안의 걸음을 정하지 못한다(#175 §6). 자료가 든 답도, 여러 단계의 `@N`도 여기를 지난다

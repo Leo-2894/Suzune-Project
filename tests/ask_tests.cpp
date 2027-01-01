@@ -337,6 +337,8 @@ static void orderedNow() {
              {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx를 회원.xlsx로 바꿔 놨더니 못 찾겠대"}, {"file.rename", "가족 여행 > 제주", "가족 여행 폴더 첫 사진만 제주로 이름 바꿔 줘"},
              {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들어 놓고 안 썼어"}, {"file.mkdir", "영수증 모음", "총무가 영수증 모음 폴더 만들라고 시켰대"}, {"file.write", " > 장보기 > 두부", "장보기 파일에 두부 적어 놓고 그냥 왔어"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더는 다음 달에 만들자"}, {"clip.set", "택배는 경비실", "택배는 경비실 이라고 클립보드에 넣어 놓고 딴짓했어"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
+    for (const Row& x : std::vector<Row>{{"pc.lock", "", "베란다 창문 잠가 줘"}, {"pc.lock", "", "화면 잠금 풀어 줘"}})  // 화면이 아닌 것(#175 P-4a)
+        for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
     // 이름을 따옴표로 적어도 시킨 말이다(#175 P-7)
     for (const Row& x : std::vector<Row>{{"window.close", "그림판", "'그림판' 닫아 줘"}, {"window.close", "그림판", "“그림판” 창 닫아 줘"}, {"file.copy", "명단.xlsx > 문서", "\"명단.xlsx\"를 '문서'에 복사해 줘"}, {"file.move", "명단.xlsx > 문서", "‘명단.xlsx’ 문서로 옮겨 줘"}, {"file.rename", "가족 여행 > 제주", "가족 여행 폴더 이름 '제주'로 바꿔 줘"}, {"file.rename", "명단.xlsx > 회원.xlsx", "“명단.xlsx”를 “회원.xlsx”로 이름 바꿔 줘"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
