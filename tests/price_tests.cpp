@@ -87,6 +87,73 @@ static void elsewhere() {  // 끝이 "최저가 찾아 줘"여도 앱이나 파�
     CHECK(deep::coda("K", static_cast<size_t>(-2)) == -1 && !best::asks("가게에서 K 최저가 찾아 줘"));  // 한 글자 낱말
 }
 
+static void reasons() {  // 까닭이 붙은 사정은 어떤 꼴이든 보내기 전에 묻는다. 물건을 꾸미기만 하는 말은 묻지 않는다(#177 순서 2의 고치기)
+    for (const char* s : {"손목이 시큰거려서", "손목 시큰거려서", "아이 비염이라서", "야근하느라", "비가 새는 바람에", "층간 소음 때문에", "눈이 침침하길래", "새벽에 자꾸 깨는 탓에", "혼자 살다 보니", "면접을 보게 돼서", "손목을 다쳐서 쓰는", "허리가 굽어서 쓰는", "추워서 덮는", "윗집이 뛰는 통에", "아이가 예민한 터라", "혼자 사는 처지라서", "감기가 옮을까 봐", "먼지가 많아", "아이가 학교에 들어가니", "천장이 높은 관계로", "할머니가 입원하셨기에", "시험을 치르기 위해", "아이가 깨지 않도록 조용히 닫히는", "운동도 하고 바람도 쐴 겸", "발톱이 자꾸 갈라져", "비염 있는 처지라"}) {
+        App a; a.say(std::string(s) + " 가나 담요 최저가 찾아 줘"); if (!a.m.sent.empty() || a.ctx.tasks.list().empty() || a.ctx.tasks.list().back().status != pc::Status::Pending) { std::printf("묻지 않음: %s\n", s); ++failures; }
+    }
+    for (const char* s : {"돌돌 감아서 쓰는 가나 담요", "물에 적셔서 쓰는 가나 수건", "뜨거운 물에 우려서 마시는 가나 차", "벽에 기대어 세워서 쓰는 가나 거울", "충전해서 쓰는 가나 손전등", "얇게 썰어서 나온 가나 육포", "고양이 샤워 가나 타월", "손잡이가 달린 가나 컵", "목이 긴 가나 양말", "벽에 붙이는 가나 시계", "다육이 가나 화분", "알로에 가나 젤", "나무를 깎아 만든 가나 그릇", "가나 푸드 프로세서", "가나 영어 참고서"}) {
+        App a; a.say(std::string(s) + " 최저가 찾아 줘"); if (a.m.of("품목") != 1) { std::printf("괜히 묻거나 안 찾음: %s\n", s); ++failures; }
+    }
+}
+
+static void tasks() {  // 상품 없이 시킨 일만 있으면 값을 찾지 않고 평소 대화로 간다
+    for (const char* s : {"일정표 켜서", "가계부 열고", "그림 저장하고서", "음악 끈 다음", "다운로드 끝나면", "설치 끝나는 대로", "계산기 켜면서", "화면 밝아지면 바로", "메모 적어 두고", "파일 내려받는 동안", "화면 나누기 끄고 이제", "표에 줄 긋고", "목록에 별표 달고", "창 띄운 상태로", "지도 불러내서", "표 지우고선", "음악 멈춘 다음엔", "그림 뒤집고", "메모 접히는 즉시"}) {
+        App a; a.say(std::string(s) + " 최저가 찾아 줘"); if (!a.m.sent.empty() || a.m.chats.size() != 1) { std::printf("상품으로 봄: %s\n", s); ++failures; }
+    }
+    for (const char* s : {"가나 미니 냉장고", "가나 소형 금고", "가나 반찬 저온고", "가나 차량용 컴프레서", "가나 화장용 탈지면", "가나 스키니 카고", "가나 영어 원서", "가나 바르는 연고", "가나 조각용 석고", "가나 떡꼬치 당고", "가나 칫솔 소독고", "가나 매운 쫄면", "가나 컵라면", "가나 비빔냉면", "가나 안내서"}) { App a; a.say(std::string(s) + " 최저가 찾아 줘"); if (a.m.of("품목") != 1) { std::printf("상품으로 보지 않음: %s\n", s); ++failures; } }
+}
+
+static void codes() {  // 숫자는 같고 글자가 다른 번호는 페이지를 봤어도 1위가 아니다
+    struct T { const char *model, *name; bool first; };
+    for (const T& t : {T{"BR-30A", "보람 온풍기 BX-30A", false}, {"BR-30A", "보람 온풍기 BR-30AX", false}, {"BR-30A", "보람 온풍기 BR30B 화이트", false}, {"BR-30A", "보람 BX 30A 온풍기 30m2", false}, {"BR-30A", "보람 온풍기 BR-30", false}, {"720GZ", "보람 온풍기 R720GZ", false}, {"LM50", "보람 온풍기 LV50L 50L", false}, {"", "보람 온풍기 BX-30A", false}, {"H4-250", "보람 온풍기 J4-250 가정용", false}, {"300-KT-2", "보람 온풍기 300-KV-2 가정용", false}, {"300-KT-2", "보람 온풍기 300-MT-2 가정용", false}, {"H 480", "보람 온풍기 H 480 T 가정용", false}, {"H4-250", "보람 온풍기 H4-250RS 가정용", false}, {"H4-250", "보람 온풍기 H4250 가정용", true},
+                       {"BR-30A", "보람 온풍기 BR-30A-W", true}, {"BR-30A", "보람 온풍기 br 30 a", true}, {"BR-30A", "[보람] BR30A온풍기 220V 정품", true}, {"BR-30A", "보람 온풍기 가정용 220V 30mm 배관", true}, {"BR-30A", "보람 온풍기 가정용", true}, {"BR-3-A5", "보람 온풍기 BR3A5", true}}) {
+        App a; const std::string model = t.model, row = line("가게A", t.name, "30,000", "0", A); a.m.item = std::string("품목: 보람 온풍기") + (model.empty() ? " BR-30A" : "") + " | 보람 | " + (model.empty() ? "-" : model) + " | - | -"; a.find(row); a.look(A, row); a.say("보람 온풍기 최저가 찾아 줘");
+        const auto& v = a.last().sections; const bool first = !v.empty() && v[0].first; if (first != t.first || (!first && (v.empty() || v[0].unsure.size() != 1))) { std::printf("번호: %s / %s -> %s\n", t.model, t.name, first ? "1위" : "1위 아님"); ++failures; }
+    }
+}
+
+static void second() {  // 두 번째 고치기(#177 순서 2): 조건이 붙은 말, 이어 말한 사정, 앞으로 쓸 데로 꾸미는 말, 때를 말한 말, 번호 뒤에 더 붙은 것, 다시 볼 때의 모르는 칸
+    const auto goes = [](const std::string& s) { App a; a.say(s + " 최저가 찾아 줘"); if (a.m.of("품목") == 1) return "찾기"; return !a.ctx.tasks.list().empty() && a.ctx.tasks.list().back().status == pc::Status::Pending && a.m.sent.empty() ? "묻기" : "평소"; };
+    struct Row { const char *text, *way, *item; };
+    for (const Row& r : {Row{"가나 물병 가게마다 견줘서", "찾기", "가나 물병"}, {"가나 물병 쿠폰 빼고", "찾기", "가나 물병"}, {"가나 물병 두 개 사면", "찾기", "가나 물병 두 개"}, {"가나 물병 배송비까지 더해서", "찾기", "가나 물병"}, {"가나 명언 필사서", "찾기", "가나 명언 필사서"}, {"가나 고구마면", "찾기", "가나 고구마면"}, {"가나 도토리면", "묻기", ""}, {"가나 물병 사은품 빼고", "묻기", ""},
+                         {"퇴사하고 가나 물병", "묻기", ""}, {"밤샘하면서 가나 물병", "묻기", ""}, {"수술한 뒤 가나 물병", "묻기", ""}, {"무릎 아파 가나 물병", "묻기", ""}, {"진단을 받고 두꺼운 가나 담요", "묻기", ""},
+                         {"씻고 바르는 가나 크림", "찾기", "씻고 바르는 가나 크림"}, {"얇고 가벼운 가나 담요", "찾기", "얇고 가벼운 가나 담요"}, {"선반에 올릴 가나 화분", "찾기", "선반에 올릴 가나 화분"}, {"천장에 달 가나 조명", "찾기", "천장에 달 가나 조명"}, {"소스 담을 가나 종지", "찾기", "소스 담을 가나 종지"}, {"삶아서 다시 쓰는 가나 행주", "찾기", "삶아서 다시 쓰는 가나 행주"},
+                         {"목요일에 가나 물병", "찾기", "가나 물병"}, {"다음 주까지 가나 물병", "찾기", "가나 물병"}, {"저녁에 먹을 가나 두부", "찾기", "저녁에 먹을 가나 두부"}, {"주말 농장 가나 장화", "찾기", "주말 농장 가나 장화"},
+                         {"가계부 합계 내고", "평소", ""}, {"알람 꺼졌으니까", "평소", ""}}) {
+        const std::string way = goes(r.text); const auto q = best::asks(std::string(r.text) + " 최저가 찾아 줘"); if (way != r.way || (r.item[0] && (!q || q->item != r.item))) { std::printf("가르기: %s -> %s, %s\n", r.text, way.c_str(), q ? q->item.c_str() : "(없음)"); ++failures; }
+    }
+    struct T { const char *model, *name; bool first; };
+    for (const T& t : {T{"618XL", "보람 잉크 618", false}, {"BR-30", "보람 온풍기 BR-30-3", false}, {"BR-30", "보람 온풍기 BR-30 mk3", false}, {"BR-30", "보람 온풍기 BR-30Ⅲ", false}, {"BR-30", "보람 온풍기 BR-30/50", false}, {"65QK", "보람 온풍기 55QK", false}, {"330-4", "보람 온풍기 330", false}, {"BR-30", "보람 온풍기 BR-30-220V", true}, {"BR-30", "보람 온풍기 BR-30/블랙", true}, {"BR-30 mk3", "보람 온풍기 BR-30 MK3", true}, {"618XL", "보람 잉크 618 XL 검정", true},
+                       {"QN-TE472", "보람 온풍기 QN-TE472", true}, {"QN-TE472", "보람 온풍기 qn te472 화이트", true}, {"QN-TE472", "보람 온풍기 QNTE472", true}, {"QN-TE472", "보람 온풍기 QM-TE472", false}, {"QN-TE472", "보람 온풍기 QN-TD472", false}, {"A-BC-310", "BORAM A-BC-310 온풍기", true}, {"A-BC-310", "BORAM D-BC-310 온풍기", false},
+                       {"BORAM C90", "보람 온풍기 C90", true}, {"BORAM C90", "BORAM C90 온풍기", true}, {"C90", "BORAM C90 온풍기", true}, {"BORAM C90", "NARAE C90 온풍기", false}}) {
+        App a; const std::string row = line("가게A", t.name, "30,000", "0", A); a.m.item = std::string("품목: 보람 물건 | 보람 | ") + t.model + " | - | -"; a.find(row); a.look(A, row); a.say("보람 온풍기 최저가 찾아 줘");
+        const auto& v = a.last().sections; const bool first = !v.empty() && v[0].first; if (first != t.first) { std::printf("번호: %s / %s -> %s\n", t.model, t.name, first ? "1위" : "1위 아님"); ++failures; }
+    }
+    for (const bool same : {true, false}) { App a; const std::string row = line("가게A", same ? "보람 온풍기 QN-TE472" : "보람 온풍기 QM-TE472", "30,000", "0", A); a.m.item = "품목: 보람 온풍기 QN-TE472 | 보람 | - | - | -"; a.find(row); a.look(A, row); a.say("보람 온풍기 최저가 찾아 줘"); CHECK(!a.last().sections.empty() && a.last().sections[0].first == same); }  // 번호를 이름에만 적은 품목
+    for (const char* x : {"가나 우산꽂이", "가나 목걸이", "가나 돌돌이", "가나 바람막이", "가나 색종이"}) { const auto q = best::asks(std::string(x) + " 어디가 제일 싸?"); if (!q || q->item != x) { std::printf("이름이 잘림: %s\n", x); ++failures; } }
+    for (const auto& x : {std::pair<const char*, const char*>{"가나 접시가", "가나 접시"}, {"가나 수건이", "가나 수건"}, {"가나 책가방이", "가나 책가방"}, {"가나 책장이", "가나 책장"}, {"가나 접시 4종이", "가나 접시 4종"}, {"가나 양산챙이", "가나 양산챙"}}) { const auto q = best::asks(std::string(x.first) + " 어디가 제일 싸?"); if (!q || q->item != x.second) { std::printf("토씨가 남음: %s\n", x.first); ++failures; } }
+    struct K { const char *state, *area; bool first; };  // 찾을 때는 새것, 국내였다. 다시 보니 이렇게 적혀 있다
+    for (const K& k : {K{"새것(개봉)", "국내", false}, {"반품", "국내", false}, {"새것", "국내(병행수입)", false}, {"새것", "베트남", false}, {"모름", "모름", true}, {"", "국내", true}, {"확인 불가", "국내", true}, {"새것", "정보 없음", true}, {"완전 새 상품", "국내 정식 판매", true}}) {
+        App a; a.m.item = "품목: " + N + " | 가나 | K55 | - | -"; a.find("값: 가게A | " + N + " | 30,000원 | 0 | 새것 | 국내 | 맞음 | " + A + "\n"); a.look(A, "값: 가게A | " + N + " | 30,000원 | 0 | " + k.state + " | " + k.area + " | 맞음 | " + A + "\n"); a.say(Q);
+        const auto& v = a.last().sections; const bool first = !v.empty() && v[0].first; if (first != k.first) { std::printf("다시 본 칸: %s / %s -> %s\n", k.state, k.area, first ? "1위" : "1위 아님"); ++failures; }
+    }
+}
+
+static void loose() {  // 모델이 칸을 조금 다르게 적어도 뜻이 하나면 읽고, 갈리면 모름으로 둔다. 읽지 못한 줄은 세서 알린다
+    const std::string url = std::string(" | ") + A, base = "가게 | 이름 | 50,000원 | 3,000원 | 새것 | 국내 | 맞음" + url;
+    for (const std::string& s : {"1. 값: " + base, "• 값: " + base, "값: " + base + " |", "| 값: " + base + " |", "값: 가게 \\| 이름 \\| 50,000원 \\| 3,000원 \\| 새것 \\| 국내 \\| 맞음 \\| " + A, "값： " + base, base, "값: 가게 ｜ 이름 ｜ 50,000원 ｜ 3,000원 ｜ 새것 ｜ 국내 ｜ 맞음 ｜ " + A, "값: 가게 | 이름 | 50,000원 | 3,000원 | 53,000원 | 새것 | 국내 | 맞음" + url, "값: " + base + " | 재고 있음", "값: 가게 | 이름 | 50,000원 | 합계 53,000원 | 3,000원 | 새것 | 국내 | 맞음" + url}) {
+        const auto r = best::rowsIn(s + "\n"); if (r.size() != 1 || r[0].price != 50000 || r[0].ship != 3000 || r[0].state != "새것" || r[0].area != "국내" || r[0].same != "맞음" || r[0].name != "이름") { std::printf("줄 읽기: %s\n", s.c_str()); ++failures; }
+    }
+    int unread = 0; CHECK(best::rowsIn("값: 가게 | 이름 | 3,000원 | 50,000원 | 70,000원 | 새것 | 국내 | 맞음" + url + "\n값: 없음\n못 봄\n값: 가게 | 이름 | 쿠폰가 | 0 | 새것 | 국내 | 맞음" + url, false, &unread).empty() && unread == 2);
+    struct P { const char* text; long long price; bool rough; }; for (const P& p : {P{"약 12,000원", 12000, true}, {"~12,000원", 12000, true}, {"12,000 KRW", 12000, false}, {"12,000원(판매가)", 12000, false}, {"12,000원(행사)", 12000, true}, {"12,000원(쿠폰 적용)", 0, false}, {"12,000원(정가 15,000원)", 0, false}, {"12,000원~", 0, false}, {"10,000~12,000원", 0, false}}) { bool rough = false; const auto n = best::priceIn(p.text, rough); if (n.value_or(0) != p.price || (n && rough != p.rough)) { std::printf("물건값: %s\n", p.text); ++failures; } }
+    struct S { const char* text; long long price, ship; }; for (const S& x : {S{"무료(오늘출발)", 60000, 0}, {"무료(0원)", 60000, 0}, {"배송비 3,000원", 60000, 3000}, {"무료(제주 3,000원 추가)", 60000, 0}, {"3,000원(5만원 이상 무료)", 20000, 3000}, {"3,000원(5만원 이상 무료)", 60000, -1}, {"무료(5만원 이상)", 60000, -1}, {"5만원 이상 무료", 60000, -1}, {"무료(회원)", 60000, -1}, {"조건부 무료", 60000, -1}, {"3,000원(묶음 배송 무료)", 20000, -1}}) if (best::shipIn(x.text, x.price).value_or(-1) != x.ship) { std::printf("배송비: %s\n", x.text); ++failures; }
+    for (const char* s : {"새 상품", "새 제품", "신품", "새것(미개봉)", "정품 새것"}) CHECK(best::stateIn(s) == "새것"); for (const char* s : {"새것(개봉)", "새것 아님", "새것급", "새 상품 같은 중고", "새것 또는 중고", "미개봉 아님"}) CHECK(best::stateIn(s) != "새것");
+    for (const char* s : {"국내배송", "국내 판매", "한국"}) CHECK(best::areaIn(s) == "국내"); for (const char* s : {"국내가 아님", "국내(해외 직구)", "해외배송", "한국어 지원"}) CHECK(best::areaIn(s) != "국내");
+    for (const char* s : {"일치", "같음", "맞음."}) CHECK(best::sameIn(s) == "맞음"); for (const char* s : {"불일치", "맞음(색은 다름)", "거의 같음"}) CHECK(best::sameIn(s) != "맞음");
+    App a; const std::string rough = line("가게A", N, "약 20,000원", "0", A), well = line("가게B", N, "30,000", "0", B); a.find(rough + well + "값: 가게 | " + N + " | 가격 문의 | 0 | 새것 | 국내 | 맞음" + url); a.look(A, rough); a.look(B, well); const ChatResult r = a.say(Q);
+    CHECK(a.last().sections[0].first && a.last().sections[0].rows[0].seller == "가게B" && a.last().sections[0].cheaper.size() == 1 && a.last().unread == 1 && has(a.last().note, "읽지 못한 줄이 1줄"));  // "약"은 확인한 값이 아니다
+}
+
 static void reads() {  // 받은 줄 읽기와 같은 품목인지 보기
     CHECK(best::won("12,340원") == 12340 && best::won("₩1,000") == 1000 && best::won("무료") == 0 && best::won("0") == 0 && !best::won("모름") && !best::won("$12") && !best::won("1만 2천원") && !best::won("12,340원부터") && !best::won("99999999999"));
     CHECK(best::money(1234567) == "1,234,567원" && best::money(500) == "500원");
@@ -368,7 +435,7 @@ static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 �
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); elsewhere(); timed(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); withPc(); opens(); wire();
+    words(); elsewhere(); timed(); reasons(); tasks(); codes(); second(); loose(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); withPc(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }
