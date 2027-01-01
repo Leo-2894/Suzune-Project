@@ -325,6 +325,26 @@ static void plainAsks() {
              {"window.min", "메모장", "메모장을 작업 표시줄로 보내 봤어", false}, {"window.min", "메모장", "메모장 숨기지 마", false}, {"window.max", "메모장", "동생이 메모장 화면 끝까지 늘려 놨어", false}, {"window.max", "메모장", "메모장 꽉 채우면 보기 편해", false}})
         for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose(x.act, x.words, x.in, false, false, dot); CHECK(e->runs == (x.now ? 1 : 0) && t.status == (x.now ? pc::Status::Succeeded : pc::Status::Pending), std::string(x.in) + (dot ? " [.] " : " ") + t.words + " -> " + t.why); }
 }
+// 되돌리기 어려운 일은 지금 시킨 꼴을 찾았을 때만 바로 한다(#175 바퀴 3). 지난 이야기, 거둔 말, 남이 시킨 이야기, 일부만 시킨 말은 점이 있어도 없어도 묻는다
+static void orderedNow() {
+    struct Row { const char *act, *words, *in; };
+    const auto run = [](const Row& x, bool dot) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose(x.act, x.words, x.in, false, false, dot); return std::make_pair(e->runs == 1 && t.status == pc::Status::Succeeded, t.why); };
+    for (const Row& x : std::vector<Row>{
+             {"window.close", "그림판", "그림판 꺼 놓고 물 마시러 다녀왔네"}, {"window.close", "그림판", "그림판 끄고 나니 방이 조용하다"}, {"window.close", "그림판", "그림판 닫아 줄래? 아 잠깐, 색 하나 더 볼게"}, {"window.close", "그림판", "인쇄 끝나면 그림판 닫아 줘"}, {"window.close", "그림판", "사촌이 그림판 꺼 버리라고 난리야"}, {"window.close", "그림판", "그림판 색상 팔레트 닫아 줘"}, {"window.close", "그림판", "십 분 뒤에 그림판 닫아 줘"}, {"window.close", "그림판", "내일 그림판 닫아 줘"}, {"window.close", "그림판", "그림판 눈금 도구 칸이 거슬리네 그거 꺼 줘"}, {"window.close", "비주얼 스튜디오", "비주얼 스튜디오 코드 다 썼으니까 닫아 줘"},
+             {"pc.lock", "", "점심 전에 화면 잠가 놓고 나갔지"}, {"pc.lock", "", "아까 컴퓨터 잠가 둘걸"}, {"pc.lock", "", "경비 아저씨가 컴퓨터 잠그라고 하더라"}, {"pc.lock", "", "회의 시작하면 컴퓨터 잠가 줘"},
+             {"file.copy", "명단.xlsx > 문서", "명단.xlsx 문서에 복사하느라 늦었어"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx 앞 두 줄만 문서에 복사해 줘"}, {"file.copy", "가족 여행 > 문서", "가족 여행 폴더에서 동영상만 문서로 복사해 줘"},
+             {"file.move", "명단.xlsx > 문서", "명단.xlsx 문서로 옮겨 놓고 깜빡했네"}, {"file.move", "가족 여행 > 문서", "가족 여행 폴더 가운데 흐린 사진은 문서로 옮겨 줘"}, {"file.move", "가족 여행 > 문서", "작년 것만 골라서 가족 여행 폴더를 문서로 옮겨 줘"},
+             {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx를 회원.xlsx로 바꿔 놨더니 못 찾겠대"}, {"file.rename", "가족 여행 > 제주", "가족 여행 폴더 첫 사진만 제주로 이름 바꿔 줘"},
+             {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들어 놓고 안 썼어"}, {"file.mkdir", "영수증 모음", "총무가 영수증 모음 폴더 만들라고 시켰대"}, {"file.write", " > 장보기 > 두부", "장보기 파일에 두부 적어 놓고 그냥 왔어"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더는 다음 달에 만들자"}, {"clip.set", "택배는 경비실", "택배는 경비실 이라고 클립보드에 넣어 놓고 딴짓했어"}})
+        for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
+    for (const Row& x : std::vector<Row>{  // 까닭이나 꾸미는 말이 끼어도, 뒤에 일을 이어도 시킨 말이다
+             {"window.close", "그림판", "그림판 눈금 다 맞췄으니까 닫아 줘"}, {"window.close", "그림판", "그림판 어서 닫아 줘"}, {"window.close", "그림판", "그림판 내일 마저 그릴 거라 닫아 줘"}, {"window.close", "그림판", "그림판 눈이 아파서 잠시 닫아 줘"}, {"window.close", "그림판", "그림판 닫고 달력 열어 줘"}})
+        for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
+    for (const Row& x : std::vector<Row>{
+             {"window.close", "그림판", "그림판 종료"}, {"window.close", "그림판", "그림판 망설이지 말고 닫아 줘"}, {"window.close", "그림판", "그림판 꺼 줘. 너무 느리거든"}, {"pc.lock", "", "화면 잠가"}, {"pc.lock", "", "손님 오니까 컴퓨터 잠가 줘"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx 복사해서 문서에 넣어 줘"}, {"file.copy", "명단.xlsx > 문서", "명단.xlsx만 문서에 복사해 줘"}, {"file.move", "가족 여행 > 문서", "바탕화면에 있는 가족 여행 폴더 통째로 문서로 옮겨 줘"}, {"file.move", "명단.xlsx > 문서", "명단.xlsx 문서로 이동"},
+             {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx 이름만 회원.xlsx로 바꿔 줘"}, {"file.rename", "a.jpg > 돌잔치.jpg", "a.jpg는 돌잔치.jpg로 이름 변경"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들고 달력 켜 줘"}, {"file.write", " > 장보기 > 두부", "장보기 파일에 두부라고 적어 줘"}, {"clip.set", "택배는 경비실", "클립보드에 택배는 경비실"}})
+        { const auto [ran, why] = run(x, true); CHECK(ran, std::string(x.in) + " [.] " + why); }
+}
 // 창 닫기의 대상을 모델이 "말한 이름 > 원래 이름"으로 적어도 말한 이름으로 본다(#175). 묻는 기준은 이름만 적은 것과 같다
 static void closeNamed() {
     struct Close { const char *said, *real, *in; bool now; };
@@ -351,7 +371,7 @@ static void closeNamed() {
 }
 
 int main() {
-    openInside(); closeNamed(); plainAsks(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    openInside(); orderedNow(); closeNamed(); plainAsks(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
