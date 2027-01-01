@@ -2104,7 +2104,7 @@ inline bool orderNow(Action a, const std::string& words, const std::string& inpu
     static const std::regex keep("(?:딴|다른|나머지) ?(?:건|거|것)(?:은|는)? ?말고|(?:내용|내용물|속|안에 있는 건)(?:은|는)? ?그대로(?: ?두고| ?둬)?"), why("(?:거든|거든요|려고|려고요|더라|더라고|더라고요|니까|니까요|서|서요)$"), undone("저장(?:을|도)? ?(?:안|못)|덜 |남았|남아|할게|볼게|볼거|볼 거|볼래|있거든");  // why: 시킨 뒤에 붙인 까닭. undone: 까닭처럼 보이지만 거두는 말
     rest = known(std::regex_replace(rest.substr(0, 1000), keep, ""));
     // 시킨 뒤에 남은 말은 모두 아는 것이어야 한다: 인사와 재촉, 대상을 다시 부른 말, 다른 일을 시키는 말, 지금 모습을 탓하는 까닭("너무 느리거든"). 모르는 말이 하나라도 남으면 묻는다("닫아 줘 농이야", "닫아 줘 그러더라")
-    static const std::regex plea("^(?:고마워|고마워요|고마우이|고맙|감사|땡큐|부탁|제발|빨리|얼른|어서|지금|바로|당장|응|네|넵|ok|오케이|수고|하루|요$|해$|해요$|할게|할게요|드려요|드립니다|ㅎ|ㅋ|ㅠ|ㅜ)");
+    static const std::regex plea("^(?:고마워|고마워요|고마우이|고맙|감사|땡큐|부탁|제발|빨리|얼른|어서|지금|바로|당장|응|네|넵|ok|오케이|수고|요$|해$|해요$|할게|할게요|드려요|드립니다|ㅎ|ㅋ|ㅠ|ㅜ)");
     static const std::regex again("^(?:(?:파일|폴더|창|앱|프로그램|컴퓨터|노트북|화면|피씨|pc|이거|그거|저거)(?:을|를|은|는|만|에|요)?|(?:파일|폴더)?(?:이름|제목|내용|본문|안)(?:은|는|에|에는|이|으로|로)?|말이야|말이에요|말이야요|말야|봐|봐봐|봐라|봐요|봐주라|보렴|알겠지|알았지|알겠지요|알았지요|알았죠|알겠죠|플리즈|please|새로|하고|글(?:이고|이야|로|이라고|라고만|라고|만)?)$");  // 대상을 다시 부르거나 이름과 적을 글을 댄 말
     const auto fine = [&](std::string t, bool asked, bool next) {  // next: 이어서 시킨 일도 되는가
         std::replace_if(t.begin(), t.end(), [](char c) { return std::strchr(".,!?~", c) && c; }, ' '); const Words v = wordsOf(t); if (v.empty()) return true;
@@ -2142,6 +2142,18 @@ inline bool locks(const std::string& input) {
         return true;
     }
     return false;
+}
+// 캐릭터를 부른 낱말("유리야", 맨 끝의 "유리")을 뺀 글. 부르는 말은 시킨 말 앞뒤 어디에나 와서, 모르는 말로 읽으면 괜히 묻는다(#175 P-8). 대상의 이름에 든 것은 그대로 둔다
+inline std::string uncalled(const std::string& input, const std::string& who, const std::string& words) {
+    if (who.empty() || input.size() > 3000) return input;
+    std::string out; for (size_t i = 0; i < input.size();) {
+        size_t e = input.find(' ', i); if (e == std::string::npos) e = input.size();
+        std::string w = input.substr(i, e - i), mark; while (!w.empty() && std::strchr(".,!?~", w.back())) { mark.insert(0, 1, w.back()); w.pop_back(); }
+        bool call = false; for (const std::string& n : wordsOf(who)) for (const char* k : {"", "야", "아", "이야", "씨", "님"}) call = call || (w == n + k && (*k || input.find_first_not_of(" .,!?~", e) == std::string::npos || mark == ","));
+        if (!call || words.find(w) != std::string::npos) out += input.substr(i, e - i) + " "; else if (!mark.empty() && !out.empty()) { out.pop_back(); out += mark + " "; }
+        i = e + 1;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back(); return out.empty() ? input : out;
 }
 inline bool notOrdered(Action a, const std::string& words, const std::string& input) {
     if (a == Action::VolumeSet && (endsWith(words, soundsay::kHalf) || endsWith(words, soundsay::kBack))) return !turnAsked(input);
@@ -3315,6 +3327,7 @@ public:
         if (comparing(name, given, raw)) return propose("doc.compare", given, raw, external, voice, dot, pre, earlier, who, typed);
         std::string words = arrows(actionOf(name), given), input = raw;  // 다듬은 글로 판정하고, 기록에는 말한 그대로 남긴다
         input = soundInput(actionOf(name), endFixed(raw));
+        if (const Action a = actionOf(name); !external && (hardToUndo(a) || a == Action::PcLock) && actionRow(a).body == Body::None) input = uncalled(input, who, words);
         std::unique_lock<std::mutex> lk(mu_);
         if (!external) point(actionOf(name), words, input, dot);
         if (!external) words = bareFile(actionOf(name), words, input);
@@ -3376,7 +3389,7 @@ public:
         }
         if (t.action == Action::PcLock && !pre) {  // 말 전체를 알아들은 부탁이면 바로, 타자에서 그 밖의 말이면 묻는다(#175)
             const later::Order o = external ? later::Order{} : later::read(input, who);
-            if (!locks(input)) t.origin = Origin::Model; else if (o.ok && !o.afterMs && o.steps[0].action == "pc.lock") t.origin = Origin::User; else if (!dot) t.origin = Origin::Model;  // 점을 찍어도 화면이나 PC를 잠그라는 말로 알아들어야 한다
+            if (o.ok && !o.afterMs && o.steps[0].action == "pc.lock") t.origin = Origin::User; else if (!dot || !locks(input)) t.origin = Origin::Model;  // 점을 찍어도 화면이나 PC를 잠그라는 말로 알아들어야 한다
         }
         if (t.action == Action::Unknown) return keep(deny(t, Status::Rejected, Failure::Unsupported, "동작 표에 없는 동작이라 하지 않아."));
         if (t.action == Action::AppDo && external) { Task d = deny(t, Status::Rejected, Failure::Unsupported, kNotFromMaterial); d.say = kNotFromMaterial; return keep(d); }  // 읽은 자료(창, 웹, 클립보드)가 앱 안의 걸음을 정하지 못한다(#175 §6). 자료가 든 답도, 여러 단계의 `@N`도 여기를 지난다

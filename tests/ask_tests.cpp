@@ -349,6 +349,17 @@ static void orderedNow() {
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
     for (const Row& x : std::vector<Row>{{"window.close", "그림판", "언니가 말한 그림판 닫아 줘"}, {"window.close", "그림판", "자꾸 느려서 그러는데 그림판 닫아 줘"}, {"window.close", "그림판", "메일은 다 보냈으니까 그림판 닫아 줘"}, {"window.close", "그림판", "그림판 닫아 줘 다 그렸어"}, {"window.close", "그림판", "그림판 닫아 줘 얼른 고마워"}, {"window.close", "그림판", "그림판 닫아 줘 봐"}, {"file.move", "명단.xlsx > 문서", "명단.xlsx 문서로 옮겨 줘 알았지?"}, {"pc.lock", "", "화면 잠가 줘 봐요 플리즈"}, {"pc.lock", "", "얼른 잠가"}, {"pc.lock", "", "손님 오셔서 나가 봐야 돼 컴퓨터 잠가 줘"}, {"pc.lock", "", "이 피씨 잠금 걸어 줘"}})
         { const auto [ran, why] = run(x, true); CHECK(ran, std::string(x.in) + " [.] " + why); }
+    // 캐릭터를 불러도 시킨 말이다(#175 P-8). 이름은 무엇이든 같다
+    for (const char* who : {"하루", "유리"}) {
+        const auto called = [&](const Row& x, const std::string& in, bool dot, bool voice) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose(x.act, x.words, in, false, voice, dot, false, {}, who); return e->runs == 1 && t.status == pc::Status::Succeeded; };
+        const std::string n = who;
+        for (const std::string& in : {n + "야 화면 잠금 해 줘", n + "야, 컴퓨터 잠가 줄래?", n + " 화면 잠가 줘"}) for (const bool dot : {false, true}) for (const bool voice : {false, true}) if (!dot || !voice) CHECK(called({"pc.lock", "", ""}, in, dot, voice), in + (dot ? " [.]" : voice ? " [음성]" : ""));
+        CHECK(called({"pc.lock", "", ""}, n + "야 얼른 잠가", true, false), n);
+        CHECK(!called({"pc.lock", "", ""}, n + "야 화면 잠금 해제해 줘", true, false), n); CHECK(!called({"pc.lock", "", ""}, n + "야 창문 잠가 줘", true, false), n);
+        CHECK(called({"window.close", "그림판", ""}, "그림판 닫아 줘 " + n + "야", true, false), n); CHECK(called({"file.move", "명단.xlsx > 문서", ""}, "명단.xlsx 문서로 옮겨 줘, " + n, true, false), n);
+        CHECK(!called({"window.close", "그림판", ""}, "그림판 닫아 줘 " + n + "가 그러더라", true, false), n); CHECK(!called({"window.close", "그림판", ""}, "그림판 닫아 줘 " + n + "야 아니다 됐어", true, false), n);
+        CHECK(called({"file.mkdir", who, ""}, n + " 폴더 만들어 줘", true, false), n);  // 대상의 이름이면 부른 말이 아니다
+    }
     for (const bool dot : {false, true}) { const auto [ran, why] = run({"open.url", "시크릿 > https://www.naver.com/", "언니랑 비밀 이야기 하게 네이버 열어 줘"}, dot); CHECK(!ran, why); }
     for (const Row& x : std::vector<Row>{  // 까닭이나 꾸미는 말이 끼어도, 뒤에 일을 이어도 시킨 말이다
              {"window.close", "그림판", "그림판 눈금 다 맞췄으니까 닫아 줘"}, {"window.close", "그림판", "그림판 어서 닫아 줘"}, {"window.close", "그림판", "그림판 내일 마저 그릴 거라 닫아 줘"}, {"window.close", "그림판", "그림판 눈이 아파서 잠시 닫아 줘"}, {"window.close", "그림판", "그림판 닫고 달력 열어 줘"}})
