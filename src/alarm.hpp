@@ -216,7 +216,7 @@ inline std::string listKind(const std::string& input) {
         verb("^(?:울(?:려|리|릴|린|렸)|알려|알리|보여|보이|말해|말하|읽어|읽|있(?!잖)|없|남(?:은|아|았|는|을|지)|맞(?:춘|춰|췄)|뜨(?:는|나|려)|뜰|뜬|오는|올$|올까|와|나오|나올|나와|설정|등록|예약|걸어|걸린|잡힌|잡혀|예정|해$|해줘|해줄|해주|해야|하는|하기로|했|할게|할까|줘|주$|주세요|줄래|줄|주라|주실|봐|볼|보고|궁금|확인|체크|정리|조회|부탁|대기|돌아오|띄워|띄우|둔|놓은|놨|기다|챙겨|챙길|깨워|깨울|부를|다가오|돌아오|되$|돼|됐|될|싶|알고|알아|알 |몰라|까먹|잊)");
     // 오늘 것은 오늘만 물었을 때만: 오늘을 뺀 말과 다른 날을 함께 말한 말은 전부 보인다
     static const std::regex others("빼|뺀|말고|제외|아닌|아니고|건너|이외|외에|(?:오늘|금일) ?이후|포함|나머지|됐고|내일|모레|글피|어제|그제|주말|평일|매일|(?:이번|다음|담|한|두|세|일) ?주|(?:이번|다음) ?달|(?:월|화|수|목|금|토|일)요일|일주일|며칠|이틀|사흘|나흘|열흘|[0-9] ?일(?!정)|(?:다른|딴|다음|남은|나머지) ?날|그 ?(?:뒤|다음|후)에|지나|알겠|됐으|(?:오늘|금일)(?:이랑|랑|하고|과|부터|도)(?= |$)");
-    const std::string s = input.substr(0, 1000); std::string t = s; 
+    const std::string s = input.substr(0, 1000); std::string t = s;
     const auto common = [](const std::string& w) { return std::regex_match(w.substr(0, 90), plain) || std::regex_search(w.substr(0, 90), verb); };
     if (!std::regex_search(s, next)) {
         bool named = false; std::istringstream is(s); for (std::string w, last = "오늘"; is >> w; last = w) named = named || ((w.rfind("알림", 0) == 0 || w.rfind("알람", 0) == 0) && !common(last));  // "오늘 약 알림"

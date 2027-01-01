@@ -337,6 +337,7 @@ static void orderedNow() {
              {"file.rename", "명단.xlsx > 회원.xlsx", "명단.xlsx를 회원.xlsx로 바꿔 놨더니 못 찾겠대"}, {"file.rename", "가족 여행 > 제주", "가족 여행 폴더 첫 사진만 제주로 이름 바꿔 줘"},
              {"file.mkdir", "영수증 모음", "영수증 모음 폴더 만들어 놓고 안 썼어"}, {"file.mkdir", "영수증 모음", "총무가 영수증 모음 폴더 만들라고 시켰대"}, {"file.write", " > 장보기 > 두부", "장보기 파일에 두부 적어 놓고 그냥 왔어"}, {"file.mkdir", "영수증 모음", "영수증 모음 폴더는 다음 달에 만들자"}, {"clip.set", "택배는 경비실", "택배는 경비실 이라고 클립보드에 넣어 놓고 딴짓했어"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(!ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
+    for (const bool dot : {false, true}) { const auto [ran, why] = run({"open.url", "시크릿 > https://www.naver.com/", "언니랑 비밀 이야기 하게 네이버 열어 줘"}, dot); CHECK(!ran, why); }
     for (const Row& x : std::vector<Row>{  // 까닭이나 꾸미는 말이 끼어도, 뒤에 일을 이어도 시킨 말이다
              {"window.close", "그림판", "그림판 눈금 다 맞췄으니까 닫아 줘"}, {"window.close", "그림판", "그림판 어서 닫아 줘"}, {"window.close", "그림판", "그림판 내일 마저 그릴 거라 닫아 줘"}, {"window.close", "그림판", "그림판 눈이 아파서 잠시 닫아 줘"}, {"window.close", "그림판", "그림판 닫고 달력 열어 줘"}})
         for (const bool dot : {false, true}) { const auto [ran, why] = run(x, dot); CHECK(ran, std::string(x.in) + (dot ? " [.] " : " ") + why); }
