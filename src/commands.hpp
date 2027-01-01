@@ -885,6 +885,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (c && std::string(c->name) == "/search") return searchCommand(provider, ctx, input);
     return handleCommand(ctx, input);
 }
+// 연결이 부르는 자리. 요청 하나에서 난 예외가 앱을 끄지 않게 잡는다. 어디까지 했는지 모르니 했다고 말하지 않는다
+inline ChatResult answerInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
+    try { return handleInput(provider, ctx, heard, voice, live); }
+    catch (...) { return sys("처리하다가 오류가 나서 멈췄어. 어디까지 됐는지 확인하고 다시 말해 줘.", false); }
+}
 
 // /search 검색어(Issue #121 ④): 사용자가 직접 부탁한 검색이라 승인 없이 한다. 검색(호출 1회) 뒤 그 결과로 답한다(호출 1회).
 // 검색 요청에는 검색어와 짧은 지시만 들어간다. 명령 줄 자체는 대화 맥락에 넣지 않는다.
