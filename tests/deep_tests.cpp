@@ -16,6 +16,7 @@ struct Model : ChatProvider {  // 차례마다 정해 둔 글을 돌려주고 �
     std::mutex m; std::vector<Sent> sent; std::vector<std::string> chats, context; int searches = 0; bool linked = true;
     std::string plan = "찾을 말: 가나산 높이\n찾을 말: 가나산 위치", check = "없음", answer = "결론: 가나산은 1200미터야.\n사실: 1";
     std::map<std::string, ChatResult> found; std::function<void(const Sent&)> before; bool planOk = true, checkOk = true, answerOk = true;
+    ChatResult next{true, "평소 답"}; std::function<void()> chatting;  // next: 평소 대화의 답, chatting: 평소 대화를 부를 때
     Model() {
         found["가나산 높이"] = web("사실: 가나산의 높이는 1,200미터다. | 2026-01-02 | https://www.gana.example/height", {"https://gana.example/height/", "https://extra.example/x"});
         found["가나산 위치"] = web("사실: 가나산은 북쪽 도에 있다. | - | https://map.example/gana", {"https://map.example/gana"});
@@ -29,7 +30,8 @@ struct Model : ChatProvider {  // 차례마다 정해 둔 글을 돌려주고 �
         if (s == DeepStep::Persona) return {answerOk, answerOk ? answer : "답 실패"};
         const bool first = n == deep::kPlanNote; return first ? ChatResult{planOk, planOk ? plan : "나누기 실패"} : ChatResult{checkOk, checkOk ? check : "맞춰 보기 실패"};
     }
-    ChatResult reply(const std::string& i) override { chats.push_back(i); return {true, "평소 답"}; }
+    ChatResult reply(const std::string& i) override { chats.push_back(i); if (chatting) chatting(); return next; }
+    void dropContext(const std::string& u) override { context.push_back("뺌: " + u); }
     ChatResult search(const std::string&) override { ++searches; ChatResult r{true, "빠른 결과"}; r.sources = {"https://q.example"}; return r; }
     ChatResult replyWeb(const std::string& i, const std::string&) override { chats.push_back(i); return {true, "빠른 답"}; }
     void addContext(const std::string& u, const std::string& a) override { context.push_back(u + "\n" + a); }
@@ -283,6 +285,62 @@ static void asks() {
     a.m.sent.clear(); r = a.say("우리 엄마가 다니는 병원은 몇 시에 열어?", true); CHECK(!r.taskJson.empty() && a.m.sent.empty());  // 사적인 말은 말로 해도 먼저 묻는다
 }
 
+// 나누기가 "찾지 않음"이라고 하면 웹에 아무것도 보내지 않고, 그 말은 모드가 꺼진 때와 똑같이 평소 대화로 간다
+static void declined() {
+    for (const char* s : {"찾지 않음", "찾지 않음.", "- `찾지 않음`", "**찾지 않음**", "찾을 말: 가나산 높이\n찾지 않음", "찾지 않음\n찾을 말: 가나산 높이", "찾을 말: 찾지 않음"}) {
+        App a; a.say("/search"); a.m.plan = s; const ChatResult r = a.say("가나산 높이가 얼마야?");
+        CHECK(r.ok && r.text == "평소 답" && r.callNote.empty() && r.sources.empty() && a.m.sent.size() == 1 && a.m.searches == 0 && a.m.chats == std::vector<std::string>({"가나산 높이가 얼마야?"}) && a.on());
+    }
+    for (const char* s : {"", "모르겠어", "찾지 않음으로 할지 생각해 봤어", "찾을 말:"}) {  // 꼴이 깨진 답은 전처럼 멈춘다
+        App a; a.say("/search"); a.m.plan = s; const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && has(r.text, "나누지 못해서") && a.m.sent.size() == 1 && a.m.chats.empty());
+    }
+    struct Hand : Web {  // 볼륨도 되는 실행기
+        using Web::Web; int set = 0;
+        bool supports(pc::Action a) const override { return a == pc::Action::VolumeSet || Web::supports(a); }
+        pc::Done run(pc::Action a, const pc::Target& t) override { if (a != pc::Action::VolumeSet) return Web::run(a, t); ++set; return {}; }
+    };
+    // 답, 작업, 묻는 칸, 기억, 앞 대화, 기록이 모드가 꺼진 때와 같다
+    struct Case { const char *ask, *task, *words; bool voice; };
+    for (const Case& c : {Case{"가나산 높이가 얼마야?", "", "", false}, Case{"제주도 렌터카 가격 비교해 줘", "search", "제주도 렌터카 가격", false}, Case{"가나산 높이가 얼마야?", "volume.set", "30", false}, Case{"가나산 높이가 얼마야?", "", "", true}, Case{"제주도 렌터카 가격 비교해 줘", "search", "제주도 렌터카 가격", true}}) {
+        App on, off; ChatResult r[2]; App* apps[] = {&off, &on}; on.say("/search"); on.m.plan = "찾지 않음";
+        for (int i = 0; i < 2; ++i) {
+            apps[i]->ctx.tasks.use(std::make_shared<Hand>(apps[i]->m)); apps[i]->m.next.taskName = c.task; apps[i]->m.next.taskWords = c.words; apps[i]->m.next.mem = "가나산을 좋아함"; apps[i]->m.next.memNo = 0;
+            r[i] = apps[i]->say(c.ask, c.voice);
+        }
+        CHECK(r[0].ok == r[1].ok && r[0].text == r[1].text && r[0].first == r[1].first && r[0].notice == r[1].notice && r[0].taskJson.empty() == r[1].taskJson.empty() && r[0].sources == r[1].sources && r[0].system == r[1].system && r[0].callNote == r[1].callNote);
+        CHECK(on.m.chats == off.m.chats && on.m.searches == off.m.searches && on.m.context == off.m.context && on.ctx.memory.prompt() == off.ctx.memory.prompt());
+        CHECK(on.ctx.earlier.size() == off.ctx.earlier.size() && !on.ctx.earlier.empty() && on.ctx.earlier.back().user == off.ctx.earlier.back().user && on.ctx.earlier.back().result == off.ctx.earlier.back().result);
+        CHECK(on.ctx.tasks.list().size() == off.ctx.tasks.list().size() && on.ctx.turns.size() == off.ctx.turns.size() && on.ctx.turns.back().user == off.ctx.turns.back().user && on.ctx.turns.back().voice.on == off.ctx.turns.back().voice.on && on.ctx.turns.front().voice.on == c.voice);
+        if (*c.task) { CHECK(!on.ctx.tasks.list().empty() && on.ctx.tasks.list().back().status == off.ctx.tasks.list().back().status); }
+        CHECK(on.m.of(DeepStep::Web) == 0 && on.m.sent.size() == 1 && on.m.sent[0].input.rfind("오늘: ", 0) == 0 && on.m.sent[0].input.find("\n[이번 물음]\n" + std::string(c.ask)) != std::string::npos);
+    }
+    {   // 앞 딥 서치의 물음과 결론은 그대로 남고, 이어 묻는 말로 치는 것은 평소 대화 하나만큼 멀어진다
+        App a; a.say("/search"); a.say("가나산 높이가 얼마야?"); const int since = a.ctx.deep.since; a.m.plan = "찾지 않음"; a.say("제주도 렌터카 가격 비교해 줘");
+        CHECK(a.ctx.deep.last.question == "가나산 높이가 얼마야?" && a.ctx.deep.since == since + 1 && a.m.chats.size() == 1);
+    }
+    {   // 평소 대화를 부를 때는 진행 줄이 꺼져 있고, 호출 수와 시간을 처음부터 센다. 문장마다 받는 길의 자물쇠도 다시 잡혀 있다
+        App a; a.say("/search"); a.m.plan = "찾지 않음"; bool seen = false;
+        a.m.chatting = [&] { seen = true; const auto j = a.ctx.work(); CHECK(j->line().empty() && j->calls() == 1); bool free = true; std::thread([&] { free = a.ctx.live.try_lock(); if (free) a.ctx.live.unlock(); }).join(); CHECK(!free); };
+        handleInput(a.m, a.ctx, "가나산 높이가 얼마야?", {}, [](const LivePiece&) {}); CHECK(seen && a.ctx.waiting == 0 && !a.ctx.front && a.ctx.live.try_lock()); a.ctx.live.unlock();
+    }
+    {   // 나누는 동안 멈추면 평소 대화로도 가지 않는다
+        App a; a.say("/search"); a.m.plan = "찾지 않음"; a.m.before = [&](const Sent&) { std::lock_guard<std::mutex> lk(a.ctx.mu); a.ctx.job->stop(); };
+        const ChatResult r = a.say("가나산 높이가 얼마야?"); CHECK(!r.ok && has(r.text, "멈췄어") && a.m.chats.empty() && a.m.sent.size() == 1);
+    }
+    for (const bool voice : {false, true}) {  // 먼저 묻는 칸에서 승인한 뒤에도 같다. 물어본 줄은 맥락과 앞 대화에서 빼서 같은 말이 두 번 들어가지 않는다
+        App a; a.say("/search"); a.m.plan = "찾지 않음"; a.m.next.taskName = "search"; a.m.next.taskWords = "혈압약 자몽"; const std::string ask = "내가 먹는 혈압약이랑 자몽을 같이 먹으면 안 되는 이유가 뭐야?";
+        ChatResult r = a.say(ask, voice); CHECK(!r.taskJson.empty() && a.m.sent.empty() && a.m.chats.empty());
+        r = afterApproval(a.m, a.ctx, a.ctx.tasks.approve(a.ctx.tasks.list().back().id, 0));
+        CHECK(r.ok && !r.system && a.m.sent.size() == 1 && a.m.of(DeepStep::Web) == 0 && !a.m.chats.empty() && a.m.chats[0] == ask && a.ctx.turns.back().voice.on == voice && a.ctx.deep.last.question.empty() && a.ctx.waiting == 0);
+        CHECK(std::count(a.m.context.begin(), a.m.context.end(), "뺌: " + (voice ? std::string("[음성 입력]") : ask)) == 1);
+        CHECK(std::count_if(a.ctx.earlier.begin(), a.ctx.earlier.end(), [&](const auto& e) { return has(e.user, "혈압약") || has(e.user, "[음성 입력]"); }) == (voice ? 0 : 1));
+    }
+    {   // 승인 뒤 나누는 동안 다른 말을 했으면 앞 말은 거기서 끝난다
+        App a; a.say("/search"); a.m.plan = "찾지 않음"; a.say("내가 먹는 혈압약이랑 자몽을 같이 먹으면 안 되는 이유가 뭐야?"); const long long id = a.ctx.tasks.list().back().id; const pc::Task t = a.ctx.tasks.approve(id, 0);
+        a.m.before = [&](const Sent&) { std::thread([&] { a.say("고마워"); }).join(); }; const ChatResult r = afterApproval(a.m, a.ctx, t); CHECK(!r.ok && a.m.chats == std::vector<std::string>({"고마워"}) && a.m.sent.size() == 1);
+    }
+}
+
 static void limits() {
     {   // 멈춤: 3초 안에 풀리고, 그 뒤에 새 요청이 없고, 늦은 답은 버린다
         App a; a.say("/search"); std::atomic<bool> hold{true}, in{false};
@@ -337,6 +395,15 @@ static void wire() {
             CHECK(count(b, "오늘: 2031-02-03") == (search ? 0u : 1u) && has(b, "오늘:") == !search);  // 날짜 한 줄은 찾기에 가지 않는다
         }
         CHECK(gpt.history().size() == 2);
+        {   // "찾지 않음"으로 넘긴 말은 맥락에 한 번만 들어간다. 묻는 칸을 거쳤어도 같다
+            CommandContext c; c.dub.on = false; c.info.persona = "하루"; c.deep.on = true; slow.bodies.clear(); web.bodies.clear(); slow.text = "찾지 않음"; web.text = "평소 답";
+            const auto times = [&](const std::string& w) { size_t n = 0; for (const auto& h : gpt.history()) n += count(h.second, w); return n; };
+            CHECK(handleInput(gpt, c, "가나산 높이가 얼마야?").text == "평소 답" && slow.bodies.size() == 1 && web.bodies.size() == 1 && times("가나산 높이") == 1 && !has(slow.bodies[0], "web_search"));
+            for (const char* no : {"기억표시", "대화표시", "대답표시", "상태표시", "못하는일표시", "인격표시", "예시대답"}) CHECK(!has(slow.bodies[0], no));
+            handleInput(gpt, c, "내가 먹는 혈압약이랑 자몽을 같이 먹으면 안 되는 이유가 뭐야?"); gpt.noteContext("다른 일의 결과"); CHECK(afterApproval(gpt, c, c.tasks.approve(c.tasks.list().back().id, 0)).text == "평소 답");
+            CHECK(slow.bodies.size() == 2 && web.bodies.size() == 2 && times("혈압약") == 1 && times("웹에 보내서 찾아볼까") == 0 && times("다른 일의 결과") == 1 && count(web.bodies[1], "혈압약") == 1);
+            gpt.setHistory({{"user", "대화표시"}, {"assistant", "대답표시"}}); web.bodies.clear(); web.text = "ok";
+        }
         slow.bodies.clear(); slow.text = "빠른"; gpt.search("검색표시"); gpt.replyWeb("검색표시", "자료"); CHECK(web.bodies.size() == 2 && slow.bodies.empty() && !has(web.bodies[0], "include") && !has(web.bodies[0], "오늘:") && !has(web.bodies[1], "오늘:") && has(web.bodies[1], "기억표시"));  // 빠른 검색이 보내는 것은 그대로다
     }
     std::error_code ec; std::filesystem::remove_all(dir, ec);
@@ -398,7 +465,7 @@ static void queries() {
 
 int main() {
     SetConsoleOutputCP(CP_UTF8); std::setvbuf(stdout, nullptr, _IONBF, 0);
-    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); roundTwo(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
+    switches(); routes(); longText(); grimyAnswers(); owners(); ownedShapes(); roundTwo(); pointing(); order(); sources(); unknowns(); dated(); follow(); asks(); declined(); limits(); wire(); reads(); queries(); names(); openDoc(); withPc(); addresses();
     if (failures) std::printf("실패 %d\n", failures); else std::printf("통과\n");
     return failures ? 1 : 0;
 }

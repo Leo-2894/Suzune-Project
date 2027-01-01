@@ -107,6 +107,8 @@ struct ChatProvider {
     virtual void addContext(const std::string&, const std::string&) {}
     // 마지막으로 주고받은 말에 앱이 확인한 작업 결과를 덧붙인다(#131 결정 7726925383 §2). 자료 표시(materialMark)처럼 사용자 말 쪽에 둬서 캐릭터가 그 꼴을 따라 하지 않는다
     virtual void noteContext(const std::string&) {}
+    // addContext 로 남긴 마지막 그 말을 뺀다(딥 서치의 묻는 칸을 거쳐 평소 대화로 가는 말. 대화가 다시 적는다, #177). 덧붙인 작업 결과는 그 앞의 말로 옮긴다
+    virtual void dropContext(const std::string&) {}
 };
 
 // 모의 공급자. fail=true 이면 항상 실패한다(--mock-fail).

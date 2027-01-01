@@ -40,6 +40,7 @@ public:
     bool stopped() { std::lock_guard<std::mutex> lk(mu_); return stop_; }
     bool count() { std::lock_guard<std::mutex> lk(mu_); if (calls_ >= max_) return false; ++calls_; return true; }  // 모델 호출 하나를 적는다. 상한이면 false
     void allow(int calls) { std::lock_guard<std::mutex> lk(mu_); max_ = (std::max)(max_, calls); }  // 이 일의 모델 호출 상한을 올린다(딥 서치는 9회, #177). 줄이지는 않는다
+    void renew() { std::lock_guard<std::mutex> lk(mu_); used_ = 0; from_ = nowMs(); limit_ = kLimitMs; limitText_ = "1분"; calls_ = 0; max_ = kMaxCalls; line_.clear(); }  // 시간과 호출 수를 처음부터 센다(딥 서치가 평소 대화로 넘긴 말, #177). 멈춤은 그대로다
     int calls() { std::lock_guard<std::mutex> lk(mu_); return calls_; }
     bool may(const std::string& action, const std::string& state) { std::lock_guard<std::mutex> lk(mu_); return ++did_[action + "\n" + state] <= kMaxSame; }  // 상태를 바꾸는 행동을 하기 전에 적는다
     // 지금부터 ms 를 더 쓸 수 있게 한다(§3-6: 폴더 정리의 파일 이동은 5분). 한도를 줄이지는 않는다
