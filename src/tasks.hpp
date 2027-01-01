@@ -782,6 +782,15 @@ inline bool fixedRead(Action a, const std::string& input) {
 
 // 새 텍스트 파일: 모델이 붙인 확장자 .txt 는 빼고 입력과 견준다("메모 파일" ↔ "메모.txt")
 inline std::string asTyped(Action a, std::string w) { if (a == Action::FileNew && endsWith(w, ".txt")) w.resize(w.size() - 4); return a == Action::Launch ? w.substr(0, w.find('>')) : w; }  // 앱의 원래 이름은 모델이 붙인 것이라 입력에 없어도 된다
+inline bool storyWord(const std::string& w);
+inline bool endsOne(const std::string& s, std::initializer_list<const char*> tails);
+inline std::string spaced(const std::string& s);
+// 지난 이야기로 끝나고 "줘"로 시킨 낱말도 없는 말인가("통화하다가 볼륨 줄인 거 까먹었잖아")
+inline bool pastTalk(const std::string& input) {
+    std::istringstream is(spaced(input)); std::string last; bool told = false;
+    for (std::string w; is >> w; last = w) told = told || endsOne(w, {"줘", "줘요", "주세요", "줄래", "줄래요"});
+    return !told && storyWord(last);
+}
 // 닫을 창의 이름(#175). 그 이름을 온전한 낱말로 말했고 닫으라는 것이 그 창 전체일 때만 말한 이름으로 본다. 아니면 입력에 없는 글을 돌려주어 묻는다: 가리킨 말("그 창"), 더 긴 이름의 조각("노트북"의 "노트"), 탭이나 페이지, 그 앱의 안이나 옆에 있는 것("메모장 뒤에 있는 거", "메모장은 놔두고 그 창")
 inline std::string closing(Action a, const std::string& words, const std::string& input) {
     const std::string w = asTyped(a, squash(words)), said = w.substr(0, w.find('>')), in = squash(input); if (a != Action::WindowClose || said.empty()) return w;
@@ -804,6 +813,7 @@ inline std::string closing(Action a, const std::string& words, const std::string
             between += parts[k] + " ";
         }
         if (gone && k == parts.size()) return ask;
+        if (k < parts.size() && pastTalk(input) && (storyWord(parts[k]) || !starts(parts[k], {"닫아", "닫어", "꺼", "종료해"}))) return ask;  // "아까 메모장 닫은 걸 후회했어"
         if (whole && !std::regex_search(between, other)) return said;
     }
     return ask;
@@ -2013,6 +2023,7 @@ inline std::vector<SoundPart> soundParts(const std::string& input, const IsApp& 
     };
     bool just = false;  // "○○ 소리만": 소리 말에 "만"이 붙으면 앞 낱말이 모르는 이름이어도 앱이다
     const std::set<std::string>& plain = kPlainWords(); const std::set<std::string>& common = kCommonWords();
+    const bool order = !pastTalk(input);
     auto names = [&](std::vector<std::string> v, SoundPart& part) {  // v 의 끝 낱말이 앱을 가리키는가. 그러면 part.app 을 적는다
         const std::string raw = v.back(); bool only = false; const std::string s = cut(raw, only); const auto is = [&](const std::string& n) { part.app = n; return true; };
         if (known(raw) || known(s)) return is(known(raw) ? raw : s);
@@ -2037,7 +2048,7 @@ inline std::vector<SoundPart> soundParts(const std::string& input, const IsApp& 
         cur.clear(); if (!end) return;
         for (size_t i = 0; i < line.size(); ++i) {
             const std::string& x = line[i]; clauses.back().push_back(x);
-            const bool link = endsOne(x, {"자마자", "면서", "다가", "느라", "김에"}) || (i > 0 && in(x, {"전", "전에"}) && endsWith(line[i - 1], "기")) || (i > 0 && lastSyllable(line[i - 1]) % 28 == 4 && in(x, {"다음", "다음에", "뒤", "뒤에", "후", "후에"}));  // "크롬 켠 다음에", "창 닫았다가": 뒤의 일과 따로 본다(#175)
+            const bool link = order && (endsOne(x, {"자마자", "면서", "다가", "느라", "김에"}) || (i > 0 && in(x, {"전", "전에"}) && endsWith(line[i - 1], "기")) || (i > 0 && lastSyllable(line[i - 1]) % 28 == 4 && in(x, {"다음", "다음에", "뒤", "뒤에", "후", "후에"})));  // "크롬 켠 다음에", "창 닫았다가": 뒤의 일과 따로 본다(#175)
             if (i + 1 == line.size() || x.size() <= 3 || (!link && !endsWith(x, "고"))) continue;
             bool name = false;  // "라마고", "가나 라마고", "라마고 바사"가 앱 이름이면 거기서 나누지 않는다
             for (size_t e = i; !name && e < line.size() && e < i + 3; ++e) { bool only = false; const std::string n = spanName(line, e, cut(line[e], only), isApp); name = !n.empty() && static_cast<size_t>(std::count(n.begin(), n.end(), ' ')) >= e - i; }
