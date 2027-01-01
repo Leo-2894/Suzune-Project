@@ -92,7 +92,19 @@ struct App {  // 앱 한 벌: 실제 공급자 + 세는 전송 + 더빙 켬
     std::string debug() { return debugMarkdown(ctx); }
 };
 
+// 띄어쓰기 없는 긴 글(주소)이 든 알림 부탁에 판정이 예외를 내지 않고, 다른 데서 난 예외도 요청 하나로 끝난다
+static void longWords() {
+    struct Any : pc::Executor { bool supports(pc::Action) const override { return true; } pc::Found find(pc::Action, const std::string& w) override { return {pc::Failure::None, "", {{w, w, "", 7, 0}}}; } pc::Done run(pc::Action, const pc::Target&) override { return {pc::Failure::None, "ok"}; } };
+    for (const char* unit : {"abcdefgh", "가나다라마", "https://ex.com/a?b=c1d2"}) for (const size_t bytes : {60, 130, 1500, 2900}) for (const char* tail : {" 내일 세 시에 이거 보라고 알려 줘", " 말고 내일 세 시에 이거 보라고 알려 줘"}) for (const bool dot : {false, true}) {
+        std::string in; while (in.size() < bytes) in += unit; in += tail; bool threw = false; pc::TaskBook b; b.use(std::make_shared<Any>());
+        try { b.propose("remind.add", "d+1 pm 3:00 > 이거 보기", in, false, false, dot); } catch (const std::exception&) { threw = true; }
+        if (threw) std::printf("  예외: %s... %zu%s\n", unit, bytes, tail); CHECK(!threw);
+    }
+    struct Broken : ChatProvider { ChatResult reply(const std::string&) override { throw std::runtime_error("x"); } ChatResult decide(const std::string&, const std::string&) override { throw std::runtime_error("x"); } } broken;
+    CommandContext c; for (const char* in : {"안녕", ".그림판 닫아 줘"}) { bool threw = false; ChatResult r; try { r = answerInput(broken, c, in); } catch (const std::exception&) { threw = true; } CHECK(!threw && !r.ok && !r.text.empty()); }
+}
 int main() {
+    longWords();
     using pc::Status;
 
     // ---- 조사와 이름 ----

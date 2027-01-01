@@ -966,6 +966,11 @@ inline ChatResult handleInput(ChatProvider& provider, CommandContext& ctx, const
     if (c && std::string(c->name) == "/search") return searchCommand(provider, ctx, input);
     return handleCommand(ctx, input);
 }
+// 연결이 부르는 자리. 요청 하나에서 난 예외가 앱을 끄지 않게 잡는다. 어디까지 했는지 모르니 했다고 말하지 않는다
+inline ChatResult answerInput(ChatProvider& provider, CommandContext& ctx, const std::string& heard, const VoiceNote& voice = {}, const LiveOut& live = {}) {
+    try { return handleInput(provider, ctx, heard, voice, live); }
+    catch (...) { return sys("처리하다가 오류가 나서 멈췄어. 어디까지 됐는지 확인하고 다시 말해 줘.", false); }
+}
 
 // 지금 값을 알아야 셈할 수 있는 물음(#175 바퀴 3, rates.hpp): 대화 모델이 외운 값으로 답하기 전에 먼저 찾고, 찾은 것으로만 답한다. 보내는 말은 rates::asks 가 표의 이름으로 지은 것뿐이다. 못 찾으면 셈하지 않는다
 constexpr const char* kRateNote = "\n(지금 값이 있어야 답할 수 있는 물음이야. 자료에 있는 값으로만 셈하고, 쓴 값과 그 값이 언제 것인지 짧게 같이 말해 줘. 값이 여럿이면 날짜가 오늘에 가장 가까운 것을 써. 그 값의 날짜가 오늘이나 어제가 아니면 지금 값은 찾지 못했다고 먼저 말하고, 언제의 값으로 셈한 것인지 밝혀. 자료에 그 값이 없으면 외운 값을 쓰지 말고 지금 값을 모른다고 해.)";
