@@ -30,7 +30,14 @@ inline std::string statusJson(const std::string& mode, const PersonaState& perso
          ",\"path\":\"" + jsonEscape(avatar.relPath) + "\",\"message\":\"" + jsonEscape(avatarMessage(avatar)) + "\",\"label\":\"" + jsonEscape(avatar.label) +
          "\",\"credit\":\"" + jsonEscape(avatar.credit) + "\",\"head\":{\"x\":" + std::to_string(avatar.head.x) + ",\"y\":" + std::to_string(avatar.head.y) +
          ",\"rx\":" + std::to_string(avatar.head.rx) + ",\"ry\":" + std::to_string(avatar.head.ry) + ",\"cheek\":" + std::to_string(avatar.head.cheek) +
-         "},\"bottom\":" + std::to_string(avatar.bottom) + "}";
+         "},\"bottom\":" + std::to_string(avatar.bottom);
+    for (size_t i = 0; i < avatar.parts.size(); ++i) {  // 더 넣은 그림이 없으면 이 항목도 없다(Issue #161)
+        const auto& p = avatar.parts[i];
+        s += std::string(i ? "," : ",\"parts\":{") + "\"" + p.key + "\":{\"x\":" + std::to_string(p.box.x) + ",\"y\":" + std::to_string(p.box.y) + ",\"rx\":" + std::to_string(p.box.rx) + ",\"ry\":" + std::to_string(p.box.ry) + "}";
+    }
+    if (!avatar.parts.empty()) s += "}";
+    if (!avatar.partsNote.empty()) s += ",\"partsNote\":\"" + jsonEscape(avatar.partsNote) + "\"";
+    s += "}";
     s += ",\"overlayNote\":\"" + jsonEscape(overlayNote) + "\"";
     using M = MemoryStore::State;
     const bool unusable = !who.blocked && (memory == M::Broken || memory == M::Unavailable);

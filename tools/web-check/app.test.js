@@ -1,7 +1,7 @@
 // 대화 답 한 건이 화면에 어떤 줄로 그려지는가(web/app.js chatLines). 창 없이 node --test tools/web-check/app.test.js 로 돈다.
 const test = require("node:test");
 const assert = require("node:assert");
-const { chatLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer } = require("../../web/app.js");
+const { chatLines, readLive, foldText, sourceBlock, sourceList, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher, voicePlayer, mouthTimes, blinker } = require("../../web/app.js");
 
 const kinds = (j) => chatLines(j, "스즈").map((l) => l[0]);
 
@@ -199,7 +199,7 @@ test("투명 모드는 지난 대화와 맨 아래로 단추를 숨기지 않는
 
 // ---- 보내기부터 재생까지의 차례(Issue #158 R1-1). app.js 전체를 가짜 화면, 가짜 서버, 가짜 소리 출력 위에서 그대로 돌린다 ----
 const fs = require("node:fs"), path = require("node:path");
-function page(server) {
+function page(server, over = () => ({})) {  // over: 가짜 화면의 일부를 바꾼다(아바타 시험)
   const events = [], start = performance.now(), note = (what) => events.push({ what, ms: performance.now() - start }), all = {}, made = [];
   const element = () => {
     const on = {}, own = { value: "", textContent: "", hidden: false, disabled: false, dataset: {}, style: { setProperty() {} }, children: [], scrollHeight: 0, scrollTop: 0, clientHeight: 0, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
@@ -217,10 +217,11 @@ function page(server) {
       return n;
     }
   }
-  const answer = (v) => (v instanceof ReadableStream ? { headers: { get: () => "application/x-ndjson; charset=utf-8" }, body: v } : v === "wav" ? { headers: { get: () => "audio/wav" }, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }) } : { headers: { get: () => "application/json" }, json: async () => v });
+  const answer = (v) => (v.picture ? { ok: true, blob: async () => v } : v instanceof ReadableStream ? { headers: { get: () => "application/x-ndjson; charset=utf-8" }, body: v } : v === "wav" ? { headers: { get: () => "audio/wav" }, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }) } : { headers: { get: () => "application/json" }, json: async () => v });
   const fetch = async (url, o = {}) => { const v = await server(url, String(o.body ?? ""), note); return answer(v || { ok: false }); };
   const window = Object.assign(element(), { chrome: undefined }); let poll = null;
   const names = { document, window, fetch, AudioContext, location: { hash: "#token=t", pathname: "/" }, history: { replaceState() {} }, sessionStorage: { setItem() {}, getItem: () => "" }, localStorage: { setItem() {}, getItem: () => null }, matchMedia: () => element(), requestAnimationFrame: () => 0, confirm: () => false, navigator: {}, setInterval: (f, ms) => { if (ms === 5000) poll = f; return ms === 700 ? setInterval(f, 30) : 0; }, ResizeObserver: class { observe() {} }, module: undefined };
+  Object.assign(names, over({ document, window, AudioContext, element, all }));
   new Function(...Object.keys(names), fs.readFileSync(path.join(__dirname, "../../web/app.js"), "utf8"))(...Object.values(names));
   return { events, texts: () => made.map((e) => e.textContent).filter(Boolean), poll: () => poll(), order: () => events.map((e) => e.what).join(" "), at: (what) => events.find((e) => e.what === what)?.ms, click: (id) => all[id].fire("click"), part: (id) => all[id], send: (text) => { all["message-input"].value = text; all["chat-form"].fire("submit"); } };
 }
@@ -376,4 +377,121 @@ test("일을 시작한다는 알림보다 먼저 보낸 말이 있어도 앞 일
   assert.ok(!p.part("working").hidden && !p.part("job-stop").hidden && p.part("working-text").textContent === "창이 보이면 이어서 할게", p.part("working-text").textContent);
   p.part("message-input").value = "다음"; p.part("message-input").fire("input"); assert.strictEqual(p.part("send-button").disabled, false);  // 새 말은 할 수 있다
   p.click("job-stop"); await rest(200); assert.ok(p.part("working").hidden && p.part("job-stop").hidden); assert.strictEqual(count("작업 안 함: 유튜브"), 1);
+});
+
+// ---- 아바타의 입, 눈, 얼굴(Issue #161 순서 1). 캔버스에 그린 것을 차례대로 적는다 ----
+const crypto = require("node:crypto");
+// parts: 서버가 알려 주는 더 넣은 그림. bad: 브라우저가 풀지 못하는 그림. still: Windows 의 애니메이션 효과를 껐다
+function avatarPage({ servable = true, parts, partsNote, bad = [], still = false, reply = {}, sound } = {}) {
+  const drawn = [], got = [], media = { matches: still, on: [], addEventListener(_, f) { this.on.push(f); } }, messages = [], sizes = [];
+  const context = (to) => new Proxy({}, { get: (o, k) => (k in o ? o[k] : (...a) => { if (k === "createRadialGradient") return { addColorStop() {} }; to.push([k, ...a.map((v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v && v.part ? v.part : "?"))]); }), set: (o, k, v) => { o[k] = v; to.push([k, String(v)]); return true; } });
+  const talk = talking({ waitMs: 10, parts: 1, dubbing: !!sound, reply: sound ? { dub: 1 } : {} });
+  const p = page(async (url, body, note) => {
+    if (url.startsWith("/avatar/")) { got.push(url.slice(8)); return { picture: url.slice(8) }; }
+    const j = await talk(url, body, note);
+    if (url === "/api/status") return { ...j, avatarOn: true, avatar: { servable, message: servable ? "" : "그림 없음", path: "p", head: { x: 0.5, y: 0.2, rx: 0.2, ry: 0.1, cheek: 0.54 }, bottom: 0, ...(parts && { parts }), ...(partsNote && { partsNote }) } };
+    return url === "/api/chat" ? { ...j, ...(typeof reply === "function" ? reply(body) : reply) } : j;
+  }, ({ document, window, AudioContext, element, all }) => {
+    const img = document.getElementById("avatar-img"), fx = document.getElementById("avatar-fx"), box = { clientWidth: 400, clientHeight: 800 };
+    Object.assign(img, box, { naturalWidth: 800, naturalHeight: 1600, hidden: true }); document.getElementById("avatar-empty").hidden = false;
+    for (const k of ["clientWidth", "clientHeight"]) Object.defineProperty(fx, k, { get: () => (document.getElementById("avatar-panel").hidden ? 0 : box[k]) });
+    fx.getContext = () => context(drawn);
+    const make = document.createElement; document.createElement = (tag) => { const e = make(tag); if (tag === "canvas") e.getContext = () => ({ ...context([]), drawImage: (b) => { e.part = b.part; }, save() {}, restore() {}, translate() {}, scale() {}, fillRect() {}, createRadialGradient: () => ({ addColorStop() {} }) }); return e; };
+    window.devicePixelRatio = 1; window.chrome = { webview: { addEventListener: (_, f) => messages.push(f) } };
+    if (sound) AudioContext.prototype.decodeAudioData = async () => sound;
+    return { setTimeout: (f, ms) => { const t = setTimeout(f, ms); if (ms >= 2000) t.unref(); return t; },  // 깜빡임은 끝이 없어 시험이 끝나는 것을 막는다
+      matchMedia: () => media, getComputedStyle: () => ({ paddingBottom: "0px" }), URL: { createObjectURL: () => "blob:", revokeObjectURL() {} }, URLSearchParams,
+      createImageBitmap: async (b) => { if (bad.includes(b.picture)) throw new Error("decode"); return { part: b.picture, width: 800, height: 1600, close() {} }; }, ResizeObserver: class { constructor(f) { sizes.push(f); } observe() {} } };
+  });
+  const faces = () => drawn.filter((d) => d[0] === "drawImage").map((d) => d[1]);
+  return Object.assign(p, { drawn, got, faces, media, tell: (m) => messages.forEach((f) => f({ data: m })), look: () => ["avatar-img", "avatar-empty", "avatar-note"].map((id) => [p.part(id).hidden, p.part(id).textContent, p.part(id).alt]), cues: () => p.part("avatar-fx").dataset.cues, resize: () => sizes.forEach((f) => f()) });
+}
+const mood = (body) => ({ emotion: ["shy", "annoyed", "surprised", "concerned", "pleased", "tired"].find((e) => body.includes(e)) || "", scene: "끄덕" });
+
+test("그림이 한 장이거나 없는 캐릭터의 화면은 전과 같다(AV-01)", async () => {
+  const seen = [];
+  for (const servable of [true, false]) {
+    const p = avatarPage({ servable, reply: mood }); await rest(30);
+    for (const say of ["shy", "annoyed", "surprised", "concerned", "pleased", "tired", "none"]) { p.send(say); seen.push(p.cues()); await rest(40); seen.push(p.cues(), p.look()); }
+    p.part("avatar-panel").hidden = true; p.resize(); seen.push(p.cues()); p.part("avatar-panel").hidden = false; p.resize(); seen.push(p.cues(), p.drawn, p.got);
+  }
+  { const p = avatarPage({ reply: () => ({ dub: 1 }), sound: { duration: 0.1 } }); await rest(30); p.send("안녕"); await rest(500); seen.push(p.drawn, p.cues(), p.order()); }
+  const mark = crypto.createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16);
+  if (process.env.AVATAR_SEEN) fs.writeFileSync(process.env.AVATAR_SEEN, JSON.stringify(seen));
+  assert.strictEqual(mark, "3157c42eaf5eecf8");  // 이 기능을 넣기 전의 화면(develop 2ec2744)에서 같은 시험으로 얻은 값
+});
+
+const ALL = ["mouth", "eyes", "face-shy", "face-annoyed", "face-surprised", "face-concerned", "face-pleased", "face-tired"];
+const partsOf = (...keys) => Object.fromEntries(keys.map((k) => [k, { x: 0.5, y: 0.25, rx: 0.1, ry: 0.05 }]));
+// 크기를 [초, 크기]의 줄로 준 시험 음성
+function tone(...spans) {
+  const rate = 8000, data = Float32Array.from(spans.flatMap(([sec, size]) => Array.from({ length: Math.round(sec * rate) }, (_, i) => size * Math.sin(i * 0.3))));
+  return { duration: data.length / rate, sampleRate: rate, getChannelData: () => data };
+}
+const mouths = (sound) => mouthTimes(sound.getChannelData(0), sound.sampleRate);
+
+test("소리가 큰 곳에서 벌리고 조용한 곳과 끝난 뒤에 다문다(AV-02)", () => {
+  const near = (got, want) => { assert.deepStrictEqual(got.map((t) => t[1]), want.map((t) => t[1])); got.forEach((t, i) => assert.ok(Math.abs(t[0] - want[i][0]) <= 0.051, JSON.stringify(got))); };
+  near(mouths(tone([0.5, 0], [0.5, 0.5], [0.5, 0.02], [0.5, 0.4], [0.3, 0])), [[0.5, true], [1, false], [1.5, true], [2, false]]);
+  near(mouths(tone([0.4, 0.05], [0.4, 0.002])), [[0, true], [0.4, false]]);  // 작게 녹음된 음성은 그 음성의 큰 곳에 견준다
+  near(mouths(tone([0.2, 0], [0.5, 0.3])), [[0.2, true], [0.7, false]]);  // 소리가 큰 채로 끝나도 마지막은 다뭄
+  assert.deepStrictEqual(mouths(tone([1, 0.001])), []); assert.deepStrictEqual(mouths(tone()), []);  // 들리지 않는 소리
+  const quick = mouths(tone(...Array.from({ length: 40 }, (_, i) => [0.05, i % 2 ? 0 : 0.5]))); assert.ok(quick.every((t, i) => !i || t[0] - quick[i - 1][0] >= 0.099), JSON.stringify(quick));
+});
+
+test("음성이 나는 동안 입이 그려지고, 끝나거나 멈추면 바로 다문다. 음성 막대는 그리지 않는다(AV-02)", async () => {
+  const sound = tone([0.2, 0.5], [0.2, 0], [0.2, 0.5]), p = avatarPage({ parts: partsOf("mouth"), sound }); await rest(30);
+  const seen = []; const watch = setInterval(() => { const v = (p.part("avatar-fx").dataset.parts || "") + "|" + p.cues(); if (seen.at(-1) !== v) seen.push(v); }, 5);
+  p.send("안녕"); await rest(1200); clearInterval(watch);
+  assert.deepStrictEqual(seen.filter((v) => !v.includes("thinking")).join(" "), "| mouth| | mouth| |"); assert.match(p.order(), /sound end close$/);
+  { const q = avatarPage({ parts: partsOf("mouth"), sound: tone([5, 0.5]) }); await rest(30); q.send("안녕"); await rest(500); assert.strictEqual(q.part("avatar-fx").dataset.parts, "mouth"); q.click("dub-stop"); assert.strictEqual(q.part("avatar-fx").dataset.parts, ""); const n = q.drawn.length; await rest(150); assert.strictEqual(q.drawn.length, n); }
+  { const q = avatarPage({ parts: partsOf("mouth"), sound: { duration: 0.2 } }); await rest(30); q.send("안녕"); await rest(700); assert.match(q.order(), /sound end close$/); assert.ok(!q.faces().includes("mouth")); }  // 재지 못하는 소리도 난다
+  { const q = avatarPage({ parts: partsOf("mouth") }); await rest(30); q.send("안녕"); await rest(100); assert.deepStrictEqual(q.faces(), []); }  // 더빙이 꺼져 있다
+});
+
+test("깜빡임 20번의 간격은 모두 3~6초이고 서로 다르며, 한 번에 0.15초 감는다(AV-03)", () => {
+  for (const random of [Math.random, () => Math.floor(Math.random() * 40) / 40]) {  // 둘째는 같은 값이 자주 나오는 난수
+    let now = 0, queue = []; const shut = [], open = [];
+    const run = blinker((on) => (on ? shut : open).push(now), random, (f, ms) => { const e = { f, at: now + ms }; queue.push(e); return e; }, (e) => { queue = queue.filter((q) => q !== e); });
+    run(true); run(true);
+    while (open.length < 21) { queue.sort((a, b) => a.at - b.at); const e = queue.shift(); now = e.at; e.f(); }
+    const gaps = shut.slice(1, 21).map((t, i) => t - shut[i]); assert.strictEqual(gaps.length, 20);
+    assert.ok(gaps.every((g) => g >= 3000 && g <= 6000), String(gaps)); assert.strictEqual(new Set(gaps.map(Math.round)).size, 20);
+    shut.slice(0, 20).forEach((t, i) => assert.strictEqual(Math.round(open[i] - t), 150));
+    run(false); assert.strictEqual(queue.length, 0);
+  }
+});
+
+test("감정마다 맞는 얼굴을 겹치고, 그림이 없으면 기본 얼굴이다. 다음 입력에 기본으로 돌아온다(AV-04)", async () => {
+  const moods = ["shy", "annoyed", "surprised", "concerned", "pleased", "tired"];
+  for (const [have, label] of [[ALL, "모두"], [["face-shy", "face-tired"], "일부"]]) {
+    const p = avatarPage({ parts: partsOf(...have), reply: mood }); await rest(40); assert.deepStrictEqual(p.got, ["portrait", ...have]);
+    for (const m of [...moods, "none"]) {
+      p.send(m); assert.ok(!p.part("avatar-fx").dataset.parts, label + m); await rest(40);  // 보내는 순간 기본 얼굴
+      assert.strictEqual(p.part("avatar-fx").dataset.parts || "", have.includes("face-" + m) ? "face-" + m : "", label + m); assert.strictEqual(p.cues(), m === "none" ? "" : m);  // 기호는 전처럼 함께
+    }
+  }
+  const p = avatarPage({ parts: partsOf(...ALL), reply: () => ({ emotion: "shy", dub: 1 }), sound: tone([3, 0.5]) }); await rest(40); p.send("안녕"); await rest(500);
+  assert.strictEqual(p.part("avatar-fx").dataset.parts, "face-shy mouth"); p.click("dub-stop"); assert.strictEqual(p.part("avatar-fx").dataset.parts, "face-shy");  // 바뀐 얼굴 위의 입
+  assert.strictEqual(p.part("avatar-img").alt, "아바타");
+});
+
+test("그리지 못하는 그림은 그것만 빠지고 이유가 보인다(AV-05)", async () => {
+  const p = avatarPage({ parts: partsOf("mouth", "face-shy", "face-tired"), partsNote: "eyes.png는 크기가 달라 쓰지 않았어", bad: ["face-shy"], reply: mood }); await rest(40);
+  assert.strictEqual(p.part("avatar-note").textContent, "eyes.png는 크기가 달라 쓰지 않았어 · face-shy.png를 그리지 못했어(파일이 깨졌을 수 있어)"); assert.strictEqual(p.part("avatar-note").hidden, false);
+  p.send("shy"); await rest(40); assert.deepStrictEqual(p.faces(), []); assert.strictEqual(p.cues(), "shy"); p.send("tired"); await rest(40); assert.deepStrictEqual([...new Set(p.faces())], ["face-tired"]); assert.ok(p.texts().includes("응"));
+});
+
+test("portrait.png 를 그리지 못하면 더 넣은 그림도 그리지 않는다(AV-05, AV-06)", async () => {
+  const p = avatarPage({ parts: partsOf(...ALL), reply: mood }); await rest(40); p.part("avatar-img").fire("error"); p.send("shy"); await rest(40); assert.deepStrictEqual(p.faces(), []);
+});
+
+test("최소화하거나 패널을 닫으면 그리지 않고, 되돌리면 지금 얼굴을 그린다. 애니메이션을 끄면 얼굴만 바뀐다(AV-07)", async () => {
+  const make = (more = {}) => avatarPage({ parts: partsOf(...ALL), reply: () => ({ emotion: "shy", dub: 1 }), sound: tone(...Array.from({ length: 10 }, (_, i) => [0.1, i % 2 ? 0 : 0.5])), ...more });
+  for (const [hide, show] of [[(p) => p.tell("view:min"), (p) => p.tell("view:back")], [(p) => { p.part("avatar-panel").hidden = true; p.resize(); }, (p) => { p.part("avatar-panel").hidden = false; p.resize(); }]]) {
+    const p = make(); await rest(40); hide(p); const n = p.drawn.length; p.send("안녕"); await rest(900); assert.strictEqual(p.drawn.length, n); assert.match(p.order(), /sound/);  // 음성은 나온다
+    show(p); assert.ok(p.faces().includes("face-shy"));
+  }
+  const p = make({ still: true }); await rest(40); p.send("안녕"); await rest(1400); assert.deepStrictEqual([...new Set(p.faces())], ["face-shy"]); assert.ok(!p.drawn.some((d) => d[0] === "fillRect"));  // 입 그림이 있으면 막대도 없다
+  p.media.matches = false; p.media.on.forEach((f) => f()); p.send("안녕"); await rest(900); assert.ok(p.faces().includes("mouth"));
 });

@@ -593,6 +593,11 @@ void handle(SOCKET s, ChatProvider& provider, const std::string& authority, cons
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!avatar.servable()) respond(s, 404, json, R"({"ok":false,"error":"아바타 그림이 없어."})");
             else respond(s, 200, "image/png", avatar.png);
+        } else if (r.method == "POST" && std::any_of(std::begin(kAvatarParts), std::end(kAvatarParts), [&](const char* k) { return r.path == std::string("/avatar/") + k; })) {  // 더 넣은 그림(Issue #161). 정해 둔 이름뿐이다
+            const std::string* png = avatar.part(r.path.substr(8));
+            if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
+            else if (!png) respond(s, 404, json, R"({"ok":false,"error":"그 그림이 없어."})");
+            else respond(s, 200, "image/png", *png);
         } else if (r.method == "POST" && r.path == "/api/characters/generate") {  // 캐릭터 추가: 본문은 이름과 작품명 두 줄뿐이다
             if (!apiAllowed(r, authority, token)) respond(s, 403, json, R"({"ok":false,"error":"세션 인증이 필요해."})");
             else if (!host.gen) respond(s, 400, json, R"({"ok":false,"error":"모의 모드에서는 캐릭터를 만들 수 없어."})");

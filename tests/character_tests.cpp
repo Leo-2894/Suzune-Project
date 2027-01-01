@@ -21,10 +21,10 @@ static std::string read(const fs::path& p) { std::ifstream f(p, std::ios::binary
 static std::string pack(const std::string& name, const std::string& mark, const std::string& more = "") {
     return "== name ==\n" + name + "\n== identity ==\n" + mark + "-ID\n== voice ==\n" + mark + "-VOICE\n== conduct ==\n" + mark + "-CONDUCT\n" + more;
 }
-static std::string png(uint32_t w) {  // 검사를 통과하는 최소 PNG 모양(가로 크기로 구분한다)
+static std::string png(uint32_t w, uint32_t h = 8, size_t data = 1, char color = 6) {  // 검사를 통과하는 최소 PNG 모양(가로 크기로 구분한다)
     auto be = [](uint32_t v) { return std::string{char(v >> 24), char(v >> 16), char(v >> 8), char(v)}; };
     auto chunk = [&](const std::string& type, const std::string& data) { return be(static_cast<uint32_t>(data.size())) + type + data + be(0); };
-    return std::string("\x89PNG\r\n\x1a\n", 8) + chunk("IHDR", be(w) + be(8) + std::string{8, 6, 0, 0, 0}) + chunk("IDAT", "x") + chunk("IEND", "");
+    return std::string("\x89PNG\r\n\x1a\n", 8) + chunk("IHDR", be(w) + be(h) + std::string{8, color, 0, 0, 0}) + chunk("IDAT", std::string(data, 'x')) + chunk("IEND", "");
 }
 
 struct FakeHttp : HttpTransport {
@@ -317,6 +317,47 @@ int wmain(int argc, wchar_t** argv) {
         CHECK(has(j, "\"character\":{\"id\":\"그림\",\"name\":\"그림이\",\"choose\":false,\"note\":\"\"}") && has(j, "\"memory\":\"volatile\""));
         const std::string w = statusJson("live", PersonaState(), AvatarInfo(), true, "", MemoryStore::State::Volatile, {"", "", "이유", true, true});
         CHECK(has(w, "\"choose\":true,\"note\":\"이유\"") && has(w, "\"memory\":\"off\"") && has(w, "\"memoryNote\":\"\""));
+    }
+
+    // Issue #161 순서 1: 더 넣은 그림. 쓸 수 없는 것만 빠지고 이유가 남는다
+    {
+        const fs::path base = root / L"parts", one = base / L"one", two = base / L"two", many = base / L"many";
+        auto load = [&](const char* name) { return loadAvatar({base}, name); };
+        auto keys = [](const AvatarInfo& a) { std::string s; for (const auto& p : a.parts) s += p.key + " "; return s; };
+        auto status = [](const AvatarInfo& a) { return statusJson("mock", PersonaState(), a); };
+        write(one / L"portrait.png", png(100, 200)); write(one / L"portrait.json", R"({"label":"표","credit":"나","mouth":{"x":9}})");
+        const AvatarInfo alone = load("one");  // AV-01: 한 장뿐이면 상태에 새 항목이 없다
+        CHECK(alone.servable() && alone.parts.empty() && alone.partsNote.empty() && !has(status(alone), "parts") && has(status(alone), "\"cheek\":0.540000},\"bottom\":0.000000}"));
+        write(two / L"mouth.png", png(100, 200)); CHECK(load("two").parts.empty() && load("two").partsNote.empty());  // portrait.png 가 없으면 보지 않는다
+        write(two / L"portrait.png", png(100, 200)); write(two / L"eyes.png", png(100, 200, 2)); write(two / L"face-shy.png", png(100, 200, 3)); write(two / L"face-tired.png", png(100, 200)); write(two / L"face-none.png", png(100, 200));
+        AvatarInfo a = load("two");
+        CHECK(keys(a) == "mouth eyes face-shy face-tired " && a.partsNote.empty() && a.part("eyes") && *a.part("eyes") == png(100, 200, 2) && !a.part("face-none") && !a.part("portrait"));
+        CHECK(has(status(a), ",\"parts\":{\"mouth\":{\"x\":0.458000,") && has(status(a), "\"face-tired\":{") && !has(status(a), "partsNote"));
+        for (const auto& p : a.parts) CHECK(p.box.y - p.box.ry >= a.head.y - a.head.ry && p.box.y + p.box.ry <= a.head.y + a.head.ry * 1.25 && p.box.rx <= a.head.rx && p.box.x == a.head.x);  // 자리는 머리에서 정한다
+        CHECK(a.parts[0].box.y > a.parts[1].box.y + a.parts[1].box.ry);  // 입은 눈보다 아래이고 겹치지 않는다
+        // AV-05
+        write(two / L"mouth.png", png(100, 201)); write(two / L"eyes.png", "깨짐"); write(two / L"face-shy.png", png(100, 200, kMaxAvatarBytes)); write(two / L"face-tired.png", png(5000, 200)); write(two / L"face-pleased.png", png(100, 200, 1, 2));
+        a = load("two");
+        CHECK(a.servable() && keys(a) == "face-pleased ");
+        for (const char* why : {"mouth.png는 크기가 달라 쓰지 않았어(100×201, portrait.png는 100×200)", "eyes.png는 올바른 PNG가 아니야", "face-shy.png는 8MB를 넘어", "face-tired.png는 가로나 세로가 4096px를 넘어", "face-pleased.png는 배경이 있는"}) CHECK(has(a.partsNote, why));
+        CHECK(has(status(a), "\"partsNote\":\"mouth.png는"));
+        write(many / L"portrait.png", png(100, 200)); for (const char* k : kAvatarParts) write(many / (std::string(k) + ".png"), png(100, 200, 6u * 1024 * 1024));
+        a = load("many"); CHECK(keys(a) == "mouth eyes face-shy face-annoyed face-surprised " && has(a.partsNote, "face-tired.png까지 더하면 32MB를 넘어"));
+        write(many / L"face-tired.png", png(100, 200)); CHECK(keys(load("many")) == "mouth eyes face-shy face-annoyed face-surprised face-tired ");  // 뒤의 작은 그림은 들어간다
+        fs::remove_all(many);
+        for (const char* k : {"eyes", "face-shy", "face-tired", "face-pleased"}) write(two / (std::string(k) + ".png"), png(100, 200)); write(two / L"mouth.png", png(100, 200));
+        write(two / L"portrait.json", R"({"head":{"x":0.5},"mouth":{"y":0.3,"rx":0.02},"eyes":{"x":"가운데"},"face":{"ry":0.9}})");
+        a = load("two"); CHECK(keys(a) == "mouth " && has(a.partsNote, "eyes.png는 portrait.json의 eyes 값이 잘못") && has(a.partsNote, "face-shy.png는 portrait.json의 face 값이 잘못"));
+        CHECK(a.parts.size() == 1 && a.parts[0].box.x == .5 && a.parts[0].box.y == .3 && a.parts[0].box.rx == .02 && a.parts[0].box.ry == partBox(a.head, "mouth").ry);
+        for (const std::string& broken : {std::string("{\"mouth\":{\"x\":0.2}"), std::string("그림"), std::string("{\"label\":\"끝이 없다}"), "{\"label\":\"" + std::string(5000, 'a') + "\"}"}) {
+            write(two / L"portrait.json", broken); a = load("two"); CHECK(a.servable() && a.parts.size() == 5 && a.parts[0].box.x == a.head.x && has(a.partsNote, "portrait.json을 읽지 못해"));
+        }
+        write(two / L"portrait.json", "\xEF\xBB\xBF{\n \"label\": \"중괄호 } 와 \\\" 가 든 이름\" }\n"); CHECK(load("two").partsNote.empty() && load("two").parts.size() == 5);
+        // AV-06: 자기 폴더의 그림만. 그 캐릭터에 없는 그림을 다른 곳에서 가져오지 않는다
+        write(user / L"그림" / L"eyes.png", png(14)); write(root / L"avatars" / L"그림" / L"portrait.png", png(14)); write(root / L"avatars" / L"그림" / L"mouth.png", png(14));
+        const ch::Catalog c = ch::scan(builtin, user);
+        CHECK(keys(ch::avatarFor(ch::pick(c, "그림", {}), "", {root / L"avatars"}, user)) == "eyes " && ch::avatarFor(ch::pick(c, "suzune", {}), "", {root / L"avatars"}, user).parts.empty());
+        fs::remove(user / L"그림" / L"eyes.png"); fs::remove_all(root / L"avatars" / L"그림");
     }
 
     // PACK-08·GEN-04: 저장소의 내장 캐릭터는 예시 가람뿐이다. 스즈네 수작업 기준본은 앱이 읽지 않는 docs/reference/ 에 있다. 화면 파일에는 캐릭터 이름이 적혀 있지 않다
