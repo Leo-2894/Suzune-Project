@@ -59,6 +59,9 @@ inline Form form(Action a, const std::string& given, const std::string& input, c
         case Action::WindowRestore: return {win + "원래 크기로 ", "돌렸어", "못 돌렸어", "돌릴까?", "돌리는"};
         case Action::WindowPair: return {(one.empty() || two.empty() ? "두 창을" : one == two ? one + " 창 둘을" : rang(one) + " " + two + " 창을") + " 나란히 ", "놓았어", "놓지 못했어", "놓을까?", "놓는"};
         case Action::WindowList: return {"켜진 앱을 ", "확인했어", "확인하지 못했어", "확인할까?", "알려 주는"};
+        case Action::SysMemory: return {"메모리를 많이 쓰는 프로그램을 ", "확인했어", "확인하지 못했어", "확인할까?", "알려 주는"};
+        case Action::SysRead: return {"PC 상태를 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
+        case Action::FileCount: return {(one.empty() ? "그 폴더" : one) + "의 파일을 ", "셌어", "못 셌어", "셀까?", "세는"};
         case Action::PcLock: return {"화면을 ", "잠갔어", "못 잠갔어", "잠글까?", "잠그는"};
         case Action::PcOff: return {"PC를 ", "끌게", "못 껐어", "끌까?", "끄는"};
         case Action::PcSleep: return {"PC를 절전 모드로 ", "할게", "못 했어", "할까?", "하는"};
@@ -173,7 +176,7 @@ inline std::string detail(const Task& t) {
         case Action::ClipSet: case Action::ClipEdit: return t.why;  // 무엇을 넣었는지, 고친 글이 몇 자인지
         case Action::AppDo: return t.why;    // 한 걸음과 계산기의 답
         case Action::MediaNow: return t.material;  // 제목·가수
-        case Action::WindowList: return t.material;  // 앱 이름
+        case Action::WindowList: case Action::SysMemory: return t.material;  // 앱과 프로그램의 이름
         case Action::DocRead: case Action::DocAsk: case Action::DocPair: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;

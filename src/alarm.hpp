@@ -205,6 +205,11 @@ inline std::string dueText(long long due, long long now) {  // "12월 21일(월)
     const Date d = dateOf(due / kDay);
     return (d.y != dateOf(now / kDay).y ? std::to_string(d.y) + "년 " : std::string()) + std::to_string(d.m) + "월 " + std::to_string(d.d) + "일(" + weekdayName(weekdayOf(due / kDay)) + ") " + timeText(due);
 }
+// 알림 목록에서 무엇을 물었는가(#175 바퀴 3): "다음 알림까지 얼마나 남았어" → 다음, "오늘 남은 알림 있어" → 오늘. 아니면 빈 글(전부)
+inline std::string listKind(const std::string& input) {
+    static const std::regex next("(?:다음|이 ?다음) ?(?:번 ?)?(?:알림|알람|거|것|건|꺼)|(?:알림|알람).*(?:얼마나|몇 ?(?:분|시간)) ?(?:이나 ?)?남|(?:알림|알람)(?:은|이|는)? ?(?:언제|몇 ?시에?) ?(?:울|나|와|오)"), today("오늘");
+    const std::string s = input.substr(0, 1000); return std::regex_search(s, next) ? "다음" : std::regex_search(s, today) ? "오늘" : "";
+}
 inline std::string repeatText(unsigned r) {
     if (!r) return {};
     if (r == kDaily) return "매일";

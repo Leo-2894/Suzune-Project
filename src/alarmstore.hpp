@@ -280,7 +280,7 @@ struct Executor : pc::Executor {
             return {Failure::None, "", {pc::Target{atText(due, when.repeat, t) + " · " + memoryLine(s.text) + (when.check ? " (했는지 묻기)" : ""), w, "", 0, 0}}};
         }
         if (items.empty()) return {Failure::NoTarget, "맞춘 알림이 없어.", {}};
-        if (a == pc::Action::RemindList) return {Failure::None, "", {pc::Target{"맞춘 알림", "alarms", "", 0, 0}}};
+        if (a == pc::Action::RemindList) return {Failure::None, "", {pc::Target{"맞춘 알림", w == "다음" || w == "오늘" ? w : "alarms", "", 0, 0}}};
         std::string key = pc::squash(w);  // 지울 알림의 말. "알림"·"전부" 같은 말뿐이면 모두 후보다
         for (const char* k : {"알림", "알람", "모두", "전부", "목록"}) for (size_t p; (p = key.find(k)) != std::string::npos;) key.erase(p, std::char_traits<char>::length(k));
         const std::vector<std::string> said = alarmWords(clockWords(w));  // 때로 가리켰으면 낱말마다 본다: 시각은 그대로, 날은 셈해서, 나머지는 보이는 글에 있어야 한다
@@ -305,7 +305,15 @@ struct Executor : pc::Executor {
         if (!mine(a)) return base->run(a, target);
         const long long t = now();
         if (a == pc::Action::RemindList) {
-            const std::vector<Alarm> items = book.list();
+            std::vector<Alarm> items = book.list();
+            if (target.path == "다음" || target.path == "오늘") {  // 물은 것만 셈해서 말한다(#175 바퀴 3)
+                items.erase(std::remove_if(items.begin(), items.end(), [&](const Alarm& x) { return x.soonest() == LLONG_MAX || x.soonest() <= t || (target.path == "오늘" && x.soonest() / kDay != t / kDay); }), items.end());
+                if (items.empty()) return pc::told("없음", target.path == "오늘" ? "오늘 남은 알림은 없어." : "다음에 울릴 알림은 없어.");
+                if (target.path == "오늘") return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "오늘 남은 알림은 " + std::to_string(items.size()) + "개야.");
+                const Alarm next = *std::min_element(items.begin(), items.end(), [](const Alarm& x, const Alarm& y) { return x.soonest() < y.soonest(); }); const long long m = (next.soonest() - t + 59) / 60;
+                const std::string left = m < 60 ? std::to_string(m) + "분" : m < 1440 ? std::to_string(m / 60) + "시간" + (m % 60 ? " " + std::to_string(m % 60) + "분" : "") : std::to_string(m / 1440) + "일" + (m % 1440 / 60 ? " " + std::to_string(m % 1440 / 60) + "시간" : "");
+                return pc::told("다음 알림\n" + listText({next}, t, 1), "다음 알림은 " + dueText(next.soonest(), t) + "이야. " + left + " 남았어.");
+            }
             return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "맞춘 알림은 " + std::to_string(items.size()) + "개야.");
         }
         std::string why;

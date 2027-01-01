@@ -220,6 +220,7 @@ inline Plan quick(const std::string& body) {
     if (is({"지금몇시", "몇시", "시간", "지금시간", "시각", "날짜", "오늘날짜", "오늘며칠", "며칠", "요일", "무슨요일", "오늘무슨요일"})) return one("sys.time");
     if (is({"배터리", "배터리얼마", "배터리남은양", "충전상태", "배터리상태"})) return one("sys.battery");
     if (is({"남은공간", "디스크", "남은용량", "용량", "저장공간"})) return one("sys.disk");
+    if (is({"지금볼륨", "현재볼륨", "볼륨얼마", "볼륨몇", "지금볼륨몇", "지금볼륨얼마"})) return one("sys.read", "volume");
     if (is({"최근파일", "최근에연파일", "최근문서"})) return one("find.recent");
     if (is({"/alarm", "/알림", "알림목록", "알림", "알림보여", "알림목록보여"})) return one("remind.list");
     if (is({"알림지워", "알림삭제", "알림지우기"})) return one("remind.delete");
@@ -316,6 +317,9 @@ inline std::string instruction(const std::string& today = {}, bool docOpen = fal
         else if (r.action == pc::Action::FileTrash) s += " (target: `file or folder name`, or `parent folder > file or folder name`) sends one file, or one folder with nothing in it, to the recycle bin, for 버려, 지워, 삭제. Deleting forever and emptying the recycle bin are not possible: answer `none`";
         else if (r.action == pc::Action::AppQuit) s += " (target: `the app name as the user wrote it > original name`, e.g. `계산기 > Calculator`) ends a whole program, not one window. Only when the user says 완전히, 아예, 종료 or that nothing should be left; plain `닫아` is `window.close`";
         else if (r.action == pc::Action::WindowList) s += " (no target) tells which apps have a window open now. The app writes the names itself";
+        else if (r.action == pc::Action::SysMemory) s += " (no target) tells which programs on this PC use the most memory now. The app writes the names itself";
+        else if (r.action == pc::Action::SysRead) s += " (target: exactly one of `volume` = how loud this PC is now, `brightness` = how bright the screen is now, `pc` = how much RAM this PC has and which Windows it runs, `uptime` = how long this PC has been on). Only reads, never changes anything. Only for this PC right now, not for what a word means or what to buy";
+        else if (r.action == pc::Action::FileCount) s += " (target: folder name as the user wrote it) tells how many files are in that folder";
         else if (r.action == pc::Action::WindowPair) s += " (target: `left window > right window`, both names as the user wrote them, in the order the user said them. Puts two open windows side by side, half the screen each. It does not open apps: if the user also asks to open them, write `launch` lines first and still use the names here, not `@N`)";
         else if (r.action == pc::Action::Launch) s += " (target: always `the app name as the user wrote it > the app's original name`, e.g. `피씨 매니저 > PC Manager`; only the user's name if you do not know the original name)";
         else if (r.action == pc::Action::FileRename) s += " (target: `file > new name`)";

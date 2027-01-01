@@ -233,7 +233,7 @@ struct FileExecutor : pc::Executor {
 
     static bool mine(Action a) {
         return a == Action::OpenFile || a == Action::OpenFolder || a == Action::OpenUrl || a == Action::FindFile || a == Action::FindRecent || a == Action::FileCopy ||
-               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileAppend || a == Action::FileZip || a == Action::FileUnzip || a == Action::FileTrash;
+               a == Action::FileMove || a == Action::FileRename || a == Action::FileMkdir || a == Action::FileNew || a == Action::FileWrite || a == Action::FileAppend || a == Action::FileZip || a == Action::FileUnzip || a == Action::FileTrash || a == Action::FileCount;
     }
     bool supports(Action a) const override { return mine(a) || base->supports(a); }
     const std::vector<Root>& roots() const { return roots_; }
@@ -409,6 +409,7 @@ struct FileExecutor : pc::Executor {
             case Action::OpenUrl: return findUrl(w);
             case Action::FindFile: case Action::FindRecent: return findList(a == Action::FindRecent ? std::wstring() : trimW(w));
             case Action::OpenFile: case Action::OpenFolder: return findOpen(a == Action::OpenFolder, w);
+            case Action::FileCount: return findOpen(true, w);
             case Action::FileMkdir: case Action::FileNew: return findMkdir(w, a == Action::FileNew);
             case Action::FileWrite: return findWrite(words);
             case Action::FileAppend: return findAppend(words);
@@ -691,14 +692,23 @@ struct FileExecutor : pc::Executor {
         if (a == Action::FileCopy) return copy(p, wide(t.to), t.overwrite);
         if (a == Action::FileMove || a == Action::FileRename) return move(p, wide(t.to), t.overwrite);
         const Spot s = spot(p);
-        const bool folder = a == Action::OpenFolder;
+        const bool folder = a == Action::OpenFolder || a == Action::FileCount;
         if (!sameW(s.path, p) || !(s.where == Where::Inside || (folder && s.where == Where::Root))) return changed(s);
+        if (a == Action::FileCount) return count(s.path);
         if (t.to == kShowOnly) return {Failure::None, "찾았어: " + utf8(s.path)};  // 말할 문장은 say.hpp 의 "찾았어"
         if (!folder && !allowedExt(s.path)) return {Failure::Unsupported, "이 종류의 파일은 열지 않아(허용 확장자 밖).\n" + utf8(s.path)};
         if (!open(s.path, L"")) return {Failure::ExecFailed, "열지 못했어."};
         pc::Done d; d.detail = "열었어: " + utf8(s.path);
         if (a == Action::FindFile || a == Action::FindRecent) d.say = "고른 파일을 열었어.";
         return d;
+    }
+
+    static pc::Done count(const std::wstring& dir) {  // 그 폴더에 바로 든 것만 센다. 숨긴 파일은 탐색기에 보이지 않아 뺀다
+        size_t files = 0, folders = 0; WIN32_FIND_DATAW d; const HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return {Failure::ExecFailed, "폴더를 읽지 못했어."};
+        do { if (!wcscmp(d.cFileName, L".") || !wcscmp(d.cFileName, L"..") || (d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)) continue; ++(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? folders : files); } while (FindNextFileW(h, &d));
+        const DWORD end = GetLastError(); FindClose(h); if (end != ERROR_NO_MORE_FILES) return {Failure::ExecFailed, "폴더를 끝까지 읽지 못했어."};
+        const std::string n = std::to_string(files), m = std::to_string(folders);
+        return pc::told("파일 " + n + "개, 폴더 " + m + "개", files || folders ? "그 폴더에는 파일이 " + n + "개 있어." + (folders ? " 폴더도 " + m + "개 있는데 그 안은 세지 않았어." : "") : "그 폴더는 비어 있어.");
     }
 
     pc::Done changed(const Spot& s) const {
