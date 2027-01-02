@@ -94,9 +94,10 @@ inline Route route(const std::string& body) {
     for (const char* u : {"되돌려줘", "되돌려", "되돌리기", "되돌려줄래", "정리되돌려줘", "정리되돌려", "정리한거되돌려줘", "정리한것되돌려줘", "정리취소", "정리취소해줘", "원래대로해줘", "원래대로돌려줘", "원래대로"})
         if (s == u) return Route::Undo;
     if (s.rfind("정리", 0) == 0 && has("빼")) return Route::Drop;  // ".정리 3 7 빼고": 방금 보인 계획에서 뺀다
-    // "세 시에 다운로드 폴더 정리하라고 알려 줘"는 알림이고, "바탕화면 정리하는 방법 알려 줘"는 물음이다(#175 R1-1). 정리를 시킨 말이 아니면 모델이 정한다
-    static const std::regex tells("(?:알려|말해|얘기해|깨워|추천)"), quoted("(?:라고|다고|자고|니까)(?:좀|꼭|다시|나한테)*(?:알려|말해|얘기해|깨워)"), does("정리(?:해(?!야)|하고|한다음|한뒤|좀해)");
-    const std::string first = s.substr(0, 400); if (std::regex_search(first, tells) && (std::regex_search(first, quoted) || !std::regex_search(first, does))) return Route::None;
+    // "세 시에 다운로드 폴더 정리하라고 알려 줘"는 알림이고, "바탕화면 정리하는 방법 알려 줘"는 물음이다(#175 R1-1). 그 둘만 빼고 정리를 시킨 말로 본다: "정리 좀 하고 알려 줘", "정리 계획 말해 줘"(R2-2)
+    static const std::regex later("(?:(?:하|보|치우|챙기|나누|옮기|시작하|끝내)라고|자고|야(?:한|된|겠)다고|거라고)(?:좀|꼭|다시|나한테)*(?:알려|말해|얘기해|깨워|해줘|해주|부탁)|(?:거|야하|야되)니까(?:좀|꼭|다시|나한테)*(?:알려|말해|얘기해|깨워)|정리리마인드|(?:까먹지|잊지)않게(?:알려|말해|해줘|해주)"),
+        about("정리(?!(?:좀|다|싹)?(?:하고(?!싶)|하구|한다음|한뒤|해(?!야|주는|두는|놓는)))[^.!?]*(?:방법|는법|요령|추천|사람|책)(?:좀|을|를|하나|도|이|들)*(?:알려|말해|추천|찾아|가르쳐|설명|소개|골라|해줘|해주)");
+    const std::string first = s.substr(0, 400); if (std::regex_search(first, later) || std::regex_search(first, about)) return Route::None;
     if (!has("정리") || has("모드") || has("묶음") || has("문서로") || has("되돌")) return Route::None;
     for (const char* w : {"폴더", "다운로드", "바탕화면", "사진", "그림", "음악", "동영상", "비디오", "원드라이브", "onedrive", "desktop", "download", "종류별", "달별", "월별", "확장자별", "종류대로"})
         if (has(w)) return Route::Make;

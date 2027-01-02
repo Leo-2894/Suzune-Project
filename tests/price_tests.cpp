@@ -56,6 +56,7 @@ static void words() {  // 최저가를 묻는 말만 알아듣고, 모르면 전
         if (const auto a = best::asks(s)) { std::printf("괜히 알아들음: %s -> %s\n", s, a->item.c_str()); ++wrong; }
     CHECK(wrong == 0);
     for (const char* s : {"최저가 찾는 방법 알려 줘", "최저가 잘 아는 사람 알려 줘"}) CHECK(!best::asks(s));  // 물건이 아니라 다른 것을 물었다(#175 R1-1)
+    for (const char* s : {"개념원리 최저가 찾아 줘", "눈사람 최저가 찾아 줘", "최저가 눈사람 찾아 줘", "살아가는 이유 최저가 알려 줘", "부자 되는 방법 최저가 알려 줘"}) CHECK(best::asks(s));  // 물건 이름의 끝말이다(#175 R2-1)
     auto a = best::asks("가나 K55 중고로 최저가 찾아 줘"); CHECK(a && a->used && !a->abroad && a->item == "가나 K55");
     a = best::asks("가나 K55 해외까지 최저가 찾아 줘"); CHECK(a && a->abroad && !a->used && a->item == "가나 K55");
     a = best::asks("가나 K55 중고 말고 새것으로 최저가 찾아 줘"); CHECK(a && !a->used && a->item == "가나 K55");

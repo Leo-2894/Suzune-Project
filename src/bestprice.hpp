@@ -194,7 +194,7 @@ inline std::optional<Ask> asksRaw(const std::string& input) {
     static const std::regex service("(?:주유소|항공권|항공편|항공|비행기|비행기표|호텔|숙소|펜션|모텔|리조트|렌터카|렌트카|요금제|보험|대출|환전|식당|맛집|미용실|병원|의원|치과|학원|월세|전세|택시|수수료|주차장|주차|여행|입장권|티켓|배달비|택배비|이사|알바|카페|술집|헬스장|필라테스|세차|수리비|마트|편의점|점심|저녁|아침|회식|배달|학식|노래방|pc방|피시방|스키장|통신사|등록금|주식|코인|수업|강의|예식장|사우나|찜질방)(?:가|이|은|는)?$");  // 끝의 낱말로만 본다. "여행용 캐리어"는 상품이다
     std::smatch m;
     if (!std::regex_match(s, m, front) && !std::regex_match(s, m, find) && !std::regex_match(s, m, where) && !std::regex_match(s, m, what)) return std::nullopt;
-    static const std::regex other("(?:방법|(?:는|은) ?법|요령|원리|이유|사람|뜻)$"); if (std::regex_search(m[1].str(), other)) return std::nullopt;  // "최저가 찾는 방법 알려 줘"는 물건이 아니라 방법을 물은 말이다(#175 R1-1)
+    static const std::regex other("^최저가(?:로|를|을)? (?:잘 )?(?:찾는|보는|아는|쓰는|검색하는|확인하는|비교하는|알아보는|알아내는|구하는) ?(?:방법|법|요령|원리|이유|사람|뜻)(?:을|를|좀)? "); if (std::regex_search(s, other)) return std::nullopt;  // "최저가 찾는 방법 알려 줘"는 방법을 물은 말이다. "눈사람 최저가 찾아 줘"는 물건이다(#175 R1-1, R2-1)
     Ask a; std::string item = m[1].str(); const bool noUsed = std::regex_search(item, notUsed), noAbroad = std::regex_search(item, notAbroad);
     item = std::regex_replace(item, notWord, " ");
     a.used = !noUsed && std::regex_search(item, usedWord); a.abroad = !noAbroad && std::regex_search(item, abroadWord);
