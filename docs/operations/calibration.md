@@ -95,6 +95,7 @@
 
 ## 백업과 되돌리기
 
+- 특징 칸(`traits`, [Issue #184](characters.md#특징-칸-issue-184))과 `nature`는 모델이 무엇을 쓰든 지금 파일의 것을 그대로 옮긴다.
 - 저장하기 전 지금 파일을 같은 폴더의 `persona.backup.txt`로 복사한다(직전 버전 하나만 둔다).
 - 창의 **되돌리기**는 `persona.backup.txt`를 `persona.txt` 자리로 옮긴다. 백업은 하나뿐이라 한 번만 된다. 회차 중에는 되돌리지 않는다.
 

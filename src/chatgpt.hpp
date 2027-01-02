@@ -865,7 +865,10 @@ public:
     std::function<void(const std::string& body)> onResponse;  // 개발용 측정(Issue #115): 응답 원문에서 검색어를 본다. 제품은 비워 둔다
     // 기초 인격 생성(Issue #79): 공급자 내장 웹 검색 도구를 붙인 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
     ChatResult research(const std::string& instructions, const std::string& userText) {
-        return call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],");
+        std::string raw;  // 특징의 출처를 견주려고 검색이 돌려준 주소도 받는다(Issue #184)
+        ChatResult r = call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],\"include\":[\"web_search_call.action.sources\"],", &raw);
+        if (r.ok) r.sources = foundSources(raw);
+        return r;
     }
     // 보정 대화(Issue #81)의 상황 만들기·다시 쓰기: 도구 없는 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
     ChatResult complete(const std::string& instructions, const std::string& userText) {

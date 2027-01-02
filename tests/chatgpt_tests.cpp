@@ -609,7 +609,7 @@ int main() {
         for (size_t i = 0; i < bodies.size(); ++i) {
             json::Value b; CHECK(json::parse(bodies[i], b));
             CHECK(!b.get("store")->b && b.get("input") && b.get("input")->items.size() == 1);
-            if (i < 2 || i == 3) { CHECK(b.get("tools") && b.get("tools")->items.size() == 1 && b.get("tools")->items[0].str("type") == "web_search"); CHECK(b.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품"); }
+            if (i < 2 || i == 3) { CHECK(b.get("tools") && b.get("tools")->items.size() == 1 && b.get("tools")->items[0].str("type") == "web_search"); CHECK(b.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품"); CHECK(has(bodies[i], "web_search_call.action.sources")); }  // Issue #184: 검색이 돌려준 주소를 함께 받는다
             else CHECK(!b.get("tools") && has(b.get("input")->items[0].str("content"), "캐릭터 이름: 하늘빛\n작품: 가상의 작품"));
             CHECK(!has(bodies[i], "developer") && !has(bodies[i], jsonEscape(kBoundaryInstruction)));
             for (size_t pos = 0; pos < forbidden.size();) { size_t e = forbidden.find('\n', pos); const std::string line = forbidden.substr(pos, e - pos); pos = e + 1; CHECK(!has(bodies[i], jsonEscape(line).c_str())); }
