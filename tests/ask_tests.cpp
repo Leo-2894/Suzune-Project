@@ -397,24 +397,23 @@ static void closeNamed() {
     for (const bool many : {false, true}) for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Guess>(); e->n = many ? 2 : 1; e->unsure = !many; b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, false, dot).status == pc::Status::Pending && !e->runs, many ? "창이 여럿" : "원래 이름으로만 찾은 창"); }
 }
 
-// 말한 창을 다시 부르는 말에 "만, 까지, 마저"가 붙어도 그 창이다. 다른 창, 탭, 물리친 말, 지난 이야기는 그대로 묻는다(#175 바퀴 3 라운드 4)
+// 말한 창을 다시 부르는 말에 "만, 까지, 마저"가 붙으면 묻는다. 그 앱을 남기거나 이미 없앴다는 말이면 "그 창"은 다른 창일 수 있다(#175 바퀴 3 라운드 5)
 static void closeParticles() {
-    const auto ran = [](const std::string& w, const std::string& in, bool dot) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose("window.close", w, in, false, false, dot); return e->runs == 1 && t.status == pc::Status::Succeeded; };
-    for (const bool dot : {false, true}) for (const std::string w : {"메모장", "메모장 > Notepad"}) {
-        for (const std::string j : {"만", "까지", "마저"}) {
-            for (const std::string again : {"그 창", "그거", "그 앱", "창", "그것"}) for (const std::string why : {"은 이제 안 쓰니까 ", "은 다 적었으니까 ", " "}) { const std::string in = "메모장" + why + again + j + " 닫아 줘"; CHECK(ran(w, in, dot), in + (dot ? " [.] " : " ") + w); }
-            for (const std::string in : {"메모장은 다 적었으니까 계산기" + j + " 닫아 줘", "메모장 탭" + j + " 닫아 줘", "메모장 그 페이지" + j + " 닫아 줘", "메모장은 놔두고 그 창" + j + " 닫아 줘", "메모장 말고 그 창" + j + " 닫아 줘", "메모장 옆에 있는 그 창" + j + " 닫아 줘", "메모장은 안 쓰니까 그 창" + j + " 닫지 마", "메모장은 안 쓰니까 그 창" + j + " 닫았어", "언니가 메모장 그 창" + j + " 닫아 놨어", "비밀번호를 물어보네 메모장 그 창" + j + " 빼고 닫아 줘", "안 쓰니까 그 창" + j + " 닫아 줘", "메모장은 껐으니까 그 창" + j + " 닫아 줘", "메모장은 닫았으니까 그 창" + j + " 닫아 줘", "메모장은 아까 치웠으니까 그 창" + j + " 닫아 줘", "메모장은 내렸으니까 그거" + j + " 꺼 줘", "메모장은 다 적었으니까 브라우저" + j + " 닫아 줘", "메모장은 다 적었으니까 큰 거" + j + " 닫아 줘"}) CHECK(!ran(w, in, dot), in + (dot ? " [.] " : " ") + w);
-        }
-    }
+    const auto ran = [](const std::string& w, const std::string& in, bool dot) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose("window.close", w, in, false, false, dot); CHECK(e->runs || t.status == pc::Status::Pending, in); return e->runs != 0; };
+    for (const bool dot : {false, true}) for (const std::string w : {"메모장", "메모장 > Notepad"}) for (const std::string j : {"만", "까지", "마저"}) for (const std::string again : {"그 창", "그거", "그 앱", "창", "그것"})
+        for (const std::string why : {" ", "은 이제 안 쓰니까 ", "은 다 적었으니까 ",  // 말한 창일 수도 있지만 한 번 묻는다
+                                      "은 지금 쓰고 있으니까 ", "은 아직 필요하니까 ", "은 중요하니까 ", "은 이따 볼 거니까 ", "은 켜 둬야 하니까 ", "은 놔두고 ", " 말고 ",  // 남기려는 말
+                                      "은 껐으니까 ", "은 아까 치웠으니까 ", "은 내렸으니까 ", "은 없앴으니까 ", "은 정리했으니까 ", "은 벌써 종료했으니까 "}) { const std::string in = "메모장" + why + again + j + " 닫아 줘"; CHECK(!ran(w, in, dot), in + (dot ? " [.] " : " ") + w); }  // 이미 없앤 말
 }
 // 창 크기와 나란히 놓기는 모델이 "말한 이름 > 원래 이름"으로 적어도 이름만 적은 것과 같다. 덧붙인 이름이 같은 앱인지 모르거나 다른 앱이면 묻는다(#175 바퀴 3 라운드 4)
 static void realNames() {
     struct Menu : Any {  // 시작 메뉴: 이름 표에 없는 앱 둘
         pc::Found find(pc::Action a, const std::string& w) override {
-            if (a != pc::Action::Launch) return Any::find(a, w);
+            if (a != pc::Action::Launch) { const std::string q = pc::squash(w); return q.find("넷플릭스") != std::string::npos && q.find("netflix") == std::string::npos ? pc::Found{pc::Failure::NoTarget, "창 없음", {}} : Any::find(a, w); }  // 앱으로 설치한 사이트의 창은 원래 이름으로만 찾아진다
             const std::string n = pc::squash(w); pc::Found f{pc::Failure::None, "", {}};
             if (n == "하루노트" || n == "harunote") f.items.push_back({"하루 노트", "haru.exe", "", 0, 0});
             else if (n == "모래시계" || n == "sandglass") f.items.push_back({"모래시계", "sand.exe", "", 0, 0});
+            else if (n == "넷플릭스" || n == "netflix") f.items.push_back({"Netflix", "netflix.exe", "", 0, 0});
             else return {pc::Failure::NoTarget, "없음", {}};
             return f;
         }
@@ -435,6 +434,8 @@ static void realNames() {
         CHECK(ran("window.pair", "메모장 > Notepad > 메모장 > Notepad", "메모장 두 개 나란히 놔 줘", dot) == ran("window.pair", "메모장 > 메모장", "메모장 두 개 나란히 놔 줘", dot), "같은 앱 둘");
         for (const char* w : {"메모장 > Calculator > 계산기 > Notepad", "메모장 > Notepad > 그림판 > Paint", "메모장 > Paint > 계산기 > Calculator", "메모장 > Notepad", "계산기 > Calculator"}) CHECK(!ran("window.pair", w, "메모장이랑 계산기 나란히 놔 줘", dot), std::string(w) + (dot ? " [.]" : ""));
         for (const char* in : {"메모장이랑 계산기 나란히 놓지 마", "언니가 메모장이랑 계산기 나란히 놔 놨어", "메모장이랑 계산기 나란히 놔 줘 아니다 됐어"}) CHECK(!ran("window.pair", "메모장 > Notepad > 계산기 > Calculator", in, dot), in);
+        // 앱으로 설치한 사이트: 원래 이름을 빼면 창을 못 찾으므로 그대로 두고, 물은 뒤 한다
+        for (const Row& x : std::vector<Row>{{"window.min", "넷플릭스 > Netflix", "넷플릭스 최소화해 줘"}, {"window.max", "넷플릭스 > Netflix", "넷플릭스 꽉 채워 줘"}, {"window.restore", "넷플릭스 > Netflix", "넷플릭스 원래 크기로 돌려 줘"}, {"window.pair", "넷플릭스 > Netflix > 메모장 > Notepad", "넷플릭스랑 메모장 나란히 놔 줘"}, {"window.pair", "메모장 > Notepad > 넷플릭스 > Netflix", "메모장이랑 넷플릭스 반반 놔 줘"}}) { pc::TaskBook b; auto e = std::make_shared<Menu>(); b.use(e); const pc::Task t = b.propose(x.act, x.words, x.in, false, false, dot); CHECK(t.status == pc::Status::Pending && e->runs == 0, std::string(x.in) + " " + t.why); CHECK(b.approve(t.id, 0).status == pc::Status::Succeeded && e->runs == 1, x.in); }
         // 되돌리기 어려운 일은 전과 같다: 덧붙인 이름 때문에 새로 바로 하지 않는다
         for (const Row& x : std::vector<Row>{{"file.move", "영수증.pdf > 문서 > Documents", "영수증.pdf 문서로 옮겨 줘"}, {"file.rename", "영수증.pdf > 계산기 > Calculator", "영수증.pdf 이름을 계산기로 바꿔 줘"}, {"app.quit", "메모장 > Calculator", "계산기 완전히 꺼 줘"}}) CHECK(!ran(x.act, x.words, x.in, dot), x.in);
     }

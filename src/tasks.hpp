@@ -869,10 +869,8 @@ inline std::string closing(Action a, const std::string& words, const std::string
         }
         if (gone && v == parts.size()) return ask;
         if (v < parts.size() && pastTalk(input) && (storyWord(parts[v]) || !starts(parts[v], {"닫아", "닫어", "꺼", "종료해"}))) return ask;  // "아까 메모장 닫은 걸 후회했어"
-        const bool off = std::any_of(mid.begin(), mid.end(), [&](const std::string& x) { return starts(x, {"껐", "치웠", "내렸", "숨겼"}); });
         const auto own = [&](size_t n) {  // 그 창을 다시 부르는 말: "창", "그거", "켜져 있는 거"
-            static const std::regex self("^(?:이|그|저|(?:이|그|저|그놈의 ?)?(?:창|앱|프로그램|윈도우|브라우저|화면|거|것|건|걸|거도|녀석|놈)|이거|그거|저거)(?:을|를|은|는|도|이|가|부터)?$"), only("^(?:이|그|저)?(?:창|앱|거|것)(?:만|까지|마저)$"), up("^(?:켜져|켜진|켜둔|켜놓은|열려|열린|열어둔|열어놓은|떠|뜬|띄워|띄운|띄워둔|띄워놓은|실행|돌아가는)$");
-            if (!off && std::regex_match(mid[n].substr(0, 60), only)) return true;  // "그 창만, 그거까지". "메모장은 껐으니까 그 창만"의 창은 다른 창이다
+            static const std::regex self("^(?:이|그|저|(?:이|그|저|그놈의 ?)?(?:창|앱|프로그램|윈도우|브라우저|화면|거|것|건|걸|거도|녀석|놈)|이거|그거|저거)(?:을|를|은|는|도|이|가|부터)?$"), up("^(?:켜져|켜진|켜둔|켜놓은|열려|열린|열어둔|열어놓은|떠|뜬|띄워|띄운|띄워둔|띄워놓은|실행|돌아가는)$");
             return std::regex_match(mid[n].substr(0, 60), self) || std::regex_match(mid[n].substr(0, 60), up) || (n > 0 && oneOf(mid[n], {"있는", "둔", "놓은", "중인"}) && std::regex_match(mid[n - 1].substr(0, 60), up));
         };
         if (!whole) continue;
@@ -3043,11 +3041,12 @@ inline bool opensSite(Action a, const Found& f) { return a == Action::OpenUrl ||
 
 // 설치된 앱이나 목록 사이트의 이름인가. "메모장 켜 줘 ○○ 안 켜도 돼"의 ○○가 다른 앱인지 볼 때만 부른다. 이름 표로 찾았거나("크롬"의 Google Chrome) 이름이 꼭 같을 때만 맞고, 일부만 같은 앱("취소"의 "설치 취소")과 부탁한 앱을 달리 부른 말("디스코드 켜 줘 디코 안 켜도 돼")은 아니다
 // shortcut: find 한 번에 시작 메뉴를 한 번 읽어서(0.3초쯤) 제안 하나에 세 번까지만 찾고, 넘으면 모르는 말로 보고 묻는다. 메뉴를 한 번만 읽게 되면 없앤다
-// 두 이름이 이 PC의 같은 앱인가. 이름 표의 한 줄에 있거나, 시작 메뉴에서 둘 다 그 앱 하나로 찾아질 때만 그렇다. real 은 그 앱의 이름과 꼭 같아야 한다
+// 두 이름이 이 PC의 같은 앱인가. 앱 이름 표의 한 줄에 있거나, 시작 메뉴에서 둘 다 그 앱 하나로 찾아질 때만 그렇다. real 은 그 앱의 이름과 꼭 같아야 한다
+// 사이트의 이름은 아니다: 앱으로 설치한 사이트의 창은 원래 이름으로만 찾아지기도 한다("넷플릭스 > Netflix")
 inline bool sameApp(Executor& exec, const std::string& said, const std::string& real) {
     const std::string a = squash(said), b = squash(real);
-    if (const std::vector<std::string> row = rowOfName(a); std::find(row.begin(), row.end(), b) != row.end()) return true;
-    if (!exec.supports(Action::Launch)) return false;
+    for (const Name& r : kNames()) if (const auto in = [&](const std::string& n) { return std::find(r.words.begin(), r.words.end(), n) != r.words.end(); }; in(a) && in(b)) return true;
+    if (siteOfName(a) || !exec.supports(Action::Launch)) return false;
     const Found x = exec.find(Action::Launch, said), y = exec.find(Action::Launch, real);
     return x.fail == Failure::None && y.fail == Failure::None && x.items.size() == 1 && y.items.size() == 1 && !x.items[0].unsure && !y.items[0].unsure && !y.items[0].partly && x.items[0].path == y.items[0].path && x.items[0].label == y.items[0].label;
 }
