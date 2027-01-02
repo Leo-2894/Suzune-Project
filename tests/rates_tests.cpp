@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <cstdio>
 #include "../src/commands.hpp"
+#include "../src/proactive.hpp"
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 static bool has(const std::string& s, const std::string& k) { return s.find(k) != std::string::npos; }
@@ -55,5 +56,20 @@ int main() {
     }
     { const Ran x = run(q, false, true); CHECK(x.r.text == "찾은 답" && x.web->asked.size() == 1); }
     { const Ran x = run("/" + std::string("/") + q.substr(0)); CHECK(x.m.chats == 1 && x.web->asked.empty()); }  // 첫 글자가 / 인 말은 그대로 보낸다
+    // 때를 정해 알려 달라는 말, 값이 아닌 것을 물은 말, 창이나 복사한 글을 읽으라는 말은 먼저 찾지 않고 모델이 정한다(R1-1). 지금 값을 물은 말은 그대로 먼저 찾는다
+    for (const char* in : {"내일 아침 아홉 시에 환율 보라고 알려 줘", "내일 오전 열 시에 금 시세 보라고 알려 줘", "세 시에 엔화 환율 체크해야 한다고 알려 줘", "이따 다섯 시에 금 시세 볼 거니까 알려 줘", "내일 아침 아홉 시에 100달러 얼마인지 볼 거니까 알려 줘", "매일 아침 9시에 환율 알려 줘", "두 시간 있다가 환율 알려 줘", "환율 떨어지면 알려 줘", "내일 점심때 100달러 환전하라고 알려 줘",
+                           "환율 우대 잘해 주는 은행 알려 줘", "환율 계산하는 방법 알려 줘", "오늘 환율 관련 기사 알려 줘", "금 시세 확인하는 앱 알려 줘", "비트코인 시세 차트 읽는 법 알려 줘", "달러 환율 좋은 카드 알려 줘", "환율 고시는 몇 시에 나오는지 알려 줘",
+                           "이 창에 있는 환율 읽어서 알려 줘", "복사한 글에서 환율 부분만 알려 줘", "환율 보라고 맞춘 알림 열 시로 바꿔 줘"})
+        CHECK(rates::asks(in).empty());
+    for (const char* in : {"지금 환율 알려 줘", "오늘 금 시세 얼마야?", "내일 출국하는데 지금 환율 알려 줘", "아홉 시 비행기인데 달러 환율 얼마야?", "오늘 아침 환율 알려 줘", "환율 좀 알려 줄래?", "유로 환율 지금 어떻게 돼?", "월급 250만 원이면 오늘 환율로 몇 달러인지 계산해 줘", "순금 세 돈 시세로 계산해 줘", "비트코인 시세 어때?"})
+        CHECK(!rates::asks(in).empty());
+    struct Remind : Model {  // 모델이 알림을 골랐으면 알림이 맞춰진다
+        ChatResult reply(const std::string&) override { ++chats; ChatResult r{true, "그때 알려 줄게."}; r.taskName = "remind.add"; r.taskWords = "d+1 am 9:00 > 환율 보기"; return r; }
+        ChatResult decide(const std::string&, const std::string&) override { ++plans; return {true, "remind.add|d+1 am 9:00 > 환율 보기"}; }
+    };
+    for (const int how : {0, 1, 2}) {  // 타자, 점, 음성
+        CommandContext c; c.dub.on = false; auto w = std::make_shared<Web>(); c.tasks.use(std::make_shared<alarms::Executor>(w, c.reminders, [] { return 1797319800LL; }, nullptr)); c.clock = [] { return proactive::Clock{1797319800, 59400}; }; Remind m; VoiceNote v; v.on = how == 2;
+        handleInput(m, c, std::string(how == 1 ? "." : "") + "내일 아침 아홉 시에 환율 보라고 알려 줘", v); CHECK(c.reminders.list().size() == 1 && w->asked.empty() && m.in.empty());
+    }
     std::printf(failures ? "%d failures\n" : "all tests passed\n", failures); return failures ? 1 : 0;
 }

@@ -29,6 +29,46 @@ inline std::string goods(const std::string& text, const std::string& flat) {  //
     if (std::regex_search(text, litre) && std::regex_search(text, m, oil)) return "오늘 전국 " + (m[1].str() == "기름" ? std::string("휘발유") : m[1].str()) + " 평균 가격";
     return {};
 }
+// 때를 정해 나중에 알려 달라는 말("내일 아홉 시에 환율 보라고 알려 줘")과, 창이나 복사한 글을 읽으라는 말인가(#175 바퀴 3, R1-1). 이런 말은 모델이 정한다
+inline bool elsewhere(const std::vector<std::string>& w) {
+    static const std::regex read("^(?:창|탭|글|페이지|클립보드|본문)(?:에|의|을|은|이|만|에서|에는|에서는)?$|^복사"), tell("^(?:알려|말해|깨워|불러|일러|얘기해|확인해|찾아|보내)"), little("^(?:좀|꼭|다시|한번|또|나한테|저한테|나에게|제게)$"), quoted("(?:라고|다고|자고|냐고)$"), much("(?:얼마|몇)[^ ]*$"),
+        ends("[?.!,~]$|[^ ](?:데|니까|거든|지만|려고|아서|어서|해서|라서|느라)$"), present("(?:^| )(?:지금|현재)"),
+        when("(?:^| )(?:[0-9]{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두) ?시(?: |반|정각|쯤|에|까지|마다|부터|되|$)|(?:분|시간|일|주일)(?: )?(?:뒤|후|있다|이따)|(?:^| )(?:내일|모레|글피|이따|나중에|매일|매주|매달|매월|날마다|주말|평일|다음 ?주|다음 ?달|다음에|(?:월|화|수|목|금|토|일)요일|[0-9]{1,2}일(?:에|날))|(?:아침|점심|저녁|밤|새벽|오전|오후|낮|정오|자정)(?:에|때|마다)|점심시간|(?:기|하고|끝나고|출근|퇴근|때) ?(?:전에|나서|길에)|때 (?:알려|말해)|때마다");
+    if (std::any_of(w.begin(), w.end(), [&](const std::string& x) { return std::regex_search(x.substr(0, 60), read); })) return true;
+    for (size_t i = w.size(); i-- > 0;) if (std::regex_search(w[i].substr(0, 60), tell)) {
+        size_t k = i; while (k && std::regex_search(w[k - 1].substr(0, 60), little)) --k;
+        if (k && std::regex_search(w[k - 1].substr(0, 60), quoted) && !std::regex_search(w[k - 1].substr(0, 60), much)) return true;  // "보라고 알려 줘"
+        std::string clause; if (k && std::regex_search(w[k - 1].substr(0, 60), std::regex("니까$"))) clause = " " + w[--k];  // "볼 거니까 알려 줘"
+        while (k && !std::regex_search(w[k - 1].substr(w[k - 1].size() > 60 ? w[k - 1].size() - 60 : 0), ends)) clause = " " + w[--k] + clause;  // 까닭("내일 출국인데")은 알려 달라는 때가 아니다
+        return std::regex_search(clause + " " + w[i], when) && !std::regex_search(clause, present);
+    }
+    return false;
+}
+// 물은 것이 그 값인가: 환율, 시세, 값 뒤에 아는 물음 말만 온다. "환율 우대해 주는 은행", "시세 보는 법"처럼 모르는 낱말이 이어지면 다른 것을 물은 말이다
+inline bool valueAsked(const std::vector<std::string>& w) {
+    static const std::regex key("환율|시세|기준율|레이트|가격|금값|가치"), tail("^(?:은|는|이|가|을|를|도|랑|이랑|하고|좀|요|이요)?(?:얼마[^ ]*|얼만[^ ]*|몇이[^ ]*|몇 ?원[^ ]*|어때[^ ]*|알려줘[^ ]*|알려주세요)?$"), mark("[?.!,~]+$"), by("^(?:로|으로|로는|으로는|면|이면|라면|에|에서)$"),
+        skip("^(?:지금|오늘|현재|요즘|요새|이번주|실시간|최신|좀|한번|대략|대충|그냥|다시|또|빨리|혹시|정도|기준|확인|체크|해|해줘|줘|많이|더|나|내게|나한테|우리|한국|미국|일본|중국|유럽)(?:은|는|의|으로|이|자)?$|^(?:올랐|내렸|떨어졌|변했)[^ ]*$|^(?:[^ ]{0,18})(?:달러|엔|엔화|유로|위안|위안화|원|원화|바트|파운드|프랑|페소)(?:로|으로|랑|이랑|하고|은|는|이|가|을|를|도|만)?$"),
+        asks("^(?:얼마[^ ]*|얼만[^ ]*|몇|몇이[^ ]*|몇원[^ ]*|어때[^ ]*|어떤지|어떤가[^ ]*|어떠[^ ]*|어떻게|어떻게(?:되|돼|된)[^ ]*|어케|궁금[^ ]*|높아[^ ]*|낮아[^ ]*|높은지|낮은지|비싼지|싼지|높은|낮은|비싼|싼|알고|비싸[^ ]*|(?:알려|말해|봐|찾아|찾아봐|보여|확인해|체크해|계산해|가르쳐)(?:줘|줘요|줘라|주라|주세요|줄래|줄래요|줄수|주실래요|주십시오|볼래|봐|봐줘|다오)?)$"),
+        bad("^(?:시|시간|시에|분|개|명|번|퍼센트|프로|주는|준|줬|주던|정해|계산|보는)[^ ]*$"), fine("^(?:되|돼|된|줘|주라|주세요|줄|주실|주십|봐|볼|원|이|달라|편|싶|달러|엔|유로|위안|바트|파운드|프랑)[^ ]*$");
+    bool any = false;
+    for (size_t i = 0; i < w.size(); ++i) {
+        std::smatch m; const std::string word = w[i].substr(0, 90); if (!std::regex_search(word, m, key)) continue;
+        any = true; const std::string rest = std::regex_replace(m.suffix().str(), mark, ""); if (std::regex_match(rest, by)) {  // "오늘 환율로 몇 달러야", "얼마 나와 요즘 가격으로"
+            for (size_t k = 0; k < w.size(); ++k) if (std::regex_search(w[k].substr(0, 60), std::regex("^(?:얼마|얼만|몇|계산해)")) && !(k + 1 < w.size() && std::regex_match(w[k + 1].substr(0, 60), bad))) return true;
+            continue;
+        }
+        if (!std::regex_match(rest, tail)) continue;
+        if (std::regex_search(word, mark) || rest.find("얼") != std::string::npos || rest.find("어때") != std::string::npos || rest.find("알려") != std::string::npos) return true;
+        for (size_t k = i + 1;; ++k) {
+            if (k >= w.size()) return true;  // "환율 좀"
+            const std::string x = std::regex_replace(w[k].substr(0, 90), mark, ""), next = k + 1 < w.size() ? w[k + 1].substr(0, 60) : std::string();
+            if (std::regex_match(x, asks)) { if (next.empty() || x != std::regex_replace(w[k], mark, "") || std::regex_search(w[k], mark) || (x == "어떻게" || x == "몇" || x == "높은" || x == "낮은" || x == "비싼" || x == "싼" || x == "알고" || x == "알려" || x == "말해" || x == "봐" || x == "찾아" || x == "보여" || x == "확인해" || x == "가르쳐" ? std::regex_match(next, fine) : !std::regex_match(next, bad))) return true; break; }
+            if (!std::regex_match(x, skip) && !std::regex_search(x, key)) break;
+            if (std::regex_search(w[k], mark)) return true;
+        }
+    }
+    return !any;
+}
 // 지금 값을 묻는 말이면 웹에서 찾을 말("미국 달러 원 환율")을, 아니면 빈 글을 돌려준다. 찾을 말은 아래 표의 이름만으로 짓는다. 사용자가 적은 금액과 사정은 나가지 않는다
 // 값을 말해 준 셈("1달러에 1400원이면"), 바뀌지 않는 셈, 지난 이야기, 앱이나 화면을 시킨 말은 아니다. 모르는 꼴은 전처럼 모델이 정한다
 // shortcut: 아는 돈만 본다. 주식처럼 이름이 끝없는 것은 모델이 찾을지 정한다. 자주 틀리면 표에 더한다
@@ -42,7 +82,9 @@ inline std::string asks(const std::string& input) {
         given("\x01(?:[^.!?]{0,24})" + digits + "(?:원|krw)(?:이라|이래|이면|이었|였|적용|일때|인데|에|잡|치|쳐|기준|부르|부른|받|씩|으로치|으로잡|으로계산|으로하|으로해|되|친|래)|\x01당(?:[^.!?]{0,8})[0-9]|\x01(?:을|를|이|가|은|는)?" + digits + "에(?:준|판|파|사|산|바꿔)"), cross("\x01(?:=|은|는|에|이|가)+" + digits + "\x01(?:라|이라|이면|면|로치|로잡|일때|인데)"),
         ask("얼마|얼만|몇|환산|바꾸면|바꿔|환전하면|어때|어떻게|어케|어느정도|알려|궁금|가르쳐|계산"), number("(?:[0-9]|(?:십|백|천|만|억)(?:일|이|삼|사|오|육|칠|팔|구)?)$"), one("(?:한|두|일)$"), road("(?:경|자|이|사|여|공|소|주)$"), ends("^(?:$|[?.,!~=]|은|는|이|을|를|으로|로|면|에|얼마|얼만|몇원|몇달러|원|환율|시세|짜리|정도|어치|하고|우리|한국|한화|대략|대충|지금|오늘|현재|환전|바꾸|좀)"), after("^(?:[0-9]|백|천|(?:일|이|삼|사|오|육|칠|팔|구)(?:십|백|천|만))"), rate("환율|시세|기준율|레이트"), buy("살수|받을수|사려면|바꾸면|환전"), bare("(?:환율|시세|가치|값)(?:좀|요|은|는)?$|(?:원|원화|한화|한국돈|우리돈|우리나라돈|krw)(?:으로|로)(?:는|좀|요|해줘|해주세요|해줄래|부탁해|부탁해요)*[.~!]*$|krw$|(?:to|→|=)(?:원|krw|한화|원화)"), within("[0-9](?:배럴|개(?!월)|장|병|잔|권|박|켤레|벌)|(?:두|세|네|다섯|여섯|열)(?:배럴|개(?!월)|장|병|잔|권|박|켤레|벌)|나누|나눠|팁|할인|세일|퍼센트|프로|%|더하|빼|합치|합하|합해|곱하|배로|거스름|남아|남지|남은|남을|명이|명이서|씩"), now("오늘|지금|현재|요즘|요새|시세|환율"),
         moved("올랐|내렸|떨어졌|변동|추이|그래프"), won("원화|한국돈|우리돈|우리나라돈|한화|krw|몇원|원으로|(?:[0-9]|백|천|만|억)원"), buck("([0-9]|백|천|만|십)불");
-    if (has(other) || has(then) || pc::pastTalk(input)) return {};
+    const std::vector<std::string> said = pc::wordsOf(text);
+    if (has(other) || has(then) || pc::pastTalk(input) || elsewhere(said)) return {};
+    const bool value = valueAsked(said);
     const bool asked = has(ask) || has(bare) || input.find('?') != std::string::npos;
     static const std::vector<std::pair<std::regex, const char*>> money = [] {
         std::vector<std::pair<std::regex, const char*>> v;
@@ -70,8 +112,8 @@ inline std::string asks(const std::string& input) {
     }
     if (std::regex_search(left, buck)) { amount = true; if (std::none_of(names.begin(), names.end(), [](const std::string& n) { return pc::endsWith(n, "달러"); })) names.push_back("미국 달러"); left = std::regex_replace(left, buck, "$1\x01"); }  // "30불"
     if (!amount && has(moved)) return {};  // 얼마나 바뀌었는지는 지금 값만으로 답할 수 없다
-    if (names.empty() && s.find("환율") != std::string::npos) return std::regex_search(s, std::regex("얼마|얼만|오늘|지금|현재|알려|어때|궁금")) ? "미국 달러 일본 엔 유로 원 환율" : "";
-    if (names.empty() || std::regex_search(s, std::regex(kCoins))) return asked ? goods(text, s) : std::string();
+    if (names.empty() && s.find("환율") != std::string::npos) return value && std::regex_search(s, std::regex("얼마|얼만|오늘|지금|현재|알려|어때|궁금")) ? "미국 달러 일본 엔 유로 원 환율" : "";
+    if (names.empty() || std::regex_search(s, std::regex(kCoins))) return asked && value ? goods(text, s) : std::string();
     static const std::regex weight("킬로|kg|그램|온스|톤|무게|체중|근|볼링|덤벨|아령");
     if ((names.size() == 1 && names[0] == "영국 파운드" && has(weight)) || names.size() > 3 || std::regex_search(left, given) || (names.size() > 1 && std::regex_search(left, cross)) || std::regex_search(s, std::regex("환율[^0-9]{0,18}[0-9][0-9,.]*원|레이트[^0-9]{0,6}[0-9]"))) return {};
     // 물은 것이 그 돈의 값인가(#175 바퀴 3): 환율이나 시세, 다른 돈으로 바꾼 금액, 돈 바로 뒤의 "얼마". 한도, 방법, 추천처럼 다른 것을 물었으면 모델이 정한다
@@ -82,6 +124,7 @@ inline std::string asks(const std::string& input) {
     bool aside = false;  // "수수료가 얼마", "팁은 얼마": 돈이 아니라 다른 것의 금액을 물었다
     { const std::vector<std::string> w = pc::wordsOf(text); static const std::regex fee("수수료|관세|세금|부가세|팁|배송비|운송비|한도|이자|벌금|보험료|보증금|할인|거스름|무게|용량|나이|시간|기간"), mine("^(?:가격|값|금액|돈|총액|합계|원화|한화|그게|이게|그거|이거|그건|이건|그럼|환율|시세|[^ ]*(?:달러|유로|엔|위안|파운드|바트|프랑|동|페소|[0-9]불))");
       for (size_t i = 1; i < w.size(); ++i) if (std::regex_search(w[i].substr(0, 60), std::regex("^(?:얼마|얼만|몇)"))) for (size_t k = i; k-- > 0 && i - k <= 4;) { if (std::regex_search(w[k].substr(0, 60), mine) || std::regex_search(w[k].substr(0, 60), std::regex("[0-9]|불(?:은|이)$|원(?:은|이)$")) || std::any_of(money.begin(), money.end(), [&](const auto& m) { return std::regex_search(w[k], m.first); })) break; if (std::regex_search(w[k].substr(0, 60), fee)) { aside = true; break; } if (k + 1 == i && w[k].size() >= 6 && pc::endsOne(w[k], {"은", "는", "이", "가"}) && !std::regex_search(w[k].substr(0, 60), std::regex("^(?:지금|오늘|현재|요즘)"))) { aside = true; break; } } }
+    if (!value && !(amount && (std::regex_search(left, turned) || std::regex_search(left, beside)))) return {};
     const bool krw = has(won), worth = has(rate) || std::regex_search(left, turned) || std::regex_search(left, beside) || ((krw || amount || (known && has(now))) && has(much));
     if (!worth || aside || has(unit) || (has(method) && !has(much) && !has(rate)) || assumes(left) || (sums > 1 && std::regex_search(left, std::regex("\x01(?:은|는|이|가|에|=|당)+" + digits + "\x01"))) || (wonAmount(s) && amount && !std::regex_search(s, std::regex("아니")) && !std::regex_search(s, std::regex("비싸|비싼|싸|싼|저렴|중에|이득")))) return {};
     if (!krw && names.size() == 1 && !has(rate) && (has(within) || left.find("몇\x01") != std::string::npos)) return {};  // "80달러를 넷이 나누면 얼마"는 바뀌지 않는 셈이다
