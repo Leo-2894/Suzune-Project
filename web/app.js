@@ -113,7 +113,8 @@ function jobWatcher(ask, view, every = 700) {
 // 더빙의 소리 내기(Issue #158). 출력 하나를 열어 두고 조각마다 그 위에서 튼다. 조각마다 새로 열면 여는 시간이 들고, 쉬던 소리 장치가 깨는 동안 앞소리가 묻힐 수 있다.
 // open: 답을 기다리는 동안 미리 연다. 들리지 않는 아주 작은 신호(-80dB)만 흘려 장치를 깨워 둔다. hush: 틀던 것만 바로 멈추고 출력은 둔다. close: 틀던 것을 바로 멈추고 출력을 닫는다. 말하지 않을 때는 열려 있지 않다.
 // shortcut: 막 열었을 때의 첫 소리는 연 지 wakeMs 가 될 때까지 기다린다. 장치가 깨는 데 걸리는 시간은 재지 못해 어림한 값이다. 앞이 끊긴다는 말이 또 나오면 늘린다
-function voicePlayer(make, wakeMs = 250) {
+// lips: 입을 움직일 수 있으면 벌림(true)과 다뭄(false)을 받는 함수를 준다. 소리를 재지 못해도 소리는 그대로 난다(Issue #161)
+function voicePlayer(make, wakeMs = 250, lips = () => null) {
   let ctx = null, halt = null;
   const open = () => {
     if (ctx) return;
@@ -126,8 +127,8 @@ function voicePlayer(make, wakeMs = 250) {
   // 끝나거나 중단되면 resolve, 재생할 수 없으면 reject. started 는 소리가 나기 시작하는 때(performance.now 기준)를 받는다
   const play = async (bytes, started) => {
     open();
-    const c = ctx; let node = null, timer = 0, live = true, end;
-    const over = new Promise((resolve, reject) => { end = (failed) => { if (!live) return; live = false; halt = null; clearTimeout(timer); if (node) node.stop(); if (failed) reject(new Error("play")); else resolve(); }; });
+    const c = ctx; let node = null, timer = 0, live = true, end, shut = () => {};
+    const over = new Promise((resolve, reject) => { end = (failed) => { if (!live) return; live = false; halt = null; clearTimeout(timer); shut(); if (node) node.stop(); if (failed) reject(new Error("play")); else resolve(); }; });
     halt = () => end(false);
     timer = setTimeout(() => end(true), 3000);  // 출력을 열지 못하면 여기서 끝난다
     Promise.all([c.decodeAudioData(bytes), c.resume()]).then(([sound]) => {
@@ -136,10 +137,44 @@ function voicePlayer(make, wakeMs = 250) {
       node = c.createBufferSource(); node.buffer = sound; node.connect(c.destination); node.onended = () => end(false); node.start(at);
       clearTimeout(timer); timer = setTimeout(() => end(true), wait + sound.duration * 1000 + 3000);  // 장치가 사라지면 끝났다는 알림이 오지 않는다
       if (started) started(performance.now() + wait);
+      try { const say = lips(); if (say) shut = followMouth(mouthTimes(sound.getChannelData(0), sound.sampleRate), () => c.currentTime - at - (c.outputLatency || 0), say); } catch (_) { /* 입만 움직이지 않는다 */ }
     }).catch(() => end(true));
     return over;
   };
   return { open, hush, close, play };
+}
+// 소리의 크기로 입을 벌리고 다무는 때를 정한다: [초, 벌림]의 줄. 0.05초마다 크기를 재고, 이 소리의 큰 곳에 견주어 크면 벌리고 작으면 다문다. 마지막은 늘 다뭄이다.
+// 틀기 전에 풀어 둔 소리가 통째로 있으므로 미리 재 둔다. 트는 동안 화면 장마다 재지 않아도 된다
+function mouthTimes(data, rate) {
+  const step = Math.max(1, Math.round(rate * 0.05)), loud = [], out = [];
+  for (let i = 0; i < data.length; i += step) { let sum = 0; const n = Math.min(step, data.length - i); for (let k = i; k < i + n; k++) sum += data[k] * data[k]; loud.push(Math.sqrt(sum / n)); }
+  const top = [...loud].sort((a, b) => a - b)[Math.floor(loud.length * 0.9)] || 0, up = Math.max(0.01, top * 0.5), down = Math.max(0.007, top * 0.3);
+  let open = false, since = -2;
+  loud.forEach((v, i) => { if (i - since >= 2 && (open ? v < down : v > up)) { open = !open; since = i; out.push([i * step / rate, open]); } });  // 0.1초보다 잦게 바꾸지 않는다
+  if (open) out.push([data.length / rate, false]);
+  return out;
+}
+// 그 줄을 재생 시각(now, 초)에 맞춰 say 로 알린다. 돌려주는 함수를 부르면 바로 다물고 끝난다
+function followMouth(times, now, say) {
+  let i = 0, timer = 0;
+  const next = () => {
+    const t = now(); let open = null;
+    while (i < times.length && times[i][0] <= t + 0.005) open = times[i++][1];
+    if (open !== null) say(open);
+    if (i < times.length) timer = setTimeout(next, Math.max(5, (times[i][0] - t) * 1000));
+  };
+  next();
+  return () => { clearTimeout(timer); i = times.length; say(false); };
+}
+// 눈 깜빡임. 켜져 있는 동안 3~6초마다 show(true)와 0.15초 뒤 show(false)를 부른다. 앞의 간격들과 0.02초 넘게 다르게 고른다
+function blinker(show, random = Math.random, wait = setTimeout, drop = clearTimeout) {
+  let on = false, timer = 0, back = 0; const past = [];
+  const plan = () => {
+    let gap; do gap = 3000 + random() * 2900; while (past.some((g) => Math.abs(g - gap) < 20));
+    past.push(gap); if (past.length > 20) past.shift();
+    timer = wait(() => { plan(); show(true); back = wait(() => show(false), 150); }, gap);
+  };
+  return (want) => { if (want === on) return; on = want; if (on) plan(); else { drop(timer); drop(back); } };
 }
 // 출처 목록의 틀. 딥 서치의 답은 번호로 출처를 가리켜서 번호 목록이다
 function sourceList(doc, b) {
@@ -147,7 +182,7 @@ function sourceList(doc, b) {
   l.setAttribute("aria-label", "출처 주소 " + b.urls.length + "개");
   return l;
 }
-if (typeof module !== "undefined") module.exports = { voicePlayer, chatLines, lateLines, readLive, foldText, sourceBlock, sourceList, boardBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
+if (typeof module !== "undefined") module.exports = { voicePlayer, mouthTimes, blinker, chatLines, lateLines, readLive, foldText, sourceBlock, sourceList, boardBlock, proactiveLines, watchNote, powerText, choreButtons, choresOf, follower, jobWatcher };
 
 typeof document !== "undefined" && (() => {
   let token = new URLSearchParams(location.hash.slice(1)).get("token") || window.__suzuneToken || "";  // 자체 창(셸)은 주소 대신 스크립트로 토큰을 넣는다
@@ -309,7 +344,7 @@ typeof document !== "undefined" && (() => {
   // 답을 보인 뒤에 읽을 일본어(/api/dub)와 조각별 음성(/api/dub/audio)을 요청해 차례로 튼다. dubRun 이 바뀌면 늦게 온 결과를 버린다.
   const dubBar = $("dub"), dubText = $("dub-text"), dubStopButton = $("dub-stop");
   let dubRun = 0, dubbing = false;  // dubbing: 지금 답을 더빙으로 읽는가(서버가 알려 준다)
-  const player = voicePlayer(() => new AudioContext());
+  const player = voicePlayer(() => new AudioContext(), undefined, () => (parts.mouth ? setMouth : null));
   let awaiting = false;  // 답을 기다리며 출력을 열어 두었다. 그동안 다른 소리가 끝나거나 멈춰도 출력은 닫지 않는다
   const quiet = () => (awaiting ? player.hush() : player.close());
   const wake = () => { try { player.open(); } catch (_) { /* 틀 때 실패를 보인다 */ } };
@@ -387,6 +422,7 @@ typeof document !== "undefined" && (() => {
     else if (m === "mic:start") toggleMic();  // 음성 입력 전역 단축키(기본 Ctrl+Alt+J). 듣는 중이면 멈춘다
     else if (m.startsWith("listen:call:")) called(m.slice(12));  // 호출 대기가 이름을 들었다(창은 이미 앞으로 나왔다)
     else if (m === "listen:changed") refreshListen();  // 호출 대기 단축키(기본 Ctrl+Alt+L)
+    else if (m === "view:min" || m === "view:back") { away = m === "view:min"; drawFx(); }  // 창을 최소화하거나 되돌렸다
     else if (m === "talk:poll") pollTalk();  // 자체 창의 타이머(5초): 창을 최소화해도 늦춰지지 않는다
   });
   window.addEventListener("focus", () => { if (inFm()) input.focus(); });  // 다른 앱을 쓰다 입력창을 누르면 바로 입력한다
@@ -398,7 +434,7 @@ typeof document !== "undefined" && (() => {
     name = n; $("persona-name").textContent = n || "Suzune"; $("title-name").textContent = n; $("title-separator").hidden = !n; setPlaceholder();
     $("working-text").textContent = (n ? n + "의 " : "") + "답을 정리하고 있어요";
     document.querySelector(".terminal-window").setAttribute("aria-label", (n || "Suzune") + " 채팅");
-    $("avatar-img").alt = (n ? n + " " : "") + "아바타 (정지 그림)";
+    $("avatar-img").alt = (n ? n + " " : "") + "아바타" + stillWord();
   }
   let apart = 0;  // 새 말에 밀려났지만 앱이 아직 하고 있는 앞 답의 일. 입력은 풀려 있어도 진행 줄과 "멈춤"은 남는다(PR #172 R2-1)
   function setBusy(b) { busy = b; updateCount(); showWork(); }
@@ -428,12 +464,14 @@ typeof document !== "undefined" && (() => {
     if (has) $("requests").textContent = "요청 " + n + "회";
   }
 
-  // ---- 아바타 패널(정지 그림). 그림은 움직이지 않는다 ----
+  // ---- 아바타 패널. portrait.png 는 움직이지 않고, 더 넣은 그림이 있으면 그 위에 겹친다(Issue #161) ----
   const panel = $("avatar-panel"), avImg = $("avatar-img"), avEmpty = $("avatar-empty"), avNote = $("avatar-note");
   let avUrl = null, avLoaded = false;
   let avPath = "";
+  const parts = {}, still = matchMedia("(prefers-reduced-motion: reduce)");  // parts: 잘라 둔 입, 눈, 얼굴 { part: 캔버스, box: 자리 }. still: Windows 에서 애니메이션 효과를 껐다
+  const stillWord = () => (Object.keys(parts).length ? "" : " (정지 그림)");
   // 파일 검사를 통과해도 압축 데이터가 깨졌으면 브라우저가 그리지 못한다. 그때도 이유와 경로를 보인다.
-  avImg.addEventListener("error", () => { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 그리지 못했어(파일이 깨졌을 수 있어): " + avPath; avNote.hidden = true; });
+  avImg.addEventListener("error", () => { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 그리지 못했어(파일이 깨졌을 수 있어): " + avPath; avNote.hidden = true; dropParts(); });
   function setPanel(on) { panel.hidden = !on; $("avatar-open").setAttribute("aria-pressed", on ? "true" : "false"); drawFx(); }
   async function loadAvatar(a) {
     if (avLoaded) return;
@@ -447,18 +485,49 @@ typeof document !== "undefined" && (() => {
       avUrl = URL.createObjectURL(await r.blob());
       avImg.src = avUrl; avImg.hidden = false; avEmpty.hidden = true;
       avImg.style.paddingBottom = Math.round((a.bottom || 0) * 100) + "%";  // portrait.json framing.bottom: 하단 여백 비율
-      avImg.alt = (a.label ? a.label + " · " : "") + (name ? name + " " : "") + "아바타 (정지 그림)";
-      drawFx();
-      avNote.hidden = !(a.message || a.credit); avNote.textContent = [a.message, a.credit ? "그림: " + a.credit : ""].filter(Boolean).join(" · ");
+      const caption = (why) => {
+        avImg.alt = (a.label ? a.label + " · " : "") + (name ? name + " " : "") + "아바타" + stillWord();
+        const said = [a.message, a.credit ? "그림: " + a.credit : "", a.partsNote, ...why].filter(Boolean); avNote.hidden = !said.length; avNote.textContent = said.join(" · ");
+      };
+      drawFx(); caption([]);
+      if (a.parts) loadParts(a.parts).then((why) => why && caption(why));
     } catch (_) { avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "그림을 불러오지 못했어."; avNote.hidden = true; }
   }
-  // ---- 아바타 위의 감정·상태 기호(Issue #58) ----
-  // 그림 위의 투명한 캔버스에 기호만 그린다. 그림은 바꾸지도 움직이지도 않는다.
+  // 더 넣은 그림에서 입, 눈, 얼굴 자리만 잘라 가장자리를 부드럽게 해 둔다. 그리지 못하는 그림은 그것만 빼고 이유를 돌려준다. 그사이 캐릭터를 바꾸면 null
+  let partRun = 0;
+  function dropParts() { partRun++; for (const key of Object.keys(parts)) delete parts[key]; eyesShut = mouthOpen = false; }
+  async function loadParts(list) {
+    const run = ++partRun, why = [];
+    for (const [key, at] of Object.entries(list)) {
+      try {
+        const r = await fetch("/avatar/" + key, { method: "POST", headers: { "Authorization": "Bearer " + token } });
+        if (!r.ok) throw new Error("part");
+        const whole = await createImageBitmap(await r.blob());
+        if (run !== partRun) { whole.close(); return null; }
+        const cut = document.createElement("canvas"), w = whole.width, h = whole.height, box = { x: w * (at.x - at.rx), y: h * (at.y - at.ry), w: w * at.rx * 2, h: h * at.ry * 2 };
+        cut.width = Math.max(1, Math.round(box.w)); cut.height = Math.max(1, Math.round(box.h));
+        const g = cut.getContext("2d");
+        g.drawImage(whole, -box.x * cut.width / box.w, -box.y * cut.height / box.h, w * cut.width / box.w, h * cut.height / box.h); whole.close();
+        g.globalCompositeOperation = "destination-in"; g.translate(cut.width / 2, cut.height / 2); g.scale(cut.width / 2, cut.height / 2);
+        const soft = g.createRadialGradient(0, 0, 0, 0, 0, 1); soft.addColorStop(0.7, "#000"); soft.addColorStop(1, "transparent"); g.fillStyle = soft; g.fillRect(-1, -1, 2, 2);
+        parts[key] = { part: cut, box: { x: at.x - at.rx, y: at.y - at.ry, w: at.rx * 2, h: at.ry * 2 } };
+      } catch (_) { if (run !== partRun) return null; why.push(key + ".png를 그리지 못했어(파일이 깨졌을 수 있어)"); }
+    }
+    drawFx();
+    return why;
+  }
+  // ---- 아바타 위의 감정·상태 기호(Issue #58)와 겹친 입, 눈, 얼굴(Issue #161) ----
+  // 그림 위의 투명한 캔버스에 그린다. portrait.png 는 바꾸지도 움직이지도 않는다. 바뀔 때만 다시 그린다.
   // 출처: CPP_A web/avatar2d.js 의 cueSpot, drawDrop, drawBubble, drawVoiceBars, drawCheekLines, drawVein, drawExclaim, drawWorry, drawSparkle, drawGloom.
   const fx = $("avatar-fx");
   const EMOTIONS = { shy: drawCheekLines, annoyed: drawVein, surprised: drawExclaim, concerned: drawWorry, pleased: drawSparkle, tired: drawGloom };
   const BIG = 1.5;  // 감정 기호 6종의 크기 배율(Issue #60). 생각 중·말하는 중 기호에는 곱하지 않는다
   let headBox = null, emotion = "", thinking = false, speaking = false;
+  let away = false, eyesShut = false, mouthOpen = false;  // away: 창이 최소화되어 있다
+  const blink = blinker((shut) => { eyesShut = shut; drawFx(); });
+  function setMouth(open) { open = open && !still.matches; if (mouthOpen !== open) { mouthOpen = open; drawFx(); } }
+  still.addEventListener("change", () => { mouthOpen = false; drawFx(); });
+  document.addEventListener("visibilitychange", () => drawFx());
   function setEmotion(name) {  // 감정 기호는 다음 입력까지 남는다
     emotion = Object.prototype.hasOwnProperty.call(EMOTIONS, name) ? name : "";
     drawFx();
@@ -470,21 +539,28 @@ typeof document !== "undefined" && (() => {
     if (listenState && listenState.on) post("/api/voice/standby", on ? "speaking on" : "speaking off").catch(() => {});
   }
   function drawFx() {
+    if (away || document.hidden) { eyesShut = false; return blink(false); }  // 최소화: 되돌리면 view:back 이 다시 그린다
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     fx.width = Math.max(1, Math.round(fx.clientWidth * ratio)); fx.height = Math.max(1, Math.round(fx.clientHeight * ratio));  // 크기를 넣으면 지워진다
     const shown = !!headBox && !avImg.hidden && avImg.naturalWidth > 0 && fx.clientWidth > 0;  // 패널이 닫혔거나 그림이 없으면 그리지 않는다
     const bubble = thinking && !emotion;  // 커진 감정 기호와 말풍선은 한 화면에 그리지 않는다
-    const cues = shown ? [emotion, bubble ? "thinking" : "", speaking ? "speaking" : ""].filter(Boolean) : [];
+    const bars = speaking && !parts.mouth;  // 입이 움직이면 음성 막대는 그리지 않는다
+    const cues = shown ? [emotion, bubble ? "thinking" : "", bars ? "speaking" : ""].filter(Boolean) : [];
     fx.dataset.cues = cues.join(" ");  // 지금 그린 기호(검사용)
-    if (!cues.length) return;
+    const moving = shown && !!parts.eyes && !still.matches; blink(moving); if (!moving) eyesShut = false;
+    const over = shown ? ["face-" + emotion, eyesShut ? "eyes" : "", mouthOpen ? "mouth" : ""].filter((key) => parts[key]) : [];  // 얼굴 위에 눈, 입
+    if (over.length || fx.dataset.parts) fx.dataset.parts = over.join(" ");
+    if (!cues.length && !over.length) return;
     // 그림이 실제로 그려지는 자리: 비율 유지, 아래 가운데 정렬, 아래 여백은 padding
     const pad = parseFloat(getComputedStyle(avImg).paddingBottom) || 0, w = avImg.clientWidth, h = avImg.clientHeight - pad;
     const scale = Math.min(w / avImg.naturalWidth, h / avImg.naturalHeight) * ratio, bw = avImg.naturalWidth * scale, bh = avImg.naturalHeight * scale;
     const x = (w * ratio - bw) / 2, y = h * ratio - bh, g = fx.getContext("2d");
     const f = { cx: x + bw * headBox.x, cy: y + bh * headBox.y, rx: bw * headBox.rx, ry: bh * headBox.ry, cheek: headBox.cheek, pad: 6 * ratio, width: fx.width };
+    if (over.length) g.imageSmoothingQuality = "high";
+    for (const key of over) { const { part, box } = parts[key]; g.drawImage(part, x + bw * box.x, y + bh * box.y, bw * box.w, bh * box.h); }
     if (emotion) EMOTIONS[emotion](g, f);
     if (bubble) drawBubble(g, f);
-    if (speaking) drawVoiceBars(g, f, emotion === "surprised" ? -1 : 1);  // 느낌표와 겹치지 않게
+    if (bars) drawVoiceBars(g, f, emotion === "surprised" ? -1 : 1);  // 느낌표와 겹치지 않게
   }
   // 기호는 얼굴 위나 입 옆에 두지 않는다. 머리 위 빈자리를 쓰고, 없으면 눈높이의 머리 옆으로 민다.
   const inside = (f, x, half) => Math.min(Math.max(x, half + f.pad), f.width - half - f.pad);  // 가로로 패널 안에 둔다
@@ -835,7 +911,7 @@ typeof document !== "undefined" && (() => {
   calDialog.querySelectorAll("[data-grade]").forEach((b) => b.addEventListener("click", () => { if (!calBusy) calGrade(b.dataset.grade); }));
   function beginRestart(text) {
     restarting = true; choosing = false; stopDub(); log.replaceChildren(); toBottom.hidden = true; input.value = ""; input.disabled = true;
-    emotion = ""; setName(""); avImg.removeAttribute("src"); avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "다시 시작하는 중"; avNote.hidden = true; drawFx();
+    emotion = ""; setName(""); avImg.removeAttribute("src"); avImg.hidden = true; avEmpty.hidden = false; avEmpty.textContent = "다시 시작하는 중"; avNote.hidden = true; dropParts(); drawFx();
     if (avUrl) { URL.revokeObjectURL(avUrl); avUrl = null; }
     add("result", "시스템 안내", text);
     if (!window.chrome?.webview) window.close();

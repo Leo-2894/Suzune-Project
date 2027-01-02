@@ -34,7 +34,7 @@ constexpr UINT kCallMessage = WM_APP + 61;  // 호출 대기가 이름을 들었
 struct State {
     Options opt; HWND hwnd = nullptr;
     ComPtr<ICoreWebView2Controller> ctl; ComPtr<ICoreWebView2> wv;
-    bool ready = false, failed = false; std::string reason;
+    bool ready = false, failed = false, minimized = false; std::string reason;
     fmwin::FmWindow fm;  // /fm 투명 모드
     COREWEBVIEW2_COLOR back{}; bool backKnown = false;  // 화면의 원래 바탕색
 };
@@ -109,7 +109,10 @@ inline LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (st && st->fm.erase(m, w)) return 1;  // 투명 모드의 비치는 배경
     switch (m) {
         case WM_NCCREATE: SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams)); break;
-        case WM_SIZE: if (st) fitBounds(st); return 0;
+        case WM_SIZE:
+            if (st) fitBounds(st);
+            if (st && st->minimized != (w == SIZE_MINIMIZED)) { st->minimized = !st->minimized; tellPage(st, st->minimized ? "view:min" : "view:back"); }  // 최소화한 동안 아바타를 그리지 않는다(Issue #161)
+            return 0;
         case WM_GETMINMAXINFO: { if (st && st->fm.changed()) break; auto* mm = reinterpret_cast<MINMAXINFO*>(l); mm->ptMinTrackSize.x = 480; mm->ptMinTrackSize.y = 520; return 0; }
         // 투명 모드에서 창 닫기(Alt+F4, 작업 표시줄의 닫기)는 앱 종료가 아니라 원래 창 복귀다.
         case WM_CLOSE: if (st && st->fm.changed() && !st->failed) { st->fm.ask(fm::Ask::Off); return 0; } break;  // 바꾸는 중에 와도 앱을 끝내지 않는다
