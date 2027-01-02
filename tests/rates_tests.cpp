@@ -63,6 +63,12 @@ int main() {
         CHECK(rates::asks(in).empty());
     for (const char* in : {"지금 환율 알려 줘", "오늘 금 시세 얼마야?", "내일 출국하는데 지금 환율 알려 줘", "아홉 시 비행기인데 달러 환율 얼마야?", "오늘 아침 환율 알려 줘", "환율 좀 알려 줄래?", "유로 환율 지금 어떻게 돼?", "월급 250만 원이면 오늘 환율로 몇 달러인지 계산해 줘", "순금 세 돈 시세로 계산해 줘", "비트코인 시세 어때?"})
         CHECK(!rates::asks(in).empty());
+    // 시키는 끝말이 "알려 줘"가 아니어도, 때를 정했거나 "하라고"로 시켰으면 먼저 찾지 않는다(R1-1 라운드 3)
+    for (const char* in : {"내일 아홉 시에 금값 얼마인지 보라고 해 줘", "내일 아홉 시에 환율 얼마인지 까먹지 않게 해 줘", "저녁 일곱 시에 달러 환율 얼마인지 체크하라고 부탁해", "모레 오전 열 시에 비트코인 시세 얼마인지 보게 해 줘", "내일 아침에 환율 얼마인지 리마인드 해 줘", "매일 밤 아홉 시에 금 시세 얼마인지 챙겨 줘",
+                           "세 시에 유로 환율 얼마인지 확인 부탁해", "내일 출국인데 환율 얼마인지 잊지 않게 해 줘", "이따 여섯 시에 100달러 얼마인지 봐 줘", "내일 아홉 시에 환율 얼마인지 봐야 돼", "금값 얼마인지 보라고 해 줘"})
+        CHECK(rates::asks(in).empty());
+    for (const char* in : {"혹시 오늘 환율 알아?", "주말에 여행이라 엔화 환율 얼마인지 말해 줘", "내일 출국인데 오늘 달러 환율 얼마인지 정확히 알려 줘", "100달러 원화로 얼마인지 계산해 줘", "300유로면 얼마 정도 해?", "내일 여행 가는데 300유로면 얼마 정도 해?", "환율 얼마인지 봐 줘"})
+        CHECK(!rates::asks(in).empty());
     struct Remind : Model {  // 모델이 알림을 골랐으면 알림이 맞춰진다
         ChatResult reply(const std::string&) override { ++chats; ChatResult r{true, "그때 알려 줄게."}; r.taskName = "remind.add"; r.taskWords = "d+1 am 9:00 > 환율 보기"; return r; }
         ChatResult decide(const std::string&, const std::string&) override { ++plans; return {true, "remind.add|d+1 am 9:00 > 환율 보기"}; }
