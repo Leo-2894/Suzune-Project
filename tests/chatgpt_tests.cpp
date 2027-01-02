@@ -658,9 +658,6 @@ int main() {
                 fresh.web.routes["http://api.test/responses"] = [&sent](const Req& q) { sent = q.body; return ok(okStream("안녕하세요.")); };
                 const ChatResult r93 = c.reply("안녕");
                 CHECK(r93.ok && r93.text == "안녕하세요." && has(sent, "차분한 학생"));
-                // Issue #184: 특징 칸은 인격 글에 실리고, 최근 답에 쓴 말버릇은 새 말 앞에서 알린다
-                PersonaState told = who->persona; quirk::Trait t; t.kind = quirk::kHabit; t.text = "만나면 휘파람을 두 번 분다"; t.when = "처음 인사할 때"; told.traits = {t}; told.phrases = {"안녕하세요"}; talk.setPersona(told);
-                CHECK(!has(sent, "휘파람") && c.reply("뭐 해?").ok && has(sent, "휘파람을 두 번 분다 (처음 인사할 때)") && has(sent, "되풀이 막기") && sent.rfind("되풀이 막기") < sent.rfind("뭐 해?"));
             }
         }
         // 같은 이름(대소문자 무시)·내장 이름은 덮어쓰지 않고 호출도 하지 않는다

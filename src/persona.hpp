@@ -26,11 +26,9 @@ struct PersonaState {
     std::string tailNote;  // Issue #97 측정 전용(씌우기 행렬의 배치 칸): 비어 있지 않으면 대화 요청의 맥락 뒤, 입력 검사 보강 앞에 메시지로 붙는다. 제품 경로는 설정하지 않는다
     bool nonhuman = false;  // 원작에서 사람이 아닌 캐릭터(nature 구역 또는 identity 첫 문장). 답 점검이 원작대로의 말을 막지 않는다(Issue #93)
     std::string narration;  // narration 구역 원문: 회색 지문의 쓰임새. 있으면 대화 요청에 지문 형식 지시와 함께 붙는다(없으면 지문이 꺼진다)
-    std::vector<quirk::Trait> traits;  // traits 구역에서 거르기를 통과한 특징(Issue #184). 비어 있으면 대화 요청이 전과 같다
-    std::vector<std::string> phrases;   // voice 구역에 앱이 붙인 상징 표현(generator::appendPhrases). 특징이 있을 때만 읽는다
+    std::vector<quirk::Trait> traits;  // traits 구역에서 거르기를 통과한 특징(Issue #184). 대화 요청에는 넣지 않는다
     bool ok() const { return err == Err::None; }
 };
-constexpr const char* kPhraseHead = "너를 알아보게 하는 말이야.";  // appendPhrases 가 쓰고 아래에서 다시 읽는다
 
 inline std::string personaErrorText(PersonaState::Err e) {
     switch (e) {
@@ -118,12 +116,6 @@ inline PersonaState parsePersona(std::string text) {
     st.narration = trimBlankLines(sec[6]);
     st.nonhuman = answercheck::nonhumanPersona(sec[7], sec[1], st.name);  // 답 점검만 쓴다. 요청 글에는 넣지 않는다(Issue #93)
     st.traits = quirk::parse(sec[8], sec[1]);
-    if (const size_t at = st.traits.empty() ? std::string::npos : sec[2].find(kPhraseHead); at != std::string::npos)
-        for (size_t p = sec[2].find("\n- ", at); p != std::string::npos; p = sec[2].find("\n- ", p + 3)) {
-            const std::string line = sec[2].substr(p + 3, sec[2].find('\n', p + 3) - p - 3); const size_t open = line.rfind(" (");
-            if (open == std::string::npos || line[0] == '~' || line.rfind("〜", 0) == 0 || line.find("끝", open) != std::string::npos) continue;  // 문장 끝에 늘 붙는 말은 되풀이로 세지 않는다
-            st.phrases.push_back(line.substr(0, open));
-        }
     st.system = sec[1] + "\n\n" + sec[2] + "\n\n" + sec[3];
     st.examples = trimBlankLines(sec[4]);  // 선택 구역: 없거나 비어 있으면 기존과 같다
     if (!st.examples.empty()) {

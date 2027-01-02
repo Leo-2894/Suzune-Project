@@ -508,7 +508,7 @@ inline std::string appendPhrases(const std::string& persona, const std::vector<P
     if (phrases.empty() || persona.find("== dub ==") == std::string::npos) return persona;
     std::string spoken;
     for (const Phrase& p : phrases) if (!p.ko.empty()) spoken += "\n- " + p.ko + " (" + p.when + ")";
-    const std::string base = spoken.empty() ? persona : appendTo(persona, "== voice ==", "\n" + std::string(kPhraseHead) + " 괄호 안의 상황이 되면 실제로 써. 상황이 아니면 쓰지 말고, 한 답에 하나까지만." + spoken);
+    const std::string base = spoken.empty() ? persona : appendTo(persona, "== voice ==", "\n너를 알아보게 하는 말이야. 괄호 안의 상황이 되면 실제로 써. 상황이 아니면 쓰지 말고, 한 답에 하나까지만." + spoken);
     std::string block = "\n상징 표현(검색으로 확인한 말). 번역하는 문장이 괄호 안의 상황에 해당할 때만 쓰고, 해당하지 않으면 넣지 않는다. 그 상황에서는 위의 1인칭·어미 설명과 달라도 이 표현을 따른다. "
                         "문장 끝에 붙는 말이 아니면 번역 한 번에 한 번까지만 쓴다. 〜 자리는 번역하는 문장의 말로 채운다.";
     for (const Phrase& p : phrases) block += "\n- " + p.text + " (" + p.when + ")";

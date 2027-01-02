@@ -154,7 +154,6 @@ inline size_t bodyBudget(const std::string& oldFile, const std::vector<Item>& it
     std::string stub = "== name ==\n" + before.name + "\n== identity ==\nx\n== voice ==\nx\n== conduct ==\nx\n";
     if (narr) stub += "== narration ==\nx\n";
     if (!ex.empty()) stub += "== examples ==\n" + ex + "\n";
-    if (!before.traits.empty()) { stub += "== traits ==\n"; for (const auto& t : before.traits) stub += quirk::line(t) + "\n"; }
     const PersonaState s = parsePersona(stub);
     const size_t fixed = s.ok() ? systemBytes(s) : kMaxSystemBytes;  // 본문 칸을 한 글자씩 둔 시스템 글
     const size_t free_ = kMaxSystemBytes + (narr ? 4 : 3) - kSizeMargin;  // 한 글자씩(구역마다 1바이트)은 다시 돌려받는다

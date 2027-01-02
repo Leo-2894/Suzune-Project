@@ -1,7 +1,7 @@
 #pragma once
 // 특징 칸(Issue #184): 인격 파일의 `== traits ==` 구역. 그 인물인 줄 알게 하는 관계, 취향, 말버릇, 반응을 앱이 조사 메모에서 골라 직접 적는다(generator.hpp pickTraits).
 // 한 줄이 특징 하나다: "- 종류 | 특징(60자) | 드러나는 상황(30자) | 두 곳 이상 또는 한 곳". 웹에서 온 글이라 만들 때와 읽을 때 모두 같은 거르기를 한다: 꼴이 다르거나 지시문처럼 생긴 줄은 버린다.
-// 구역이 없는 캐릭터는 대화 요청이 전과 바이트까지 같다. 설명: docs/operations/characters.md
+// 대화 요청에는 넣지 않는다: 만들 때 작성 단계에 주어 본문과 예시에 쓰게 한다(넣어 본 결과는 docs/operations/persona-generation.md). 설명: docs/operations/characters.md
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -94,16 +94,5 @@ inline std::vector<std::string> stems(const std::string& s) {
     flush();
     return out;
 }
-inline size_t shared(const std::vector<std::string>& a, const std::string& text) { size_t n = 0; for (const auto& w : a) n += text.find(w) != std::string::npos; return n; }
-// 답에 이미 드러난 특징인가: 그 특징의 낱말이 둘 이상, 셋 가운데 하나 넘게 나왔다
-inline bool shown(const Trait& t, const std::string& answer) { const auto w = stems(t.text); const size_t n = shared(w, answer); return n >= 2 && n * 3 >= w.size(); }
-// 최근 답에 이미 쓴 말버릇: voice 구역에 앱이 붙인 상징 표현과 특징 칸의 인사·웃음·말버릇. 문장 끝에 늘 붙는 말과 사용자가 꺼낸 말은 세지 않는다
-inline std::vector<std::string> used(const std::vector<std::string>& phrases, const std::vector<Trait>& all, const std::vector<std::string>& answers, const std::string& input) {
-    std::vector<std::string> out; const std::string in = squeeze(input);
-    for (const std::string& p : phrases) { const std::string q = squeeze(p); if (in.find(q) == std::string::npos && std::any_of(answers.begin(), answers.end(), [&](const std::string& a) { return squeeze(a).find(q) != std::string::npos; })) out.push_back(p); }
-    for (const Trait& t : all) if (t.kind == kHabit && t.text.find("끝") == std::string::npos && !shared(stems(t.text), input) && std::any_of(answers.begin(), answers.end(), [&](const std::string& a) { return shown(t, a); })) out.push_back(t.text);
-    return out;
-}
-inline std::string listed(const std::vector<Trait>& v) { std::string s; for (const Trait& t : v) s += "\n- " + t.text + " (" + t.when + ")"; return s; }
 
 }  // namespace quirk

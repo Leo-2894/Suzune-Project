@@ -922,7 +922,6 @@ private:
         const std::string lang = answerLanguage(language ? language() : std::string());
         const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string(), lang);
         std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
-        std::vector<std::string> said;           // 맥락에 든 최근 답(5개까지)
         std::string items = exampleItems(now, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -933,7 +932,7 @@ private:
             }
             for (size_t i = first; i < history_.size(); ++i) {
                 items += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
-                (history_[i].first == "user" ? recent : said).push_back(history_[i].second);
+                if (history_[i].first == "user") recent.push_back(history_[i].second);
             }
         }
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
@@ -944,7 +943,6 @@ private:
         if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(materialNote(screen, web) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string pcNote = !talk && pcState ? pcState() : std::string();
         items += requestNotes("developer", talk, context.crisis, cannotNote, pcNote);
-        if (!talk && screen.empty() && !context.crisis) items += traitNote(now, "developer", input, said);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         std::shared_ptr<onecall::Voice> voice;
         const auto request = [&](const char* note, std::shared_ptr<onecall::Voice>* v, LiveCall* live) {
