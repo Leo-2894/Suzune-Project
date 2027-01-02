@@ -397,8 +397,51 @@ static void closeNamed() {
     for (const bool many : {false, true}) for (const bool dot : {false, true}) { pc::TaskBook b; auto e = std::make_shared<Guess>(); e->n = many ? 2 : 1; e->unsure = !many; b.use(e); CHECK(b.propose("window.close", "메모장 > Notepad", "메모장 창 닫아 줘", false, false, dot).status == pc::Status::Pending && !e->runs, many ? "창이 여럿" : "원래 이름으로만 찾은 창"); }
 }
 
+// 말한 창을 다시 부르는 말에 "만, 까지, 마저"가 붙어도 그 창이다. 다른 창, 탭, 물리친 말, 지난 이야기는 그대로 묻는다(#175 바퀴 3 라운드 4)
+static void closeParticles() {
+    const auto ran = [](const std::string& w, const std::string& in, bool dot) { pc::TaskBook b; auto e = std::make_shared<Any>(); b.use(e); const pc::Task t = b.propose("window.close", w, in, false, false, dot); return e->runs == 1 && t.status == pc::Status::Succeeded; };
+    for (const bool dot : {false, true}) for (const std::string w : {"메모장", "메모장 > Notepad"}) {
+        for (const std::string j : {"만", "까지", "마저"}) {
+            for (const std::string again : {"그 창", "그거", "그 앱", "창", "그것"}) for (const std::string why : {"은 이제 안 쓰니까 ", "은 다 적었으니까 ", " "}) { const std::string in = "메모장" + why + again + j + " 닫아 줘"; CHECK(ran(w, in, dot), in + (dot ? " [.] " : " ") + w); }
+            for (const std::string in : {"메모장은 다 적었으니까 계산기" + j + " 닫아 줘", "메모장 탭" + j + " 닫아 줘", "메모장 그 페이지" + j + " 닫아 줘", "메모장은 놔두고 그 창" + j + " 닫아 줘", "메모장 말고 그 창" + j + " 닫아 줘", "메모장 옆에 있는 그 창" + j + " 닫아 줘", "메모장은 안 쓰니까 그 창" + j + " 닫지 마", "메모장은 안 쓰니까 그 창" + j + " 닫았어", "언니가 메모장 그 창" + j + " 닫아 놨어", "비밀번호를 물어보네 메모장 그 창" + j + " 빼고 닫아 줘", "안 쓰니까 그 창" + j + " 닫아 줘", "메모장은 껐으니까 그 창" + j + " 닫아 줘", "메모장은 닫았으니까 그 창" + j + " 닫아 줘", "메모장은 아까 치웠으니까 그 창" + j + " 닫아 줘", "메모장은 내렸으니까 그거" + j + " 꺼 줘", "메모장은 다 적었으니까 브라우저" + j + " 닫아 줘", "메모장은 다 적었으니까 큰 거" + j + " 닫아 줘"}) CHECK(!ran(w, in, dot), in + (dot ? " [.] " : " ") + w);
+        }
+    }
+}
+// 창 크기와 나란히 놓기는 모델이 "말한 이름 > 원래 이름"으로 적어도 이름만 적은 것과 같다. 덧붙인 이름이 같은 앱인지 모르거나 다른 앱이면 묻는다(#175 바퀴 3 라운드 4)
+static void realNames() {
+    struct Menu : Any {  // 시작 메뉴: 이름 표에 없는 앱 둘
+        pc::Found find(pc::Action a, const std::string& w) override {
+            if (a != pc::Action::Launch) return Any::find(a, w);
+            const std::string n = pc::squash(w); pc::Found f{pc::Failure::None, "", {}};
+            if (n == "하루노트" || n == "harunote") f.items.push_back({"하루 노트", "haru.exe", "", 0, 0});
+            else if (n == "모래시계" || n == "sandglass") f.items.push_back({"모래시계", "sand.exe", "", 0, 0});
+            else return {pc::Failure::NoTarget, "없음", {}};
+            return f;
+        }
+    };
+    const auto ran = [](const char* act, const std::string& w, const std::string& in, bool dot, bool external = false, bool voice = false) { pc::TaskBook b; auto e = std::make_shared<Menu>(); b.use(e); const pc::Task t = b.propose(act, w, in, external, voice, dot); CHECK(e->runs == (t.status == pc::Status::Succeeded ? 1 : 0), in); return e->runs == 1; };
+    struct Order { const char* act; std::vector<const char*> say; };
+    const std::vector<Order> sizes = {{"window.min", {"최소화해 줘", "아래로 내려 줘", "숨겨 줘"}}, {"window.max", {"최대화해 줘", "크게 키워 줘", "꽉 채워 줘"}}, {"window.restore", {"원래 크기로 돌려 줘", "복원해 줘"}}};
+    for (const bool dot : {false, true}) {
+        for (const Order& o : sizes) for (const char* say : o.say) {
+            for (const auto& [said, real] : std::vector<std::pair<std::string, std::string>>{{"메모장", "Notepad"}, {"크롬", "Google Chrome"}, {"하루 노트", "Haru Note"}}) CHECK(ran(o.act, said + " > " + real, said + " " + say, dot), said + " " + say + (dot ? " [.]" : ""));
+            // 덧붙인 것이 다른 앱이거나 모르는 이름, 말하지 않은 이름, 빈 이름
+            for (const char* w : {"메모장 > Calculator", "메모장 > Haru Note", "메모장 > Notepad++", "하루 노트 > Sandglass", "하루 노트 > Notepad", "하루 노트 > Haru Note Pro", "계산기 > Calculator", "모래시계 > Sandglass", " > Notepad", "Notepad"}) { const std::string in = std::string(std::string(w).rfind("하루", 0) == 0 ? "하루 노트 " : "메모장 ") + say; CHECK(!ran(o.act, w, in, dot), in + " " + w + (dot ? " [.]" : "")); }
+            for (const std::string in : {std::string("메모장 말고 계산기 ") + say, std::string("아까 언니가 메모장 ") + say + " 했어", std::string("메모장 ") + say + " 아니다 됐어"}) CHECK(!ran(o.act, "메모장 > Notepad", in, dot), in + (dot ? " [.]" : ""));
+            CHECK(!ran(o.act, "메모장 > Notepad", std::string("메모장 ") + say, dot, true), std::string("자료 ") + say);
+        }
+        for (const char* in : {"메모장 최소화하지 마", "메모장 최소화했어", "메모장 최소화하면 메모리 덜 먹어?"}) CHECK(!ran("window.min", "메모장 > Notepad", in, dot), in);
+        for (const char* w : {"메모장 > Notepad > 계산기 > Calculator", "메모장 > 계산기 > Calculator", "메모장 > Notepad > 계산기"}) for (const char* in : {"메모장이랑 계산기 나란히 놔 줘", "왼쪽에 메모장 오른쪽에 계산기 반반 놔 줘"}) CHECK(ran("window.pair", w, in, dot), std::string(in) + " " + w + (dot ? " [.]" : ""));
+        CHECK(ran("window.pair", "메모장 > Notepad > 메모장 > Notepad", "메모장 두 개 나란히 놔 줘", dot) == ran("window.pair", "메모장 > 메모장", "메모장 두 개 나란히 놔 줘", dot), "같은 앱 둘");
+        for (const char* w : {"메모장 > Calculator > 계산기 > Notepad", "메모장 > Notepad > 그림판 > Paint", "메모장 > Paint > 계산기 > Calculator", "메모장 > Notepad", "계산기 > Calculator"}) CHECK(!ran("window.pair", w, "메모장이랑 계산기 나란히 놔 줘", dot), std::string(w) + (dot ? " [.]" : ""));
+        for (const char* in : {"메모장이랑 계산기 나란히 놓지 마", "언니가 메모장이랑 계산기 나란히 놔 놨어", "메모장이랑 계산기 나란히 놔 줘 아니다 됐어"}) CHECK(!ran("window.pair", "메모장 > Notepad > 계산기 > Calculator", in, dot), in);
+        // 되돌리기 어려운 일은 전과 같다: 덧붙인 이름 때문에 새로 바로 하지 않는다
+        for (const Row& x : std::vector<Row>{{"file.move", "영수증.pdf > 문서 > Documents", "영수증.pdf 문서로 옮겨 줘"}, {"file.rename", "영수증.pdf > 계산기 > Calculator", "영수증.pdf 이름을 계산기로 바꿔 줘"}, {"app.quit", "메모장 > Calculator", "계산기 완전히 꺼 줘"}}) CHECK(!ran(x.act, x.words, x.in, dot), x.in);
+    }
+}
+
 int main() {
-    openInside(); orderedNow(); closeNamed(); plainAsks(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
+    openInside(); orderedNow(); closeNamed(); closeParticles(); realNames(); plainAsks(); ownWords(); whyAsked(); everyEnd(); notAsked(); bareWho(); dotNo(); sent(); others(); refused(); moves(); timers(); search(); alarmNames();
     std::printf(failures ? "ask_tests: %d failures\n" : "ask_tests ok\n", failures);
     return failures ? 1 : 0;
 }
