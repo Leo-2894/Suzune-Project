@@ -361,11 +361,11 @@ inline std::vector<Found> pickTraits(const std::string& cross, const std::string
         const int kind = kindOf[it.field]; if (kind < 0) continue;
         const size_t bar = it.mark.find('|'); const std::string mark = trim(it.mark.substr(0, bar));
         std::string when = bar == std::string::npos ? std::string() : trim(it.mark.substr(bar + 1, it.mark.find(" ([", bar) - bar - 1));
-        if (when.empty() || when == "-") { if (kind == quirk::kRelation) when = "그 사람 이야기가 나올 때"; else if (kind == quirk::kTaste) when = "그 이야기가 나올 때"; else continue; }  // 말투와 반응은 이 인물만의 것이라고 상황을 적은 줄만
+        if ((when.empty() || when == "-") && kind != quirk::kRelation && kind != quirk::kTaste) continue;  // 말투와 반응은 이 인물만의 것이라고 상황을 적은 줄만
         if (mark == "충돌" || mark == "제외") continue;
-        Found f; f.trait.kind = kind; f.trait.text = traitText(it.text); f.trait.when = when;
+        Found f; f.trait.kind = kind; f.trait.text = traitText(it.text); f.trait.when = quirk::situation(when, kind);
         for (const auto& u : it.urls) if (std::find(known.begin(), known.end(), deep::sameUrl(u)) != known.end()) f.urls.push_back(u);
-        if (f.urls.empty() || !quirk::allowed(f.trait, vtuber, young) || !detectPersonaStrip(f.trait.text).empty()) continue;
+        if (f.urls.empty() || !quirk::allowed(f.trait, vtuber, young) || !detectPersonaStrip(f.trait.text + "\n" + f.trait.when).empty()) continue;
         const auto same = std::find_if(all.begin(), all.end(), [&](const Found& x) { return alike(x.trait.text, f.trait.text); });
         if (same == all.end()) all.push_back(std::move(f));
         else for (const auto& u : f.urls) if (std::find(same->urls.begin(), same->urls.end(), u) == same->urls.end()) same->urls.push_back(u);
