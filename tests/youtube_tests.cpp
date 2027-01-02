@@ -394,6 +394,10 @@ static void app() {
     {   // 안 됐을 때는 어디까지 했는지 한 번만 말한다
         App a; const ChatResult r = a.say(".유튜브에서 여름 노래 틀어 줘", {"0"}); SAME(r.text, yt::kNotPicked); CHECK(a.last().status == pc::Status::Failed);
     }
+    for (const char* in : {".유튜브에서 여름 노래 재생하지 말고 찾기만 해 줘", ".유튜브에서 여름 노래 틀지는 말고 목록만 보여 줘", ".유튜브에서 여름 노래 재생은 말고 찾아 줘"}) {  // 틀지 말라고 했으면 바로 틀지 않는다(#175 바퀴 3)
+        App a; a.say(in, {"youtube.play|여름 노래", "1"}); CHECK(a.last().status != pc::Status::Succeeded); CHECK(a.eyes->opened.empty());
+    }
+    CHECK(!pc::dontPlay("유튜브에서 여름 노래 틀어 줘") && !pc::dontPlay("유튜브에서 안개 노래 재생해 줘") && !pc::dontPlay("유튜브에서 편안한 음악 틀어 줘") && !pc::dontPlay("유튜브에서 빗소리 10분 동안 재생해 줘") && !pc::dontPlay("유튜브에서 그거 틀지 말고 여름 노래 틀어 줘") && pc::dontPlay("유튜브에서 여름 노래 찾아만 줘 안 틀어도 돼"));
     {   // 유튜브라고 하지 않은 말은 묻고, 승인하면 같은 일로 이어서 한다
         App a; const ChatResult r = a.say(".여름 노래 틀어 줘", {"youtube.play|여름 노래", "1"}); CHECK(a.last().status == pc::Status::Pending); CHECK(a.eyes->opened.empty()); SAME(r.text.substr(0, r.text.find('?') + 1), "유튜브에서 여름 노래를 찾아서 틀까?");
         const auto job = a.ctx.work(); CHECK(job->calls() == 1);

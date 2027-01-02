@@ -55,6 +55,8 @@ static void words() {  // 최저가를 묻는 말만 알아듣고, 모르면 전
                           "가나 K55 최저가 찾지 마", "어제 최저가 찾아 준 거 고마워", "친구가 가나 K55 최저가 찾아 줬어", "최저가가 무슨 뜻이야?", "\"가나 K55 최저가 찾아 줘\"를 영어로 번역해 줘", "가나마트랑 다라마트 중에 어디가 제일 싸?", "근처 마트 어디가 제일 싸?", "가나 K55 얼마야?", "가나 K55 추천해 줘", "제일 싼 거 골라 줘", "가나 K55 최저가 검색해 줘", "서울에서 어디가 제일 싸?", "싸우지 마", "둘 중 어디가 제일 싸?", "내가 지난주에 산 우산 어디가 제일 싸?", "저번에 말한 우산 최저가 찾아 줘", "우리 집 거 어디가 제일 싸?", "휘발유값 어디가 제일 싸?", "부산 어디가 제일 싸?"})
         if (const auto a = best::asks(s)) { std::printf("괜히 알아들음: %s -> %s\n", s, a->item.c_str()); ++wrong; }
     CHECK(wrong == 0);
+    for (const char* s : {"최저가 찾는 방법 알려 줘", "최저가 잘 아는 사람 알려 줘"}) CHECK(!best::asks(s));  // 물건이 아니라 다른 것을 물었다(#175 R1-1)
+    for (const char* s : {"개념원리 최저가 찾아 줘", "눈사람 최저가 찾아 줘", "최저가 눈사람 찾아 줘", "살아가는 이유 최저가 알려 줘", "부자 되는 방법 최저가 알려 줘"}) CHECK(best::asks(s));  // 물건 이름의 끝말이다(#175 R2-1)
     auto a = best::asks("가나 K55 중고로 최저가 찾아 줘"); CHECK(a && a->used && !a->abroad && a->item == "가나 K55");
     a = best::asks("가나 K55 해외까지 최저가 찾아 줘"); CHECK(a && a->abroad && !a->used && a->item == "가나 K55");
     a = best::asks("가나 K55 중고 말고 새것으로 최저가 찾아 줘"); CHECK(a && !a->used && a->item == "가나 K55");
@@ -406,6 +408,17 @@ static void asking() {  // 한마디는 사용자가 이 상품을 어떻게 쓸
     CHECK(shown("결론: 이런 기회 드물다\n거실에 둘 거야?\n[ja]\nリビングに置くの？") == P("", ""));  // 두 줄은 한 문장이 아니다
 }
 
+static void withPc() {  // PC에 시킨 말(#175)에 최저가가 섞여 있어도, 고르기 칸이 떠 있어도 최저가 찾기가 가로채지 않는다
+    int wrong = 0;
+    for (const char* s : {"크롬 새 탭에서 최저가 사이트 열어 줘", "가나 K55 최저가 조사해서 문서로 정리해 줘", "가나 K55 최저가 찾아서 메모장에 적어 줘", "가나 K55 최저가 찾아 주고 볼륨 20으로 줄여 줘"}) for (const bool deep : {false, true}) {
+        App a; if (deep) a.say("/search"); a.say(s); if (!a.m.sent.empty() || a.m.chats.size() != 1) { std::printf("가로챔: %s (딥 서치 %d)\n", s, deep); ++wrong; }
+    }
+    for (const char* s : {"화면 잠가 줘", "메모장 켜고 볼륨 20으로 해 줘", "새 탭에 가나 쇼핑 사이트 띄워 줘", "다운로드 폴더로 가 줘", "메모장 완전히 꺼 줘", "보고서 두 개 비교해 줘"}) {
+        App a; a.m.item = "품목: 다라 디스크 D9 | 다라 | D9 | 1TB | -\n품목: 다라 디스크 D9 | 다라 | D9 | 2TB | -"; CHECK(!a.say("다라 디스크 D9 최저가 찾아 줘").taskJson.empty());
+        const size_t sent = a.m.sent.size(); a.say(s); if (a.m.sent.size() != sent || a.m.chats.size() != 1) { std::printf("고른 답으로 봄: %s\n", s); ++wrong; }
+    }
+    CHECK(wrong == 0);
+}
 static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 새것, 반품 재포장, "전색상"
     int bad = 0; const std::string base = "가나 무선 키보드 K55 ";
     const auto top = [&](const std::string& tail, const std::string& ask, const std::string& color, const std::string& other, App& a) {  // 가게A가 더 싸다
@@ -424,7 +437,7 @@ static void lost() {  // 고치면서 나빠졌던 셋: 무료반품이 붙은 �
 
 int main() {
     SetConsoleOutputCP(CP_UTF8);
-    words(); elsewhere(); timed(); reasons(); tasks(); codes(); second(); loose(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); opens(); wire();
+    words(); elsewhere(); timed(); reasons(); tasks(); codes(); second(); loose(); reads(); ranks(); filters(); alike(); hardened(); choosing(); sends(); remarks(); previewed(); previewedAgain(); asking(); lost(); withPc(); opens(); wire();
     if (failures) { std::printf("%d개 실패\n", failures); return 1; }
     std::puts("price_tests 통과"); return 0;
 }

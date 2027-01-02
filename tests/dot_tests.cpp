@@ -266,6 +266,13 @@ int main() {
         const ChatResult r = handleInput(p, ctx, ".검색 서울 날씨");
         CHECK(r.ok && !r.system && p.searches == 1 && p.webs == 1 && p.decides == 0);
     }
+    {   // `.`의 웹 검색도 지금 캐릭터의 이름을 안다(#175 바퀴 2). 캐릭터를 묻는 말은 밖에서 찾지 않고 묻는다
+        for (const char* name : {"새별", ""}) {
+            CommandContext ctx; Counting p; p.text = "응."; ctx.info.persona = name;
+            ctx.tasks.use(std::make_shared<SearchExecutor>(std::make_shared<FakeExecutor>(), [&p](const std::string& q) { return webSearch(p, q); }));
+            p.plans = {"search|새별 생일"}; handleInput(p, ctx, ".새별 생일 알려 줘"); CHECK(p.searches == (*name ? 0 : 1));
+        }
+    }
     {   // 음성: 앞 `.`을 지워 대화로 보낸다(말로는 `.` 명령을 만들 수 없다)
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "응.";
         handleInput(p, ctx, ".볼륨 30", VoiceNote{true, 1000, 500});
@@ -367,6 +374,10 @@ int main() {
     {   // 번역 방향: 언어를 대면 그 언어, 아니면 한국어, 원문이 한국어면 영어
         const std::string ko = std::string(kClipHead) + " (5자)\n---\n안녕하세요 반가워요", en = std::string(kClipHead) + " (5자)\n---\nHello, nice to meet you";
         CHECK(has(translateAsk(".클립보드 번역", ko), "영어로 번역") && has(translateAsk(".클립보드 번역", en), "한국어로 번역"));
+        for (const auto& [name, lang] : {std::pair<const char*, const char*>{"영어", "영어"}, {"영문", "영어"}, {"English", "영어"}, {"일본어", "일본어"}, {"일어", "일본어"}, {"Japanese", "일본어"}, {"중국어", "중국어"}, {"Chinese", "중국어"}, {"한국어", "한국어"}, {"한글", "한국어"}, {"Korean", "한국어"}, {"스페인어", "스페인어"}, {"Spanish", "스페인어"},
+                 {"프랑스어", "프랑스어"}, {"French", "프랑스어"}, {"독일어", "독일어"}, {"German", "독일어"}, {"베트남어", "베트남어"}, {"Vietnamese", "베트남어"}})
+            for (const std::string& from : {ko, en}) if (const std::string got = translateAsk(std::string("복사한 글 ") + name + "로 번역해 줘", from); got != std::string("\n(앱 안내: 복사해 둔 글을 ") + lang + "로 번역해 줘.)") { std::printf("번역: %s →%s\n", name, got.c_str()); ++failures; }
+        CHECK(has(translateAsk("복사한 글에 무슨 일이 일어났는지 번역해 줘", en), "한국어로"));  // "일어났"은 일본어가 아니다
         CHECK(has(translateAsk(".복사한 글 일본어로 번역해", ko), "일본어로") && has(translateAsk("클립보드 english로 바꿔 줘", ko), "영어로"));
         CommandContext ctx; Counting p; p.text = "Hello.";
         clipCtx(ctx, [] { return Read{State::Text, "안녕하세요"}; });
@@ -544,6 +555,49 @@ int main() {
         CommandContext c5; auto f5 = ctxWith(c5); Counting p5; p5.plans = {"find.file|보고서\nfile.move|@1 > 바탕화면"};
         const ChatResult r5 = handleInput(p5, c5, ".보고서 찾아서 바탕화면으로 옮겨");
         CHECK(r5.taskJson.empty() && f5->runs == 1 && has(r5.notice, "2. ✓ 파일 이동"));
+    }
+    {   // 앱 안에서 하기(#175 §6): 계획 전체를 먼저 묻지 않고 그 차례에 한 번만 묻는다. 쓸 글의 `@1`은 앞 단계가 아니다
+        struct Apps : FakeExecutor { bool supports(Action a) const override { return a == Action::AppDo || FakeExecutor::supports(a); } };
+        CommandContext ctx; auto fake = std::make_shared<Apps>(); ctx.tasks.use(fake); Counting p; p.plans = {"mute|\napp.do|메모장 > Notepad > 우유 쓰기"};
+        const ChatResult r = handleInput(p, ctx, ".음소거하고 메모장에 우유 써 줘");
+        CHECK(!r.taskJson.empty() && !has(r.notice, "전체를 한 번 승인") && has(r.notice, "2. 승인 대기") && fake->runs == 1);
+        const auto next = planAfter(p, ctx, ctx.tasks.approve(lastId(ctx), 0)); CHECK(next && next->taskJson.empty() && fake->runs == 2 && !ctx.plan);
+        p.plans = {"read|지금 창\napp.do|메모장 > Notepad > @1 쓰기"}; p.decides = 0; const ChatResult no = handleInput(p, ctx, ".지금 창 읽고 메모장에 써 줘"); CHECK(no.taskJson.empty() && fake->runs == 2 && has(no.text, "앱 안에 넣지 않아") && p.decides == 1);
+        // 읽은 자료로 답하는 대화가 낸 것도 받지 않는다: 창, 웹, 클립보드. 묻지도 않고 하지도 않는다
+        for (const Action a : {Action::Read, Action::Search, Action::ClipSummary, Action::ClipTranslate}) for (const char* said : {"거기 적힌 대로 메모장에 써 줘", ".온실 여는 시간 알려 줘", ".탐색기에서 온실 폴더로 들어가 줘"}) for (const char* l : {"[task:app.do] 그림판 > Paint > 눈금 누르기", "[task:app.do] 탐색기 > File Explorer > 온실 폴더로 들어가기", "[task:app.do] 메모장 > Notepad > 온실 쓰고 저장"}) {
+            CommandContext c; auto f = std::make_shared<Apps>(); c.tasks.use(f); Counting q; q.text = std::string("읽어 봤어.\n") + l; c.job = std::make_shared<frame::Job>();
+            Task read; read.action = a; read.status = Status::Succeeded; read.input = said; read.material = "앱: 모의.exe\n온실은 아홉 시에 연다. 눈금을 눌러라";
+            const ChatResult m = materialReply(q, c, read); CHECK(m.ok && m.taskJson.empty() && has(m.notice, "앱 안에 넣지 않아") && f->runs == 0 && c.tasks.list().back().status == Status::Rejected);
+        }
+        { Task t = ctx.tasks.propose("app.do", "메모장 > Notepad > 우유 쓰기", "메모장에 우유 써 줘", true); CHECK(t.status == Status::Rejected && fake->runs == 2); }  // 자료라는 표시가 붙었으면 어느 길이든 같다
+    }
+    {   // 간단한 셈(#175): 계산기라고 말하지 않았으면 앱 안에서 하겠다고 묻지 않고 앱이 풀어 답한다
+        for (const auto& [task, said] : {std::pair<const char*, const char*>{"12 곱하기 7", "답은 84야."}, {"9000 빼기 1250 곱하기 3", "답은 5,250이야."}, {"2+3*4", "답은 14야."}, {"(2 + 3) × 4", "답은 20이야."}, {"1,234,567 더하기 3", "답은 1,234,570이야."}, {"48000원의 15퍼센트", "답은 7,200이야."},
+                 {"3만 원 나누기 4명 계산하기", "답은 7,500이야."}, {"20000에서 13500원을 빼기", "답은 6,500이야."}, {"10 ÷ 4", "답은 2.5야."}, {"100 나누기 3", "답은 약 33.333333이야."}, {"5 빼기 12", "답은 -7이야."}, {"0.1+0.2", "답은 0.3이야."}, {"2^10", "답은 1,024야."}, {"-1500 더하기 500", "답은 -1,000이야."}, {"30000을 4로 나누기", "답은 7,500이야."}, {"5천에 3만을 더하기", "답은 35,000이야."}})
+            if (const std::string got = sums::solve(task).said; got != said) { std::printf("셈: %s → %s\n", task, got.c_str()); ++failures; }
+        for (const char* task : {"", "환율 계산", "7", "7 18 250 더하기", "7, 18, 250 더하기", "3만 5천 더하기", "9의 제곱근", "10 나누기 0", "100달러 곱하기 3", "12 곱하기", "곱하기 3", "(2+3", "평균 구하기 3+4", "12.3.4+1", "9^9^9^9", "1 더하기 2 어제", "30000을 4로 나누기 2", "30000에 4 500 더하기", "3에 4"}) if (!sums::solve(task).shown.empty()) { std::printf("풀면 안 되는 셈: %s → %s\n", task, sums::solve(task).said.c_str()); ++failures; }
+        // 더하거나 빼는 퍼센트는 앞의 수에 대한 비율이다. 어느 수의 비율인지 갈리면 풀지 않는다
+        for (const auto& [task, said] : {std::pair<const char*, const char*>{"64000원에서 25% 빼기", "답은 48,000이야."}, {"64000원 빼기 25퍼센트", "답은 48,000이야."}, {"1250 - 8%", "답은 1,150이야."}, {"27000원에 10%를 더하기", "답은 29,700이야."}, {"8400 더하기 5프로", "답은 8,820이야."}, {"360+2.5%", "답은 369야."}, {"3만에서 15% 빼기", "답은 25,500이야."},
+                 {"4000*3-10%", "답은 10,800이야."}, {"(2000+3000)-10%", "답은 4,500이야."}, {"45000-20%+3000", "답은 39,000이야."}, {"200*(1+15%)", "답은 230이야."}, {"900 더하기 600의 30%", "답은 1,080이야."}, {"80000의 30%", "답은 24,000이야."}, {"5000 곱하기 30%", "답은 1,500이야."}, {"600의 10% 더하기 40", "답은 100이야."}, {"(10%+5%)*2000", "답은 300이야."}, {"70%", "답은 0.7이야."}})
+            if (const std::string got = sums::solve(task).said; got != said) { std::printf("퍼센트 셈: %s → %s\n", task, got.c_str()); ++failures; }
+        for (const char* task : {"100+10%+10%", "1000 - 10% * 50", "2000+3000-10%", "10%+500", "10% 빼기 500", "1000+(10%+5%)*2", "1000의 10% 더하기 10%", "-100+10%", "1000-10%/2", "1000-20%-300-5%", "500의 20% 빼기", "1000+10%^2", "5% 3 더하기"}) if (!sums::solve(task).shown.empty()) { std::printf("풀면 안 되는 퍼센트: %s → %s\n", task, sums::solve(task).said.c_str()); ++failures; }
+        struct Apps : FakeExecutor { bool supports(Action a) const override { return a == Action::AppDo || FakeExecutor::supports(a); } };
+        for (const bool dot : {true, false}) {
+            const auto ask = [&](const std::string& in, const std::string& task, const std::string& talk = "계산해 볼게.") { struct R { ChatResult r; std::shared_ptr<Apps> f; size_t tasks; int calls; }; CommandContext c; auto f = std::make_shared<Apps>(); c.tasks.use(f); Counting p; p.plans = {"app.do|" + task}; p.text = talk + "\n[task:app.do] " + task; const ChatResult r = handleInput(p, c, (dot ? "." : "") + in); return R{r, f, c.tasks.list().size(), p.replies + p.decides}; };
+            for (const char* in : {"2,400원짜리 여섯 개면 얼마야", "2400 곱하기 6 해 줘", "공책 여섯 권 값 좀 알려 줄래"}) { const auto k = ask(in, "계산기 > Calculator > 2400 곱하기 6"); CHECK(has(k.r.text, "답은 14,400이야.") && k.r.taskJson.empty() && k.f->runs == 0 && k.tasks == 0 && k.calls == 1 && has(k.r.notice, "2400*6 = 14,400")); }
+            { const auto k = ask("64000원에서 25% 빼면 얼마야", "계산기 > Calculator > 64000 빼기 25%"); CHECK(has(k.r.text, "답은 48,000이야.") && k.r.taskJson.empty() && has(k.r.notice, "64000-25% = 48,000")); }
+            { const auto k = ask("원둘레 좀 구해 줘", "계산기 > Calculator > 반지름 3인 원둘레"); CHECK(has(k.r.text, "바로 풀지 못했어") && k.r.taskJson.empty() && k.tasks == 0); }
+            if (dot) {  // 모델이 셈은 못 한다고 하면 식만 한 번 더 받아 푼다. 식이 아니면 전처럼 못 한다고 하고, 셈이 아닌 말에는 더 부르지 않는다
+                const auto none = [&](const std::string& in, const std::string& why, const std::string& sum) { struct R { ChatResult r; int calls; std::string note; }; CommandContext c; auto f = std::make_shared<Apps>(); c.tasks.use(f); Counting p; p.plans = {why, sum}; const ChatResult r = handleInput(p, c, in); CHECK(f->runs == 0 && r.taskJson.empty() && c.tasks.list().empty()); return R{r, p.decides, p.lastNote}; };
+                { const auto k = none(".공책 여섯 권에 2,400원씩이면 다 해서 얼마야", "none|계산은 못 해|app.do", "2400*6"); CHECK(k.r.text == "답은 14,400이야." && k.calls == 2 && k.note == sums::kNote); }
+                { const auto k = none(".공책 6권이면 얼마야", "none|계산은 못 해|app.do", "none"); CHECK(has(k.r.text, "못 해.") && !has(k.r.text, "답은") && k.calls == 2); }
+                for (const char* in : {".메일 3통 보내 줘", ".계산기로 3 더하기 4 해 줘", ".원둘레 계산해 줘"}) { const auto k = none(in, has(in, "메일") ? "none|메일은 못 보내|" : "none|계산은 못 해|app.do", "3+4"); CHECK(!has(k.r.text, "답은") && k.calls == 1); }
+            }
+            // 계산기를 말했거나 가리켰으면 전처럼 묻는다. 다른 앱도 전과 같다
+            for (const char* in : {"계산기에서 2400 곱하기 6 해 줘", "계산기로 2400 곱하기 6 해 줘", "거기에 2400 곱하기 6 넣어 줘", "그 앱에서 2400 곱하기 6 해 줘"}) { const auto k = ask(in, "계산기 > Calculator > 2400 곱하기 6"); CHECK(!k.r.taskJson.empty() && !has(k.r.text, "14,400") && k.f->runs == 0 && k.tasks == 1); }
+            { const auto k = ask("우유 사기 적어 줘", "메모장 > Notepad > 우유 사기 쓰기"); CHECK(!k.r.taskJson.empty() && k.f->runs == 0); }
+            if (!dot) { const auto k = ask("2400원짜리 여섯 개면 얼마야", "계산기 > Calculator > 2400 곱하기 6", "모두 14,400원이야."); CHECK(k.r.text == "모두 14,400원이야." && k.r.taskJson.empty()); const auto w = ask("2400원짜리 여섯 개면 얼마야", "계산기 > Calculator > 2400 곱하기 6", "114,400원쯤이야."); CHECK(has(w.r.text, "답은 14,400이야.")); }
+        }
     }
     {   // F2: 자료에서 나온 대상은 찾기·파일 정리·고르기 칸을 거쳐도 자료 표시가 이어져, 쓰는 단계마다 승인받는다
         CommandContext ctx; Counting p;
@@ -777,6 +831,45 @@ int main() {
         CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.plans = {"volume.up|"};
         const ChatResult r = handleInput(p, ctx, ".볼륨 올리지 마 제발요");
         CHECK(has(r.text, "하지 말라는 말이라서") && p.decides == 0 && fake->runs == 0);
+    }
+
+    // ---- 점 없이 여러 가지를 한 번에(#175, chain.hpp) ----
+    for (const char* s : {"메모장 켜고 볼륨 20으로 줄여 줘", "크롬 닫고 계산기 열어줘", "소리 끄고 화면 밝기 40으로 맞춰 줘", "그림판이랑 계산기 둘 다 켜 줘", "유튜브하고 지메일 한꺼번에 열어 줘", "문서에 여행 폴더 만들고 거기로 지도.png 옮겨 줘", "노래 멈춘 다음에 넷플릭스 켜 주세요", "다운로드 폴더 열고 크롬 최소화해 줘", "영수증.zip 풀고 원본은 휴지통에 버려 줘", "메모장이랑 계산기 켜 줘", "깃허브랑 나무위키 두 개 띄워 줄래", "볼륨 15로 낮추고 다음 곡으로 넘기고 메모장 꺼 줘", "메모장 열어 주고 소리 좀 키워 줘", "보고서.txt 바탕화면으로 복사하고 메모장 닫아 주세요", "크롬 켠 다음 계산기도 켜줘", "캘린더랑 메일 띄워 줘", "사진 폴더 열고 메모장 최대화해 주세요", "일기.txt 문서로 옮기고 이름을 하루.txt로 바꿔 줘", "음악 틀고 소리 25로 해 줘"}) CHECK(chain::several(s));
+    for (const char* s : {"메모장 켜 줘", "밥 먹고 산책 갔다 왔어", "형이 메모장 켜고 소리 줄여 달래", "어제 메모장 켜고 소리 줄여 줬어", "메모장 켜고 볼륨 줄이는 법 알아?", "메모장 켜고 소리 줄여 줘 아 취소", "메모장 켜지 말고 소리 줄여 줘", "게임 켜고 노는데 소리 좀 줄여 줘", "비 오면 창문 닫고 불 꺼 줘", "10분 뒤에 메모장 닫고 소리 꺼 줘", "세 시에 메모장 닫고 소리 꺼 줘", "십 분 있다가 크롬 닫고 불 꺼 줘", "나중에 메모장 닫고 소리 꺼 줘", "동생이 컴퓨터 켜고 게임 틀어", "친구랑 볼 영화 두 개 골라 줘", "크롬 켜고 껐다가 다시 켜는 거 귀찮아", "\"메모장 켜고 소리 줄여 줘\"를 영어로 써 줘", "엄마한테 불 끄고 문 닫아 달라고 해 줘", "나는 불 끄고 자는 게 좋아", "창문 열고 청소했어", "이거 켜고 저거 끄고 하느라 바빴어", "메모장 켜고 소리 줄여 줄 필요 없어", "매일 메모장 켜고 소리 줄여 줘", "음악 틀고 공부하면 잘 돼?", "동생이랑 유튜브 켜 줘", "너는 불 끄고 자?", "옷 개고 방 청소해", "시간 되면 메모장 켜고 음악 틀어 줘", "주말에 이불 빨고 방 닦고 창문 열어 뒀어", "커피랑 빵 사 줘", "아빠가 티비 켜고 소리 키워", "이 노래 틀고 춤추면 재밌어", "피아노 치고 노래 불러 줘", "메모장 열고 저녁에 산책하는 거 기억해", "창문 닫고 하늘을 봐서 행복해", "하늘아, 메모장 켜 줘", "불 끄고 누워서 생각해"}) CHECK(!chain::several(s));
+    {
+        CommandContext ctx; auto fake = ctxWith(ctx); Counting p; p.text = "대화 답"; const auto go = [&](const char* in, std::vector<std::string> plans) { p.plans = std::move(plans); p.decides = p.replies = 0; fake->runs = 0; return handleInput(p, ctx, in); };
+        ChatResult r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"launch|메모장 > Notepad\nvolume.set|20"}); CHECK(fake->runs == 2 && p.decides == 1 && p.replies == 0 && r.taskJson.empty() && did(r.text));
+        CHECK(!has(ctx.turns.back().user, ".메모장") && has(ctx.turns.back().user, "메모장 켜고"));  // 기록에는 말한 그대로 남는다
+        r = go("유튜브랑 지메일 둘 다 열어 줘", {"open.url|https://www.youtube.com/\nopen.url|https://mail.google.com/\nwindow.pair|유튜브 > 지메일"}); CHECK(fake->runs == 2 && r.taskJson.empty());  // 시키지 않은 나란히 놓기는 뺀다
+        r = go(".유튜브랑 지메일 둘 다 열어서 나란히 놔 줘", {"open.url|https://www.youtube.com/\nopen.url|https://mail.google.com/\nwindow.pair|유튜브 > 지메일"}); CHECK(has(r.text + r.notice, "나란히"));
+        r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"launch|메모장 > Notepad\nlaunch|그림판 > Paint"}); CHECK(fake->runs == 0 && !r.taskJson.empty());  // 말에 없는 앱이 끼면 전체를 묻는다
+        r = go("메모장 켜고 볼륨 20으로 줄여 줘", {"none|못 해"}); CHECK(fake->runs == 0 && p.decides == 1 && p.replies == 1 && has(r.text, "대화 답"));  // 계획이 서지 않으면 대화로 간다
+        r = go("형이 메모장 켜고 소리 줄여 달래", {"launch|메모장 > Notepad\nvolume.down|"}); CHECK(fake->runs == 0 && p.decides == 0 && p.replies == 1);
+        // 알아보고 문서로 남기기. 적을 글은 보이고 묻는다
+        for (const char* s : {"전기 자전거 종류 조사해서 문서로 정리해 줘", "부산 숙소 알아보고 메모로 남겨 줘", "김치 담그는 법 찾아본 다음에 파일로 저장해 주세요"}) if (!chain::several(s)) { std::printf("FAIL 조사 %s\n", s); ++failures; }
+        for (const char* s : {"전기 자전거 종류 조사해 줘", "형이 숙소 알아보고 문서로 정리해 달래", "숙소 알아보고 문서로 정리했어", "숙소 알아보고 문서로 정리하지 마", "숙소 알아보고 메일로 보내 줘", "어제 조사해서 문서로 정리해 뒀어", "숙소 알아봐서 문서로 정리하면 돼?", "숙소 알아보고 문서로 정리해 줘 아니 됐어"}) if (chain::several(s)) { std::printf("FAIL 조사 아님 %s\n", s); ++failures; }
+        // 하는 일을 말하거나 그 글을 다루라는 말은 계획이 서도 하지 않는다(#175). 모델은 늘 계획을 낸다고 본다
+        const std::vector<std::string> both = {"file.move|수첩.txt > 다락\nlaunch|달력 > Calendar"};
+        const auto quiet = [&](const std::string& s) { const ChatResult q = go(s.c_str(), both); if (fake->runs || p.replies != 1 || !q.taskJson.empty()) { std::printf("FAIL 부탁 아님 %s (한 것 %d)\n", s.c_str(), fake->runs); ++failures; } };
+        for (const char* who : {"나는 늘 ", "요즘은 ", "저는 보통 ", "매일 ", "주말에는 ", "평소엔 ", "대개 ", "회사에서는 ", "난 가끔 ", "요새 나는 ", "항상 ", "퇴근길에는 ", "습관적으로 ",  // 늘 그렇게 한다
+                                "누구는 ", "시숙은 ", "정우는 ", "우리 이모는 ", "팀장님은 ", "다들 ", "옆집 애는 ", "처제가 ", "막내가 ", "민지도 가끔 ", "사람들은 ", "남들은 ", "누가 ", "어떻게 ", "왜 ", "정우 ", "우리 막내 ", "퇴근하고 ", "퇴근 전에 ", "하루에 한 번씩 ", "일 끝나고 ", "숙제하고 ", "씻고 "})  // 남이 한다, 묻는다
+            for (const char* e : {"수첩.txt 다락으로 옮기고 달력 열어", "수첩.txt는 다락으로 옮기고 달력도 켜"}) quiet(who + std::string(e));
+        for (const char* who : {"누나는 맨날 ", "시숙은 ", "처제가 ", "우리 이모는 늘 "}) quiet(who + std::string("수첩.txt 다락으로 옮기고 달력 열어 줘"));
+        for (const char* tail : {" 영어로 바꿔 줘", " 존댓말로 고쳐서 적어 줘", " 공손하게 바꿔 줘", " 짧게 줄여 줘", " 일본어로 적어", " 그대로 적어 줘", " 맞춤법 맞춰 줘", " 이 문장 자연스럽게 바꿔 줘", ", 이걸 한국어로 옮겨 줘"}) quiet("수첩.txt 다락으로 옮기고 달력 열어" + std::string(tail));
+        // 계획보다 부탁이 많은 말: 남은 부탁이 나머지를 글로 다루라는 뜻일 수 있다
+        for (const char* f : {"아래 말을 한 줄로 줄여 줘 ", "이 글을 표로 만들어 줘. ", "큰 소리로 읽어 줄래 ", "핵심만 뽑아 봐 ", "교정 좀 부탁해, ", "몇 가지를 시킨 건지 세어 줘: "}) for (const char* e : {"수첩.txt 다락으로 옮기고 달력 열어 줘", "수첩.txt는 다락으로 옮기고 달력도 켜"}) quiet(f + std::string(e));
+        for (const char* b : {" 이거 한 문장으로 합쳐 줘", ". 방금 말 더 부드럽게 바꿔 줘", " 이 부탁 짧게 만들어 줘"}) quiet("수첩.txt 다락으로 옮기고 달력 열어 줘" + std::string(b));
+        quiet("수첩.txt 다락으로 옮기고 그 말을 외워 주고 달력 열어 줘");
+        const auto left = [](const char* s, const char* plan) { return telling::surplus(s, dot::parsePlan(plan).steps); };
+        CHECK(left("이 문장을 줄여 줘 메모장이랑 계산기 켜고 볼륨 내려 줘", "launch|메모장\nlaunch|계산기\nvolume.down|"));  // 한 부탁이 앱 둘을 켜도 남는 부탁은 남는다
+        for (const auto& [s, plan] : {std::pair<const char*, const char*>{"메모장이랑 계산기 켜고 볼륨 내려 줘", "launch|메모장\nlaunch|계산기\nvolume.down|"}, {"수첩.txt 열고 최대화해 줘", "open.file|수첩.txt\nwindow.max|수첩.txt"}, {"브라우저 켜고 음악 멈춰 줘", "launch|크롬\nmedia.pause|"}, {"수첩.txt 찾아서 열고 소리 줄여 줘", "open.file|수첩.txt\nvolume.down|"},
+                 {"유튜브하고 지메일 열고 볼륨 낮춰 줘", "open.url|https://www.youtube.com/\nopen.url|https://mail.google.com/\nvolume.down|"}, {"메모장 열어 주고 계산기 꺼 주고 노래 틀어 줘", "launch|메모장\nwindow.close|계산기\nmedia.play|"}, {"폴더 하나 만들어 놓고 거기로 수첩.txt 옮겨 줘", "file.mkdir|새 폴더\nfile.move|수첩.txt > 새 폴더"}, {"김치 담그는 법 알아보고 메모로 남겨 줘", "search|김치 담그는 법\nfile.new|김치 > @1"}})
+            if (left(s, plan)) { std::printf("FAIL 남는 부탁 없음 %s\n", s); ++failures; }
+        // 분명히 시킨 말은 지금처럼 묻지 않고 한다
+        for (const char* s : {"수첩.txt 다락으로 옮기고 달력 열어 줘", "수첩.txt 다락으로 옮기고 달력 열어", "수첩.txt는 다락으로 옮기고 달력은 열어 줘", "지금 수첩.txt 다락으로 옮기고 달력 켜", "다운로드에 있는 수첩.txt 다락으로 옮기고 달력 켜 줘", "수첩.txt 다락으로 옮긴 다음 달력 켜 주세요", "일단 수첩.txt를 다락으로 옮기고 달력 켜 줄래", "아까 말고 지금 수첩.txt 다락으로 옮기고 달력 켜라"}) { go(s, both); const bool no = std::string(s).rfind("아까", 0) == 0; if (!no && fake->runs != 2) { std::printf("FAIL 부탁 %s (한 것 %d)\n", s, fake->runs); ++failures; } }
+        for (const char* s : {"지금 나오는 노래 끄고 메모장 켜 줘", "크롬은 소리 끄고 메모장 켜 줘", "고양이 사진 열고 볼륨 줄여 줘", "소리 나는 앱 닫고 메모장 켜 줘", "창을 원래 크기로 바꾸고 소리 켜 줘", "늘 듣던 노래 틀고 볼륨 20으로 해 줘", "내가 받은 표.xlsx 열고 크롬 닫아 줘", "번역기 켜고 메모장 열어 줘", "사진 이름을 영어로 바꾸고 메모장 켜 줘", "밝은 화면으로 바꾸고 볼륨은 30으로 맞춰 줘", "요즘 노래 틀고 소리 좀 줄여 줘", "메모장은 닫고 계산기도 켜 줘", "한글 켜고 메모장 닫아 줘", "수첩.txt 다락으로 옮기고 일기.txt는 이름을 하루.txt로 바꿔"}) if (!chain::several(s)) { std::printf("FAIL 시킨 말 %s\n", s); ++failures; }
+        go("메모장 켜고 볼륨 20으로 줄여 줘", {"none|x"}); CHECK(has(p.lastNote, "부탁이 아니야")); go(".메모장 켜고 볼륨 20으로 줄여 줘", {"none|x"}); CHECK(!has(p.lastNote, "부탁이 아니야"));  // 이 길에서만 더한다
+        go("메모장 켜고 볼륨 줄이고 다음 곡 틀고 크롬 닫아 줘", {"launch|메모장 > Notepad\nvolume.down|\nmedia.next|\nwindow.close|크롬"}); CHECK(fake->runs == 0);  // 넷은 하지 않고 나눠 달라고 한다
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

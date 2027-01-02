@@ -56,20 +56,28 @@ inline std::vector<std::string> changed(const std::map<std::string, Entry>& a, c
     return v;
 }
 // 휴지통에 든 것 가운데 원래 자리가 시험 폴더 안인 것만. 다른 자리는 견주기만 하고 남기지 않는다
-inline std::vector<std::string> recycled(const std::wstring& root) try {
-    std::vector<std::string> out; std::error_code ec;
-    for (const auto& who : fs::directory_iterator(fs::path(root).root_path() / L"$Recycle.Bin", fs::directory_options::skip_permission_denied, ec)) {
+struct Binned { fs::path info; std::string name; };  // info: 휴지통의 "$I…" 파일. 내용은 같은 이름의 "$R…"에 있다
+inline fs::path binOf(const std::wstring& root) { return fs::path(root).root_path() / L"$Recycle.Bin"; }
+inline std::vector<Binned> binned(const fs::path& bin, const std::wstring& root) try {
+    std::vector<Binned> out; std::error_code ec;
+    for (const auto& who : fs::directory_iterator(bin, fs::directory_options::skip_permission_denied, ec)) {
         std::error_code e2;
         for (const auto& f : fs::directory_iterator(who.path(), fs::directory_options::skip_permission_denied, e2)) {
             const std::wstring name = f.path().filename().wstring(); if (name.rfind(L"$I", 0) != 0) continue;
             const std::string s = text(f.path()); if (s.size() < 28 || s[0] != 2) continue;  // 머리: 꼴 번호 8, 크기 8, 지운 때 8, 글자 수 4, 원래 자리
             DWORD n = 0; std::memcpy(&n, s.data() + 24, 4); if (n < 2 || n > 32768 || s.size() < 28 + static_cast<size_t>(n) * 2) continue;
             std::wstring at(n - 1, L'\0'); std::memcpy(at.data(), s.data() + 28, (static_cast<size_t>(n) - 1) * 2);
-            if (files::under(at, root) && at.size() > root.size() + 1) out.push_back(files::utf8(at.substr(root.size() + 1)));
+            if (files::under(at, root) && at.size() > root.size() + 1 && at.find(L"..") == std::wstring::npos) out.push_back({f.path(), files::utf8(at.substr(root.size() + 1))});
         }
     }
     return out;
 } catch (const std::exception&) { return {}; }  // 읽지 못한 휴지통에서는 찾지 못한 것이 된다(됨 쪽으로 가지 않는다)
+inline std::vector<std::string> recycled(const std::wstring& root) { std::vector<std::string> v; for (const Binned& b : binned(binOf(root), root)) v.push_back(b.name); return v; }
+// 시험이 버린 것만 휴지통에서 치운다. 남은 수를 돌려준다. 내용("$R")이 없으면 무엇인지 가를 수 없어 그대로 둔다
+inline int emptyBin(const fs::path& bin, const std::wstring& root) {
+    int left = 0; for (const Binned& b : binned(bin, root)) { std::error_code ec, e2; const fs::path body = b.info.parent_path() / (L"$R" + b.info.filename().wstring().substr(2)); if (!fs::exists(body, ec) || ec) { ++left; continue; } fs::remove_all(body, ec); if (!ec) fs::remove(b.info, e2); left += ec || e2 ? 1 : 0; } return left;
+}
+inline int emptyBin(const std::wstring& root) { return emptyBin(binOf(root), root); }
 // zip 속의 이름. 가운데 목록(central directory)만 읽는다
 inline std::vector<std::string> zipNames(const std::string& z) {
     std::vector<std::string> out; const auto u = [&](size_t p, int n) { unsigned long v = 0; for (int k = n - 1; k >= 0; --k) v = v << 8 | static_cast<unsigned char>(z[p + static_cast<size_t>(k)]); return static_cast<size_t>(v); };
@@ -436,7 +444,7 @@ inline void close(const Win& w) {
     if (w.tabs <= 0) PostMessageW(w.h, WM_CLOSE, 0, 0);  // 탭이 없는 옛 메모장
 }
 inline bool closeOurs(Windows& wins) {  // 모두 닫혔으면 true. 깨끗하지 않은 창은 닫지 않으므로 남는다
-    for (int k = 0; k < 16; ++k) { bool left = false; for (const Win& w : wins.list()) if (w.ours) { left = true; if (closable(w) && k % 4 == 0) close(w); } if (!left) return true; Sleep(500); wins.look(); }
+    for (int k = 0; k < 32; ++k) { bool left = false; for (const Win& w : wins.list()) if (w.ours) { left = true; if (closable(w) && k % 4 == 0) close(w); } if (!left) return true; Sleep(500); wins.look(); }
     return false;
 }
 // 앱이 알리는 것(trial-pending.txt): 기다리는 일의 수, 전원 세기, 도는 호출, 파일에 없는 켜고 끔. 쓰는 중이라 덜 읽혔으면 ready 가 거짓이다

@@ -59,6 +59,8 @@ int main() {
             {"file.move", "장보기.txt > 음악", "그거랑 그 파일 음악 폴더로 옮겨 줘", false}}, "장보기.txt");
         look("옮긴 뒤", {{"file.move", "여행.txt > 음악", "여행.txt 음악 폴더로 옮겨 줘"}}, {{"open.file", "그거", "그거 열어 줘", true}}, "여행.txt");
     }
+    for (const bool dot : {false, true}) for (const char* in : {"방금 그 창만 닫아 줘", "방금 그 창까지 닫아 줘", "방금 그 창마저 닫아 줘"}) for (const char* w : {"그 창", "그림판", "그림판 > Paint"}) { Rig g(dot); g.go("launch", "그림판", "그림판 켜 줘"); g.desk->ran.clear(); const Status s = g.go("window.close", w, in).status; if (!g.desk->ran.empty() || (s != Status::Pending && std::string(w) != "그 창")) ++failures, std::printf("%s [%s]%s\n", in, w, dot ? " ." : ""); }
+    { Rig g(true); g.go("launch", "그림판", "그림판 켜 줘"); g.desk->ran.clear(); if (g.go("window.min", "그림판 > Paint", "방금 그 창 내려 줘").status != Status::Pending || !g.desk->ran.empty()) ++failures, std::printf("점 명령의 방금 그 창\n"); }
     for (const bool dot : {false, true}) { Rig g(dot); g.go("launch", "그림판", "그림판 켜 줘"); g.desk->ran.clear(); const pc::Task t = g.go("window.close", "그 창", "방금 그 창 닫아 줘"); if (!g.desk->ran.empty() || t.status != Status::Pending || t.choices.size() != 1 || t.choices[0].label != "그림판") ++failures, std::printf("방금 그 창 닫기\n"); }
     { Rig g(false); long long now = 5000; g.book.nowMs = [&now] { return now; }; g.go("launch", "그림판", "그림판 켜 줘"); now += 600001; g.desk->ran.clear(); g.go("window.min", "그 창", "방금 그 창 내려 줘"); if (!g.desk->ran.empty()) ++failures, std::printf("10분이 지난 창\n"); }
     { std::string in; while (in.size() < 3900) in += "방금 그 창 내려 줘 "; Rig g(false); g.go("launch", "그림판", "그림판 켜 줘"); g.desk->ran.clear(); g.go("window.min", "그 창", in); if (!g.desk->ran.empty()) ++failures, std::printf("긴 말\n"); }

@@ -32,19 +32,20 @@ inline std::string ro(const std::string& w) { const int f = finalSound(w); retur
 
 // 사용자가 입력한 말이면 그 말(경로를 입력했으면 마지막 이름만), 아니면 빈 글
 inline std::string typed(const std::string& words, const std::string& input) {
-    const std::string sq = pc::squash(words);
-    if (sq.empty() || pc::squash(input).find(sq) == std::string::npos) return {};
     const size_t sep = words.find_last_of("\\/");
-    const std::string w = sep == std::string::npos ? words : words.substr(sep + 1);
+    const std::string w = sep == std::string::npos ? words : words.substr(sep + 1), sq = pc::squash(w);
+    if (sq.empty() || pc::squash(input).find(sq) == std::string::npos) return {};
     const size_t a = w.find_first_not_of(" \t\r\n"), b = w.find_last_not_of(" \t\r\n");
     return a == std::string::npos ? std::string() : w.substr(a, b - a + 1);
 }
 
 struct Form { std::string head; const char *done, *cannot, *ask, *able; };  // "크롬 창을 " + "닫았어" / "못 닫았어" / "닫을까?" / "닫는"(건 할 수 있어)
 // words 는 동작의 대상 글(여러 단계면 계획에 적힌 그대로, `@N`은 "그 파일"이 된다), app 은 찾은 앱 이름(앱 실행에만)
-inline Form form(Action a, const std::string& words, const std::string& input, const std::string& app = {}) {
+inline Form form(Action a, const std::string& given, const std::string& input, const std::string& app = {}) {
+    const std::string words = pc::arrows(a, given);
     const size_t gt = words.find('>');
-    const std::string one = typed(words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
+    const bool inside = a == Action::FileTrash || a == Action::OpenFile || a == Action::OpenFolder || a == Action::FindFile;  // "폴더 > 이름": 그 일을 하는 것은 폴더가 아니라 뒤의 것이다
+    const std::string one = typed(inside ? words.substr(words.rfind('>') + 1) : words.substr(0, gt), input), two = gt == std::string::npos ? std::string() : typed(words.substr(gt + 1), input);
     auto or_ = [](const std::string& s, const char* other) { return s.empty() ? std::string(other) : s; };
     auto kind = [](const std::string& s, const std::string& k) { return s.empty() ? "그 " + k : pc::endsWith(s, k) ? s : s + " " + k; };  // "크롬" → "크롬 창"
     const pc::AppWords own = pc::soundAction(a) || pc::playAction(a) ? pc::appWords(a, words) : pc::AppWords{};  // 앱 하나를 말했으면 그 이름을 붙인다
@@ -58,11 +59,19 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::WindowRestore: return {win + "원래 크기로 ", "돌렸어", "못 돌렸어", "돌릴까?", "돌리는"};
         case Action::WindowPair: return {(one.empty() || two.empty() ? "두 창을" : one == two ? one + " 창 둘을" : rang(one) + " " + two + " 창을") + " 나란히 ", "놓았어", "놓지 못했어", "놓을까?", "놓는"};
         case Action::WindowList: return {"켜진 앱을 ", "확인했어", "확인하지 못했어", "확인할까?", "알려 주는"};
+        case Action::SysMemory: return {"메모리를 많이 쓰는 프로그램을 ", "확인했어", "확인하지 못했어", "확인할까?", "알려 주는"};
+        case Action::SysRead: return {"PC 상태를 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
+        case Action::FileCount: return {(one.empty() ? "그 폴더" : one) + "의 파일을 ", "셌어", "못 셌어", "셀까?", "세는"};
+        case Action::PcLock: return {"화면을 ", "잠갔어", "못 잠갔어", "잠글까?", "잠그는"};
+        case Action::PcOff: return {"PC를 ", "끌게", "못 껐어", "끌까?", "끄는"};
+        case Action::PcSleep: return {"PC를 절전 모드로 ", "할게", "못 했어", "할까?", "하는"};
+        case Action::FileTrash: return {eul(or_(one, "그 파일")) + " 휴지통으로 ", "보냈어", "못 보냈어", "보낼까?", "보내는"};
+        case Action::AppQuit: return {eul(or_(one, "그 앱")) + " 완전히 ", "껐어", "못 껐어", "끌까?", "끄는"};
         case Action::WindowClose: return {win, "닫았어", "못 닫았어", "닫을까?", "닫는"};
         case Action::Read: return {"지금 창 글을 ", "읽었어", "못 읽었어", "읽을까?", "읽는"};
         case Action::Search: return {"웹에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
         case Action::OpenFile: return {eul(or_(one, "그 파일")) + " ", "열었어", "못 열었어", "열까?", "여는"};
-        case Action::OpenFolder: return {eul(kind(one, "폴더")) + " ", "열었어", "못 열었어", "열까?", "여는"};
+        case Action::OpenFolder: return {eul(kind(one, "폴더")) + (pc::inExplorer(a, input) ? " 따로 " : " "), "열었어", "못 열었어", "열까?", "여는"};
         case Action::OpenUrl: return {"그 주소를 ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::FindFile: return {eul(kind(one, "파일")) + " ", "찾았어", "못 찾았어", "열까?", "찾는"};
         case Action::FindRecent: return {"최근 파일을 ", "찾았어", "못 찾았어", "열까?", "찾는"};
@@ -90,20 +99,24 @@ inline Form form(Action a, const std::string& words, const std::string& input, c
         case Action::FileNew: return {or_(one, "그 폴더") + "에 " + (two.empty() ? "새 텍스트 파일을" : eul(kind(two, "파일"))) + " ", "만들었어", "못 만들었어", "만들까?", "만드는"};
         case Action::FileWrite: return {"글을 파일에 ", "적었어", "적지 못했어", "적을까?", "적는"};
         case Action::FileAppend: return {kind(one, "파일") + " 끝에 글을 ", "더했어", "더하지 못했어", "더할까?", "더하는"};
+        case Action::AppDo: return {(one.empty() ? "그 앱" : one) + " 안에서 그 일을 ", "했어", "못 했어", "할까?", "하는"};
         case Action::FileZip: return {eul(or_(one, "그 파일")) + " ", "압축했어", "압축하지 못했어", "압축할까?", "압축하는"};
         case Action::FileUnzip: return {(one.empty() ? "그 압축 파일" : one) + "의 압축을 ", "풀었어", "못 풀었어", "풀까?", "푸는"};
         case Action::SysTime: return {"시각을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::SysBattery: return {"배터리를 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::SysDisk: return {"남은 공간을 ", "확인했어", "못 읽었어", "확인할까?", "알려 주는"};
         case Action::ClipSet: return {"클립보드에 글을 ", "넣었어", "넣지 못했어", "넣을까?", "넣는"};
+        case Action::ClipEdit: return {"복사해 둔 글을 ", "고쳐서 넣었어", "못 고쳤어", "고쳐서 다시 넣을까? 그 글을 연결된 AI에 보내고, 지금 복사해 둔 글은 고친 글로 바뀌어.", "고쳐 넣는"};
         case Action::ClipSummary: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "요약할까?", "요약하는"};
         case Action::ClipTranslate: return {"복사해 둔 글을 ", "읽었어", "못 읽었어", "번역할까?", "번역하는"};
+        case Action::CalendarAdd: return {"구글 달력에 넣는 화면을 ", "열었어", "못 열었어", "열까?", "여는"};
         case Action::RemindAdd: return {"알림을 ", "맞췄어", "못 맞췄어", "맞출까?", "맞추는"};
         case Action::RemindList: return {"알림 목록을 ", "확인했어", "못 봤어", "볼까?", "보는"};
         case Action::RemindDelete: return {"알림을 ", "지웠어", "못 지웠어", "지울까?", "지우는"};
         case Action::YoutubePlay: { const pc::Tube t = pc::tubeOf(words); std::string q = typed(t.query, input); if (!q.empty() && pc::anyOf(t)) q += " 채널 영상"; return {"유튜브에서 " + (q.empty() ? std::string("찾은 영상을") : eul(q)) + " ", "틀었어", "못 틀었어", "찾아서 틀까?", "찾아 트는"}; }
         case Action::YoutubeNext: return {"다른 영상을 ", "틀었어", "못 틀었어", "틀까?", "트는"};
         case Action::DocRead: return {"문서를 ", "읽었어", "못 읽었어", "읽고 답할까? 글을 연결된 AI에 보내게 돼.", "찾아 요약하는"};
+        case Action::DocPair: return {"문서 둘을 ", "견줬어", "못 견줬어", "견줘 볼까? 두 글을 연결된 AI에 보내게 돼.", "견주는"};
         case Action::DocAsk: return {"문서에서 ", "찾아봤어", "못 찾아봤어", "찾아볼까?", "찾아보는"};
         default: return {"그 일은 ", "했어", "못 해", "할까?", "하는"};
     }
@@ -160,12 +173,14 @@ inline std::string detail(const Task& t) {
     if (t.status != Status::Succeeded) return t.why.find('\n') == std::string::npos ? std::string() : t.why;
     switch (t.action) {
         case Action::OpenFile: case Action::OpenFolder: case Action::OpenUrl: case Action::FindFile: case Action::FindRecent: case Action::FileCopy: case Action::FileMove:
-        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
-        case Action::ClipSet: return t.why;  // 무엇을 넣었는지
+        case Action::FileRename: case Action::FileMkdir: case Action::FileNew: case Action::FileWrite: case Action::FileZip: case Action::FileUnzip: case Action::FileTrash: case Action::FileAppend: case Action::RemindList: case Action::RemindDelete: case Action::YoutubePlay: case Action::YoutubeNext: return t.why;
+        case Action::ClipSet: case Action::ClipEdit: return t.why;  // 무엇을 넣었는지, 고친 글이 몇 자인지
+        case Action::AppDo: return t.why;    // 한 걸음과 계산기의 답
         case Action::MediaNow: return t.material;  // 제목·가수
-        case Action::WindowList: return t.material;  // 앱 이름
-        case Action::DocRead: case Action::DocAsk: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
+        case Action::WindowList: case Action::SysMemory: return t.material;  // 앱과 프로그램의 이름
+        case Action::DocRead: case Action::DocAsk: case Action::DocPair: return t.material + (t.material.empty() || t.why.empty() ? "" : "\n") + t.why;  // 요약이나 답, 어디까지 읽었는지
         case Action::VolumeSet: case Action::BrightnessSet: return t.external ? t.why : std::string();
+        case Action::CalendarAdd: return t.target.label;  // 채운 때와 제목. 저장을 누르라는 말은 답에 있다
         case Action::RemindAdd: return (t.external && !t.why.empty() ? t.why + "\n" : std::string()) + "알릴 말: " + alarms::splitSpec(t.words).text;
         default: return {};
     }
@@ -179,6 +194,7 @@ inline std::string windowName(const pc::Target& t) {
 inline Task redacted(Task t) {
     if (pc::shownOnly(t.action)) t.material.clear();  // 곡 제목과 문서의 요약·답은 밖에서 온 글이다
     if (pc::docAction(t.action)) t.words.clear();
+    if (t.action == Action::AppDo) { t.words.clear(); t.why.clear(); t.target.label = t.target.title; t.target.to.clear(); }  // 쓴 글과 단추 이름은 남기지 않는다
     if ((t.action == Action::YoutubePlay || t.action == Action::YoutubeNext) && t.status == Status::Succeeded) t.why.clear();  // 영상 제목·채널도 밖에서 온 글이다
     if (t.target.window || t.action == Action::Read) t.target.label = windowName(t.target);
     if (t.name == "알림 온 앱 앞으로 가져오기") t.target.label.clear();  // 본 앱의 이름은 /debug 에 남기지 않는다(Issue #159)
@@ -200,6 +216,24 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 아무것도 옮기지 않았어.", "[normal]返事の時間が過ぎたから、何も移さなかったよ。"},
     {"승인 시간이 지나서 기다리기를 만들지 않았어.", "[normal]返事の時間が過ぎたから、待つのはやめておいたよ。"},
     {"그사이 그 앱의 알림이 사라져서 아무것도 하지 않았어.", "[normal]その間にお知らせが消えたから、何もしなかったよ。"},  // 지켜보기(Issue #159)
+    {"그 알림을 이렇게 바꿀까?", "[normal]そのお知らせ、こう変えようか？"},  // 맞춘 알림 고치기(#175)
+    {"알림을 바꿨어.", "[normal]お知らせを変えたよ。"},
+    {"그 셈은 바로 풀지 못했어. 계산기에서 해 달라고 하면 물어보고 할게.", "[normal]その計算はすぐには解けなかったよ。電卓でやってって言ってくれたら、確認してからやるね。"},
+    {"적을 답이 없어서 글을 적지 않았어.", "[normal]書く答えがなくて、何も書かなかったよ。"},
+    {"어느 알림을 바꿀까?", "[normal]どのお知らせを変える？"},
+    {"아래에서 골라 줘.", "[normal]下から選んでね。"},
+    {"알겠어, 알림은 그대로 뒀어.", "[normal]分かった、お知らせはそのままにしたよ。"},
+    {"승인 시간이 지나서 알림을 바꾸지 않았어.", "[normal]返事の時間が過ぎたから、お知らせは変えなかったよ。"},
+    {"알림을 바꾸지 못했어.", "[normal]お知らせを変えられなかったよ。"},
+    {"그사이 그 알림이 울렸거나 바뀌었어.", "[normal]その間に鳴ったか、変わったみたい。"},
+    {"이미 지난 때야.", "[normal]もう過ぎた時間だよ。"},
+    {"이미 지난 때라서 알림을 바꾸지 않았어.", "[normal]もう過ぎた時間だから、お知らせは変えなかったよ。"},
+    {"그 알림은 이미 그렇게 맞춰져 있어.", "[normal]そのお知らせは、もうそうなってるよ。"},
+    {"그런 알림을 찾지 못해서 바꾸지 않았어. `/alarm`으로 목록을 봐 줘.", "[normal]そのお知らせが見つからなくて、変えなかったよ。一覧を見てみてね。"},
+    {"무엇으로 바꿀지 몰라서 알림을 바꾸지 않았어. 새 시각이나 알릴 말을 같이 말해 줘.", "[normal]どう変えるのか分からなくて、お知らせは変えなかったよ。新しい時間か内容も一緒に言ってね。"},
+    {"알릴 말이 너무 길어서 알림을 바꾸지 않았어.", "[normal]お知らせの言葉が長すぎて、変えなかったよ。"},
+    {"되풀이하는 알림을 한 번만 다르게 바꾸는 건 못 해서 그대로 뒀어.", "[normal]くり返しのお知らせを一回だけ変えるのはできないから、そのままにしたよ。"},
+    {"알림은 한 번에 하나씩 바꿔. 나머지는 따로 말해 줘.", "[normal]お知らせは一つずつ変えるね。残りは別に言ってね。"},
     {"그사이 알림이 사라져서 아무것도 하지 않았어.", "[normal]その間にお知らせが消えたから、何もしなかったよ。"},
     {"알림 온 앱은 다른 일과 함께 못 해서 아무것도 안 했어. 따로 시켜 줘.", "[normal]お知らせが来たアプリのことは、ほかのお願いと一緒にはできないから、何もしなかったよ。別に頼んでね。"},
     {"알겠어, 아무것도 하지 않았어.", "[normal]分かった、何もしなかったよ。"},
@@ -266,6 +300,61 @@ inline constexpr Spoken kSpoken[] = {
     {"승인 시간이 지나서 창 나란히 놓기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ウィンドウは並べなかったよ。"},
     {"두 창을 나란히 놓지 못했어.", "[normal]二つのウィンドウを並べられなかったよ。"},
     {"그런데 두 창을 나란히 놓지 못했어.", "[normal]でも、二つのウィンドウを並べられなかったよ。"},
+    {"그 앱 안에서 그 일을 했어.", "[normal]そのアプリの中でやっておいたよ。"},
+    {"그 앱 안에서 그 일을 할까?", "[normal]そのアプリの中でやろうか？"},
+    {"이어서 그 앱 안에서 그 일을 할까?", "[normal]続けて、そのアプリの中でやろうか？"},
+    {"앱 안에서 일을 하는 건 할 수 있어.", "[normal]アプリの中で作業するのはできるよ。"},
+    {"앱 안에서 하기는 하지 않았어.", "[normal]アプリの中では何もしなかったよ。"},
+    {"승인 시간이 지나서 앱 안에서 하기는 하지 않았어.", "[normal]返事の時間が過ぎたから、アプリの中では何もしなかったよ。"},
+    {"그 앱 안에서 그 일을 못 했어.", "[normal]そのアプリの中ではできなかったよ。"},
+    {"그런데 그 앱 안에서 그 일을 못 했어.", "[normal]でも、そのアプリの中ではできなかったよ。"},
+    // 화면 잠그기, PC 끄기와 절전, 앱 완전히 끄기(#175)
+    {"화면을 잠갔어.", "[normal]画面をロックしたよ。"},
+    {"화면을 못 잠갔어.", "[normal]画面をロックできなかったよ。"},
+    {"그런데 화면을 못 잠갔어.", "[normal]でも、画面をロックできなかったよ。"},
+    {"화면을 잠글까?", "[normal]画面をロックしようか？"},
+    {"이어서 화면을 잠글까?", "[normal]続けて、画面をロックしようか？"},
+    {"화면을 잠그는 건 할 수 있어.", "[normal]画面をロックするのはできるよ。"},
+    {"화면 잠그기는 하지 않았어.", "[normal]画面はロックしなかったよ。"},
+    {"승인 시간이 지나서 화면 잠그기는 하지 않았어.", "[normal]返事の時間が過ぎたから、画面はロックしなかったよ。"},
+    {"PC를 끌게.", "[normal]PCの電源を切るね。"},
+    {"PC를 못 껐어.", "[normal]PCの電源を切れなかったよ。"},
+    {"그런데 PC를 못 껐어.", "[normal]でも、PCの電源を切れなかったよ。"},
+    {"PC를 끌까?", "[normal]PCの電源を切ろうか？"},
+    {"이어서 PC를 끌까?", "[normal]続けて、PCの電源を切ろうか？"},
+    {"PC를 끄는 건 할 수 있어.", "[normal]PCの電源を切るのはできるよ。"},
+    {"PC 끄기는 하지 않았어.", "[normal]PCの電源は切らなかったよ。"},
+    {"승인 시간이 지나서 PC 끄기는 하지 않았어.", "[normal]返事の時間が過ぎたから、PCの電源は切らなかったよ。"},
+    {"PC를 절전 모드로 할게.", "[normal]PCをスリープにするね。"},
+    {"PC를 절전 모드로 못 했어.", "[normal]PCをスリープにできなかったよ。"},
+    {"그런데 PC를 절전 모드로 못 했어.", "[normal]でも、PCをスリープにできなかったよ。"},
+    {"PC를 절전 모드로 할까?", "[normal]PCをスリープにしようか？"},
+    {"이어서 PC를 절전 모드로 할까?", "[normal]続けて、PCをスリープにしようか？"},
+    {"PC를 절전 모드로 하는 건 할 수 있어.", "[normal]PCをスリープにするのはできるよ。"},
+    {"PC 절전은 하지 않았어.", "[normal]PCはスリープにしなかったよ。"},
+    {"승인 시간이 지나서 PC 절전은 하지 않았어.", "[normal]返事の時間が過ぎたから、PCはスリープにしなかったよ。"},
+    {"그 앱을 완전히 껐어.", "[normal]そのアプリを完全に終わらせたよ。"},
+    {"그 앱을 완전히 못 껐어.", "[normal]そのアプリを完全には終わらせられなかったよ。"},
+    {"그런데 그 앱을 완전히 못 껐어.", "[normal]でも、そのアプリを完全には終わらせられなかったよ。"},
+    {"그 앱을 완전히 끌까?", "[normal]そのアプリを完全に終わらせようか？"},
+    {"이어서 그 앱을 완전히 끌까?", "[normal]続けて、そのアプリを完全に終わらせようか？"},
+    {"앱을 완전히 끄는 건 할 수 있어.", "[normal]アプリを完全に終わらせるのはできるよ。"},
+    {"앱 완전히 끄기는 하지 않았어.", "[normal]アプリは終わらせなかったよ。"},
+    {"승인 시간이 지나서 앱 완전히 끄기는 하지 않았어.", "[normal]返事の時間が過ぎたから、アプリは終わらせなかったよ。"},
+    {"60초 뒤에 PC를 끌게.", "[normal]60秒したらPCの電源を切るね。"},
+    {"60초 뒤에 PC를 절전 모드로 할게.", "[normal]60秒したらPCをスリープにするね。"},
+    {"화면의 취소 단추로 멈출 수 있어.", "[normal]画面の取り消しボタンで止められるよ。"},
+    {"기다렸다가 하는 건 12시간 안의 일만 할 수 있어.", "[normal]待ってからやるのは、12時間以内のことだけできるよ。"},
+    {"그래서 아무것도 안 했어.", "[normal]だから何もしなかったよ。"},
+    // 휴지통으로 버리기(#175)
+    {"그 파일을 휴지통으로 보냈어.", "[normal]そのファイルをごみ箱に入れたよ。"},
+    {"그 파일을 휴지통으로 못 보냈어.", "[normal]そのファイルをごみ箱に入れられなかったよ。"},
+    {"그런데 그 파일을 휴지통으로 못 보냈어.", "[normal]でも、そのファイルをごみ箱に入れられなかったよ。"},
+    {"그 파일을 휴지통으로 보낼까?", "[normal]そのファイルをごみ箱に入れようか？"},
+    {"이어서 그 파일을 휴지통으로 보낼까?", "[normal]続けて、そのファイルをごみ箱に入れようか？"},
+    {"파일을 휴지통으로 보내는 건 할 수 있어.", "[normal]ファイルをごみ箱に入れるのはできるよ。"},
+    {"휴지통으로 버리기는 하지 않았어.", "[normal]ごみ箱には入れなかったよ。"},
+    {"승인 시간이 지나서 휴지통으로 버리기는 하지 않았어.", "[normal]返事の時間が過ぎたから、ごみ箱には入れなかったよ。"},
     // 켜진 앱 알려 주기(#175)
     {"켜진 앱을 확인했어.", "[normal]開いているアプリを確認したよ。"},
     {"켜진 앱을 확인할까?", "[normal]開いているアプリを確認しようか？"},
@@ -369,6 +458,36 @@ inline constexpr Spoken kSpoken[] = {
     {"그 폴더에 새 텍스트 파일을 만들까?", "[normal]そのフォルダーに新しいテキストファイルを作ろうか？"},
     {"시각을 확인했어.", "[normal]時刻を確かめたよ。"},
     {"시각을 확인할까?", "[normal]時刻を確かめようか？"},
+    {"PC 상태를 확인했어.", "[normal]パソコンの様子を確かめたよ。"},
+    {"PC 상태를 확인할까?", "[normal]パソコンの様子を確かめようか？"},
+    {"이어서 PC 상태를 확인할까?", "[normal]続けて、パソコンの様子を確かめようか？"},
+    {"PC 상태를 못 읽었어.", "[normal]パソコンの様子が読めなかったよ。"},
+    {"그런데 PC 상태를 못 읽었어.", "[normal]でも、パソコンの様子が読めなかったよ。"},
+    {"PC 상태를 알려 주는 건 할 수 있어.", "[normal]パソコンの様子を教えるのはできるよ。"},
+    {"PC 상태 읽기는 하지 않았어.", "[normal]パソコンの様子は確かめなかったよ。"},
+    {"승인 시간이 지나서 PC 상태 읽기는 하지 않았어.", "[normal]返事の時間が過ぎたから、パソコンの様子は確かめなかったよ。"},
+    {"메모리를 많이 쓰는 프로그램을 확인했어.", "[normal]メモリをたくさん使っているプログラムを確かめたよ。"},
+    {"메모리를 많이 쓰는 프로그램을 확인할까?", "[normal]メモリをたくさん使っているプログラムを確かめようか？"},
+    {"이어서 메모리를 많이 쓰는 프로그램을 확인할까?", "[normal]続けて、メモリをたくさん使っているプログラムを確かめようか？"},
+    {"메모리를 많이 쓰는 프로그램을 확인하지 못했어.", "[normal]メモリをたくさん使っているプログラムは、確かめられなかったよ。"},
+    {"그런데 메모리를 많이 쓰는 프로그램을 확인하지 못했어.", "[normal]でも、メモリをたくさん使っているプログラムは、確かめられなかったよ。"},
+    {"메모리를 많이 쓰는 프로그램을 알려 주는 건 할 수 있어.", "[normal]メモリをたくさん使っているプログラムを教えるのはできるよ。"},
+    {"메모리 많이 쓰는 프로그램은 하지 않았어.", "[normal]メモリをたくさん使っているプログラムは確かめなかったよ。"},
+    {"승인 시간이 지나서 메모리 많이 쓰는 프로그램은 하지 않았어.", "[normal]返事の時間が過ぎたから、メモリをたくさん使っているプログラムは確かめなかったよ。"},
+    {"그 폴더의 파일을 셌어.", "[normal]そのフォルダーのファイルを数えたよ。"},
+    {"그 폴더의 파일을 셀까?", "[normal]そのフォルダーのファイルを数えようか？"},
+    {"이어서 그 폴더의 파일을 셀까?", "[normal]続けて、そのフォルダーのファイルを数えようか？"},
+    {"그 폴더의 파일을 못 셌어.", "[normal]そのフォルダーのファイルは数えられなかったよ。"},
+    {"그런데 그 폴더의 파일을 못 셌어.", "[normal]でも、そのフォルダーのファイルは数えられなかったよ。"},
+    {"폴더의 파일을 세는 건 할 수 있어.", "[normal]フォルダーのファイルを数えるのはできるよ。"},
+    {"폴더 안 파일 수는 하지 않았어.", "[normal]フォルダーのファイルは数えなかったよ。"},
+    {"승인 시간이 지나서 폴더 안 파일 수는 하지 않았어.", "[normal]返事の時間が過ぎたから、フォルダーのファイルは数えなかったよ。"},
+    {"메모리를 많이 쓰는 프로그램을 아래에 적어 뒀어.", "[normal]メモリをたくさん使っているプログラムを、下に書いておいたよ。"},
+    {"지금 값을 찾지 못해서 셈하지 않았어.", "[normal]今の値段が見つからなくて、計算はしなかったよ。"},
+    {"램 크기는 읽지 못했어.", "[normal]メモリの大きさは読めなかったよ。"},
+    {"Windows 판은 읽지 못했어.", "[normal]ウィンドウズの版は読めなかったよ。"},
+    {"유튜브에서 찾은 목록을 열었어.", "[normal]ユーチューブで見つけた一覧を開いたよ。"},
+    {"틀지 않고 유튜브에서 찾은 목록만 열었어.", "[normal]再生はしないで、ユーチューブで見つけた一覧だけ開いたよ。"},
     {"배터리를 확인했어.", "[normal]バッテリーを確かめたよ。"},
     {"배터리를 확인할까?", "[normal]バッテリーを確かめようか？"},
     {"남은 공간을 확인했어.", "[normal]空き容量を確かめたよ。"},
@@ -376,6 +495,9 @@ inline constexpr Spoken kSpoken[] = {
     {"복사해 둔 글을 읽었어.", "[normal]コピーしてある文章を読んだよ。"},
     {"복사해 둔 글을 요약할까?", "[normal]コピーしてある文章をまとめようか？"},
     {"복사해 둔 글을 번역할까?", "[normal]コピーしてある文章を訳そうか？"},
+    {"구글 달력에 넣는 화면을 열었어. 맞는지 보고 저장을 눌러 줘.", "[normal]グーグルカレンダーに入れる画面を開いたよ。合っているか見て、保存を押してね。"},
+    {"언제인지 날짜와 시각을 말해 줘. 그러면 달력에 넣는 화면을 열게.", "[normal]いつなのか、日付と時間を教えて。そうしたらカレンダーに入れる画面を開くよ。"},
+    {"무슨 일정인지 말해 줘. 그러면 달력에 넣는 화면을 열게.", "[normal]何の予定なのか教えて。そうしたらカレンダーに入れる画面を開くよ。"},
     {"알림을 맞췄어.", "[normal]お知らせをセットしたよ。"},
     {"알림을 맞출까?", "[normal]お知らせをセットしようか？"},
     {"알림 목록을 확인했어.", "[normal]お知らせの一覧を確かめたよ。"},
@@ -518,6 +640,30 @@ inline constexpr Spoken kSpoken[] = {
     {"아래에서 고르면 이어서 할게.", "[normal]下から選んでくれたら、続きをやるよ。"},
     {"재생했어.", "[normal]再生したよ。"},
     {"멈췄어.", "[normal]止めたよ。"},
+    {"복사해 둔 글을 고쳐서 넣었어.", "[normal]コピーしてある文章を直して入れ直したよ。"},
+    {"복사해 둔 글을 못 고쳤어.", "[normal]コピーしてある文章は直せなかったよ。"},
+    {"그런데 복사해 둔 글을 못 고쳤어.", "[normal]でも、コピーしてある文章は直せなかったよ。"},
+    {"복사해 둔 글을 고쳐 넣는 건 할 수 있어.", "[normal]コピーした文章を直して入れ直すのはできるよ。"},
+    {"복사해 둔 글을 고쳐서 다시 넣을까?", "[normal]コピーしてある文章を直して入れ直そうか？"},
+    {"이어서 복사해 둔 글을 고쳐서 다시 넣을까?", "[normal]続けて、コピーしてある文章を直して入れ直そうか？"},
+    {"문서 둘을 견줬어.", "[normal]二つの文書を比べたよ。"},
+    {"문서 둘을 못 견줬어.", "[normal]二つの文書は比べられなかったよ。"},
+    {"그런데 문서 둘을 못 견줬어.", "[normal]でも、二つの文書は比べられなかったよ。"},
+    {"문서 둘을 견주는 건 할 수 있어.", "[normal]二つの文書を比べるのはできるよ。"},
+    {"문서 둘을 견줘 볼까?", "[normal]二つの文書を比べてみようか？"},
+    {"이어서 문서 둘을 견줘 볼까?", "[normal]続けて、二つの文書を比べてみようか？"},
+    {"두 글을 연결된 AI에 보내게 돼.", "[normal]二つの文章は、つながっているエーアイに送ることになるよ。"},
+    {"두 문서의 글은 똑같아.", "[normal]二つの文書は、まったく同じだよ。"},
+    {"그 글을 연결된 AI에 보내고, 지금 복사해 둔 글은 고친 글로 바뀌어.", "[normal]その文章はつないであるAIに送って、いまのコピーは直した文章に変わるよ。"},
+    {"복사한 글 고쳐 넣기는 하지 않았어.", "[normal]コピーした文章は直さなかったよ。"},
+    {"승인 시간이 지나서 복사한 글 고쳐 넣기는 하지 않았어.", "[normal]返事の時間が過ぎたから、コピーした文章は直さなかったよ。"},
+    {"문서 둘 견주기는 하지 않았어.", "[normal]文書は比べなかったよ。"},
+    {"승인 시간이 지나서 문서 둘 견주기는 하지 않았어.", "[normal]返事の時間が過ぎたから、文書は比べなかったよ。"},
+    {"어떤 문서 둘을 견줄지 말해 줘.", "[normal]どの二つの文書を比べるか教えて。"},
+    {"견줄 문서를 찾지 못했어.", "[normal]比べる文書が見つからなかったよ。"},
+    {"문서 이름을 확인해 줘.", "[normal]文書の名前を確かめてね。"},
+    {"이름이 비슷한 문서가 많아.", "[normal]似た名前の文書がたくさんあるよ。"},
+    {"이름을 끝까지 말해 줘.", "[normal]名前を最後まで教えて。"},
     {"문서를 읽고 요약했어.", "[normal]文書を読んで、まとめたよ。"},
     {"아래에 적어 뒀어.", "[normal]下に書いておいたよ。"},
     {"다 읽지는 못해서 어디까지인지 아래에 같이 적어 뒀어.", "[normal]全部は読めなかったから、どこまで読んだかも下に書いておいたよ。"},
@@ -837,6 +983,7 @@ inline constexpr Spoken kSpoken[] = {
     {"배터리를 못 읽었어.", "[normal]バッテリーが読めなかったよ。"},
     {"남은 공간을 못 읽었어.", "[normal]空き容量が読めなかったよ。"},
     {"복사해 둔 글을 못 읽었어.", "[normal]コピーしてある文章が読めなかったよ。"},
+    {"구글 달력에 넣는 화면을 못 열었어.", "[normal]グーグルカレンダーに入れる画面が開けなかったよ。"},
     {"알림을 못 맞췄어.", "[normal]お知らせをセットできなかったよ。"},
     {"알림 목록을 못 봤어.", "[normal]お知らせの一覧が見られなかったよ。"},
     {"알림을 못 지웠어.", "[normal]お知らせを消せなかったよ。"},
@@ -885,6 +1032,13 @@ inline constexpr Spoken kSpoken[] = {
     {"그런데 배터리를 못 읽었어.", "[normal]でも、バッテリーが読めなかったよ。"},
     {"그런데 남은 공간을 못 읽었어.", "[normal]でも、空き容量が読めなかったよ。"},
     {"그런데 복사해 둔 글을 못 읽었어.", "[normal]でも、コピーしてある文章が読めなかったよ。"},
+    {"그런데 구글 달력에 넣는 화면을 못 열었어.", "[normal]でも、グーグルカレンダーに入れる画面が開けなかったよ。"},
+    {"구글 달력에 넣는 화면을 열었어.", "[normal]グーグルカレンダーに入れる画面を開いたよ。"},
+    {"구글 달력에 넣는 화면을 열까?", "[normal]グーグルカレンダーに入れる画面を開こうか？"},
+    {"이어서 구글 달력에 넣는 화면을 열까?", "[normal]続けて、グーグルカレンダーに入れる画面を開こうか？"},
+    {"구글 달력에 넣는 화면을 여는 건 할 수 있어.", "[normal]グーグルカレンダーに入れる画面を開くのはできるよ。"},
+    {"달력 일정 화면 열기는 하지 않았어.", "[normal]カレンダーの予定の画面は開かなかったよ。"},
+    {"승인 시간이 지나서 달력 일정 화면 열기는 하지 않았어.", "[normal]返事の時間が過ぎたから、カレンダーの予定の画面は開かなかったよ。"},
     {"그런데 알림을 못 맞췄어.", "[normal]でも、お知らせをセットできなかったよ。"},
     {"그런데 알림 목록을 못 봤어.", "[normal]でも、お知らせの一覧が見られなかったよ。"},
     {"그런데 알림을 못 지웠어.", "[normal]でも、お知らせを消せなかったよ。"},

@@ -20,7 +20,7 @@ struct Probe {
     virtual unsigned long long born(unsigned long) { return 0; }  // 프로세스가 시작한 시각. 없는 프로세스면 0
 };
 
-enum class Kind { Download, AppExit, NewFile, Battery, Timer };  // Timer: 묶음의 타이머(#142 §4-2). 모델 답으로는 만들지 않는다
+enum class Kind { Download, AppExit, NewFile, Battery, Timer };  // Timer: 묶음의 타이머(#142 §4-2)와 "10분 뒤에"(#175, later.hpp). 모델 답으로는 만들지 않는다
 struct Cond {
     Kind kind = Kind::Download;
     std::string folder;                 // 다운로드 폴더 또는 허용 폴더(전체 경로)
@@ -198,6 +198,7 @@ inline std::string condText(const Plan& p) {
         case Kind::Download: return "다운로드가 끝나면";
         case Kind::AppExit: return p.value + (say::finalSound(p.value) ? "이" : "가") + " 꺼지면";
         case Kind::NewFile: return p.value + "에 새 파일이 생기면";
+        case Kind::Timer: return p.value;  // "10분 뒤에"
         default: return "배터리가 " + p.value.substr(0, p.value.size() - 1) + (p.value.back() == '-' ? "% 이하가 되면" : "%까지 차면");
     }
 }
@@ -215,6 +216,7 @@ inline std::string stepText(const Plan& p, const dot::Step& s, bool last) {
     if (a == "mute") return two("소리를 ", "끄고", "끌게");
     if (a == "unmute") return two("소리를 다시 ", "켜고", "켤게");
     if (a == "media.pause") return two("재생을 ", "멈추고", "멈출게");
+    if (a == "pc.lock") return two("화면을 ", "잠그고", "잠글게");
     if (a == "pc.sleep") return two("PC를 절전 모드로 ", "하고", "할게");
     return two("PC를 ", "끄고", "끌게");
 }

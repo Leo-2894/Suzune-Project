@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include "../src/files.hpp"
+#include "../src/say.hpp"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -106,6 +107,16 @@ int main(int argc, char** argv) {
         CHECK(findRun("open.file", "없는파일.txt").fail == Failure::NoTarget && findRun("open.folder", "없는폴더").fail == Failure::NoTarget && opened.size() == 4);
         d = findRun("open.url", "https://example.com/a?b=1");
         CHECK(d.fail == Failure::None && opened.size() == 5 && opened[4].first == L"https://example.com/a?b=1" && opened[4].second.empty());
+        {   // 시크릿 창: 아는 브라우저일 때만. 보통 창으로 바꿔 열지 않는다(#175 바퀴 3)
+            std::vector<std::pair<std::wstring, std::wstring>> secret; const size_t had = opened.size();
+            fx->openSecret = [&](const std::wstring& t, const std::wstring& exe) { secret.push_back({t, exe}); return true; };
+            fx->usual = [] { return std::wstring(); };
+            CHECK(findRun("open.url", "크롬 시크릿 > https://example.com").fail == Failure::None && secret.size() == 1 && secret[0].second == L"C:\\fake\\chrome.exe");
+            CHECK(findRun("open.url", "시크릿 > https://example.com").fail == Failure::Unsupported && findRun("open.url", "엣지 시크릿 > https://example.com").fail == Failure::NoTarget && secret.size() == 1);
+            fx->usual = [] { return std::wstring(L"chrome.exe"); };
+            CHECK(findRun("open.url", "시크릿 > https://example.com").fail == Failure::None && secret.size() == 2 && opened.size() == had);
+            CHECK(files::secretArgs(L"C:\\a\\chrome.exe", L"https://a.example/") == L"--incognito -- \"https://a.example/\"" && files::secretArgs(L"C:\\a\\MSEdge.exe", L"u") == L"--inprivate -- \"u\"" && files::secretArgs(L"firefox.exe", L"u") == L"-private-window \"u\"");
+        }
         d = findRun("open.url", "크롬 > https://example.com");
         CHECK(d.fail == Failure::None && opened.size() == 6 && opened[5].second == L"C:\\fake\\chrome.exe");
         CHECK(findRun("open.url", "엣지 > https://example.com").fail == Failure::NoTarget);       // 설치되지 않은 브라우저
@@ -157,6 +168,7 @@ int main(int argc, char** argv) {
         }
         // 모델이 앞말이나 폴더를 빠뜨렸다. 이번 말에서 이름 바로 앞에 모르는 말이 있으면 그 말까지 넣어 찾고, 없으면 묻는다
         put(d + L"\\아랫집 고양이.txt", "N"); put(d + L"\\악보.pdf", "N");
+        for (const char* in : {"악보 둘째 폴더로 옮겨 줘", "둘째 폴더로 악보 옮겨 줘", "둘째 폴더로 악보 좀 둘째에 옮겨 줘"}) if (!fullerName("악보 > 둘째", in, "").words.empty()) { std::printf("앞말이 없는데 있다고 봄: %s\n", in); ++failures; }
         for (const bool dot : {false, true}) {
             struct Ask { const char *a, *w, *in; const wchar_t* got; };  // got: 바로 한 파일. 비면 하지 않았다
             for (const Ask& x : {Ask{"open.file", "악보", "악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "저번에 받은 악보 좀 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "손님이 기다리니까 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "창문 닫고 왔어, 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "말로 폴더에 있는 악보 열어 줘", L"악보.pdf"}, Ask{"open.file", "악보", "하루야 그 악보 열어 줘", L"악보.pdf"},
@@ -165,7 +177,9 @@ int main(int argc, char** argv) {
                     Ask{"file.move", "악보 > 둘째", "피아노 악보 둘째 폴더로 옮겨 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "둘째 폴더로 피아노 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째", "둘째에 있는 악보 둘째 폴더로 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 연습", "피아노 악보 이름을 연습으로 바꿔 줘", nullptr},
                     // 옮길 곳과 같은 앞말, "…고"로 끝나지만 이름인 앞말, 사람과 이름 사이에 때가 낀 말
                     Ask{"file.move", "악보 > 둘째", "둘째 폴더로 둘째 악보 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째 폴더", "둘째에 둘째 악보 복사해 줘", nullptr}, Ask{"file.rename", "악보 > 봄", "이름을 봄으로 봄 악보 바꿔 줘", nullptr}, Ask{"open.file", "악보", "참고 악보 열어 줘", nullptr}, Ask{"open.file", "악보", "신고 악보 좀 열어 줘", nullptr},
-                    Ask{"open.file", "악보", "막내한테 그저께 받은 악보 열어 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "원장님에게 아까 받은 악보 둘째 폴더로 옮겨 줘", nullptr}}) {
+                    Ask{"open.file", "악보", "막내한테 그저께 받은 악보 열어 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "원장님에게 아까 받은 악보 둘째 폴더로 옮겨 줘", nullptr},
+                    // 옮길 곳과 같은 낱말이 앞에서 다른 뜻으로 쓰였다(#175 바퀴 2)
+                    Ask{"file.move", "악보 > 둘째", "둘째에서 받은 악보 둘째 폴더로 옮겨 줘", nullptr}, Ask{"file.copy", "악보 > 둘째", "둘째에 저장한 악보 둘째 폴더로 복사해 줘", nullptr}, Ask{"file.move", "악보 > 둘째", "둘째로 만든 악보 둘째 폴더로 옮겨 줘", nullptr}}) {
                 TaskBook b; b.use(fx); const size_t n = opened.size(); const Task r = b.propose(x.a, x.w, x.in, false, false, dot, false, {}, "하루"); const bool did = r.status == Status::Succeeded;
                 if (did != (x.got != nullptr) || (did && r.target.path != u8(d + L"\\" + x.got)) || (!did && (opened.size() != n || !exists(d + L"\\악보.pdf")))) { std::printf("앞말을 빠뜨린 파일%s: %s → %s %s\n", dot ? "." : "", x.in, r.target.path.c_str(), r.why.c_str()); ++failures; }
                 opened.resize(n);
@@ -184,6 +198,35 @@ int main(int argc, char** argv) {
         for (const wchar_t* n : {L"이사 견적.txt", L"고양이.jpg", L"고양이.txt", L"회의록_최종.docx", L"가계부 3월.xlsx", L"가계부 4월.xlsx", L"2025\\여름.txt"}) DeleteFileW((d + L"\\" + n).c_str());
         for (const wchar_t* n : {L"\\2024", L"\\2025", L""}) RemoveDirectoryW((d + n).c_str());
         CHECK(opened.size() == before);
+    }
+
+    // ---- 폴더, 파일, 옮길 곳을 따로 적은 대상(#175 바퀴 2): "docs > 나들이.txt > 둘째" ----
+    {
+        const std::wstring in = home + L"\\docs\\안쪽"; CreateDirectoryW(in.c_str(), nullptr); put(home + L"\\docs\\나들이.txt", "N"); put(home + L"\\docs\\나들이 최종.txt", "N"); put(in + L"\\시간표.txt", "N");
+        struct Ask { const char *a, *w, *in; std::wstring from, to; bool now; };  // now: 묻지 않고 했다
+        for (const bool dot : {false, true}) for (const Ask& x : {
+                Ask{"file.move", "docs > 나들이.txt > 둘째", "docs에 있는 나들이.txt 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", true}, Ask{"file.move", "홈 > docs > 나들이.txt > 둘째 폴더", "홈의 docs에 있는 나들이.txt 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", true},
+                Ask{"file.rename", "docs>나들이.txt>소풍.txt", "docs에 있는 나들이.txt 이름을 소풍.txt로 바꿔 줘", home + L"\\docs\\나들이.txt", home + L"\\docs\\소풍.txt", true}, Ask{"file.rename", "docs 폴더 > 나들이.txt > 봄 소풍", "docs 폴더에 있는 나들이.txt 이름을 봄 소풍으로 바꿔 줘", home + L"\\docs\\나들이.txt", home + L"\\docs\\봄 소풍.txt", true},
+                Ask{"file.move", "docs > 시간표.txt > 둘째", "docs에 있는 시간표.txt 둘째 폴더로 옮겨 줘", in + L"\\시간표.txt", second + L"\\시간표.txt", true}, Ask{"file.move", "홈 > 나들이.txt > 둘째", "나들이.txt 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", false},  // 모델이 붙인 폴더
+                Ask{"file.move", "docs > 나들이.txt > 둘째", "둘째에 있는 나들이.txt docs로 옮겨 줘", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", false},  // 거꾸로 적었다
+                Ask{"file.move", "docs > 나들이.txt > 둘째", "docs에 있는 나들이.txt 둘째 폴더로 옮기지 마", home + L"\\docs\\나들이.txt", second + L"\\나들이.txt", false}, Ask{"file.move", "docs > 최종 > 둘째", "docs에 있는 최종 둘째 폴더로 옮겨 줘", home + L"\\docs\\나들이 최종.txt", second + L"\\나들이 최종.txt", false}}) {
+            TaskBook b; b.use(fx); Task t = b.propose(x.a, x.w, x.in, false, false, dot); if (t.status == Status::Pending && !x.now) { CHECK(t.choices.size() == 1 && t.choices[0].path == u8(x.from) && t.choices[0].to == u8(x.to)); CHECK(exists(x.from) && !exists(x.to)); continue; }
+            if (t.status != Status::Succeeded || !x.now || !MoveFileW(x.to.c_str(), x.from.c_str())) { std::printf("세 칸 대상%s: %s → %s\n", dot ? "." : "", x.in, t.why.c_str()); ++failures; }
+        }
+        put(in + L"\\나들이.txt", "M");  // 그 폴더 안에 같은 이름이 둘이어도, 적은 자리에 있는 것이 그것이다. 적은 자리에 없고 안쪽에 둘이면 고른다
+        CHECK(fx->find(Action::FileMove, "홈\\docs\\나들이.txt > 둘째").items.size() == 1 && fx->find(Action::FileMove, "홈\\나들이.txt > 둘째").items.size() == 2);
+        for (const char* w : {"없는 폴더 > 나들이.txt > 둘째", "둘째 > 나들이.txt > 홈", "docs > 없는 것.txt > 둘째", "docs > 나들이.txt > 없는 폴더", "docs > ..\\..\\outside\\secret.txt > 둘째", "..\\outside > secret.txt > 둘째", "> > 둘째", "docs > > 둘째", "docs > 나들이.txt >"}) for (const char* a : {"file.move", "file.copy"}) {
+            TaskBook b; b.use(fx); const Task t = b.propose(a, w, std::string(w) + " 옮겨 줘", false, false, true); if (t.status == Status::Pending || t.status == Status::Succeeded) { std::printf("하지 않을 세 칸 대상: %s → %s\n", w, t.why.c_str()); ++failures; }
+        }
+        for (const std::string& w : {u8(out) + " > secret.txt > 둘째", "docs > 나들이.txt > " + u8(out), std::string("홈 > ..\\outside > 둘째")}) { TaskBook b; b.use(fx); const Task t = b.propose("file.move", w, w + "로 옮겨 줘", false, false, true); CHECK(t.fail == Failure::NoPermission || t.fail == Failure::NoTarget); }
+        CHECK(get(out + L"\\secret.txt") == "secret" || exists(out + L"\\secret.txt"));
+        for (const char* w : {"docs > 나들이.txt > 둘째", "나들이.txt > 둘째", "docs\\나들이.txt > 둘째"}) {  // 방금 찾은 것을 "그거"로 가리켰다. 모델이 폴더까지 적어도 같다
+            DeleteFileW((in + L"\\나들이.txt").c_str()); TaskBook b; b.use(fx); CHECK(b.propose("find.file", "나들이.txt", "나들이.txt 찾아 줘", false).status == Status::Succeeded); const Task t = b.propose("file.move", w, "그거 둘째 폴더로 옮겨 줘", false);
+            if (t.status != Status::Succeeded || !MoveFileW((second + L"\\나들이.txt").c_str(), (home + L"\\docs\\나들이.txt").c_str())) { std::printf("그거를 세 칸으로: %s → %s\n", w, t.why.c_str()); ++failures; }
+        }
+        { TaskBook b; b.use(fx); b.propose("find.file", "나들이.txt", "나들이.txt 찾아 줘", false); CHECK(b.propose("file.move", "둘째 > 나들이.txt > docs", "그거 docs로 옮겨 줘", false).status != Status::Succeeded); }  // 모델이 다른 폴더의 것을 골랐다
+        for (const wchar_t* n : {L"\\나들이.txt", L"\\나들이 최종.txt", L"\\안쪽\\시간표.txt"}) DeleteFileW((home + L"\\docs" + n).c_str());
+        RemoveDirectoryW(in.c_str());
     }
 
     // ---- AS-04 §4 경계: 밖으로 나가는 경로는 모두 거부되고 아무것도 열리지 않는다 ----
@@ -315,6 +358,54 @@ int main(int argc, char** argv) {
         CHECK(ex.status == Status::Failed && ex.fail == Failure::Unsupported && has(ex.why, "tool") && opened.size() == before + 3);
     }
 
+    // ---- 휴지통으로 버리기(#175). 실제 휴지통 대신 옆 폴더로 옮긴다. 늘 묻는다 ----
+    {
+        std::vector<std::wstring> binned; files::Binned answer = files::Binned::Yes; const std::wstring bin = base + L"\\bin"; CreateDirectoryW(bin.c_str(), nullptr);
+        fx->recycle = [&](const std::wstring& p) { binned.push_back(p); if (answer == files::Binned::Yes) MoveFileW(p.c_str(), (bin + L"\\" + std::to_wstring(binned.size())).c_str()); return answer; };
+        TaskBook b; b.use(fx); const auto go = [&](const char* a, const std::string& w, const std::string& in, bool dot = true, bool ext = false) { return b.propose(a, w, in, ext, false, dot); };
+        put(home + L"\\docs\\묵은 표.txt", "OLD"); CreateDirectoryW((second + L"\\든 것").c_str(), nullptr); put(second + L"\\든 것\\x.txt", "X"); CreateDirectoryW((home + L"\\docs\\빈칸").c_str(), nullptr);
+        for (const bool dot : {true, false}) for (const char* a : {"file.trash", "file.move"}) {  // 어떤 길로 와도, 옮기기로 적어도 버리는 일이고 묻는다
+            const Task t = go(a, std::string("docs 폴더에 있는 묵은 표.txt") + (std::string(a) == "file.move" ? " > 휴지통" : ""), "docs 폴더에 있는 묵은 표.txt 휴지통에 버려 줘", dot);
+            CHECK(t.action == Action::FileTrash && t.status == Status::Pending && t.choices.size() == 1 && has(t.why, "버리는 일이라") && binned.empty());
+        }
+        CHECK(b.propose("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘", false, false, true, true).status == Status::Pending && binned.empty());  // 승인한 계획 안에서도 다시 묻는다
+        Task t = go("file.trash", "홈 > 묵은 표", "묵은 표 지워 줘"); CHECK(t.status == Status::Pending && b.cancel(t.id).status != Status::Succeeded && binned.empty() && get(home + L"\\docs\\묵은 표.txt") == "OLD");
+        answer = files::Binned::Refused; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); t = b.approve(t.id, 0); CHECK(t.fail == Failure::Unsupported && has(t.why, "그대로 뒀어") && get(home + L"\\docs\\묵은 표.txt") == "OLD");
+        answer = files::Binned::Failed; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); CHECK(b.approve(t.id, 0).fail == Failure::ExecFailed && get(home + L"\\docs\\묵은 표.txt") == "OLD");
+        answer = files::Binned::Yes; t = go("file.trash", "묵은 표.txt", "묵은 표.txt 버려 줘"); t = b.approve(t.id, 0); CHECK(t.status == Status::Succeeded && !exists(home + L"\\docs\\묵은 표.txt") && has(t.why, "되돌릴 수 있어"));
+        const size_t n = binned.size();
+        CHECK(say::result(t) == "묵은 표.txt를 휴지통으로 보냈어.");
+        for (const bool dot : {true, false}) {  // 폴더가 아니라 버리는 것의 이름을 말한다(#175 바퀴 2)
+            struct Ask { const char *w, *in, *name; }; put(home + L"\\docs\\헌 표.txt", "OLD");
+            for (const Ask& x : {Ask{"docs > 헌 표.txt", "docs에 있는 헌 표.txt 버려 줘", "헌 표.txt를"}, Ask{"홈 > docs > 헌 표", "홈에 docs 안에 있는 헌 표 지워 줘", "헌 표를"}, Ask{"docs\\헌 표.txt", "docs에 있는 헌 표.txt 버려 줘", "헌 표.txt를"}, Ask{"docs > 빈칸", "docs에 빈칸 지워 줘", "빈칸을"}, Ask{"docs > 헌 표.txt", "docs에 있는 그거 버려 줘", "그 파일을"}}) {
+                const Task p = go("file.trash", x.w, x.in, dot); const std::string ask = say::result(p); CHECK(p.status == Status::Pending); if (ask != std::string(x.name) + " 휴지통으로 보낼까? 아래 단추를 누르면 할게.") { std::printf("버리는 것의 이름: %s → %s\n", x.in, ask.c_str()); ++failures; }
+                Task s = p; s.status = Status::Succeeded; CHECK(say::result(s) == std::string(x.name) + " 휴지통으로 보냈어."); s.status = Status::Failed; CHECK(say::result(s).rfind(std::string(x.name) + " 휴지통으로 못 보냈어.", 0) == 0);
+            }
+            DeleteFileW((home + L"\\docs\\헌 표.txt").c_str());
+        }
+        CHECK(go("file.trash", "둘째 > 든 것", "든 것 폴더 버려 줘").fail == Failure::Unsupported && go("file.trash", "홈", "홈 폴더 지워 줘").fail != Failure::None && go("file.trash", "없는 것", "없는 것 버려 줘").fail == Failure::NoTarget && binned.size() == n);
+        t = go("file.trash", "빈칸 폴더", "docs에 빈칸 폴더 지워 줘"); CHECK(t.status == Status::Pending && has(t.choices[0].label, "빈 폴더"));
+        put(home + L"\\docs\\빈칸\\새로.txt", "N"); CHECK(b.approve(t.id, 0).fail == Failure::Unsupported && binned.size() == n);  // 묻는 사이에 무엇이 들어왔다
+        CHECK(go("file.trash", files::utf8(out + L"\\x.txt"), "버려 줘").fail == Failure::NoPermission && binned.size() == n);  // 허용 폴더 밖
+        wipe(second + L"\\든 것"); wipe(home + L"\\docs\\빈칸"); fx->recycle = [](const std::wstring&) { return files::Binned::Failed; };
+    }
+
+    // ---- 있으면 열고 없으면 만들기, 꾸미는 말이 붙은 자리(#175) ----
+    {
+        TaskBook b; b.use(fx); const size_t n = opened.size(); const std::string ask = "홈에 쪽지함 폴더 있으면 열고 없으면 만들어 줘";
+        for (const char* no : {"홈에 쪽지함 폴더 있으면 열고 없으면 만들지 마", "홈에 쪽지함 폴더 있으면 열고 없으면 만들어 달래", "홈에 쪽지함 폴더 있으면 열고 없으면 만들어 줘 아 됐어"}) for (const char* a : {"file.mkdir", "find.file"})
+            CHECK(b.propose(a, "홈 > 쪽지함", no, false).status != Status::Succeeded && !exists(home + L"\\쪽지함"));
+        CHECK(b.propose("find.file", "홈 > 쪽지함", ask, false, true).status == Status::Pending && b.propose("file.mkdir", "홈 > 쪽지함", ask, true).status == Status::Pending && !exists(home + L"\\쪽지함"));  // 말로 했거나 자료가 시켰다
+        Task t = b.propose("open.folder", "홈 > 쪽지함", ask, false); CHECK(t.status == Status::Succeeded && t.action == Action::FileMkdir && exists(home + L"\\쪽지함") && opened.size() == n);
+        t = b.propose("file.mkdir", "홈 > 쪽지함", ask, false); CHECK(t.status == Status::Succeeded && t.action == Action::OpenFolder && opened.size() == n + 1);
+        CHECK(b.propose("file.mkdir", "홈 > 쪽지함", "홈에 쪽지함 폴더 만들어 줘", false).fail == Failure::Unsupported);  // 열라는 말이 없으면 열지 않는다
+        wipe(home + L"\\쪽지함"); put(second + L"\\어제것.txt", "Y");
+        for (const char* w : {"둘째에 온 어제것.txt", "둘째에 받아 둔 어제것.txt", "둘째에 저장한 어제것.txt"}) { t = b.propose("open.file", w, std::string(w) + " 열어 줘", false); CHECK(t.status == Status::Succeeded); }
+        t = b.propose("find.file", "어제것.txt", "둘째에 어제것.txt 있나 찾아봐", false); CHECK(t.status == Status::Succeeded);
+        CHECK(b.propose("find.file", "어제것.txt", "둘째에 어제것.txt 찾아보지 마", false).status == Status::Pending && b.propose("find.file", "어제것.txt", "언니가 어제것.txt 찾아봤어", false).status == Status::Pending);
+        DeleteFileW((second + L"\\어제것.txt").c_str());
+    }
+
     // ---- 파일 정리(AS-02·AS-05) ----
     {
         TaskBook b; b.use(fx);
@@ -422,6 +513,16 @@ int main(int argc, char** argv) {
         CHECK(d.fail != Failure::None && get(out + L"\\x.txt") == "OUT" && !exists(second + L"\\x.txt"));
         const Found g = fx->find(Action::OpenFile, "홈\\t\\x.txt");
         CHECK(g.fail == Failure::NoPermission);
+    }
+
+    {   // 폴더 안 파일 수(#175 바퀴 3): 바로 든 것만, 숨긴 것은 빼고 센다. 바꾸지 않는다
+        const std::wstring d = home + L"\\셀것"; CreateDirectoryW(d.c_str(), nullptr);
+        const auto ask = [&] { const Found f = fx->find(Action::FileCount, "홈\\셀것"); return f.items.size() == 1 ? fx->run(Action::FileCount, f.items[0]) : Done{f.fail, f.why}; };
+        CHECK(ask().say == "그 폴더는 비어 있어.");
+        put(d + L"\\a.txt", "1"); put(d + L"\\b.txt", "2"); put(d + L"\\h.txt", "3"); SetFileAttributesW((d + L"\\h.txt").c_str(), FILE_ATTRIBUTE_HIDDEN);
+        CreateDirectoryW((d + L"\\안").c_str(), nullptr); put(d + L"\\안\\c.txt", "4");
+        const Done r = ask(); CHECK(r.fail == Failure::None && r.say.find("파일이 2개") != std::string::npos && r.say.find("폴더도 1개") != std::string::npos);
+        CHECK(fx->find(Action::FileCount, "없는폴더이름").fail != Failure::None);
     }
 
     wipe(base);

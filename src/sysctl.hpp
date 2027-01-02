@@ -2,6 +2,7 @@
 // 소리·밝기·미디어·시스템 정보 실행기(Issue #131 ②). 무엇을 바꾸고 어떻게 확인할지만 정하고, 장치 읽기·쓰기는 Devices 가 한다.
 // 성공은 바꾼 뒤 장치를 다시 읽어 값이 맞을 때만이다. 기본 Devices 는 "장치 없음"이라 장치 없는 PC(CI)의 경로를 그대로 시험한다.
 // 실제 장치(Core Audio·WMI·SMTC·전원·드라이브)는 syswin.hpp 의 WinDevices 다.
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <memory>
@@ -14,6 +15,7 @@ namespace sysctl {
 struct Media { bool session = false, playing = false; std::string track; };  // track 은 비교용이고 결과 줄·기록에 넣지 않는다
 struct Battery { bool present = false, charging = false, plugged = false; int percent = -1; };
 struct Drive { std::string name; unsigned long long freeBytes = 0, totalBytes = 0; };
+struct Program { std::string name; unsigned long long bytes = 0; };  // 실행 파일마다 하나. 같은 프로그램의 프로세스는 더한다
 
 // 장치 읽기·쓰기. 기본은 모두 "없음"이다(-1 = 장치 없음·지원 안 함).
 struct Devices {
@@ -28,6 +30,10 @@ struct Devices {
     virtual bool mediaSend(pc::Action) { return false; }
     virtual Battery battery() { return {}; }
     virtual std::vector<Drive> drives() { return {}; }
+    virtual std::vector<Program> programs() { return {}; }
+    virtual unsigned long long ram() { return 0; }    // 단 램의 크기
+    virtual std::string windows() { return {}; }      // "Windows 11 Home 24H2"
+    virtual long long upSeconds() { return -1; }
     virtual std::tm now() { std::time_t t = std::time(nullptr); std::tm m{}; localtime_s(&m, &t); return m; }
     virtual void wait(int) {}
 };
@@ -35,7 +41,7 @@ struct Devices {
 inline bool sound(pc::Action a) { using pc::Action; return a == Action::VolumeSet || a == Action::VolumeUp || a == Action::VolumeDown || a == Action::Mute || a == Action::Unmute; }
 inline bool light(pc::Action a) { using pc::Action; return a == Action::BrightnessSet || a == Action::BrightnessUp || a == Action::BrightnessDown; }
 inline bool mediaAct(pc::Action a) { using pc::Action; return a == Action::MediaToggle || a == Action::MediaNext || a == Action::MediaPrev || a == Action::MediaNow; }
-inline bool info(pc::Action a) { using pc::Action; return a == Action::SysTime || a == Action::SysBattery || a == Action::SysDisk; }
+inline bool info(pc::Action a) { using pc::Action; return a == Action::SysTime || a == Action::SysBattery || a == Action::SysDisk || a == Action::SysMemory || a == Action::SysRead; }
 inline bool mine(pc::Action a) { return sound(a) || light(a) || mediaAct(a) || info(a); }
 
 // "30", "30%" 처럼 0~100 숫자 하나. 아니면 -1
@@ -66,6 +72,29 @@ inline std::string songLines(const std::string& track) {
     return title.empty() ? std::string() : "제목: " + title + (artist.empty() ? "" : "\n가수: " + artist);
 }
 
+// 읽을 것의 이름. 정해진 넷뿐이고 모르면 빈 글이다
+inline std::string readOf(const std::string& w) {
+    const std::string s = pc::squash(w);
+    for (const auto& [to, names] : std::vector<std::pair<const char*, std::vector<const char*>>>{{"volume", {"volume", "볼륨", "소리", "음량"}}, {"brightness", {"brightness", "밝기", "화면밝기"}}, {"pc", {"pc", "사양", "램", "ram", "windows", "윈도우"}}, {"uptime", {"uptime", "켜진시간", "켜진지"}}})
+        for (const char* n : names) if (s == n) return to;
+    return {};
+}
+inline std::string span(long long sec) {  // "2일 3시간", "1시간 5분", "4분"
+    const long long m = sec / 60, h = m / 60, d = h / 24;
+    if (d) return std::to_string(d) + "일" + (h % 24 ? " " + std::to_string(h % 24) + "시간" : "");
+    if (h) return std::to_string(h) + "시간" + (m % 60 ? " " + std::to_string(m % 60) + "분" : "");
+    return m ? std::to_string(m) + "분" : "1분이 안 된 시간";
+}
+// 메모리를 많이 쓰는 프로그램 셋(#175 바퀴 3). 이름은 material 에만 넣는다: 화면의 안내 줄에만 보이고 모델과 /debug 로는 가지 않는다(pc::shownOnly)
+inline pc::Done topPrograms(std::vector<Program> all) {
+    std::sort(all.begin(), all.end(), [](const Program& a, const Program& b) { return a.bytes > b.bytes; });
+    if (all.size() > 3) all.resize(3);
+    if (all.empty()) return {pc::Failure::VerifyFailed, "프로그램의 메모리를 읽지 못했어."};
+    pc::Done d = pc::told("메모리 많이 쓰는 프로그램 " + std::to_string(all.size()) + "개", "메모리를 많이 쓰는 프로그램을 아래에 적어 뒀어.");
+    for (const Program& p : all) d.material += (d.material.empty() ? "" : "\n") + p.name + " " + gb(p.bytes);
+    return d;
+}
+
 struct SysExecutor : pc::Executor {
     struct Left { int volume = -1, muted = -1, wasVolume = -1, wasMuted = -1; };  // 앱이 마지막으로 바꾼 뒤의 소리와 그 전의 소리. 메모리에만 둔다
     Left left_; std::mutex leftMu_;
@@ -89,6 +118,7 @@ struct SysExecutor : pc::Executor {
         if (mediaAct(a) && !dev->media().session) return {Failure::NoTarget, "재생 중인 앱이 없어.", {}};
         if (a == pc::Action::SysBattery && !dev->battery().present) return {Failure::NoTarget, "배터리가 없는 PC야.", {}};
         if (a == pc::Action::SysDisk && dev->drives().empty()) return {Failure::NoTarget, "남은 공간을 읽을 드라이브가 없어.", {}};
+        if (a == pc::Action::SysRead) { const std::string what = readOf(w); if (what.empty()) return {Failure::Unsupported, "볼륨, 밝기, 램 크기와 Windows 판, 켜진 시간만 읽을 수 있어.", {}}; return {Failure::None, "", {pc::Target{"이 PC", what, "", 0, 0}}}; }
         const char* label = sound(a) ? "기본 출력 장치" : light(a) ? "내장 화면" : mediaAct(a) ? "지금 재생 중인 앱" : "이 PC";
         return {Failure::None, "", {pc::Target{label + turn, !turn.empty() ? w : (setter || step) && v >= 0 ? std::to_string(v) : "", "", 0, 0}}};
     }
@@ -163,6 +193,24 @@ struct SysExecutor : pc::Executor {
             if (b.percent < 0 || b.percent > 100) return {Failure::VerifyFailed, "배터리 잔량을 읽지 못했어."};
             return pc::told("배터리 " + std::to_string(b.percent) + "%" + (b.charging ? ", 충전 중" : b.plugged ? ", 전원 연결됨(충전 안 함)" : ", 전원 연결 안 됨"),
                             "지금 배터리는 " + std::to_string(b.percent) + "%야. " + (b.charging ? "충전하고 있어." : b.plugged ? "전원에 연결돼 있어." : "전원에는 연결돼 있지 않아."));
+        }
+        if (a == Action::SysMemory) return topPrograms(dev->programs());
+        if (a == Action::SysRead) {
+            if (t.path == "volume") {
+                const int now = dev->volume(); if (now < 0) return {Failure::NoTarget, "소리 출력 장치가 없어."};
+                const std::string s = std::to_string(now); return pc::told("볼륨 " + s, "지금 볼륨은 " + s + (say::finalSound(s) ? "이야." : "야.") + (dev->muted() == 1 ? " 음소거라 소리는 안 나." : ""));
+            }
+            if (t.path == "brightness") {
+                const int now = dev->brightness(); if (now < 0) return {Failure::Unsupported, "이 화면은 밝기를 읽을 수 없어."};
+                const std::string s = std::to_string(now); return pc::told("밝기 " + s, "지금 화면 밝기는 " + s + (say::finalSound(s) ? "이야." : "야."));
+            }
+            if (t.path == "uptime") {
+                const long long sec = dev->upSeconds(); if (sec < 0) return {Failure::VerifyFailed, "켜진 시간을 읽지 못했어."};
+                return pc::told("켜진 지 " + span(sec), "이 PC는 켜진 지 " + span(sec) + " 됐어. 빠른 시작을 쓰면 마지막으로 다시 시작한 때부터 셀 수도 있어.");
+            }
+            const unsigned long long ram = dev->ram(); const std::string win = dev->windows(); if (!ram && win.empty()) return {Failure::VerifyFailed, "PC 사양을 읽지 못했어."};
+            const std::string size = std::to_string((ram + (1ull << 29)) >> 30) + "GB";
+            return pc::told("램 " + (ram ? size : "읽지 못함") + " · " + (win.empty() ? "Windows 판 읽지 못함" : win), (ram ? "램은 " + size + "야." : std::string("램 크기는 읽지 못했어.")) + (win.empty() ? " Windows 판은 읽지 못했어." : " Windows는 " + win + " 판이야."));
         }
         const std::vector<Drive> ds = dev->drives();  // SysDisk
         if (ds.empty()) return {Failure::NoTarget, "남은 공간을 읽을 드라이브가 없어."};

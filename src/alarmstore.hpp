@@ -98,6 +98,20 @@ public:
         if (!save(items, next_ + 1)) { why = kNotSaved; return 0; }
         return next_ - 1;
     }
+    // 옛 알림 was 를 to 로 바꾼다(#175). 번호와 했는지 묻기는 그대로 두고, 새 때부터 다시 센다. 묻는 사이에 울렸거나 바뀐 알림은 건드리지 않는다
+    bool replace(const Alarm& was, const Alarm& to, std::string& why) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!(why = load()).empty()) return false;
+        std::vector<Alarm> items = items_;
+        const auto it = std::find_if(items.begin(), items.end(), [&](const Alarm& a) { return a.id == was.id; });
+        if (it == items.end() || it->due != was.due || it->at != was.at || it->repeat != was.repeat || it->text != was.text) { why = "그사이 그 알림이 울렸거나 바뀌었어."; return false; }
+        *it = Alarm{was.id, to.due, to.repeat, to.text, to.ja, was.check};
+        if (!save(items, next_)) { why = kNotSaved; return false; }
+        return true;
+    }
+    // 이번에 켠 뒤 말로 맞춘 마지막 알림. "그거 11시로 바꿔 줘"의 그거다. 10분까지만 본다
+    void made(unsigned id, long long at) { std::lock_guard<std::mutex> lk(mu_); made_ = {id, at}; }
+    unsigned last(long long now) { std::lock_guard<std::mutex> lk(mu_); return now - made_.second <= 600 ? made_.first : 0; }
     bool remove(unsigned id, std::string& why) {
         std::lock_guard<std::mutex> lk(mu_);
         if (!(why = load()).empty()) return false;
@@ -219,6 +233,7 @@ private:
     std::vector<Alarm> items_;  // 시각 순
     unsigned next_ = 1;         // 지운 번호는 다시 쓰지 않는다
     std::map<unsigned, long long> told_;
+    std::pair<unsigned, long long> made_{0, 0};
     bool disabled_ = false;
 };
 
@@ -231,6 +246,8 @@ inline std::string listText(const std::vector<Alarm>& items, long long now, size
     if (items.size() > max) s += "\n더 있어(" + std::to_string(items.size() - max) + "개).";
     return s;
 }
+
+inline std::string usableJa(std::string ja) { ja = memoryLine(ja); return ja.size() > kMaxJaBytes || dubtext::hasHangul(ja) ? std::string() : ja; }
 
 // 알림 동작 셋은 이 실행기가, 나머지는 base 가 한다. translate 는 만들 때만 부르는 일본어 번역이다(더빙이 꺼져 있거나 음성이 없으면 빈 글). 울릴 때는 부르지 않는다.
 struct Executor : pc::Executor {
@@ -263,7 +280,7 @@ struct Executor : pc::Executor {
             return {Failure::None, "", {pc::Target{atText(due, when.repeat, t) + " · " + memoryLine(s.text) + (when.check ? " (했는지 묻기)" : ""), w, "", 0, 0}}};
         }
         if (items.empty()) return {Failure::NoTarget, "맞춘 알림이 없어.", {}};
-        if (a == pc::Action::RemindList) return {Failure::None, "", {pc::Target{"맞춘 알림", "alarms", "", 0, 0}}};
+        if (a == pc::Action::RemindList) return {Failure::None, "", {pc::Target{"맞춘 알림", w == "다음" || w == "오늘" ? w : "alarms", "", 0, 0}}};
         std::string key = pc::squash(w);  // 지울 알림의 말. "알림"·"전부" 같은 말뿐이면 모두 후보다
         for (const char* k : {"알림", "알람", "모두", "전부", "목록"}) for (size_t p; (p = key.find(k)) != std::string::npos;) key.erase(p, std::char_traits<char>::length(k));
         const std::vector<std::string> said = alarmWords(clockWords(w));  // 때로 가리켰으면 낱말마다 본다: 시각은 그대로, 날은 셈해서, 나머지는 보이는 글에 있어야 한다
@@ -288,7 +305,15 @@ struct Executor : pc::Executor {
         if (!mine(a)) return base->run(a, target);
         const long long t = now();
         if (a == pc::Action::RemindList) {
-            const std::vector<Alarm> items = book.list();
+            std::vector<Alarm> items = book.list();
+            if (target.path == "다음" || target.path == "오늘") {  // 물은 것만 셈해서 말한다(#175 바퀴 3). 모델이 제 글을 쓰면 말할 문장 대신 detail 만 보이니 남은 시간은 둘 다에 둔다
+                items.erase(std::remove_if(items.begin(), items.end(), [&](const Alarm& x) { return x.soonest() == LLONG_MAX || x.soonest() <= t || (target.path == "오늘" && x.soonest() / kDay != t / kDay); }), items.end());
+                if (items.empty()) return pc::told("없음", target.path == "오늘" ? "오늘 남은 알림은 없어." : "다음에 울릴 알림은 없어.");
+                if (target.path == "오늘") return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "오늘 남은 알림은 " + std::to_string(items.size()) + "개야.");
+                const Alarm next = *std::min_element(items.begin(), items.end(), [](const Alarm& x, const Alarm& y) { return x.soonest() < y.soonest(); }); const long long m = (next.soonest() - t + 59) / 60;
+                const std::string left = m < 60 ? std::to_string(m) + "분" : m < 1440 ? std::to_string(m / 60) + "시간" + (m % 60 ? " " + std::to_string(m % 60) + "분" : "") : std::to_string(m / 1440) + "일" + (m % 1440 / 60 ? " " + std::to_string(m % 1440 / 60) + "시간" : "");
+                return pc::told("다음 알림까지 " + left + "\n" + listText({next}, t, 1), "다음 알림은 " + dueText(next.soonest(), t) + "에 울려. " + left + " 남았어.");
+            }
             return pc::told(std::to_string(items.size()) + "개\n" + listText(items, t, pc::kMaxFoundChoices), "맞춘 알림은 " + std::to_string(items.size()) + "개야.");
         }
         std::string why;
@@ -301,12 +326,12 @@ struct Executor : pc::Executor {
         const std::string text = memoryLine(when.check ? chores::plain(s.text) : s.text);
         if (when.check) for (const Alarm& x : book.list()) if (x.check && x.text == text && x.repeat == when.repeat && x.due && x.due == resolve(when, now()))  // 같은 것을 두 번 맞추면 두 번 묻는다
             return pc::told("이미 있어: " + whenLabel(x, now()) + " · " + text, "그건 이미 챙기고 있어. 다음은 " + dueText(x.due, now()) + "이야.");
-        auto usable = [](std::string ja) { ja = memoryLine(ja); return ja.size() > kMaxJaBytes || dubtext::hasHangul(ja) ? std::string() : ja; };
-        std::string ja = usable(s.ja);
-        if (ja.empty() && translate) ja = usable(translate(text));
+        std::string ja = usableJa(s.ja);
+        if (ja.empty() && translate) ja = usableJa(translate(text));
         const long long at = now(), due = resolve(when, at);  // 승인을 기다렸으면 지금부터 다시 센다
         if (!due) return {Failure::ExecFailed, "이미 지난 시각이야."};
-        if (!book.add(due, when.repeat, text, ja, why, when.check)) return {Failure::ExecFailed, why};
+        const unsigned id = book.add(due, when.repeat, text, ja, why, when.check); if (!id) return {Failure::ExecFailed, why};
+        book.made(id, at);
         if (when.check) {
             const std::string ask = (rolled(when, due, at) ? "오늘은 이미 지난 시각이라 내일이야. " : std::string()) + (when.repeat ? repeatText(when.repeat) + " " + timeText(due) + "에 했는지 물어볼게. 다음은 " + dueText(due, at) + "이야." : dueText(due, at) + "에 한 번 물어볼게. 매일 물어볼 거면 \"매일\"을 넣어서 말해 줘.");
             return pc::told(ask, ask);

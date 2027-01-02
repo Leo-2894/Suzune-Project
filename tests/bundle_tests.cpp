@@ -313,6 +313,17 @@ int main() {
             CHECK(has(pc.say(std::string(".") + name + " 모드 지워 줘").text, "지웠어") && !pc.ctx.bundles.find(name) && asked == 2);
         }
     }
+    {  // 점 없이 쓴 말(#175 바퀴 3): 저장한 이름의 묶음만 켜고 끝내고, 만들기는 `.` 명령처럼 저장하기 전에 묻는다
+        Pc pc(fresh()); std::string why; CHECK(pc.ctx.bundles.put(bundles::Bundle{"회의", {bundles::Item{"volume", "20", "", {}}}}, why));
+        pc.say("자, 이제 회의 모드 켜 줘"); CHECK(pc.model.calls == 0 && count(pc.desk->ran, "volume.set 20") == 1);
+        CHECK(has(pc.say("회의 모드 꺼 줘").text, "회의") && pc.model.calls == 0);
+        for (const char* q : {"회의 모드 켜 줘야 하나", "이따가 회의 모드 켜 줘", "회의 모드 켜지 마", "회의 모드 켰어", "팀장님이 회의 모드 켜 달래", "비행기 모드 켜 줘", "긴급 회의 모드 켜 줘"}) { pc.say(q); CHECK(count(pc.desk->ran, "volume.set 20") == 1); }
+        pc.shots = {{"메모장", {10, 20, 810, 620}, false}};
+        ChatResult r = pc.say("지금 켜 둔 창들을 주간 회의 모드로 저장해 줘"); CHECK(pc.model.calls == 0 && !r.taskJson.empty() && has(pc.all(r), "메모장") && pc.ctx.bundles.list().size() == 1);
+        CHECK(nameIn("지금 이대로 회의 모드로 저장해 줘") == "회의" && nameIn("공부의 모드로 저장해 줘") == "공부");
+        r = pc.say("집중 모드 만들어 줘. 볼륨 20", {"name|집중\nvolume|20"}); CHECK(!r.taskJson.empty() && !pc.ctx.bundles.find("집중")); CHECK(has(pc.approve(r).text, "저장했어") && pc.ctx.bundles.find("집중"));
+        for (const char* q : {"게임을 이지 모드로 저장해 줘", "카메라 야간 모드로 저장해 줘", "집중 모드 만들어 줘", "집중 모드 지워 줘"}) CHECK(pc.say(q).taskJson.empty() && pc.ctx.bundles.list().size() == 2);
+    }
     std::filesystem::remove_all(dir);
     std::printf(failures ? "bundle_tests: %d 실패\n" : "bundle_tests: 모두 통과\n", failures);
     return failures ? 1 : 0;

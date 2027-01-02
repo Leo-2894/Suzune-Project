@@ -86,6 +86,9 @@ int main() {
     // 하지 않는 것
     for (const char* w : {"막는 곳 > a > 글", ".. > a > 글", " > a.exe > 글", " > con > 글", " > a/b > 글", " > > ", "없는 폴더 > a > 글"}) { t = go(w, "막는 곳 a.exe con a/b .. 없는 폴더 글 적어 줘"); CHECK(t.status == Status::Failed && !fs::exists(home / L"a.txt")); }
     t = go((" > 긴글 > " + std::string(9000, 'x')).c_str(), "긴글 적어 줘"); CHECK(t.status == Status::Rejected && has(t.why, "너무 길어") && !fs::exists(home / L"긴글.txt"));
+    // 모델의 속말이 섞인 글은 적지 않는다(#175). 사용자가 불러 준 글이면 그대로 적는다
+    for (const bool dot : {false, true}) { const size_t files0 = count(); t = go(" > 소풍 > 김밥 싸기\\nNeed file.write line only.\\n돗자리", "소풍 준비물 정리해서 소풍에 적어 줘", dot); CHECK(t.status == Status::Rejected && has(t.why, "엉뚱한 말") && count() == files0); }
+    CHECK(go(" > 영어 > need task only", "영어에 need task only 적어 줘").status == Status::Succeeded && go(" > 제목 > Let It Be", "제목에 비틀스 노래 하나 골라 적어 줘").status == Status::Pending);
     CHECK(has(pc::instruction(*fx), "file.write") && has(pc::instruction(*fx), "앱의 창 안에 글을 써 달라는 부탁은 이 동작이 아니다") && has(dot::instruction(), "Typing into an open app window is not this action") && has(dot::instruction(), "file.write") && !dot::parsePlan("file.write| > > 우유").error);
     fs::remove_all(base, ec);
     std::printf(failures ? "write_tests: %d failures\n" : "write_tests ok\n", failures);

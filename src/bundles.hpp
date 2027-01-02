@@ -133,7 +133,9 @@ inline std::string nameIn(const std::string& body) {
             const size_t at = v[i].find(m);
             if (at == std::string::npos) continue;
             if (at > 0) return v[i].substr(0, at);
-            return i > 0 ? cutTail(v[i - 1], {"의"}) : std::string();
+            if (!i) return {};
+            for (const char* k : {"회의", "강의", "논의", "협의", "토의", "심의", "문의", "합의"}) { const std::string n = k; if (v[i - 1].size() >= n.size() && v[i - 1].compare(v[i - 1].size() - n.size(), n.size(), n) == 0) return v[i - 1]; }  // "회의 모드"의 "의"는 조사가 아니다
+            return cutTail(v[i - 1], {"의"});
         }
     for (size_t i = 1; i < v.size(); ++i)
         if (v[i].rfind("저장", 0) == 0 || v[i].rfind("만들", 0) == 0) { const std::string w = cutTail(v[i - 1], {"으로", "로"}); if (w != v[i - 1]) return w; }

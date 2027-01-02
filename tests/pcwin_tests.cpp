@@ -75,6 +75,26 @@ int main() {
         CHECK(launchTargets("유튜브", withApp, [](const std::wstring&) { return true; }).fail == pc::Failure::NoPermission);  // 같은 이름의 앱을 못 열면 사이트로 바꾸지 않는다
         CHECK(kSites().size() <= 10);
     }
+    {   // 앱 완전히 끄기(#175): 이름이 맞는 켜진 앱만. 창 제목에 그 말이 든 다른 앱은 건드리지 않는다. 이름은 지어낸 것이다
+        const auto app = [](const char* n, const wchar_t* exe, const wchar_t* args = L"") { App a; a.name = n; a.exe = exe; a.args = args; return a; };
+        const auto win = [](unsigned long long h, unsigned long pid, const char* title, const wchar_t* path, const wchar_t* family = L"") { WinInfo i; i.w.handle = h; i.w.pid = pid; i.w.title = title; i.path = path; i.family = family; i.w.exe = stemOf(path); return i; };
+        App store; store.name = "가나 셈틀"; store.id = L"Gana.Calc_1!App"; store.packaged = true;
+        const std::vector<App> menu = {app("Gana Paint", L"C:\\g\\gpaint.exe"), app("Dara", L"C:\\d\\Update.exe", L"--start dara.exe"), app("탐색 창", L"C:\\Windows\\explorer.exe"), app("Gana Paint 제거", L"C:\\g\\un.exe"), store};
+        const std::vector<Running> procs = {{11, L"C:\\g\\GPaint.exe", L"", false}, {12, L"C:\\g\\gpaint.exe", L"", false}, {21, L"C:\\d\\app-2\\dara.exe", L"", false}, {31, L"C:\\Windows\\explorer.exe", L"", false}, {41, L"C:\\w\\calc.exe", L"Gana.Calc_1", false}, {51, L"C:\\n\\note.exe", L"", false}, {61, L"C:\\u\\upper.exe", L"", true}};
+        const std::vector<WinInfo> wins = {win(1, 11, "그림 - Gana Paint", L"C:\\g\\gpaint.exe"), win(2, 12, "다른 그림", L"C:\\g\\gpaint.exe"), win(3, 51, "Gana Paint 쓰는 법", L"C:\\n\\note.exe"), win(4, 41, "셈", L"C:\\w\\calc.exe", L"Gana.Calc_1")};
+        const auto quit = [&](const char* w) { const pc::Found f = quitTargets(w, menu, procs, wins); if (f.items.empty()) return std::string(pc::failureName(f.fail)); std::string s; for (const auto& t : f.items) s += t.label + "=" + t.to + ";"; return s; };
+        CHECK(quit("가나 페인트 > Gana Paint") == "Gana Paint (창 2개)=window:1:11 window:2:12;" && quit("가나 셈틀") == "가나 셈틀=window:4:41;" && quit("다라 > Dara") == "dara (창 없이 켜져 있음)=;");
+        CHECK(quit("없는 앱") == "대상 없음" && quit("탐색 창") == "대상 없음" && quit("upper") == "권한 부족" && quit("쓰는 법") == "대상 없음" && quit("") == "대상 없음");
+        CHECK(ownedBy(L"C:\\G\\gpaint.exe", L"", "C:\\g\\GPAINT.exe") && !ownedBy(L"C:\\g\\gpaint.exe", L"", "package:Gana.Calc_1!App") && !ownedBy(L"", L"", "C:\\g\\gpaint.exe") && !ownedBy(L"", L"", "package:"));
+        {   // 끝내기 직전에 남은 창: 다른 데스크톱의 창(보이게 두었지만 화면에 없다)이나 숨겨 둔 창이 있으면 끝내지 않는다. {visible, framed, asked, parked}
+            const auto stops = [](std::vector<Remnant> v) { return std::any_of(v.begin(), v.end(), holdsQuit); };
+            CHECK(stops({{true, true, false, false}}) && stops({{true, false, false, false}}) && stops({{true, true, true, false}}));  // 다른 데스크톱의 창, 틀 없는 창, 닫으라 했는데 남은 창
+            CHECK(stops({{false, true, false, false}}) && stops({{false, false, false, false}, {false, true, false, false}}));  // 숨겨 둔 창
+            CHECK(!stops({}) && !stops({{false, false, false, false}}) && !stops({{false, true, true, false}}) && !stops({{true, true, false, true}, {true, false, false, true}}));  // 분명히 끝낼 수 있는 때: 창이 없음, 틀 없는 숨은 창만, 닫기 요청을 받고 숨은 창, 잠든 스토어 앱
+        }
+        CHECK(under(L"C:\\Windows\\System32\\a.exe", L"C:\\WINDOWS") && !under(L"C:\\WindowsApps\\a.exe", L"C:\\Windows") && !under(L"C:\\a.exe", L""));
+        pc::Task t; t.origin = pc::Origin::User; t.dot = true; t.action = pc::Action::AppQuit; t.choices = {pc::Target{}}; CHECK(pc::needsApproval(t) && pc::needsApproval(t, true));  // 어떤 길로 와도 묻는다
+    }
     {   // 말한 이름 > 원래 이름(#155 §5). 앱 이름은 지어낸 것이다. "연 것"은 바로, "묻기"는 승인 칸
         const auto app = [](const char* n) { App a; a.name = n; a.exe = wide(std::string("C:\\") + n + ".exe"); return a; };
         const auto go = [&](const char* w, std::vector<App> menu, const wchar_t* admin = L"-") {
@@ -294,6 +314,12 @@ int main() {
     {   // 켠 앱의 창 알아보기(Issue #142 순서 2 R1-2). 시작기가 다른 실행 파일을 띄우는 앱도 알아보되, 켜기 전부터 있던 다른 앱 창은 잡지 않는다
         const pc::Target stub{"Chat", "C:\\U\\Chat\\Chat.exe", "", 0, 0};
         auto win = [](unsigned long pid, const wchar_t* path) { WinInfo i; i.w.pid = pid; i.path = path; i.w.exe = "x"; return i; };
+        {   // 닫을 창: 제목에 이름만 든 다른 앱의 창은 그 앱의 창이 아니다(#175)
+            const std::vector<App> installed = {{"메모장", L"M!App", L"", true}, {"그림판", L"", L"C:\\P\\paint.exe"}};
+            WinInfo memo = win(1, L"C:\\W\\Notepad.exe"), paint = win(2, L"C:\\P\\paint.exe"), page = win(3, L"C:\\P\\web.exe"); memo.family = L"M"; memo.w.title = "할 일"; page.w.title = "메모장 단축키 정리";
+            CHECK(ownWindow(memo, "메모장", "Notepad", installed) && ownWindow(paint, "그림판", "Paint", installed) && ownWindow(paint, "Paint", "그림판", installed));
+            CHECK(!ownWindow(page, "메모장", "Notepad", installed) && !ownWindow(paint, "메모장", "그림판", installed) && !ownWindow(memo, "메모", "Notepad", installed) && !ownWindow(paint, "창", "Paint", installed));
+        }
         const WinInfo child = win(30, L"C:\\U\\Chat\\app-2\\Chat.exe"), same = win(31, L"C:\\U\\Chat\\Chat.exe"), other = win(40, L"C:\\P\\other.exe");
         // 부모 표: 30 은 켠 시작기 10 의 자식(시작기는 이미 끝남), 32 는 30 의 자식, 40 은 사용자가 그사이 연 다른 앱(부모 5)
         const std::map<unsigned long, unsigned long> parent{{30, 10}, {32, 30}, {40, 5}, {50, 10}};

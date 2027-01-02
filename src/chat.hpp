@@ -407,13 +407,25 @@ inline ChatResult recheckedAnswer(const ResponseMeta& first, ChatResult again, c
 }
 // 걸리지 않으면 한 번만 부른다. 걸리면 한 번 다시 받고, 그것도 걸리면 말 없는 반응으로 바꾼다(걸린 글은 화면·맥락·기억 요약에 남기지 않는다).
 // 다시 받기가 실패하면 그 실패를 돌려준다. 걸린 첫 답으로 되돌아가지 않는다.
+// asked 를 주면 모델의 속말(leak.hpp)이 섞인 답도 한 번 다시 받는다(#175). source: 이번 자료와 앞의 답. 거기서 옮긴 외국어는 속말도, 다른 언어로 온 답도 아니다
 template <class Once>
-ChatResult checkedAnswer(Once once, const answercheck::Context& context) {
+ChatResult checkedAnswer(Once once, const answercheck::Context& context, const std::string& asked = {}, const std::string& source = {}) {
     ChatResult first = once(nullptr);
     if (!first.ok) return first;
-    const char* why = answercheck::violation(first.text, context);
+    answercheck::Context seen = context;
+    if (seen.expectKorean && !source.empty()) { const std::string mine = leak::own(first.text, asked, source, true); seen.expectKorean = !(dubtext::hasHangul(mine) && !answercheck::lacksKorean(mine)); }
+    const char* why = answercheck::violation(first.text, seen);
+    if (!why && !asked.empty() && context.expectKorean && !context.crisis && leak::in(first.text, asked, source)) return recheckedAnswer(first.meta, once(nullptr), "answer_broken", context);
     if (!why) return first;
     return recheckedAnswer(first.meta, once(retryNote(why)), why, context);
+}
+
+// 다시 받은 답에도 남은 속말을 뺀다. 함께 온 일본어는 버리고, 남은 글을 따로 번역해 읽는다. 문장마다 보인 답은 이미 걸렀다
+constexpr const char* kLeakCut = "답에 엉뚱한 글이 섞여 있어서 그 부분은 빼고 보여 줬어.";
+inline void cutLeak(ChatResult& r, const answercheck::Context& context, const std::string& asked, const std::string& source, std::shared_ptr<onecall::Voice>& voice) {
+    if (!r.ok || r.live || !context.expectKorean || context.crisis) return;
+    std::string text = leak::cut(r.text, asked, source); if (text == r.text) return;
+    r.text = std::move(text); r.cut = kLeakCut; voice.reset(); r.meta.guard += (r.meta.guard.empty() ? "" : ",") + std::string("answer_cut");
 }
 
 // ---- 답과 일본어를 한 호출로(Issue #158) ----
@@ -427,7 +439,7 @@ inline bool nothing(const ChatResult& r, bool plain) { return r.text.empty() && 
 // 대화 요청 한 번. ask(&voice)는 일본어 지시를 더한 요청, ask(nullptr)는 그 지시가 없는 지금까지의 요청이다. voiced 가 아니면 뒤의 것만 한다.
 // asked 는 이번 말과 바로 앞의 사용자 말. 답이 망가졌거나 비었으면 지시를 뺀 요청으로 한 번 다시 받고, 그 답은 지금까지처럼 따로 번역해 읽는다.
 template <class Ask>
-ChatResult askWithVoice(bool voiced, bool scened, bool plain, const std::string& asked, std::shared_ptr<onecall::Voice>& voice, Ask ask) {
+ChatResult askWithVoice(bool voiced, bool scened, bool plain, const std::string& asked, const std::string& source, std::shared_ptr<onecall::Voice>& voice, Ask ask) {
     voice.reset();  // 답 점검이 다시 받게 했으면 앞의 일본어는 버린다
     ChatResult one = ask(voiced ? &voice : nullptr);
     if (!one.ok || !voiced) { voice.reset(); if (one.ok) splitMemory(one); return one; }
@@ -435,7 +447,7 @@ ChatResult askWithVoice(bool voiced, bool scened, bool plain, const std::string&
     splitMemory(one);
     ChatResult line{true, one.text}; if (scened) splitScene(line);
     const bool marked = voice->marked(), talks = speakable(line.text); if (scened) cleanScene(line);
-    if (nothing(one, plain) || (talks && dubtext::broken(line.text, asked, marked))) {
+    if (nothing(one, plain) || (talks && dubtext::broken(leak::foreign(asked) ? line.text : leak::own(line.text, asked, source), asked, marked))) {
         voice.reset();
         one = ask(nullptr); one.meta.extraCalls = 1;
         if (one.ok) splitMemory(one);
@@ -816,6 +828,7 @@ private:
         const PersonaState now = persona();
         if (!now.ok()) return {false, personaErrorText(now.err)};
         std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
+        std::string source = screen;             // 이번 자료와 앞의 답: 여기서 옮긴 외국어는 모델의 속말이 아니다(#175)
         std::string msgs;  // messages 배열의 내용: 시스템, 최근 맥락, (화면 자료,) 새 입력
         const bool scened = !now.narration.empty();
         const std::string lang = answerLanguage(language ? language() : std::string());
@@ -830,7 +843,7 @@ private:
             }
             for (size_t i = first; i < history_.size(); ++i) {
                 msgs += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
-                if (history_[i].first == "user") recent.push_back(history_[i].second);
+                if (history_[i].first == "user") recent.push_back(history_[i].second); else if (history_[i].first == "assistant") source += "\n" + history_[i].second;
             }
         }
         // 보강 지시: 맥락 뒤, 새 사용자 메시지 앞의 마지막 시스템 메시지. 맥락(history_)에는 넣지 않아 이 요청에만 적용된다.
@@ -852,10 +865,11 @@ private:
         };
         const bool plain = screen.empty() && !talk;
         const ChatResult bad{false, "응답 형식 오류: 응답을 읽지 못했어."};
-        ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced}, voice, request) : checkedAnswer([&](const char* note) {
-            const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
+        ChatResult res = sink && !holds(context) ? liveAnswer(*sink, {context, askedNow(recent), scened, voiced, source}, voice, request) : checkedAnswer([&](const char* note) {
+            const ChatResult one = askWithVoice(voiced, scened, plain, askedNow(recent), source, voice, [&](std::shared_ptr<onecall::Voice>* v) { return request(note, v, nullptr); });  // 기억 요약 줄은 길이 상한으로 자르기 전에 떼어, 화면과 맥락에 넣지 않는다
             return one.ok && nothing(one, plain) ? bad : one;  // 작업·기억·알림 줄만 온 답은 정상(PR #123 R1-1, Issue #168)
-        }, context);
+        }, context, askedNow(recent), source);
+        cutLeak(res, context, askedNow(recent), source, voice);
         if (res.ok && nothing(res, plain)) return bad;
         if (!res.ok) return res;
         std::string& text = res.text;

@@ -10,6 +10,9 @@
 #include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <wbemidl.h>
+#include <psapi.h>
+#include <tlhelp32.h>
+#include <map>
 #include <thread>
 #include "smtc.hpp"
 #include "sysctl.hpp"
@@ -35,6 +38,12 @@ template <class T> struct Com {  // 작은 COM 포인터
     T* operator->() const { return p; }
     explicit operator bool() const { return p != nullptr; }
 };
+
+inline std::string utf8(const std::wstring& w) {
+    std::string s(static_cast<size_t>(WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr)), '\0');
+    if (!s.empty()) WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), static_cast<int>(s.size()), nullptr, nullptr);
+    return s;
+}
 
 struct WinDevices : sysctl::Devices {
     template <class R, class F> static R audio(F f, R fallback) {
@@ -147,6 +156,29 @@ struct WinDevices : sysctl::Devices {
         }
         return out;
     }
+    std::vector<sysctl::Program> programs() override {
+        std::map<std::string, unsigned long long> sum;
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (snap == INVALID_HANDLE_VALUE) return {};
+        PROCESSENTRY32W e{}; e.dwSize = sizeof e;
+        for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e)) {
+            const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID); if (!p) continue;  // 열 수 없는 시스템 프로세스는 뺀다
+            PROCESS_MEMORY_COUNTERS_EX m{}; m.cb = sizeof m;
+            if (K32GetProcessMemoryInfo(p, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m)) {  // shortcut: 혼자 잡아 둔 메모리라 작업 관리자의 수와 조금 다르다. 같은 수가 필요하면 PrivateWorkingSetSize 로 바꾼다
+                std::wstring n = e.szExeFile; if (n.size() > 4 && _wcsicmp(n.c_str() + n.size() - 4, L".exe") == 0) n.resize(n.size() - 4);
+                sum[utf8(n)] += m.PrivateUsage;
+            }
+            CloseHandle(p);
+        }
+        CloseHandle(snap); std::vector<sysctl::Program> out; for (const auto& x : sum) out.push_back({x.first, x.second}); return out;
+    }
+    unsigned long long ram() override { ULONGLONG kb = 0; if (GetPhysicallyInstalledSystemMemory(&kb)) return kb * 1024; MEMORYSTATUSEX m{}; m.dwLength = sizeof m; return GlobalMemoryStatusEx(&m) ? m.ullTotalPhys : 0; }
+    std::string windows() override {
+        const auto read = [](const wchar_t* name) { wchar_t v[64]{}; DWORD n = sizeof v; return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, RRF_RT_REG_SZ, nullptr, v, &n) == ERROR_SUCCESS ? std::wstring(v) : std::wstring(); };
+        const int build = _wtoi(read(L"CurrentBuildNumber").c_str()); if (build < 10000) return {};
+        std::wstring kind = read(L"EditionID"), shown = read(L"DisplayVersion"); if (kind.rfind(L"Core", 0) == 0) kind = L"Home"; else if (kind.rfind(L"Professional", 0) == 0) kind = L"Pro";
+        return std::string("Windows ") + (build >= 22000 ? "11" : "10") + utf8((kind.empty() ? L"" : L" " + kind) + (shown.empty() ? L"" : L" " + shown));  // ProductName 은 11에서도 10이라고 적혀 있다
+    }
+    long long upSeconds() override { return static_cast<long long>(GetTickCount64() / 1000); }
     void wait(int ms) override { Sleep(static_cast<DWORD>(ms)); }
 };
 

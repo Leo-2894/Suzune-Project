@@ -92,6 +92,10 @@ add_executable(namecall_tests tests/namecall_tests.cpp)  # 이름 호출 판정(
 add_test(NAME namecall_tests COMMAND namecall_tests)
 add_executable(dot_tests tests/dot_tests.cpp)  # `.` 명령·1차 동작 표·승인 규칙(Issue #131 ①). 가짜 실행기와 세는 공급자만 쓴다
 add_test(NAME dot_tests COMMAND dot_tests)
+add_executable(calendar_tests tests/calendar_tests.cpp)  # 구글 달력에 넣는 화면(Issue #175 바퀴 3). 가짜 실행기만 쓴다. 브라우저를 열지 않는다
+add_test(NAME calendar_tests COMMAND calendar_tests)
+add_executable(rates_tests tests/rates_tests.cpp)  # 환율처럼 지금 값을 알아야 하는 물음(Issue #175 바퀴 3). 가짜 모델·실행기만 쓴다
+add_test(NAME rates_tests COMMAND rates_tests)
 add_executable(tell_tests tests/tell_tests.cpp)  # `.` 명령의 캐릭터 답과 기록·맥락(Issue #131 결정 7726925383). 가짜 전송·실행기만 쓴다
 add_test(NAME tell_tests COMMAND tell_tests)
 add_executable(apply_tests tests/apply_tests.cpp)  # 응용 명령 보강(Issue #131 결정 7734443826). 실제 검사 함수 + 임시 폴더 + 메모리 속 장치
@@ -132,7 +136,7 @@ add_test(NAME bundle_live_tests COMMAND bundle_live_tests)
 add_executable(wait_tests tests/wait_tests.cpp)  # 기다렸다가 이어서 하기(Issue #142 §4-1). 흉내 낸 폴더·프로세스·배터리·시계만 쓴다
 add_test(NAME wait_tests COMMAND wait_tests)
 add_executable(wait_live_tests tests/wait_live_tests.cpp)  # 기다리기의 실제 값 읽기: 임시 폴더의 실제 파일과 창 없는 프로세스(ping). 창·소리 없음
-target_link_libraries(wait_live_tests PRIVATE shell32 ole32)
+target_link_libraries(wait_live_tests PRIVATE shell32 ole32 user32 wtsapi32)
 add_test(NAME wait_live_tests COMMAND wait_live_tests)
 add_executable(chat_tests tests/chat_tests.cpp)
 target_compile_definitions(chat_tests PRIVATE PERSONAS_DIR="${CMAKE_SOURCE_DIR}/personas" REFERENCE_PERSONA="${CMAKE_SOURCE_DIR}/docs/reference/suzune-persona.txt" WEB_DIR="${CMAKE_SOURCE_DIR}/web")  # 배포하는 인격 파일이 읽히는지 검사한다
@@ -194,6 +198,13 @@ set_tests_properties(files_tests PROPERTIES TIMEOUT 60)
 add_executable(point_tests tests/point_tests.cpp)  # "방금 그 창", "그거"(Issue #175). 가짜 창과 파일만 쓴다
 target_link_libraries(point_tests PRIVATE ole32 shell32 user32 advapi32 normaliz)
 add_test(NAME point_tests COMMAND point_tests)
+add_executable(inapp_tests tests/inapp_tests.cpp)  # 앱 안에서 하기의 규칙과 걸음(Issue #175 §6). 가짜 창과 가짜 모델만 쓴다
+target_link_libraries(inapp_tests PRIVATE shell32 ole32 user32 advapi32 normaliz)
+add_test(NAME inapp_tests COMMAND inapp_tests)
+add_executable(inapp_live_tests tests/inapp_live_tests.cpp)  # 지어낸 창 30개(LV-09). 자기가 만든 창에만 키를 보낸다(window 라벨)
+target_link_libraries(inapp_live_tests PRIVATE ole32 oleaut32 shell32 shlwapi user32 dwmapi userenv advapi32 normaliz)
+add_test(NAME inapp_live_tests COMMAND inapp_live_tests)
+set_tests_properties(inapp_live_tests PROPERTIES TIMEOUT 300)
 add_executable(pair_tests tests/pair_tests.cpp)  # 창 둘을 나란히 놓기(Issue #175). 가짜 창만 쓴다
 target_link_libraries(pair_tests PRIVATE ole32 shell32 user32 advapi32 normaliz)
 add_test(NAME pair_tests COMMAND pair_tests)
@@ -313,9 +324,9 @@ add_test(NAME trial_tests COMMAND trial_tests)
 add_test(NAME trial_live_tests COMMAND trial_tests --live)
 set_tests_properties(trial_tests trial_live_tests PROPERTIES TIMEOUT 60)
 # 실제 창을 만드는 시험은 window 라벨을 붙인다(Issue #93): 화면이 보이는 PC 에서 알리고 돌리거나, 돌릴 수 없는 환경에서 ctest -LE window 로 빼고 뺀 이름을 남긴다.
-set_tests_properties(trial_live_tests flash_live_tests watchwin_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
+set_tests_properties(inapp_live_tests trial_live_tests flash_live_tests watchwin_live_tests bundle_live_tests fm_window_tests fm_clear_live_tests zorder_tests fm_overlay_tests overlay_window_tests pcwin_live_tests clip_live_tests PROPERTIES LABELS window)
 # 모든 시험은 오류 창을 띄우지 않는다(Issue #91 SH-08): 실패는 종료 코드로만 남는다.
-foreach(test ask_tests clipset_tests talk_tests deep_tests price_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests point_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
+foreach(test calendar_tests inapp_tests inapp_live_tests ask_tests clipset_tests talk_tests deep_tests price_tests append_tests write_tests pair_tests zip_tests trial_tests watchwin_live_tests watch_chat_tests watch_tests takeback_tests flash_live_tests appctl_tests onecall_tests state_tests place_tests bundle_tests point_tests tidy_tests bundle_live_tests dub_tests voiceinstall_tests stt_tests namecall_tests standby_tests proactive_tests alarm_tests chore_tests wait_tests wait_live_tests apply_tests youtube_tests docs_tests dot_tests chat_tests answercheck_tests memory_tests character_tests overlay_tests fm_tests fm_window_tests fm_clear_live_tests zorder_tests zorder_release_tests fm_overlay_tests input_driver_tests overlay_window_tests transport_tests chatgpt_tests task_tests pcwin_tests pcwin_live_tests sysctl_tests files_tests clip_live_tests)
   target_sources(${test} PRIVATE tests/quiet.cpp)
 endforeach()
 # 헤더 의존성이 실제로 기록됐는지(Issue #93). 빌드 환경 자체의 검사라 Ninja 에서만 돈다.

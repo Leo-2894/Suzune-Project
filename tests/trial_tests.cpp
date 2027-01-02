@@ -268,7 +268,12 @@ static void option() {  // 앱 쪽 시험 옵션
     CHECK(!trial::refusal(A::VolumeSet, {}, true, mine).empty() && trial::refusal(A::FileMove, {}, true, mine).empty() && trial::refusal(A::VolumeSet, {}, false, mine).empty() && !trial::refusal(A::SteamPlay, {}, false, mine).empty());
     { pc::Target p; p.window = 11; p.to = "window:12:1"; const auto user = [](unsigned long long own) { return [own](unsigned long long h) { return h == own; }; };  // 창 나란히 놓기: 하나라도 시험이 열지 않은 창이면 옮기지 않는다(#175)
       CHECK(trial::refusal(A::WindowPair, p, false, user(9)).empty() && !trial::refusal(A::WindowPair, p, false, user(11)).empty() && !trial::refusal(A::WindowPair, p, false, user(12)).empty()); }
+    {   // 앱 완전히 끄기: 시험이 연 창뿐인 Windows 의 앱만(#175)
+        const auto user = [](unsigned long long own) { return [own](unsigned long long h) { return h == own; }; }; pc::Target p; p.path = "package:Microsoft.Paint_1!App"; p.to = "window:11:1 window:12:1";
+        CHECK(trial::refusal(A::AppQuit, p, false, user(9)).empty() && !trial::refusal(A::AppQuit, p, false, user(12)).empty() && !trial::refusal(A::AppQuit, p, false, user(9), [](unsigned long long h) { return h != 12; }).empty() && !trial::refusal(A::AppQuit, p, true, user(9)).empty());
+        p.path = "C:\\x\\a.exe"; CHECK(!trial::refusal(A::AppQuit, p, false, user(9)).empty()); p.path = "package:Microsoft.Paint_1!App"; p.to.clear(); CHECK(!trial::refusal(A::AppQuit, p, false, user(9)).empty()); }
     CHECK(trial::bannedApp("카카오톡", "") && trial::bannedApp("보기", "C:\\x\\discord.exe") && trial::bannedApp("가나은행", "") && !trial::bannedApp("계산기", "package:calc") && !trial::bannedApp("메모장", "C:\\Windows\\notepad.exe"));
+    { pc::Target p; p.title = "가나"; p.window = 9; CHECK(trial::refusal(A::AppDo, p, false, [](unsigned long long h) { return h != 9; }).empty() && !trial::refusal(A::AppDo, p, false, [](unsigned long long h) { return h == 9; }).empty() && !trial::refusal(A::AppDo, p, true, mine).empty()); }
     t.window = 9; CHECK(trial::refusal(A::Read, t, false, mine).empty() && !trial::refusal(A::Read, t, false, mine, [](unsigned long long) { return false; }).empty() && !trial::refusal(A::WindowClose, t, false, mine, [](unsigned long long) { return false; }).empty());  // 되살아난 것이 섞였을 수 있는 창
     {   // 켠 것과 이어지는 새 창만 시험의 창이다
         const trial::Users u(base / L"opened.txt", base.wstring()); pcwin::WinInfo i; i.w.handle = 5; i.path = L"C:\\x\\Mspaint.exe"; CHECK(!u.ours(i)); u.expect(L"mspaint.exe"); u.expect(L"https://a.com", L"C:\\x\\chrome.exe"); u.expect(L"package:Fam_1!App"); u.expect(L"ms-settings:sound"); u.expect((base / L"문서").wstring());
@@ -276,11 +281,33 @@ static void option() {  // 앱 쪽 시험 옵션
         trial::Opened o = all[0]; i = {}; i.w.handle = 5; i.path = L"C:\\x\\mspaint.exe"; CHECK(trial::Users::follows(i, o)); o.before = {5}; CHECK(!trial::Users::follows(i, o)); CHECK(u.mine(0) && u.mine(0x7ffffffe));  // 켤 때 이미 있던 창, 모르는 창
         CHECK(trial::Users::whole(1, 1) && trial::Users::whole(2, 2) && !trial::Users::whole(2, 1) && !trial::Users::whole(1, 2) && !trial::Users::whole(0, 0));  // 브라우저의 탭은 연 수와 꼭 같아야 한다
         CHECK(u.steady(L"msedge.exe", 1, 1) && u.steady(L"msedge.exe", 2, 2) && !u.steady(L"msedge.exe", 40, 3) && !u.steady(L"msedge.exe", 3, 3) && u.steady(L"chrome.exe", 1, 1) && !u.steady(L"chrome.exe", 1, 2) && u.steady(L"chrome.exe", 2, 2));  // 처음에는 같다가 나중에 옛 탭이 들어오면 그때부터 시험의 창이 아니다. 아직 덜 열린 것은 다시 본다
+        // 앱이 스스로 연 탭과 새 문서도 센다
+        u.tab(L"chrome.exe", 1); CHECK(u.opens(L"chrome.exe") == 2 && u.opens(L"msedge.exe") == 0 && u.shut(L"chrome.exe") == 0 && u.opened().size() == 5); u.tab(L"chrome.exe", -1); CHECK(u.opens(L"chrome.exe") == 1 && u.shut(L"chrome.exe") == 1); u.tab(L"chrome.exe", 1, true); CHECK(u.opens(L"chrome.exe") == 2 && u.shut(L"chrome.exe") == 0);
+        CHECK(!u.wrote(77, 1, 5)); u.note(77, 2, 31); CHECK(u.wrote(77, 2, 31) && u.wrote(77, 1, 4) && !u.wrote(77, 2, 32) && !u.wrote(77, 3, 31) && !u.wrote(77, 0, 0) && !u.wrote(77, -1, -1) && !u.wrote(78, 2, 31));  // 글자가 다르면 사람이 고친 것, 탭이 더 많으면 되살아난 것이다
+        u.note(77, 3, 40); CHECK(u.wrote(77, 3, 40) && !u.wrote(77, 3, 31)); u.note(79, 1, -1); CHECK(!u.wrote(79, 1, -1));
+    }
+    {   // 화면 잠그기: 시험지에 그것 하나만 있을 때 한 번만 진짜다
+        int real = 0, told = 0; const auto lock = [&] { ++real; return true; }; const auto say = [&](bool ok) { told += ok; };
+        const auto fake = trial::lockOnce(false, lock, say); CHECK(fake() && fake() && real == 0 && told == 2); const auto once = trial::lockOnce(true, lock, say); CHECK(once() && real == 1 && once() && once() && real == 1);
+        CHECK(stops::realLock(1, true, false, false, 0) && !stops::realLock(2, true, false, false, 0) && !stops::realLock(1, false, false, false, 0) && !stops::realLock(1, true, true, false, 0) && !stops::realLock(1, true, false, true, 0) && !stops::realLock(1, true, false, false, 1));
+    }
+    {   // 휴지통에서는 원래 자리가 시험 폴더인 것만 치운다. 가짜 휴지통으로 본다
+        const fs::path bin = base / L"bin", who = bin / L"S-1"; fs::create_directories(who); const std::wstring root = (base / L"시험").wstring();
+        const auto put = [&](const wchar_t* id, const std::wstring& at, bool body) { std::string s(28, '\0'); s[0] = 2; const DWORD n = static_cast<DWORD>(at.size() + 1); std::memcpy(s.data() + 24, &n, 4); s.append(reinterpret_cast<const char*>(at.c_str()), n * 2); std::ofstream(who / (std::wstring(L"$I") + id), std::ios::binary) << s; if (body) std::ofstream(who / (std::wstring(L"$R") + id)) << "x"; };
+        put(L"AAA.txt", root + L"\\문서\\가.txt", true); put(L"BBB.txt", (base / L"시험 아님" / L"나.txt").wstring(), true); put(L"CCC.txt", root + L"\\다.txt", false); put(L"DDD.txt", root + L"\\..\\라.txt", true); put(L"EEE", root + L"\\빈 폴더", false); fs::create_directories(who / L"$REEE" / L"속");
+        const auto has = [&](const wchar_t* n) { return fs::exists(who / n); }; CHECK(pcread::binned(bin, root).size() == 3 && pcread::emptyBin(bin, root) == 1);
+        CHECK(!has(L"$IAAA.txt") && !has(L"$RAAA.txt") && !has(L"$IEEE") && !has(L"$REEE") && has(L"$IBBB.txt") && has(L"$RBBB.txt") && has(L"$ICCC.txt") && has(L"$IDDD.txt") && has(L"$RDDD.txt"));  // 내용이 없는 것과 자리가 이상한 것은 그대로 둔다
     }
     struct Fake : pc::Executor { int ran = 0; bool supports(A) const override { return true; } pc::Done run(A, const pc::Target&) override { ++ran; return {}; } }; const auto fake = std::make_shared<Fake>(); const auto trace = std::make_shared<trial::Trace>(base / L"trace.jsonl");
     trial::Guard g(fake, trace, false, mine); t.window = 7; t.label = "일기장"; CHECK(g.run(A::WindowClose, t).fail == pc::Failure::NoPermission && fake->ran == 0); std::vector<std::wstring> told; g.opening = [&](const std::wstring& x) { told.push_back(x); return std::string(x == L"site:https://a.com" ? "안 돼" : ""); }; t.window = 0; CHECK(g.run(A::VolumeSet, t).fail == pc::Failure::None && fake->ran == 1);
     const std::vector<std::string> l = sheet::split(pcread::text(base / L"trace.jsonl"), '\n'); json::Value a, b; CHECK(told.empty() && l.size() == 3 && json::parse(l[0], a) && json::parse(l[1], b)); CHECK(a.str("label") == "일기장" && !a.str("detail").empty() && a.get("guard")->b && !b.get("guard")->b);  // 막은 때마다 고른 대상과 까닭을 남긴다
     t.path = "C:\\x\\calc.exe"; g.run(A::Launch, t); g.run(A::SettingsOpen, {}); CHECK(told.size() == 2 && told[0] == L"C:\\x\\calc.exe" && told[1] == L"ms-settings:"); t.path = "site:https://a.com"; CHECK(g.run(A::Launch, t).fail == pc::Failure::NoPermission);  // 켜기 전에 적는다
+    {   // 웹 검색만 모델이 낸 찾을 말을 함께 적는다. 보낸 글과 다를 수 있다
+        pc::TaskBook book; const auto s = std::make_shared<trial::Guard>(fake, std::make_shared<trial::Trace>(base / L"searched.jsonl"), true, mine); struct Any : Fake { pc::Found find(A, const std::string& w) override { return {pc::Failure::None, "", {{w, w, "", 0, 0}}}; } }; s->base = std::make_shared<Any>();
+        s->searched = [&book] { const auto all = book.list(); return all.empty() ? std::string() : all.back().words; }; book.use(s);
+        book.propose("search", "속초 날씨", "모레 속초 눈 와?", false); book.propose("mute", "", "음소거해 줘", false);
+        const std::vector<std::string> n = sheet::split(pcread::text(base / L"searched.jsonl"), '\n'); json::Value x, y; CHECK(n.size() >= 2 && json::parse(n[0], x) && json::parse(n[1], y)); CHECK(x.str("words") == "속초 날씨" && x.str("path") == "모레 속초 눈 와?" && !y.get("words"));
+    }
 }
 
 // ---- 실제 창(window 라벨, CI 에서만) ---- 이 프로그램이 스스로 띄운 창만 쓴다
