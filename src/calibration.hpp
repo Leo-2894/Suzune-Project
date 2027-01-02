@@ -90,18 +90,7 @@ inline std::string shrinkText(const std::string& body, size_t bodyLimit) {
     return "[지금 인격 파일]\n" + body + "\n\n[크기]\nidentity·voice·conduct(·narration) 본문 합계가 지금 " + std::to_string(bodySum(body)) + "바이트다. " + std::to_string(bodyLimit) + "바이트 이하로 줄여 쓴다.\n";
 }
 
-// 구역 하나(머리 줄부터 다음 구역 전까지)를 뺀다.
-inline std::string withoutSection(const std::string& text, const std::string& name) {
-    std::string out; bool skip = false;
-    for (size_t pos = 0; pos < text.size();) {
-        size_t end = text.find('\n', pos); if (end == std::string::npos) end = text.size();
-        const std::string line = text.substr(pos, end - pos); pos = end + 1;
-        const std::string t = generator::trim(line);
-        if (t.size() > 6 && t.rfind("== ", 0) == 0 && t.compare(t.size() - 3, 3, " ==") == 0) skip = t == "== " + name + " ==";
-        if (!skip) out += line + "\n";
-    }
-    return out;
-}
+using generator::withoutSection;
 
 inline bool sectionSafe(const std::string& s) {  // 예시 글이 구역 머리 줄로 읽히지 않게 한다
     for (size_t pos = 0; pos < s.size();) {
@@ -165,6 +154,7 @@ inline size_t bodyBudget(const std::string& oldFile, const std::vector<Item>& it
     std::string stub = "== name ==\n" + before.name + "\n== identity ==\nx\n== voice ==\nx\n== conduct ==\nx\n";
     if (narr) stub += "== narration ==\nx\n";
     if (!ex.empty()) stub += "== examples ==\n" + ex + "\n";
+    if (!before.traits.empty()) { stub += "== traits ==\n"; for (const auto& t : before.traits) stub += quirk::line(t) + "\n"; }
     const PersonaState s = parsePersona(stub);
     const size_t fixed = s.ok() ? systemBytes(s) : kMaxSystemBytes;  // 본문 칸을 한 글자씩 둔 시스템 글
     const size_t free_ = kMaxSystemBytes + (narr ? 4 : 3) - kSizeMargin;  // 한 글자씩(구역마다 1바이트)은 다시 돌려받는다
@@ -178,13 +168,13 @@ inline bool compose(const std::string& oldFile, const std::string& rewritten, co
     if (!before.ok()) { why = "지금 인격 파일을 읽지 못해: " + personaErrorText(before.err); return false; }
     std::string body = unfence(rewritten);
     if (body.empty()) { why = "형식 불일치: 다시 쓴 글이 비어 있어."; return false; }
-    body = withoutSection(withoutSection(withoutSection(body, "examples"), "sources"), "nature");
+    for (const char* s : {"examples", "sources", "nature", "traits"}) body = withoutSection(body, s);
     const std::string name = before.name.substr(0, before.name.find('\n'));
     const std::string examples = buildExamples(name, items, before.examples);
     out = headerLines(oldFile) + "# 보정 대화(Issue #81)로 다시 썼다. 직전 버전은 같은 폴더의 persona.backup.txt.\n" + generator::trim(body) + "\n";
     if (!examples.empty()) out += "\n== examples ==\n" + examples + "\n";
-    for (const auto& s : generator::sectionsOf(oldFile))  // 원작이 사람인지의 표시는 모델이 다시 쓰지 않고 지금 파일의 것을 그대로 둔다(Issue #93)
-        if (s.name == "nature" && !generator::trim(s.body).empty()) out += "\n== nature ==\n" + generator::trim(s.body) + "\n";
+    for (const auto& s : generator::sectionsOf(oldFile))  // 원작이 사람인지의 표시(Issue #93)와 특징 칸(Issue #184)은 모델이 다시 쓰지 않고 지금 파일의 것을 그대로 둔다
+        if ((s.name == "nature" || s.name == "traits") && !generator::trim(s.body).empty()) out += "\n== " + s.name + " ==\n" + generator::trim(s.body) + "\n";
     const PersonaState after = parsePersona(out);
     if (!after.ok()) { why = "형식 불일치: " + personaErrorText(after.err); return false; }
     if (after.name != before.name) { why = "형식 불일치: 이름(name 구역)이 바뀌었어."; return false; }

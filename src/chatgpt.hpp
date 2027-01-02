@@ -865,7 +865,10 @@ public:
     std::function<void(const std::string& body)> onResponse;  // 개발용 측정(Issue #115): 응답 원문에서 검색어를 본다. 제품은 비워 둔다
     // 기초 인격 생성(Issue #79): 공급자 내장 웹 검색 도구를 붙인 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
     ChatResult research(const std::string& instructions, const std::string& userText) {
-        return call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],");
+        std::string raw;  // 특징의 출처를 견주려고 검색이 돌려준 주소도 받는다(Issue #184)
+        ChatResult r = call(instructions, "{\"role\":\"user\",\"content\":\"" + jsonEscape(userText) + "\"}", "\"tools\":[{\"type\":\"web_search\"}],\"include\":[\"web_search_call.action.sources\"],", &raw);
+        if (r.ok) r.sources = foundSources(raw);
+        return r;
     }
     // 보정 대화(Issue #81)의 상황 만들기·다시 쓰기: 도구 없는 응답 요청 한 번. 인격·기억·대화 맥락은 넣지 않는다. 재시도하지 않는다.
     ChatResult complete(const std::string& instructions, const std::string& userText) {
@@ -919,6 +922,7 @@ private:
         const std::string lang = answerLanguage(language ? language() : std::string());
         const std::string system = assembleSystem(now, memoryPrompt ? memoryPrompt() : std::string(), lang);
         std::vector<std::string> recent{input};  // 위기 표현을 보는 범위: 이 입력과 최근 사용자 말
+        std::vector<std::string> said;           // 맥락에 든 최근 답(5개까지)
         std::string items = exampleItems(now, "developer");  // 예시 턴은 최근 맥락 앞(Issue #87)
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -929,7 +933,7 @@ private:
             }
             for (size_t i = first; i < history_.size(); ++i) {
                 items += std::string("{\"role\":\"") + history_[i].first + "\",\"content\":\"" + jsonEscape(history_[i].second) + "\"},";
-                if (history_[i].first == "user") recent.push_back(history_[i].second);
+                (history_[i].first == "user" ? recent : said).push_back(history_[i].second);
             }
         }
         const answercheck::Context context = checkContext(hits, now.nonhuman, recent, lang == "ko");
@@ -940,6 +944,7 @@ private:
         if (!screen.empty()) items += "{\"role\":\"developer\",\"content\":\"" + jsonEscape(materialNote(screen, web) + screen) + "\"},";  // 이 요청에만. 맥락에는 넣지 않는다
         const std::string pcNote = !talk && pcState ? pcState() : std::string();
         items += requestNotes("developer", talk, context.crisis, cannotNote, pcNote);
+        if (!talk && screen.empty() && !context.crisis) items += traitNote(now, "developer", input, said);
         const std::string tail = std::string("{\"role\":\"") + (talk ? "developer" : "user") + "\",\"content\":\"" + jsonEscape(input) + "\"}";
         std::shared_ptr<onecall::Voice> voice;
         const auto request = [&](const char* note, std::shared_ptr<onecall::Voice>* v, LiveCall* live) {

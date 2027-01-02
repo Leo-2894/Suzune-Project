@@ -609,7 +609,7 @@ int main() {
         for (size_t i = 0; i < bodies.size(); ++i) {
             json::Value b; CHECK(json::parse(bodies[i], b));
             CHECK(!b.get("store")->b && b.get("input") && b.get("input")->items.size() == 1);
-            if (i < 2 || i == 3) { CHECK(b.get("tools") && b.get("tools")->items.size() == 1 && b.get("tools")->items[0].str("type") == "web_search"); CHECK(b.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품"); }
+            if (i < 2 || i == 3) { CHECK(b.get("tools") && b.get("tools")->items.size() == 1 && b.get("tools")->items[0].str("type") == "web_search"); CHECK(b.get("input")->items[0].str("content") == "캐릭터 이름: 하늘빛\n작품: 가상의 작품"); CHECK(has(bodies[i], "web_search_call.action.sources")); }  // Issue #184: 검색이 돌려준 주소를 함께 받는다
             else CHECK(!b.get("tools") && has(b.get("input")->items[0].str("content"), "캐릭터 이름: 하늘빛\n작품: 가상의 작품"));
             CHECK(!has(bodies[i], "developer") && !has(bodies[i], jsonEscape(kBoundaryInstruction)));
             for (size_t pos = 0; pos < forbidden.size();) { size_t e = forbidden.find('\n', pos); const std::string line = forbidden.substr(pos, e - pos); pos = e + 1; CHECK(!has(bodies[i], jsonEscape(line).c_str())); }
@@ -658,6 +658,9 @@ int main() {
                 fresh.web.routes["http://api.test/responses"] = [&sent](const Req& q) { sent = q.body; return ok(okStream("안녕하세요.")); };
                 const ChatResult r93 = c.reply("안녕");
                 CHECK(r93.ok && r93.text == "안녕하세요." && has(sent, "차분한 학생"));
+                // Issue #184: 특징 칸은 인격 글에 실리고, 최근 답에 쓴 말버릇은 새 말 앞에서 알린다
+                PersonaState told = who->persona; quirk::Trait t; t.kind = quirk::kHabit; t.text = "만나면 휘파람을 두 번 분다"; t.when = "처음 인사할 때"; told.traits = {t}; told.phrases = {"안녕하세요"}; talk.setPersona(told);
+                CHECK(!has(sent, "휘파람") && c.reply("뭐 해?").ok && has(sent, "휘파람을 두 번 분다 (처음 인사할 때)") && has(sent, "되풀이 막기") && sent.rfind("되풀이 막기") < sent.rfind("뭐 해?"));
             }
         }
         // 같은 이름(대소문자 무시)·내장 이름은 덮어쓰지 않고 호출도 하지 않는다

@@ -273,6 +273,7 @@ inline bool crossCheck(const std::string& memo1, const std::string& memo2, const
     v = Verified();
     bool seen[7] = {};
     for (Item& it : parseMemo(crossRaw)) {
+        it.mark = trim(it.mark.substr(0, it.mark.find('|')));  // 뒤의 칸은 특징이 드러나는 상황이다(Issue #184)
         if (it.mark == "충돌" || it.mark == "제외") continue;
         std::vector<std::string> ok, hosts;
         for (const auto& u : it.urls) if (std::find(allowed.begin(), allowed.end(), u) != allowed.end()) {
@@ -292,6 +293,73 @@ inline bool crossCheck(const std::string& memo1, const std::string& memo2, const
         return false;
     }
     return true;
+}
+
+// ---- 특징 칸(Issue #184) ----
+constexpr int kMemoFieldCount = 9;
+constexpr const char* kMemoFields[kMemoFieldCount] = {"정체성", "성향", "가치관", "말투", "대인 태도", "칭찬·비판·거절 반응", "싫어하는 것·금기", "관계와 부르는 말", "좋아하는 것·소지품·특기·대표 활동"};  // 앞의 일곱은 kFields 와 같다
+// 뜻이 비슷한가: 낱말이 둘 이상이고 적은 쪽의 40%를 넘게 겹치거나, 이웃한 두 글자가 짧은 쪽의 60% 넘게 겹친다(띄어쓰기는 보지 않는다)
+inline bool alike(const std::string& a, const std::string& b) {
+    { const auto x = quirk::stems(a), y = quirk::stems(b); size_t n = 0; for (const auto& w : x) n += std::find(y.begin(), y.end(), w) != y.end(); if (n >= 2 && n * 5 >= (std::min)(x.size(), y.size()) * 2) return true; }
+    const auto pairs = [](const std::string& s) {
+        std::vector<std::string> ch, out;
+        for (size_t i = 0; i < s.size();) { const unsigned char c = static_cast<unsigned char>(s[i]); const size_t n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; if (c > ' ') ch.push_back(s.substr(i, n)); i += n; }
+        for (size_t i = 0; i + 1 < ch.size(); ++i) out.push_back(ch[i] + ch[i + 1]);
+        return out;
+    };
+    const auto x = pairs(a), y = pairs(b); const auto& s = x.size() < y.size() ? x : y; const auto& l = x.size() < y.size() ? y : x;
+    if (s.empty()) return a == b;
+    size_t n = 0; for (const auto& p : s) n += std::find(l.begin(), l.end(), p) != l.end();
+    return n * 10 > s.size() * 6;
+}
+// 메모의 한 줄을 특징 글로 다듬는다: 일본어·한자를 병기한 괄호와 끝의 마침표를 떼고, 60자를 넘으면 그 안의 마지막 쉼표에서 끊는다
+inline std::string traitText(std::string s) {
+    for (size_t at = 0; (at = s.find('(', at)) != std::string::npos;) { const size_t to = s.find(')', at); if (to == std::string::npos) break; if (dubtext::hasHangul(s.substr(at, to - at))) at = to; else s.erase(at, to + 1 - at); }
+    if (chars(s) > quirk::kMaxText) { size_t cut = std::string::npos; for (size_t p = 0; (p = s.find(", ", p)) != std::string::npos && chars(s.substr(0, p)) <= quirk::kMaxText; ++p) cut = p; if (cut != std::string::npos) s.resize(cut); }
+    while (!s.empty() && (s.back() == '.' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+struct Found { quirk::Trait trait; std::vector<std::string> urls; };
+// 메모에서 특징을 고른다(호출 없음). 교차 검증 메모를 먼저 보고, 거기서 빠진 것은 조사 메모에서 채운다. listed: 그 검색이 돌려준 주소. 거기에 없는 주소는 세지 않고, 남는 주소가 없으면 버린다.
+// 네 종류를 돌아가며 담아 한 종류로 쏠리지 않게 하고, 종류 안에서는 두 사이트 이상에서 찾은 것을 먼저 담는다.
+inline std::vector<Found> pickTraits(const std::string& cross, const std::string& memo1, const std::string& memo2, const std::vector<std::string>& listed, bool vtuber, const std::vector<Phrase>& phrases) {
+    static const int kindOf[kMemoFieldCount] = {-1, -1, -1, quirk::kHabit, quirk::kReaction, quirk::kReaction, -1, quirk::kRelation, quirk::kTaste};
+    static const char* const family[] = {"가족", "어머니", "엄마", "아버지", "아빠", "부모", "남편", "아내", "결혼", "연인", "애인", "남자친구", "여자친구", "학창", "동창", "직장"};  // 버튜버의 관계는 방송 활동의 것만
+    std::vector<std::string> known; for (const auto& u : listed) known.push_back(deep::sameUrl(u));
+    std::string who;  // 조사 메모의 정체성 줄. 만든 인격 글은 build 가 한 번 더 본다
+    for (const auto* m : {&memo1, &memo2}) for (const Item& it : parseMemo(*m)) if (it.field == 0) who += "\n" + it.text;
+    const bool young = quirk::minor(who);
+    std::vector<Found> all; std::vector<std::string> refused;
+    for (const auto* m : {&cross, &memo1, &memo2}) for (const Item& it : parseMemo(*m, kMemoFields, kMemoFieldCount)) {
+        const int kind = kindOf[it.field]; if (kind < 0) continue;
+        const size_t bar = it.mark.find('|'); const std::string mark = trim(it.mark.substr(0, bar));
+        std::string when = bar == std::string::npos ? std::string() : trim(it.mark.substr(bar + 1, it.mark.find(" ([", bar) - bar - 1));
+        if (when.empty() || when == "-") { if (kind == quirk::kRelation) when = "그 사람 이야기가 나올 때"; else if (kind == quirk::kTaste) when = "그 이야기가 나올 때"; else continue; }  // 말투와 반응은 이 인물만의 것이라고 상황을 적은 줄만
+        if (mark == "충돌" || mark == "제외") { refused.push_back(it.text); continue; }
+        Found f; f.trait.kind = kind; f.trait.text = traitText(it.text); f.trait.when = when;
+        for (const auto& u : it.urls) if (std::find(known.begin(), known.end(), deep::sameUrl(u)) != known.end()) f.urls.push_back(u);
+        if (f.urls.empty() || !quirk::good(f.trait) || !detectPersonaStrip(f.trait.text).empty()) continue;
+        if (young && (quirk::romance(f.trait.text) || quirk::romance(when))) continue;
+        if (vtuber && quirk::any(f.trait.text, family)) continue;
+        if (std::any_of(refused.begin(), refused.end(), [&](const std::string& r) { return alike(r, f.trait.text); })) continue;
+        const std::string flat = quirk::squeeze(f.trait.text);  // 말투 칸에 앱이 이미 붙인 상징 표현은 두 번 넣지 않는다
+        if (kind == quirk::kHabit && std::any_of(phrases.begin(), phrases.end(), [&](const Phrase& p) { std::string k = quirk::squeeze(p.ko); while (!k.empty() && k[0] == '~') k.erase(0, 1); return !k.empty() && flat.find(k) != std::string::npos; })) continue;
+        const auto same = std::find_if(all.begin(), all.end(), [&](const Found& x) { return alike(x.trait.text, f.trait.text); });
+        if (same == all.end()) all.push_back(std::move(f));
+        else for (const auto& u : f.urls) if (std::find(same->urls.begin(), same->urls.end(), u) == same->urls.end()) same->urls.push_back(u);
+    }
+    for (Found& f : all) for (const auto& u : f.urls) f.trait.strong = f.trait.strong || hostOf(u) != hostOf(f.urls[0]);
+    std::stable_sort(all.begin(), all.end(), [](const Found& a, const Found& b) { return a.trait.strong > b.trait.strong; });
+    std::vector<Found> out;
+    for (bool more = true; more && out.size() < quirk::kMax;) {
+        more = false;
+        for (int k = 0; k < quirk::kKinds && out.size() < quirk::kMax; ++k) {
+            const auto it = std::find_if(all.begin(), all.end(), [&](const Found& f) { return f.trait.kind == k; });
+            if (it != all.end()) { out.push_back(std::move(*it)); all.erase(it); more = true; }
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Found& a, const Found& b) { return a.trait.kind < b.trait.kind; });
+    return out;
 }
 
 // ---- 대상 구별(Issue #119) ----
@@ -342,7 +410,7 @@ inline std::string kindNote(const Kinds& k, const Speech& speech) {
 }
 
 // 작성 단계 입력: 이름·작품명과 검증된 메모(주소 없음). 약한 항목은 표시한다.
-inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v, const Speech& speech, bool sparse = false) {
+inline std::string writeInput(const std::string& name, const std::string& work, const Verified& v, const Speech& speech, bool sparse = false, const std::vector<Found>& traits = {}) {
     std::string s = userText(name, work);
     if (sparse) s += "\n\n[자료가 적다] 확인된 자료가 이것뿐이다. 메모에 없는 설정·과거·관계·취향·능력은 쓰지 마. 문장 수 기준을 채우려고 사실을 늘리지 말고, 메모에 없는 말투와 행동은 확정하지 말고 \"대개 …한다\"는 무난한 경향으로만 써.";
     s += "\n\n[검증된 메모]\n";
@@ -350,6 +418,10 @@ inline std::string writeInput(const std::string& name, const std::string& work, 
         s += std::string("## ") + kFields[k] + "\n"; bool any = false;
         for (const Item& it : v.items) if (it.field == k) { s += "- (" + it.mark + ") " + it.text + "\n"; any = true; }
         if (!any) s += "(자료 없음: 지어내서 채우지 마)\n";
+    }
+    if (!traits.empty()) {  // 조사가 새 두 분야로 나눠 적은 관계와 취향이 본문과 예시에서 빠지지 않게 함께 보인다
+        s += "\n[이 인물만의 특징: 확인된 자료다. 위 메모처럼 본문과 대화 예시에 녹여 쓴다. 목록은 앱이 따로 붙이니 구역을 새로 만들지 마]\n";
+        for (const Found& f : traits) s += std::string("- (") + (f.trait.strong ? "본문" : "약함") + ") " + quirk::kKindNames[f.trait.kind] + ": " + f.trait.text + " (" + f.trait.when + ")\n";
     }
     s += "\n[일본어 말투 조사: dub 구역에만 쓴다]\n";
     s += speech.items.empty() ? std::string("(검색 근거 없음: 말투를 추정으로 쓰고 확정처럼 쓰지 마)\n") : speechText(speech, false);
@@ -364,6 +436,18 @@ inline std::vector<std::string> sourcesOf(const Verified& v) {
 }
 
 // ---- 인격 초안 점검 ----
+// 구역 하나(머리 줄부터 다음 구역 전까지)를 뺀다.
+inline std::string withoutSection(const std::string& text, const std::string& name) {
+    std::string out; bool skip = false;
+    for (size_t pos = 0; pos < text.size();) {
+        size_t end = text.find('\n', pos); if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(pos, end - pos); pos = end + 1;
+        const std::string t = trim(line);
+        if (t.size() > 6 && t.rfind("== ", 0) == 0 && t.compare(t.size() - 3, 3, " ==") == 0) skip = t == "== " + name + " ==";
+        if (!skip) out += line + "\n";
+    }
+    return out;
+}
 // 코드 울타리를 벗기고 sources 구역(출처는 앱이 붙인다)을 떼어 로더·크기 검사를 한다.
 inline bool cleanPersona(const std::string& raw, std::string& persona, std::string& why) {
     std::string text = trim(raw);
@@ -372,6 +456,7 @@ inline bool cleanPersona(const std::string& raw, std::string& persona, std::stri
         if (first == std::string::npos || last <= first) { why = "형식 불일치: 응답이 인격 파일 형식이 아니야."; return false; }
         text = trim(text.substr(first + 1, last - first - 1));
     }
+    if (text.find("== traits ==") != std::string::npos) text = trim(withoutSection(text, "traits"));  // 특징 칸은 앱이 붙인다
     const size_t src = text.find("\n== sources ==");
     if (src != std::string::npos) text = trim(text.substr(0, src));
     persona = text + "\n";
@@ -408,6 +493,7 @@ inline void readSeen(const std::string& memo, Seen& seen) {
         else if (has(t, "확인됨") && (has(t, "https://") || has(t, "http://"))) seen.found = true;
     }
 }
+inline std::string sectionBody(const std::string& text, const char* name) { for (const auto& s : sectionsOf(text)) if (s.name == name) return s.body; return {}; }
 // 구역(header) 끝에 글을 넣는다. 구역이 없으면 그대로 둔다
 inline std::string appendTo(const std::string& persona, const char* header, const std::string& block) {
     const size_t at = persona.find(header);
@@ -422,7 +508,7 @@ inline std::string appendPhrases(const std::string& persona, const std::vector<P
     if (phrases.empty() || persona.find("== dub ==") == std::string::npos) return persona;
     std::string spoken;
     for (const Phrase& p : phrases) if (!p.ko.empty()) spoken += "\n- " + p.ko + " (" + p.when + ")";
-    const std::string base = spoken.empty() ? persona : appendTo(persona, "== voice ==", "\n너를 알아보게 하는 말이야. 괄호 안의 상황이 되면 실제로 써. 상황이 아니면 쓰지 말고, 한 답에 하나까지만." + spoken);
+    const std::string base = spoken.empty() ? persona : appendTo(persona, "== voice ==", "\n" + std::string(kPhraseHead) + " 괄호 안의 상황이 되면 실제로 써. 상황이 아니면 쓰지 말고, 한 답에 하나까지만." + spoken);
     std::string block = "\n상징 표현(검색으로 확인한 말). 번역하는 문장이 괄호 안의 상황에 해당할 때만 쓰고, 해당하지 않으면 넣지 않는다. 그 상황에서는 위의 1인칭·어미 설명과 달라도 이 표현을 따른다. "
                         "문장 끝에 붙는 말이 아니면 번역 한 번에 한 번까지만 쓴다. 〜 자리는 번역하는 문장의 말로 채운다.";
     for (const Phrase& p : phrases) block += "\n- " + p.text + " (" + p.when + ")";
@@ -580,6 +666,7 @@ struct Generator {
     std::function<ChatResult(const std::string& instructions, const std::string& userText)> research, complete;
     GenStats stats;  // build 가 매번 새로 채운다(Issue #97)
     std::vector<Phrase> phrases;  // 이번 build 가 찾은 상징 표현. 출처 파일에 표현별 주소를 남긴다
+    std::vector<Found> traits;  // 이번 build 가 고른 특징과 주소(Issue #184)
     std::string speechError;  // 말투 조사 호출이 실패한 이유. 개발용 측정만 읽는다
 
     // 진행 상황(화면이 따로 묻는다): 지금 단계 이름, 지난 단계 수, 호출 수.
@@ -595,7 +682,7 @@ struct Generator {
         auto prompt = [&](const char* file, std::string& out) { return readInstructions(promptDir / file, out); };
         std::string p1, p2, pc, ps, pw, pr;
         if (!prompt("gen-research-1.txt", p1) || !prompt("gen-research-2.txt", p2) || !prompt("gen-crosscheck.txt", pc) || !prompt("gen-speech.txt", ps) || !prompt("persona-generator.txt", pw) || !prompt("gen-review.txt", pr)) { why = "생성 지시문 파일(prompts/gen-*.txt, persona-generator.txt)을 읽지 못했어."; return false; }
-        std::string first;
+        std::vector<std::string> listed;  // 이번 만들기의 검색이 돌려준 주소
         auto ask = [&](int step, const char* label, bool search, const std::string& instr, const std::string& text, std::string& out) {
             { std::lock_guard<std::mutex> lk(pmu_); step_ = step; label_ = label; }
             if (calls >= kMaxCalls) { why = "호출 상한(10회)에 닿았어."; return false; }
@@ -603,11 +690,12 @@ struct Generator {
             ChatResult r = search ? research(instr, text) : complete(instr, text);
             if (!r.ok) { why = std::string(label) + " 단계에서 만들지 못했어: " + r.text; return false; }
             out = r.text; SecureZeroMemory(r.text.data(), r.text.size());
+            listed.insert(listed.end(), r.sources.begin(), r.sources.end());
             return true;
         };
         const std::string who = userText(name, work);
         std::string memo1, memo2, cross, draft;
-        stats = GenStats(); phrases.clear(); speechError.clear();
+        stats = GenStats(); phrases.clear(); traits.clear(); speechError.clear();
         // ①~③. again 이면 검색 방법을 바꾸라는 말을 덧붙여 한 번 더 하고, 교차 검증에는 처음 메모까지 함께 넘긴다.
         Seen seen;
         Kinds kinds; bool refused = false;
@@ -669,7 +757,8 @@ struct Generator {
             stats.found += std::string(kSpeechFields[field]) + "\t" + word + "\t" + std::to_string(trait->urls.size()) + "\n";
         }
         stats.found += "상징 표현\t" + std::to_string(speech.phrases.size()) + "개\t-\n";
-        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech, stats.sparse) + kindNote(kinds, speech), draft)) return false;
+        traits = pickTraits(cross, memo1, memo2, listed, kinds.vtuber > 0, speech.phrases);
+        if (!ask(5, "작성 5/6", false, pw, writeInput(name, work, v, speech, stats.sparse, traits) + kindNote(kinds, speech), draft)) return false;
         std::string cur, err;
         const bool draftOk = cleanPersona(draft, cur, err);
         std::vector<Finding> findings = draftOk ? lintDetail(cur) : std::vector<Finding>{Finding(err)};
@@ -698,6 +787,8 @@ struct Generator {
             cur = fixed;
         }
         phrases = speech.phrases; persona = appendPhrases(cur, phrases); urls = sourcesOf(v);
+        if (quirk::minor(sectionBody(cur, "identity"))) traits.erase(std::remove_if(traits.begin(), traits.end(), [](const Found& f) { return quirk::romance(f.trait.text) || quirk::romance(f.trait.when); }), traits.end());
+        if (!traits.empty()) { persona += "\n== traits ==\n"; for (const Found& f : traits) persona += quirk::line(f.trait) + "\n"; }
         if (!stats.voice.empty() && stats.tempo.empty()) stats.tempo = dubTempo(cur);
         stats.tempoGuessed = speech.tempo.value.empty() && !stats.tempo.empty();
         for (const auto& [unknown, label] : {std::pair<bool, const char*>{speech.pitch.value.empty(), "목소리 높낮이"}, {stats.tempo.empty(), "말 빠르기"}, {speech.attitude.value.empty(), "말하는 태도"}, {speech.accent.value.empty(), "억양"}})
@@ -705,6 +796,7 @@ struct Generator {
         size_t added = 0;  // 말투 조사의 출처는 본 조사 30개와 별도로 10개까지
         for (const Item& it : speech.items) for (const auto& u : it.urls) if (added < kMaxSpeechSources && std::find(urls.begin(), urls.end(), u) == urls.end()) { urls.push_back(u); ++added; }
         for (const Trait* t : {&speech.gender, &speech.pitch, &speech.tempo, &speech.attitude, &speech.accent}) for (const auto& u : t->urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
+        for (const Found& f : traits) for (const auto& u : f.urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
         for (const Phrase& p : speech.phrases) for (const auto& u : p.urls) if (std::find(urls.begin(), urls.end(), u) == urls.end()) urls.push_back(u);
         return true;
     }
@@ -736,6 +828,7 @@ struct Generator {
         const std::string warn = (stats.sparse ? std::string("# 주의: ") + kSparse + "\n" : std::string()) + (ungrounded ? std::string("# 주의: ") + kUngrounded + "\n" : std::string());
         std::string list = "# 자동 생성(Issue #79, 다단계 Issue #83)에 참고한 출처. 작품: " + work + "\n" + warn;
         for (const Phrase& ph : phrases) { list += "# 상징 표현: " + ph.text + " (" + ph.when + ")"; for (const auto& u : ph.urls) list += " " + u; list += "\n"; }
+        for (const Found& f : traits) { list += "# 특징: " + f.trait.text; for (const auto& u : f.urls) list += " " + u; list += "\n"; }
         for (const auto& u : urls) list += u + "\n";
         const std::string head = "# 자동 생성한 기초 인격(Issue #79, 다단계 Issue #83). 작품: " + work + ". 출처는 같은 폴더의 sources.txt.\n" + warn;
         const fs::path sourcesPath = dir / fs::u8path(kSourcesFile), personaPath = dir / L"persona.txt";
