@@ -312,6 +312,9 @@ int main(int argc, char** argv) {
     }
     wipe(base);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
+    for (const char* s : {"세 시에 다운로드 폴더 정리하라고 알려 줘", "내일 아침 아홉 시에 바탕화면 정리해야 한다고 알려 줘", "바탕화면 정리 잘하는 방법 알려 줘"}) CHECK(tidy::route(s) == tidy::Route::None);  // 알림과 물음(#175 R1-1)
+    for (const char* s : {"다운로드 폴더 정리해 줘", "바탕화면 종류별로 정리하고 알려 줘", "다운로드 폴더 정리해 줘 다 되면 말해 줘", "사진 폴더 달별로 정리"}) CHECK(tidy::route(s) == tidy::Route::Make);
+    if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("tidy_tests ok\n");
     return 0;
 }
